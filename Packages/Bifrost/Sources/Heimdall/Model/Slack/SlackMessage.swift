@@ -1,6 +1,5 @@
 import BifrostFoundation
 import BifrostModuleHostCore
-import BifrostSessions
 import Foundation
 
 // What the reader takes from Slack's answers and hands a module. slack.json's generated types give

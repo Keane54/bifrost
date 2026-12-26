@@ -45,7 +45,7 @@ const synonyms: readonly (readonly [string, string])[] = [
   ['channel', 'picker'],
   ['chosen', 'choose pick picker select untick remove'],
   ['select', 'dropdown picker choose menu'],
-  ['segmented', 'tab toggle switch'],
+  ['segmented', 'tab toggle switch checkbox off'],
   ['field', 'input textbox form type'],
   ['loading', 'spinner busy progress wait'],
   ['empty', 'nothing placeholder blank none'],
@@ -145,6 +145,9 @@ interface Indexed {
   readonly body: ReadonlySet<string>
 }
 
+// What comes before the name in an id and isn't a word of it.
+const unsaid = /^(?:bifrost|type|limit|runtime|boundary|testing|build|release)\./
+
 // An entry's name words, and what's said about it. A hook has the names of the calls it makes as
 // well, and until somebody describes it, what's said about them.
 function indexed(id: string, entry: Entry, knowledge: Knowledge): Indexed {
@@ -163,16 +166,21 @@ function indexed(id: string, entry: Entry, knowledge: Knowledge): Indexed {
   // every, limit or reload. A call's args are too close to the wire to be somebody's words.
   const own = entry.kind === 'hook' || entry.kind === 'function' ? String(signature ?? '') : ''
   const given = [...own.matchAll(/(\w+)(?=\??:|\(\):)/g)].map(([name]) => name).join(' ')
+  const body = words(said.filter(each => typeof each === 'string').join(' ')).slice(0, longest)
+  // What its entry point is called is only as good as its own name where its docs say it too, or
+  // everything a test can import would come before the guide to testing.
+  const [, point = ''] = /^(testing|build|release)\./.exec(id) ?? []
   const others = [...(Array.isArray(names) ? names : []), ...called]
     .join(' ')
     .replaceAll('bifrost.', '')
   return {
     id,
     entry,
-    name: new Set(
-      words(`${id.replace(/^(?:bifrost|type|limit|runtime|boundary)\./, '')} ${others}`),
-    ),
-    given: new Set(words(given)),
+    name: new Set([
+      ...words(`${id.replace(unsaid, '')} ${others}`),
+      ...words(point).filter(each => body.includes(each)),
+    ]),
+    given: new Set(words(`${given} ${point}`)),
     // A code has no title but the line that says what it's about.
     headings: [
       title ?? (entry.kind === 'diagnostic' ? summary : null),
@@ -180,7 +188,7 @@ function indexed(id: string, entry: Entry, knowledge: Knowledge): Indexed {
     ]
       .filter(each => typeof each === 'string')
       .map(each => new Set(words(each))),
-    body: new Set(words(said.filter(each => typeof each === 'string').join(' ')).slice(0, longest)),
+    body: new Set(body),
   }
 }
 
@@ -290,8 +298,8 @@ export function search(query: readonly string[], knowledge: Knowledge): Found {
 // with everything the SDK does have, so it only answers a question with one of its own.
 function asksAbout({ kind, about }: Entry, matched: readonly Matched[]): boolean {
   if (kind !== 'boundary' || !Array.isArray(about)) return true
-  const own = new Set(words(about.join(' ')))
-  return matched.some(({ word, as }) => words(`${word} ${as ?? ''}`).some(each => own.has(each)))
+  const has = new Set(matched.flatMap(({ word, as }) => words(`${word} ${as ?? ''}`)))
+  return about.some(own => words(String(own)).every(each => has.has(each)))
 }
 
 // What comes before the name itself in an id.

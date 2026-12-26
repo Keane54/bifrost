@@ -1,5 +1,6 @@
 import BifrostDailyUpdate
 import BifrostKeyboard
+import BifrostLook
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
@@ -235,12 +236,12 @@ struct SettingsStoreTests {
         let dir = folder.url
         let file = dir.appending(path: "settings.json")
         let store = await openStore(file)
-        #expect(store.settings == Settings())
+        expectEqual(store.settings, Settings())
         let next = try await store.edit { $0.terminalApp = .warp }
-        #expect(next == warp)
-        #expect(store.settings == next)
-        #expect(try readSaved(file) == json(warp))
-        #expect(try mode(file) == 0o600)
+        expectEqual(next, warp)
+        expectEqual(store.settings, next)
+        try expectEqual(readSaved(file), json(warp))
+        try expectEqual(mode(file), 0o600)
     }
 
     @Test func badJSONGivesTheDefaultsAndAnEditSaves() async throws {
@@ -250,11 +251,11 @@ struct SettingsStoreTests {
         let file = dir.appending(path: "settings.json")
         try write("{ no", file)
         let store = await openStore(file)
-        #expect(store.settings == Settings())
+        expectEqual(store.settings, Settings())
         try await store.edit { $0.pollSeconds = 5 }
         let saved = try readSaved(file)
-        #expect(field(saved, "pollSeconds") == 5)
-        #expect(field(saved, "version") == 1)
+        expectEqual(field(saved, "pollSeconds"), 5)
+        expectEqual(field(saved, "version"), 1)
     }
 
     @Test func aDamagedFileKeepsItsGoodValues() async throws {
@@ -272,16 +273,16 @@ struct SettingsStoreTests {
         let store = await openStore(file)
         // keys stays raw (the key part is in KeyMapSettingsTests). theme is an unknown field.
         // A file from before 2.0 without the key still handles comments by itself.
-        #expect(
-            store.settings
-                == with {
-                    $0.keys = keys
-                    $0.reviewsAutoFix = true
-                    $0.terminalApp = .warp
-                    $0.slashCommands = ["/review"]
-                    $0.terminalFont = TerminalFont(family: "Menlo", size: 13)
-                    $0.unknown = UnknownFields(["theme": "light"])
-                })
+        expectEqual(
+            store.settings,
+            with {
+                $0.keys = keys
+                $0.reviewsAutoFix = true
+                $0.terminalApp = .warp
+                $0.slashCommands = ["/review"]
+                $0.terminalFont = TerminalFont(family: "Menlo", size: 13)
+                $0.unknown = UnknownFields(["theme": "light"])
+            })
     }
 
     // With the save off, an edit changes the settings and writes nothing.
@@ -295,16 +296,17 @@ struct SettingsStoreTests {
         let log = Recorder<StoreEvent>()
         let store = await openStore(file, log)
         let error = FileError.system(.read, path: path(file), code: EISDIR)
-        #expect(log.values == [.readFailed(file: path(file), what: "the settings", error: error)])
-        #expect(store.settings == Settings())
+        expectEqual(log.values, [.readFailed(file: path(file), what: "the settings", error: error)])
+        expectEqual(store.settings, Settings())
+        #expect(store.savesOff)
         let next = try await store.edit { $0.terminalApp = .warp }
-        #expect(next.terminalApp == .warp)
-        #expect(store.settings.terminalApp == .warp)
-        #expect(log.values.count == 1)
+        expectEqual(next.terminalApp, .warp)
+        expectEqual(store.settings.terminalApp, .warp)
+        expectEqual(log.values.count, 1)
         // Nothing writes: the folder stays empty and no temporary file is next to it.
         #expect(isFolder(file))
-        #expect(try names(file) == [])
-        #expect(try names(dir) == ["settings.json"])
+        try expectEqual(names(file), [])
+        try expectEqual(names(dir), ["settings.json"])
     }
 
     // The settings are observed: an edit tells each observer before it returns. An
@@ -317,13 +319,13 @@ struct SettingsStoreTests {
         let store = await openStore(file)
         let first = observe(store)
         let next = try await store.edit { $0.terminalApp = .warp }
-        #expect(first.calls == 1)
-        #expect(store.settings == next)
-        #expect(next == warp)
+        expectEqual(first.calls, 1)
+        expectEqual(store.settings, next)
+        expectEqual(next, warp)
         try FileManager.default.removeItem(at: file)
         let second = observe(store)
-        #expect(try await store.edit { $0.terminalApp = .warp } == next)
-        #expect(second.calls == 0)
+        try await expectEqual(store.edit { $0.terminalApp = .warp }, next)
+        expectEqual(second.calls, 0)
         #expect(!FileManager.default.fileExists(atPath: path(file)))
     }
 
@@ -345,11 +347,11 @@ struct SettingsStoreTests {
         await #expect(throws: SettingsError.refused(.field(.interfaceScale))) {
             try await store.edit { $0.interfaceScale = 155 }
         }
-        #expect(store.settings == Settings())
-        #expect(told.calls == 0)
-        #expect(try names(dir) == [])
-        #expect(try await store.edit { $0.interfaceScale -= 10 }.interfaceScale == 90)
-        #expect(field(try readSaved(file), "interfaceScale") == 90)
+        expectEqual(store.settings, Settings())
+        expectEqual(told.calls, 0)
+        try expectEqual(names(dir), [])
+        try await expectEqual(store.edit { $0.interfaceScale -= 10 }.interfaceScale, 90)
+        expectEqual(field(try readSaved(file), "interfaceScale"), 90)
     }
 
     // Two quick edits never start from the same old value: an edit runs on the newest settings
@@ -384,18 +386,18 @@ struct SettingsStoreTests {
             }
         }
         // The edits started at once (Task.immediate) and wait for the first.
-        #expect(steps.all == ["edit 1"])
-        #expect(store.settings == Settings())
+        expectEqual(steps.all, ["edit 1"])
+        expectEqual(store.settings, Settings())
         for _ in 0..<3 { gate.open() }
         let results = try await [first.value, second.value, third.value]
-        #expect(steps.all == ["edit 1", "edit 2", "edit 3"])
-        #expect(results.map(\.interfaceScale) == [110, 120, 120])
+        expectEqual(steps.all, ["edit 1", "edit 2", "edit 3"])
+        expectEqual(results.map(\.interfaceScale), [110, 120, 120])
         let expected = with {
             $0.interfaceScale = 120
             $0.terminalApp = .warp
         }
-        #expect(store.settings == expected)
-        #expect(try readSaved(file) == json(expected))
+        expectEqual(store.settings, expected)
+        try expectEqual(readSaved(file), json(expected))
     }
 
     // A failed write keeps the old settings and throws notSaved with the text of the error. The
@@ -414,17 +416,17 @@ struct SettingsStoreTests {
             try await store.edit { $0.terminalApp = .warp }
         }
         let failure = FileError.system(.save, path: path(file), code: EIO)
-        #expect(error == .notSaved(failure))
-        #expect(log.values == [.saveFailed(what: "the settings", error: failure)])
-        #expect(store.settings == Settings())
-        #expect(told.calls == 0)
-        #expect(try names(dir) == [])
+        expectEqual(error, .notSaved(failure))
+        expectEqual(log.values, [.saveFailed(what: "the settings", error: failure)])
+        expectEqual(store.settings, Settings())
+        expectEqual(told.calls, 0)
+        try expectEqual(names(dir), [])
         failing.failing.withLock { $0 = false }
-        #expect(try await store.edit { $0.pollSeconds = 5 } == with { $0.pollSeconds = 5 })
+        try await expectEqual(store.edit { $0.pollSeconds = 5 }, with { $0.pollSeconds = 5 })
         _ = try? await store.edit { $0.pollSeconds = 4 }
         try await store.edit { $0.pollSeconds = 5 }
-        #expect(log.values.count == 1)
-        #expect(try readSaved(file) == json(with { $0.pollSeconds = 5 }))
+        expectEqual(log.values.count, 1)
+        try expectEqual(readSaved(file), json(with { $0.pollSeconds = 5 }))
     }
 
     @Test func theFirstWriteOverALaterVersionKeepsOneCopy() async throws {
@@ -447,19 +449,19 @@ struct SettingsStoreTests {
         let log = Recorder<StoreEvent>()
         let store = await openStore(file, log)
         // The open itself writes nothing.
-        #expect(try names(dir) == ["settings.json"])
+        try expectEqual(names(dir), ["settings.json"])
         try await store.edit { $0.pollSeconds = 5 }
-        #expect(try text(backup) == later)
-        #expect(try mode(backup) == 0o600)
+        try expectEqual(text(backup), later)
+        try expectEqual(mode(backup), 0o600)
         let saved = try readSaved(file)
-        #expect(field(saved, "pollSeconds") == 5)
-        #expect(field(saved, "version") == 1)
+        expectEqual(field(saved, "pollSeconds"), 5)
+        expectEqual(field(saved, "version"), 1)
         // A good copy of a later version logs nothing more than the load line.
-        #expect(log.values == [.defaulted(file: path(file), keys: ["terminalApp", "version"])])
+        expectEqual(log.values, [.defaulted(file: path(file), keys: ["terminalApp", "version"])])
         // The second write does not copy again.
         try FileManager.default.removeItem(at: backup)
         try await store.edit { $0.pollSeconds = 10 }
-        #expect(try names(dir) == ["settings.json"])
+        try expectEqual(names(dir), ["settings.json"])
     }
 
     @Test func theCopyReplacesAnOlderCopyWithMode0600() async throws {
@@ -471,8 +473,8 @@ struct SettingsStoreTests {
         let backup = dir.appending(path: "settings.v2.backup.json")
         try write("old", backup, mode: 0o644)
         try await openStore(file).edit { $0.pollSeconds = 5 }
-        #expect(try text(backup) == #"{"version":2}"#)
-        #expect(try mode(backup) == 0o600)
+        try expectEqual(text(backup), #"{"version":2}"#)
+        try expectEqual(mode(backup), 0o600)
     }
 
     // Bad JSON gets the copy settings.json.unreadable. It is not a backup copy.
@@ -485,10 +487,10 @@ struct SettingsStoreTests {
         try await openStore(file).edit { $0.pollSeconds = 5 }
         try FileManager.default.removeItem(at: file)
         try await openStore(file).edit { $0.pollSeconds = 5 }
-        #expect(try names(dir) == ["settings.json"])
+        try expectEqual(names(dir), ["settings.json"])
         try write(#"{ "version": 3"#, file)
         try await openStore(file).edit { $0.pollSeconds = 5 }
-        #expect(try names(dir) == ["settings.json", "settings.json.unreadable"])
+        try expectEqual(names(dir), ["settings.json", "settings.json.unreadable"])
     }
 
     // While the copy fails nothing is saved, so the file of the later version stays. The edit still
@@ -505,22 +507,23 @@ struct SettingsStoreTests {
         try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: false)
         let log = Recorder<StoreEvent>()
         let store = await openStore(file, log)
-        #expect(try await store.edit { $0.terminalApp = .warp } == warp)
+        try await expectEqual(store.edit { $0.terminalApp = .warp }, warp)
         let error = FileError.system(.copy(to: path(backup)), path: path(file), code: EISDIR)
-        #expect(
-            log.values == [
+        expectEqual(
+            log.values,
+            [
                 .defaulted(file: path(file), keys: ["version"]),
                 .copyFailed(
                     file: path(file), copy: path(backup), what: "the settings", error: error),
             ])
-        #expect(try readSaved(file) == ["version": 4])
-        #expect(try await store.edit { $0.pollSeconds = 5 }.pollSeconds == 5)
-        #expect(try readSaved(file) == ["version": 4])
-        #expect(log.values.count == 2)
+        try expectEqual(readSaved(file), ["version": 4])
+        try await expectEqual(store.edit { $0.pollSeconds = 5 }.pollSeconds, 5)
+        try expectEqual(readSaved(file), ["version": 4])
+        expectEqual(log.values.count, 2)
         try FileManager.default.removeItem(at: backup)
         try await store.edit { $0.rowFlash = false }
-        #expect(try readSaved(backup) == ["version": 4])
-        #expect(await openStore(file).settings == store.settings)
+        try expectEqual(readSaved(backup), ["version": 4])
+        await expectEqual(openStore(file).settings, store.settings)
         #expect(store.settings.terminalApp == .warp && store.settings.pollSeconds == 5)
     }
 
@@ -539,13 +542,13 @@ struct SettingsStoreTests {
         try await store.edit { $0.pollSeconds = 5 }
         try await store.edit { $0.rowFlash = false }
         let saved = try readSaved(file)
-        #expect(field(saved, "theme") == "light")
-        #expect(field(saved, "future") == future)
+        expectEqual(field(saved, "theme"), "light")
+        expectEqual(field(saved, "future"), future)
         #expect(
             field(saved, "terminalApp") == "warp" && field(saved, "pollSeconds") == 5
                 && field(saved, "rowFlash") == false)
         let decoded = try JSONDecoder().decode(Settings.self, from: Data(contentsOf: file))
-        #expect(decoded == store.settings)
+        expectEqual(decoded, store.settings)
     }
 
     // A settings.json in the form that the Electron app writes (JSON.stringify with an indent of
@@ -562,40 +565,40 @@ struct SettingsStoreTests {
         let log = Recorder<StoreEvent>()
         let store = await openStore(file, log)
         #expect(log.values.isEmpty)
-        #expect(
-            store.settings
-                == with {
-                    $0.accountUsage = true
-                    $0.animatedBackground = false
-                    $0.autoUpdate = false
-                    $0.dailyUpdate = field(tree, "dailyUpdate").flatMap(DailySettings.init(json:))
-                    $0.escalationMinutes = 0
-                    $0.interfaceScale = 120
-                    $0.keys = ["open:mod": "Mod+K", "stop:mod": .null]
-                    $0.notifications = false
-                    $0.panelTransparency = 30
-                    $0.pollSeconds = 5
-                    $0.projectApp = .zed
-                    $0.redBoxSound = false
-                    $0.reviewsAutoFix = false
-                    $0.reviewsIgnore = ["owner/*", "team/tools"]
-                    $0.reviewsMaxSessions = 5
-                    $0.reviewsPauseMinutes = 120
-                    $0.reviewsPollMinutes = 5
-                    $0.reviewsRequestModel = .sonnet
-                    $0.reviewsReviewModel = .opus
-                    $0.reviewsSignedCommits = true
-                    $0.reviewsTeamRequests = false
-                    $0.reviewsWatch = true
-                    $0.rowFlash = false
-                    $0.setupDone = true
-                    $0.slashCommands = ["/compact", "/review"]
-                    $0.snapDistance = 16
-                    $0.startAtLogin = true
-                    $0.terminalApp = .ghostty
-                    $0.terminalFont = TerminalFont(family: "Menlo", size: 14)
-                    $0.unknown = UnknownFields(["labels": "space"])
-                })
+        expectEqual(
+            store.settings,
+            with {
+                $0.accountUsage = true
+                $0.animatedBackground = false
+                $0.autoUpdate = false
+                $0.dailyUpdate = field(tree, "dailyUpdate").flatMap(DailySettings.init(json:))
+                $0.escalationMinutes = 0
+                $0.interfaceScale = 120
+                $0.keys = ["open:mod": "Mod+K", "stop:mod": .null]
+                $0.notifications = false
+                $0.panelTransparency = 30
+                $0.pollSeconds = 5
+                $0.projectApp = .zed
+                $0.redBoxSound = false
+                $0.reviewsAutoFix = false
+                $0.reviewsIgnore = ["owner/*", "team/tools"]
+                $0.reviewsMaxSessions = 5
+                $0.reviewsPauseMinutes = 120
+                $0.reviewsPollMinutes = 5
+                $0.reviewsRequestModel = .sonnet
+                $0.reviewsReviewModel = .opus
+                $0.reviewsSignedCommits = true
+                $0.reviewsTeamRequests = false
+                $0.reviewsWatch = true
+                $0.rowFlash = false
+                $0.setupDone = true
+                $0.slashCommands = ["/compact", "/review"]
+                $0.snapDistance = 16
+                $0.startAtLogin = true
+                $0.terminalApp = .ghostty
+                $0.terminalFont = TerminalFont(family: "Menlo", size: 14)
+                $0.unknown = UnknownFields(["labels": "space"])
+            })
         try await store.edit { $0.pollSeconds = 10 }
         var fields = try #require(tree.fields, "the file is an object")
         fields["pollSeconds"] = 10
@@ -607,7 +610,7 @@ struct SettingsStoreTests {
         fields["reviewsFolders"] = []
         fields["reviewsPushMerges"] = false
         fields["reviewsResolveConflicts"] = false
-        #expect(try readSaved(file) == .object(fields))
+        try expectEqual(readSaved(file), .object(fields))
     }
 
     // A file in the exact form that the store writes, with two unknown fields. It loads, and a
@@ -622,16 +625,16 @@ struct SettingsStoreTests {
         let store = await openStore(file, log)
         #expect(log.values.isEmpty)
         let future: JSONValue = ["list": [1, 2.5], "on": true]
-        #expect(
-            store.settings
-                == with {
-                    $0.keys = ["open:mod": "Mod+K"]
-                    $0.reviewsIgnore = ["owner/*"]
-                    $0.unknown = UnknownFields(["future": future, "theme": "light"])
-                })
+        expectEqual(
+            store.settings,
+            with {
+                $0.keys = ["open:mod": "Mod+K"]
+                $0.reviewsIgnore = ["owner/*"]
+                $0.unknown = UnknownFields(["future": future, "theme": "light"])
+            })
         try await store.edit { $0.pollSeconds = 5 }
         try await store.edit { $0.pollSeconds = 2 }
-        #expect(try text(file) == storeSettings)
+        try expectEqual(text(file), storeSettings)
     }
 
     // JSONDecoder refuses a number outside the Double range in a raw value, so all
@@ -648,24 +651,24 @@ struct SettingsStoreTests {
         defer { gate.openAll() }
         let log = Recorder<StoreEvent>()
         let store = await openStore(file, log, steps: gate.steps)
-        #expect(store.settings == Settings())
+        expectEqual(store.settings, Settings())
         // The open itself writes nothing.
-        #expect(try names(dir) == ["settings.json"])
+        try expectEqual(names(dir), ["settings.json"])
         let edit = Task.immediate { try await store.edit { $0.pollSeconds = 5 } }
         try #require(await gate.waitUntilWriting())
         let copy = dir.appending(path: "settings.json.unreadable")
-        #expect(try text(copy) == stored)
-        #expect(log.values == [.keptUnreadableCopy(file: path(file), copy: path(copy))])
-        #expect(try text(file) == stored)
+        try expectEqual(text(copy), stored)
+        expectEqual(log.values, [.keptUnreadableCopy(file: path(file), copy: path(copy))])
+        try expectEqual(text(file), stored)
         gate.open()
         _ = try await edit.value
-        #expect(field(try readSaved(file), "pollSeconds") == 5)
+        expectEqual(field(try readSaved(file), "pollSeconds"), 5)
         // The second save does not copy again.
         try FileManager.default.removeItem(at: copy)
         gate.open()
         try await store.edit { $0.pollSeconds = 10 }
-        #expect(try names(dir) == ["settings.json"])
-        #expect(log.values.count == 1)
+        try expectEqual(names(dir), ["settings.json"])
+        expectEqual(log.values.count, 1)
     }
 
     // A number outside the Double range in a field with a type is a bad value: the field gets
@@ -679,15 +682,16 @@ struct SettingsStoreTests {
         try write(#"{"terminalApp":"warp","pollSeconds":1e400,"version":1}"#, file)
         let log = Recorder<StoreEvent>()
         let store = await openStore(file, log)
-        #expect(store.settings.terminalApp == .warp)
-        #expect(store.settings.pollSeconds == Settings().pollSeconds)
-        #expect(log.values == [.defaulted(file: path(file), keys: ["pollSeconds"])])
+        expectEqual(store.settings.terminalApp, .warp)
+        expectEqual(store.settings.pollSeconds, Settings().pollSeconds)
+        expectEqual(log.values, [.defaulted(file: path(file), keys: ["pollSeconds"])])
         try await store.edit { $0.pollSeconds = 5 }
-        #expect(try names(dir) == ["settings.json"])
+        try expectEqual(names(dir), ["settings.json"])
     }
 
     // A failed copy of a file that does not parse logs only the failure, and nothing is
-    // saved. The edit still changes the settings.
+    // saved. The edit still changes the settings, so the store says that it saves nothing, until
+    // the copy works.
     @Test func aFailedCopyOfAFileThatDoesNotParseLogsOnlyTheFailure() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
@@ -698,13 +702,19 @@ struct SettingsStoreTests {
         try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: false)
         let log = Recorder<StoreEvent>()
         let store = await openStore(file, log)
-        #expect(try await store.edit { $0.terminalApp = .warp } == warp)
+        try await expectEqual(store.edit { $0.terminalApp = .warp }, warp)
         let error = FileError.system(.copy(to: path(copy)), path: path(file), code: EISDIR)
-        #expect(
-            log.values == [
+        expectEqual(
+            log.values,
+            [
                 .copyFailed(file: path(file), copy: path(copy), what: "the settings", error: error)
             ])
-        #expect(try text(file) == "{ no")
+        try expectEqual(text(file), "{ no")
+        #expect(store.savesOff)
+        try FileManager.default.removeItem(at: copy)
+        try await store.edit { $0.rowFlash = false }
+        #expect(!store.savesOff)
+        try expectEqual(text(copy), "{ no")
     }
 
     // A raw value with no JSON form makes a file of a later version a file that does not parse:
@@ -717,8 +727,8 @@ struct SettingsStoreTests {
         let stored = #"{"keys":{"open:mod":1e400},"version":2}"#
         try write(stored, file)
         try await openStore(file).edit { $0.pollSeconds = 5 }
-        #expect(try names(dir) == ["settings.json", "settings.json.unreadable"])
-        #expect(try text(dir.appending(path: "settings.json.unreadable")) == stored)
+        try expectEqual(names(dir), ["settings.json", "settings.json.unreadable"])
+        try expectEqual(text(dir.appending(path: "settings.json.unreadable")), stored)
     }
 
     // The store keeps one copy. The new copy replaces an old copy.
@@ -733,8 +743,8 @@ struct SettingsStoreTests {
         let copy = dir.appending(path: "settings.json.unreadable")
         try write("old", copy)
         try await openStore(file).edit { $0.terminalApp = .warp }
-        #expect(try text(copy) == stored)
-        #expect(try names(dir) == ["settings.json", "settings.json.unreadable"])
+        try expectEqual(text(copy), stored)
+        try expectEqual(names(dir), ["settings.json", "settings.json.unreadable"])
     }
 
     // The load logs the keys whose values the settings do not keep, in one line.
@@ -751,7 +761,7 @@ struct SettingsStoreTests {
         let log = Recorder<StoreEvent>()
         _ = await openStore(file, log)
         let keys = ["pollSeconds", "slashCommands", "terminalFont"]
-        #expect(log.values == [.defaulted(file: path(file), keys: keys)])
+        expectEqual(log.values, [.defaulted(file: path(file), keys: keys)])
         // A good file logs nothing.
         let good: JSONValue = ["terminalApp": "warp", "version": 1]
         try JSONFile.write(try JSONFile.encode(good), to: file)
@@ -776,7 +786,7 @@ struct SettingsStoreTests {
         ] {
             try write(stored, file)
             try await openStore(file).edit { $0.pollSeconds = 5 }
-            #expect(try names(dir) == ["settings.json", name])
+            try expectEqual(names(dir), ["settings.json", name])
             try FileManager.default.removeItem(at: dir.appending(path: name))
         }
     }
@@ -815,11 +825,11 @@ struct SettingsStoreTests {
         await waitUntil { steps.all == ["edit 1", "edit 2"] }
         // The write of the second edit waits at the gate, so the quit waits too.
         try #require(await gate.waitUntilWriting())
-        #expect(steps.all == ["edit 1", "edit 2"])
+        expectEqual(steps.all, ["edit 1", "edit 2"])
         gate.open()
         await quit.value
-        #expect(steps.all == ["edit 1", "edit 2", "quit"])
-        #expect(field(try readSaved(file), "pollSeconds") == 10)
+        expectEqual(steps.all, ["edit 1", "edit 2", "quit"])
+        expectEqual(field(try readSaved(file), "pollSeconds"), 10)
         _ = try await (first.value, second.value)
     }
 }

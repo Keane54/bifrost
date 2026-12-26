@@ -78,9 +78,9 @@ struct FrameClockTests {
         rig.relay.post(CheckedBatch(ops: panelOps("main", text: "hi")), generation: 1, bytes: 1)
         #expect(await waitUntil { rig.ticker.isRunning })
         rig.ticker.fire()
-        #expect(rig.text == "hi")
+        expectEqual(rig.text, "hi")
         #expect(!rig.ticker.isRunning)
-        #expect(rig.ticker.starts == 1)
+        expectEqual(rig.ticker.starts, 1)
     }
 
     @Test func twoBatchesBeforeAFrameApplyInOneFlush() async {
@@ -89,9 +89,9 @@ struct FrameClockTests {
         rig.relay.post(CheckedBatch(ops: panelOps("main", text: "first")), generation: 1, bytes: 1)
         rig.relay.post(CheckedBatch(ops: [.setText(3, "second")]), generation: 1, bytes: 1)
         #expect(await waitUntil { rig.ticker.isRunning })
-        #expect(rig.ticker.starts == 1)
+        expectEqual(rig.ticker.starts, 1)
         rig.ticker.fire()
-        #expect(rig.text == "second")
+        expectEqual(rig.text, "second")
         #expect(!rig.ticker.isRunning)
     }
 
@@ -102,7 +102,7 @@ struct FrameClockTests {
         rig.relay.post(CheckedBatch(ops: [.setText(3, "stale")]), generation: 1, bytes: 1)
         #expect(await waitUntil { rig.ticker.isRunning })
         rig.ticker.fire()
-        #expect(outline(rig.mirror.root) == before)
+        expectEqual(outline(rig.mirror.root), before)
         #expect(!rig.ticker.isRunning)
     }
 
@@ -117,14 +117,14 @@ struct FrameClockTests {
         rig.relay.post(CheckedBatch(ops: [.setText(3, "four")]), generation: 2, bytes: 1)
         #expect(await waitUntil { rig.ticker.isRunning })
         rig.ticker.fire()
-        #expect(outline(rig.mirror.root) == before)
+        expectEqual(outline(rig.mirror.root), before)
         // Nothing a frame can do until the reset, so the ticker stops.
         #expect(!rig.ticker.isRunning)
         rig.reset(2, panelOps("main", text: "two"))
-        #expect(rig.text == "two")
+        expectEqual(rig.text, "two")
         #expect(rig.ticker.isRunning)
         rig.ticker.fire()
-        #expect(rig.text == "four")
+        expectEqual(rig.text, "four")
         #expect(!rig.ticker.isRunning)
     }
 
@@ -149,17 +149,17 @@ struct FrameClockTests {
         rig.clock.remove(rig.token)
         let relay = wakingRelay(rig.clock)
         _ = rig.clock.add(relay, to: rig.mirror)
-        #expect(rig.mirror.generation == 0)
-        #expect(rig.text == "old run")
+        expectEqual(rig.mirror.generation, 0)
+        expectEqual(rig.text, "old run")
         relay.post(CheckedBatch(ops: [.setText(3, "new run")]), generation: 1, bytes: 1)
         #expect(await waitUntil { rig.ticker.isRunning })
         rig.ticker.fire()
-        #expect(rig.text == "old run")
+        expectEqual(rig.text, "old run")
         #expect(!rig.ticker.isRunning)
         rig.reset(1, panelOps("main", text: "snapshot"))
-        #expect(rig.text == "snapshot")
+        expectEqual(rig.text, "snapshot")
         rig.ticker.fire()
-        #expect(rig.text == "new run")
+        expectEqual(rig.text, "new run")
         #expect(!rig.ticker.isRunning)
     }
 
@@ -181,8 +181,8 @@ struct FrameClockTests {
         relay.post(CheckedBatch(ops: [.setText(3, "four")]), generation: 1, bytes: 1)
         #expect(await waitUntil { ticker.isRunning })
         ticker.fire()
-        #expect(mirror.panel("main")?.children.first?.children.first?.text == "one")
-        #expect(resets.value == 1)
+        expectEqual(mirror.panel("main")?.children.first?.children.first?.text, "one")
+        expectEqual(resets.value, 1)
         #expect(!ticker.isRunning)
         relay.post(CheckedBatch(ops: [.setText(3, "five")]), generation: 1, bytes: 1)
         #expect(!relay.hasPending)
@@ -191,8 +191,8 @@ struct FrameClockTests {
         relay.post(CheckedBatch(ops: [.setText(3, "six")]), generation: 2, bytes: 1)
         #expect(await waitUntil { ticker.isRunning })
         ticker.fire()
-        #expect(mirror.panel("main")?.children.first?.children.first?.text == "six")
-        #expect(resets.value == 1)
+        expectEqual(mirror.panel("main")?.children.first?.children.first?.text, "six")
+        expectEqual(resets.value, 1)
     }
 
     // With no window to follow, a start gives one frame through a hop of the main queue and
@@ -207,6 +207,6 @@ struct FrameClockTests {
         #expect(await waitUntil { frames.value == 1 })
         #expect(!ticker.isRunning)
         await Task.yield()
-        #expect(frames.value == 1)
+        expectEqual(frames.value, 1)
     }
 }

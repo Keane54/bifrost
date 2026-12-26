@@ -33,6 +33,7 @@ private final class FakeSlack {
     var own: String?
     var refusal: String?
     var stuck = false
+    var disconnecting = false
     var given: [String?] = []
 
     var links: ModulesLinks {
@@ -42,6 +43,7 @@ private final class FakeSlack {
                 row: { self.row }, connect: { self.pressed.append("connect") },
                 cancel: { self.pressed.append("cancel") },
                 disconnect: { self.pressed.append("disconnect") },
+                isDisconnecting: { self.disconnecting },
                 ownClientID: { self.own },
                 setOwnClientID: { clientID in
                     self.given.append(clientID)
@@ -60,6 +62,8 @@ private struct SlackElement {
     let value: String?
 
     func shows(_ text: String) -> Bool { label == text || value == text }
+
+    var isEnabled: Bool { object.isAccessibilityEnabled?() ?? false }
 
     func press() -> Bool { object.accessibilityPerformPress?() ?? false }
 }
@@ -189,15 +193,34 @@ struct SlackGroupTests {
                 #expect(shown.button(button) == nil, "row \(index): \(button)")
             }
             fake.pressed = []
-            #expect(shown.button(item.button)?.press() == true, "row \(index)")
-            #expect(fake.pressed == [item.link], "row \(index)")
+            expectEqual(shown.button(item.button)?.press(), true, "row \(index)")
+            expectEqual(fake.pressed, [item.link], "row \(index)")
         }
+    }
+
+    // A Disconnect can wait on Slack for a while, and the buttons that connect, disconnect or
+    // change the app are off until it's done.
+    @Test func theButtonsAreOffWhileADisconnectRuns() async throws {
+        let p = try await SettingsParts()
+        let fake = FakeSlack()
+        fake.row = .connected(workspace: "example-team")
+        p.model.links = SettingsLinks(modules: fake.links)
+        let shown = ShownSlack(p.model)
+        defer { shown.close() }
+        await shown.wait { shown.button(SlackRows.ownApp) != nil }
+        expectEqual(shown.button(SlackRows.ownApp)?.press(), true)
+        let buttons = [SlackRows.disconnectButton, SlackRows.useThisAppButton]
+        await shown.wait { buttons.allSatisfy { shown.button($0)?.isEnabled == true } }
+        fake.disconnecting = true
+        await shown.wait { buttons.allSatisfy { shown.button($0)?.isEnabled == false } }
+        fake.disconnecting = false
+        await shown.wait { buttons.allSatisfy { shown.button($0)?.isEnabled == true } }
     }
 
     // Only a build with the module host shows the group, and the search finds it by its heading
     // there. The links' default is no account, which reads as not connected.
     @Test func theGroupShowsOnlyWithTheHost() async throws {
-        #expect(ModulesLinks.none.slack.row() == .notConnected(problem: nil))
+        expectEqual(ModulesLinks.none.slack.row(), .notConnected(problem: nil))
         let p = try await SettingsParts()
         let fake = FakeSlack()
         fake.available = false
@@ -231,7 +254,7 @@ struct SlackGroupTests {
             "For a Slack app you've made for your workspace, with PKCE and token "
             + "rotation on and bifrost-dev://slack-auth as a redirect URL. Bifrost then reads at "
             + "your app's own limits."
-        #expect(SlackRows.ownAppHint(redirect: FakeSlack.redirect) == hint)
+        expectEqual(SlackRows.ownAppHint(redirect: FakeSlack.redirect), hint)
         #expect(ModulesLinks.none.slack.redirect == nil)
         let p = try await SettingsParts()
         let fake = FakeSlack()
@@ -248,20 +271,20 @@ struct SlackGroupTests {
         for text in [hint, using, changing] { #expect(!shown.shows(text), "\(text)") }
         #expect(shown.button(use) == nil && shown.field("Client ID") == nil)
 
-        #expect(shown.button(open)?.press() == true)
+        expectEqual(shown.button(open)?.press(), true)
         await shown.wait { shown.shows(hint) && shown.button(use) != nil }
-        #expect(shown.field("Client ID")?.stringValue == "")
+        expectEqual(shown.field("Client ID")?.stringValue, "")
         #expect(shown.button(back) == nil)
         #expect(!shown.shows(changing) && !shown.shows(using))
         fake.row = .connected(workspace: "example-team")
         await shown.wait { shown.shows(changing) }
         fake.own = "1234.5678"
         await shown.wait { shown.shows(using) && shown.button(back) != nil }
-        #expect(shown.field("Client ID")?.stringValue == "1234.5678")
+        expectEqual(shown.field("Client ID")?.stringValue, "1234.5678")
         fake.row = .waiting
         await shown.wait { !shown.shows(changing) }
 
-        #expect(shown.button(open)?.press() == true)
+        expectEqual(shown.button(open)?.press(), true)
         await shown.wait { !shown.shows(hint) }
         #expect(shown.shows(using))
         #expect(shown.button(use) == nil && shown.button(back) == nil)
@@ -286,32 +309,32 @@ struct SlackGroupTests {
         defer { shown.close() }
         let refusal =
             "That isn't a Slack client ID, which is two numbers with a dot between them."
-        #expect(SlackRows.notAClientID == refusal)
+        expectEqual(SlackRows.notAClientID, refusal)
         await shown.wait { shown.button(SlackRows.ownApp) != nil }
-        #expect(shown.button(SlackRows.ownApp)?.press() == true)
+        expectEqual(shown.button(SlackRows.ownApp)?.press(), true)
         await shown.wait { shown.field(SlackRows.clientIDLabel) != nil }
         let field = try #require(shown.field(SlackRows.clientIDLabel))
 
         fake.refusal = refusal
         shown.type("  12 34 ", into: field)
-        #expect(shown.button(SlackRows.useThisAppButton)?.press() == true)
+        expectEqual(shown.button(SlackRows.useThisAppButton)?.press(), true)
         await shown.wait { shown.shows(refusal) }
-        #expect(fake.given == ["12 34"])
+        expectEqual(fake.given, ["12 34"])
         #expect(fake.own == nil)
-        #expect(field.stringValue == "  12 34 ")
+        expectEqual(field.stringValue, "  12 34 ")
         shown.type(" 1234.5678", into: field)
         await shown.wait { !shown.shows(refusal) }
 
         fake.refusal = nil
         shown.enter(in: field)
         await shown.wait { shown.shows(SlackRows.usingOwnApp) }
-        #expect(fake.given == ["12 34", "1234.5678"])
+        expectEqual(fake.given, ["12 34", "1234.5678"])
         await shown.wait { field.stringValue == "1234.5678" }
         #expect(!shown.shows(refusal))
 
-        #expect(shown.button(SlackRows.useBifrostsAppButton)?.press() == true)
+        expectEqual(shown.button(SlackRows.useBifrostsAppButton)?.press(), true)
         await shown.wait { !shown.shows(SlackRows.usingOwnApp) }
-        #expect(fake.given == ["12 34", "1234.5678", nil])
+        expectEqual(fake.given, ["12 34", "1234.5678", nil])
         await shown.wait { field.stringValue.isEmpty }
         #expect(shown.button(SlackRows.useBifrostsAppButton) == nil)
         #expect(fake.pressed.isEmpty)
@@ -328,25 +351,36 @@ struct SlackGroupTests {
         fake.stuck = true
         p.model.modules.ownClientIDDraft = " 1234.5678 "
         await section.useOwnApp()
-        #expect(fake.given == ["1234.5678"])
+        expectEqual(fake.given, ["1234.5678"])
         #expect(fake.own == nil)
-        #expect(p.model.modules.ownClientIDDraft == " 1234.5678 ")
+        expectEqual(p.model.modules.ownClientIDDraft, " 1234.5678 ")
         #expect(p.model.modules.ownAppRefusal == nil)
         fake.stuck = false
         await section.useOwnApp()
-        #expect(fake.own == "1234.5678")
+        expectEqual(fake.own, "1234.5678")
         #expect(p.model.modules.ownClientIDDraft == nil)
 
         fake.stuck = true
         p.model.modules.ownClientIDDraft = "4321.8765"
         await section.useBifrostsApp()
-        #expect(fake.given == ["1234.5678", "1234.5678", nil])
-        #expect(fake.own == "1234.5678")
-        #expect(p.model.modules.ownClientIDDraft == "4321.8765")
+        expectEqual(fake.given, ["1234.5678", "1234.5678", nil])
+        expectEqual(fake.own, "1234.5678")
+        expectEqual(p.model.modules.ownClientIDDraft, "4321.8765")
         fake.stuck = false
         await section.useBifrostsApp()
         #expect(fake.own == nil)
         #expect(p.model.modules.ownClientIDDraft == nil)
+    }
+
+    // An ID that was typed and never used would look like the one in use at the next open.
+    @Test func closingSettingsForgetsATypedID() async throws {
+        let p = try await SettingsParts()
+        p.model.links = SettingsLinks(modules: FakeSlack().links)
+        p.model.modules.ownClientIDDraft = "1234"
+        await ModulesSection(model: p.model).useOwnApp()
+        p.model.windowClosed()
+        #expect(p.model.modules.ownClientIDDraft == nil)
+        #expect(p.model.modules.ownAppRefusal == nil)
     }
 
     // Bifrost's own client ID typed into the field is Bifrost's app, so Use this app goes as Use
@@ -361,13 +395,13 @@ struct SlackGroupTests {
         fake.stuck = true
         p.model.modules.ownClientIDDraft = " \(FakeSlack.bifrostID) "
         await section.useOwnApp()
-        #expect(fake.given == [nil])
-        #expect(fake.own == "1234.5678")
-        #expect(p.model.modules.ownClientIDDraft == " \(FakeSlack.bifrostID) ")
+        expectEqual(fake.given, [nil])
+        expectEqual(fake.own, "1234.5678")
+        expectEqual(p.model.modules.ownClientIDDraft, " \(FakeSlack.bifrostID) ")
 
         fake.stuck = false
         await section.useOwnApp()
-        #expect(fake.given == [nil, nil])
+        expectEqual(fake.given, [nil, nil])
         #expect(fake.own == nil)
         #expect(p.model.modules.ownClientIDDraft == nil)
         #expect(p.model.modules.ownAppRefusal == nil)
@@ -378,22 +412,23 @@ struct SlackGroupTests {
     // or whatever breaks it, with combining marks clipped to it.
     @Test func aWorkspaceNameIsCleanedAndOnOneLine() async throws {
         let dirty = "\u{202E}example\u{200B}-team\n\u{2066}"
-        #expect(SlackRows.connected(dirty) == "Connected to example-team.")
+        expectEqual(SlackRows.connected(dirty), "Connected to example-team.")
         // Characters that show nothing go too, and a name with nothing left says Slack.
-        #expect(SlackRows.connected("example\u{00AD}-team\u{2060}") == "Connected to example-team.")
+        expectEqual(
+            SlackRows.connected("example\u{00AD}-team\u{2060}"), "Connected to example-team.")
         let blanks = ["", "  ", "\u{2060}\u{00AD}\u{3164}\u{FFA0}\u{2028}\u{2029}", " \u{2064} "]
         for blank in blanks {
-            #expect(
-                SlackRows.connected(blank) == SlackRows.connectedToSlack,
+            expectEqual(
+                SlackRows.connected(blank), SlackRows.connectedToSlack,
                 "\(blank.unicodeScalars.map(\.value))")
         }
         // A long name is cut to 64 characters before it's ever laid out.
         let cut = String(repeating: "x", count: 64)
-        #expect(SlackRows.connected(String(repeating: "x", count: 100)) == "Connected to \(cut).")
+        expectEqual(SlackRows.connected(String(repeating: "x", count: 100)), "Connected to \(cut).")
         // The cut counts scalars, so a letter piled with marks can't stay whole however many it
         // has (Task 5 review, Minor 9).
         let piled = SlackRows.connected("a" + String(repeating: "\u{0301}", count: 300))
-        #expect(piled.unicodeScalars.count == "Connected to .".unicodeScalars.count + 64)
+        expectEqual(piled.unicodeScalars.count, "Connected to .".unicodeScalars.count + 64)
 
         let p = try await SettingsParts()
         let fake = FakeSlack()
@@ -415,8 +450,8 @@ struct SlackGroupTests {
         }
         let one = try height("example-team")
         let long = String(repeating: "example-team ", count: 40)
-        #expect(try height(long) == one)
-        #expect(try height("example\u{2028}team\u{2029}two") == one)
+        try expectEqual(height(long), one)
+        try expectEqual(height("example\u{2028}team\u{2029}two"), one)
 
         let marks = String(repeating: "a" + String(repeating: "\u{0316}", count: 40), count: 4)
         let loose = try ink(of: Text(verbatim: marks).font(style.font))
@@ -424,7 +459,7 @@ struct SlackGroupTests {
         let line = try ink(
             of: SlackLine(row: .connected(workspace: marks), style: style).font(style.font))
         #expect(line.inside > 0)
-        #expect(line.below == 0)
+        expectEqual(line.below, 0)
     }
 }
 

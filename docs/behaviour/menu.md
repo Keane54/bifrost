@@ -104,7 +104,10 @@ and open a submenu under the pointer:
   an enabled row, and releasing on it chooses it.
 - You can also press, drag and release: the highlight follows the pointer during the drag, and the
   release chooses the row under the pointer, whether the press started on a row or on the button
-  that opened the menu. A release that isn't over a row chooses nothing.
+  that opened the menu. A release that isn't over a row chooses nothing, and neither does one within
+  6 points of the right-click that opened the menu, or on its button, as the menu can lie there.
+- When a row leaves the open menu, the highlight and the open submenu stay with their own rows. If
+  it's the highlighted row that left, nothing is highlighted.
 - A field takes the focus when the keys reach it or when you click it. While it has the focus it
   takes the typed text and the keys that edit it (the arrows to the sides, Home, End, Space and
   Backspace), and the pointer doesn't move the highlight away from it. Up and Down leave the

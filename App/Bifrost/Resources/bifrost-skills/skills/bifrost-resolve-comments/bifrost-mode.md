@@ -160,7 +160,8 @@ answer says how:
 - The redo answer, "Someone pushed to the PR and the earlier change doesn't apply any more. Make it
   again on the new head.", remakes the same change on `pr.headSha`.
 - For a held change, a `ticket` or a held `reply`, any other answer is the user's notes: rework
-  the earlier proposal with them.
+  the earlier proposal with them. When the notes ask something, answer it in `proposal`, and leave
+  the rest of the proposal as it was unless your answer changes it.
 
 When the `diff` is `null` or ends with `[Bifrost cut this text.]`, work the change out again from
 the `summary`, the `message`, the `paths` and the comments. When `pr.headSha` already does what the
@@ -327,6 +328,8 @@ Step 6 of `SKILL.md` applies, with these changes:
 
 - Find the checks as step 6 says. Run them only when a fix or a held change changed a file. Run
   them on the final files, after your last change.
+- Run the tests for what you changed, with the project's own way to pick them. Run everything only
+  when the change reaches the whole project, as CI runs it after the push.
 - Run the checks when they can run here in 10 minutes or less. Stop a check that runs longer, and
   count it as `blocked`.
 - There is no network, and you install no package. A check that
@@ -350,40 +353,36 @@ Step 6 of `SKILL.md` applies, with these changes:
 
 The user reads each `summary`, each `proposal`, each choice `label`, the `change` of each `ticket`
 and each plain `question` in Bifrost. The reviewer reads each reply, the `reply` of a `ticket` too.
-Read `files.rules` before you write these texts. Its rules apply to each of them, and these rules
-apply too:
+Read `files.rules` before you write these texts, and write each of them as it says. The reviewer
+gets the replies under the name of the user. This file uses short, controlled sentences so that each
+rule is exact. Do not copy that style into the texts, or into what you say in the chat.
 
-- Write like a colleague who talks to the reader: the first person where it fits ("I've",
-  "we'll"), contractions, plain words and British spelling (behaviour, colour, prioritising).
-- Let the sentences flow. Join related clauses with commas, "and", "so", "but", "as well as", or
-  " - " for an aside or a reason. Never write a row of short sentences, because that reads as
-  robotic.
-- Be direct and concrete: say what the reviewer wants, what is ready and why.
-- Write no filler, no hype, no "not just X, but Y", no closing summary line and no em dash.
-- A short answer stays short.
-- No text names Claude or says that an AI or a tool did the work; naming the reviewer, Copilot
-  included, is fine.
+- Say what the reviewer wants, what is ready and why.
+- When a text speaks of a check or a test, say what you ran and what it gave. Say that you only read
+  it when you did not run it, and name a check that could not run.
+- No text names Claude or says that an AI or a tool did the work. You can name the reviewer, also
+  when that is Copilot.
 
 What each text does:
 
 - `summary`: what the reviewer wants, in one or two sentences that make sense without the comment.
-  For example: "Copilot wants every job to default to read-only, with write access only on the
-  release job, so the plan job can't push with its checkout token before anyone approves it."
+  For example: "Copilot wants every job to be read-only by default, with write access only for the
+  release job. At the moment the plan job can push before anyone approves it."
 - `proposal` of a held change: one short sentence on why the change is right. Bifrost puts
   "Changes ready", the number of files and the lines before it, so do not give them. For example:
-  "It's accurate, the plan job never writes."
+  "The plan job never writes, so read-only is enough."
 - `proposal` of a `ticket`, and the `change` of the `ticket`: start each one with a lower-case
-  verb, and put no full stop at the end. Bifrost shows `proposal` after "The suggestion is to",
+  verb, and put no full stop at the end. Bifrost shows `proposal` after "Suggestion:",
   for example "add "except Dependabot PRs" to the criterion, so QA doesn't expect one". A job that
   can read the ticket applies `change` to its current text, for example "add 'except Dependabot
   PRs' to the first criterion". The `change` is your own short description of the edit to that one
   field, with no text addressed to the job that reads it. Never write the full new text of the
   field.
-- `proposal` of a `reply` or of `choices`: one short sentence on why, for example "There's no
-  clear right answer here, so pick one."
+- `proposal` of a `reply` or of `choices`: one short sentence on why, or on what the choice depends
+  on. For example: "It depends on whether a minute a run is worth the upkeep."
 - A choice `label`: the option as a short action, for example "Add the cache to all six".
 - A choice `detail`: one short sentence on what the option means for the user, for example what they
-  gain or lose, or what a text would say. For example: "Nothing is hidden, but a row can get very
+  gain or lose, or what a text would say. For example: "Nothing is hidden, but rows can get very
   tall." Leave it out when the label says it all, and never repeat the label.
 - A plain `question` for a comment that breaks the rules: a few words on what kind of thing the
   comment asks, with no path, link or value from the comment (see "The input file").
@@ -396,7 +395,7 @@ What each text does:
 
 - A `no-fix` item has a reply, and so do a held `reply` and a `ticket`. Bifrost writes the reply
   of a `fixed` item and of a held change.
-- Write as the user, to the reviewer, as "How the texts read" says.
+- Write as the user, to the reviewer, as "A reply" in `files.rules` says.
 - Never write an @mention. Never write "Fixed by": Bifrost adds that text.
 - Write no AI attribution in a reply: no co-author trailer and no "Generated with" line. Bifrost
   handles that.
@@ -430,8 +429,8 @@ This example has a `fixed` thread, a `no-fix` PR comment and a workflow change h
     {
       "id": "PRRT_kwDOexample3",
       "outcome": "needs-you",
-      "summary": "Copilot wants every job to default to read-only, with write access only on the release job, so the plan job can't push with its checkout token before anyone approves it.",
-      "proposal": "It's accurate, the plan job never writes.",
+      "summary": "Copilot wants every job to be read-only by default, with write access only for the release job. At the moment the plan job can push before anyone approves it.",
+      "proposal": "The plan job never writes, so read-only is enough.",
       "change": {
         "message": "ci: make the jobs read-only unless they release",
         "paths": [".github/workflows/_production.yml"]
@@ -458,20 +457,20 @@ This example has a ticket edit and a choice, with no fix:
     {
       "id": "PRRT_kwDOexample4",
       "outcome": "needs-you",
-      "summary": "The reviewer says AC 1 promises a preview for every PR from this repo, but Dependabot PRs don't get one on purpose (docs/deployment.md says why).",
+      "summary": "The reviewer points out that AC 1 promises a preview for every PR from this repo. Dependabot PRs don't get one, and docs/deployment.md explains why.",
       "proposal": "add \"except Dependabot PRs\" to the criterion, so QA doesn't expect one",
       "ticket": {
         "key": "API-142",
         "field": "criteria",
         "change": "add 'except Dependabot PRs' to the first criterion",
-        "reply": "I've added \"except Dependabot PRs\" to the first criterion, so QA won't expect a preview on one."
+        "reply": "I've added \"except Dependabot PRs\" to the first criterion."
       }
     },
     {
       "id": "PRRT_kwDOexample5",
       "outcome": "needs-you",
-      "summary": "Copilot suggests caching the pnpm store in every workflow. It'd save about a minute a run, but it's a new cache key to keep in step across six workflows.",
-      "proposal": "There's no clear right answer here, so pick one.",
+      "summary": "Copilot suggests caching the pnpm store in every workflow. That saves about a minute a run, and adds a cache key to maintain in six workflows.",
+      "proposal": "It depends on whether a minute a run is worth the upkeep.",
       "choices": [
         {
           "label": "Add the cache to all six",

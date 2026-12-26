@@ -144,7 +144,6 @@
               "diffSide": "RIGHT",
               "viewerCanReply": true,
               "viewerCanResolve": true,
-              "viewerCanUnresolve": false,
               "comments": {
                 "pageInfo": {
                   "hasNextPage": false,

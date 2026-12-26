@@ -18,7 +18,7 @@ private func fake(sizeWorks: Bool = true) -> FakeProcessInspector {
 struct SessionSizeTextTests {
     @Test("the device path is read and ?? and other text are refused")
     func theDevice() {
-        #expect(SessionSizeText.device(name: "ttys012") == "/dev/ttys012")
+        expectEqual(SessionSizeText.device(name: "ttys012"), "/dev/ttys012")
         #expect(SessionSizeText.device(name: "??") == nil)
         #expect(SessionSizeText.device(name: "") == nil)
         #expect(SessionSizeText.device(name: "../etc") == nil)
@@ -26,7 +26,7 @@ struct SessionSizeTextTests {
 
     @Test("rows are read before columns")
     func theSize() {
-        #expect(SessionSizeText.size(rows: 32, cols: 120) == TerminalSize(cols: 120, rows: 32))
+        expectEqual(SessionSizeText.size(rows: 32, cols: 120), TerminalSize(cols: 120, rows: 32))
         #expect(SessionSizeText.size(rows: 0, cols: 0) == nil)
         #expect(SessionSizeText.size(rows: 32, cols: 1001) == nil)
         #expect(SessionSizeText.size(rows: 1001, cols: 80) == nil)
@@ -36,10 +36,10 @@ struct SessionSizeTextTests {
     // the open never waits. No child process gets the descriptor.
     @Test func theDeviceOpensReadOnlyAndNeverAsTheControllingTerminal() {
         let flags = SystemProcessInspector.deviceOpenFlags
-        #expect(flags & O_ACCMODE == O_RDONLY)
-        #expect(flags & O_NOCTTY == O_NOCTTY)
-        #expect(flags & O_NONBLOCK == O_NONBLOCK)
-        #expect(flags & O_CLOEXEC == O_CLOEXEC)
+        expectEqual(flags & O_ACCMODE, O_RDONLY)
+        expectEqual(flags & O_NOCTTY, O_NOCTTY)
+        expectEqual(flags & O_NONBLOCK, O_NONBLOCK)
+        expectEqual(flags & O_CLOEXEC, O_CLOEXEC)
     }
 }
 
@@ -61,31 +61,32 @@ struct SessionSizeReaderTests {
     @Test func theDeviceOfThePidThenTheSizeOfTheDevice() async {
         let inspector = fake()
         let reader = SessionSizeReader(inspector: inspector)
-        #expect(await reader.read(pid: 672) == TerminalSize(cols: 120, rows: 32))
-        #expect(inspector.calls == [.terminalDevice(672), .terminalSize("/dev/ttys012")])
+        await expectEqual(reader.read(pid: 672), TerminalSize(cols: 120, rows: 32))
+        expectEqual(inspector.calls, [.terminalDevice(672), .terminalSize("/dev/ttys012")])
     }
 
     @Test func noTTYGivesNoSize() async {
         let inspector = FakeProcessInspector(device: nil, size: TerminalSize(cols: 120, rows: 32))
         let reader = SessionSizeReader(inspector: inspector)
         #expect(await reader.read(pid: 672) == nil)
-        #expect(inspector.calls == [.terminalDevice(672)])
+        expectEqual(inspector.calls, [.terminalDevice(672)])
     }
 
     @Test func aFailedSizeReadGivesNoSize() async {
         let inspector = fake(sizeWorks: false)
         let reader = SessionSizeReader(inspector: inspector)
         #expect(await reader.read(pid: 5) == nil)
-        #expect(inspector.calls == [.terminalDevice(5), .terminalSize("/dev/ttys012")])
+        expectEqual(inspector.calls, [.terminalDevice(5), .terminalSize("/dev/ttys012")])
     }
 
     @Test func eachReadReadsTheDeviceAgain() async {
         let inspector = fake()
         let reader = SessionSizeReader(inspector: inspector)
-        #expect(await reader.read(pid: 5) == TerminalSize(cols: 120, rows: 32))
-        #expect(await reader.read(pid: 5) == TerminalSize(cols: 120, rows: 32))
-        #expect(
-            inspector.calls == [
+        await expectEqual(reader.read(pid: 5), TerminalSize(cols: 120, rows: 32))
+        await expectEqual(reader.read(pid: 5), TerminalSize(cols: 120, rows: 32))
+        expectEqual(
+            inspector.calls,
+            [
                 .terminalDevice(5), .terminalSize("/dev/ttys012"),
                 .terminalDevice(5), .terminalSize("/dev/ttys012"),
             ])
@@ -98,7 +99,7 @@ struct SessionSizeReaderTests {
         _ = await reader.read(pid: 5)
         inspector.device = "/dev/ttys013"
         _ = await reader.read(pid: 5)
-        #expect(inspector.calls.last == .terminalSize("/dev/ttys013"))
+        expectEqual(inspector.calls.last, .terminalSize("/dev/ttys013"))
     }
 
     // The reads run off the main actor, also with a fake inspector.
@@ -106,7 +107,7 @@ struct SessionSizeReaderTests {
         let inspector = fake()
         let reader = SessionSizeReader(inspector: inspector)
         _ = await reader.read(pid: 5)
-        #expect(inspector.mainThreadCalls == 0)
+        expectEqual(inspector.mainThreadCalls, 0)
     }
 }
 
@@ -188,9 +189,9 @@ struct SessionSizeWatcherTests {
         rig.watcher.poke("chat:a")
         #expect(rig.log.reads.isEmpty)
         await rig.fire(150)
-        #expect(rig.log.reads == [5])
-        #expect(rig.log.emits.map(\.view) == ["chat:a"])
-        #expect(rig.log.emits.map(\.size) == [size1])
+        expectEqual(rig.log.reads, [5])
+        expectEqual(rig.log.emits.map(\.view), ["chat:a"])
+        expectEqual(rig.log.emits.map(\.size), [size1])
     }
 
     @Test func onlyAChangedSizeEmits() async {
@@ -200,9 +201,9 @@ struct SessionSizeWatcherTests {
             rig.watcher.poke("chat:a")
             await rig.fire(200)
         }
-        #expect(rig.log.reads.count == 3)
-        #expect(rig.log.emits.map(\.view) == ["chat:a", "chat:a"])
-        #expect(rig.log.emits.map(\.size) == [size1, size2])
+        expectEqual(rig.log.reads.count, 3)
+        expectEqual(rig.log.emits.map(\.view), ["chat:a", "chat:a"])
+        expectEqual(rig.log.emits.map(\.size), [size1, size2])
     }
 
     // A view with no pid reads nothing. After forget, the same size emits again.
@@ -215,17 +216,17 @@ struct SessionSizeWatcherTests {
         rig.reads.pid = 7
         rig.watcher.poke("chat:a")
         await rig.fire(200)
-        #expect(rig.log.emits.count == 1)
+        expectEqual(rig.log.emits.count, 1)
         rig.watcher.forget("chat:a")
         rig.watcher.poke("chat:a")
         await rig.fire(200)
-        #expect(rig.log.emits.count == 2)
+        expectEqual(rig.log.emits.count, 2)
         // A poke before forget gives no read: the next poke is the only read after it.
         rig.watcher.poke("chat:a")
         rig.watcher.forget("chat:a")
         rig.watcher.poke("chat:a")
         await rig.fire(200)
-        #expect(rig.log.reads.count == 3)
+        expectEqual(rig.log.reads.count, 3)
     }
 
     // A poke and a forget in the timer of a read: the read of the forgotten poke never runs, and
@@ -238,8 +239,8 @@ struct SessionSizeWatcherTests {
         rig.watcher.forget("chat:a")
         rig.watcher.poke("chat:a")
         await rig.fire(200)
-        #expect(rig.log.reads.count == 2)
-        #expect(rig.log.emits.count == 2)
+        expectEqual(rig.log.reads.count, 2)
+        expectEqual(rig.log.emits.count, 2)
     }
 
     // A poke during a read gives one more read after it, never a second read at the same time.
@@ -253,12 +254,12 @@ struct SessionSizeWatcherTests {
         await waitUntil { rig.log.reads.count == 1 }
         rig.watcher.poke("chat:a")
         await rig.fire(200)
-        #expect(rig.log.reads.count == 1)
+        expectEqual(rig.log.reads.count, 1)
         rig.release(size1)
         // The end of the read pokes again: one more read after the debounce.
         await rig.fire(200)
-        #expect(rig.log.reads.count == 2)
-        #expect(rig.log.emits.map(\.size) == [size1, size2])
+        expectEqual(rig.log.reads.count, 2)
+        expectEqual(rig.log.emits.map(\.size), [size1, size2])
     }
 
     // A read that ends after forget of its view emits nothing, and the next poke reads again.
@@ -277,7 +278,7 @@ struct SessionSizeWatcherTests {
         #expect(rig.log.emits.isEmpty)
         rig.watcher.poke("chat:a")
         await rig.fire(200)
-        #expect(rig.log.emits.map(\.size) == [size2])
+        expectEqual(rig.log.emits.map(\.size), [size2])
     }
 
     @Test func theDefaultDebounceIs150ms() async {
@@ -286,6 +287,6 @@ struct SessionSizeWatcherTests {
         await rig.step(149)
         #expect(rig.log.reads.isEmpty)
         await rig.fire(1)
-        #expect(rig.log.reads == [5])
+        expectEqual(rig.log.reads, [5])
     }
 }

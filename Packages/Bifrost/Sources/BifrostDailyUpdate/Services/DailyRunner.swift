@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 import OSLog
 
@@ -8,8 +7,8 @@ import OSLog
 // 1. With no ticket source and no merged PRs there is nothing to read.
 // 2. A new folder under runs/ with mode 0700, named by the UTC start time. The newest keptRuns
 //    folders stay.
-// 3. The merged PRs through gh, when the setting is on. A failure goes to the Event log, and the
-//    run goes on with no PRs.
+// 3. The merged PRs through gh, when the setting is on. With a board to read, a failure costs the
+//    drafts only the PRs, and they say so. With none, the run fails before claude runs.
 // 4. The probe of the MCP servers (InventoryReader). It comes after gh, so its tool list is as
 //    new as it can be: the deny list of the run comes from it. A source that is not connected
 //    is left out when there are merged PRs to write from, and the drafts say so. With none, the
@@ -55,8 +54,9 @@ package final class DailyRunner {
 
     // skills is the skills plugin folder of the app. calendar gives the days and the time zone
     // of the periods of the areas; a test pins it. writerFolder is the empty folder that the writer
-    // runs in. It isn't in the layout, as the agent can tell its model where it runs and the home
-    // folder has the name of the user's account in it.
+    // runs in, and a suggestion of the style gets one beside it. It isn't in the layout, as the
+    // agent can tell its model where it runs and the home folder has the name of the user's account
+    // in it.
     package init(
         claude: ClaudeRunner, gh: GHCommand, git: WorkGit, layout: DailyLayout, writerFolder: URL,
         skills: URL, report: @escaping @MainActor (DailyRunEvent) -> Void,
@@ -73,10 +73,11 @@ package final class DailyRunner {
         self.calendar = calendar
     }
 
-    // Run with the settings and the state of now. The state gives the last send of each area.
-    package func run(_ settings: DailySettings, state: DailyState, now: Date) async
-        throws(RunFailure) -> DailyResult
-    {
+    // Run with the settings and the state of now. The state gives the last send of each area. With
+    // keepsAreas, work that's behind a draft already stays in the area of that draft.
+    package func run(
+        _ settings: DailySettings, state: DailyState, now: Date, keepsAreas: Bool = false
+    ) async throws(RunFailure) -> DailyResult {
         report(.started)
         let (clock, limit) = (clock, Self.limit)
         // The draft and the limit race in one group: the first that ends wins, and the cancel of
@@ -86,7 +87,7 @@ package final class DailyRunner {
         // after its programs ended. A cancel of the caller cancels the group in the same way.
         let first = await withTaskGroup(of: Result<DailyResult, RunFailure>?.self) { group in
             group.addTask {
-                await self.draftResult(settings, state: state, now: now)
+                await self.draftResult(settings, state: state, now: now, keepsAreas: keepsAreas)
             }
             // The limit gives nil, at its end or at a cancel.
             group.addTask {
@@ -95,6 +96,11 @@ package final class DailyRunner {
             }
             let first = await group.next() ?? nil
             group.cancelAll()
+            // At the limit, a draft that only lacked a last look at its sentences is still there.
+            if first == nil, !Task.isCancelled {
+                let late = await group.next() ?? nil
+                if case .success? = late { return late }
+            }
             return first
         }
         // No draft result: the limit came first, or the caller stopped the run.
@@ -114,23 +120,24 @@ package final class DailyRunner {
     // MARK: - The steps
 
     // The draft as a value, so the group of the run can race it with the limit.
-    private func draftResult(_ settings: DailySettings, state: DailyState, now: Date) async
-        -> Result<DailyResult, RunFailure>
-    {
+    private func draftResult(
+        _ settings: DailySettings, state: DailyState, now: Date, keepsAreas: Bool
+    ) async -> Result<DailyResult, RunFailure> {
         do throws(RunFailure) {
-            return .success(try await draft(settings, state: state, now: now))
+            return .success(
+                try await draft(settings, state: state, now: now, keepsAreas: keepsAreas))
         } catch {
             return .failure(error)
         }
     }
 
-    private func draft(_ settings: DailySettings, state: DailyState, now: Date) async
-        throws(RunFailure) -> DailyResult
-    {
+    private func draft(
+        _ settings: DailySettings, state: DailyState, now: Date, keepsAreas: Bool
+    ) async throws(RunFailure) -> DailyResult {
         // Somebody who picked repositories gets a draft of what they did in them. The rest of this
         // is for everybody else.
         if !settings.repos.isEmpty {
-            return try await fromWork(settings, state: state, now: now)
+            return try await fromWork(settings, state: state, now: now, keepsAreas: keepsAreas)
         }
         let server = settings.source.server
         if server == nil && !settings.mergedPrs { throw .nothingToRead }
@@ -146,12 +153,13 @@ package final class DailyRunner {
             throw .claudeFailed(Self.notPrepared)
         }
         try stopIfCancelled()
-        let prs = try await mergedPRs(settings, state: state, now: now)
+        let found = try await mergedPRs(settings, state: state, now: now)
+        let prs = found ?? []
         let inventory = await InventoryReader(claude: claude).read(in: folder)
         try stopIfCancelled()
         guard let inventory else { throw .claudeFailed(Self.noServers) }
         var settings = settings
-        var notices: [DailyNotice] = []
+        var notices = found == nil ? [DailyNotice(.pullRequestsMissing)] : []
         if let status = Inventory.problem(of: server, in: inventory) {
             guard !prs.isEmpty else {
                 throw .sourceUnavailable(server: server, status: status)
@@ -188,9 +196,9 @@ package final class DailyRunner {
 
     // The drafts out of the pieces of work: Git, GitHub and the board are read, then the writer
     // gets the pieces as text.
-    private func fromWork(_ settings: DailySettings, state: DailyState, now: Date) async
-        throws(RunFailure) -> DailyResult
-    {
+    private func fromWork(
+        _ settings: DailySettings, state: DailyState, now: Date, keepsAreas: Bool
+    ) async throws(RunFailure) -> DailyResult {
         let folder: URL
         let skills: URL
         do throws(FileError) {
@@ -212,27 +220,40 @@ package final class DailyRunner {
         let template = DraftTemplate(settings.format.template)
         // What the user left out today isn't sent, and stays on the list beside the draft.
         let out = Set(state.leftOut)
-        let pieces = reading.pieces.filter { !out.contains($0.id) }
+        var pieces = reading.pieces.filter { !out.contains($0.id) }
+        if keepsAreas {
+            for index in pieces.indices where pieces[index].area == nil {
+                pieces[index].area = areas.first { area in
+                    state.work[area.id]?.pieces.contains { $0.isSame(as: pieces[index]) } == true
+                }?.id
+            }
+        }
         let notes = state.notes.filter { note in areas.contains { $0.id == note.area } }
         let input = WriterInput(
-            .draft, settings: settings, areas: areas,
-            pieces: pieces + notes.filter { !out.contains($0.id) },
-            isLonger: state.isLonger)
+            .draft, settings: settings, areas: areas, pieces: pieces, isLonger: state.isLonger)
         var work: [String: AreaWork] = [:]
         var day = DayWork()
         var sent: [String] = []
         if input.pieces.isEmpty {
             // Nothing happened, and asking an agent wouldn't change that.
-            day.isEmpty = reading.pieces.isEmpty
+            day.isEmpty = reading.pieces.isEmpty && notes.isEmpty
             for area in areas {
                 work[area.id] = AreaWork(sentences: DraftBuilder.quiet(template.headings))
             }
         } else {
-            let written = try await writer(skills).write(
+            let written = try await writer(skills, in: writerFolder).write(
                 input, model: settings.model, refused: state.refusedAgent)
             sent = written.sent
             for area in areas { work[area.id] = written.builder.work(of: area.id) }
             day.unplaced = written.builder.pieces.filter { $0.area == nil }
+        }
+        // What the user typed in goes in as they typed it, and the agent doesn't get it.
+        for note in notes where !out.contains(note.id) {
+            guard let area = note.area else { continue }
+            work[area]?.pieces.append(note)
+            work[area]?.add(notes: [
+                DraftSentence(id: note.id, heading: 0, text: note.what, work: [note.id])
+            ])
         }
         for piece in (reading.pieces + notes).filter({ out.contains($0.id) }) + reading.rest {
             if let area = piece.area, work[area] != nil {
@@ -254,10 +275,9 @@ package final class DailyRunner {
         return result
     }
 
-    private func writer(_ skills: URL) -> DraftWriter {
+    private func writer(_ skills: URL, in folder: URL) -> DraftWriter {
         DraftWriter(
-            run: WriterRun(claude: claude, folder: writerFolder), skills: skills,
-            report: report)
+            run: WriterRun(claude: claude, folder: folder), skills: skills, report: report)
     }
 
     // Write an area again from the work that's behind its draft, or only one heading of it. Nothing
@@ -266,20 +286,23 @@ package final class DailyRunner {
         _ settings: DailySettings, area: WorkArea, heading: Int?, work: AreaWork,
         leftOut: [String], isLonger: Bool, refused: String?
     ) async throws(RunFailure) -> (work: AreaWork, sent: [String]) {
+        let pieces = work.pieces.filter { !leftOut.contains($0.id) && $0.kind != .said }
+        // With only the user's own words in it, there's nothing to write again.
+        if pieces.isEmpty { return (work, []) }
+        let part = work.sentences.filter { heading == nil || $0.heading == heading }
         var task = WriterInput.Task.draft
         if let heading {
-            let before = work.sentences.filter { $0.heading == heading }.map(\.text)
+            let before = part.filter { !work.isNote($0) }.map(\.text)
             task = .part(area: area.id, heading: heading, before: before)
         }
         let input = WriterInput(
             task, settings: settings, areas: [area],
-            pieces: Array(
-                work.pieces.filter { !leftOut.contains($0.id) }.prefix(PieceBuilder.most)),
-            isLonger: isLonger)
+            pieces: Array(pieces.prefix(PieceBuilder.most)), isLonger: isLonger)
         do throws(RunFailure) {
-            let written = try await writer(skills).write(
+            let written = try await writer(skills, in: writerFolder).write(
                 input, model: settings.model, refused: refused)
             var new = written.builder.work(of: area.id, only: heading)
+            new.add(notes: part.filter(work.isNote))
             // The list stays as long as it was.
             new.pieces = work.pieces
             report(.rewritten)
@@ -295,7 +318,9 @@ package final class DailyRunner {
         _ settings: DailySettings, refused: String?
     ) async throws(RunFailure) -> String {
         do throws(RunFailure) {
-            let style = try await writer(skills).style(
+            // A draft can be on its way, and each run clears its folder first.
+            let folder = writerFolder.appendingPathExtension("style")
+            let style = try await writer(skills, in: folder).style(
                 from: settings.allExamples, model: settings.model, refused: refused)
             report(.styleMade)
             return style
@@ -307,10 +332,10 @@ package final class DailyRunner {
 
     // MARK: - From the board and the merged PRs
 
-    // The merged PRs since the earliest start of the areas, or none when the setting is off or
-    // gh fails. A failure of gh goes to the Event log.
+    // The merged PRs since the earliest start of the areas, or none when the setting is off. When
+    // gh fails it's nil, and with no board to read either, there's nothing to write from.
     private func mergedPRs(_ settings: DailySettings, state: DailyState, now: Date) async
-        throws(RunFailure) -> [MergedPR]
+        throws(RunFailure) -> [MergedPR]?
     {
         guard settings.mergedPrs else { return [] }
         let since = RunInput.earliestSince(settings, state: state, now: now, calendar: calendar)
@@ -321,8 +346,9 @@ package final class DailyRunner {
             report(.pullRequestsRead)
             return prs
         case .failure(let error):
+            guard settings.source.server != nil else { throw .gitHubMissing(error) }
             report(.pullRequestsMissing(error))
-            return []
+            return nil
         }
     }
 
@@ -347,10 +373,10 @@ package final class DailyRunner {
     static func reason(of result: ExecResult, reply: ClaudeReply?) -> String {
         if case .signal = result.end { return signalled }
         if let line = RunResult.errorLine(reply) {
-            return ClaudeOutput.claudeFailure(ExecResult(result.end, stdout: line)).message
+            return ClaudeFailure(ExecResult(result.end, stdout: line)).message
         }
         let stdout = reply == nil ? result.stdout : ""
-        return ClaudeOutput.claudeFailure(
+        return ClaudeFailure(
             ExecResult(result.end, stdout: stdout, stderr: result.stderr)
         ).message
     }

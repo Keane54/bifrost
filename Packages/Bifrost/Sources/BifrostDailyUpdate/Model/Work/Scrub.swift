@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 
 // What Bifrost takes out of a title, a commit's subject or a description before the writer gets it
@@ -164,9 +163,14 @@ package enum Scrub {
     // The longest first, so a name inside another one doesn't leave half of it. A plain word such
     // as "pay" stays, as it's a word of the title as well.
     private static func take(_ names: [String], outOf text: String) -> String {
+        // Most names aren't in a title, and there can be thousands of them, so only the ones that
+        // are get sorted.
+        let found = names.filter { name in
+            name.contains { "/-_".contains($0) }
+                && text.range(of: name, options: .caseInsensitive) != nil
+        }
         var text = text
-        for name in names.sorted(by: { $0.count > $1.count })
-        where name.contains(where: { "/-_".contains($0) }) {
+        for name in found.sorted(by: { $0.count > $1.count }) {
             var start = text.startIndex
             while let range = text.range(
                 of: name, options: .caseInsensitive, range: start..<text.endIndex)

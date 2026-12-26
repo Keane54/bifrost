@@ -26,6 +26,12 @@ private let crashOrDraw =
     "if (index($line, 'CRASH') >= 0) { exit 1; } "
     + FakeModuleHost.lines([HubRig.drawLine(text: "hi")])
 
+// The fake runs on without drawing anything when its code line holds BLANK, and draws "hi"
+// otherwise.
+private let blankOrDraw =
+    "if (index($line, 'BLANK') < 0) { "
+    + FakeModuleHost.lines([HubRig.drawLine(text: "hi")]) + " }"
+
 // A module's call line, as the host sends it.
 private func callLine(_ id: Int, _ name: String, _ args: String) -> String {
     #"{"args":\#(args),"id":\#(id),"name":"\#(name)","type":"call"}"#
@@ -74,33 +80,33 @@ struct ModulePanelsTests {
         defer { rig.remove() }
         let folder = try rig.moduleFolder(
             "ideas", panels: [("main", "Ideas"), ("side", "Side")], code: "draw()")
-        #expect(await rig.hub.load(folder: folder) == nil)
+        #expect(await rig.hub.dev.load(folder: folder) == nil)
         let panels = ModulePanels(hub: rig.hub, style: panelStyle)
-        #expect(panels.title(for: mainPanel) == "Ideas")
-        #expect(panels.title(for: .module(id: "ideas", panel: "side")) == "Side")
-        #expect(panels.titleBadges(for: mainPanel) == ["Standard", "Dev"])
-        #expect(labels(panels) == ["Refresh"])
+        expectEqual(panels.title(for: mainPanel), "Ideas")
+        expectEqual(panels.title(for: .module(id: "ideas", panel: "side")), "Side")
+        expectEqual(panels.titleBadges(for: mainPanel), ["Standard", "Dev"])
+        expectEqual(labels(panels), ["Refresh"])
         #expect(rig.hub.updateAvailable("ideas") == nil)
         // A panel of a module that isn't loaded keeps the canvas's own title, Module, and its
         // icon, and has no badge or action.
         let stray = PanelID.module(id: "notes", panel: "main")
         #expect(panels.title(for: stray) == nil)
         #expect(panels.icon(for: stray) == nil)
-        #expect(panels.titleBadges(for: stray) == [])
-        #expect(labels(panels, stray) == [])
+        expectEqual(panels.titleBadges(for: stray), [])
+        expectEqual(labels(panels, stray), [])
         // So does a loaded module's panel once Developer mode is off.
         rig.calls.developerMode = false
         rig.hub.setDeveloperMode(false)
         #expect(panels.title(for: mainPanel) == nil)
         #expect(panels.icon(for: mainPanel) == nil)
-        #expect(panels.titleBadges(for: mainPanel) == [])
-        #expect(labels(panels) == [])
+        expectEqual(panels.titleBadges(for: mainPanel), [])
+        expectEqual(labels(panels), [])
         // Every other panel is another part's.
         #expect(panels.body(for: .settings) == nil)
         #expect(panels.title(for: .settings) == nil)
         #expect(panels.icon(for: .settings) == nil)
-        #expect(panels.titleBadges(for: .settings) == [])
-        #expect(labels(panels, .settings) == [])
+        expectEqual(panels.titleBadges(for: .settings), [])
+        expectEqual(labels(panels, .settings), [])
     }
 
     // A panel shows the icon its manifest names, as an IconName raw value the side bar and the
@@ -115,11 +121,11 @@ struct ModulePanelsTests {
             + #""title":"Ideas"},{"icon":"message-square","id":"side","title":"Side"}],"#
             + #""permissions":[],"version":"1.0.0"}"#
         try Data(manifest.utf8).write(to: folder.appending(path: ModuleFolder.manifestName))
-        #expect(await rig.hub.load(folder: folder) == nil)
+        #expect(await rig.hub.dev.load(folder: folder) == nil)
         let panels = ModulePanels(hub: rig.hub, style: panelStyle)
-        #expect(panels.icon(for: mainPanel) == "list")
-        #expect(panels.icon(for: .module(id: "ideas", panel: "side")) == "message-square")
-        #expect(IconName(rawValue: "message-square") == .messageSquare)
+        expectEqual(panels.icon(for: mainPanel), "list")
+        expectEqual(panels.icon(for: .module(id: "ideas", panel: "side")), "message-square")
+        expectEqual(IconName(rawValue: "message-square"), .messageSquare)
         #expect(ModuleIcons.names.allSatisfy { IconName(rawValue: $0) != nil })
     }
 
@@ -129,10 +135,10 @@ struct ModulePanelsTests {
         let rig = try HubRig()
         defer { rig.remove() }
         let folder = try rig.moduleFolder("ideas", code: "draw()")
-        #expect(await rig.hub.load(folder: folder) == nil)
+        #expect(await rig.hub.dev.load(folder: folder) == nil)
         let panels = ModulePanels(hub: rig.hub, style: panelStyle)
-        #expect(panels.icon(for: mainPanel) == IconName.puzzle.rawValue)
-        #expect(panels.icon(for: .module(id: "ideas", panel: "gone")) == IconName.puzzle.rawValue)
+        expectEqual(panels.icon(for: mainPanel), IconName.puzzle.rawValue)
+        expectEqual(panels.icon(for: .module(id: "ideas", panel: "gone")), IconName.puzzle.rawValue)
     }
 
     // An installed module's panel has its tier badge alone, as it isn't in development, and keeps
@@ -142,16 +148,17 @@ struct ModulePanelsTests {
         let rig = try HubRig(installs: true)
         defer { rig.remove() }
         #expect(try await rig.install(prepared(asks: [.notify])) == nil)
-        #expect(await rig.hub.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
+        #expect(
+            await rig.hub.dev.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
         let panels = ModulePanels(hub: rig.hub, style: panelStyle)
-        #expect(panels.title(for: demoPanel) == "Demo")
-        #expect(panels.titleBadges(for: demoPanel) == ["Standard"])
-        #expect(labels(panels, demoPanel) == ["Refresh"])
-        #expect(panels.titleBadges(for: mainPanel) == ["Standard", "Dev"])
+        expectEqual(panels.title(for: demoPanel), "Demo")
+        expectEqual(panels.titleBadges(for: demoPanel), ["Standard"])
+        expectEqual(labels(panels, demoPanel), ["Refresh"])
+        expectEqual(panels.titleBadges(for: mainPanel), ["Standard", "Dev"])
         rig.calls.developerMode = false
         rig.hub.setDeveloperMode(false)
-        #expect(panels.titleBadges(for: demoPanel) == ["Standard"])
-        #expect(panels.titleBadges(for: mainPanel) == [])
+        expectEqual(panels.titleBadges(for: demoPanel), ["Standard"])
+        expectEqual(panels.titleBadges(for: mainPanel), [])
     }
 
     // In sample mode a dev module's Sample data badge takes the Dev badge's place, so the bar
@@ -160,15 +167,15 @@ struct ModulePanelsTests {
         let rig = try HubRig()
         defer { rig.remove() }
         let hub = rig.hub
-        #expect(await hub.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
+        #expect(await hub.dev.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
         let panels = ModulePanels(hub: hub, style: panelStyle)
-        #expect(panels.titleBadges(for: mainPanel) == ["Standard", "Dev"])
-        hub.setSampleData(true, for: "ideas")
-        #expect(hub.entry("ideas")?.sampleData == true)
-        #expect(panels.titleBadges(for: mainPanel) == ["Standard", "Sample data"])
-        #expect(labels(panels) == ["Refresh"])
-        hub.setSampleData(false, for: "ideas")
-        #expect(panels.titleBadges(for: mainPanel) == ["Standard", "Dev"])
+        expectEqual(panels.titleBadges(for: mainPanel), ["Standard", "Dev"])
+        hub.dev.setSampleData(true, for: "ideas")
+        expectEqual(hub.entry("ideas")?.sampleData, true)
+        expectEqual(panels.titleBadges(for: mainPanel), ["Standard", "Sample data"])
+        expectEqual(labels(panels), ["Refresh"])
+        hub.dev.setSampleData(false, for: "ideas")
+        expectEqual(panels.titleBadges(for: mainPanel), ["Standard", "Dev"])
     }
 
     // Update sits before Refresh only while an installed module's update waits (decision 3,
@@ -181,30 +188,30 @@ struct ModulePanelsTests {
         let (hub, installed) = (rig.hub, try rig.installs)
         let source = try installFolder("demo-source", in: rig.folder, bytes: moduleBytes("1.0.0"))
         #expect(try await rig.answering { await installed.installFromFolder(source) } == nil)
-        #expect(await hub.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
+        #expect(await hub.dev.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
         let panels = ModulePanels(hub: hub, style: panelStyle)
-        #expect(labels(panels, demoPanel) == ["Refresh"])
+        expectEqual(labels(panels, demoPanel), ["Refresh"])
 
         try write("1.1.0", asks: [.notify], to: source)
         await installed.checkForUpdates()
-        #expect(hub.updateAvailable("demo") == "1.1.0")
+        expectEqual(hub.updateAvailable("demo"), "1.1.0")
         let actions = panels.titleActions(for: demoPanel)
-        #expect(actions.map(\.label) == ["Update", "Refresh"])
-        #expect(actions.map(\.key) == ["Update", "Refresh"])
-        #expect(actions.map(\.strong) == [true, false])
-        #expect(labels(panels) == ["Refresh"])
+        expectEqual(actions.map(\.label), ["Update", "Refresh"])
+        expectEqual(actions.map(\.key), ["Update", "Refresh"])
+        expectEqual(actions.map(\.strong), [true, false])
+        expectEqual(labels(panels), ["Refresh"])
         #expect(hub.updateAvailable("ideas") == nil)
 
-        #expect(try await rig.answering(false) { await installed.update("demo") } == .cancelled)
-        #expect(installed.updates["demo"] == .needsAllow(version: "1.1.0", count: 1))
-        #expect(hub.updateAvailable("demo") == "1.1.0")
-        #expect(labels(panels, demoPanel) == ["Update", "Refresh"])
+        try await expectEqual(rig.answering(false) { await installed.update("demo") }, .cancelled)
+        expectEqual(installed.updates["demo"], .needsAllow(version: "1.1.0", count: 1))
+        expectEqual(hub.updateAvailable("demo"), "1.1.0")
+        expectEqual(labels(panels, demoPanel), ["Update", "Refresh"])
 
         try write("1.0.0", to: source)
         await installed.checkForUpdates()
-        #expect(installed.updates["demo"] == .upToDate)
+        expectEqual(installed.updates["demo"], .upToDate)
         #expect(hub.updateAvailable("demo") == nil)
-        #expect(labels(panels, demoPanel) == ["Refresh"])
+        expectEqual(labels(panels, demoPanel), ["Refresh"])
     }
 
     // A press of Update goes to the hub, which starts the update, so Heimdall's panel asks about
@@ -219,7 +226,7 @@ struct ModulePanelsTests {
         await installed.checkForUpdates()
         let panels = ModulePanels(hub: hub, style: panelStyle)
         let update = try #require(panels.titleActions(for: demoPanel).first)
-        #expect(update.label == "Update")
+        expectEqual(update.label, "Update")
         #expect(core.desk.current == nil)
 
         update.run()
@@ -229,14 +236,14 @@ struct ModulePanelsTests {
             Issue.record("Heimdall's panel shows something else.")
             return
         }
-        #expect(approval.kind == .update)
-        #expect(approval.module == "demo")
-        #expect(approval.version == "1.1.0")
-        #expect(approval.fromVersion == "1.0.0")
+        expectEqual(approval.kind, .update)
+        expectEqual(approval.module, "demo")
+        expectEqual(approval.version, "1.1.0")
+        expectEqual(approval.fromVersion, "1.0.0")
         core.desk.answer(true, item: item.id)
         #expect(await waitUntil { hub.entry("demo")?.manifest.version.text == "1.1.0" })
         #expect(await waitUntil { hub.updateAvailable("demo") == nil })
-        #expect(labels(panels, demoPanel) == ["Refresh"])
+        expectEqual(labels(panels, demoPanel), ["Refresh"])
     }
 
     // Refresh shows how many of the module's jobs wait for it, in the strong look while any do.
@@ -247,16 +254,16 @@ struct ModulePanelsTests {
         let folder = try rig.moduleFolder("ideas", asks: [.jobs], code: "draw()")
         #expect(try await rig.loadAllowing(folder) == nil)
         let panels = ModulePanels(hub: hub, style: panelStyle)
-        #expect(panels.titleActions(for: mainPanel).count == 1)
+        expectEqual(panels.titleActions(for: mainPanel).count, 1)
         let idle = try #require(panels.titleActions(for: mainPanel).first)
-        #expect(idle.label == "Refresh")
-        #expect(idle.key == "Refresh")
+        expectEqual(idle.label, "Refresh")
+        expectEqual(idle.key, "Refresh")
         #expect(!idle.strong)
         hub.panelOpened(mainPanel)
         #expect(await waitUntil { hub.waiting("ideas") == 2 })
         let waiting = try #require(panels.titleActions(for: mainPanel).first)
-        #expect(waiting.label == "Refresh \u{00B7} 2 waiting")
-        #expect(waiting.key == "Refresh")
+        expectEqual(waiting.label, "Refresh \u{00B7} 2 waiting")
+        expectEqual(waiting.key, "Refresh")
         #expect(waiting.strong)
     }
 
@@ -273,8 +280,8 @@ struct ModulePanelsTests {
         #expect(await waitUntil { hub.waiting("ideas") == 2 })
         let action = try #require(panels.titleActions(for: mainPanel).first)
         action.run()
-        #expect(hub.waiting("ideas") == 0)
-        #expect(labels(panels) == ["Refresh"])
+        expectEqual(hub.waiting("ideas"), 0)
+        expectEqual(labels(panels), ["Refresh"])
         let signal = #"{"name":"refresh","type":"signal","value":null}"#
         #expect(await waitUntil { rig.received(signal) })
         for id in [1, 2] {
@@ -287,7 +294,7 @@ struct ModulePanelsTests {
         let rig = try HubRig(afterCode: crashOrDraw)
         defer { rig.remove() }
         let folder = try rig.moduleFolder("ideas", code: "CRASH()")
-        #expect(await rig.hub.load(folder: folder) == nil)
+        #expect(await rig.hub.dev.load(folder: folder) == nil)
         let shown = ShownBlocks([])
         defer { shown.close() }
         shown.show(ModulePanelView(hub: rig.hub, module: "ideas", panel: "main", style: panelStyle))
@@ -295,7 +302,7 @@ struct ModulePanelsTests {
         rig.hub.panelShown(mainPanel, true)
         await shown.render { shown.element(ModuleNotice.crashed.text) != nil }
         let reload = try #require(shown.element("Reload"))
-        #expect(reload.role == NSAccessibility.Role.button)
+        expectEqual(reload.role, NSAccessibility.Role.button)
         #expect(shown.element("Resume") == nil)
 
         // Reload reads the rebuilt module.js and the module runs, so the notice goes.
@@ -314,6 +321,58 @@ struct ModulePanelsTests {
         #expect(stray.elements.allSatisfy { $0.role != NSAccessibility.Role.button })
     }
 
+    // A stopped module starts afresh once its last panel closes, so with two of them open the
+    // notice says to close both, and with one left it's about that one.
+    @Test func aStoppedModuleWithSeveralPanelsSaysToCloseThemAll() async throws {
+        let rig = try HubRig(afterCode: crashOrDraw)
+        defer { rig.remove() }
+        let folder = try rig.moduleFolder(
+            "ideas", panels: [("main", "Main"), ("side", "Side")], code: "draw()")
+        #expect(await rig.hub.dev.load(folder: folder) == nil)
+        let shown = ShownBlocks([])
+        defer { shown.close() }
+        shown.show(ModulePanelView(hub: rig.hub, module: "ideas", panel: "main", style: panelStyle))
+        let side = PanelID.module(id: "ideas", panel: "side")
+        rig.hub.panelOpened(mainPanel)
+        rig.hub.panelShown(mainPanel, true)
+        #expect(await rig.frames { rig.text() == "hi" })
+        for notice in [ModuleNotice.stoppedAgain, .stoppedOnUnknown] {
+            rig.hub.panelOpened(side)
+            rig.hub.sessions["ideas"]?.notice = notice
+            await shown.render { shown.element(notice.text(panels: 2)) != nil }
+            rig.hub.panelClosed(side)
+            await shown.render { shown.element(notice.text) != nil }
+            #expect(notice.text != notice.text(panels: 2))
+        }
+    }
+
+    // A module whose code throws can run on with nothing in its panel. After 10 seconds the panel
+    // offers a Reload, while the run goes on, and the notice goes once the module draws.
+    @Test func aPanelLeftBlankOffersReload() async throws {
+        let rig = try HubRig(afterCode: blankOrDraw)
+        defer { rig.remove() }
+        let folder = try rig.moduleFolder("ideas", code: "BLANK()")
+        #expect(await rig.hub.dev.load(folder: folder) == nil)
+        let shown = ShownBlocks([])
+        defer { shown.close() }
+        shown.show(ModulePanelView(hub: rig.hub, module: "ideas", panel: "main", style: panelStyle))
+        rig.hub.panelOpened(mainPanel)
+        rig.hub.panelShown(mainPanel, true)
+        await shown.render { rig.hub.mirror(of: "ideas")?.generation == 1 }
+        // Once the host has its code, the watchdog sleeps and so does the panel.
+        #expect(await waitUntil { rig.fake.hasCode })
+        #expect(await rig.clock.waitForSleepers(2))
+        #expect(shown.element("Reload") == nil)
+        rig.clock.advance(by: .seconds(10))
+        await shown.render { shown.element(ModuleNotice.crashed.text) != nil }
+        #expect(rig.hub.notice(of: "ideas") == nil)
+
+        try rig.writeCode("draw()", in: folder)
+        #expect(try #require(shown.element("Reload")).press())
+        #expect(await rig.frames { rig.text() == "hi" })
+        await shown.render { shown.element(ModuleNotice.crashed.text) == nil }
+    }
+
     // The body the canvas gets: once it's in a window it draws the module, and a pick in its
     // Select reaches the host as an event line.
     @Test func aClickReachesTheHostAsAnEvent() async throws {
@@ -323,12 +382,13 @@ struct ModulePanelsTests {
             + #""value":"b"}],"value":"a"}],["append",1,2],["append",0,1]],"type":"batch"}"#
         let rig = try HubRig(afterCode: FakeModuleHost.lines([select]))
         defer { rig.remove() }
-        #expect(await rig.hub.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
+        #expect(
+            await rig.hub.dev.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
         UITestApp.prepare()
         let panels = ModulePanels(hub: rig.hub, style: panelStyle)
         let body = try #require(panels.body(for: mainPanel))
         #expect(panels.body(for: mainPanel) === body)
-        #expect(body.identifier == FocusMark.control)
+        expectEqual(body.identifier, FocusMark.control)
         let frame = NSRect(x: 0, y: 0, width: 560, height: 420)
         let window = BlockTestWindow(
             contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
@@ -368,7 +428,8 @@ struct ModulePanelsTests {
                     FakeModuleHost.logLine("sent"),
                 ]))
         defer { rig.remove() }
-        #expect(await rig.hub.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
+        #expect(
+            await rig.hub.dev.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
         UITestApp.prepare()
         let panels = ModulePanels(hub: rig.hub, style: panelStyle)
         let body = try #require(panels.body(for: mainPanel))
@@ -384,7 +445,7 @@ struct ModulePanelsTests {
         body.frame = frame
         around.addSubview(body)
         let session = try #require(rig.hub.sessions["ideas"])
-        #expect(session.shown == [mainPanel])
+        expectEqual(session.shown, [mainPanel])
         #expect(await rig.frames { rig.text() == "first" })
 
         around.isHidden = true
@@ -398,7 +459,7 @@ struct ModulePanelsTests {
             rig.ticker.fire()
             try await Task.sleep(for: .milliseconds(10))
         }
-        #expect(rig.text() == "first")
+        expectEqual(rig.text(), "first")
 
         around.isHidden = false
         #expect(await waitUntil { session.shown == [mainPanel] })

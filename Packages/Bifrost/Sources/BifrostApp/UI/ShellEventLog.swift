@@ -1,8 +1,10 @@
 // The ways out of the Event log and into it (docs/behaviour/panels.md, "The Event log panel"):
 // from a row to its session, pull request, module or setting, and from the Reviews panels to the
 // row of what went wrong.
+import BifrostFoundation
 import BifrostLayout
 import BifrostReviews
+import BifrostReviewsUI
 import BifrostSessions
 import BifrostSettings
 import BifrostWindows
@@ -11,7 +13,7 @@ import Heimdall
 extension Shell {
     static let clearLogConfirm = ConfirmText(
         title: "Clear the Event log?",
-        body: "This empties the log here and what Bifrost keeps of it on this Mac.",
+        body: "Deletes the whole log from this Mac. This can't be undone.",
         confirm: "Clear")
 
     func wireEventLog(_ panels: EventLogPanels) {
@@ -41,7 +43,7 @@ extension Shell {
         switch subject {
         case .session(let id): services.sessions.rows.contains { $0.sessionId == id }
         case .pr(let text): reviewRow(text) != nil
-        case .module(let id): modules.entry(id)?.manifest.panels.isEmpty == false
+        case .module(let id): modules.hub.entry(id)?.manifest.panels.isEmpty == false
         }
     }
 
@@ -62,7 +64,7 @@ extension Shell {
             layout.apply(.open(.reviews))
             reviews.shown?.tab = row.tab
         case .module(let id):
-            guard let panel = modules.entry(id)?.manifest.panels.first else { return }
+            guard let panel = modules.hub.entry(id)?.manifest.panels.first else { return }
             layout.apply(.open(.module(id: id, panel: panel.id)))
         }
     }

@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 
 // The result of a run (docs/behaviour/daily-update.md, "The run"). claude -p with
@@ -40,6 +39,8 @@ package enum RunFailure: Error, Sendable, Equatable {
     case nothingToRead
     // Git can't read any of the picked repositories, and there's nothing else to go by.
     case reposMissing
+    // gh gave no merged PRs, and there's no ticket source to go by.
+    case gitHubMissing(MergedPRsError)
     // The ticket source is not connected. status is the reason, for example "not found" or
     // "failed", or nil when the skill found it.
     case sourceUnavailable(server: String?, status: String?)
@@ -61,6 +62,7 @@ package enum RunFailure: Error, Sendable, Equatable {
         switch self {
         case .nothingToRead: .nothingToRead
         case .reposMissing: .reposMissing
+        case .gitHubMissing: .gitHubMissing
         case .sourceUnavailable: .sourceUnavailable
         case .noUser: .noUser
         case .toolDenied: .toolDenied
@@ -78,6 +80,7 @@ package enum RunFailure: Error, Sendable, Equatable {
         switch self {
         case .sourceUnavailable(_, let status): status
         case .claudeFailed(let reason): reason
+        case .gitHubMissing(let error): error.message
         case .agentTooOld(let version), .notSealed(let version): "version \(version)"
         default: nil
         }

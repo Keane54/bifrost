@@ -20,7 +20,7 @@ struct SlashSectionTests {
         defer { s.close() }
         let field = try #require(await s.field(SlashSection.fieldLabel))
         let editor = try #require(s.type(" /review ", into: field))
-        #expect(s.model.draftText(SlashSection.draftID) == " /review ")
+        expectEqual(s.model.draftText(SlashSection.draftID), " /review ")
         editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         let added = ["/compact", "/clear", "/context", "/review"]
         #expect(await waitUntil { s.store.settings.slashCommands == added })
@@ -30,17 +30,17 @@ struct SlashSectionTests {
         #expect(await waitUntil { editor.string.isEmpty })
         #expect(s.model.error(of: SlashSection.newRow) == nil)
         let section = SlashSection(model: s.model)
-        #expect(await shownLabels(section) == added)
+        await expectEqual(shownLabels(section), added)
         #expect(await section.move("/review", by: -1).value)
-        #expect(s.store.settings.slashCommands == ["/compact", "/clear", "/review", "/context"])
+        expectEqual(s.store.settings.slashCommands, ["/compact", "/clear", "/review", "/context"])
         #expect(await section.move("/compact", by: -1).value)
         #expect(await section.move("/context", by: 1).value)
-        #expect(s.store.settings.slashCommands == ["/compact", "/clear", "/review", "/context"])
+        expectEqual(s.store.settings.slashCommands, ["/compact", "/clear", "/review", "/context"])
         #expect(await section.move("/compact", by: 1).value)
         #expect(await section.remove("/review").value)
         let moved = ["/clear", "/compact", "/context"]
-        #expect(s.store.settings.slashCommands == moved)
-        #expect(await shownLabels(section) == moved)
+        expectEqual(s.store.settings.slashCommands, moved)
+        await expectEqual(shownLabels(section), moved)
         #expect(s.model.error(of: SlashSection.listRow) == nil)
     }
 
@@ -53,12 +53,12 @@ struct SlashSectionTests {
         let section = SlashSection(model: p.model)
         section.edit(" /compact ")
         #expect(section.add() == nil)
-        #expect(p.model.error(of: SlashSection.newRow) == SettingsRefusal.slashCopy.message)
-        #expect(SettingsRefusal.slashCopy.message == "That command is already in the list.")
-        #expect(p.model.draftText(SlashSection.draftID) == " /compact ")
-        #expect(p.store.settings.slashCommands == ["/compact", "/clear", "/context"])
+        expectEqual(p.model.error(of: SlashSection.newRow), SettingsRefusal.slashCopy.message)
+        expectEqual(SettingsRefusal.slashCopy.message, "That command is already in the list.")
+        expectEqual(p.model.draftText(SlashSection.draftID), " /compact ")
+        expectEqual(p.store.settings.slashCommands, ["/compact", "/clear", "/context"])
         #expect(await section.move("/clear", by: -1).value)
-        #expect(p.model.error(of: SlashSection.newRow) == SettingsRefusal.slashCopy.message)
+        expectEqual(p.model.error(of: SlashSection.newRow), SettingsRefusal.slashCopy.message)
         await p.model.saveAndClose()
         #expect(p.isOpen)
         // A new text clears the reason. A full list refuses the next command.
@@ -67,9 +67,9 @@ struct SlashSectionTests {
         let full = (1...SettingsText.maxSlashCommands).map { "/c\($0)" }
         #expect(await p.model.save(SlashSection.listRow) { $0.slashCommands = full }.value)
         #expect(section.add() == nil)
-        #expect(p.model.error(of: SlashSection.newRow) == SettingsRefusal.slashFull.message)
-        #expect(SettingsRefusal.slashFull.message == "You can keep up to 12 commands.")
-        #expect(p.store.settings.slashCommands == full)
+        expectEqual(p.model.error(of: SlashSection.newRow), SettingsRefusal.slashFull.message)
+        expectEqual(SettingsRefusal.slashFull.message, "You can keep up to 12 commands.")
+        expectEqual(p.store.settings.slashCommands, full)
     }
 
     // The edit of a command adds it to the newest list. When an earlier save gave that list the
@@ -86,10 +86,10 @@ struct SlashSectionTests {
         let enter = try #require(section.add())
         gate.openAll()
         #expect(await earlier.value)
-        #expect(await enter.value == false)
-        #expect(p.store.settings.slashCommands == ["/compact", "/clear", "/context", "/review"])
-        #expect(p.model.error(of: SlashSection.newRow) == SettingsRefusal.slashList.message)
-        #expect(p.model.draftText(SlashSection.draftID) == "/review")
+        await expectEqual(enter.value, false)
+        expectEqual(p.store.settings.slashCommands, ["/compact", "/clear", "/context", "/review"])
+        expectEqual(p.model.error(of: SlashSection.newRow), SettingsRefusal.slashList.message)
+        expectEqual(p.model.draftText(SlashSection.draftID), "/review")
     }
 
     // Move up and Remove find their command in the newest list. An earlier save that waits at
@@ -102,7 +102,7 @@ struct SlashSectionTests {
         let section = SlashSection(model: p.model)
         let earlier = section.remove("/clear")
         try #require(await gate.waitUntilWriting())
-        #expect(p.store.settings.slashCommands == ["/compact", "/clear", "/context"])
+        expectEqual(p.store.settings.slashCommands, ["/compact", "/clear", "/context"])
         let move = section.move("/context", by: -1)
         let remove = section.remove("/compact")
         gate.openAll()
@@ -110,7 +110,7 @@ struct SlashSectionTests {
         #expect(await move.value)
         #expect(await remove.value)
         // On the list of the click, the move would give /context before /clear.
-        #expect(p.store.settings.slashCommands == ["/context"])
+        expectEqual(p.store.settings.slashCommands, ["/context"])
         #expect(p.model.error(of: SlashSection.listRow) == nil)
     }
 

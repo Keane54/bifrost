@@ -1,4 +1,5 @@
 import BifrostSessions
+import BifrostTestSupport
 import CoreGraphics
 import Testing
 
@@ -14,17 +15,17 @@ struct TerminalFitTests {
     @Test func theCellIsTheOptimalFrameLessTheScrollBarOverTheGrid() {
         let fit = TerminalFit(
             optimalFrame: CGSize(width: 815, height: 512), cols: 100, rows: 32, scrollBar: 15)
-        #expect(fit == withBar)
+        expectEqual(fit, withBar)
         let noGrid = TerminalFit(
             optimalFrame: CGSize(width: 815, height: 512), cols: 0, rows: 32, scrollBar: 15)
-        #expect(noGrid.cell == .zero)
+        expectEqual(noGrid.cell, .zero)
     }
 
     @Test func theFitIsTheWholeCellsOfThePanel() {
         let panel = CGSize(width: 803, height: 607)
-        #expect(plain.size(fitting: panel) == TerminalSize(cols: 100, rows: 37))
+        expectEqual(plain.size(fitting: panel), TerminalSize(cols: 100, rows: 37))
         // The scroll bar takes 15 points of the width.
-        #expect(withBar.size(fitting: panel) == TerminalSize(cols: 98, rows: 37))
+        expectEqual(withBar.size(fitting: panel), TerminalSize(cols: 98, rows: 37))
     }
 
     @Test func noPanelNoCellOrLessThanOneCellGivesNoFit() {
@@ -38,9 +39,9 @@ struct TerminalFitTests {
 
     @Test func theScreenSizeHasTheScrollBarAndTheFrameHasHalfAPointOfSlack() {
         let size = TerminalSize(cols: 100, rows: 30)
-        #expect(plain.screen(size) == CGSize(width: 800, height: 480))
-        #expect(withBar.screen(size) == CGSize(width: 815, height: 480))
-        #expect(withBar.frame(size) == CGSize(width: 815.5, height: 480.5))
+        expectEqual(plain.screen(size), CGSize(width: 800, height: 480))
+        expectEqual(withBar.screen(size), CGSize(width: 815, height: 480))
+        expectEqual(withBar.frame(size), CGSize(width: 815.5, height: 480.5))
         let noCell = TerminalFit(cell: .zero, scrollBar: 15)
         #expect(noCell.screen(size) == nil)
         #expect(noCell.frame(size) == nil)

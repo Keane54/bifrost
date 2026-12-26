@@ -1,15 +1,21 @@
-// The groups of the Fixed layout's sessions column: Needs you, Working, Idle and Parked, in that
-// order, with the line under each name.
+// The groups of the Fixed layout's sessions column in their order, with their titles and the line
+// under each name.
 import BifrostSessions
 import BifrostTestSupport
 import BifrostWindows
 import Testing
 
+private let now = 1_000_000_000
+
 private func row(
-    _ id: String, _ state: SessionState, cwd: String = "/p", waitingFor: String? = nil
+    _ id: String, _ state: SessionState, _ activity: SessionActivity.State? = nil,
+    _ alert: SessionAlert = .none, tool: ToolRun? = nil, agents: Int = 0
 ) -> SessionRow {
-    var row = SessionRow.test(sessionId: id, name: id, cwd: cwd, state: state)
-    row.waitingFor = waitingFor
+    var row = SessionRow.test(sessionId: id, name: id, cwd: "/Users/o/demo/web", state: state)
+    row.alert = alert
+    row.activity = SessionActivity(
+        state: activity, since: alert.since, lastActivityAt: now, tool: tool,
+        agents: (0..<agents).map { SessionAgent(id: "a\($0)") })
     return row
 }
 
@@ -19,30 +25,38 @@ private func group(_ group: FixedGroup, _ rows: [SessionRow]) -> FixedSessionGro
 
 @Suite("the Fixed layout's session groups")
 struct FixedSessionGroupsTests {
-    @Test func needsYouComesFirstAndHoldsErrors() {
-        let (a, b, c) = (row("a", .idle), row("b", .working), row("c", .needsYou))
-        let (d, e) = (row("d", .error), row("e", .parked))
+    // Every state a session can be in, in the order of the list. The line under a name has the
+    // project where the title already says how it stands.
+    @Test func eachSessionIsWithThoseLikeIt() {
+        let rows = [
+            row("quiet", .idle, .finished), row("old", .parked, .parked),
+            row("yellow", .needsYou, .finished, .yellow(since: 30)),
+            row("red", .needsYou, .finished, .red(.escalated, since: 40)),
+            row("agents", .needsYou, .waitingForAgents, .yellow(since: 50), agents: 2),
+            row("tool", .working, .working, tool: ToolRun("Bash", since: now - 4 * 60_000)),
+            row("question", .needsYou, .question, .red(.question, since: 20)),
+            row("approval", .needsYou, .approval, .red(.prompt, since: 10)),
+            row("ended", .parked, .error), row("failed", .error, .error, .red(.error, since: 5)),
+        ]
+        let shown = FixedSessionGroups.groups(rows, starting: []).map { group in
+            [FixedSessionGroups.title(group)]
+                + group.items.map { item in
+                    guard case .row(let row) = item else { return "a start" }
+                    return "\(row.name): \(FixedSessionGroups.subtitle(row, now: now))"
+                }
+        }
         expectEqual(
-            FixedSessionGroups.groups([a, b, c, d, e], starting: []),
+            shown,
             [
-                group(.needsYou, [c, d]), group(.working, [b]), group(.idle, [a]),
-                group(.parked, [e]),
+                [
+                    "Requires attention (2)", "approval: Requires approval", "question: Question",
+                ],
+                ["Error (2)", "ended: demo/web", "failed: demo/web"],
+                ["Finished (2)", "red: demo/web", "yellow: demo/web"],
+                ["Working (2)", "agents: Waiting for 2 agents", "tool: Working, Bash, 4 min"],
+                ["Idle (1)", "quiet: demo/web"], ["Parked (1)", "old: demo/web"],
             ])
-        // The rows keep the order they came in, not an order of their own.
-        let (z, y) = (row("z", .idle), row("y", .idle))
-        expectEqual(FixedSessionGroups.groups([z, y], starting: []), [group(.idle, [z, y])])
-        let errorFirst = FixedSessionGroups.groups([d, c], starting: [])
-        expectEqual(errorFirst, [group(.needsYou, [d, c])])
-    }
-
-    @Test func emptyGroupsDontShow() {
         #expect(FixedSessionGroups.groups([], starting: []).isEmpty)
-        let (a, e) = (row("a", .idle), row("e", .parked))
-        expectEqual(
-            FixedSessionGroups.groups([e, a], starting: []),
-            [
-                group(.idle, [a]), group(.parked, [e]),
-            ])
     }
 
     // A start shows only until the list has its row, so a listed one doesn't show twice.
@@ -64,27 +78,5 @@ struct FixedSessionGroupsTests {
         let listed = StartingSession(id: 3, name: "three", cwd: "/p", shortId: "aaaaaaaa")
         expectEqual(
             FixedSessionGroups.groups([b], starting: [listed]), [group(.working, [b])])
-    }
-
-    @Test func titlesCountTheItems() {
-        let start = StartingSession(id: 1, name: "one", cwd: "/p")
-        let rows = [row("a", .idle), row("b", .working), row("c", .needsYou), row("d", .error)]
-        let titles = FixedSessionGroups.groups(rows + [row("e", .parked)], starting: [start])
-            .map(FixedSessionGroups.title)
-        expectEqual(titles, ["Needs you · 2", "Working · 2", "Idle · 1", "Parked · 1"])
-    }
-
-    @Test func theSubtitleIsWhatTheSessionWaitsForElseItsProject() {
-        let cwd = "/Users/o/Developer/app"
-        let waiting = "Approve the edit of README.md"
-        let subtitle = FixedSessionGroups.subtitle
-        expectEqual(subtitle(row("c", .needsYou, cwd: cwd, waitingFor: waiting)), waiting)
-        expectEqual(subtitle(row("d", .error, cwd: cwd, waitingFor: waiting)), waiting)
-        expectEqual(subtitle(row("c", .needsYou, cwd: cwd, waitingFor: "")), "Developer/app")
-        expectEqual(subtitle(row("c", .needsYou, cwd: cwd)), "Developer/app")
-        // Only a session that needs you is waiting, so an old value on another row doesn't show.
-        for state in [SessionState.working, .idle, .parked] {
-            expectEqual(subtitle(row("a", state, cwd: cwd, waitingFor: waiting)), "Developer/app")
-        }
     }
 }

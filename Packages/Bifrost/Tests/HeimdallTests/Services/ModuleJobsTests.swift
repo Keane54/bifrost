@@ -1,5 +1,5 @@
+import BifrostFoundation
 import BifrostModuleHostCore
-import BifrostSessions
 import BifrostTestSupport
 import Observation
 import Synchronization
@@ -102,6 +102,8 @@ private final class Policies {
     var counted: [String] = []
     var capInAll = Int.max
     var usedInAll = 0
+    // Why no job can start now, or nil.
+    var refusal: CallRefusal?
 
     func policy(_ module: String) -> JobPolicy? {
         guard var policy = policies[module] else { return nil }
@@ -133,7 +135,8 @@ private struct Harness {
         self.runs = runs
         jobs = ModuleJobs(
             limits: .standard, clock: clock, policy: { policies.policy($0) },
-            count: { policies.count($0) }, run: { await runs.run($0, $1, $2) })
+            refusal: { _ in policies.refusal }, count: { policies.count($0) },
+            run: { await runs.run($0, $1, $2) })
     }
 
     func allow(
@@ -170,19 +173,19 @@ struct ModuleJobsTests {
         h.allow("notes", auto: true, model: .haiku)
         let job = h.submit("notes", prompt: "Sort these")
         await waitUntil { h.runs.calls.count == 1 }
-        #expect(h.runs.calls == [.init(module: "notes", model: .haiku, prompt: "Sort these")])
-        #expect(h.policies.counted == ["notes"])
-        #expect(h.jobs.waiting("notes") == 0)
+        expectEqual(h.runs.calls, [.init(module: "notes", model: .haiku, prompt: "Sort these")])
+        expectEqual(h.policies.counted, ["notes"])
+        expectEqual(h.jobs.waiting("notes"), 0)
         h.runs.finish("notes")
-        #expect(await ended(job) == .success(answer))
+        await expectEqual(ended(job), .success(answer))
     }
 
     @Test func aModuleWithoutLLMJobsIsRefused() async {
         let h = Harness()
-        #expect(await ended(h.submit("unknown")) == .failure(.notAllowed))
+        await expectEqual(ended(h.submit("unknown")), .failure(.notAllowed))
         h.policies.policies["notes"] = JobPolicy(
             allowed: false, auto: true, model: .standard, cap: 50, usedToday: 0)
-        #expect(await ended(h.submit("notes")) == .failure(.notAllowed))
+        await expectEqual(ended(h.submit("notes")), .failure(.notAllowed))
         #expect(h.policies.counted.isEmpty)
         #expect(h.runs.calls.isEmpty)
     }
@@ -194,11 +197,11 @@ struct ModuleJobsTests {
         let job = h.submit("notes")
         await waitUntil { h.jobs.waiting("notes") == 1 }
         h.jobs.refresh("other")
-        #expect(h.jobs.waiting("notes") == 1)
+        expectEqual(h.jobs.waiting("notes"), 1)
         #expect(h.policies.counted.isEmpty)
         #expect(h.runs.calls.isEmpty)
         h.jobs.cancel("notes")
-        #expect(await ended(job) == .failure(.jobCancelled))
+        await expectEqual(ended(job), .failure(.jobCancelled))
     }
 
     @Test func refreshRunsTheWaitingJobs() async {
@@ -211,22 +214,22 @@ struct ModuleJobsTests {
         h.jobs.refresh("notes")
         // Only one runs for a module at a time, and the second starts after it without another
         // Refresh, while a job asked for after the Refresh waits for the next one.
-        #expect(h.policies.counted == ["notes"])
-        #expect(h.jobs.waiting("notes") == 0)
+        expectEqual(h.policies.counted, ["notes"])
+        expectEqual(h.jobs.waiting("notes"), 0)
         let third = h.submit("notes", prompt: "three")
         await waitUntil { h.jobs.waiting("notes") == 1 }
         await waitUntil { h.runs.calls.count == 1 }
         h.runs.finish("notes")
-        #expect(await ended(first) == .success(answer))
+        await expectEqual(ended(first), .success(answer))
         await waitUntil { h.runs.calls.count == 2 }
-        #expect(h.runs.calls.map(\.prompt) == ["one", "two"])
+        expectEqual(h.runs.calls.map(\.prompt), ["one", "two"])
         h.runs.finish("notes")
-        #expect(await ended(second) == .success(answer))
-        #expect(h.jobs.waiting("notes") == 1)
+        await expectEqual(ended(second), .success(answer))
+        expectEqual(h.jobs.waiting("notes"), 1)
         h.jobs.refresh("notes")
         await waitUntil { h.runs.calls.count == 3 }
         h.runs.finish("notes")
-        #expect(await ended(third) == .success(answer))
+        await expectEqual(ended(third), .success(answer))
     }
 
     @Test func theWaitingCountFollowsTheQueue() async {
@@ -235,14 +238,14 @@ struct ModuleJobsTests {
         let queued = observing { _ = h.jobs.waiting("notes") }
         let job = h.submit("notes")
         await queued.wait(for: "a change to the waiting count")
-        #expect(h.jobs.waiting("notes") == 1)
+        expectEqual(h.jobs.waiting("notes"), 1)
         let refreshed = observing { _ = h.jobs.waiting("notes") }
         h.jobs.refresh("notes")
         #expect(refreshed.sent)
-        #expect(h.jobs.waiting("notes") == 0)
+        expectEqual(h.jobs.waiting("notes"), 0)
         await waitUntil { h.runs.calls.count == 1 }
         h.runs.finish("notes")
-        #expect(await ended(job) == .success(answer))
+        await expectEqual(ended(job), .success(answer))
     }
 
     @Test func theCapCountsWaitingAndRunningJobs() async {
@@ -253,14 +256,34 @@ struct ModuleJobsTests {
         let waiting = h.submit("notes")
         // Only a waiting job has a timer, so its sleeper shows it's in the queue.
         await h.clock.waitForSleepers(1)
-        #expect(await ended(h.submit("notes")) == .failure(.jobCapReached))
-        #expect(h.policies.counted == ["notes"])
+        await expectEqual(ended(h.submit("notes")), .failure(.jobCapReached))
+        expectEqual(h.policies.counted, ["notes"])
         h.runs.finish("notes")
-        #expect(await ended(running) == .success(answer))
+        await expectEqual(ended(running), .success(answer))
         await waitUntil { h.runs.calls.count == 2 }
         h.runs.finish("notes")
-        #expect(await ended(waiting) == .success(answer))
-        #expect(await ended(h.submit("notes")) == .failure(.jobCapReached))
+        await expectEqual(ended(waiting), .success(answer))
+        await expectEqual(ended(h.submit("notes")), .failure(.jobCapReached))
+    }
+
+    // With nothing to run them, jobs end as their turn comes and use none of the day's cap, so the
+    // module still has it once they can run. One that waits for a Refresh goes on waiting.
+    @Test func aJobNothingCanRunDoesntCount() async {
+        let h = Harness()
+        h.allow("notes", auto: true, cap: 2)
+        h.allow("quiet", auto: false)
+        let waiting = h.submit("quiet")
+        await waitUntil { h.jobs.waiting("quiet") == 1 }
+        h.policies.refusal = .jobFailed
+        for _ in 0..<3 { await expectEqual(ended(h.submit("notes")), .failure(.jobFailed)) }
+        #expect(h.policies.counted.isEmpty && h.runs.calls.isEmpty)
+        expectEqual(h.jobs.waiting("quiet"), 1)
+        h.policies.refusal = nil
+        h.jobs.refresh("quiet")
+        await waitUntil { h.runs.calls.count == 1 }
+        h.runs.finish("quiet")
+        await expectEqual(ended(waiting), .success(answer))
+        expectEqual(h.policies.counted, ["quiet"])
     }
 
     @Test func aCapLoweredWhileAJobWaitsEndsIt() async {
@@ -271,7 +294,7 @@ struct ModuleJobsTests {
         await waitUntil { h.jobs.waiting("notes") == 1 }
         h.policies.policies["notes"]?.cap = 3
         h.jobs.refresh("notes")
-        #expect(await ended(job) == .failure(.jobCapReached))
+        await expectEqual(ended(job), .failure(.jobCapReached))
         #expect(h.policies.counted.isEmpty)
         #expect(h.runs.calls.isEmpty)
     }
@@ -294,22 +317,22 @@ struct ModuleJobsTests {
         await h.clock.waitForSleepers(1)
         let b2 = h.submit("b")
         await h.clock.waitForSleepers(2)
-        #expect(h.policies.counted == ["a", "b"])
+        expectEqual(h.policies.counted, ["a", "b"])
         h.runs.finish("a")
-        #expect(await ended(a1) == .success(answer))
+        await expectEqual(ended(a1), .success(answer))
         await waitUntil { h.runs.calls.count == 3 }
         // a2 has taken the last of the cap, so b2 ends at its turn and a new job is refused.
         h.runs.finish("b")
-        #expect(await ended(b1) == .success(answer))
-        #expect(await ended(b2) == .failure(.bifrostJobCapReached))
-        #expect(await ended(h.submit("a")) == .failure(.bifrostJobCapReached))
+        await expectEqual(ended(b1), .success(answer))
+        await expectEqual(ended(b2), .failure(.bifrostJobCapReached))
+        await expectEqual(ended(h.submit("a")), .failure(.bifrostJobCapReached))
         h.runs.finish("a")
-        #expect(await ended(a2) == .success(answer))
-        #expect(h.policies.counted == ["a", "b", "a"])
-        #expect(h.policies.policies["a"]?.usedToday == 2)
-        #expect(h.policies.policies["b"]?.usedToday == 1)
-        #expect(await ended(h.submit("b")) == .failure(.bifrostJobCapReached))
-        #expect(h.runs.calls.count == 3)
+        await expectEqual(ended(a2), .success(answer))
+        expectEqual(h.policies.counted, ["a", "b", "a"])
+        expectEqual(h.policies.policies["a"]?.usedToday, 2)
+        expectEqual(h.policies.policies["b"]?.usedToday, 1)
+        await expectEqual(ended(h.submit("b")), .failure(.bifrostJobCapReached))
+        expectEqual(h.runs.calls.count, 3)
     }
 
     // Jobs one module has waiting for a Refresh that doesn't come hold none of the cap for all
@@ -322,20 +345,20 @@ struct ModuleJobsTests {
         h.policies.capInAll = 2
         let waiting = [h.submit("a"), h.submit("a")]
         await h.clock.waitForSleepers(2)
-        #expect(h.jobs.waiting("a") == 2)
+        expectEqual(h.jobs.waiting("a"), 2)
         let b1 = h.submit("b")
         await waitUntil { h.runs.calls.count == 1 }
         h.runs.finish("b")
-        #expect(await ended(b1) == .success(answer))
+        await expectEqual(ended(b1), .success(answer))
         let b2 = h.submit("b")
         await waitUntil { h.runs.calls.count == 2 }
         h.jobs.refresh("a")
-        for job in waiting { #expect(await ended(job) == .failure(.bifrostJobCapReached)) }
-        #expect(await ended(h.submit("a")) == .failure(.bifrostJobCapReached))
+        for job in waiting { await expectEqual(ended(job), .failure(.bifrostJobCapReached)) }
+        await expectEqual(ended(h.submit("a")), .failure(.bifrostJobCapReached))
         h.runs.finish("b")
-        #expect(await ended(b2) == .success(answer))
-        #expect(h.policies.counted == ["b", "b"])
-        #expect(h.runs.modules == ["b", "b"])
+        await expectEqual(ended(b2), .success(answer))
+        expectEqual(h.policies.counted, ["b", "b"])
+        expectEqual(h.runs.modules, ["b", "b"])
     }
 
     // A module that's used its own jobs hears job-cap-reached even with the cap for all modules
@@ -349,10 +372,10 @@ struct ModuleJobsTests {
         h.policies.capInAll = 1
         let a1 = h.submit("a")
         await waitUntil { h.runs.calls.count == 1 }
-        #expect(await ended(h.submit("a")) == .failure(.jobCapReached))
-        #expect(await ended(h.submit("b")) == .failure(.bifrostJobCapReached))
+        await expectEqual(ended(h.submit("a")), .failure(.jobCapReached))
+        await expectEqual(ended(h.submit("b")), .failure(.bifrostJobCapReached))
         h.runs.finish("a")
-        #expect(await ended(a1) == .success(answer))
+        await expectEqual(ended(a1), .success(answer))
 
         h.policies.capInAll = 2
         let waiting = h.submit("b")
@@ -360,9 +383,9 @@ struct ModuleJobsTests {
         h.policies.policies["b"]?.cap = 3
         h.policies.capInAll = 1
         h.jobs.refresh("b")
-        #expect(await ended(waiting) == .failure(.jobCapReached))
-        #expect(h.policies.counted == ["a"])
-        #expect(h.runs.calls.count == 1)
+        await expectEqual(ended(waiting), .failure(.jobCapReached))
+        expectEqual(h.policies.counted, ["a"])
+        expectEqual(h.runs.calls.count, 1)
     }
 
     // A cap for all modules lowered to what's started today while jobs wait ends each at its
@@ -380,14 +403,14 @@ struct ModuleJobsTests {
         await h.clock.waitForSleepers(2)
         h.policies.capInAll = 1
         h.runs.finish("a")
-        #expect(await ended(running) == .success(answer))
-        #expect(await ended(forAPlace) == .failure(.bifrostJobCapReached))
-        #expect(h.jobs.waiting("b") == 1)
+        await expectEqual(ended(running), .success(answer))
+        await expectEqual(ended(forAPlace), .failure(.bifrostJobCapReached))
+        expectEqual(h.jobs.waiting("b"), 1)
         h.jobs.refresh("b")
-        #expect(await ended(forRefresh) == .failure(.bifrostJobCapReached))
-        #expect(h.jobs.waiting("b") == 0)
-        #expect(h.policies.counted == ["a"])
-        #expect(h.runs.calls.count == 1)
+        await expectEqual(ended(forRefresh), .failure(.bifrostJobCapReached))
+        expectEqual(h.jobs.waiting("b"), 0)
+        expectEqual(h.policies.counted, ["a"])
+        expectEqual(h.runs.calls.count, 1)
     }
 
     // A count no real day reaches, as a hand-edited file could hold, reads as a cap that's
@@ -400,12 +423,12 @@ struct ModuleJobsTests {
         let waiting = h.submit("a")
         await h.clock.waitForSleepers(1)
         h.policies.usedInAll = .max
-        #expect(await ended(h.submit("b")) == .failure(.bifrostJobCapReached))
+        await expectEqual(ended(h.submit("b")), .failure(.bifrostJobCapReached))
         h.policies.usedInAll = 0
         h.policies.policies["a"]?.usedToday = .max
-        #expect(await ended(h.submit("a")) == .failure(.jobCapReached))
+        await expectEqual(ended(h.submit("a")), .failure(.jobCapReached))
         h.jobs.cancel("a")
-        #expect(await ended(waiting) == .failure(.jobCancelled))
+        await expectEqual(ended(waiting), .failure(.jobCancelled))
         #expect(h.policies.counted.isEmpty)
     }
 
@@ -420,21 +443,21 @@ struct ModuleJobsTests {
         await waitUntil { h.runs.calls.count == 2 }
         let c1 = h.submit("c")
         await h.clock.waitForSleepers(2)
-        #expect(h.runs.modules == ["a", "b"])
+        expectEqual(h.runs.modules, ["a", "b"])
         // a's second job can't take the place b's leaves, as a's first one still runs.
         h.runs.finish("b")
-        #expect(await ended(b1) == .success(answer))
+        await expectEqual(ended(b1), .success(answer))
         await waitUntil { h.runs.calls.count == 3 }
-        #expect(h.runs.modules == ["a", "b", "c"])
-        #expect(h.runs.running == 2)
+        expectEqual(h.runs.modules, ["a", "b", "c"])
+        expectEqual(h.runs.running, 2)
         h.runs.finish("a")
-        #expect(await ended(a1) == .success(answer))
+        await expectEqual(ended(a1), .success(answer))
         await waitUntil { h.runs.calls.count == 4 }
-        #expect(h.runs.modules == ["a", "b", "c", "a"])
+        expectEqual(h.runs.modules, ["a", "b", "c", "a"])
         h.runs.finish("a")
         h.runs.finish("c")
-        #expect(await ended(a2) == .success(answer))
-        #expect(await ended(c1) == .success(answer))
+        await expectEqual(ended(a2), .success(answer))
+        await expectEqual(ended(c1), .success(answer))
     }
 
     @Test func aThirdModuleGetsATurn() async {
@@ -452,19 +475,19 @@ struct ModuleJobsTests {
         // c's job came last but c hasn't had a turn, then a goes before b, as a started first.
         h.runs.finish("a")
         await waitUntil { h.runs.calls.count == 3 }
-        #expect(h.runs.modules == ["a", "b", "c"])
+        expectEqual(h.runs.modules, ["a", "b", "c"])
         h.runs.finish("b")
         await waitUntil { h.runs.calls.count == 4 }
-        #expect(h.runs.modules == ["a", "b", "c", "a"])
+        expectEqual(h.runs.modules, ["a", "b", "c", "a"])
         h.runs.finish("c")
         await waitUntil { h.runs.calls.count == 5 }
-        #expect(h.runs.modules == ["a", "b", "c", "a", "b"])
+        expectEqual(h.runs.modules, ["a", "b", "c", "a", "b"])
         h.runs.finish("a")
         await waitUntil { h.runs.calls.count == 6 }
-        #expect(h.runs.modules == ["a", "b", "c", "a", "b", "a"])
+        expectEqual(h.runs.modules, ["a", "b", "c", "a", "b", "a"])
         h.runs.finish("b")
         h.runs.finish("a")
-        for task in tasks { #expect(await ended(task) == .success(answer)) }
+        for task in tasks { await expectEqual(ended(task), .success(answer)) }
     }
 
     @Test func aJobThatWaitsTenMinutesIsCancelled() async {
@@ -477,16 +500,16 @@ struct ModuleJobsTests {
         let forRefresh = h.submit("other")
         await h.clock.waitForSleepers(2)
         h.clock.advance(by: .seconds(599))
-        #expect(h.clock.sleeperCount == 2)
-        #expect(h.jobs.waiting("other") == 1)
+        expectEqual(h.clock.sleeperCount, 2)
+        expectEqual(h.jobs.waiting("other"), 1)
         h.clock.advance(by: .seconds(1))
-        #expect(await ended(forAPlace) == .failure(.jobCancelled))
-        #expect(await ended(forRefresh) == .failure(.jobCancelled))
-        #expect(h.jobs.waiting("other") == 0)
-        #expect(h.policies.counted == ["notes"])
+        await expectEqual(ended(forAPlace), .failure(.jobCancelled))
+        await expectEqual(ended(forRefresh), .failure(.jobCancelled))
+        expectEqual(h.jobs.waiting("other"), 0)
+        expectEqual(h.policies.counted, ["notes"])
         // A run has its own limit, so the wait's timer leaves a running job alone.
         h.runs.finish("notes")
-        #expect(await ended(running) == .success(answer))
+        await expectEqual(ended(running), .success(answer))
     }
 
     @Test func removingJobsCancelsAWaitingJob() async {
@@ -496,7 +519,7 @@ struct ModuleJobsTests {
         await waitUntil { h.jobs.waiting("notes") == 1 }
         h.policies.policies["notes"]?.allowed = false
         h.jobs.refresh("notes")
-        #expect(await ended(job) == .failure(.jobCancelled))
+        await expectEqual(ended(job), .failure(.jobCancelled))
         #expect(h.policies.counted.isEmpty)
         #expect(h.runs.calls.isEmpty)
     }
@@ -508,17 +531,17 @@ struct ModuleJobsTests {
         await waitUntil { h.runs.calls.count == 1 }
         let second = h.submit("notes")
         await h.clock.waitForSleepers(1)
-        #expect(h.jobs.waiting("notes") == 0)
+        expectEqual(h.jobs.waiting("notes"), 0)
         h.policies.policies["notes"]?.auto = false
         h.runs.finish("notes")
-        #expect(await ended(first) == .success(answer))
-        #expect(h.jobs.waiting("notes") == 1)
-        #expect(h.policies.counted == ["notes"])
+        await expectEqual(ended(first), .success(answer))
+        expectEqual(h.jobs.waiting("notes"), 1)
+        expectEqual(h.policies.counted, ["notes"])
         h.jobs.refresh("notes")
-        #expect(h.policies.counted == ["notes", "notes"])
+        expectEqual(h.policies.counted, ["notes", "notes"])
         await waitUntil { h.runs.calls.count == 2 }
         h.runs.finish("notes")
-        #expect(await ended(second) == .success(answer))
+        await expectEqual(ended(second), .success(answer))
     }
 
     @Test func turningOnAutoFreesTheWaitingJobs() async {
@@ -532,12 +555,12 @@ struct ModuleJobsTests {
         h.policies.policies["notes"]?.auto = true
         await waitUntil { h.runs.calls.count == 1 }
         h.runs.finish("notes")
-        #expect(await ended(first) == .success(answer))
-        #expect(h.jobs.waiting("notes") == 0)
-        #expect(h.policies.counted == ["notes", "notes"])
+        await expectEqual(ended(first), .success(answer))
+        expectEqual(h.jobs.waiting("notes"), 0)
+        expectEqual(h.policies.counted, ["notes", "notes"])
         await waitUntil { h.runs.calls.count == 2 }
         h.runs.finish("notes")
-        #expect(await ended(second) == .success(answer))
+        await expectEqual(ended(second), .success(answer))
     }
 
     @Test func aJobCountsWhenItStarts() async {
@@ -546,16 +569,16 @@ struct ModuleJobsTests {
         let job = h.submit("notes")
         await waitUntil { h.jobs.waiting("notes") == 1 }
         #expect(h.policies.counted.isEmpty)
-        #expect(h.policies.policies["notes"]?.usedToday == 0)
+        expectEqual(h.policies.policies["notes"]?.usedToday, 0)
         // The model is read as the job starts as well, so a change while it waited counts.
         h.policies.policies["notes"]?.model = .opus
         h.jobs.refresh("notes")
-        #expect(h.policies.counted == ["notes"])
+        expectEqual(h.policies.counted, ["notes"])
         await waitUntil { h.runs.calls.count == 1 }
-        #expect(h.runs.calls.first?.model == .opus)
+        expectEqual(h.runs.calls.first?.model, .opus)
         h.runs.finish("notes")
-        #expect(await ended(job) == .success(answer))
-        #expect(h.policies.counted == ["notes"])
+        await expectEqual(ended(job), .success(answer))
+        expectEqual(h.policies.counted, ["notes"])
     }
 
     @Test func aCancelledCallerFreesItsPlace() async {
@@ -567,18 +590,18 @@ struct ModuleJobsTests {
         let second = h.submit("notes")
         await h.clock.waitForSleepers(1)
         first.cancel()
-        #expect(await ended(first) == .failure(.jobCancelled))
+        await expectEqual(ended(first), .failure(.jobCancelled))
         await waitUntil { h.runs.calls.count == 2 }
-        #expect(h.runs.running == 1)
+        expectEqual(h.runs.running, 1)
         // A caller cancelled while it waits for Refresh leaves the queue at once, uncounted.
         let waiting = h.submit("other")
         await waitUntil { h.jobs.waiting("other") == 1 }
         waiting.cancel()
-        #expect(await ended(waiting) == .failure(.jobCancelled))
-        #expect(h.jobs.waiting("other") == 0)
-        #expect(h.policies.counted == ["notes", "notes"])
+        await expectEqual(ended(waiting), .failure(.jobCancelled))
+        expectEqual(h.jobs.waiting("other"), 0)
+        expectEqual(h.policies.counted, ["notes", "notes"])
         h.runs.finish("notes")
-        #expect(await ended(second) == .success(answer))
+        await expectEqual(ended(second), .success(answer))
     }
 
     @Test func cancelEndsTheModulesJobs() async {
@@ -593,10 +616,10 @@ struct ModuleJobsTests {
         let otherModule = h.submit("other")
         await waitUntil { h.runs.calls.count == 2 }
         h.jobs.cancel("notes")
-        #expect(h.jobs.waiting("notes") == 0)
-        #expect(await ended(running) == .failure(.jobCancelled))
-        #expect(await ended(waiting) == .failure(.jobCancelled))
-        #expect(h.runs.running == 1)
+        expectEqual(h.jobs.waiting("notes"), 0)
+        await expectEqual(ended(running), .failure(.jobCancelled))
+        await expectEqual(ended(waiting), .failure(.jobCancelled))
+        expectEqual(h.runs.running, 1)
         // The module's later jobs queue as usual, and the other module's job went on.
         let later = h.submit("notes")
         await waitUntil { h.jobs.waiting("notes") == 1 }
@@ -604,8 +627,8 @@ struct ModuleJobsTests {
         await waitUntil { h.runs.calls.count == 3 }
         h.runs.finish("notes")
         h.runs.finish("other")
-        #expect(await ended(later) == .success(answer))
-        #expect(await ended(otherModule) == .success(answer))
+        await expectEqual(ended(later), .success(answer))
+        await expectEqual(ended(otherModule), .success(answer))
     }
 
     @Test func aCancelledJobsAnswerIsDropped() async {
@@ -623,11 +646,11 @@ struct ModuleJobsTests {
         await h.clock.waitForSleepers(1)
         h.runs.finish("notes")
         h.runs.finish("other")
-        #expect(await ended(cancelled) == .failure(.jobCancelled))
-        #expect(await ended(callerGone) == .failure(.jobCancelled))
+        await expectEqual(ended(cancelled), .failure(.jobCancelled))
+        await expectEqual(ended(callerGone), .failure(.jobCancelled))
         await waitUntil { h.runs.calls.count == 3 }
         h.runs.finish("notes")
-        #expect(await ended(next) == .success(answer))
+        await expectEqual(ended(next), .success(answer))
     }
 
     @Test func aJobCancelledAsItStartsRunsNothing() async {
@@ -637,9 +660,9 @@ struct ModuleJobsTests {
         await waitUntil { h.jobs.waiting("notes") == 1 }
         h.jobs.refresh("notes")
         h.jobs.cancel("notes")
-        #expect(await ended(job) == .failure(.jobCancelled))
+        await expectEqual(ended(job), .failure(.jobCancelled))
         #expect(h.runs.calls.isEmpty)
-        #expect(h.policies.counted == ["notes"])
+        expectEqual(h.policies.counted, ["notes"])
     }
 
     @Test func stopAllEndsEverything() async {
@@ -652,14 +675,14 @@ struct ModuleJobsTests {
         let forRefresh = h.submit("other")
         await h.clock.waitForSleepers(2)
         h.jobs.stopAll()
-        #expect(h.jobs.waiting("other") == 0)
-        #expect(await ended(running) == .failure(.jobCancelled))
-        #expect(await ended(forAPlace) == .failure(.jobCancelled))
-        #expect(await ended(forRefresh) == .failure(.jobCancelled))
-        #expect(h.runs.running == 0)
-        #expect(await ended(h.submit("notes")) == .failure(.jobCancelled))
+        expectEqual(h.jobs.waiting("other"), 0)
+        await expectEqual(ended(running), .failure(.jobCancelled))
+        await expectEqual(ended(forAPlace), .failure(.jobCancelled))
+        await expectEqual(ended(forRefresh), .failure(.jobCancelled))
+        expectEqual(h.runs.running, 0)
+        await expectEqual(ended(h.submit("notes")), .failure(.jobCancelled))
         h.jobs.refresh("other")
-        #expect(h.runs.calls.count == 1)
-        #expect(h.policies.counted == ["notes"])
+        expectEqual(h.runs.calls.count, 1)
+        expectEqual(h.policies.counted, ["notes"])
     }
 }

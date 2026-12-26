@@ -25,20 +25,20 @@ struct ProposalRulesTests {
     @Test func aTicketOfAnotherKeyBecomesAQuestion() {
         let edit = TicketEdit(
             key: "OPS-1", field: .criteria, change: Self.ticket.change, reply: Self.ticket.reply)
-        #expect(Self.ask(.ticket(Self.ticket), keys: ["OPS-1", "PTF-0808"]) == .ticket(edit))
-        #expect(Self.ask(.ticket(Self.ticket), keys: ["PTF-0808"]) == .question(.unrelatedTicket))
-        #expect(Self.ask(.ticket(Self.ticket), keys: ["ops-1"]) == .question(.unrelatedTicket))
+        expectEqual(Self.ask(.ticket(Self.ticket), keys: ["OPS-1", "PTF-0808"]), .ticket(edit))
+        expectEqual(Self.ask(.ticket(Self.ticket), keys: ["PTF-0808"]), .question(.unrelatedTicket))
+        expectEqual(Self.ask(.ticket(Self.ticket), keys: ["ops-1"]), .question(.unrelatedTicket))
     }
 
     // With no key on the PR there's no ticket an edit could be for. The other kinds don't need a
     // key, and a change takes the held change the round made for it.
     @Test func aPRWithNoKeyMakesEveryTicketAQuestion() throws {
-        #expect(Self.ask(.ticket(Self.ticket), keys: []) == .question(.unrelatedTicket))
+        expectEqual(Self.ask(.ticket(Self.ticket), keys: []), .question(.unrelatedTicket))
         let choices = [
             Choice(label: "Keep", suggested: true), Choice(label: "Drop", suggested: false),
         ]
-        #expect(Self.ask(.choices(choices), keys: []) == .choices(choices))
-        #expect(Self.ask(.reply("No."), keys: []) == .reply("No."))
+        expectEqual(Self.ask(.choices(choices), keys: []), .choices(choices))
+        expectEqual(Self.ask(.reply("No."), keys: []), .reply("No."))
         let owner = try ReviewData.node("PRRT_1")
         let held = HeldChange(
             owner: owner, commit: try ReviewData.commit(ReviewData.oldHex),
@@ -50,7 +50,7 @@ struct ProposalRulesTests {
         ]
         for kind in plans {
             let plan = ProposalPlan(summary: "It's read-only.", line: "It's fine.", kind: kind)
-            #expect(ProposalRules.ask(for: plan, held: held, keys: []) == .change(held))
+            expectEqual(ProposalRules.ask(for: plan, held: held, keys: []), .change(held))
         }
     }
 
@@ -96,9 +96,9 @@ struct ProposalRulesTests {
         state.questions[try ReviewData.node("PRRT_6")]?.outOfDate = true
         state.questions[try ReviewData.node("PRRT_10")]?.answer = "Make it shorter."
         let applicable = ProposalRules.applicable(state) { $0 == .criteria }
-        #expect(applicable == (try ["PRRT_1", "PRRT_3", "PRRT_5"].map(ReviewData.node)))
-        #expect(
-            ProposalRules.sharing(held.commit, in: state)
-                == (try ["PRRT_1", "PRRT_2"].map(ReviewData.node)))
+        expectEqual(applicable, (try ["PRRT_1", "PRRT_3", "PRRT_5"].map(ReviewData.node)))
+        expectEqual(
+            ProposalRules.sharing(held.commit, in: state),
+            (try ["PRRT_1", "PRRT_2"].map(ReviewData.node)))
     }
 }

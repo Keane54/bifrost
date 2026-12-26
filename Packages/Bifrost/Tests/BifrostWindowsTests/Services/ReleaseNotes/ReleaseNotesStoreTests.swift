@@ -1,7 +1,6 @@
 import BifrostFoundation
 import BifrostTestSupport
 import Foundation
-import Synchronization
 import Testing
 
 @testable import BifrostWindows
@@ -31,7 +30,8 @@ struct ReleaseNotesStoreTests {
         try Data(#"{"lastSeenVersion":"1.1.0","later":[1,2]}"#.utf8).write(to: file)
         let store = await ReleaseNotesStore.open(file: file, log: Recorder<StoreEvent>())
         expectEqual(store.state.lastSeenVersion, "1.1.0")
-        _ = await store.takeWhatsNew(current: "1.2.0", setupDone: true)
+        let range = try #require(await store.takeWhatsNew(current: "1.2.0", setupDone: true))
+        await store.markShown(range)
         let text = try String(contentsOf: file, encoding: .utf8)
         #expect(text.contains("\"lastSeenVersion\" : \"1.2.0\""))
         #expect(text.contains("\"later\""))
@@ -46,26 +46,15 @@ struct ReleaseNotesStoreTests {
         #expect(store.state.lastSeenVersion == nil)
     }
 
-    @Test func theVersionIsStoredBeforeTheDialogOpens() async throws {
+    @Test func aVersionWithNewsIsStoredOnlyOnceItShows() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
         let file = folder.url.appending(path: "release-notes.json")
-        let gate = WriteGate()
-        defer { gate.openAll() }
-        let store = await ReleaseNotesStore.open(
-            file: file, log: Recorder<StoreEvent>(), steps: gate.steps)
-        let range = ResultBox()
-        let task = Task {
-            let decided = await store.takeWhatsNew(current: "1.3.0", setupDone: true)
-            range.set(decided)
-        }
-        await gate.waitUntilWriting()
-        // The write waits at the gate, so the answer has not come, and the file has no version.
-        #expect(range.value == nil)
+        let store = await ReleaseNotesStore.open(file: file, log: Recorder<StoreEvent>())
+        let range = try #require(await store.takeWhatsNew(current: "1.3.0", setupDone: true))
+        expectEqual(range, WhatsNewRange(since: nil, version: version("1.3.0")))
         #expect(!FileManager.default.fileExists(atPath: file.path(percentEncoded: false)))
-        gate.open()
-        await task.value
-        expectEqual(range.value, WhatsNewRange(since: nil, version: version("1.3.0")))
+        await store.markShown(range)
         try expectEqual(stored(file), "1.3.0")
     }
 
@@ -87,7 +76,7 @@ struct ReleaseNotesStoreTests {
         #expect(await store.takeWhatsNew(current: "1.1.0", setupDone: true) != nil)
         #expect(await store.takeWhatsNew(current: "1.1.0", setupDone: true) == nil)
         #expect(await store.takeWhatsNew(current: "1.2.0", setupDone: true) == nil)
-        try expectEqual(stored(file), "1.1.0")
+        try expectEqual(stored(file), "1.0.0")
     }
 
     @Test func theSameVersionWritesNothing() async throws {
@@ -112,17 +101,10 @@ struct ReleaseNotesStoreTests {
         let range = await store.takeWhatsNew(current: "1.0.0", setupDone: true)
         // The rule still decides, and the folder stays a folder.
         expectEqual(range, WhatsNewRange(since: nil, version: version("1.0.0")))
+        if let range { await store.markShown(range) }
         var isFolder: ObjCBool = false
         let path = file.path(percentEncoded: false)
         #expect(FileManager.default.fileExists(atPath: path, isDirectory: &isFolder))
         #expect(isFolder.boolValue)
     }
-}
-
-// The answer of a task, for a check while the task waits.
-private final class ResultBox: Sendable {
-    private let stored = Mutex<WhatsNewRange?>(nil)
-
-    var value: WhatsNewRange? { stored.withLock { $0 } }
-    func set(_ value: WhatsNewRange?) { stored.withLock { $0 = value } }
 }

@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Darwin
 import Testing
 
@@ -11,7 +12,7 @@ struct MachTimeTests {
         var base = mach_timebase_info_data_t()
         mach_timebase_info(&base)
         try #require(base.denom > 0)
-        #expect(MachTime.duration(ticks: 0) == .zero)
+        expectEqual(MachTime.duration(ticks: 0), .zero)
         let ticks: UInt64 = 3_000_000_000
         let nanoseconds = Int64(ticks * UInt64(base.numer) / UInt64(base.denom))
         let duration = MachTime.duration(ticks: ticks)

@@ -68,5 +68,23 @@ package final class ShowInfoPanels: PanelBodiesPart {
 }
 
 // The host of a Show Info panel. It never takes the first responder, and it is not in the Tab
-// loop of the window.
-package typealias ShowInfoHost = PassiveHostingView<ShowInfoPanel>
+// loop of the window. It tells the model whether somebody can see the panel.
+@MainActor
+package final class ShowInfoHost: PassiveHostingView<ShowInfoPanel> {
+    private lazy var sight = Sight(of: self) { [weak self] in self?.rootView.model.show($0) }
+
+    override package func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        sight.followWindow()
+    }
+
+    override package func viewDidHide() {
+        super.viewDidHide()
+        sight.look()
+    }
+
+    override package func viewDidUnhide() {
+        super.viewDidUnhide()
+        sight.look()
+    }
+}

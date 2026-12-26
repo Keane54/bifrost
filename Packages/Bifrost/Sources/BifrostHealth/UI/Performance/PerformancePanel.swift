@@ -292,7 +292,9 @@ private struct SessionsDetails: View {
     let style: PanelStyle
 
     var body: some View {
-        if let sessions, !sessions.top.isEmpty {
+        if let sessions, !sessions.all.isEmpty {
+            let rows = model.rows(sessions)
+            let more = sessions.more(than: rows)
             DetailsSection(
                 title: "Claude sessions", right: PerformanceText.total(sessions.total), style: style
             ) {
@@ -300,41 +302,59 @@ private struct SessionsDetails: View {
                     alignment: .leading, horizontalSpacing: style.points(12),
                     verticalSpacing: style.points(2)
                 ) {
-                    ForEach(sessions.top, id: \.row.sessionId) { session in
-                        GridRow(alignment: .center) {
-                            Text(session.row.name).lineLimit(1).truncationMode(.tail)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Text(HealthText.memory(session.use.memory))
-                                .gridColumnAlignment(.trailing)
-                            Text(PerformanceText.percent(session.use.cpu))
-                                .foregroundStyle(style.dim)
-                                .gridColumnAlignment(.trailing)
-                            if model.showsStop(session.row) {
-                                Button(PerformanceText.stop) { model.stop(session) }
-                                    .buttonStyle(DialogButtonStyle(style: style))
-                                    .font(style.font(11))
-                                    .gridColumnAlignment(.trailing)
-                            } else {
-                                Color.clear.frame(width: 0, height: 0)
-                            }
-                        }
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, session in
+                        if let session { row(session) } else { goneRow }
                     }
-                    if sessions.more.count > 0 {
+                    if more.count > 0 {
                         GridRow {
-                            Text(PerformanceText.more(sessions.more.count))
-                            Text(HealthText.memory(sessions.more.use.memory))
-                            Text(PerformanceText.percent(sessions.more.use.cpu))
+                            Text(PerformanceText.more(more.count))
+                            Text(HealthText.memory(more.use.memory))
+                            Text(PerformanceText.percent(more.use.cpu))
                             Color.clear.frame(width: 0, height: 0)
                         }
                         .foregroundStyle(style.dim)
                     }
                 }
+                .contentShape(Rectangle())
+                .onHover { model.pointer(over: $0) }
+                .onDisappear { model.pointer(over: false) }
             }
         } else {
             DetailsSection(title: "Claude sessions", style: style) {
                 Text(sessions == nil ? PerformanceText.noData : PerformanceText.noSessions)
                     .foregroundStyle(style.dim)
             }
+        }
+    }
+
+    private func row(_ session: SessionUse) -> some View {
+        GridRow(alignment: .center) {
+            Text(session.row.name).lineLimit(1).truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(HealthText.memory(session.use.memory)).gridColumnAlignment(.trailing)
+            Text(PerformanceText.percent(session.use.cpu)).foregroundStyle(style.dim)
+                .gridColumnAlignment(.trailing)
+            if model.showsStop(session.row) {
+                Button(PerformanceText.stop) { model.stop(session) }
+                    .buttonStyle(DialogButtonStyle(style: style))
+                    .font(style.font(11))
+                    .gridColumnAlignment(.trailing)
+            } else {
+                Color.clear.frame(width: 0, height: 0)
+            }
+        }
+    }
+
+    // As high as a row with Stop, so the ones under it stay where they are.
+    private var goneRow: some View {
+        GridRow(alignment: .center) {
+            Text(PerformanceText.none).foregroundStyle(style.dim)
+            Color.clear.frame(width: 0, height: 0)
+            Color.clear.frame(width: 0, height: 0)
+            Button(PerformanceText.stop) {}
+                .buttonStyle(DialogButtonStyle(style: style))
+                .font(style.font(11))
+                .hidden()
         }
     }
 }

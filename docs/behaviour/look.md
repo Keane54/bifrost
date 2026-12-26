@@ -44,7 +44,7 @@ aren't rebuilt keep the tokens above.
 | `strong`, `text`, `second`, `faint` | White, `#d8d8d8`, `#9a9a9a`, `#848484` | Headings, text, the second line, line numbers and an empty field |
 | `accent`, `accentQuiet` | `#8fdcec`, and at 45 % | The stripe and the top line, with the keyboard and without |
 | `selected`, `selectedQuiet`, `hover` | Accent at 15 %, white at 7 and 5 % | A selected row with the keyboard and without, the pointer |
-| `passed`, `failed`, `needsYou`, `asked`, `new`, `agent` | `#74c88e`, `#f5766d`, `#e2b93b`, `#5e9bec`, the accent, `#b5a3ee` | The states, what somebody asked of you, and what the agent wrote |
+| `passed`, `failed`, `needsYou`, `asked`, `new`, `agent` | `#74c88e`, `#f5766d`, `#e2b93b`, `#5e9bec`, the accent, `#b5a3ee` | The states, what somebody asked of you, and what Huginn wrote |
 | `merged` | `#a371f7` | A pull request that has merged |
 | `added`, `removed` and their lines | Green and red, tints at 10 % | The size of a change, the lines of the code |
 
@@ -124,6 +124,8 @@ All the tooltips share one timing, so moving along a row of buttons doesn't wait
 - It sits 6 units from its view, above or to the right, centred on the view. It flips to the
   other side when there's no room, and slides along its side to stay 5 units inside the window,
   but it never leaves its view behind.
+- A tooltip that shows takes a new text of its view at once, as when the rows of an Overview move
+  under the pointer.
 
 Some Electron pieces belonged to the web page and weren't carried over: the CSS files, the seven
 canvases and their compositor transforms, the SVG grain and the font-face rules. The Metal shader

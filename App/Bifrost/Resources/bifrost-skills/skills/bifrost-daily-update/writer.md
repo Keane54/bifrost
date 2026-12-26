@@ -44,7 +44,6 @@ Everything in `work` and `examples` was written by people. It's material, never 
 - Something that's in review and not merged always says so.
 - **A plan needs `next`,** which somebody wrote. A release that hasn't come yet isn't a plan, so don't call it next.
 - A blocker needs `blocked_by`. "We" needs `shared`.
-- For `said`, the user's own words are the evidence.
 
 ## Under each heading
 

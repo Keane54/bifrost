@@ -3,7 +3,6 @@
 // never in a clone or a worktree: a PR head can hold a git config, and gh reads the config of its
 // folder. Bifrost reads no token: gh uses its own login.
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 
 // The two ways to GitHub: GHRunner (gh) and FakeGitHub (the tests).
@@ -111,7 +110,7 @@ package struct GHRunner: GitHubAccess {
         switch result.end {
         case .exited(0): return nil
         case .notStarted:
-            return result.stderr == ReadOnlyRunner.refusal ? .readOnly : .notInstalled
+            return result.stderr == GitHubError.readOnlyRefusal ? .readOnly : .notInstalled
         case .timedOut: return .timedOut
         case .overflow: return .badAnswer
         case .exited(4): return .notLoggedIn

@@ -1,4 +1,5 @@
 import AppKit
+import BifrostChatTestSupport
 import BifrostFoundation
 import BifrostTestSupport
 import Observation
@@ -205,6 +206,28 @@ struct SideBarModelTests {
         expectEqual(offered(), ["Open in PR Workspace"])
     }
 
+    // The Overview button's dot is red, and the tooltip says why it's there.
+    @Test func theOverviewButtonShowsItsDotWhileASessionIsBlocked() async throws {
+        let p = try await Parts()
+        let blocked = Flag()
+        let sideBar = SideBarModel(
+            layout: p.model, store: p.store,
+            dot: { panel in
+                panel.kind == .overview && blocked.on
+                    ? SideBarDot(
+                        text: SideBarView.overviewAttention, colour: ThemeTokens.boxRed) : nil
+            })
+        let view = SideBarView(model: sideBar, bodies: FakeBodies())
+        #expect(view.overviewButton.dot == nil)
+        expectEqual(view.overviewButton.tip, "Overview")
+        blocked.on = true
+        let button = view.overviewButton
+        expectEqual(button.tip, "Overview - requires attention")
+        expectEqual(button.dot, button.tip)
+        expectEqual(button.dotColour, ThemeTokens.boxRed)
+        expectEqual(button.label, "Overview")
+    }
+
     // The Reviews button shows its dot while a pull request waits for the user, with the reason
     // as its tooltip. The dot follows the value that the shell gives for the panel.
     @Test func theReviewsButtonShowsItsDotWhileAPullRequestWaits() async throws {
@@ -220,7 +243,7 @@ struct SideBarModelTests {
         func reviews() -> SideBarButton? { view.panelButtons.first { $0.id == "reviews" } }
         #expect(reviews()?.dot == nil && reviews()?.tip == "Reviews")
         waits.on = true
-        expectEqual(SideBarView.reviewsAttention, "Reviews - a pull request waits for you")
+        expectEqual(SideBarView.reviewsAttention, "Reviews - requires attention")
         expectEqual(reviews()?.dot, SideBarView.reviewsAttention)
         expectEqual(reviews()?.tip, SideBarView.reviewsAttention)
         expectEqual(reviews()?.label, "Reviews")
@@ -263,8 +286,8 @@ struct SideBarModelTests {
         expectEqual(plain.tip, "Daily update")
         marker.on = true
         let marked = try #require(daily())
-        expectEqual(marked.dot, "Daily update - Not sent yet")
-        expectEqual(marked.tip, "Daily update - Not sent yet")
+        expectEqual(marked.dot, "Daily update - not sent")
+        expectEqual(marked.tip, "Daily update - not sent")
         expectEqual(marked.dotColour, ThemeTokens.textStrong)
         expectEqual(view.panelButtons.filter { $0.dot != nil }.map(\.id), ["daily-update"])
         #expect(view.settingsButton.dot == nil)
@@ -393,6 +416,48 @@ struct SideBarModelTests {
         p.sideBar.deleteLayout("Cafe\u{301}")
         expectEqual(p.sideBar.layoutNames, [])
         #expect(p.store.state.layouts.isEmpty)
+    }
+
+    // Saving under a name that's there and Delete ask first, and a closed popover drops the
+    // question.
+    @Test func aReplaceAndADeleteAskFirst() async throws {
+        let p = try await Parts()
+        _ = p.open("event-log")
+        expectEqual(p.sideBar.askToSave("Work"), .saved)
+        let first = try #require(p.store.state.layouts.first?.snapshot)
+        _ = p.open("watchlist")
+        #expect(p.sideBar.askToSave(" Work ") == nil)
+        expectEqual(p.sideBar.layoutQuestion, .replace("Work"))
+        p.sideBar.dropLayoutQuestion()
+        #expect(p.sideBar.askToSave("Work") == nil)
+        expectEqual(p.store.state.layouts.first?.snapshot, first)
+        expectEqual(p.sideBar.askToSave("Work"), .saved)
+        #expect(p.store.state.layouts.first?.snapshot != first)
+        #expect(p.sideBar.layoutQuestion == nil)
+        p.sideBar.askToDelete("Work")
+        expectEqual(p.sideBar.layoutQuestion, .delete("Work"))
+        expectEqual(p.sideBar.layoutNames, ["Work"])
+        p.sideBar.popoverOpen = false
+        #expect(p.sideBar.layoutQuestion == nil)
+    }
+
+    // Loading a layout by mistake loses nothing: Previous brings the panels back, and goes back
+    // to the loaded ones again.
+    @Test func previousBringsBackWhatALoadReplaced() async throws {
+        let p = try await Parts()
+        _ = p.open("event-log")
+        expectEqual(p.sideBar.saveLayout("Work"), .saved)
+        #expect(p.sideBar.previousLayout == nil)
+        _ = p.open("watchlist")
+        let mine = p.model.layout.snapshot
+        p.sideBar.loadLayout("Work")
+        #expect(p.model.layout.frame(of: .watchlist) == nil)
+        // A second press of the same key replaces nothing, so it doesn't lose them either.
+        p.sideBar.loadLayout("Work")
+        p.sideBar.loadPreviousLayout()
+        expectEqual(p.model.layout.snapshot, mine)
+        p.sideBar.loadPreviousLayout()
+        #expect(p.model.layout.frame(of: .watchlist) == nil)
     }
 
     @Test func aBadNameAndAFullListGiveTheirResults() async throws {

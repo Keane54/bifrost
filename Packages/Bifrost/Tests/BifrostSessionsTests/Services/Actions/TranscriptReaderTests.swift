@@ -46,7 +46,7 @@ private struct Projects {
 @Suite("the transcript check")
 struct TranscriptReaderTests {
     @Test func theCheckReadsAtMost256KB() {
-        #expect(TranscriptReader.readBytes == 256 * 1024)
+        expectEqual(TranscriptReader.readBytes, 256 * 1024)
     }
 
     @Test func aTranscriptWithAUserMessageGivesTrue() async throws {
@@ -126,7 +126,7 @@ struct TranscriptReaderTests {
         let projects = try Projects()
         defer { projects.remove() }
         try projects.transcript("-Users-x-p", other)
-        #expect(chmod(projects.path, 0o000) == 0)
+        expectEqual(chmod(projects.path, 0o000), 0)
         #expect(await projects.hasMessages())
     }
 
@@ -145,7 +145,7 @@ struct TranscriptReaderTests {
         defer { projects.remove() }
         let dir = projects.path + "/-Users-x-p"
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        #expect(mkfifo("\(dir)/\(session).jsonl", 0o600) == 0)
+        expectEqual(mkfifo("\(dir)/\(session).jsonl", 0o600), 0)
         #expect(await !projects.hasMessages())
     }
 }
@@ -165,14 +165,14 @@ struct TranscriptTailTests {
         try projects.transcript("-Users-x-q", user, id: current)
         var row = SessionRow.test(sessionId: session)
         let own = await TranscriptReader.transcript(of: row, projects: projects.url)
-        #expect(own?.path(percentEncoded: false) == "\(projects.path)-Users-x-p/\(session).jsonl")
+        expectEqual(own?.path(percentEncoded: false), "\(projects.path)-Users-x-p/\(session).jsonl")
         row.currentId = current
         let cleared = await TranscriptReader.transcript(of: row, projects: projects.url)
-        #expect(
-            cleared?.path(percentEncoded: false) == "\(projects.path)-Users-x-q/\(current).jsonl")
+        expectEqual(
+            cleared?.path(percentEncoded: false), "\(projects.path)-Users-x-q/\(current).jsonl")
         let notUUID = SessionRow.test(sessionId: "s1")
         #expect(await TranscriptReader.transcript(of: notUUID, projects: projects.url) == nil)
-        #expect(await TranscriptReader.size(of: try #require(own)) == user.utf8.count)
+        await expectEqual(TranscriptReader.size(of: try #require(own)), user.utf8.count)
     }
 
     // An offset inside a line skips to the next line, and a last line with no line break is not
@@ -190,7 +190,7 @@ struct TranscriptTailTests {
         ]
         for (offset, text, end) in cases {
             let tail = try await TranscriptReader.tail(of: file, after: offset)
-            #expect(tail == TranscriptTail(text: text, end: end))
+            expectEqual(tail, TranscriptTail(text: text, end: end))
         }
         await #expect(throws: TailFailure.shorter) {
             try await TranscriptReader.tail(of: file, after: 16)
@@ -198,13 +198,13 @@ struct TranscriptTailTests {
         await #expect(throws: TailFailure.tooLong) {
             try await TranscriptReader.tail(of: file, after: 0, limit: 14)
         }
-        #expect(TranscriptReader.tailLimit == 4 * 1024 * 1024)
+        expectEqual(TranscriptReader.tailLimit, 4 * 1024 * 1024)
         let missing = projects.url.appending(path: "-p/none.jsonl")
         await #expect(throws: TailFailure.file(ENOENT)) {
             try await TranscriptReader.tail(of: missing, after: 0)
         }
-        #expect(TailFailure.tooLong.reason == "The reply is too long to read.")
-        #expect(TailFailure.shorter.reason == "The transcript got shorter while Bifrost read it.")
+        expectEqual(TailFailure.tooLong.reason, "The reply is too long to read.")
+        expectEqual(TailFailure.shorter.reason, "The transcript got shorter while Bifrost read it.")
     }
 
     // The watch gives one event when it starts, so no write before the start is lost, and one
@@ -236,7 +236,7 @@ struct TranscriptTailTests {
         for await _ in TranscriptReader.changes(of: projects.url.appending(path: "none")) {
             count += 1
         }
-        #expect(count == 1)
+        expectEqual(count, 1)
     }
 }
 

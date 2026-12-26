@@ -15,6 +15,7 @@ import Testing
 @testable import BifrostLayout
 @testable import BifrostLive
 @testable import BifrostLook
+@testable import BifrostReviewsUI
 @testable import BifrostSessions
 @testable import BifrostSettings
 @testable import BifrostWindows
@@ -30,7 +31,7 @@ import Testing
 // window, waits for the runs of the fake and the saves of the stores, and then removes its
 // folder.
 @MainActor
-private final class ShellScope {
+private final class ShellScope: ModuleScope {
     let fake: FakeClaude
     let engine = FakeSpeechEngine()
     let services: AppServices
@@ -41,27 +42,24 @@ private final class ShellScope {
     // The code host and the folder watcher a build with the module host gets, which never reach
     // GitHub or FSEvents.
     let parts = RecordingParts()
-    // The folder that stands in for the per-user temporary folder.
-    let temporary: URL
+    // Holds back a save of one of the stores of the services.
+    let slowSave = SlowSave()
     // The presentation options that the window asks for. The test never changes the menu bar.
     var presentations: [NSApplication.PresentationOptions] = []
 
     // environment: the env of the start, for example the key that asks for the Setup dialog.
     // noClaude: the PATH of the services has no claude. clock: the clock of the services.
     // livePlugin: the plugin list of claude has Live details on (LivePluginRunner). moduleHost:
-    // the module host of the start, which no test runs, and moduleHostProblem says why the build
-    // has none. notifier: the notifier of the services, else the recorder. poller: the account
-    // usage poller of the services, else none. The module job folders go in the fake's folder,
-    // never the real temporary folder, and leftJob leaves a job's folder in this home's job root
-    // before the shell starts, as a quit in the middle of a job would. layoutMode: the layout
+    // the module host of the start, which no test runs. notifier: the notifier of the services,
+    // else the recorder. poller: the account usage poller of the services, else none. The module
+    // job folders go in the fake's folder, never the real temporary folder. layoutMode: the layout
     // saved in ui-state.json before the shell is made. headless false gives a test home's normal
     // window, whose show is a no-op here, so it shows without ever becoming key. starting changes
     // the start before the shell is made from it, as the app does to lock the modules' files.
     init(
         environment: [String: String] = [:], noClaude: Bool = false,
         clock: any Clock<Duration> = ContinuousClock(), livePlugin: Bool = false,
-        moduleHost: String? = nil, moduleHostProblem: HostProblem? = nil,
-        notifier: (any Notifier)? = nil, poller: AccountPoller? = nil, leftJob: Bool = false,
+        moduleHost: String? = nil, notifier: (any Notifier)? = nil, poller: AccountPoller? = nil,
         layoutMode: LayoutMode = .panels, headless: Bool = true,
         starting: @MainActor (Shell.Start, AppServices) async throws -> Shell.Start = { start, _ in
             start
@@ -69,25 +67,12 @@ private final class ShellScope {
     ) async throws {
         UITestApp.prepare()
         fake = try FakeClaude()
-        let identity = try #require(AppIdentity(bundleID: "com.example.app.native-dev"))
-        let folders = DataFolders(identity: identity, home: fake.home)
-        try folders.create()
-        let plan = StartPlan(
-            identity: identity, home: fake.home, realHome: fake.realHome, testHome: true,
-            folders: folders)
+        let plan = try StartPlan.inHome(of: fake)
         self.plan = plan
-        let engine = engine
-        var appEnvironment = fake.environment
-        if noClaude { appEnvironment["PATH"] = "\(fake.folder.appending("home")):/usr/bin:/bin" }
-        let resources = try Repo.root().appending(path: "App/Bifrost/Resources")
-        let runner: any CommandRunner =
-            livePlugin ? LivePluginRunner(fake.runner, claude: fake.claude) : fake.runner
-        services = AppServices(
-            plan: plan, home: fake.home, environment: appEnvironment, runner: runner,
-            processes: FakeProcessInspector(), ptySpawner: SystemPTYSpawner(), clock: clock,
-            speechEngine: { _ in engine }, notifier: notifier ?? RecordingNotifier(),
-            poller: poller, modSource: resources.appending(path: "live-mod"),
-            skillsSource: resources.appending(path: "bifrost-skills"))
+        services = try AppServices.make(
+            plan, fake: fake, engine: engine, noClaude: noClaude,
+            runner: livePlugin ? LivePluginRunner(fake.runner, claude: fake.claude) : nil,
+            clock: clock, notifier: notifier, poller: poller, saveSteps: slowSave.steps)
         await services.openUIStores()
         let uiStore = try #require(services.uiState)
         let windowStore = try #require(services.windowState)
@@ -95,17 +80,9 @@ private final class ShellScope {
         self.windowStore = windowStore
         uiStore.change { $0.layoutMode = layoutMode }
         let temporary = URL(filePath: fake.folder.appending("tmp"), directoryHint: .isDirectory)
-        self.temporary = temporary
-        if leftJob {
-            let job = Shell.jobsRoot(support: services.supportFolder, temporary: temporary)
-                .appending(path: "ideas", directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: job, withIntermediateDirectories: true)
-            try Data("left".utf8).write(to: job.appending(path: "left.txt"))
-        }
         let start = Shell.Start(
             title: "Bifrost Dev", testHome: true, headless: headless, debugBuild: false,
-            environment: environment, moduleHost: moduleHost,
-            moduleHostProblem: moduleHostProblem, temporaryFolder: temporary)
+            environment: environment, moduleHost: moduleHost, temporaryFolder: temporary)
         shell = Shell(
             start: try await starting(start, services), services: services, uiStore: uiStore,
             windowStore: windowStore, keys: KeyMap.defaults, moduleParts: parts.moduleParts,
@@ -114,6 +91,17 @@ private final class ShellScope {
         // A test never orders a window front.
         shell.window.present = { _, _ in }
         shell.show()
+    }
+
+    var home: URL { fake.home }
+    var modules: ShellModules { shell.modules }
+    // The shell as the app's test port has it.
+    var port: ShellTestPort { ShellTestPort(shell) }
+
+    func setDeveloperMode(_ on: Bool) {
+        var settings = BifrostSettings.Settings()
+        settings.developerMode = on
+        shell.apply(settings)
     }
 
     // Stop the shell and the services, wait for the runs of the fake and the saves of the
@@ -127,8 +115,8 @@ private final class ShellScope {
         shell.detach()
         // The module hub and Heimdall's core open their stores in the background, and an open
         // makes the Modules folder, so the scope waits for both opens.
-        await shell.modules.waitForOpen()
-        await shell.modules.waitForWrites()
+        await shell.modules.hub.waitForOpen()
+        await shell.modules.hub.waitForWrites()
         shell.window.window.close()
         services.stop()
         await services.usageAlertsSave?.value
@@ -140,192 +128,6 @@ private final class ShellScope {
         await services.unsentText?.saveNow()
         fake.remove()
     }
-
-    // This home's job root.
-    var jobsRoot: URL { Shell.jobsRoot(support: services.supportFolder, temporary: temporary) }
-
-    // Writes a module called Ideas into a folder of the test home, turns Developer mode on, loads
-    // the module and allows what it asks for in Heimdall's panel. panels names its panels, and
-    // asks gives each permission's id and reason.
-    func loadModule(
-        _ id: String, panels: [String] = ["main"], asks: [(String, String)] = []
-    ) async throws -> ModuleEntry {
-        let folder = fake.home.appending(path: "code/\(id)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let panelList = panels.map { #"{"id":"\#($0)","title":"\#($0)"}"# }
-        let askList = asks.map { #"{"id":"\#($0.0)","reason":"\#($0.1)"}"# }
-        var manifest = #"{"framework":1,"id":"\#(id)","name":"Ideas","version":"1.0.0","#
-            + #""panels":[\#(panelList.joined(separator: ","))]"#
-        if !askList.isEmpty {
-            manifest += #","permissions":[\#(askList.joined(separator: ","))]"#
-        }
-        try Data((manifest + "}").utf8).write(to: folder.appending(path: "bifrost-module.json"))
-        try Data("void 0;\n".utf8).write(to: folder.appending(path: "module.js"))
-        var settings = BifrostSettings.Settings()
-        settings.developerMode = true
-        shell.apply(settings)
-        let core = try #require(shell.modules.core)
-        let load = Task { await shell.modules.load(folder: folder) }
-        if !asks.isEmpty {
-            await waitUntil { core.desk.current != nil }
-            let item = try #require(core.desk.current)
-            core.desk.answer(true, item: item.id)
-        }
-        #expect(await ended(load) == nil)
-        return try #require(shell.modules.entry(id))
-    }
-
-    // Writes a module's two files into a folder of the test home, as an author's build would.
-    func writeModule(_ files: (manifest: Data, code: Data), to name: String) throws -> URL {
-        let folder = fake.home.appending(path: "code/\(name)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try files.manifest.write(to: folder.appending(path: ModuleFolder.manifestName))
-        try files.code.write(to: folder.appending(path: ModuleFolder.codeName))
-        return folder
-    }
-
-    // Installs the module in the folder and allows it in Heimdall's panel, which asks every
-    // time, then gives its entry as the hub runs it.
-    func installModule(_ id: String, from folder: URL) async throws -> ModuleEntry {
-        let installed = try #require(shell.installed)
-        let core = try #require(shell.modules.core)
-        let install = Task { await installed.installFromFolder(folder) }
-        await waitUntil { core.desk.current != nil }
-        let item = try #require(core.desk.current)
-        core.desk.answer(true, item: item.id)
-        #expect(await install.value == nil)
-        return try #require(shell.modules.entry(id))
-    }
-}
-
-// The code host the shell's installs, updates and checks read GitHub through. It serves one
-// scripted latest release for any repo, gives every repo the same id and counts every call.
-private final class ScriptedHost: CodeHost {
-    private struct State {
-        var release: Result<ReleaseInfo, ReleaseRefusal> = .failure(.notFoundSignIn)
-        var files: [Int: Data] = [:]
-        var calls = 0
-    }
-
-    // The commit every tag points at, and every repo's id.
-    static let commit = String(repeating: "ab", count: 20)
-    static let repoID = 1_296_269
-
-    private let state = Mutex(State())
-
-    var calls: Int { state.withLock { $0.calls } }
-
-    // The latest release from now on: the tag, and the two files under their own digests.
-    func serve(tag: String, files: (manifest: Data, code: Data)) throws {
-        let version = try #require(ModuleVersion.fromTag(tag))
-        let release = ReleaseInfo(
-            tag: tag, version: version, notes: "",
-            manifest: ReleaseAsset(
-                id: 1, name: ModuleFolder.manifestName, size: files.manifest.count,
-                sha256: ModuleCode.sha256(of: files.manifest)),
-            code: ReleaseAsset(
-                id: 2, name: ModuleFolder.codeName, size: files.code.count,
-                sha256: ModuleCode.sha256(of: files.code)))
-        state.withLock {
-            $0.release = .success(release)
-            $0.files = [1: files.manifest, 2: files.code]
-        }
-    }
-
-    func latestRelease(_ repo: GitHubRepo) async -> Result<ReleaseInfo, ReleaseRefusal> {
-        state.withLock { state in
-            state.calls += 1
-            return state.release
-        }
-    }
-
-    func commit(of tag: String, in repo: GitHubRepo) async -> Result<String, ReleaseRefusal> {
-        state.withLock { $0.calls += 1 }
-        return .success(Self.commit)
-    }
-
-    func download(
-        _ asset: ReleaseAsset, in repo: GitHubRepo, limit: Int
-    ) async -> Result<Data, ReleaseRefusal> {
-        state.withLock { state in
-            state.calls += 1
-            return state.files[asset.id].map { .success($0) } ?? .failure(.badAnswer)
-        }
-    }
-
-    func repoID(_ repo: GitHubRepo) async -> Result<Int, ReleaseRefusal> {
-        state.withLock { $0.calls += 1 }
-        return .success(Self.repoID)
-    }
-}
-
-// A folder watcher that only keeps what it was asked to watch.
-@MainActor
-private final class QuietWatcher: FolderWatching {
-    private(set) var folders: Set<String> = []
-
-    func watch(
-        _ folders: Set<String>, names: Set<String>,
-        onChange: @escaping @MainActor (_ folder: String, _ name: String) -> Void
-    ) {
-        self.folders = folders
-    }
-
-    func stop() { folders = [] }
-}
-
-// What the shell makes in a build with the module host, counted: the code host and the watchers.
-@MainActor
-private final class RecordingParts {
-    let host = ScriptedHost()
-    private(set) var hostsMade = 0
-    private(set) var watchers: [QuietWatcher] = []
-
-    var moduleParts: ShellModuleParts {
-        ShellModuleParts(
-            codeHost: { _ in
-                self.hostsMade += 1
-                return self.host
-            },
-            watcher: {
-                let watcher = QuietWatcher()
-                self.watchers.append(watcher)
-                return watcher
-            })
-    }
-}
-
-// A module's two files at the version, with the code's SHA-256 in the manifest and the panels'
-// ids, titles and icons.
-private func moduleFiles(
-    _ id: String, version: String,
-    panels: [(id: String, title: String, icon: String?)] = [("main", "Demo", "list")],
-    asks: [(id: String, reason: String)] = []
-) -> (manifest: Data, code: Data) {
-    let code = Data("globalThis.version = \"\(version)\";\n".utf8)
-    let panelList = panels.map { panel in
-        let icon = panel.icon.map { #","icon":"\#($0)""# } ?? ""
-        return #"{"id":"\#(panel.id)","title":"\#(panel.title)"\#(icon)}"#
-    }
-    let askList = asks.map { #"{"id":"\#($0.id)","reason":"\#($0.reason)"}"# }
-    let permissions =
-        asks.isEmpty ? "" : #""permissions":[\#(askList.joined(separator: ","))],"#
-    let manifest =
-        #"{"codeSha256":"\#(ModuleCode.sha256(of: code))","framework":1,"id":"\#(id)","#
-        + #""name":"Demo","panels":[\#(panelList.joined(separator: ","))],"#
-        + permissions + #""version":"\#(version)"}"#
-    return (Data(manifest.utf8), code)
-}
-
-// A module's notification through the notify service's grant check, as its run's call reaches
-// it.
-@MainActor
-private func notify(
-    from module: ModuleEntry, in core: HeimdallCore, title: String, body: String
-) async {
-    let calling = CallingModule(
-        entry: module, isOn: { true }, allows: { core.granted($0, to: module) })
-    _ = await core.notifyService.notify(title: title, body: body, for: calling)
 }
 
 // A login item that changes no real login item. Each change waits for the approval of the user
@@ -371,32 +173,9 @@ private final class LivePluginRunner: CommandRunner {
     }
 }
 
-// A Keychain read that gives a login, for the account usage poller. It runs no program.
-private struct FakeLogin: CommandRunner {
-    func run(_ command: Command) async -> ExecResult {
-        ExecResult(
-            .exited(0),
-            stdout: #"{"claudeAiOauth":{"accessToken":"fake-access-token-for-tests","#
-                + #""expiresAt":4102444800000}}"#)
-    }
-}
-
 // A Keychain read that the user refuses. It runs no program.
 private struct RefusedLogin: CommandRunner {
     func run(_ command: Command) async -> ExecResult { ExecResult(.exited(51)) }
-}
-
-// The account usage answer: 10% of the 5-hour window and 95.4% of the 7-day window.
-private struct AccountAnswer: UsageFetcher {
-    static let body = Data(
-        """
-        {"five_hour":{"utilization":10,"resets_at":"2100-01-01T00:00:00+00:00"},\
-        "seven_day":{"utilization":95.4,"resets_at":"2100-01-07T00:00:00+00:00"}}
-        """.utf8)
-
-    func fetch(token: String, timeout: Duration) async -> UsageResponse? {
-        UsageResponse(status: 200, body: Self.body)
-    }
 }
 
 // Account answers whose spend of extra usage credits goes up with each fetch.
@@ -418,13 +197,49 @@ private final class RisingSpend: UsageFetcher {
     }
 }
 
+// Makes the saves of one file slow, so a quit that doesn't wait for it is over before the file has
+// anything new.
+private final class SlowSave: Sendable {
+    private static let delay = 0.4
+    private let file = Mutex<String?>(nil)
+    private let held = Mutex<(file: String, gate: TestGate)?>(nil)
+    // The first slow save has begun.
+    let began = TestSignal()
+
+    var steps: WriteSteps {
+        let system = WriteSteps.system
+        return WriteSteps(
+            sync: system.sync,
+            rename: { [self] from, to in
+                if file.withLock({ $0 }) == to {
+                    began.send()
+                    Thread.sleep(forTimeInterval: Self.delay)
+                }
+                let gate = held.withLock { $0?.file == to ? $0?.gate : nil }
+                gate?.passBlocking()
+                try system.rename(from, to)
+            })
+    }
+
+    func slow(_ url: URL) { file.withLock { $0 = url.path(percentEncoded: false) } }
+
+    // The next saves of the file wait at the gate.
+    func hold(_ url: URL, at gate: TestGate) {
+        held.withLock { $0 = (url.path(percentEncoded: false), gate) }
+    }
+}
+
+// The stores whose wait at a quit no other test covers.
+private enum QuitSave: CaseIterable {
+    case settings, sessions, window, usageAlerts, eventLog
+}
+
 // Run the body with a new scope, then finish the scope, also when the body throws.
 @MainActor
 private func withShell(
     environment: [String: String] = [:], noClaude: Bool = false,
     clock: any Clock<Duration> = ContinuousClock(), livePlugin: Bool = false,
-    moduleHost: String? = nil, moduleHostProblem: HostProblem? = nil,
-    notifier: (any Notifier)? = nil, poller: AccountPoller? = nil, leftJob: Bool = false,
+    moduleHost: String? = nil, notifier: (any Notifier)? = nil, poller: AccountPoller? = nil,
     layoutMode: LayoutMode = .panels, headless: Bool = true,
     starting: @MainActor (Shell.Start, AppServices) async throws -> Shell.Start = { start, _ in
         start
@@ -433,8 +248,8 @@ private func withShell(
 ) async throws {
     let scope = try await ShellScope(
         environment: environment, noClaude: noClaude, clock: clock, livePlugin: livePlugin,
-        moduleHost: moduleHost, moduleHostProblem: moduleHostProblem, notifier: notifier,
-        poller: poller, leftJob: leftJob, layoutMode: layoutMode, headless: headless,
+        moduleHost: moduleHost, notifier: notifier,
+        poller: poller, layoutMode: layoutMode, headless: headless,
         starting: starting)
     do {
         try await body(scope)
@@ -465,15 +280,15 @@ struct ShellTests {
                 cwd: folder, name: "bifrost-test-n", model: .standard, permissionMode: nil,
                 prompt: "Look into it", worktree: false
             ).get()
-            try await runner.beginSession(spec)
-            await waitUntil { runner.error != nil }
-            #expect(
-                runner.error
-                    == ActionRunner.startFailedText(name: spec.name, .trust(dir: folder)))
-            #expect(scope.fake.commandRuns().filter { $0.hasPrefix("--bg ") }.count == 2)
-            #expect(runner.starting.isEmpty)
-            #expect(!scope.shell.reviews.trust.isAsking)
-            #expect(runner.unsent.promptToShow() == "Look into it")
+            try await runner.starter.beginSession(spec)
+            await waitUntil { runner.messages.error != nil }
+            expectEqual(
+                runner.messages.error,
+                SessionStarter.startFailedText(name: spec.name, .trust(dir: folder)))
+            expectEqual(scope.fake.commandRuns().filter { $0.hasPrefix("--bg ") }.count, 2)
+            #expect(runner.starter.starting.isEmpty)
+            #expect(!scope.shell.trust.isAsking)
+            expectEqual(runner.unsent.promptToShow(), "Look into it")
         }
     }
 
@@ -495,7 +310,7 @@ struct ShellTests {
         try await withShell(clock: ManualClock()) { scope in
             let chat = try #require(SessionID(FakeClaude.alpha.sessionId))
             scope.shell.layout.apply(.open(.chat(chat)))
-            #expect(scope.shell.chats.sessionIds == [FakeClaude.alpha.sessionId])
+            expectEqual(scope.shell.chats.sessionIds, [FakeClaude.alpha.sessionId])
             scope.services.dictation.start(chat: chat)
             await waitUntil { scope.engine.microphoneOpens == 1 }
             scope.shell.window.window.close()
@@ -510,7 +325,7 @@ struct ShellTests {
     @Test func theDefaultStartPutsTheOverviewAtItsRect() async throws {
         try await withShell { scope in
             let frame = scope.shell.layout.layout.frame(of: .overview(1))
-            #expect(frame?.rect == WindowLayoutModel.overviewRect)
+            expectEqual(frame?.rect, WindowLayoutModel.overviewRect)
             #expect(scope.shell.canvas.bounds.width >= 16 + 760)
         }
     }
@@ -543,12 +358,12 @@ struct ShellTests {
             let terminal = try #require(shell.chats.terminal(id.text))
             #expect(terminal.body.isDescendant(of: view))
             #expect(terminal.body.panelSize != nil)
-            #expect(scope.uiStore.state.current == shell.layout.layout.snapshot)
+            expectEqual(scope.uiStore.state.current, shell.layout.layout.snapshot)
             // A close of the panel: the frame and the chat go, and the store keeps the layout.
             shell.layout.apply(.close(.chat(id)))
             #expect(shell.canvas.frameView(frame.id) == nil)
             #expect(shell.chats.terminal(id.text) == nil)
-            #expect(scope.uiStore.state.current == shell.layout.layout.snapshot)
+            expectEqual(scope.uiStore.state.current, shell.layout.layout.snapshot)
         }
     }
 
@@ -558,7 +373,6 @@ struct ShellTests {
     // The home of the fake has no Electron folder, so the import report skips each store.
     @Test func theTestPortSortsAnOpenOverviewAndShowsItsRows() async throws {
         try await withShell { scope in
-            let shell = scope.shell
             let agents = [FakeClaude.gamma, FakeClaude.alpha, FakeClaude.beta]
             try scope.fake.setAgents(agents)
             await scope.services.start()
@@ -575,21 +389,21 @@ struct ShellTests {
                 ])
             }
             let byName = [FakeClaude.alpha, FakeClaude.beta, FakeClaude.gamma]
-            #expect(shell.overviewsState == state(byName, descending: false))
-            try shell.sortOverview(.overview(1), by: .name)
-            #expect(shell.overviewsState == state(byName.reversed(), descending: true))
-            #expect(throws: Shell.OverviewSortRefusal.notOpen) {
-                try shell.sortOverview(.overview(2), by: .name)
+            expectEqual(scope.port.overviewsState, state(byName, descending: false))
+            try scope.port.sortOverview(.overview(1), by: .name)
+            expectEqual(scope.port.overviewsState, state(byName.reversed(), descending: true))
+            #expect(throws: ShellTestPort.OverviewSortRefusal.notOpen) {
+                try scope.port.sortOverview(.overview(2), by: .name)
             }
-            #expect(throws: Shell.OverviewSortRefusal.hiddenColumn) {
-                try shell.sortOverview(.overview(1), by: .cost)
+            #expect(throws: ShellTestPort.OverviewSortRefusal.hiddenColumn) {
+                try scope.port.sortOverview(.overview(1), by: .cost)
             }
-            #expect(shell.overviewsState == state(byName.reversed(), descending: true))
+            expectEqual(scope.port.overviewsState, state(byName.reversed(), descending: true))
 
-            let report = try #require(shell.importState.object)
-            #expect(report["imported"] == .array([]))
+            let report = try #require(scope.port.importState.object)
+            expectEqual(report["imported"], .array([]))
             let skipped = ImportedStore.allCases.map { ($0.rawValue, JSONValue.string("missing")) }
-            #expect(report["skipped"] == .object(Dictionary(uniqueKeysWithValues: skipped)))
+            expectEqual(report["skipped"], .object(Dictionary(uniqueKeysWithValues: skipped)))
         }
     }
 
@@ -618,11 +432,11 @@ struct ShellTests {
             var settings = BifrostSettings.Settings()
             settings.interfaceScale = 120
             scope.shell.apply(settings)
-            #expect(scope.shell.canvas.metrics.interfaceScale == 120)
-            #expect(scope.shell.sideBar.interfaceScale == 120)
+            expectEqual(scope.shell.canvas.metrics.interfaceScale, 120)
+            expectEqual(scope.shell.sideBar.interfaceScale, 120)
             settings.interfaceScale = 100
             scope.shell.apply(settings)
-            #expect(scope.shell.canvas.metrics.interfaceScale == 100)
+            expectEqual(scope.shell.canvas.metrics.interfaceScale, 100)
         }
     }
 
@@ -651,9 +465,9 @@ struct ShellTests {
             shell.openHelp(.shortcuts)
             #expect(shell.layout.layout.frame(of: .settings) == nil)
             #expect(shell.settingsModel == nil && shell.settingsWindow == nil)
-            #expect(shell.settingsState == .null)
-            let notOpen = await shell.changeSettings(["interfaceScale": 120])
-            #expect(notOpen == SettingsPatchRefusal.notOpen.message)
+            expectEqual(scope.port.settingsState, .null)
+            let notOpen = await scope.port.changeSettings(["interfaceScale": 120])
+            expectEqual(notOpen, SettingsPatchRefusal.notOpen.message)
             await scope.services.start()
             await waitUntil { shell.settingsModel != nil }
             let model = try #require(shell.settingsModel)
@@ -663,17 +477,17 @@ struct ShellTests {
             #expect(shell.waitingSettings == nil)
             #expect(model.links.appFinder != nil)
 
-            #expect(await shell.changeSettings(["interfaceScale": 120]) == nil)
-            #expect(store.settings.interfaceScale == 120)
-            #expect(shell.settingsState.object?["interfaceScale"] == 120)
+            #expect(await scope.port.changeSettings(["interfaceScale": 120]) == nil)
+            expectEqual(store.settings.interfaceScale, 120)
+            expectEqual(scope.port.settingsState.object?["interfaceScale"], 120)
             let saved = try Data(contentsOf: scope.plan.settingsFile)
             // Cmd+L is the key of Event log.
-            let conflict = await shell.changeSettings(["keys": ["close-panel:mod": "Mod+L"]])
-            #expect(conflict == "Two actions can't share the same key.")
-            #expect(try Data(contentsOf: scope.plan.settingsFile) == saved)
-            let key = await shell.changeSettings(["keys": ["close-panel:mod": "Mod+Shift+K"]])
+            let conflict = await scope.port.changeSettings(["keys": ["close-panel:mod": "Mod+L"]])
+            expectEqual(conflict, "Two actions can't share the same key.")
+            try expectEqual(Data(contentsOf: scope.plan.settingsFile), saved)
+            let key = await scope.port.changeSettings(["keys": ["close-panel:mod": "Mod+Shift+K"]])
             #expect(key == nil)
-            #expect(store.settings.keys == ["close-panel:mod": "Mod+Shift+K"])
+            expectEqual(store.settings.keys, ["close-panel:mod": "Mod+Shift+K"])
         }
     }
 
@@ -690,7 +504,7 @@ struct ShellTests {
             try await store.edit { $0.startAtLogin = true }
             #expect(await waitUntil { model.links.loginItemProblem() == .needsApproval })
             model.links.onOpen()
-            #expect(model.links.loginItemProblem() == .needsApproval)
+            expectEqual(model.links.loginItemProblem(), .needsApproval)
             loginItem.isOn = true
             model.links.onOpen()
             #expect(model.links.loginItemProblem() == nil)
@@ -728,70 +542,17 @@ struct ShellTests {
             let model = SettingsModel(
                 store: store, links: scope.shell.settingsLinks())
             let modes = scope.shell.window.modes
-            #expect(model.links.displayMode() == modes.mode)
+            expectEqual(model.links.displayMode(), modes.mode)
             model.links.requestDisplayMode(.borderless)
-            #expect(modes.mode == .borderless)
-            #expect(model.links.displayMode() == .borderless)
+            expectEqual(modes.mode, .borderless)
+            expectEqual(model.links.displayMode(), .borderless)
             modes.request(.window)
-            #expect(model.links.displayMode() == .window)
-            #expect(scope.presentations == [ShellWindow.borderlessOptions, []])
+            expectEqual(model.links.displayMode(), .window)
+            expectEqual(scope.presentations, [ShellWindow.borderlessOptions, []])
             #expect(model.links.loginItemProblem() == nil)
             #expect(model.links.appFinder != nil)
-            #expect(store.settings == BifrostSettings.Settings())
+            expectEqual(store.settings, BifrostSettings.Settings())
         }
-    }
-
-    // Settings > Modules reaches the module hub through the links. With no module host the
-    // section keeps its later text. With one, a module loaded from a folder in the home shows its
-    // folder with "~" and without a hidden character while Developer mode is on, which the
-    // settings hand the hub, and the list empties when it goes off and comes back when it's on
-    // again. The host path names no file, and no panel of the module opens, so nothing starts.
-    @Test func theModuleLinksFollowTheHostAndDeveloperMode() async throws {
-        try await withShell { scope in
-            #expect(!scope.shell.settingsLinks().modules.available())
-            #expect(!scope.shell.modules.isAvailable)
-        }
-        try await withShell(moduleHost: "/nonexistent/bifrost-module-host") { scope in
-            let links = scope.shell.settingsLinks().modules
-            #expect(links.available())
-            let folder = scope.fake.home.appending(
-                path: "code/ide\u{202E}as", directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let manifest = #"{"framework":1,"id":"ideas","name":"Ideas","version":"1.0.0","#
-                + #""panels":[{"id":"main","title":"Ideas"}]}"#
-            try Data(manifest.utf8).write(to: folder.appending(path: "bifrost-module.json"))
-            try Data("void 0;\n".utf8).write(to: folder.appending(path: "module.js"))
-            var settings = BifrostSettings.Settings()
-            settings.developerMode = true
-            scope.shell.apply(settings)
-            #expect(await scope.shell.modules.load(folder: folder) == nil)
-            let row = DevModuleRow(id: "ideas", name: "Ideas", folder: "~/code/ideas")
-            #expect(links.rows() == [row])
-            settings.developerMode = false
-            scope.shell.apply(settings)
-            #expect(links.rows().isEmpty)
-            settings.developerMode = true
-            scope.shell.apply(settings)
-            #expect(links.rows() == [row])
-            // The section's folder check reaches the hub: a folder that's gone shows on its row.
-            try FileManager.default.removeItem(at: folder)
-            await links.checkFolders()
-            #expect(links.rows().first?.problem == "Bifrost couldn't find this module's folder.")
-            links.remove("ideas")
-            #expect(links.rows().isEmpty)
-        }
-    }
-
-    // A Load or a Reload that Bifrost cancelled, as Developer mode going off does, says nothing
-    // in Settings: the Load ends as a closed picker does and the Reload has no text, while every
-    // other refusal shows its own.
-    @Test func aCancelledLoadOrReloadShowsNoText() {
-        #expect(Shell.moduleLoad(nil) == .loaded)
-        #expect(Shell.moduleLoad(.cancelled) == .cancelled)
-        #expect(Shell.moduleLoad(.notAllowed) == .refused(LoadRefusal.notAllowed.text))
-        #expect(Shell.reloadText(nil) == nil)
-        #expect(Shell.reloadText(.cancelled) == nil)
-        #expect(Shell.reloadText(.moreNotAllowed) == LoadRefusal.moreNotAllowed.text)
     }
 
     // A module panel restored at the start shows no notice while the settings open, but once the
@@ -802,10 +563,10 @@ struct ShellTests {
             let panel = PanelID.module(id: "ideas", panel: "main")
             scope.shell.layout.apply(.open(panel))
             // A Reload waits for the list of modules to open, so the notice is read with it open.
-            #expect(await scope.shell.modules.reload("ideas") == .folderGone)
-            #expect(scope.shell.modules.notice(of: "ideas") == nil)
+            await expectEqual(scope.shell.modules.hub.dev.reload("ideas"), .folderGone)
+            #expect(scope.shell.modules.hub.notice(of: "ideas") == nil)
             scope.services.stop()
-            #expect(await waitUntil { scope.shell.modules.notice(of: "ideas") == .notLoaded })
+            #expect(await waitUntil { scope.shell.modules.hub.notice(of: "ideas") == .notLoaded })
             #expect(scope.shell.layout.layout.frame(of: panel) != nil)
         }
     }
@@ -827,7 +588,7 @@ struct ShellTests {
             await waitUntil { dialogs.isOpen }
             #expect(links.dialogShows() && !shell.dialogs.isOpen)
             dialogs.escape()
-            #expect(await answer.value == false)
+            await expectEqual(answer.value, false)
             #expect(!links.dialogShows())
         }
     }
@@ -856,7 +617,7 @@ struct ShellTests {
             #expect(!scope.shell.window.isOpen)
             scope.services.onUsageClick()
             #expect(scope.shell.window.isOpen)
-            #expect(scope.shell.layout.layout.topFrame?.active == .usageHud)
+            expectEqual(scope.shell.layout.layout.topFrame?.active, .usageHud)
         }
     }
 
@@ -876,7 +637,7 @@ struct ShellTests {
                     sessionId: FakeClaude.alpha.sessionId, at: now,
                     LiveUsage(rateLimits: limits)))
             await waitUntil { !recorder.recorded.isEmpty }
-            #expect(recorder.recorded.map(\.source) == [.usageLimit])
+            expectEqual(recorder.recorded.map(\.source), [.usageLimit])
         }
     }
 
@@ -889,9 +650,9 @@ struct ShellTests {
             // The gap of the batcher ends on the clock of the services, so a second line would
             // be in the entries now.
             await scope.services.eventLog.batchTimer?.value
-            #expect(
-                scope.services.eventLog.entries.map(\.record) == [EventLog.notificationRefused])
-            #expect(scope.services.eventLog.entries.first?.run?.count == 2)
+            expectEqual(
+                scope.services.eventLog.entries.map(\.record), [EventLog.notificationRefused])
+            expectEqual(scope.services.eventLog.entries.first?.run?.count, 2)
         }
     }
 
@@ -903,16 +664,16 @@ struct ShellTests {
             shell.layout.apply(.open(.eventLog))
             let body = try #require(shell.bodies.body(for: .eventLog) as? EventLogPanel)
             body.choose(LogFilter(level: .everything))
-            #expect(shell.live.notice == .loading)
+            expectEqual(shell.live.notice, .loading)
             await waitUntil { !body.hintButton.isHidden }
             #expect(!body.hintButton.isHidden)
             await scope.services.start()
             await waitUntil { shell.live.notice.isOn }
-            #expect(shell.live.notice == .on(sessions: 0))
+            expectEqual(shell.live.notice, .on(sessions: 0))
             await waitUntil { body.hintButton.isHidden }
             #expect(body.hintButton.isHidden)
-            #expect(await shell.runPluginAction(.disable, skills: false) == nil)
-            #expect(shell.live.notice == .off)
+            #expect(await scope.port.runPluginAction(.disable, skills: false) == nil)
+            expectEqual(shell.live.notice, .off)
             await waitUntil { !body.hintButton.isHidden }
             #expect(!body.hintButton.isHidden)
             #expect(scope.services.eventLog.entries.isEmpty)
@@ -924,23 +685,23 @@ struct ShellTests {
     @Test func theTestPortStateShowsThePanelsOfPhase4e() async throws {
         try await withShell { scope in
             let shell = scope.shell
-            #expect(shell.eventsState == ["count": 0, "last": []])
-            #expect(shell.watchlistState == .null)
-            #expect(shell.showInfoState == [])
-            guard case .array(let bars) = shell.usageState.object?["bars"] else {
+            expectEqual(scope.port.eventsState, ["count": 0, "last": []])
+            expectEqual(scope.port.watchlistState, .null)
+            expectEqual(scope.port.showInfoState, [])
+            guard case .array(let bars) = scope.port.usageState.object?["bars"] else {
                 Issue.record("The usage state has no bars.")
                 return
             }
-            #expect(bars.count == 2)
+            expectEqual(bars.count, 2)
             await scope.services.start()
             await waitUntil { scope.services.sessions.rows.count == 2 }
             let chat = try #require(SessionID(FakeClaude.alpha.sessionId))
             shell.layout.apply(.open(.watchlist))
             shell.layout.apply(.open(.showInfo(chat)))
-            await waitUntil { shell.watchlistState == [] }
+            await waitUntil { scope.port.watchlistState == [] }
             let panel: JSONValue = .string(PanelID.showInfo(chat).text)
-            await waitUntil { shell.showInfoState.array?.first?.object?["pr"] != .null }
-            #expect(shell.showInfoState.array?.map { $0.object?["panel"] } == [panel])
+            await waitUntil { scope.port.showInfoState.array?.first?.object?["pr"] != .null }
+            expectEqual(scope.port.showInfoState.array?.map { $0.object?["panel"] }, [panel])
         }
     }
 
@@ -956,15 +717,15 @@ struct ShellTests {
             let shell = scope.shell
             #expect(shell.live.status == nil)
             #expect(shell.sideBar.dot(.settings) == nil)
-            #expect(shell.liveDetailsState == .null)
+            expectEqual(scope.port.liveDetailsState, .null)
             await scope.services.start()
             await waitUntil { shell.live.status != nil && shell.live.skillsStatus != nil }
             await waitUntil { shell.live.version != nil }
-            #expect(shell.live.status?.plugin == .unknown)
+            expectEqual(shell.live.status?.plugin, .unknown)
             #expect(shell.live.warning)
             #expect(shell.sideBar.dot(.settings) != nil)
-            #expect(shell.liveDetailsState.object?["plugin"] == "unknown")
-            #expect(shell.skillsPluginState.object?["skills"]?.array?.count == 8)
+            expectEqual(scope.port.liveDetailsState.object?["plugin"], "unknown")
+            expectEqual(scope.port.skillsPluginState.object?["skills"]?.array?.count, 9)
             await waitUntil { shell.settingsModel != nil }
             let model = try #require(shell.settingsModel)
             #expect(model.live === shell.live)
@@ -1015,10 +776,10 @@ struct ShellTests {
             let live = scope.shell.live
             await scope.services.start()
             await waitUntil { live.skillsStatus?.skills.isEmpty == false }
-            #expect(live.status?.error == "claude was not found.")
-            #expect(live.skillsStatus?.skills.count == 8)
-            let found = await scope.shell.runPluginAction(.install, skills: false)
-            #expect(found == "claude was not found.")
+            expectEqual(live.status?.error, "claude was not found.")
+            expectEqual(live.skillsStatus?.skills.count, 9)
+            let found = await scope.port.runPluginAction(.install, skills: false)
+            expectEqual(found, "claude was not found.")
         }
     }
 
@@ -1031,10 +792,10 @@ struct ShellTests {
             await services.start()
             await waitUntil { live.skillsStatus?.skills.isEmpty == false }
             await live.press(.retry, .live, confirm: nil)
-            #expect(live.status?.error == LiveTexts.claudeStillNotFound)
-            #expect(live.skillsStatus?.error == LiveTexts.claudeStillNotFound)
-            #expect(live.skillsStatus?.skills.count == 8)
-            #expect(services.sessions.status == .claudeNotFound)
+            expectEqual(live.status?.error, LiveTexts.claudeStillNotFound)
+            expectEqual(live.skillsStatus?.error, LiveTexts.claudeStillNotFound)
+            expectEqual(live.skillsStatus?.skills.count, 9)
+            expectEqual(services.sessions.status, .claudeNotFound)
 
             try FileManager.default.createSymbolicLink(
                 atPath: scope.fake.folder.appending("home/claude"),
@@ -1045,7 +806,7 @@ struct ShellTests {
             #expect(services.liveSources != nil)
             #expect(live.status?.error != LiveTexts.claudeStillNotFound)
             #expect(await waitUntil { services.sessions.loaded })
-            #expect(services.sessions.rows.count == 2)
+            expectEqual(services.sessions.rows.count, 2)
             #expect(await waitUntil { scope.shell.runner != nil })
             #expect(services.reviews != nil)
             let registry = try #require(services.registry)
@@ -1063,8 +824,8 @@ struct ShellTests {
             await waitUntil { shell.live.status != nil }
             shell.detach()
             let stopped = "Bifrost stopped the Claude Code command."
-            #expect(await shell.runPluginAction(.install, skills: false) == stopped)
-            #expect(await shell.runPluginAction(.disable, skills: true) == stopped)
+            await expectEqual(scope.port.runPluginAction(.install, skills: false), stopped)
+            await expectEqual(scope.port.runPluginAction(.disable, skills: true), stopped)
         }
     }
 
@@ -1076,17 +837,35 @@ struct ShellTests {
             await services.start()
             #expect(services.sessions.status == .claudeNotFound && services.reviews == nil)
             let settings = try #require(services.settings)
-            #expect(scope.shell.reviews.links.snapshot().phase == .off)
+            expectEqual(scope.shell.reviews.links.snapshot().phase, .off)
             _ = try await settings.edit { $0.reviewsWatch = true }
-            #expect(scope.shell.reviews.links.snapshot().phase == .noClaude)
+            expectEqual(scope.shell.reviews.links.snapshot().phase, .noClaude)
+            // Nobody can look at the copies on this Mac either, so Settings doesn't call them none,
+            // and a remove doesn't look as if it worked.
+            let links = scope.shell.settingsLinks().reviews
+            #expect(await links.copies.list() == nil)
+            await expectEqual(links.removeClones(), AgentListError.claudeNotFound.message)
+        }
+    }
+
+    // One dialog shows at a time, so the release notes say why they don't open over another one.
+    @Test func theReleaseNotesSayThatAnotherDialogIsOpen() async throws {
+        try await withShell { scope in
+            let shell = scope.shell
+            await scope.services.start()
+            #expect(await waitUntil { shell.runner != nil })
+            let runner = try #require(shell.runner)
+            // A test home has no release notes, and that isn't the fault of a dialog.
+            #expect(!shell.openReleaseNotes() && runner.messages.notice == nil)
+            shell.dialogs.newSession(runner: runner)
+            #expect(!shell.openReleaseNotes() && runner.messages.notice != nil)
         }
     }
 
     // The shell joins Reviews to the window: the notifications of Reviews read the focus of the
     // alerts (a headless window counts as focused), a click on one shows the window and opens the
     // Reviews panel, and the confirms of the automatic comment handling, of the merge conflicts
-    // and of the failing CI in Settings reach the Reviews part, which records each consent. A
-    // turn-off of Watch GitHub closes the Review panel and the Proposals panel.
+    // and of the failing CI in Settings reach the Reviews part, which records each consent.
     @Test func theShellJoinsReviewsToTheWindow() async throws {
         try await withShell { scope in
             let shell = scope.shell
@@ -1098,7 +877,7 @@ struct ShellTests {
             services.onReviewsClick(.newRequest(try #require(PRKey(text: "Owner/Repo#7"))))
             #expect(shell.reviewWindow == nil)
             #expect(shell.window.isOpen)
-            #expect(shell.layout.layout.topFrame?.active == .reviews)
+            expectEqual(shell.layout.layout.topFrame?.active, .reviews)
             let settings = try #require(services.settings)
             _ = try await settings.edit { $0.reviewsWatch = true }
             #expect(await waitUntil { parts.store != nil })
@@ -1106,32 +885,27 @@ struct ShellTests {
             // The idle stop knows which session is up in the PR Workspace.
             let session = try #require(SessionID(FakeClaude.alpha.sessionId))
             shell.reviewChat = session
-            #expect(parts.rounds?.sessions.shown == session.text)
+            expectEqual(parts.rounds?.sessions.shown, session.text)
             shell.reviewChat = nil
             #expect(parts.rounds?.sessions.shown == nil)
-            #expect(parts.autoFixConsent == false)
+            expectEqual(parts.consents[.autoFix], false)
             _ = try await settings.edit { $0.reviewsAutoFix = true }
-            shell.settingsLinks().reviews.confirmAutoFix()
+            shell.settingsLinks().reviews.confirmed(.autoFix)
             await parts.settled()
-            #expect(parts.autoFixConsent == true)
+            expectEqual(parts.consents[.autoFix], true)
             _ = try await settings.edit {
                 $0.reviewsResolveConflicts = true
                 $0.reviewsFixCI = true
             }
-            #expect(parts.conflictConsent == nil && parts.ciConsent == nil)
-            shell.settingsLinks().reviews.confirmResolveConflicts()
-            #expect(parts.conflictConsent == true && parts.ciConsent == nil)
-            shell.settingsLinks().reviews.confirmPushMerges()
-            #expect(parts.mergePushConsent == true)
-            shell.settingsLinks().reviews.confirmFixCI()
-            #expect(parts.ciConsent == true)
-            let pr = try #require(PRKey(text: "owner-a/repo-a#7"))
-            shell.reviews.proposals.open(pr)
-            #expect(shell.layout.layout.frame(of: .answer) != nil)
+            #expect(parts.consents[.resolveConflicts] == nil && parts.consents[.fixCI] == nil)
+            shell.settingsLinks().reviews.confirmed(.resolveConflicts)
+            #expect(parts.consents[.resolveConflicts] == true && parts.consents[.fixCI] == nil)
+            shell.settingsLinks().reviews.confirmed(.pushMerges)
+            expectEqual(parts.consents[.pushMerges], true)
+            shell.settingsLinks().reviews.confirmed(.fixCI)
+            expectEqual(parts.consents[.fixCI], true)
             _ = try await settings.edit { $0.reviewsWatch = false }
             #expect(await waitUntil { parts.store == nil })
-            #expect(shell.layout.layout.frame(of: .answer) == nil)
-            #expect(shell.reviews.proposals.flow == nil)
             await parts.closeForQuit().value
         }
     }
@@ -1181,8 +955,127 @@ struct ShellTests {
             await withCheckedContinuation { done in scope.shell.quit { done.resume() } }
             let saved = await UIStateStore.open(
                 file: scope.plan.uiStateFile, clock: ManualClock(), log: Recorder<StoreEvent>())
-            #expect(saved.state.current == shown)
+            expectEqual(saved.state.current, shown)
         }
+    }
+
+    // Whatever you did last is in its file when the quit is done, also when the disk is slow. The
+    // files are read as done runs, as the app ends right after it. The clock stands still, so no
+    // save timer helps.
+    @Test(arguments: QuitSave.allCases)
+    fileprivate func theQuitWaitsForEachSave(_ save: QuitSave) async throws {
+        let clock = ManualClock()
+        let poller = AccountPoller(
+            runner: ShellLogin(), fetcher: AccountAnswer(), clock: clock, now: Date.init,
+            log: Recorder<AccountUsageEvent>())
+        try await withShell(clock: clock, poller: poller) { scope in
+            let (shell, services, plan) = (scope.shell, scope.services, scope.plan)
+            await services.start()
+            await waitUntil { shell.runner?.row(FakeClaude.alpha.sessionId) != nil }
+            let file: URL
+            let text: String
+            var edit: Task<Void, any Error>?
+            switch save {
+            case .settings:
+                (file, text) = (plan.settingsFile, #""rowFlash" : false"#)
+                let settings = try #require(services.settings)
+                scope.slowSave.slow(file)
+                edit = Task { try await settings.edit { $0.rowFlash = false } }
+            case .sessions:
+                (file, text) = (plan.registryFile, "renamed last")
+                let registry = try #require(services.registry)
+                scope.slowSave.slow(file)
+                #expect(registry.setAlias(FakeClaude.alpha.sessionId, "renamed last"))
+            case .window:
+                // Its close saves too, and a quit right after that has no open window to ask.
+                (file, text) = (plan.windowStateFile, #""mode" : "borderless""#)
+                scope.slowSave.slow(file)
+                shell.window.modes.request(.borderless)
+                shell.window.window.close()
+            case .usageAlerts:
+                (file, text) = (plan.usageAlertsFile, "4102963200000")
+                scope.slowSave.slow(file)
+                poller.start()
+            case .eventLog:
+                // The log saves at most once each two seconds, so this one waits for its turn.
+                file = plan.healthLogFolder.appending(path: EventLogModel.file)
+                text = "The last line."
+                services.eventLog.line("A line.")
+                services.eventLog.line(text)
+            }
+            if save != .eventLog {
+                #expect(await scope.slowSave.began.value(within: testWaitLimit))
+            }
+            #expect(!Self.text(of: file).contains(text))
+            let saved = await withCheckedContinuation { done in
+                shell.quit { done.resume(returning: Self.text(of: file)) }
+            }
+            #expect(saved.contains(text))
+            try await edit?.value
+            poller.stop()
+        }
+    }
+
+    // A slow step can take all of the time a quit has, so the newest line of the Event log is on
+    // disk before that step ends. Here it's the save of the session list.
+    @Test func aSlowStepOfAQuitKeepsTheEventLog() async throws {
+        let gate = TestGate()
+        try await withShell(clock: ManualClock()) { scope in
+            defer { gate.openAll() }
+            let (shell, services) = (scope.shell, scope.services)
+            await services.start()
+            await waitUntil { shell.runner?.row(FakeClaude.alpha.sessionId) != nil }
+            let registry = try #require(services.registry)
+            scope.slowSave.hold(scope.plan.registryFile, at: gate)
+            #expect(registry.setAlias(FakeClaude.alpha.sessionId, "held"))
+            await gate.waitUntilHolding()
+            let file = scope.plan.healthLogFolder.appending(path: EventLogModel.file)
+            services.eventLog.line("A line.")
+            services.eventLog.line("The last line.")
+            #expect(!Self.text(of: file).contains("The last line."))
+            let quit = Recorder<Bool>()
+            shell.quit { quit.record(true) }
+            await waitUntil {
+                Self.text(of: file).contains("The last line.") || !quit.values.isEmpty
+            }
+            #expect(Self.text(of: file).contains("The last line."))
+            gate.openAll()
+            await waitUntil { !quit.values.isEmpty }
+        }
+    }
+
+    private static func text(of file: URL) -> String {
+        (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+    }
+
+    // The files that open a store. A new one fails here: have Shell.quit wait for its last save and
+    // test that, then add it.
+    @Test func everyStoreIsOneTheQuitKnows() throws {
+        let known: Set<String> = [
+            "BifrostDailyUpdate/Services/DailyStateStore.swift",
+            "BifrostLayout/Services/UIStateStore.swift",
+            "BifrostReviews/Services/Drafts/ReviewFiles.swift",
+            "BifrostReviews/Services/State/ReviewsStore.swift",
+            "BifrostSessions/Services/Events/EventLogModel.swift",
+            "BifrostSessions/Services/RegistryStoreFile.swift",
+            "BifrostSessions/Services/Usage/UsageAlertStore.swift",
+            "BifrostSettings/Services/SettingsStore.swift",
+            // What's new. It saves before its dialog opens, so a quit that cuts it short only means
+            // you see the dialog at the next start.
+            "BifrostWindows/Services/ReleaseNotes/ReleaseNotesStore.swift",
+            "BifrostWindows/Services/UnsentTextStore.swift",
+            "BifrostWindows/Services/WindowStateStore.swift",
+            // The modules' stores, which ModuleHub.waitForWrites waits for together.
+            "Heimdall/Services/DevModuleStore.swift",
+            "Heimdall/Services/HeimdallStore.swift",
+            "Heimdall/Services/InstalledModuleStore.swift",
+            "Heimdall/Services/ModuleStoreFiles.swift",
+        ]
+        let found = try ProductSources.files {
+            $0.contains("SaveQueue<") || $0.contains("FileSaver.open")
+                || $0.contains("FileSaver.new")
+        }
+        expectEqual(found.subtracting(["BifrostFoundation/Services/FileSaver.swift"]), known)
     }
 
     // The quit closes the store of the Daily update at once, beside the other closes: its last
@@ -1248,7 +1141,7 @@ struct ShellTests {
             await waitUntil { !FileManager.default.fileExists(atPath: old) }
             let store = try #require(scope.services.settings)
             _ = try await store.edit { $0.slashCommands = ["/review"] }
-            #expect(runner.context(FakeClaude.alpha.sessionId).slashFavourites == ["/review"])
+            expectEqual(runner.context(FakeClaude.alpha.sessionId).slashFavourites, ["/review"])
         }
     }
 
@@ -1265,21 +1158,21 @@ struct ShellTests {
             await scope.services.start()
             await waitUntil { shell.layout.layout.frame(of: .chat(alpha)) != nil }
             #expect(shell.runner != nil)
-            #expect(shell.selection.selectedId == alpha.text)
+            expectEqual(shell.selection.selectedId, alpha.text)
             var overviewOpens: [String] = []
             shell.overviews.open = { overviewOpens.append($0) }
             shell.layout.apply(.close(.chat(alpha)))
             shell.selection.selectedId = nil
             shell.alerts.open(alpha.text)
             #expect(shell.layout.layout.frame(of: .chat(alpha)) != nil)
-            #expect(shell.selection.selectedId == alpha.text)
+            expectEqual(shell.selection.selectedId, alpha.text)
             #expect(overviewOpens.isEmpty)
             // A session that left the list: the click opens and selects nothing.
             let gone = "5a0e0009-0000-4000-8000-000000000009"
             let frames = shell.layout.layout.frames.count
             shell.alerts.open(gone)
-            #expect(shell.selection.selectedId == alpha.text)
-            #expect(shell.layout.layout.frames.count == frames)
+            expectEqual(shell.selection.selectedId, alpha.text)
+            expectEqual(shell.layout.layout.frames.count, frames)
         }
     }
 
@@ -1291,34 +1184,34 @@ struct ShellTests {
     @Test(.sharedFieldEditor) func theTestPortRunsAnActionAndAnswersItsDialogs() async throws {
         try await withShell { scope in
             let shell = scope.shell
-            #expect(
-                await shell.runTestAction(
-                    TestAction(.global(.resumeAll))) == "the session actions need claude")
+            await expectEqual(
+                scope.port.runTestAction(
+                    TestAction(.global(.resumeAll))), "the session actions need claude")
             try scope.fake.setAgents([FakeClaude.alpha, FakeClaude.gamma])
             await scope.services.start()
             await waitUntil { shell.runner?.row(FakeClaude.gamma.sessionId) != nil }
             let alpha = try #require(SessionID(FakeClaude.alpha.sessionId))
             let gamma = try #require(SessionID(FakeClaude.gamma.sessionId))
             let rename = TestAction(.session(.rename, alpha), name: "renamed")
-            #expect(await shell.runTestAction(rename) == nil)
-            #expect(shell.runner?.row(alpha.text)?.name == "renamed")
+            #expect(await scope.port.runTestAction(rename) == nil)
+            expectEqual(shell.runner?.row(alpha.text)?.name, "renamed")
             let runs = scope.fake.commandRuns()
             // gamma works, so its Stop asks first. With no confirm, the answer is no, and no
             // claude command runs. The registry reads the session list at its own times, so the
             // check leaves out those reads.
-            #expect(await shell.runTestAction(TestAction(.session(.stop, gamma))) == nil)
-            #expect(scope.fake.commandRuns() == runs)
+            #expect(await scope.port.runTestAction(TestAction(.session(.stop, gamma))) == nil)
+            expectEqual(scope.fake.commandRuns(), runs)
             #expect(!shell.dialogs.isOpen)
             // Resume all has no parked row to resume.
             let runner = try #require(shell.runner)
-            let reason = await shell.runTestAction(TestAction(.global(.resumeAll)))
+            let reason = await scope.port.runTestAction(TestAction(.global(.resumeAll)))
             #expect(reason != nil)
-            #expect(reason == ActionModel.globalState(.resumeAll, runner.globalContext).reason)
-            let state = shell.actionsState
-            #expect(state["dialog"] == .bool(false))
-            #expect(state["error"] == .null)
-            #expect(state["running"] == .array([]))
-            #expect(state["selected"] == .null)
+            expectEqual(reason, ActionModel.globalState(.resumeAll, runner.globalContext).reason)
+            let state = scope.port.actionsState
+            expectEqual(state["dialog"], .bool(false))
+            expectEqual(state["error"], .null)
+            expectEqual(state["running"], .array([]))
+            expectEqual(state["selected"], .null)
         }
     }
 
@@ -1346,55 +1239,55 @@ struct ShellTests {
             let alphaBody = try #require(shell.chats.terminal(alpha.text)?.body)
             let betaBody = try #require(shell.chats.terminal(beta.text)?.body)
 
-            shell.setLayoutMode(.fixed)
-            let view = try #require(shell.fixedView)
+            shell.layoutSwitch.set(.fixed)
+            let view = try #require(shell.layoutSwitch.view)
             #expect(shell.canvas.isHidden)
-            #expect(scope.uiStore.state.layoutMode == .fixed)
-            #expect(shell.layout.router === shell.fixed)
+            expectEqual(scope.uiStore.state.layoutMode, .fixed)
+            #expect(shell.layout.router === shell.layoutSwitch.fixed)
             #expect(alphaBody.isDescendant(of: view))
-            #expect(shell.chats.sessionIds == [alpha.text])
-            #expect(shell.chats.focusedSession == alpha.text)
+            expectEqual(shell.chats.sessionIds, [alpha.text])
+            expectEqual(shell.chats.focusedSession, alpha.text)
             // A click on the row that's already picked gives its chat the focus back.
             _ = shell.window.window.makeFirstResponder(nil)
-            shell.fixed.pick(alpha.text)
-            #expect(shell.chats.focusedSession == alpha.text)
+            shell.layoutSwitch.fixed.pick(alpha.text)
+            expectEqual(shell.chats.focusedSession, alpha.text)
             // The row menu counts the picked chat as the open one, not beta's hidden frame.
             await waitUntil { shell.runner != nil }
             let runner = try #require(shell.runner)
             #expect(runner.context(alpha.text).chatOpen)
             #expect(!runner.context(beta.text).chatOpen)
             shell.layout.apply(.open(.dailyUpdate))
-            #expect(shell.layout.layout.snapshot == snapshot)
-            #expect(shell.fixed.front == .panel(.dailyUpdate))
+            expectEqual(shell.layout.layout.snapshot, snapshot)
+            expectEqual(shell.layoutSwitch.fixed.front, .panel(.dailyUpdate))
             #expect(shell.chats.focusedSession == nil)
             // Closing the tab brings the chat and its focus back.
             shell.layout.apply(.close(.dailyUpdate))
-            #expect(shell.chats.focusedSession == alpha.text)
+            expectEqual(shell.chats.focusedSession, alpha.text)
 
-            shell.setLayoutMode(.panels)
+            shell.layoutSwitch.set(.panels)
             #expect(shell.layout.router == nil)
             #expect(!shell.canvas.isHidden)
             #expect(view.superview == nil)
-            #expect(scope.uiStore.state.layoutMode == .panels)
-            #expect(shell.layout.layout.snapshot == snapshot)
-            #expect(scope.uiStore.state.current == snapshot)
+            expectEqual(scope.uiStore.state.layoutMode, .panels)
+            expectEqual(shell.layout.layout.snapshot, snapshot)
+            expectEqual(scope.uiStore.state.current, snapshot)
             let alphaView = try #require(shell.canvas.frameView(alphaFrame.id))
             let betaView = try #require(shell.canvas.frameView(betaFrame.id))
             #expect(alphaBody.isDescendant(of: alphaView))
             #expect(betaBody.isDescendant(of: betaView))
-            #expect(shell.chats.sessionIds == [alpha.text, beta.text].sorted())
-            #expect(shell.chats.focusedSession == beta.text)
+            expectEqual(shell.chats.sessionIds, [alpha.text, beta.text].sorted())
+            expectEqual(shell.chats.focusedSession, beta.text)
 
             // Back in Panels the model still follows the selection, but the shell ignores it, so
             // a pick of alpha neither moves a body nor takes the focus from beta. The model last
             // told of alpha, so beta goes first to make alpha's pick a change it tells about.
-            shell.fixed.pick(beta.text)
-            shell.fixed.pick(alpha.text)
-            shell.fixedView?.update()
-            #expect(shell.chats.focusedSession == beta.text)
+            shell.layoutSwitch.fixed.pick(beta.text)
+            shell.layoutSwitch.fixed.pick(alpha.text)
+            shell.layoutSwitch.view?.update()
+            expectEqual(shell.chats.focusedSession, beta.text)
             #expect(alphaBody.isDescendant(of: alphaView))
             #expect(betaBody.isDescendant(of: betaView))
-            #expect(shell.chats.sessionIds == [alpha.text, beta.text].sorted())
+            expectEqual(shell.chats.sessionIds, [alpha.text, beta.text].sorted())
         }
     }
 
@@ -1404,20 +1297,48 @@ struct ShellTests {
     @Test func aStartWithFixedSavedOpensInFixed() async throws {
         try await withShell(layoutMode: .fixed) { scope in
             let shell = scope.shell
-            let view = try #require(shell.fixedView)
-            #expect(shell.layout.router === shell.fixed)
+            let view = try #require(shell.layoutSwitch.view)
+            #expect(shell.layout.router === shell.layoutSwitch.fixed)
             #expect(shell.canvas.isHidden && shell.canvas.isSuspended)
             #expect(view.window === shell.window.window)
-            #expect(shell.fixed.width > 0)
+            #expect(shell.layoutSwitch.fixed.width > 0)
             #expect(shell.dialogs.view.superview === view)
             let overview = try #require(shell.layout.layout.frame(of: .overview(1)))
-            #expect(overview.rect == WindowLayoutModel.overviewRect)
+            expectEqual(overview.rect, WindowLayoutModel.overviewRect)
             #expect(shell.layout.layout.frame(of: .selectedItem) != nil)
-            #expect(scope.uiStore.state.current == shell.layout.layout.snapshot)
-            #expect(shell.settingsLinks().layoutMode() == .fixed)
-            shell.setLayoutMode(.panels)
+            expectEqual(scope.uiStore.state.current, shell.layout.layout.snapshot)
+            expectEqual(shell.settingsLinks().layoutMode(), .fixed)
+            shell.layoutSwitch.set(.panels)
             #expect(shell.layout.router == nil && !shell.canvas.isHidden)
             #expect(shell.canvas.frameView(overview.id) != nil)
+        }
+    }
+
+    // A layout 2.0 saved with its Proposals panel opens without it, in Panels and in Fixed, with
+    // the panels beside it where they were.
+    @Test(arguments: [LayoutMode.panels, .fixed])
+    func aLayoutWithTheProposalsPanelStillOpens(mode: LayoutMode) async throws {
+        let saved = LayoutRect(x: 40, y: 30, w: 780, h: 560)
+        let file = """
+            {"version": 1, "layoutMode": "\(mode.rawValue)", "layouts": [], "current": {
+              "frames": [
+                {"active": "answer", "locked": false, "minimised": false, "panels": ["answer"],
+                 "rect": {"x": 5, "y": 5, "w": 780, "h": 560}},
+                {"active": "answer", "locked": false, "minimised": false,
+                 "panels": ["reviews", "answer"], "rect": {"x": 40, "y": 30, "w": 780, "h": 560}}],
+              "memory": {"answer": {"x": 5, "y": 5, "w": 780, "h": 560}}, "sizes": 2}}
+            """
+        let state = try JSONDecoder().decode(UIState.self, from: Data(file.utf8))
+        try await withShell(starting: { start, services in
+            services.uiState?.change { $0 = state }
+            return start
+        }) { scope in
+            let shell = scope.shell
+            #expect((shell.layoutSwitch.view != nil) == (mode == .fixed))
+            shell.layoutSwitch.set(.panels)
+            expectEqual(shell.layout.layout.snapshot.frames.map(\.panels), [[.reviews]])
+            expectEqual(shell.layout.layout.frame(of: .reviews)?.rect, saved)
+            expectEqual(shell.layout.layout.topFrame?.active, .reviews)
         }
     }
 
@@ -1432,9 +1353,9 @@ struct ShellTests {
             shell.layout.apply(.open(.chat(alpha)))
             shell.layout.apply(.open(.reviews))
             shell.selection.selectedId = alpha.text
-            shell.setLayoutMode(.fixed)
-            let view = try #require(shell.fixedView)
-            #expect(shell.fixed.rightShows)
+            shell.layoutSwitch.set(.fixed)
+            let view = try #require(shell.layoutSwitch.view)
+            #expect(shell.layoutSwitch.fixed.rightShows)
             let chat = try #require(shell.chats.terminal(alpha.text)?.body)
             let reviews = shell.bodies.body(for: .reviews)
             #expect(chat.isDescendant(of: view.middleBox))
@@ -1442,50 +1363,9 @@ struct ShellTests {
             var settings = BifrostSettings.Settings()
             settings.interfaceScale = 110
             shell.apply(settings)
-            #expect(shell.canvas.metrics.interfaceScale == 110)
+            expectEqual(shell.canvas.metrics.interfaceScale, 110)
             #expect(chat.isDescendant(of: view.middleBox))
             #expect(reviews.isDescendant(of: view.rightBoxes[0]))
-        }
-    }
-
-    // The dialog layer moves with the layout, and whoever holds it lets go first, so after a
-    // round trip it still sits on top of the canvas. A dialog in Fixed shows over the columns.
-    // The view is made once.
-    @Test func theDialogLayerMovesWithTheMode() async throws {
-        try await withShell { scope in
-            let shell = scope.shell
-            let layer = shell.dialogs.view
-            #expect(layer.superview === shell.canvas)
-            // A switch to the layout the window already shows does nothing: the layer stays put
-            // and the top frame's chat doesn't take the focus.
-            let alpha = try #require(SessionID(FakeClaude.alpha.sessionId))
-            shell.layout.apply(.open(.chat(alpha)))
-            _ = shell.window.window.makeFirstResponder(nil)
-            #expect(shell.chats.focusedSession == nil)
-            shell.setLayoutMode(.panels)
-            #expect(shell.chats.focusedSession == nil)
-            #expect(layer.superview === shell.canvas)
-            #expect(shell.canvas.subviews.last === layer)
-            shell.setLayoutMode(.fixed)
-            let view = try #require(shell.fixedView)
-            #expect(shell.canvas.dialogLayer == nil)
-            #expect(view.dialogLayer === layer)
-            #expect(view.subviews.last === layer)
-            let text = ConfirmText(title: "Reset all keys", body: "b", confirm: "Reset all keys")
-            let answer = Task { await shell.dialogs.confirm(text, openFolder: nil, onBusy: {}) }
-            await waitUntil { shell.dialogs.isOpen }
-            #expect(layer.superview === view)
-            shell.dialogs.escape()
-            #expect(await answer.value == false)
-            shell.setLayoutMode(.panels)
-            #expect(view.dialogLayer == nil)
-            #expect(shell.canvas.dialogLayer === layer)
-            #expect(shell.canvas.subviews.last === layer)
-            shell.setLayoutMode(.fixed)
-            #expect(shell.fixedView === view)
-            #expect(layer.superview === view)
-            shell.setLayoutMode(.panels)
-            #expect(layer.superview === shell.canvas)
         }
     }
 
@@ -1502,37 +1382,37 @@ struct ShellTests {
             let store = await SettingsStore.open(file: folder.url.appending(path: "settings.json"))
             let model = SettingsModel(store: store, links: shell.settingsLinks())
             let links = model.links
-            #expect(links.layoutMode() == .panels)
+            expectEqual(links.layoutMode(), .panels)
             shell.layout.apply(.open(.eventLog))
             links.requestLayoutMode(.fixed)
             #expect(shell.layout.router == nil)
-            #expect(await waitUntil { shell.layout.router === shell.fixed })
-            #expect(links.layoutMode() == .fixed)
-            #expect(shell.fixed.opened.isEmpty)
+            #expect(await waitUntil { shell.layout.router === shell.layoutSwitch.fixed })
+            expectEqual(links.layoutMode(), .fixed)
+            #expect(shell.layoutSwitch.fixed.opened.isEmpty)
             shell.layout.apply(.open(.settings))
-            #expect(shell.fixed.opened.isEmpty)
-            shell.setLayoutMode(.fixed)
+            #expect(shell.layoutSwitch.fixed.opened.isEmpty)
+            shell.layoutSwitch.set(.fixed)
             links.requestLayoutMode(.panels)
             #expect(await waitUntil { shell.layout.router == nil })
-            #expect(links.layoutMode() == .panels)
-            #expect(scope.uiStore.state.layoutMode == .panels)
-            #expect(shell.layout.layout.topFrame?.active == .eventLog)
-            #expect(store.settings == BifrostSettings.Settings())
+            expectEqual(links.layoutMode(), .panels)
+            expectEqual(scope.uiStore.state.layoutMode, .panels)
+            expectEqual(shell.layout.layout.topFrame?.active, .eventLog)
+            expectEqual(store.settings, BifrostSettings.Settings())
         }
         try await withShell(layoutMode: .fixed) { scope in
             let shell = scope.shell
             let links = shell.settingsLinks()
-            #expect(links.layoutMode() == .fixed)
+            expectEqual(links.layoutMode(), .fixed)
             shell.layout.apply(.open(.dailyUpdate))
             shell.layout.apply(.open(.eventLog))
-            shell.fixed.showFront(.panel(.dailyUpdate))
+            shell.layoutSwitch.fixed.showFront(.panel(.dailyUpdate))
             #expect(shell.layout.layout.frame(of: .dailyUpdate) == nil)
             let body = try #require(shell.dailyUpdate.panels.body(for: .dailyUpdate))
             links.requestLayoutMode(.panels)
             #expect(await waitUntil { shell.layout.router == nil })
             // Every tab comes back as a panel with the body it had, the front one on top.
             #expect(shell.layout.layout.frame(of: .eventLog) != nil)
-            #expect(shell.layout.layout.topFrame?.active == .dailyUpdate)
+            expectEqual(shell.layout.layout.topFrame?.active, .dailyUpdate)
             let frame = try #require(shell.layout.layout.frame(of: .dailyUpdate))
             #expect(shell.canvas.frameView(frame.id)?.shownBody === body)
         }
@@ -1560,7 +1440,7 @@ struct ShellTests {
                 + #""permissions":[{"id":"slack-read","reason":"To try it."}]}"#
             try Data(manifest.utf8).write(to: folder.appending(path: "bifrost-module.json"))
             try Data("void 0;\n".utf8).write(to: folder.appending(path: "module.js"))
-            let load = Task { await shell.modules.load(folder: folder) }
+            let load = Task { await shell.modules.hub.dev.load(folder: folder) }
             #expect(await waitUntil { core.desk.current != nil })
             core.desk.answer(true, item: try #require(core.desk.current?.id))
             #expect(await ended(load) == nil)
@@ -1576,13 +1456,13 @@ struct ShellTests {
                 Issue.record("Choose channels… put no picker up.")
                 return
             }
-            #expect(pick.module == "ideas")
-            let heimdall = try #require(shell.heimdall)
+            expectEqual(pick.module, "ideas")
+            let heimdall = try #require(shell.modules.heimdall)
             #expect(!heimdall.picker.connected())
-            #expect(await heimdall.picker.channels("ideas") == .failure(.notConnected))
+            await expectEqual(heimdall.picker.channels("ideas"), .failure(.notConnected))
             // The settings haven't opened here, so the open waits with the row it goes to.
             heimdall.picker.openSettings()
-            #expect(shell.waitingSettings?.target == SettingsTarget(.modules(.slack)))
+            expectEqual(shell.waitingSettings?.target, SettingsTarget(.modules(.slack)))
         }
     }
 
@@ -1591,11 +1471,11 @@ struct ShellTests {
     @Test func heimdallsPanelHasItsBody() async throws {
         try await withShell { scope in
             #expect(scope.shell.modules.core == nil)
-            #expect(scope.shell.heimdall == nil)
+            #expect(scope.shell.modules.heimdall == nil)
         }
         try await withShell(moduleHost: Self.noHost) { scope in
             let shell = scope.shell
-            let heimdall = try #require(shell.heimdall)
+            let heimdall = try #require(shell.modules.heimdall)
             #expect(heimdall.desk === shell.modules.core?.desk)
             shell.layout.apply(.open(.heimdall))
             #expect(shell.layout.layout.frame(of: .heimdall) != nil)
@@ -1610,19 +1490,19 @@ struct ShellTests {
     @Test func theTestHomeFieldsNeedATestHome() async throws {
         try await withShell(moduleHost: Self.noHost) { scope in
             let shell = scope.shell
-            #expect(await shell.testHomeState(testHome: nil) == [:])
-            let state = await shell.testHomeState(testHome: scope.fake.home)
+            await expectEqual(scope.port.testHomeState(testHome: nil), [:])
+            let state = await scope.port.testHomeState(testHome: scope.fake.home)
             let fields: [String: JSONValue] = [
                 "windowNumber": .int(shell.window.window.windowNumber),
                 "heimdall": ["current": .null, "channelsLoaded": .bool(false)], "slack": .null,
             ]
-            #expect(state == fields)
+            expectEqual(state, fields)
         }
         try await withShell { scope in
-            #expect(await scope.shell.testHomeState(testHome: nil) == [:])
-            let state = await scope.shell.testHomeState(testHome: scope.fake.home)
-            #expect(state["heimdall"] == .null)
-            #expect(state["windowNumber"] == .int(scope.shell.window.window.windowNumber))
+            await expectEqual(scope.port.testHomeState(testHome: nil), [:])
+            let state = await scope.port.testHomeState(testHome: scope.fake.home)
+            expectEqual(state["heimdall"], .null)
+            expectEqual(state["windowNumber"], .int(scope.shell.window.window.windowNumber))
         }
     }
 
@@ -1639,7 +1519,7 @@ struct ShellTests {
             let module = try await scope.loadModule(
                 "ideas", panels: ["main", "more"], asks: [("notify", "To say hello.")])
             let core = try #require(shell.modules.core)
-            #expect(shell.heimdallLinks.notificationsOn())
+            #expect(shell.modules.links.notificationsOn())
             await notify(from: module, in: core, title: "Hello", body: "Two new ideas")
             let note = AlertNote(
                 title: "Ideas: Hello", body: "Two new ideas", source: .module(id: "ideas"))
@@ -1649,181 +1529,6 @@ struct ShellTests {
             #expect(shell.window.isOpen)
             #expect(shell.layout.layout.frame(of: .module(id: "ideas", panel: "main")) != nil)
             #expect(shell.layout.layout.frame(of: .module(id: "ideas", panel: "more")) == nil)
-        }
-    }
-
-    // With Notifications off in Settings, a module's notification shows nothing, whether it comes
-    // through the core or straight to the shell's link, and before the settings open it's off.
-    @Test func notificationsOffShowNothing() async throws {
-        let notifier = FakeNotifier()
-        try await withShell(moduleHost: Self.noHost, notifier: notifier) { scope in
-            let shell = scope.shell
-            #expect(!shell.heimdallLinks.notificationsOn())
-            await scope.services.start()
-            let store = try #require(scope.services.settings)
-            try await store.edit { $0.notifications = false }
-            let module = try await scope.loadModule("ideas", asks: [("notify", "To say hello.")])
-            let core = try #require(shell.modules.core)
-            #expect(!shell.heimdallLinks.notificationsOn())
-            #expect(core.granted(.notify, to: module))
-            await notify(from: module, in: core, title: "Hello", body: "")
-            shell.heimdallLinks.notify("ideas", "Ideas: Hello", "")
-            #expect(!notifier.shown.contains { $0.source == .module(id: "ideas") })
-        }
-    }
-
-    // A module's session list comes from the rows of the session list, each with its short id,
-    // which the core needs to leave out the sessions Discuss started. Its usage is the session
-    // usage while there are no account values, and a service's times are whole milliseconds. A
-    // test home checks no status page, so the list of services is empty.
-    @Test func theSessionSummariesComeFromTheRows() async throws {
-        try await withShell(moduleHost: Self.noHost) { scope in
-            let links = scope.shell.heimdallLinks
-            #expect(links.sessions().isEmpty)
-            #expect(links.usage() == nil)
-            await scope.services.start()
-            await waitUntil { scope.services.sessions.rows.count == 2 }
-            let rows = scope.services.sessions.rows
-            let summaries = links.sessions()
-            #expect(summaries.map(\.id) == rows.map(\.sessionId))
-            #expect(summaries.map(\.shortId) == rows.map { $0.shortId?.text })
-            #expect(Set(summaries.compactMap(\.shortId)) == ["5a0e0001", "5a0e0002"])
-            #expect(summaries.map(\.name) == rows.map(\.name))
-            #expect(summaries.map(\.state) == rows.map(\.state))
-            #expect(summaries.map(\.folder) == rows.map(\.cwd))
-            #expect(summaries.map(\.branch) == rows.map(\.branch))
-            #expect(summaries.map(\.lastActivity) == rows.map(\.lastActivity))
-
-            let registry = try #require(scope.services.registry)
-            let now = Int(Date().timeIntervalSince1970 * 1000)
-            let limits = RateLimits(
-                fiveHour: RateWindow(usedPercent: 94.6, resetsAt: now + 3_600_000))
-            registry.pushLive(
-                .usage(
-                    sessionId: FakeClaude.alpha.sessionId, at: now,
-                    LiveUsage(rateLimits: limits)))
-            await waitUntil { links.usage() != nil }
-            let usage = try #require(links.usage())
-            #expect(usage.source == "session")
-            #expect(usage.fiveHour == UsageWindow(usedPercent: 95, resetsAt: now + 3_600_000))
-            #expect(usage.sevenDay == nil)
-
-            #expect(await links.serviceStatus().isEmpty)
-            let at = Date(timeIntervalSince1970: 1_800_000_000.5)
-            let status = ServiceStatus(
-                id: .github, level: .minor, since: at,
-                incidents: [
-                    Incident(name: "Slow", impact: .minor, status: "investigating", startedAt: at)
-                ], checkedAt: at)
-            let incident = IncidentSummary(
-                name: "Slow", impact: "minor", status: "investigating",
-                startedAt: 1_800_000_000_500)
-            #expect(
-                Shell.serviceSummaries([status]) == [
-                    ServiceSummary(
-                        id: "github", name: "GitHub", level: "minor", since: 1_800_000_000_500,
-                        checkedAt: 1_800_000_000_500, incidents: [incident])
-                ])
-        }
-    }
-
-    // Settings > Modules reaches Heimdall's core: each row shows its tier, the permissions with
-    // their reasons and whether each grant counts, and the module jobs group. A switch turned off
-    // takes the grant away at once, and one turned on asks in Heimdall's panel and only counts
-    // after Allow. The model and the cap reach the record. A Bifrost Dev build that names a host
-    // it hasn't built says so, and has no core.
-    @Test func settingsLinksReachTheCore() async throws {
-        try await withShell(moduleHost: Self.noHost) { scope in
-            let shell = scope.shell
-            let core = try #require(shell.modules.core)
-            let links = shell.settingsLinks().modules
-            #expect(links.hostProblem() == nil)
-            _ = try await scope.loadModule(
-                "ideas",
-                asks: [
-                    ("notify", "To say hello."), ("llm-jobs", "To sum up."),
-                    ("llm-jobs-auto", "To sum up each morning."),
-                ])
-            #expect(shell.layout.layout.frame(of: .heimdall) == nil)
-            // llm-jobs-auto only counts with llm-jobs, so its switch is off and can't change
-            // while llm-jobs is off.
-            func permissions(_ notify: Bool, jobs: Bool = true) -> [ModulePermissionRow] {
-                [
-                    ModulePermissionRow(
-                        id: "notify", title: ModulePermission.notify.title,
-                        reason: "To say hello.", on: notify),
-                    ModulePermissionRow(
-                        id: "llm-jobs", title: ModulePermission.jobs.title,
-                        reason: "To sum up.", on: jobs),
-                    ModulePermissionRow(
-                        id: "llm-jobs-auto", title: ModulePermission.jobsAuto.title,
-                        reason: "To sum up each morning.", on: jobs, enabled: jobs),
-                ]
-            }
-            let row = try #require(links.rows().first)
-            #expect(row.tier == "Standard")
-            #expect(row.permissions == permissions(true))
-            #expect(row.jobs == ModuleJobsRow(model: .standard, cap: 50, usedToday: 0))
-
-            links.setPermission("ideas", "notify", false)
-            #expect(links.rows().first?.permissions == permissions(false))
-            links.setPermission("ideas", "notify", true)
-            await waitUntil { core.desk.current != nil }
-            #expect(shell.layout.layout.frame(of: .heimdall) != nil)
-            let item = try #require(core.desk.current)
-            guard case .approval(let approval) = item.kind else {
-                Issue.record("The switch didn't ask for approval.")
-                return
-            }
-            #expect(approval.kind == .switchedOn && approval.new == [.notify])
-            #expect(links.rows().first?.permissions == permissions(false))
-            core.desk.answer(true, item: item.id)
-            await waitUntil { links.rows().first?.permissions == permissions(true) }
-            #expect(shell.layout.layout.frame(of: .heimdall) == nil)
-
-            links.setModel("ideas", .haiku)
-            links.setDailyCap("ideas", 7)
-            #expect(links.rows().first?.jobs == ModuleJobsRow(model: .haiku, cap: 7, usedToday: 0))
-
-            links.setPermission("ideas", "llm-jobs", false)
-            #expect(links.rows().first?.permissions == permissions(true, jobs: false))
-        }
-        for problem in [HostProblem.notBuilt, .notBundled] {
-            try await withShell(moduleHostProblem: problem) { scope in
-                #expect(scope.shell.settingsLinks().modules.hostProblem() == problem.text)
-                #expect(scope.shell.modules.core == nil)
-            }
-        }
-    }
-
-    // The daily cap for all modules in Settings > Modules reaches Heimdall's core: it starts at
-    // the standard 200 with nothing used, a cap from the field reaches the core, and nil puts the
-    // standard back. Settings' cap fields take the same ranges as Heimdall.
-    @Test func theCapInAllReachesTheCore() async throws {
-        #expect(ModulesRows.dailyCaps == CallLimits.standard.dailyCapRange)
-        #expect(ModulesRows.dailyCapsInAll == CallLimits.standard.dailyCapInAllRange)
-        try await withShell(moduleHost: Self.noHost) { scope in
-            let core = try #require(scope.shell.modules.core)
-            let links = scope.shell.settingsLinks().modules
-            await core.waitForOpen()
-            #expect(links.jobsInAll() == (used: 0, cap: 200))
-            links.setDailyCapInAll(350)
-            #expect(core.jobsInAll() == (used: 0, cap: 350))
-            #expect(links.jobsInAll() == (used: 0, cap: 350))
-            links.setDailyCapInAll(nil)
-            #expect(links.jobsInAll().cap == 200)
-            await core.waitForWrites()
-            #expect(!links.capInAllUnsaved())
-            let folder = scope.services.supportFolder.appending(path: "Modules")
-                .path(percentEncoded: false)
-            let mode = { (bits: Int) in
-                try FileManager.default.setAttributes(
-                    [.posixPermissions: bits], ofItemAtPath: folder)
-            }
-            try mode(0o500)
-            defer { try? mode(0o700) }
-            links.setDailyCapInAll(5)
-            #expect(await waitUntil { links.capInAllUnsaved() })
         }
     }
 
@@ -1851,199 +1556,7 @@ struct ShellTests {
         }
     }
 
-    // Module jobs run in this support folder's own folder in the temporary folder: its name and
-    // a short hash of its full path, so two homes whose support folders have the same name never
-    // share one. The core empties it at the start, so a job a quit cut short leaves nothing.
-    @Test func theJobRootIsThisSupportFoldersOwn() async throws {
-        let temporary = URL(filePath: "/private/tmp/t", directoryHint: .isDirectory)
-        let a = URL(
-            filePath: "/Volumes/a/Application Support/Bifrost Native Dev",
-            directoryHint: .isDirectory)
-        let b = URL(
-            filePath: "/Volumes/b/Application Support/Bifrost Native Dev",
-            directoryHint: .isDirectory)
-        let rootA = Shell.jobsRoot(support: a, temporary: temporary)
-        #expect(
-            rootA.path(percentEncoded: false)
-                == "/private/tmp/t/bifrost-module-jobs/Bifrost Native Dev-33150c1caa46/")
-        #expect(
-            Shell.jobsRoot(support: b, temporary: temporary).path(percentEncoded: false)
-                == "/private/tmp/t/bifrost-module-jobs/Bifrost Native Dev-dca24e3def56/")
-        let noSlash = URL(filePath: "/Volumes/a/Application Support/Bifrost Native Dev")
-        #expect(Shell.jobsRoot(support: noSlash, temporary: temporary) == rootA)
-
-        try await withShell(moduleHost: Self.noHost, leftJob: true) { scope in
-            let root = scope.jobsRoot.path(percentEncoded: false)
-            #expect(root.hasPrefix(scope.temporary.path(percentEncoded: false)))
-            await scope.shell.modules.waitForOpen()
-            #expect(!FileManager.default.fileExists(atPath: root))
-        }
-    }
-
-    // A build with no module host makes no Modules folder and doesn't touch the job root, even
-    // with Developer mode on.
-    @Test func aBuildWithNoHostMakesNoModuleFolders() async throws {
-        try await withShell(leftJob: true) { scope in
-            await scope.services.start()
-            var settings = BifrostSettings.Settings()
-            settings.developerMode = true
-            scope.shell.apply(settings)
-            await scope.shell.modules.waitForOpen()
-            let modules = scope.services.supportFolder.appending(path: "Modules")
-            #expect(!FileManager.default.fileExists(atPath: modules.path(percentEncoded: false)))
-            let left = scope.jobsRoot.appending(path: "ideas/left.txt")
-            #expect(FileManager.default.fileExists(atPath: left.path(percentEncoded: false)))
-        }
-    }
-
     // MARK: - Installed modules
-
-    // Install from folder… asks for the folder with the install texts and asks in Heimdall's
-    // panel, and the module it installs is listed and runs with Developer mode off, as it's
-    // only for authors (user decision, 2026-12-07). Its row shows its version and its folder
-    // with "~", and Remove takes it off the list.
-    @Test func installedModulesNeedNoDeveloperMode() async throws {
-        try await withShell(moduleHost: Self.noHost) { scope in
-            let shell = scope.shell
-            let core = try #require(shell.modules.core)
-            shell.apply(BifrostSettings.Settings())
-            #expect(shell.modules.developerOn == false)
-            let links = shell.settingsLinks().modules
-            let source = try scope.writeModule(moduleFiles("demo", version: "1.0.0"), to: "demo")
-            let picks = Picks(folder: source)
-            shell.pickFolder = { picks.pick($0, $1) }
-            let install = Task { await links.installFromFolder() }
-            await waitUntil { core.desk.current != nil }
-            #expect(shell.layout.layout.frame(of: .heimdall) != nil)
-            let item = try #require(core.desk.current)
-            core.desk.answer(true, item: item.id)
-            #expect(await install.value == .loaded)
-            let texts = [ModulesRows.installPickerMessage, ModulesRows.installPickerButton]
-            #expect(picks.asked == texts)
-            #expect(shell.modules.entry("demo")?.isDev == false)
-            #expect(links.rows().isEmpty)
-            #expect(
-                links.installed() == [
-                    InstalledModuleRow(
-                        id: "demo", name: "Demo", version: "1.0.0", source: "~/code/demo")
-                ])
-            #expect(shell.modules.notice(of: "demo") == nil)
-            // A refused install comes back as its text, and a cancelled picker as nothing.
-            #expect(
-                await links.installFromFolder()
-                    == .refused(InstallRefusal.alreadyInstalled("demo").text ?? ""))
-            picks.folder = nil
-            #expect(await links.installFromFolder() == .cancelled)
-            links.remove("demo")
-            #expect(await waitUntil { links.installed().isEmpty })
-        }
-    }
-
-    // An entry this build can't use gets a row that says so, under its id when it gives no name.
-    @Test func aHeldModuleGetsARowOfItsOwn() {
-        let held = HeldModule(
-            id: "notes", name: nil, version: nil, folder: "/Users/test/code/notes",
-            why: .unreadable)
-        let row = Shell.heldRow(held)
-        #expect(row.id == "notes" && row.name == "notes" && row.held)
-        #expect(row.version.isEmpty && row.source.isEmpty && row.tier.isEmpty)
-        #expect(row.problem == ModulesRows.held && row.permissions.isEmpty)
-        let dev = Shell.heldDevRow(held, home: "/Users/test")
-        #expect(dev.id == "notes" && dev.name == "notes" && dev.held)
-        #expect(dev.folder == "~/code/notes" && dev.problem == ModulesRows.held)
-    }
-
-    // A build with no module host makes no installed modules, no code host and no watcher, so
-    // there's nothing to check and no Modules folder, and the installed links do nothing.
-    @Test func aBuildWithNoHostMakesNoInstallerAndNoCheck() async throws {
-        try await withShell { scope in
-            let shell = scope.shell
-            #expect(shell.installed == nil)
-            let links = shell.settingsLinks().modules
-            #expect(links.installed().isEmpty)
-            #expect(await links.installFromFolder() == .cancelled)
-            #expect(await links.installFromGitHub() == .cancelled)
-            #expect(!shell.dialogs.isOpen)
-            await links.checkForUpdates()
-            #expect(await links.update("demo") == nil)
-            #expect(await links.goBack("demo") == nil)
-            await shell.modules.waitForOpen()
-            let modules = scope.services.supportFolder.appending(path: "Modules")
-            #expect(!FileManager.default.fileExists(atPath: modules.path(percentEncoded: false)))
-            #expect(scope.parts.hostsMade == 0 && scope.parts.watchers.isEmpty)
-            #expect(scope.parts.host.calls == 0)
-        }
-    }
-
-    // A second copy of Bifrost, with the first a real process of its own that holds the modules'
-    // lock. After 4 s it starts with no modules, says why in Settings, and opens none of their
-    // files: opening one sets the mode of its folder back, and the core empties the job folders.
-    // Once the first is killed the next start gets the lock, and its files open as usual.
-    @Test func aSecondCopyRunsNoModulesAndOpensNoneOfTheirFiles() async throws {
-        let clock = ManualClock()
-        let marks = try TemporaryFolder()
-        defer { marks.remove() }
-        let names = ["heimdall.json", "installed.json", "dev-modules.json"]
-        let kept = Data(#"{"version":1,"modules":{}}"#.utf8)
-        var (first, start): (OtherCopy?, Shell.Start?) = (nil, nil)
-        try await withShell(
-            clock: clock, moduleHost: Self.noHost, leftJob: true,
-            starting: { asked, services in
-                start = asked
-                let copy = try await OtherCopy.start(
-                    support: services.supportFolder, marks: marks.url)
-                first = copy
-                #expect(copy.pid != getpid())
-                let taking = Task { await asked.holdingModules(for: services) }
-                let end = TaskEnd(taking)
-                await waitUntil {
-                    clock.advance(by: .milliseconds(100))
-                    return end.ended
-                }
-                let folder = services.supportFolder.appending(path: "Modules")
-                for name in names { try kept.write(to: folder.appending(path: name)) }
-                #expect(chmod(folder.path(percentEncoded: false), 0) == 0)
-                return await taking.value
-            }
-        ) { scope in
-            let (shell, copy) = (scope.shell, try #require(first))
-            let support = scope.services.supportFolder
-            let folder = support.appending(path: "Modules").path(percentEncoded: false)
-            defer { chmod(folder, 0o700) }
-            var info = stat()
-            #expect(shell.modules.core == nil && shell.installed == nil && shell.heimdall == nil)
-            #expect(shell.slackAccount == nil && !shell.modules.isAvailable)
-            let links = shell.settingsLinks().modules
-            #expect(!links.available())
-            #expect(links.hostProblem() == ModulesRows.otherCopyHint)
-            #expect(
-                ModulesRows.otherCopyHint
-                    == "Modules were running in another copy of Bifrost when this one opened. Quit "
-                    + "that one if it's still open, then open this one again to use them here.")
-            // A panel from a saved layout gives the same reason rather than asking for a module
-            // that's installed to be added again.
-            #expect(shell.modules.notice(of: "ideas")?.text == ModulesRows.otherCopyHint)
-            await shell.modules.waitForOpen()
-            await shell.modules.waitForWrites()
-            #expect(stat(folder, &info) == 0 && info.st_mode & 0o777 == 0)
-            let stamps = support.appending(path: "module-grants").path(percentEncoded: false)
-            #expect(!FileManager.default.fileExists(atPath: stamps))
-            let left = scope.jobsRoot.appending(path: "ideas/left.txt")
-            #expect(FileManager.default.fileExists(atPath: left.path(percentEncoded: false)))
-
-            #expect(chmod(folder, 0o700) == 0)
-            await copy.kill()
-            let next = try #require(await start?.holdingModules(for: scope.services))
-            #expect(next.moduleHost == Self.noHost && next.moduleHostProblem == nil)
-            #expect(next.modulesLock != nil)
-            for name in names {
-                #expect(try Data(contentsOf: URL(filePath: "\(folder)/\(name)")) == kept)
-            }
-            #expect(chmod(folder, 0) == 0)
-            _ = await HeimdallStore.open(folder: support)
-            #expect(stat(folder, &info) == 0 && info.st_mode & 0o777 == 0o700)
-        }
-    }
 
     // The shell keeps the lock it was started with. Nothing reads it there, and without it the app
     // would let go as soon as the start was over.
@@ -2056,57 +1569,48 @@ struct ShellTests {
         }
     }
 
-    // A build with no host never waits for the lock, nor makes the Modules folder to take it.
-    @Test func aBuildWithNoHostTakesNoLock() async throws {
-        try await withShell(starting: { await $0.holdingModules(for: $1) }) { scope in
-            #expect(scope.shell.settingsLinks().modules.hostProblem() == nil)
-            let modules = scope.services.supportFolder.appending(path: "Modules")
-            #expect(!FileManager.default.fileExists(atPath: modules.path(percentEncoded: false)))
-        }
-    }
-
     // The hub hears which panel has the focus: in Panels the focused frame's active panel, and
     // none after a click on the canvas's background, and in Fixed the front tab, and none while
     // the chat is in front. It hears the window's key state too.
     @Test func theFocusedModulePanelReachesTheHub() async throws {
         try await withShell(moduleHost: Self.noHost) { scope in
             let shell = scope.shell
-            let hub = shell.modules
+            let hub = shell.modules.hub
             let ideas = PanelID.module(id: "ideas", panel: "main")
             shell.layout.apply(.open(ideas))
-            #expect(hub.focusedPanel == ideas)
+            expectEqual(hub.focusedPanel, ideas)
             shell.layout.apply(.open(.eventLog))
-            #expect(hub.focusedPanel == .eventLog)
+            expectEqual(hub.focusedPanel, .eventLog)
             shell.layout.apply(.dropFocus)
             #expect(hub.focusedPanel == nil)
             let frame = try #require(shell.layout.layout.frame(of: ideas))
             shell.layout.apply(.focus(frame.id))
-            #expect(hub.focusedPanel == ideas)
+            expectEqual(hub.focusedPanel, ideas)
             shell.window.onKeyChange?(false)
             #expect(!hub.windowIsKey)
             shell.window.onKeyChange?(true)
             #expect(hub.windowIsKey)
 
-            shell.setLayoutMode(.fixed)
-            #expect(shell.fixed.front == .chat && hub.focusedPanel == nil)
+            shell.layoutSwitch.set(.fixed)
+            #expect(shell.layoutSwitch.fixed.front == .chat && hub.focusedPanel == nil)
             shell.layout.apply(.open(ideas))
-            #expect(shell.fixed.front == .panel(ideas))
-            #expect(hub.focusedPanel == ideas)
+            expectEqual(shell.layoutSwitch.fixed.front, .panel(ideas))
+            expectEqual(hub.focusedPanel, ideas)
             shell.layout.apply(.open(.dailyUpdate))
-            #expect(hub.focusedPanel == .dailyUpdate)
-            shell.fixed.showFront(.panel(ideas))
-            #expect(hub.focusedPanel == ideas)
-            shell.fixed.showFront(.chat)
+            expectEqual(hub.focusedPanel, .dailyUpdate)
+            shell.layoutSwitch.fixed.showFront(.panel(ideas))
+            expectEqual(hub.focusedPanel, ideas)
+            shell.layoutSwitch.fixed.showFront(.chat)
             #expect(hub.focusedPanel == nil)
-            shell.fixed.showFront(.panel(ideas))
-            #expect(hub.focusedPanel == ideas)
+            shell.layoutSwitch.fixed.showFront(.panel(ideas))
+            expectEqual(hub.focusedPanel, ideas)
 
             // Back in Panels the front tab opens last, so its frame is on top with the focus.
             shell.layout.apply(.close(ideas))
-            #expect(hub.focusedPanel == .dailyUpdate)
-            shell.setLayoutMode(.panels)
-            #expect(shell.layout.layout.focusedFrame?.active == .dailyUpdate)
-            #expect(hub.focusedPanel == .dailyUpdate)
+            expectEqual(hub.focusedPanel, .dailyUpdate)
+            shell.layoutSwitch.set(.panels)
+            expectEqual(shell.layout.layout.focusedFrame?.active, .dailyUpdate)
+            expectEqual(hub.focusedPanel, .dailyUpdate)
         }
     }
 
@@ -2118,12 +1622,12 @@ struct ShellTests {
         try await withShell(moduleHost: Self.noHost, headless: false) { scope in
             let shell = scope.shell
             #expect(!shell.window.window.isKeyWindow)
-            #expect(!shell.modules.windowIsKey)
+            #expect(!shell.modules.hub.windowIsKey)
             shell.window.onKeyChange?(true)
-            #expect(shell.modules.windowIsKey)
+            #expect(shell.modules.hub.windowIsKey)
         }
         try await withShell(moduleHost: Self.noHost) { scope in
-            #expect(scope.shell.modules.windowIsKey)
+            #expect(scope.shell.modules.hub.windowIsKey)
         }
     }
 
@@ -2136,8 +1640,8 @@ struct ShellTests {
             let shell = scope.shell
             #expect(shell.sideBar.modulePanels().isEmpty)
             let dev = try await scope.loadModule("ideas")
-            #expect(scope.parts.watchers.count == 1)
-            #expect(scope.parts.watchers.first?.folders == [dev.folder])
+            expectEqual(scope.parts.watchers.count, 1)
+            expectEqual(scope.parts.watchers.first?.folders, [dev.folder])
             let files = moduleFiles(
                 "demo", version: "1.0.0",
                 panels: [("main", "Demo", "list"), ("inbox", "Inbox", nil)])
@@ -2152,41 +1656,11 @@ struct ShellTests {
             let ideas = SideBarModulePanel(
                 panel: .module(id: "ideas", panel: "main"), tip: "Ideas: main", icon: "puzzle",
                 dev: true)
-            #expect(shell.sideBar.modulePanels() == demo + [ideas])
+            expectEqual(shell.sideBar.modulePanels(), demo + [ideas])
 
             shell.apply(BifrostSettings.Settings())
-            #expect(shell.sideBar.modulePanels() == demo)
-            #expect(scope.parts.watchers.first?.folders.isEmpty == true)
-        }
-    }
-
-    // A click on an installed module's notification shows the closed window again and opens the
-    // module's first panel, with Developer mode off.
-    @Test func aNotificationClickOpensAnInstalledModulesPanel() async throws {
-        let notifier = FakeNotifier()
-        try await withShell(moduleHost: Self.noHost, notifier: notifier) { scope in
-            let shell = scope.shell
-            await scope.services.start()
-            let store = try #require(scope.services.settings)
-            try await store.edit { $0.notifications = true }
-            shell.apply(store.settings)
-            let files = moduleFiles(
-                "demo", version: "1.0.0",
-                panels: [("main", "Demo", "list"), ("inbox", "Inbox", nil)],
-                asks: [("notify", "To say what's due.")])
-            let module = try await scope.installModule(
-                "demo", from: scope.writeModule(files, to: "demo"))
-            #expect(shell.modules.developerOn == false)
-            let core = try #require(shell.modules.core)
-            await notify(from: module, in: core, title: "Hello", body: "Two due today")
-            let note = AlertNote(
-                title: "Demo: Hello", body: "Two due today", source: .module(id: "demo"))
-            let index = try #require(notifier.shown.firstIndex(of: note))
-            shell.window.window.close()
-            notifier.click(index)
-            #expect(shell.window.isOpen)
-            #expect(shell.layout.layout.frame(of: .module(id: "demo", panel: "main")) != nil)
-            #expect(shell.layout.layout.frame(of: .module(id: "demo", panel: "inbox")) == nil)
+            expectEqual(shell.sideBar.modulePanels(), demo)
+            expectEqual(scope.parts.watchers.first?.folders.isEmpty, true)
         }
     }
 
@@ -2214,7 +1688,7 @@ struct ShellTests {
         let clock = ManualClock()
         try await withShell(clock: clock, moduleHost: Self.noHost) { scope in
             let shell = scope.shell
-            let installed = try #require(shell.installed)
+            let installed = try #require(shell.modules.installed)
             let source = try scope.writeModule(moduleFiles("demo", version: "1.0.0"), to: "demo")
             _ = try await scope.installModule("demo", from: source)
             #expect(
@@ -2228,141 +1702,7 @@ struct ShellTests {
             await installed.checkForUpdates()
             clock.advance(by: .seconds(24 * 60 * 60))
             #expect(await done.value(within: testWaitLimit))
-            #expect(installed.updates["demo"] == .upToDate)
-        }
-    }
-
-    // Install from GitHub… opens the install dialog, where a refusal keeps it open with its
-    // reason. A ready release closes the dialog and only then asks in Heimdall's panel, and the
-    // install's outcome comes back to Settings: in, refused when the user doesn't allow it, or
-    // cancelled when the dialog closes without a ready release.
-    @Test func aReadyReleaseClosesTheDialogAndAsksInHeimdallsPanel() async throws {
-        try await withShell(moduleHost: Self.noHost) { scope in
-            let shell = scope.shell
-            let core = try #require(shell.modules.core)
-            let host = scope.parts.host
-            try host.serve(tag: "v1.2.0", files: moduleFiles("demo", version: "1.2.0"))
-            let links = shell.settingsLinks().modules
-
-            let install = Task { await links.installFromGitHub() }
-            let dialog = try await Self.installDialog(shell)
-            dialog.type("not a repository")
-            await dialog.install()
-            #expect(dialog.refusal == InstallRefusal.release(.notARepo).text)
-            #expect(host.calls == 0 && shell.dialogs.isOpen)
-            dialog.type("example-owner/demo-module")
-            await dialog.install()
-            #expect(!shell.dialogs.isOpen)
-            await waitUntil { core.desk.current != nil }
-            #expect(shell.layout.layout.frame(of: .heimdall) != nil)
-            let item = try #require(core.desk.current)
-            guard case .approval(let approval) = item.kind else {
-                Issue.record("Heimdall's panel shows something else.")
-                return
-            }
-            #expect(approval.kind == .install && approval.module == "demo")
-            #expect(approval.version == "1.2.0")
-            core.desk.answer(true, item: item.id)
-            #expect(await install.value == .loaded)
-            #expect(links.installed().map(\.source) == ["example-owner/demo-module"])
-
-            try host.serve(tag: "v1.0.0", files: moduleFiles("other", version: "1.0.0"))
-            let refused = Task { await links.installFromGitHub() }
-            let second = try await Self.installDialog(shell)
-            second.type("example-owner/other-module")
-            await second.install()
-            await waitUntil { core.desk.current != nil }
-            let other = try #require(core.desk.current)
-            core.desk.answer(false, item: other.id)
-            #expect(await refused.value == .refused(InstallRefusal.notAllowed.text ?? ""))
-
-            let cancelled = Task { await links.installFromGitHub() }
-            let third = try await Self.installDialog(shell)
-            third.type("example-owner/demo-module")
-            await third.install()
-            #expect(third.refusal == InstallRefusal.alreadyInstalled("demo").text)
-            shell.dialogs.escape()
-            #expect(await cancelled.value == .cancelled)
-            #expect(links.installed().map(\.id) == ["demo"])
-        }
-    }
-
-    // The install dialog once it shows.
-    private static func installDialog(_ shell: Shell) async throws -> InstallModuleDialogModel {
-        await waitUntil { shell.dialogs.isOpen }
-        guard case .installModule(let model) = shell.dialogs.dialog else {
-            throw DialogMissing()
-        }
-        return model
-    }
-
-    private struct DialogMissing: Error {}
-
-    // How an update state reads on the module's row, the steps of the install dialog, how an
-    // install ends in Settings and how a source reads. A failed update whose offer stays keeps
-    // its button with the reason, and a refusal with no text says nothing.
-    @Test func theInstalledRowsReadTheirStates() throws {
-        let offline = InstallRefusal.release(.offline)
-        let reason = try #require(offline.text)
-        let moved = try #require(InstallRefusal.tagMoved("v1.3.0").text)
-        let available = UpdateState.available(version: "1.3.0")
-        let waiting = UpdateState.needsAllow(version: "1.3.0", count: 2)
-        let line = ModulesRows.needsAllow(version: "1.3.0", count: 2, current: "1.2.0")
-        let rows: [(UpdateState, UpdateRow?)] = [
-            (.checking(offer: available), .checking), (.upToDate, .upToDate),
-            (available, .available("1.3.0")), (waiting, .needsAllow(line)),
-            (.refused(.tagMoved("v1.3.0")), .problem(moved)), (.failed(offline), .problem(reason)),
-            (.failed(.cancelled), nil),
-            (
-                .retry(offline, offer: available),
-                .retry(version: "1.3.0", needsAllow: nil, problem: reason)
-            ),
-            (
-                .retry(offline, offer: waiting),
-                .retry(version: "1.3.0", needsAllow: line, problem: reason)
-            ),
-            (.retry(.cancelled, offer: available), .available("1.3.0")),
-        ]
-        for (state, row) in rows {
-            #expect(Shell.updateRow(state, current: "1.2.0") == row, "\(state)")
-        }
-        #expect(Shell.installStep(.lookingForRelease) == .lookingForRelease)
-        #expect(Shell.installStep(.downloading) == .downloading)
-        #expect(Shell.installLoad(nil) == .loaded)
-        #expect(Shell.installLoad(.cancelled) == .cancelled)
-        #expect(Shell.installLoad(.notAllowed) == .refused(InstallRefusal.notAllowed.text ?? ""))
-        // A busy module's install shows its text, and an update's busy refusal shows on the row.
-        let busy = "Bifrost is already working on this module, try again when it's done."
-        #expect(Shell.installLoad(.busy) == .refused(busy))
-        #expect(Shell.updateRow(.retry(.busy, offer: available), current: "1.2.0")
-            == .retry(version: "1.3.0", needsAllow: nil, problem: busy))
-        let repo = try #require(GitHubRepo.parse("example-owner/demo-module"))
-        let home = "/Users/someone"
-        #expect(Shell.source(.github(repo), home: home) == "example-owner/demo-module")
-        #expect(
-            Shell.source(.folder(path: "/Users/someone/code/de\u{202E}mo"), home: home)
-                == "~/code/demo")
-        #expect(Shell.source(.folder(path: "/opt/demo"), home: home) == "/opt/demo")
-    }
-
-    // A module's usage is the account values while they're fresh, as the Usage HUD reads them,
-    // with each window's percent rounded.
-    @Test func theUsageComesFromTheAccountWhileItsFresh() async throws {
-        let poller = AccountPoller(
-            runner: FakeLogin(), fetcher: AccountAnswer(), clock: ManualClock(), now: Date.init,
-            log: Recorder<AccountUsageEvent>())
-        try await withShell(moduleHost: Self.noHost, poller: poller) { scope in
-            let links = scope.shell.heimdallLinks
-            #expect(links.usage() == nil)
-            poller.start()
-            await poller.pollTask?.value
-            let fetchedAt = try #require(poller.value?.fetchedAt)
-            #expect(
-                links.usage()
-                    == UsageSummary(
-                        source: "account", updatedAt: fetchedAt,
-                        fiveHour: UsageWindow(usedPercent: 10, resetsAt: 4_102_444_800_000),
-                        sevenDay: UsageWindow(usedPercent: 95, resetsAt: 4_102_963_200_000)))
+            expectEqual(installed.updates["demo"], .upToDate)
         }
     }
 
@@ -2370,7 +1710,7 @@ struct ShellTests {
     @Test func aRiseOfTheSpendGivesTheUsageDot() async throws {
         let clock = ManualClock()
         let poller = AccountPoller(
-            runner: FakeLogin(), fetcher: RisingSpend(), clock: clock,
+            runner: ShellLogin(), fetcher: RisingSpend(), clock: clock,
             now: { Date(timeIntervalSince1970: 1_800_000_000 + clock.now.offset / .seconds(1)) },
             log: Recorder<AccountUsageEvent>())
         try await withShell(moduleHost: Self.noHost, poller: poller) { scope in
@@ -2381,16 +1721,44 @@ struct ShellTests {
             poller.hudOpened()
             await poller.pollTask?.value
             let dot = scope.shell.sideBar.dot(.usageHud)
-            #expect(dot?.text == SideBarView.usageAttention)
-            #expect(dot?.colour == Look.needsYou)
+            expectEqual(dot?.text, SideBarView.usageAttention)
+            expectEqual(dot?.colour, Look.needsYou)
             poller.stop()
             #expect(scope.shell.sideBar.dot(.usageHud) == nil)
         }
     }
 
+    // The number on the Dock icon and the dot of the Overview button count the sessions that wait
+    // for the user, and no pull requests. The number is part of the notifications, the dot isn't.
+    @Test func theDockNumberAndTheDotCountTheBlockedSessions() async throws {
+        try await withShell { scope in
+            let (shell, services) = (scope.shell, scope.services)
+            await services.start()
+            let settings = try #require(services.settings)
+            shell.overviews.pulls = PullsWaiting(toReview: 3, failedChecks: 0)
+            #expect(shell.dockNumber == nil && shell.sideBar.dot(.overview(1)) == nil)
+            let waiting = [FakeClaude.alpha, FakeClaude.gamma].map { agent in
+                var agent = agent
+                agent.status = "waiting"
+                agent.waitingFor = "permission prompt"
+                return agent
+            }
+            try scope.fake.setAgents(waiting + [FakeClaude.beta])
+            try #require(services.registry).pollSoon()
+            await waitUntil { shell.dockNumber == "2" }
+            expectEqual(shell.dockNumber, "2")
+            let dot = SideBarDot(
+                text: SideBarView.overviewAttention, colour: ThemeTokens.boxRed)
+            expectEqual(shell.sideBar.dot(.overview(1)), dot)
+            _ = try await settings.edit { $0.notifications = false }
+            #expect(shell.dockNumber == nil)
+            expectEqual(shell.sideBar.dot(.overview(1)), dot)
+        }
+    }
+
     // A Discuss session that launches but whose start then fails never shows to a module, as
-    // its short id is kept the moment it launches, and the error line says why it didn't start,
-    // as Heimdall's panel has closed the request. The start's wait for its row runs out on the
+    // its short id is kept the moment it launches, and the error line says how to see why it isn't
+    // up, as Heimdall's panel has closed the request. The start's wait for its row runs out on the
     // services' clock, and the late row comes from an active poll the test asks for, so the clock
     // only moves to end that wait.
     @Test func aDiscussSessionThatFailsAfterItsLaunchStaysHidden() async throws {
@@ -2403,7 +1771,7 @@ struct ShellTests {
             await waitUntil { shell.runner != nil }
             // A request only reaches the desk through a grant, which needs Heimdall's store, so
             // the store's open before this one goes there straight.
-            await shell.modules.waitForOpen()
+            await shell.modules.hub.waitForOpen()
             let folder = scope.fake.home.appending(path: "code/work", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let ask = DiscussAsk(
@@ -2431,39 +1799,23 @@ struct ShellTests {
                 Issue.record("The start didn't fail.")
                 return
             }
-            #expect(refusal == .notStarted(shortId: "5a0e0009"))
+            expectEqual(refusal, .notStarted(shortId: "5a0e0009"))
             #expect(core.desk.current == nil)
-            #expect(shell.runner?.error?.hasSuffix(refusal.message) == true)
+            let error = try #require(shell.runner?.messages.error)
+            #expect(error.contains("claude logs 5a0e0009"))
 
             var late = FakeClaude.gamma
             late.sessionId = "5a0e0009-0000-4000-8000-000000000009"
             late.id = "5a0e0009"
             try scope.fake.setAgents([FakeClaude.alpha, FakeClaude.beta, late])
             let registry = try #require(scope.services.registry)
-            #expect(await registry.checkActive() == .applied)
+            await expectEqual(registry.checkActive(), .applied)
             await waitUntil {
                 scope.services.sessions.rows.contains { $0.shortId?.text == "5a0e0009" }
             }
-            #expect(shell.heimdallLinks.sessions().contains { $0.shortId == "5a0e0009" })
+            #expect(shell.modules.links.sessions().contains { $0.shortId == "5a0e0009" })
             #expect(!core.bifrostDataService.listed().contains { $0.shortId == "5a0e0009" })
         }
-    }
-}
-
-// The folder picker a test answers in place of the system's: it keeps the message and button it
-// was given, and gives the folder, or nil as a cancelled picker does.
-@MainActor
-private final class Picks {
-    var folder: URL?
-    var asked: [String] = []
-
-    init(folder: URL?) {
-        self.folder = folder
-    }
-
-    func pick(_ message: String, _ button: String) -> URL? {
-        asked = [message, button]
-        return folder
     }
 }
 
@@ -2536,8 +1888,17 @@ extension ShellTests {
             #expect(shell.layout.layout.frame(of: panel) == nil)
             #expect(shell.chats.terminal(id.text) === chat)
             #expect(review.window.firstResponder === chat.view)
+            // The alerts take it as seen only while the window has the keys, and the health check
+            // knows that its terminal has a window.
+            expectEqual(shell.openChats, [id])
+            let front = Front()
+            shell.keyWindow = { front.window }
+            #expect(shell.alertSeen == nil)
+            front.window = review.window
+            expectEqual(shell.alertSeen, id.text)
             shell.window.window.close()
             #expect(shell.chats.terminal(id.text) === chat)
+            expectEqual(shell.openChats, [id])
             shell.show()
             #expect(shell.chats.terminal(id.text) === chat)
 
@@ -2553,7 +1914,7 @@ extension ShellTests {
             page.closeSession()
             #expect(shell.chats.sessionIds.isEmpty && chat.body.window == nil)
             page.openSession()
-            #expect(shell.chats.sessionIds == [id.text])
+            expectEqual(shell.chats.sessionIds, [id.text])
             review.window.close()
             #expect(shell.chats.sessionIds.isEmpty && shell.reviewChat == nil)
         }
@@ -2563,13 +1924,13 @@ extension ShellTests {
     @Test func theTestPortOnlyOpensAPullRequestOfTheList() async throws {
         try await withShell { scope in
             let shell = scope.shell
-            let refusal = shell.openTestReview("Owner/Repo#7", tab: "files")
-            #expect(refusal == "Owner/Repo#7 isn't in the list of the review window")
-            #expect(shell.reviewWindow == nil && shell.reviewWindowState == .null)
+            let refusal = scope.port.openTestReview("Owner/Repo#7", tab: "files")
+            expectEqual(refusal, "Owner/Repo#7 isn't in the list of the review window")
+            #expect(shell.reviewWindow == nil && scope.port.reviewWindowState == .null)
             shell.openReviewWindow()
-            let state = try #require(shell.reviewWindowState.object)
+            let state = try #require(scope.port.reviewWindowState.object)
             #expect(state["pr"] == .null && state["tab"] == "overview")
-            #expect(state["groups"]?.object?["forReview"] == .int(0))
+            expectEqual(state["groups"]?.object?["forReview"], .int(0))
         }
     }
 
@@ -2597,14 +1958,19 @@ extension ShellTests {
             let settings = try #require(services.settings)
             shell.sideBar.openReviews()
             #expect(shell.reviewWindow == nil)
-            #expect(shell.layout.layout.topFrame?.active == .reviews)
+            expectEqual(shell.layout.layout.topFrame?.active, .reviews)
             _ = try await settings.edit { $0.reviewsWatch = true }
             shell.sideBar.openReviews()
             let review = try #require(shell.reviewWindow)
             let pr = try #require(PRKey(text: "Owner/Repo#7"))
             shell.reviews.links.openWindow(pr)
             #expect(shell.reviewWindow === review && review.page.pr == pr)
-            #expect(shell.reviews.links.windowKey() == "\u{2318}P")
+            expectEqual(shell.reviews.links.windowKey(), "\u{2318}P")
+            // Checks gets the flow of its two buttons once Bifrost watches GitHub.
+            let links = review.page.links
+            await waitUntil { services.reviews?.rounds != nil }
+            #expect(links.rerunner?() === services.reviews?.rerunner && links.rerunner?() != nil)
+            #expect((links.fixer() != nil) == (services.sessions.status != .claudeNotFound))
             _ = try await settings.edit { $0.reviewsButtonOpensWindow = false }
             #expect(!shell.sideBar.opensReviewWindow())
             _ = try await settings.edit { $0.reviewsWatch = false }
@@ -2612,8 +1978,10 @@ extension ShellTests {
         }
     }
 
-    // A click on an alert goes the same way, at the pull request it's about. What only the main
-    // window can answer still goes there.
+    // A click on an alert goes where the Reviews button does, at the pull request it's about. What
+    // you can only answer or apply in the PR Workspace always goes there, and so does a row with
+    // something from the agent, its button and its menu. What only the main window can answer goes
+    // there, and so does everything while Bifrost doesn't watch GitHub.
     @Test func anAlertOpensWhatSettingsSays() async throws {
         try await withShell { scope in
             let (shell, services) = (scope.shell, scope.services)
@@ -2625,20 +1993,40 @@ extension ShellTests {
             let closed = shell.layout.layout
             services.onReviewsClick(.newRequest(pr))
             let review = try #require(shell.reviewWindow)
-            #expect(review.page.pr == pr)
+            expectEqual(review.page.pr, pr)
             services.onReviewsClick(.draftReady(next))
             #expect(review.page.pr == next && review.page.section == .overview)
             services.onReviewsClick(.newRequests(4))
             #expect(review.page.pr == next && shell.layout.layout == closed)
             services.onReviewsClick(.needsYou(pr, questions: 1))
-            #expect(review.page.pr == next)
-            #expect(shell.layout.layout.topFrame?.active == .reviews)
+            #expect(review.page.pr == pr && shell.layout.layout == closed)
+            shell.reviews.links.openReview(next, .proposals)
+            #expect(review.page.pr == next && shell.layout.layout == closed)
+            services.onReviewsClick(.trustNeeded(pr.repo))
+            expectEqual(review.page.pr, next)
+            expectEqual(shell.layout.layout.topFrame?.active, .reviews)
             shell.layout.apply(.close(.reviews))
             _ = try await settings.edit { $0.reviewsButtonOpensWindow = false }
-            services.onReviewsClick(.newRequest(pr))
-            #expect(review.page.pr == next)
-            #expect(shell.layout.layout.topFrame?.active == .reviews)
+            let follow: [ReviewsNotice] = [
+                .newRequest(pr), .newRequests(4), .draftReady(pr), .reviewed(pr), .reviewAsks(pr),
+            ]
+            for notice in follow {
+                services.onReviewsClick(notice)
+                expectEqual(review.page.pr, next, "\(notice)")
+                expectEqual(shell.layout.layout.topFrame?.active, .reviews, "\(notice)")
+                shell.layout.apply(.close(.reviews))
+            }
+            let still = shell.layout.layout
+            services.onReviewsClick(.needsYou(pr, questions: 1))
+            #expect(review.page.pr == pr && shell.layout.layout == still)
+            shell.reviews.links.openReview(next, .proposals)
+            #expect(review.page.pr == next && shell.layout.layout == still)
+            services.onReviewsClick(.ciFixHeld(pr))
+            #expect(review.page.pr == pr && shell.layout.layout == still)
             _ = try await settings.edit { $0.reviewsWatch = false }
+            services.onReviewsClick(.needsYou(next, questions: 1))
+            expectEqual(review.page.pr, pr)
+            expectEqual(shell.layout.layout.topFrame?.active, .reviews)
             await services.reviews?.closeForQuit().value
         }
     }
@@ -2663,7 +2051,7 @@ extension ShellTests {
             let layout = shell.layout.layout
             #expect(shell.runInFront(.closePanel))
             #expect(shell.reviewWindow == nil && shell.layout.layout == layout)
-            #expect(front.changes == [true, false])
+            expectEqual(front.changes, [true, false])
         }
     }
 
@@ -2675,10 +2063,10 @@ extension ShellTests {
                 styleMask: [.titled, .closable], backing: .buffered, defer: true)
             about.isReleasedWhenClosed = false
             scope.shell.keyWindow = { about }
-            #expect(scope.shell.front == .other(closable: true))
+            expectEqual(scope.shell.front, .other(closable: true))
             let layout = scope.shell.layout.layout
             #expect(scope.shell.runInFront(.closePanel))
-            #expect(scope.shell.layout.layout == layout)
+            expectEqual(scope.shell.layout.layout, layout)
         }
     }
 
@@ -2694,6 +2082,7 @@ extension ShellTests {
             // Everything that changes GitHub is there.
             let links = first?.page.links
             #expect(links?.updater != nil && links?.ownChanges != nil && links?.sendsFixes == true)
+            #expect(links?.merger != nil)
             #expect(!scope.shell.offersExplain)
             await scope.services.start()
             #expect(explain?.isOffered == true && scope.shell.offersExplain)
@@ -2730,7 +2119,7 @@ extension ShellTests {
                         base: ReviewedBase(branch: "main", mergeBases: [commit])),
                     scope: .all, isSinceViewed: false),
                 repo: try #require(RepoName("owner-a/repo-a")))
-            #expect(shell.explainModel.card?.state == .asking)
+            expectEqual(shell.explainModel.card?.state, .asking)
             shell.explainModel.send()
             func running() -> [pid_t] {
                 let data = FileManager.default.contents(atPath: pids) ?? Data()
@@ -2758,13 +2147,13 @@ extension ShellTests {
             #expect(await waitUntil { shell.settingsModel != nil })
             let model = try #require(shell.settingsModel)
             shell.openSettings()
-            #expect(model.opens == 1)
+            expectEqual(model.opens, 1)
             model.navigator.search("flash")
             shell.openHelp(.shortcuts)
             #expect(!model.navigator.isSearching && model.navigator.page == .keyboard)
             shell.openReviewWindow()
             try #require(shell.reviewWindow).page.links.openSettings()
-            #expect(model.navigator.page == .pullRequests)
+            expectEqual(model.navigator.page, .pullRequests)
             shell.openHelp(.performance)
             #expect(shell.layout.layout.frame(of: .performance) != nil)
         }
@@ -2784,11 +2173,11 @@ extension ShellTests {
             shell.layout.apply(.open(.settings))
             #expect(shell.layout.layout.frame(of: .settings) == nil)
             front.window = window
-            #expect(shell.front == .other(closable: true))
+            expectEqual(shell.front, .other(closable: true))
             #expect(shell.settingsSheetWindow === window)
             // An entry of the Event log opens the row it names, and every name it uses is a row.
             shell.openSettingsFromEventLog(at: GeneralRow.startAtLogin.rawValue)
-            #expect(model.navigator.marked == SettingsTarget(.general(.startAtLogin)))
+            expectEqual(model.navigator.marked, SettingsTarget(.general(.startAtLogin)))
             for name in ["Live details", "Slack", GeneralRow.accountUsage.rawValue] {
                 #expect(SettingsRow.all.contains { $0.name == name }, "\(name)")
             }
@@ -2796,7 +2185,7 @@ extension ShellTests {
             #expect(shell.layout.layout.frame(of: .eventLog) != nil)
             let layout = shell.layout.layout
             #expect(shell.runInFront(.closePanel))
-            #expect(shell.layout.layout == layout)
+            expectEqual(shell.layout.layout, layout)
             shell.detach()
         }
     }

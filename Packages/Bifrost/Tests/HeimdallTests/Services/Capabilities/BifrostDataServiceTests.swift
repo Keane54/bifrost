@@ -59,7 +59,7 @@ private struct DataRig {
     init() {
         let desk = desk
         service = BifrostDataService(
-            links: links.links, hidden: { desk.hidden },
+            links: links.links, hidden: { desk.hidden }, hide: { desk.hidden.insert($0) },
             waitForStart: { await desk.waitForStart() })
     }
 
@@ -124,7 +124,37 @@ struct BifrostDataServiceTests {
             row("Recorded", id: "row-old", at: 3),
         ]
         rig.desk.hidden = ["abcd1234", "row-old"]
-        #expect(names(await rig.call(.sessions, for: demo())) == ["Other", "No short id"])
+        expectEqual(names(await rig.call(.sessions, for: demo())), ["Other", "No short id"])
+    }
+
+    // A Discuss start whose id couldn't be read can have a session up all the same. The first new
+    // row with its name in its folder is taken for it and kept hidden by its id, so a rename
+    // doesn't bring it back, while a row that was there before, one in another folder and a later
+    // one with the same name are the user's own.
+    @Test func aStartThatGaveNoIDIsKnownByItsNameAndFolder() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let path = folder.url.path(percentEncoded: false)
+        func made(_ id: String, _ name: String = "Demo: Look", in folder: String? = nil)
+            -> SessionSummary
+        {
+            SessionSummary(
+                id: id, shortId: nil, name: name, state: .idle, folder: folder ?? path,
+                branch: nil, lastActivity: 1)
+        }
+        let spec = try NewSessionSpec.check(
+            cwd: path, name: "Demo: Look", model: .standard, permissionMode: nil,
+            prompt: "Look at this", worktree: false
+        ).get()
+        let rig = DataRig()
+        let own = made("row-own")
+        rig.service.hideStart(spec, besides: [own.id])
+        rig.links.rows = [own, made("row-far", in: "/Users/example/other")]
+        expectEqual(rig.service.listed().map(\.id), ["row-own", "row-far"])
+        rig.links.rows = [own, made("row-new")]
+        expectEqual(rig.service.listed().map(\.id), ["row-own"])
+        rig.links.rows = [own, made("row-new", "Renamed"), made("row-later")]
+        expectEqual(rig.service.listed().map(\.id), ["row-own", "row-later"])
     }
 
     // A list asked for while a Discuss start is under way waits for it, so the rows are never
@@ -145,10 +175,10 @@ struct BifrostDataServiceTests {
         #expect(await gate.waitUntilHolding(1))
         let list = Task { @MainActor in await rig.call(.sessions, for: demo()) }
         #expect(await waitUntil { desk.waits == 1 })
-        #expect(rig.links.rowReads == 0)
+        expectEqual(rig.links.rowReads, 0)
         gate.openAll()
-        #expect(names(await ended(list)) == ["Other"])
-        #expect(rig.links.rowReads == 1)
+        expectEqual(names(await ended(list)), ["Other"])
+        expectEqual(rig.links.rowReads, 1)
     }
 
     // Calls that wait their turn, the lists behind a Discuss start and the others on the main
@@ -182,10 +212,10 @@ struct BifrostDataServiceTests {
             .notAllowed, .moduleOff, .notAllowed, .moduleOff, .notAllowed, .moduleOff,
         ]
         for (call, refusal) in zip(lists + others, refusals) {
-            #expect(await ended(call) == .failure(refusal))
+            await expectEqual(ended(call), .failure(refusal))
         }
         // Only the two lists had got as far as reading.
-        #expect(rig.links.seen.values == ["sessions", "sessions"])
+        expectEqual(rig.links.seen.values, ["sessions", "sessions"])
     }
 
     // The list is cut at 200 rows, dropping the oldest.
@@ -193,7 +223,7 @@ struct BifrostDataServiceTests {
         let rig = DataRig()
         rig.links.rows = (1...201).map { row("Row \($0)", id: "row-\($0)", at: $0) }
         let listed = names(await rig.call(.sessions, for: demo()))
-        #expect(listed.count == SessionSummary.listRows)
+        expectEqual(listed.count, SessionSummary.listRows)
         #expect(listed.first == "Row 201" && listed.last == "Row 2")
     }
 
@@ -208,7 +238,7 @@ struct BifrostDataServiceTests {
         // The brackets, each row and a comma between rows.
         let fit = (SessionSummary.listBytes - 1) / (one + 1)
         #expect(fit > 0 && fit < rig.links.rows.count)
-        #expect(names(answer) == (10...29).reversed().prefix(fit).map { "\($0) \(long)" })
+        expectEqual(names(answer), (10...29).reversed().prefix(fit).map { "\($0) \(long)" })
         let sent = try JSONFile.encode(try #require(try? answer.get()), form: .compact).count
         #expect(sent <= SessionSummary.listBytes)
     }
@@ -224,10 +254,10 @@ struct BifrostDataServiceTests {
         let samples = BifrostDataSamples(sessions: rows, usage: .some(nil), serviceStatus: nil)
         let module = demo()
         let sessions = await BifrostDataCall.sessions.serve(with: samples, for: module)
-        #expect(sessions == .success(.array(rows.map(\.wire))))
-        #expect(await BifrostDataCall.usage.serve(with: samples, for: module) == .success(.null))
+        expectEqual(sessions, .success(.array(rows.map(\.wire))))
+        await expectEqual(BifrostDataCall.usage.serve(with: samples, for: module), .success(.null))
         let services = await BifrostDataCall.serviceStatus.serve(with: samples, for: module)
-        #expect(services == .failure(.noSampleData))
+        expectEqual(services, .failure(.noSampleData))
     }
 
     // MARK: Newest first and cut
@@ -237,7 +267,7 @@ struct BifrostDataServiceTests {
         let all = (0..<250).map { session("s\($0)", at: 1_000 + $0) }
         rig.links.rows = all.shuffled()
         let newest = (50..<250).reversed().map { all[$0].wire }
-        #expect(await rig.call(.sessions, for: demo()) == .success(.array(newest)))
+        await expectEqual(rig.call(.sessions, for: demo()), .success(.array(newest)))
     }
 
     // Sessions with the same activity time come in the order of their ids, so the list is the
@@ -250,7 +280,7 @@ struct BifrostDataServiceTests {
         ]
         rig.links.rows = rows
         let expected = WireValue.array([rows[2].wire, rows[1].wire, rows[0].wire])
-        #expect(await rig.call(.sessions, for: demo()) == .success(expected))
+        await expectEqual(rig.call(.sessions, for: demo()), .success(expected))
     }
 
     // 200 rows with long names, folders and branches would be far over the host's line cap, so
@@ -273,7 +303,7 @@ struct BifrostDataServiceTests {
         }
         #expect(!rows.isEmpty)
         #expect(rows.count < 200)
-        #expect(rows == Array(newest.prefix(rows.count)))
+        expectEqual(rows, Array(newest.prefix(rows.count)))
         let result = HostMessage.result(id: Int(Int32.max), outcome: .value(.array(rows)))
         #expect(try result.encoded().count <= HostLimits.lineBytes)
         let oneMore = WireValue.array(Array(newest.prefix(rows.count + 1)))
@@ -297,24 +327,24 @@ struct BifrostDataServiceTests {
         ]
         let router = rig.core.router(for: demo, isOn: { true })
         let asked = await rig.call(router, "discuss.request", ["title": .string("Look")])
-        #expect(asked == .value(.null))
+        expectEqual(asked, .value(.null))
         let item = try #require(rig.core.desk.current)
         let start = await rig.core.desk.startDiscuss(
             prompt: "Look at this", folder: rig.work, item: item.id)
-        #expect(start == .started("row-new"))
-        #expect(names(await rig.call(router, "sessions.list")) == ["Other", "No short id"])
+        expectEqual(start, .started("row-new"))
+        expectEqual(names(await rig.call(router, "sessions.list")), ["Other", "No short id"])
 
         // A start that reports no launch still gives its row id, which hides the row too.
         rig.links.launch = nil
         rig.links.started = .success("row-late")
         rig.links.rows.append(row("Late", id: "row-late", short: "cccc1111", at: 4))
         let again = await rig.call(router, "discuss.request", ["title": .string("Again")])
-        #expect(again == .value(.null))
+        expectEqual(again, .value(.null))
         let next = try #require(rig.core.desk.current)
         let late = await rig.core.desk.startDiscuss(
             prompt: "Look again", folder: rig.work, item: next.id)
-        #expect(late == .started("row-late"))
-        #expect(names(await rig.call(router, "sessions.list")) == ["Other", "No short id"])
+        expectEqual(late, .started("row-late"))
+        expectEqual(names(await rig.call(router, "sessions.list")), ["Other", "No short id"])
     }
 
     // R15: a list asked for while a Discuss start is under way waits for it, so it never reads
@@ -334,17 +364,19 @@ struct BifrostDataServiceTests {
         ]
         let router = rig.core.router(for: demo, isOn: { true })
         let asked = await rig.call(router, "discuss.request", ["title": .string("Look")])
-        #expect(asked == .value(.null))
+        expectEqual(asked, .value(.null))
         let item = try #require(rig.core.desk.current)
         let (desk, work) = (rig.core.desk, rig.work)
         let start = Task { await desk.startDiscuss(prompt: "Look", folder: work, item: item.id) }
         #expect(await gate.waitUntilHolding(1))
+        // The start has read them once itself, to know its own row from the ones before it.
+        let reads = rig.links.rowReads
         let list = Task { await router.answer(name: "sessions.list", args: .object([:])) }
         try await Task.sleep(for: .milliseconds(200))
-        #expect(rig.links.rowReads == 0)
+        expectEqual(rig.links.rowReads, reads)
         gate.openAll()
-        #expect(await ended(start) == .started("row-new"))
-        #expect(names(await ended(list)) == ["Other"])
+        await expectEqual(ended(start), .started("row-new"))
+        expectEqual(names(await ended(list)), ["Other"])
     }
 
     // F1: a session's name, folder and branch reach the module with no hidden character, so a
@@ -365,6 +397,6 @@ struct BifrostDataServiceTests {
             "branch": .string("main"), "folder": .string("/tmp/repo"), "name": .string("Fix it"),
             "state": .string("idle"),
         ])
-        #expect(await rig.call(router, "sessions.list") == .value(.array([row])))
+        await expectEqual(rig.call(router, "sessions.list"), .value(.array([row])))
     }
 }

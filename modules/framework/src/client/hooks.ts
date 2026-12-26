@@ -22,7 +22,7 @@ import {
 } from 'react'
 import type { DiscussCard, JobAnswer, JobRequest, Json } from './calls.ts'
 import { BifrostCallError, bifrost, messageOf } from './calls.ts'
-import { losesAccess, retryWait, wasUnasked } from './refusals.ts'
+import { losesAccess, retries, retryWait, wasUnasked } from './refusals.ts'
 import { onSignal } from './signals.ts'
 import { saveStored, storedValue, watchStored } from './stored-values.ts'
 
@@ -59,12 +59,18 @@ export function orAbsent<A extends unknown[], R>(
 const shortestWait = 1_000
 const longestWait = 2 ** 31 - 1
 
-// How long useCall waits after an answer before it asks again, or null when it doesn't. Asking
-// for a call this Bifrost hasn't got would never change anything.
-function pollWait(every: number | undefined, error: BifrostCallError | null): number | null {
-  if (every === undefined || !(every > 0) || error?.code === 'not-available-yet') return null
-  const least = error !== null && wasUnasked(error) ? retryWait : shortestWait
-  return Math.min(Math.max(every, least), longestWait)
+// How long useCall waits after an answer before it asks again, or null when it doesn't. Without an
+// every it only does after a refusal that never got as far as a read, while it has retries left.
+// Asking for a call this Bifrost hasn't got would never change anything.
+function nextWait(
+  every: number | undefined,
+  error: BifrostCallError | null,
+  left: number,
+): number | null {
+  if (error?.code === 'not-available-yet') return null
+  const unasked = error !== null && wasUnasked(error)
+  if (every === undefined || !(every > 0)) return unasked && left > 0 ? retryWait : null
+  return Math.min(Math.max(every, unasked ? retryWait : shortestWait), longestWait)
 }
 
 /**
@@ -84,8 +90,8 @@ function pollWait(every: number | undefined, error: BifrostCallError | null): nu
  *
  * `value` is null until the first answer. `loading` is true for the first read, a Refresh and a
  * `reload()`, but not a poll, so a panel doesn't blink. A refusal goes in `error` until the next
- * answer, and the polling goes on, at least 10 seconds later after `too-fast` or `too-many-calls`.
- * The last value stays, unless the module can't read it any more, as with `not-allowed`.
+ * answer, and the polling goes on. After `too-fast` or `too-many-calls` it asks again in 10 seconds
+ * or more, up to six times without an `every`. The last value stays, unless it's lost access.
  *
  * Give it `null` while there's nothing to ask, as `channel && (() => ...)` does with no `channel`.
  * Then `value` and `error` are null, `loading` is false, and it asks once there's a function.
@@ -119,16 +125,22 @@ export function useCall<T>(
     let latest = 0
     let asking = false
     let last: BifrostCallError | null = null
+    let left = retries
     let timer: ReturnType<typeof setTimeout> | undefined
-    // Starts the wait for the next poll afresh, or leaves it to the answer that's on its way.
+    // Starts the wait for the next ask afresh, or leaves it to the answer that's on its way.
     const wait = () => {
       clearTimeout(timer)
-      const time = asking ? null : pollWait(current.current.every, last)
-      if (time !== null) timer = setTimeout(ask, time)
+      const time = asking ? null : nextWait(current.current.every, last, left)
+      if (time === null) return
+      timer = setTimeout(() => {
+        left -= 1
+        ask()
+      }, time)
     }
     const settled = (mine: number, error: BifrostCallError | null, change: () => void) => {
       if (mine !== latest) return
       asking = false
+      if (error === null) left = retries
       last = error
       change()
       wait()
@@ -155,6 +167,7 @@ export function useCall<T>(
       )
     }
     const load = () => {
+      left = retries
       setState(now => {
         if (now.question !== question) return unanswered
         return now.loading ? now : { ...now, loading: true }
@@ -208,15 +221,14 @@ type Widened<T> = T extends string
  *
  * The set function shows the new value at once and never rejects. It gives `true` when Bifrost
  * takes the save, even if a newer one overtakes it, and `false` when it's refused. Then the value
- * goes back, and `error` says why for the newest save. Keep things that change together under one
- * key, and don't use `bifrost.storage.set` on a key a hook shows, as the hook's next save replaces
- * it.
+ * goes back, and `error` says why for the newest save. Saving on every key press is fine, as one
+ * that's `too-fast` goes again by itself. Keep things that change together under one key, and don't
+ * use `bifrost.storage.set` on a key a hook shows, as the hook's next save replaces it.
  *
- * Saving `null` removes the key. Over about 32 KiB as JSON (`limits.callArgsBytes`) is
- * `call-too-large`, so give a growing list a key for each day. Over 1 MiB in all is `storage-full`,
- * and over about 10 saves a second `too-fast`. A key is 1 to 64 of `a-z`, `0-9`, `.`, `_` and `-`.
- *
- * The value's type is `initial`'s, widened. Name it for a union or an empty array, as in
+ * Saving `null` removes the key, so the value is `initial` again. Over about 32 KiB as JSON
+ * (`limits.callArgsBytes`) is `call-too-large`, so give a growing list a key for each day. Over
+ * 1 MiB in all is `storage-full`. A key is 1 to 64 of `a-z`, `0-9`, `.`, `_` and `-`. The value's
+ * type is `initial`'s, widened. Name it for a union or an empty array, as in
  * `useStorage<'list' | 'grid'>('view', 'list')`, and in a generic hook of your own.
  */
 // A named type takes the first signature: with none named, T has nothing to infer from and stays
@@ -280,6 +292,9 @@ export function useStorage<T extends Json>(
  * panel's title bar, unless the module also has `llm-jobs-auto`. So say in the panel that it's
  * waiting for Refresh while `loading` is true. The model can't use the web, files or tools.
  *
+ * Every `run` is a job of its own that counts against the user's plan and the day's cap, even when
+ * a newer one takes its place, so give the button `disabled={loading}`.
+ *
  * `result` is `{ text }`, or `{ json }` for a job with `json: true`, which can be any JSON value,
  * so check its shape. It stays while a newer `run` goes, and only the newest one's outcome shows.
  *
@@ -288,7 +303,8 @@ export function useStorage<T extends Json>(
  * that all modules together have, so asking again today won't help. `job-cancelled` comes after 10
  * minutes without starting, `job-timed-out` after 2 minutes of running, `job-not-json` when the
  * answer wasn't JSON, and `job-failed` when there was none. A prompt over `limits.jobPrompt` or an
- * input over `limits.jobInput` is `bad-input`.
+ * input over `limits.jobInput` is `bad-input`. The whole call over 32 KiB as JSON, such as about
+ * 16,000 Cyrillic characters or 10,900 Chinese or Japanese ones, is `call-too-large`.
  */
 export function useModuleJob(): {
   run: (request: JobRequest) => Promise<void>
@@ -345,7 +361,9 @@ export function useRefresh(listener: () => void): void {
  * any module's request, `discuss-too-soon` for a while after the user cancelled one of this
  * module's, which starts at 5 seconds and doubles to 5 minutes, and `bad-input` for a title that's
  * empty or over 80 units, or more than 8 cards, a label over 40 or a text that's empty or over
- * 4,000 (`limits.discussTitle` and the rest).
+ * 4,000 (`limits.discussTitle` and the rest). The whole request over 32 KiB as JSON
+ * (`limits.callArgsBytes`), as eight full cards are, is `call-too-large`. Hidden characters go, and
+ * a line break or a tab in the title or a label becomes a space.
  */
 export function useDiscuss(): {
   request: (title: string, cards?: DiscussCard[]) => Promise<void>
@@ -374,8 +392,9 @@ export function useDiscuss(): {
  *
  * The module's name goes in front of the title, which is one line of up to 80 units, and the body
  * takes up to 300 and can have line breaks (`limits.notifyTitle` and `limits.notifyBody`). More
- * than that is `bad-input`. It resolves when Notifications are off in Settings too, so it can't
- * tell you that the user saw it.
+ * than that is `bad-input`. Hidden characters go, a tab becomes a space, and so does a line break
+ * in the title. It resolves when Notifications are off in Settings too, so it can't tell you that
+ * the user saw it.
  */
 // It has no state to keep, so this is bifrost.notify itself.
 export function useNotify(): (title: string, body?: string) => Promise<void> {

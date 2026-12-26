@@ -402,7 +402,11 @@ package final class PerformanceMonitor {
         if let github = samplers.github {
             side(.points, every: Self.slowRead, at: now) {
                 await github.read()
-            } apply: { $0.panel.points = $1 }
+            } apply: {
+                $0.panel.points = $1
+                // Nothing was read, so the next tick asks again.
+                if $1 == nil { $0.sideReadAt[.points] = nil }
+            }
         }
     }
 

@@ -1,4 +1,5 @@
 import BifrostApp
+import BifrostTestSupport
 import Foundation
 import Heimdall
 import Testing
@@ -13,28 +14,28 @@ struct KeychainCheckTests {
     private let missingEntitlement = KeychainStatus.missingEntitlement
 
     @Test func aFullRoundTripPasses() {
-        #expect(
+        expectEqual(
             KeychainCheck.outcome(
-                write: .success(()), read: .success(value), delete: .success(()), expected: value)
-                == 0)
+                write: .success(()), read: .success(value), delete: .success(()), expected: value),
+            0)
         let verdict = KeychainCheck.verdict(
             write: .success(()), read: .success(value), delete: .success(()), expected: value,
             runner: true)
-        #expect(verdict.code == 0)
-        #expect(verdict.line == "PASS: the keychain kept the value, gave it back and deleted it.")
+        expectEqual(verdict.code, 0)
+        expectEqual(verdict.line, "PASS: the keychain kept the value, gave it back and deleted it.")
     }
 
     @Test func aMissingEntitlementFailsOnAMac() {
-        #expect(missingEntitlement == -34018)
+        expectEqual(missingEntitlement, -34018)
         let verdict = KeychainCheck.verdict(
             write: .failure(.refused(missingEntitlement)), read: .success(nil),
             delete: .success(()), expected: value, runner: false)
-        #expect(verdict.code == 1)
-        #expect(verdict.line == "FAIL: write: the keychain refused it (-34018).")
-        #expect(
+        expectEqual(verdict.code, 1)
+        expectEqual(verdict.line, "FAIL: write: the keychain refused it (-34018).")
+        expectEqual(
             KeychainCheck.outcome(
                 write: .failure(.refused(missingEntitlement)), read: .success(nil),
-                delete: .success(()), expected: value) == 1)
+                delete: .success(()), expected: value), 1)
     }
 
     // A runner with no login session answers -34018 for the data protection keychain, so there it
@@ -43,15 +44,15 @@ struct KeychainCheckTests {
         let verdict = KeychainCheck.verdict(
             write: .failure(.refused(missingEntitlement)), read: .success(nil),
             delete: .success(()), expected: value, runner: true)
-        #expect(verdict.code == 3)
+        expectEqual(verdict.code, 3)
         #expect(verdict.line.hasPrefix("SKIP: write: the data protection keychain refused"))
         #expect(verdict.line.contains("(-34018)"))
         // Any other refusal still fails there.
         let other = KeychainCheck.verdict(
             write: .success(()), read: .failure(.refused(-25300)), delete: .success(()),
             expected: value, runner: true)
-        #expect(other.code == 1)
-        #expect(other.line == "FAIL: read: the keychain refused it (-25300).")
+        expectEqual(other.code, 1)
+        expectEqual(other.line, "FAIL: read: the keychain refused it (-25300).")
     }
 
     @Test func aValueThatReadsBackWrongFailsEvenOnARunner() {
@@ -59,19 +60,19 @@ struct KeychainCheckTests {
             let different = KeychainCheck.verdict(
                 write: .success(()), read: .success(Data("stale".utf8)), delete: .success(()),
                 expected: value, runner: runner)
-            #expect(different.code == 1)
-            #expect(
-                different.line
-                    == "FAIL: read: the value that came back isn't the one it wrote.")
+            expectEqual(different.code, 1)
+            expectEqual(
+                different.line,
+                "FAIL: read: the value that came back isn't the one it wrote.")
             let nothing = KeychainCheck.verdict(
                 write: .success(()), read: .success(nil), delete: .success(()), expected: value,
                 runner: runner)
-            #expect(nothing.code == 1)
+            expectEqual(nothing.code, 1)
             #expect(nothing.line.hasPrefix("FAIL: read: nothing came back"))
             let notData = KeychainCheck.verdict(
                 write: .success(()), read: .failure(.badData), delete: .success(()),
                 expected: value, runner: runner)
-            #expect(notData.code == 1)
+            expectEqual(notData.code, 1)
             #expect(notData.line.hasPrefix("FAIL: read: the keychain gave back something"))
         }
     }
@@ -80,12 +81,12 @@ struct KeychainCheckTests {
         let verdict = KeychainCheck.verdict(
             write: .success(()), read: .success(value), delete: .failure(.refused(-25244)),
             expected: value, runner: false)
-        #expect(verdict.code == 1)
-        #expect(verdict.line == "FAIL: delete: the keychain refused it (-25244).")
-        #expect(
+        expectEqual(verdict.code, 1)
+        expectEqual(verdict.line, "FAIL: delete: the keychain refused it (-25244).")
+        expectEqual(
             KeychainCheck.outcome(
                 write: .success(()), read: .success(value), delete: .failure(.refused(-25244)),
-                expected: value) == 1)
+                expected: value), 1)
     }
 
     @Test func aLockedKeychainSkipsAtAnyStep() {
@@ -97,14 +98,14 @@ struct KeychainCheckTests {
                 (.success(()), .success(value), locked, "delete"),
             ]
         for (write, read, delete, step) in cases {
-            #expect(
-                KeychainCheck.outcome(write: write, read: read, delete: delete, expected: value)
-                    == 3, "\(step)")
+            expectEqual(
+                KeychainCheck.outcome(write: write, read: read, delete: delete, expected: value),
+                3, "\(step)")
             let verdict = KeychainCheck.verdict(
                 write: write, read: read, delete: delete, expected: value, runner: false)
-            #expect(
-                verdict.line
-                    == "SKIP: \(step): the keychain is locked or wants a person, so the hands-on "
+            expectEqual(
+                verdict.line,
+                "SKIP: \(step): the keychain is locked or wants a person, so the hands-on "
                     + "checks this.")
         }
     }
@@ -114,15 +115,15 @@ struct KeychainCheckTests {
         let verdict = KeychainCheck.verdict(
             write: .failure(.refused(-25308)), read: .failure(.locked), delete: .failure(.locked),
             expected: value, runner: false)
-        #expect(verdict.code == 1)
-        #expect(verdict.line == "FAIL: write: the keychain refused it (-25308).")
+        expectEqual(verdict.code, 1)
+        expectEqual(verdict.line, "FAIL: write: the keychain refused it (-25308).")
     }
 
     // Its own item, never Slack's sign-in.
     @Test func theCheckHasItsOwnItem() {
-        #expect(
-            KeychainCheck.service(bundleID: "com.example.app")
-                == "com.example.app.keychain-check")
+        expectEqual(
+            KeychainCheck.service(bundleID: "com.example.app"),
+            "com.example.app.keychain-check")
         #expect(KeychainCheck.service(bundleID: "") == nil)
         #expect(
             KeychainCheck.service(bundleID: "com.example.app")
@@ -148,6 +149,6 @@ struct KeychainCheckTests {
                 !KeychainCheck.asked(arguments: arguments, debugBuild: false, cutover: true),
                 "\(arguments)")
         }
-        #expect(KeychainCheck.argument == "--check-keychain")
+        expectEqual(KeychainCheck.argument, "--check-keychain")
     }
 }

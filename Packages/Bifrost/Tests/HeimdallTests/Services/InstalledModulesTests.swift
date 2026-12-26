@@ -121,6 +121,14 @@ final class InstallRig {
             owned: nil, links: links)
     }
 
+    // Saves a dev module with the install's manifest, as a Load of it would.
+    func saveDevModule(_ prepared: PreparedInstall) async {
+        let store = await DevModuleStore.open(folder: support)
+        let module = DevModule(manifest: prepared.files.manifest, folder: "/tmp/dev", sha256: "")
+        await store.replace([module]).value
+        core.lists.devStore = store
+    }
+
     // Starts the install, which waits for the user's answer.
     func installing(_ prepared: PreparedInstall) -> Task<InstallRefusal?, Never> {
         let installed = installed
@@ -215,35 +223,35 @@ struct InstalledModulesTests {
         let demo = try prepared(asks: [.notify])
         let install = rig.installing(demo)
         let approval = try #require(await rig.approval())
-        #expect(approval.kind == .install)
+        expectEqual(approval.kind, .install)
         #expect(approval.module == "demo" && approval.name == "Demo")
-        #expect(approval.version == "1.2.0")
+        expectEqual(approval.version, "1.2.0")
         #expect(approval.fromVersion == nil && approval.notes == nil)
-        #expect(approval.source == "github.com/example-owner/demo-module")
-        #expect(approval.permissions.map(\.permission) == [.notify])
+        expectEqual(approval.source, "github.com/example-owner/demo-module")
+        expectEqual(approval.permissions.map(\.permission), [.notify])
         #expect(rig.installed.modules.isEmpty && rig.installedFolders.isEmpty)
         #expect(rig.answer(true))
         #expect(await ended(install) == nil)
 
         let module = try #require(rig.installed.modules.first)
-        #expect(rig.installed.modules.count == 1)
+        expectEqual(rig.installed.modules.count, 1)
         #expect(module.id == "demo" && module.manifest == demo.files.manifest)
         #expect(module.source == (try exampleSource()) && module.previous == nil)
         #expect(module.current.version.text == "1.2.0" && module.current.tag == "v1.2.0")
-        #expect(module.current.commit == releaseCommit)
-        #expect(module.current.manifestSha256 == demo.files.manifestSha256)
-        #expect(module.current.codeSha256 == demo.files.codeSha256)
-        #expect(module.tags == ["v1.2.0": releaseCommit])
+        expectEqual(module.current.commit, releaseCommit)
+        expectEqual(module.current.manifestSha256, demo.files.manifestSha256)
+        expectEqual(module.current.codeSha256, demo.files.codeSha256)
+        expectEqual(module.tags, ["v1.2.0": releaseCommit])
         let folder = InstallFolders.path(id: "demo", folder: module.current.folder, in: rig.support)
         let manifestPath = "\(folder)/\(ModuleFolder.manifestName)"
-        #expect(FileManager.default.contents(atPath: manifestPath) == demo.files.manifestBytes)
+        expectEqual(FileManager.default.contents(atPath: manifestPath), demo.files.manifestBytes)
         let codePath = "\(folder)/\(ModuleFolder.codeName)"
-        #expect(FileManager.default.contents(atPath: codePath) == demo.files.code)
-        #expect(rig.changes == [.added("demo")])
-        #expect(rig.core.record("demo").grants.allowed == [.notify])
-        #expect(
-            rig.log.values == ["demo: Installed 1.2.0 from github.com/example-owner/demo-module."])
-        #expect(await rig.saved() == ["demo"])
+        expectEqual(FileManager.default.contents(atPath: codePath), demo.files.code)
+        expectEqual(rig.changes, [.added("demo")])
+        expectEqual(rig.core.record("demo").grants.allowed, [.notify])
+        expectEqual(
+            rig.log.values, ["demo: Installed 1.2.0 from github.com/example-owner/demo-module."])
+        await expectEqual(rig.saved(), ["demo"])
     }
 
     // Decision 2: an install shows even when the module asks for no permissions.
@@ -256,7 +264,7 @@ struct InstalledModulesTests {
         #expect(rig.installed.modules.isEmpty)
         #expect(rig.answer(true))
         #expect(await ended(install) == nil)
-        #expect(rig.installed.modules.map(\.id) == ["demo"])
+        expectEqual(rig.installed.modules.map(\.id), ["demo"])
     }
 
     // A module whose requires this build can't meet is refused before Heimdall's panel asks
@@ -274,34 +282,34 @@ struct InstalledModulesTests {
             Issue.record("Not refused for its requires: \(String(describing: refusal))")
             return
         }
-        #expect(refusal?.text == "Incompatible with this version of Bifrost.")
+        expectEqual(refusal?.text, "Incompatible with this version of Bifrost.")
         let slack = UnmetRequirement(capability: "slack", needs: slackLater, has: slackNow)
-        #expect(incompatibility.unmet == [slack])
+        expectEqual(incompatibility.unmet, [slack])
         try scriptRelease(rig.host, tag: "v1.2.0", files: bytes)
         let fromRelease = await rig.installed.prepareFromRelease("example-owner/demo-module")
-        #expect(fromRelease == .failure(.load(.needsNewerBifrost(incompatibility))))
+        expectEqual(fromRelease, .failure(.load(.needsNewerBifrost(incompatibility))))
         #expect(rig.core.desk.current == nil)
         #expect(rig.installed.modules.isEmpty && rig.installedFolders.isEmpty)
         #expect(rig.changes.isEmpty)
         let line = "demo 1.2.0 incompatible. \(needsLaterSlack)"
-        #expect(rig.log.values == [line, line])
-        #expect(await rig.saved() == [])
+        expectEqual(rig.log.values, [line, line])
+        await expectEqual(rig.saved(), [])
 
         let later = rig.relaunched(inventory: laterInventory)
         let install = Task { await later.installed.installFromFolder(folder) }
         #expect(await later.answering(install) == nil)
-        #expect(later.installed.modules.map(\.id) == ["demo"])
+        expectEqual(later.installed.modules.map(\.id), ["demo"])
     }
 
     @Test func dontInstallLeavesNothing() async throws {
         let rig = try InstallRig()
         defer { rig.remove() }
-        #expect(await rig.install(try prepared(asks: [.notify]), allow: false) == .notAllowed)
+        await expectEqual(rig.install(try prepared(asks: [.notify]), allow: false), .notAllowed)
         #expect(rig.installed.modules.isEmpty)
         #expect(rig.installedFolders.isEmpty)
         #expect(rig.changes.isEmpty && rig.log.values.isEmpty)
-        #expect(rig.core.record("demo") == ModuleRecord())
-        #expect(await rig.saved() == [])
+        expectEqual(rig.core.record("demo"), ModuleRecord())
+        await expectEqual(rig.saved(), [])
     }
 
     // A second install of an installed id is refused before it asks, and so is one from the
@@ -310,14 +318,14 @@ struct InstalledModulesTests {
         let rig = try InstallRig()
         defer { rig.remove() }
         #expect(await rig.install(try prepared("1.2.0")) == nil)
-        #expect(await rig.installed.install(try prepared("1.3.0")) == .alreadyInstalled("demo"))
+        await expectEqual(rig.installed.install(try prepared("1.3.0")), .alreadyInstalled("demo"))
         let shouting = InstallSource.github(
             try #require(GitHubRepo.parse("Example-Owner/DEMO-module")))
         let other = try prepared(id: "other", source: shouting)
-        #expect(await rig.installed.install(other) == .alreadyInstalled("demo"))
+        await expectEqual(rig.installed.install(other), .alreadyInstalled("demo"))
         #expect(rig.core.desk.current == nil)
-        #expect(rig.installed.modules.map(\.current.version.text) == ["1.2.0"])
-        #expect(rig.changes == [.added("demo")])
+        expectEqual(rig.installed.modules.map(\.current.version.text), ["1.2.0"])
+        expectEqual(rig.changes, [.added("demo")])
     }
 
     // A dev module with the id keeps it: the install is refused before it asks, and the dev
@@ -331,11 +339,11 @@ struct InstalledModulesTests {
             ModuleEntry(
                 manifest: demo.files.manifest, folder: "", codeSha256: demo.files.codeSha256,
                 manifestSha256: nil, origin: .dev))
-        rig.installed.isDevListed = { $0 == "demo" }
-        #expect(await rig.installed.install(demo) == .load(.duplicate("demo")))
+        await rig.saveDevModule(demo)
+        await expectEqual(rig.installed.install(demo), .load(.duplicate("demo")))
         #expect(rig.core.desk.current == nil)
         #expect(rig.installed.modules.isEmpty && rig.installedFolders.isEmpty)
-        #expect(rig.core.record("demo").grants.allowed == [.notify])
+        expectEqual(rig.core.record("demo").grants.allowed, [.notify])
     }
 
     // R22: a dev module saved while Developer mode is off isn't listed, but it still has its id.
@@ -349,9 +357,8 @@ struct InstalledModulesTests {
         hub.setDeveloperMode(false)
         #expect(hub.entry("ideas") == nil)
         let rig = try InstallRig(on: hubRig)
-        rig.installed.isDevListed = { hub.isSaved($0) }
         let refusal = await rig.installed.install(try prepared(id: "ideas"))
-        #expect(refusal == .load(.duplicate("ideas")))
+        expectEqual(refusal, .load(.duplicate("ideas")))
         #expect(rig.installed.modules.isEmpty && rig.installedFolders.isEmpty)
     }
 
@@ -369,37 +376,36 @@ struct InstalledModulesTests {
         let router = rig.core.router(for: leftover, isOn: { true })
         let set = await router.answer(
             name: "storage.set", args: .object(["key": .string("k"), "value": .number(1)]))
-        #expect(set == .value(.null))
+        expectEqual(set, .value(.null))
         await rig.core.waitForWrites()
         let data = try #require(ModuleStorage.folder(for: "demo", in: rig.support))
         #expect(fileExists(data.path(percentEncoded: false)))
-        #expect(rig.core.record("demo").grants.allowed == [.notify])
+        expectEqual(rig.core.record("demo").grants.allowed, [.notify])
 
         let install = rig.installing(demo)
         let approval = try #require(await rig.approval())
-        #expect(approval.new == [.notify])
-        #expect(rig.core.record("demo") == ModuleRecord())
+        expectEqual(approval.new, [.notify])
+        expectEqual(rig.core.record("demo"), ModuleRecord())
         #expect(!fileExists(data.path(percentEncoded: false)))
         #expect(rig.answer(false))
-        #expect(await ended(install) == .notAllowed)
+        await expectEqual(ended(install), .notAllowed)
     }
 
-    // R19: a dev Load of the same id finishes while the install asks. The Load's forget leaves
-    // the install's approval up, and once it's answered the install finds the id taken, so it
-    // stages nothing and grants nothing.
+    // R19: the dev list has the same id by the time the install's approval is answered. A Load is
+    // refused while the install runs (ModuleLists.claims), so the test does what a Load does: its
+    // forget leaves the install's approval up, and once it's answered the install finds the id
+    // taken, so it stages nothing and grants nothing.
     @Test func anInstallLosesToARemoveWhileItAsks() async throws {
-        let hubRig = try HubRig()
-        defer { hubRig.remove() }
-        let hub = hubRig.hub
-        let rig = try InstallRig(on: hubRig)
-        rig.installed.isDevListed = { hub.isSaved($0) }
-        let install = rig.installing(try prepared(id: "ideas", asks: [.notify]))
+        let rig = try InstallRig()
+        defer { rig.remove() }
+        let ideas = try prepared(id: "ideas", asks: [.notify])
+        let install = rig.installing(ideas)
         let asked = try #require(await rig.approval())
-        let folder = try hubRig.moduleFolder("ideas-module", id: "ideas", code: "draw()")
-        #expect(await hub.load(folder: folder) == nil)
-        #expect(rig.core.desk.current?.kind == .approval(asked))
+        await rig.core.forget("ideas")
+        await rig.saveDevModule(ideas)
+        expectEqual(rig.core.desk.current?.kind, .approval(asked))
         #expect(rig.answer(true))
-        #expect(await ended(install) == .load(.duplicate("ideas")))
+        await expectEqual(ended(install), .load(.duplicate("ideas")))
         #expect(rig.installed.modules.isEmpty && rig.installedFolders.isEmpty)
         #expect(rig.changes.isEmpty && rig.log.values.isEmpty)
         #expect(!rig.core.record("ideas").grants.allowed.contains(.notify))
@@ -413,13 +419,13 @@ struct InstalledModulesTests {
         let first = rig.installing(try prepared("1.2.0"))
         _ = try #require(await rig.approval())
         let second = await rig.installed.install(try prepared("1.3.0"))
-        #expect(second == .busy)
-        #expect(
-            second?.text == "Bifrost is already working on this module, try again when it's done.")
-        #expect(rig.core.desk.held == 1)
+        expectEqual(second, .busy)
+        expectEqual(
+            second?.text, "Bifrost is already working on this module, try again when it's done.")
+        expectEqual(rig.core.desk.held, 1)
         #expect(rig.answer(true))
         #expect(await ended(first) == nil)
-        #expect(rig.installed.modules.map(\.current.version.text) == ["1.2.0"])
+        expectEqual(rig.installed.modules.map(\.current.version.text), ["1.2.0"])
     }
 
     // M3: an install whose record doesn't reach the disk stops there, and nothing of the module
@@ -429,17 +435,17 @@ struct InstalledModulesTests {
         let rig = try InstallRig(steps: saves.steps)
         defer { rig.remove() }
         let demo = try prepared(asks: [.notify])
-        #expect(await rig.install(demo) == .couldntSave)
+        await expectEqual(rig.install(demo), .couldntSave)
         #expect(rig.installed.modules.isEmpty)
         #expect(rig.changes.isEmpty && rig.log.values.isEmpty)
         #expect(rig.core.record("demo").grants.allowed.isEmpty)
-        #expect(await rig.saved() == [])
+        await expectEqual(rig.saved(), [])
 
         saves.letThrough()
         #expect(await rig.install(demo) == nil)
-        #expect(rig.installed.modules.map(\.id) == ["demo"])
-        #expect(rig.changes == [.added("demo")])
-        #expect(await rig.saved() == ["demo"])
+        expectEqual(rig.installed.modules.map(\.id), ["demo"])
+        expectEqual(rig.changes, [.added("demo")])
+        await expectEqual(rig.saved(), ["demo"])
     }
 
     // A Remove whose record doesn't save keeps the module with its grants and files, as the file
@@ -456,18 +462,18 @@ struct InstalledModulesTests {
         saves.failAgain()
         rig.installed.remove("demo")
         await rig.installed.waitForWrites()
-        #expect(rig.installed.modules.map(\.id) == ["demo"])
-        #expect(rig.installedFolders == folders)
-        #expect(rig.core.record("demo").grants.allowed == [.notify])
-        #expect(rig.changes == [.added("demo")])
+        expectEqual(rig.installed.modules.map(\.id), ["demo"])
+        expectEqual(rig.installedFolders, folders)
+        expectEqual(rig.core.record("demo").grants.allowed, [.notify])
+        expectEqual(rig.changes, [.added("demo")])
 
         saves.letThrough()
         rig.installed.remove("demo")
         await rig.installed.waitForWrites()
         #expect(rig.installed.modules.isEmpty && rig.installedFolders.isEmpty)
-        #expect(rig.core.record("demo") == ModuleRecord())
-        #expect(rig.changes == [.added("demo"), .removed("demo")])
-        #expect(await rig.saved() == [])
+        expectEqual(rig.core.record("demo"), ModuleRecord())
+        expectEqual(rig.changes, [.added("demo"), .removed("demo")])
+        await expectEqual(rig.saved(), [])
     }
 
     // I1: an installed.json from a later Bifrost is never saved over, and nor is a version 1
@@ -496,8 +502,9 @@ struct InstalledModulesTests {
         defer { rig.remove() }
         await rig.installed.waitForOpen()
         let folders = rig.installedFolders
-        #expect(
-            folders == [
+        expectEqual(
+            folders,
+            [
                 "later-module", "later-module/0123456789abcdef",
                 "later-module/0123456789abcdef/module.js",
             ], "\(text)")
@@ -505,20 +512,20 @@ struct InstalledModulesTests {
         defer { parent.remove() }
         let folder = try installFolder("notes-module", in: parent, bytes: moduleBytes(id: "notes"))
 
-        #expect(await rig.installed.install(try prepared(asks: [.notify])) == .couldntSave)
-        #expect(await rig.installed.installFromFolder(folder) == .couldntSave)
+        await expectEqual(rig.installed.install(try prepared(asks: [.notify])), .couldntSave)
+        await expectEqual(rig.installed.installFromFolder(folder), .couldntSave)
         #expect(rig.core.desk.current == nil)
         #expect(rig.installed.modules.isEmpty && rig.installedFolders == folders)
         #expect(rig.changes.isEmpty && rig.log.values.isEmpty)
         #expect(rig.core.record("demo").grants.allowed.isEmpty)
         let file = InstalledModuleStore.file(in: rig.support)
-        #expect(try Data(contentsOf: file) == Data(text.utf8))
+        try expectEqual(Data(contentsOf: file), Data(text.utf8))
         let modules = file.deletingLastPathComponent().path(percentEncoded: false)
         let names = try FileManager.default.contentsOfDirectory(atPath: modules)
         #expect(!names.contains { $0.contains("backup") })
-        #expect(await rig.saved() == [])
-        #expect(rig.installedFolders == folders, "\(text)")
-        #expect(try Data(contentsOf: file) == Data(text.utf8))
+        await expectEqual(rig.saved(), [])
+        expectEqual(rig.installedFolders, folders, "\(text)")
+        try expectEqual(Data(contentsOf: file), Data(text.utf8))
     }
 
     // What the user typed is read as a repo first, and a release whose repo is already installed
@@ -527,8 +534,8 @@ struct InstalledModulesTests {
         let rig = try InstallRig()
         defer { rig.remove() }
         let notARepo = await rig.installed.prepareFromRelease("example-owner")
-        #expect(notARepo.map(\.tag) == .failure(.release(.notARepo)))
-        #expect(rig.host.calls == [])
+        expectEqual(notARepo.map(\.tag), .failure(.release(.notARepo)))
+        expectEqual(rig.host.calls, [])
 
         try scriptRelease(rig.host, files: moduleBytes())
         let ready = try await rig.installed.prepareFromRelease(
@@ -538,9 +545,9 @@ struct InstalledModulesTests {
         #expect(await rig.install(ready) == nil)
         let asked = rig.host.calls
         let again = await rig.installed.prepareFromRelease("Example-Owner/demo-module")
-        #expect(again.map(\.tag) == .failure(.alreadyInstalled("demo")))
+        expectEqual(again.map(\.tag), .failure(.alreadyInstalled("demo")))
         // The installed repo is caught before GitHub hears anything.
-        #expect(rig.host.calls == asked)
+        expectEqual(rig.host.calls, asked)
     }
 
     // M4: an install from a release reads the repo's numeric id after the release and before
@@ -553,25 +560,26 @@ struct InstalledModulesTests {
         try scriptRelease(rig.host, files: moduleBytes())
         rig.host.answer(repoID: .failure(.offline))
         let offline = await rig.installed.prepareFromRelease("example-owner/demo-module")
-        #expect(offline.map(\.tag) == .failure(.release(.offline)))
-        #expect(rig.host.calls == [.latestRelease(repo), .repoID(repo)])
+        expectEqual(offline.map(\.tag), .failure(.release(.offline)))
+        expectEqual(rig.host.calls, [.latestRelease(repo), .repoID(repo)])
 
         rig.host.answer(repoID: .success(releaseRepoID))
         let ready = try await rig.installed.prepareFromRelease("example-owner/demo-module").get()
-        #expect(ready.repoID == releaseRepoID)
+        expectEqual(ready.repoID, releaseRepoID)
         let limits = InstallLimits.standard
-        #expect(
-            Array(rig.host.calls.dropFirst(2)) == [
+        expectEqual(
+            Array(rig.host.calls.dropFirst(2)),
+            [
                 .latestRelease(repo), .repoID(repo),
                 .download(assetID: 1, repo: repo, limit: limits.manifestBytes),
                 .download(assetID: 2, repo: repo, limit: limits.codeBytes),
                 .commit(tag: "v1.2.0", repo: repo),
             ])
         #expect(await rig.install(ready) == nil)
-        #expect(rig.installed.modules.map(\.repoID) == [releaseRepoID])
+        expectEqual(rig.installed.modules.map(\.repoID), [releaseRepoID])
         await rig.installed.waitForWrites()
         let saved = await InstalledModuleStore.open(folder: rig.support).modules
-        #expect(saved.map(\.repoID) == [releaseRepoID])
+        expectEqual(saved.map(\.repoID), [releaseRepoID])
     }
 
     // A Remove while an install's record is still saving does nothing, as the file doesn't name
@@ -589,11 +597,11 @@ struct InstalledModulesTests {
         #expect(rig.installed.modules.isEmpty)
         gate.openAll()
         #expect(await ended(install) == nil)
-        #expect(rig.installed.modules.map(\.id) == ["demo"])
-        #expect(rig.changes == [.added("demo")])
-        #expect(rig.core.record("demo").grants.allowed == [.notify])
+        expectEqual(rig.installed.modules.map(\.id), ["demo"])
+        expectEqual(rig.changes, [.added("demo")])
+        expectEqual(rig.core.record("demo").grants.allowed, [.notify])
         #expect(!rig.installedFolders.isEmpty)
-        #expect(await rig.saved() == ["demo"])
+        await expectEqual(rig.saved(), ["demo"])
     }
 
     // 1C M1: a quit that comes while an install's record is saving waits for the grants that
@@ -611,8 +619,8 @@ struct InstalledModulesTests {
         let quit = await rig.quitting()
         gate.openAll()
         await ended(quit)
-        #expect(rig.core.record("demo").grants.allowed == [.notify])
-        #expect(await rig.savedGrants("demo") == [.notify])
+        expectEqual(rig.core.record("demo").grants.allowed, [.notify])
+        await expectEqual(rig.savedGrants("demo"), [.notify])
         #expect(await ended(install) == nil)
     }
 
@@ -639,7 +647,7 @@ struct InstalledModulesTests {
         }
         _ = await quitEnded.value(within: .seconds(1))
         gate.openAll()
-        #expect(await ended(quit) == [.notify])
+        await expectEqual(ended(quit), [.notify])
         #expect(await ended(install) == nil)
     }
 
@@ -656,10 +664,10 @@ struct InstalledModulesTests {
         rig.installed.remove("demo")
         #expect(await gate.waitUntilWriting())
         #expect(rig.installed.modules.isEmpty)
-        #expect(rig.installed.claims("demo"))
+        #expect(rig.core.lists.claims("demo"))
         gate.openAll()
         await rig.installed.waitForWrites()
-        #expect(!rig.installed.claims("demo"))
+        #expect(!rig.core.lists.claims("demo"))
     }
 
     // The check after the copy: a dev module takes the id while the files are copied, so the
@@ -667,17 +675,22 @@ struct InstalledModulesTests {
     @Test func anIdTakenWhileStagingTakesItsFolderAway() async throws {
         let rig = try InstallRig()
         defer { rig.remove() }
-        // Asked before the approval, after it and after the copy.
-        let asked = Recorder<String>()
-        rig.installed.isDevListed = { id in
-            asked.record(id)
-            return id == "demo" && asked.values.count >= 3
+        let demo = try prepared(asks: [.notify])
+        await rig.saveDevModule(demo)
+        // The dev list has the module only from the end of the copy, so the checks before the
+        // approval and after it both let the install go on.
+        let dev = rig.core.lists.devStore
+        rig.core.lists.devStore = nil
+        let staged = Recorder<[String]>()
+        rig.installed.filesStaged = {
+            staged.record(rig.installedFolders)
+            rig.core.lists.devStore = dev
         }
-        #expect(await rig.install(try prepared(asks: [.notify])) == .load(.duplicate("demo")))
-        #expect(asked.values == ["demo", "demo", "demo"])
+        await expectEqual(rig.install(demo), .load(.duplicate("demo")))
+        #expect(staged.values.count == 1 && staged.values.first?.isEmpty == false)
         #expect(rig.installed.modules.isEmpty && rig.installedFolders.isEmpty)
         #expect(rig.changes.isEmpty && rig.log.values.isEmpty)
         #expect(rig.core.record("demo").grants.allowed.isEmpty)
-        #expect(await rig.saved() == [])
+        await expectEqual(rig.saved(), [])
     }
 }

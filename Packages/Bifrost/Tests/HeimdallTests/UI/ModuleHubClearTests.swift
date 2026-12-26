@@ -80,7 +80,7 @@ extension HubRig {
             Issue.record("No offer to clear the data came up.")
             return
         }
-        #expect(ask.module == "ideas")
+        expectEqual(ask.module, "ideas")
         core.desk.answerClear(true, item: offer.id)
     }
 
@@ -115,7 +115,7 @@ struct ModuleHubClearTests {
         try await rig.clearAfterSwitchOff(core)
         #expect(await waitUntil { rig.answered(2_000_001) })
         #expect(rig.received(result(2_000_001, "null")))
-        #expect(rig.runs == 2)
+        expectEqual(rig.runs, 2)
         #expect(rig.log.values.contains("ideas: stored data cleared."))
     }
 
@@ -168,7 +168,7 @@ struct ModuleHubClearTests {
         await core.waitForClears()
         #expect(rig.log.values.contains("ideas: stored data cleared."))
         #expect(rig.hub.sessions["ideas"] == nil)
-        #expect(rig.runs == 1)
+        expectEqual(rig.runs, 1)
         #expect(!(await core.storageService.hasData(module: "ideas")))
     }
 }

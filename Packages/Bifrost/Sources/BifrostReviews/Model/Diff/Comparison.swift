@@ -253,6 +253,11 @@ package struct Comparison: Sendable, Equatable {
     // The commit or tree on the left of what's shown, and each file as it differs from there.
     let from: String
     let shown: [String: ComparedFile]
+    // Those, and the ones git took too long over in what's shown, such as a file's changes since
+    // your review. Nobody has seen them until they're opened.
+    package var notShown: Set<String> {
+        unread.union(shown.filter { !$0.value.isRead }.keys)
+    }
 
     package init(
         scope: ReviewScope, bases: FullBases, files: [ChangedFile], says: ComparisonSays,

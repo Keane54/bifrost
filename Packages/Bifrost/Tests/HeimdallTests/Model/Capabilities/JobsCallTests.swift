@@ -1,4 +1,5 @@
 import BifrostModuleHostCore
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -35,7 +36,7 @@ struct JobsCallTests {
             ),
         ]
         for (name, json, call) in rows {
-            #expect(try parse(name, json) == .success(call), "\(name) \(json)")
+            try expectEqual(parse(name, json), .success(call), "\(name) \(json)")
         }
     }
 
@@ -45,7 +46,7 @@ struct JobsCallTests {
             ("llm.job", #"{"prompt":"Sum up","model":"opus"}"#)
         ]
         for (name, json) in rows {
-            #expect(try parse(name, json) == .failure(.badInput), "\(name) \(json)")
+            try expectEqual(parse(name, json), .failure(.badInput), "\(name) \(json)")
         }
     }
 
@@ -62,7 +63,7 @@ struct JobsCallTests {
             ("llm.job", #"{"input":"Some text"}"#),
         ]
         for (name, json) in rows {
-            #expect(try parse(name, json) == .failure(.badInput), "\(name) \(json.prefix(80))")
+            try expectEqual(parse(name, json), .failure(.badInput), "\(name) \(json.prefix(80))")
         }
     }
 
@@ -72,7 +73,7 @@ struct JobsCallTests {
             ("llm.job", #"{"prompt":"\#(repeated(8_000))","input":"\#(repeated(24_000))"}"#)
         ]
         for (name, json) in rows {
-            #expect(try parse(name, json).map { _ in true } == .success(true), "\(name)")
+            try expectEqual(parse(name, json).map { _ in true }, .success(true), "\(name)")
         }
     }
 
@@ -81,11 +82,11 @@ struct JobsCallTests {
     @Test func jobTextIsCleanedNotRefused() throws {
         let call = try parse(
             "llm.job", #"{"prompt":"Sum\u200b up\u202e\n\tthis","input":"a\u202eb\nc\td\u200b"}"#)
-        #expect(call == .success(job("Sum up\n\tthis", input: "ab\nc\td")))
+        expectEqual(call, .success(job("Sum up\n\tthis", input: "ab\nc\td")))
         let padded = try parse(
             "llm.job",
             #"{"prompt":"\#(repeated(8_000))\u200b","input":"\#(repeated(24_000))\u202e"}"#)
-        #expect(padded == .success(job(repeated(8_000), input: repeated(24_000))))
+        expectEqual(padded, .success(job(repeated(8_000), input: repeated(24_000))))
     }
 
     // F2: a job's text is cleaned rather than shown, so a character carrying more than four
@@ -94,6 +95,6 @@ struct JobsCallTests {
     @Test func aCharacterPiledWithMarksIsLeftInAJob() throws {
         let five = "a" + repeated(5, #"\u0316"#)
         let piled = "a" + repeated(5, "\u{0316}")
-        #expect(try parse("llm.job", #"{"prompt":"\#(five)"}"#) == .success(job(piled)))
+        try expectEqual(parse("llm.job", #"{"prompt":"\#(five)"}"#), .success(job(piled)))
     }
 }

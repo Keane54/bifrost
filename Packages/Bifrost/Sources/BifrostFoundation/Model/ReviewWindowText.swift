@@ -4,12 +4,10 @@
 package enum ReviewWindowText {
     package static let name = "PR Workspace"
     package static let open = "Open \(name)"
-    package static let openRow = "Open in Bifrost"
+    package static let openRow = "Open in PR Workspace"
     package static let openInWindow = "Open in \(name)"
     package static let openAsPanel = "Open as panel"
-    package static let settingHelp =
-        "When this is off, the Reviews button opens the panel. You can still open the \(name) "
-        + "from there."
+    package static let settingHelp = "Off opens the Reviews panel instead."
 
     // The window's name in the Dock and the Window menu, which are as wide as the longest name in
     // them. So only the first words of the pull request's title are in it, or its number until the

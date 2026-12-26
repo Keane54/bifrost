@@ -1,4 +1,5 @@
 import BifrostModuleHostCore
+import BifrostTestSupport
 import Observation
 import Synchronization
 import Testing
@@ -87,9 +88,9 @@ struct MirrorTreeTests {
                 .hide(3),
                 .unhide(3),
             ]))
-        #expect(
-            outline(mirror.root)
-                == #"0 root [1 Panel id="main" [2 Stack align="center" "#
+        expectEqual(
+            outline(mirror.root),
+            #"0 root [1 Panel id="main" [2 Stack align="center" "#
                 + #"[5 Badge tone="accent" hidden [6 "new"], 3 Text [4 "hello again"]]]]"#)
     }
 
@@ -99,15 +100,15 @@ struct MirrorTreeTests {
         let stack = try #require(mirror.panel("main")?.children.first)
         let moved = try #require(stack.children.last)
         mirror.apply(CheckedBatch(ops: [.place(parent: 2, child: 5, before: 3)]))
-        #expect(stack.children.map(\.id) == [5, 3, 4])
+        expectEqual(stack.children.map(\.id), [5, 3, 4])
         #expect(stack.children.first === moved)
         mirror.apply(CheckedBatch(ops: [.place(parent: 2, child: 5, before: nil)]))
-        #expect(stack.children.map(\.id) == [3, 4, 5])
+        expectEqual(stack.children.map(\.id), [3, 4, 5])
         #expect(stack.children.last === moved)
         // A move forward, where the anchor's index drops by one once the child is taken out.
         let first = try #require(stack.children.first)
         mirror.apply(CheckedBatch(ops: [.place(parent: 2, child: 3, before: 5)]))
-        #expect(stack.children.map(\.id) == [4, 3, 5])
+        expectEqual(stack.children.map(\.id), [4, 3, 5])
         #expect(stack.children.dropFirst().first === first)
     }
 
@@ -121,11 +122,11 @@ struct MirrorTreeTests {
             ops += [.create(row, .loading, [:]), .place(parent: 2, child: row, before: nil)]
         }
         mirror.apply(CheckedBatch(ops: Array(ops.prefix(4))))
-        #expect(mirror.unplaced == [1, 2])
+        expectEqual(mirror.unplaced, [1, 2])
         ops += [.place(parent: 1, child: 2, before: nil), .place(parent: 0, child: 1, before: nil)]
         mirror.apply(CheckedBatch(ops: Array(ops.dropFirst(4))))
         let list = try #require(mirror.panel("main")?.children.first)
-        #expect(list.children.map(\.id) == rows)
+        expectEqual(list.children.map(\.id), rows)
         #expect(mirror.unplaced.isEmpty)
     }
 
@@ -145,7 +146,7 @@ struct MirrorTreeTests {
         mirror.apply(CheckedBatch(ops: [.remove(parent: 1, child: 2)]))
         #expect(block == nil)
         #expect(text == nil)
-        #expect(mirror.panel("main")?.children.isEmpty == true)
+        expectEqual(mirror.panel("main")?.children.isEmpty, true)
     }
 
     @Test func aChangeRedrawsOnlyItsNode() throws {
@@ -161,10 +162,10 @@ struct MirrorTreeTests {
             changes.withLock { $0 += 1 }
         }
         mirror.apply(CheckedBatch(ops: [.update(4, ["label": .string("b")])]))
-        #expect(b.string("label") == "b")
-        #expect(changes.withLock { $0 } == 0)
+        expectEqual(b.string("label"), "b")
+        expectEqual(changes.withLock { $0 }, 0)
         mirror.apply(CheckedBatch(ops: [.update(3, ["label": .string("a")])]))
-        #expect(changes.withLock { $0 } == 1)
+        expectEqual(changes.withLock { $0 }, 1)
     }
 
     // An update can move a Panel to another free id, so the lookup reads the id it has now.
@@ -182,12 +183,43 @@ struct MirrorTreeTests {
         mirror.apply(CheckedBatch(ops: stackOps([3])))
         mirror.reset(
             ScreenAttach(generation: 3, snapshot: CheckedBatch(ops: panelOps("side", text: "hi"))))
-        #expect(mirror.generation == 3)
-        #expect(outline(mirror.root) == #"0 root [1 Panel id="side" [2 Text [3 "hi"]]]"#)
+        expectEqual(mirror.generation, 3)
+        expectEqual(outline(mirror.root), #"0 root [1 Panel id="side" [2 Text [3 "hi"]]]"#)
         mirror.clear()
-        #expect(mirror.generation == 0)
+        expectEqual(mirror.generation, 0)
         #expect(mirror.root.children.isEmpty)
         #expect(mirror.panel("side") == nil)
+    }
+
+    // The person's text lives on the field's node and nowhere in a snapshot, so the same run's
+    // next snapshot has to leave the node alone. A new run gives the same id to anything.
+    @Test func aResetKeepsTheFieldsOfTheSameRun() throws {
+        func attach(_ generation: Int, _ props: [String: WireValue]) -> ScreenAttach {
+            ScreenAttach(
+                generation: generation,
+                snapshot: CheckedBatch(ops: panelHolding([.create(2, .textField, props)], top: [2]))
+            )
+        }
+        let mirror = MirrorTree()
+        mirror.reset(attach(1, [:]))
+        let field = try #require(mirror.panel("main")?.children.first)
+        field.typed = "abc"
+        field.typedSeq = 3
+        mirror.apply(CheckedBatch(ops: [.hide(2)]))
+        mirror.reset(attach(2, ["value": .string("a")]))
+        #expect(mirror.panel("main")?.children.first === field)
+        expectEqual(field.string("value"), "a")
+        #expect(!field.hidden)
+        expectEqual(field.typed, "abc")
+        expectEqual(field.typedSeq, 3)
+        // Both ways a new run comes in: over the old tree, and after a clear.
+        mirror.awaitFirstReset()
+        mirror.reset(attach(1, [:]))
+        let next = try #require(mirror.panel("main")?.children.first)
+        #expect(next !== field)
+        mirror.clear()
+        mirror.reset(attach(1, [:]))
+        #expect(mirror.panel("main")?.children.first !== next)
     }
 
     @Test func theReadersOnlyReadTheirOwnType() {
@@ -197,9 +229,9 @@ struct MirrorTreeTests {
                 "label": .string("Go"), "disabled": .bool(true),
                 "onPress": .object(["$fn": .number(5)]),
             ])
-        #expect(button.string("label") == "Go")
-        #expect(button.bool("disabled") == true)
-        #expect(button.handler("onPress") == 5)
+        expectEqual(button.string("label"), "Go")
+        expectEqual(button.bool("disabled"), true)
+        expectEqual(button.handler("onPress"), 5)
         #expect(button.int("label") == nil)
         #expect(button.string("onPress") == nil)
         #expect(button.handler("label") == nil)
@@ -207,7 +239,7 @@ struct MirrorTreeTests {
         let field = MirrorNode(
             id: 2, kind: .block(.textField),
             props: ["maxLength": .number(2000), "valueSeq": .number(2.5)])
-        #expect(field.int("maxLength") == 2000)
+        expectEqual(field.int("maxLength"), 2000)
         #expect(field.int("valueSeq") == nil)
     }
 }

@@ -76,8 +76,8 @@ private func afterTheRetry<T: Sendable>(
 @Suite("the worktree check")
 struct WorktreeCheckerTests {
     @Test func gitHas5sAndAFailedCheckWaits500msBeforeItsSecondTry() {
-        #expect(WorktreeChecker.gitTimeout == .seconds(5))
-        #expect(WorktreeChecker.retry == .milliseconds(500))
+        expectEqual(WorktreeChecker.gitTimeout, .seconds(5))
+        expectEqual(WorktreeChecker.retry, .milliseconds(500))
     }
 
     @Test(arguments: [
@@ -87,18 +87,18 @@ struct WorktreeCheckerTests {
     func aFolderOutsideAWorktreeHasNoWorktreeAndRunsNoGit(cwd: String) async {
         let runner = git([])
         let check = await checker(runner).check(cwd)
-        #expect(
-            check == WorktreeCheck(branch: nil, changedFiles: 0, unmergedCommits: 0, worktree: nil))
+        expectEqual(
+            check, WorktreeCheck(branch: nil, changedFiles: 0, unmergedCommits: 0, worktree: nil))
         #expect(runner.calls.isEmpty)
     }
 
     @Test func theCheckCountsTheChangedFilesAndTheUnmergedCommits() async {
         let runner = git(good())
-        #expect(await checker(runner).check("\(wt)/src") == goodCheck)
+        await expectEqual(checker(runner).check("\(wt)/src"), goodCheck)
         let calls = [statusArgs(), branchArgs, baseArgs, countArgs].map {
             FakeRunner.Call(file: "git", args: $0, timeout: .seconds(5))
         }
-        #expect(runner.calls == calls)
+        expectEqual(runner.calls, calls)
     }
 
     // git is the git of the login PATH, as for the other git runs of the app.
@@ -106,7 +106,7 @@ struct WorktreeCheckerTests {
         let runner = git(good())
         let env = ["PATH": "/opt/homebrew/bin:/usr/bin"]
         _ = await checker(runner, environment: env).check(wt)
-        #expect(runner.commands.count == 4)
+        expectEqual(runner.commands.count, 4)
         #expect(runner.commands.allSatisfy { $0.environment == env })
     }
 
@@ -131,7 +131,7 @@ struct WorktreeCheckerTests {
         let clock = ManualClock()
         let check = checker(runner, clock: clock)
         #expect(await afterTheRetry(clock) { await check.check(wt) } == nil)
-        #expect(runner.calls.count == 2 * (step + 1))
+        expectEqual(runner.calls.count, 2 * (step + 1))
     }
 
     // A count is ASCII digits only, so "-1" and "+3" are no counts.
@@ -161,8 +161,8 @@ struct WorktreeCheckerTests {
         let long = String(repeating: "b", count: 64)
         outputs[2] = ok("\(long)\n")
         let runner = git(outputs)
-        #expect(await checker(runner).check(wt) == goodCheck)
-        #expect(runner.calls.last?.args == ["-C", wt, "rev-list", "--count", "\(long)..HEAD"])
+        await expectEqual(checker(runner).check(wt), goodCheck)
+        expectEqual(runner.calls.last?.args, ["-C", wt, "rev-list", "--count", "\(long)..HEAD"])
     }
 
     @Test func aFailedCheckTriesOnceMoreAfter500ms() async {
@@ -172,18 +172,18 @@ struct WorktreeCheckerTests {
         let result = Task { await check.check(wt) }
         await clock.waitForSleepers(1)
         clock.advance(by: .milliseconds(499))
-        #expect(runner.calls.count == 1)
+        expectEqual(runner.calls.count, 1)
         clock.advance(by: .milliseconds(1))
-        #expect(await result.value == goodCheck)
-        #expect(
-            runner.calls.map(\.args)
-                == [statusArgs(), statusArgs(), branchArgs, baseArgs, countArgs])
+        await expectEqual(result.value, goodCheck)
+        expectEqual(
+            runner.calls.map(\.args),
+            [statusArgs(), statusArgs(), branchArgs, baseArgs, countArgs])
     }
 
     @Test func aGoodCheckRunsOnce() async {
         let runner = git(good())
-        #expect(await checker(runner).check(wt)?.worktree == wt)
-        #expect(runner.calls.count == 4)
+        await expectEqual(checker(runner).check(wt)?.worktree, wt)
+        expectEqual(runner.calls.count, 4)
     }
 
     @Test func aSecondFailureGivesNoCheck() async {
@@ -191,7 +191,7 @@ struct WorktreeCheckerTests {
         let clock = ManualClock()
         let check = checker(runner, clock: clock)
         #expect(await afterTheRetry(clock) { await check.check(wt) } == nil)
-        #expect(runner.calls.count == 2)
+        expectEqual(runner.calls.count, 2)
     }
 
     // A cancel during the wait ends the check with no second try.
@@ -203,7 +203,7 @@ struct WorktreeCheckerTests {
         await clock.waitForSleepers(1)
         result.cancel()
         #expect(await result.value == nil)
-        #expect(runner.calls.count == 1)
+        expectEqual(runner.calls.count, 1)
     }
 }
 
@@ -258,7 +258,7 @@ struct WorktreeCheckerSkipRootTests {
     // fails and runs no git. The read runs on a thread of the blocking executor.
     @MainActor
     @Test func aReadThatHangsCountsAsUnderASkipRoot() async {
-        #expect(WorktreeChecker.skipRootLimit == .seconds(2))
+        expectEqual(WorktreeChecker.skipRootLimit, .seconds(2))
         let gate = TestGate()
         defer { gate.openAll() }
         let runner = git(good())
@@ -284,8 +284,8 @@ struct WorktreeCheckerSkipRootTests {
     @Test func aWorktreeBesideASkipRootRunsGit() async {
         let runner = git(good())
         let check = checker(runner, skipRoots: Self.roots)
-        #expect(await check.check("/r/reviews-old/.claude/worktrees/a")?.changedFiles == 2)
-        #expect(runner.calls.count == 4)
+        await expectEqual(check.check("/r/reviews-old/.claude/worktrees/a")?.changedFiles, 2)
+        expectEqual(runner.calls.count, 4)
     }
 }
 
@@ -298,12 +298,12 @@ struct WorktreeHeadCheckTests {
         let result = await checker(runner).checkWithHead("\(wt)/src")
         var expected = goodCheck
         expected.head = head
-        #expect(result == expected)
+        expectEqual(result, expected)
         let countToHead = ["-C", wt, "rev-list", "--count", "\(base)..\(head)"]
         let calls = [headArgs, statusArgs(), branchArgs, baseArgs, countToHead].map {
             FakeRunner.Call(file: "git", args: $0, timeout: .seconds(5))
         }
-        #expect(runner.calls == calls)
+        expectEqual(runner.calls, calls)
     }
 
     @Test(arguments: [
@@ -315,7 +315,7 @@ struct WorktreeHeadCheckTests {
         let clock = ManualClock()
         let check = checker(runner, clock: clock)
         #expect(await afterTheRetry(clock) { await check.checkWithHead(wt) } == nil)
-        #expect(runner.calls.map(\.args) == [headArgs, headArgs])
+        expectEqual(runner.calls.map(\.args), [headArgs, headArgs])
     }
 
     // The second try reads the HEAD commit again, and counts up to the commit of that read.
@@ -324,17 +324,17 @@ struct WorktreeHeadCheckTests {
         let clock = ManualClock()
         let check = checker(runner, clock: clock)
         let result = await afterTheRetry(clock) { await check.checkWithHead(wt) }
-        #expect(result?.head == head)
-        #expect(runner.calls.map(\.args).prefix(3) == [headArgs, statusArgs(), headArgs])
-        #expect(runner.calls.last?.args == ["-C", wt, "rev-list", "--count", "\(base)..\(head)"])
+        expectEqual(result?.head, head)
+        expectEqual(runner.calls.map(\.args).prefix(3), [headArgs, statusArgs(), headArgs])
+        expectEqual(runner.calls.last?.args, ["-C", wt, "rev-list", "--count", "\(base)..\(head)"])
     }
 
     @Test func aSHA256HeadIsAHeadCommit() async {
         let long = String(repeating: "c", count: 64)
         let runner = git([ok("\(long)\n")] + good())
         let result = await checker(runner).checkWithHead(wt)
-        #expect(result?.head == long)
-        #expect(runner.calls.last?.args == ["-C", wt, "rev-list", "--count", "\(base)..\(long)"])
+        expectEqual(result?.head, long)
+        expectEqual(runner.calls.last?.args, ["-C", wt, "rev-list", "--count", "\(base)..\(long)"])
     }
 
     @Test func aFolderOutsideAWorktreeGivesNoHeadCheck() async {
@@ -350,16 +350,16 @@ struct WorktreeHeadCheckTests {
 struct TrackedChangesTests {
     @Test func theCountIsThePorcelainLinesThatDoNotStartWithTwoQuestionMarks() async {
         let runner = git([ok(" M a\n?? b\nM  c\nD  d\nR  e -> f\n?? g/\nA  h\n")])
-        #expect(await checker(runner).trackedChanges(wt) == 5)
+        await expectEqual(checker(runner).trackedChanges(wt), 5)
         let call = FakeRunner.Call(file: "git", args: statusArgs(), timeout: .seconds(5))
-        #expect(runner.calls == [call])
+        expectEqual(runner.calls, [call])
     }
 
     // A folder in a worktree counts the whole worktree.
     @Test func aFolderInAWorktreeCountsTheWorktree() async {
         let runner = git([ok(" M a\n")])
-        #expect(await checker(runner).trackedChanges("\(wt)/src") == 1)
-        #expect(runner.calls.map(\.args) == [statusArgs()])
+        await expectEqual(checker(runner).trackedChanges("\(wt)/src"), 1)
+        expectEqual(runner.calls.map(\.args), [statusArgs()])
     }
 
     @Test(arguments: ["", "r/.claude/worktrees/a", "/r", "/r/.claude/worktrees/", "/r/./x"])
@@ -371,15 +371,15 @@ struct TrackedChangesTests {
 
     @Test(arguments: ["?? a\n?? b/\n", "", "\n\n"])
     func untrackedFilesOnlyOrACleanWorktreeGiveZero(output: String) async {
-        #expect(await checker(git([ok(output)])).trackedChanges(wt) == 0)
+        await expectEqual(checker(git([ok(output)])).trackedChanges(wt), 0)
     }
 
     @Test func aFailedReadTriesOnceMore() async {
         let runner = git([fail, ok(" M a\n")])
         let clock = ManualClock()
         let check = checker(runner, clock: clock)
-        #expect(await afterTheRetry(clock) { await check.trackedChanges(wt) } == 1)
-        #expect(runner.calls.count == 2)
+        await expectEqual(afterTheRetry(clock) { await check.trackedChanges(wt) }, 1)
+        expectEqual(runner.calls.count, 2)
     }
 
     @Test(arguments: [fail, ExecResult(.timedOut), ExecResult(.notStarted)])
@@ -428,15 +428,15 @@ struct RealWorktreeCheckTests {
 
         let check = WorktreeChecker(
             runner: runner, environment: env, skipRoots: [], clock: ContinuousClock())
-        #expect(
-            await check.check(worktree + "/src")
-                == WorktreeCheck(
-                    branch: "worktree-fix-a", changedFiles: 2, unmergedCommits: 2,
-                    worktree: worktree))
-        #expect(await check.trackedChanges(worktree) == 1)
+        await expectEqual(
+            check.check(worktree + "/src"),
+            WorktreeCheck(
+                branch: "worktree-fix-a", changedFiles: 2, unmergedCommits: 2,
+                worktree: worktree))
+        await expectEqual(check.trackedChanges(worktree), 1)
         let withHead = await check.checkWithHead(worktree)
         let real = await runner.run(
             Command(testGit, ["-C", worktree, "rev-parse", "HEAD"], environment: env))
-        #expect(withHead?.head == real.stdout.trimmed())
+        expectEqual(withHead?.head, real.stdout.trimmed())
     }
 }

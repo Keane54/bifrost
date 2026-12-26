@@ -43,12 +43,9 @@ extension SessionAlert {
 
 extension CheckedAttach {
     // A checked attach for a test that opens a PTY with no session list: the check of one owned
-    // row of the session of the view, with the short ID, in the folder. The check gives the root
-    // folder to a hidden attach (PTYView.input).
-    package static func test(
-        _ view: PTYView, shortId: ShortID, directory: String = "/"
-    ) -> CheckedAttach {
-        let row = SessionRow.test(sessionId: view.session, shortId: shortId, cwd: directory)
+    // row of the session of the view, with the short ID.
+    package static func test(_ view: PTYView, shortId: ShortID) -> CheckedAttach {
+        let row = SessionRow.test(sessionId: view.session, shortId: shortId)
         do {
             return try AttachRules.check([row], view: view, shortId: shortId)
         } catch {

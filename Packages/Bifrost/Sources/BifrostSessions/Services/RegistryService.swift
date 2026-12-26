@@ -16,6 +16,8 @@ package struct RegistryTiming: Sendable, Equatable {
 
     // The wait between two active polls while the window is not visible.
     package static let hiddenPoll = Duration.seconds(15)
+    // How long pollSoon() waits. The session list takes a moment to know how a turn ended.
+    package static let soon = Duration.milliseconds(500)
 
     // A visible window uses the normal wait. A window that is not visible uses at least 15
     // seconds.
@@ -63,7 +65,7 @@ package protocol RegistryServiceDeps: Sendable {
 // loops as tasks on the injected clock:
 // - The active loop runs "claude agents --json", then it waits the poll interval. While the
 //   window is not visible, the wait is 15 s or more. A window that shows ends the wait, and the
-//   next poll runs at once.
+//   next poll runs at once. So does the end of a turn that may ask something (pollSoon).
 // - The --all loop runs "claude agents --json --all" every 30 s.
 // - The branch loop reads the branch of each folder, one folder at a time, every 10 s.
 // - The tick applies the time rules of the registry every second.
@@ -90,6 +92,8 @@ package final class RegistryService {
     package private(set) var knowsTerminals = false
     // True once an --all list was read. Until then the rows can lack a stopped session.
     package private(set) var knowsStopped = false
+    // What happened while the user was away, until they dismiss it.
+    package private(set) var recent: RecentActivity?
     // The newest rate limits of all sessions.
     package private(set) var usage: UsageSnapshot?
     // The number of rows that are live and not parked.
@@ -135,7 +139,13 @@ package final class RegistryService {
     @ObservationIgnored private var loops: [Task<Void, Never>] = []
     // The wait of the active loop while it waits. A window that shows cancels it.
     @ObservationIgnored private var activeWait: Task<Void, Never>?
+    // The half second of pollSoon(), and whether it ended while a poll ran.
+    @ObservationIgnored private var soon: Task<Void, Never>?
+    @ObservationIgnored private var pollsAgain = false
     @ObservationIgnored private var windowVisible = true
+    // The time of the last good list. The error is what a view watches, so this one tells nobody.
+    @ObservationIgnored package private(set) var updatedAt: Int?
+    @ObservationIgnored private var away = AwayTime()
     @ObservationIgnored private var tableRead: Task<Void, Never>?
     @ObservationIgnored private var save: Task<Void, Never>?
     // The store of the last good save, or the store at the start. A store that differs needs a
@@ -206,6 +216,7 @@ package final class RegistryService {
         phase = .stopped
         for loop in loops { loop.cancel() }
         loops = []
+        soon?.cancel()
         // A check of a command (checkActive) runs in the task of its caller, so no cancel
         // reaches it. The close ends it when it waits for its turn.
         lists.close()
@@ -236,6 +247,19 @@ package final class RegistryService {
         if visible { activeWait?.cancel() }
     }
 
+    // Poll the active list in half a second, whatever the wait between two polls is. Every call
+    // until then shares that one poll. When a poll runs by then, which can have started too early
+    // to know, the next one follows it straight away.
+    package func pollSoon() {
+        guard phase == .running, soon == nil else { return }
+        soon = task {
+            let isOver = await self.sleep(for: RegistryTiming.soon)
+            self.soon = nil
+            guard isOver else { return }
+            if let wait = self.activeWait { wait.cancel() } else { self.pollsAgain = true }
+        }
+    }
+
     // MARK: - The loops
 
     private func activeLoop() async {
@@ -259,9 +283,13 @@ package final class RegistryService {
         case .failure(let failure): list = .failed(.commandFailed(detail: failure.message))
         }
         switch list {
-        case .parsed(let entries, _):
-            registry.applyAgents(entries, sampledAt: run.startedAt, turn: run.turn)
+        case .parsed(let entries, let partial):
+            // A list that lacks an entry, or every one, is no proof yet that a session has gone.
+            registry.applyAgents(
+                entries, sampledAt: run.startedAt, turn: run.turn,
+                complete: !partial && !entries.isEmpty)
             appliedListTurn = run.turn
+            updatedAt = run.startedAt
             error = nil
             readTerminals()
             health.record(.poll(.sessions, .ok))
@@ -284,8 +312,12 @@ package final class RegistryService {
     }
 
     // Wait the poll interval: 15 s or more while the window is not visible. A window that shows
-    // ends the wait at once. A stop also ends it.
+    // ends the wait at once, and so does pollSoon(). A stop also ends it.
     private func waitForActivePoll() async {
+        if pollsAgain {
+            pollsAgain = false
+            return
+        }
         let interval = RegistryTiming.pollInterval(activeInterval, visible: windowVisible)
         let wait = Task { _ = await self.sleep(for: interval) }
         activeWait = wait
@@ -320,8 +352,9 @@ package final class RegistryService {
         } while await sleep(for: timing.all)
     }
 
-    // The branch of each folder, one read at a time. A failed read ends the round. The next
-    // round tries again. A round that changed no branch rebuilds nothing.
+    // The branch of each folder, one read at a time, each with a time limit of its own
+    // (BranchReader). A failed read ends the round, and the next round tries again. A round that
+    // changed no branch rebuilds nothing.
     private func branchLoop() async {
         repeat {
             if Task.isCancelled { return }
@@ -597,20 +630,60 @@ package final class RegistryService {
             case .state(let event):
                 registry.applyEvents([event], now: nowMs())
                 var event = event
+                // What a session does stays in memory and out of the Event log.
+                event.doing = nil
+                event.answerEnd = nil
+                event.errorMessage = nil
                 event.sessionId = registry.rowIdOf(event.sessionId)
                 told.append(event)
             case .usage(let sessionId, let at, let usage):
                 registry.applyUsage(sessionId, usage, at: at)
             case .prompt(let sessionId, let at, let person):
                 registry.applyPrompt(sessionId, person: person, at: at)
+            case .doing(let sessionId, let at, let seq, let doing):
+                registry.applyDoing(sessionId, doing, at: at, seq: seq, now: nowMs())
             }
         }
         changed()
         for event in told { sendEvent.yield(event) }
+        if told.contains(where: mayAsk) { pollSoon() }
+    }
+
+    // True for the end of a turn that can have been a question in ordinary words, which only the
+    // session list knows. While agents work the list doesn't say so yet, and the end of a PR
+    // session's turn is for its round.
+    private func mayAsk(_ event: HookEvent) -> Bool {
+        guard event.name == .stop, let row = rows.first(where: { $0.sessionId == event.sessionId })
+        else { return false }
+        return row.kind == .owned && !row.prSession && row.activity.state != .waitingForAgents
     }
 
     // End the live flag of each row. The usage stays.
     package func clearLive() { apply { $0.clearLive() } }
+
+    // The Mac or its screen went to sleep or woke. A time away that was long enough brings up what
+    // happened in it. One with nothing in it leaves what the user hasn't dismissed yet.
+    package func hear(_ notice: AwayTime.Notice) {
+        guard phase != .stopped, let (span, asleep) = away.hear(notice, at: nowMs()) else { return }
+        if let found = registry.recent(span, asleep: asleep) { recent = found }
+    }
+
+    // Take one session out of the recent activity, or all of it with nil.
+    package func dismissRecent(_ sessionId: String?) {
+        guard let sessionId else {
+            recent = nil
+            return
+        }
+        recent?.sessions.removeAll { $0.id == sessionId }
+        if recent?.sessions.isEmpty == true { recent = nil }
+    }
+
+    package func dismissEnded(_ sessionId: String) { apply { $0.dismissEnded(sessionId) } }
+
+    package func markSeen(_ sessionId: String) {
+        let at = nowMs()
+        _ = command { $0.markSeen(sessionId, at: at) }
+    }
 
     package func forget(_ sessionId: String) {
         if apply({ $0.forget(sessionId) }) { forgotten.insert(sessionId) }
@@ -621,7 +694,10 @@ package final class RegistryService {
     package func unmarkPrSession(_ sessionId: String) { apply { $0.unmarkPrSession(sessionId) } }
     package func expectPrSession(_ name: String) { apply { $0.expectPrSession(name) } }
     package func releasePrSession(_ name: String) { apply { $0.releasePrSession(name) } }
-    package func markStopped(_ sessionId: String) { apply { $0.markStopped(sessionId) } }
+    package func markStopped(_ sessionId: String) {
+        let at = nowMs()
+        apply { $0.markStopped(sessionId, at: at) }
+    }
 
     // A defer removes a row until the delete goes or the session runs again.
     package func `defer`(_ entry: DeferredDelete) {

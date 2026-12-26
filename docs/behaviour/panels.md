@@ -4,7 +4,9 @@ Besides the Overview, Bifrost has a few smaller panels that show what your sessi
 This page covers the rules behind them. The Event log keeps its rules in
 `BifrostSessions/Model/Events/` (`EventLog` and `LogView`), its state in
 `BifrostSessions/Services/Events/` (`EventLogModel` and `EventBatcher`) and its panel in
-`BifrostSessions/UI/Events/`. The token mask that it uses is `TokenMask` in `BifrostFoundation`.
+`BifrostSessions/UI/Events/`. What every part of Bifrost needs to write to it is in
+`BifrostFoundation`: the record (`LogRecord`), the clean of each text (`SafeLogText`) and the token
+mask (`TokenMask`).
 Show Info keeps its rules in `BifrostWindows/Model/Info/` (`ShowInfo`) and its panel in
 `BifrostWindows/UI/Info/` (`ShowInfoPanel` and `ShowInfoPanels`). The PR lookup that it uses lives
 in the sessions module: `PRInfo` in `BifrostSessions/Model/Info/` and `PRLookup` in
@@ -29,7 +31,7 @@ each time Bifrost starts. Bifrost's own lines and records stay for 14 days (see 
   `PreToolUse`) and the tool, when the event has one. A turn that failed (`StopFailure`) is a
   record instead, and the next turn of that session that ends well closes it. Claude Code can say
   twice that one turn failed, once with the error and once without, and that's one row whichever
-  comes first.
+  comes first, as long as they're within 5 seconds of each other.
 - The events come from the registry, which hands them out one at a time on a stream that has one
   reader: `EventLogModel.read` reads it in a single task, and nothing else does. While nobody reads
   the stream it holds the newest 1,000 events, so the first read can bring in events from a little
@@ -47,8 +49,9 @@ When something goes wrong, Bifrost writes a record rather than a line (`LogRecor
   or Bifrost itself, which is everything else.
 - how bad it is: Info, Warning or Error.
 - whose it was. Either Bifrost couldn't do its own part, something it needs said no or didn't answer
-  (GitHub, git, the network, the disk or macOS), the agent ended without what it was asked for, or
-  one of your settings says no, in which case nothing is broken.
+  (GitHub, git, the network, the disk or macOS), the agent ended without what it was asked for,
+  which says Huginn on a pull request, or one of your settings says no, in which case nothing is
+  broken.
 - what happened, why, what you can do about it and the setting it depends on, as far as Bifrost
   knows, and one line of detail as GitHub, git or macOS gave it.
 
@@ -70,7 +73,7 @@ where it comes from.
 
 | From | What went wrong |
 | --- | --- |
-| GitHub and pull requests | A refresh of GitHub, Reviews that couldn't be turned on, a clone that failed, reading a pull request before something is sent to it, an approval, a review or a delete of a draft that GitHub didn't take or that Bifrost can't be sure of, the same for a merge, an update of a branch, "Ready for review" and an edit or a delete of your own comment, a push of your changes, an explanation of code that failed, and a read or an update of a ticket |
+| GitHub and pull requests | A refresh of GitHub, Reviews that couldn't be turned on, a clone that failed, reading a pull request before something is sent to it, an approval, a review or a delete of a draft that GitHub didn't take or that Bifrost can't be sure of, the same for a merge, an update of a branch, "Ready for review" and an edit or a delete of your own comment, a push of your changes, an explanation of code that failed, a read or an update of a ticket, and an approval that Bifrost itself stopped, which is Info |
 | Sessions and agents | A turn that ended with an error, Claude Code that Bifrost can't find, a session list that couldn't be read or saved, a command on a session that failed, and Live details that couldn't start or save its setup |
 | Modules and Heimdall | A module that stopped or couldn't start, one that this Bifrost can't run, a check for updates, a job that failed, permissions that couldn't be saved, and Slack: the sign-in, a read or a sign-out |
 | Bifrost itself | A file that couldn't be read or saved, the login item, a notification that macOS didn't show, your usage, the status of the services and the check for an update |
@@ -128,16 +131,24 @@ anything that has the shape of a known token:
 | Secret | Its shape |
 | --- | --- |
 | GitHub fine-grained token | `github_pat_`, then 20 or more letters, digits and underscores |
-| GitHub token | `ghp_`, `gho_`, `ghr_`, `ghs_` or `ghu_`, then 20 or more letters and digits, which never hold the start of another GitHub token |
+| GitHub token | `ghp_`, `gho_`, `ghr_`, `ghs_` or `ghu_`, then 20 or more letters, digits, underscores and hyphens, and any more of them after a dot, which never hold the start of another GitHub token |
 | Anthropic key or token | `sk-ant-`, then 20 or more letters, digits, underscores and hyphens |
-| AWS access key ID | `AKIA`, then exactly 16 capital letters and digits |
+| AWS access key ID | `AKIA` or `ASIA`, then exactly 16 capital letters and digits |
 | Slack token | `xox` and one of `a`, `b`, `e`, `p`, `r` or `s`, then `-` and 10 or more letters, digits and hyphens, with an optional `xoxe.` before it, and `xapp-` or `xwfp-` with the same body |
+| npm token | `npm_`, then 20 or more letters and digits |
+| Stripe key | `sk_live_`, `sk_test_`, `rk_live_` or `rk_test_`, then 16 or more letters and digits |
+| Google API key | `AIza`, then exactly 35 letters, digits, underscores and hyphens |
+| GitLab token | `glpat-`, then 20 or more letters, digits, underscores and hyphens, and any more of them after a dot |
 | JSON web token | `eyJ` and its characters, a dot, `eyJ` and its characters, a dot, then the signature (which can be empty), starting at the start of a run of token characters |
 | Private key block | `-----BEGIN … PRIVATE KEY-----` to its `END` line, or to the end of the text when there's key data but no `END` line |
 | Bearer header | `Bearer` and a space, then 16 or more token characters and any `=` padding |
+| Basic header | `Authorization:` and `Basic`, then the encoded name and password |
+| Login in npm's settings | `_authToken=`, `_auth=` or `_password=` at the start of a line or after the registry, then 10 or more token characters |
+| Password in an address | What's between the `:` after the name and the `@` before the host, as in `https://name:password@host` |
 
-For a Bearer header only the value goes, so "Authorization: Bearer abc…" becomes
-"Authorization: Bearer ***" and still makes sense. The word can be in any case. A token shorter
+For the last four only the value goes, so "Authorization: Bearer abc…" becomes
+"Authorization: Bearer ***" and still makes sense. The word can be in any case. A password that
+only names a variable, such as `${TOKEN}`, or that's `***` already, stays as it is. A token shorter
 than its shape isn't hidden, and text around a token stays as it was. The mask reads the text as
 code units rather than as characters, so a combining accent typed straight after a token doesn't
 hide the token from it.
@@ -190,12 +201,12 @@ session are nearly always what's in the way.
   same thing happens again and it moves to the top.
 - A text elsewhere in Bifrost that sends you to the Event log has a link to its entry, which opens
   the panel with that entry open: what's still wrong with it before what's over. If it's gone, the
-  panel says "This was too long ago, so the details have gone."
-- With nothing to show, the panel says "Nothing's gone wrong lately.", "No events yet." for
-  Everything, or "Nothing matches." when you've narrowed it down further. A session, pull request or
-  module with nothing wrong has Show everything under that, as what it did is still there.
-  Everything with Live details off says "Turn on Live details to see what your sessions do." with
-  Open Settings. Live details counts as on only in the On state of Live details in Settings.
+  panel says "Details no longer available."
+- With nothing to show, the panel says "No problems", "No events yet." for Everything, or "No
+  results." when you've narrowed it down further. A session, pull request or module with nothing
+  wrong has Show everything under that, as what it did is still there. Everything with Live details
+  off says "Session activity requires Live details." with Open Settings. Live details counts as on
+  only in the On state of Live details in Settings.
 - The "…" at the end of the bar has "Clear the Event log…", which asks first and then empties the
   log and its file.
 - The table changes at most once every 250 milliseconds. The first new entry shows at once, and
@@ -246,19 +257,22 @@ The values come in seven sections, always in this order:
 - Started shows the clock on the same day ("09:07"), and otherwise the day, date and clock ("Thu 5
   Nov 14:03"), always on a 24-hour clock with English names and in your time zone. Duration is
   "Parked" for a parked session and otherwise a length such as "2 h 53 min". The panel's clock
-  moves every second, so the duration keeps up while the panel is open.
+  moves every second, so the duration keeps up while the panel is open. It rests while nobody can
+  see the panel, and is right again when you can.
 - Cost is the estimate from Claude Code with its "≈" mark, as in the Overview. Context window is
   a token count such as "200k tokens" or "1.5M tokens", with at most one decimal and a half
   rounded up, and context use is a whole percent.
 - A limit shows its use and its reset, as in "62%, resets 14:03". Once the reset time has passed,
   Bifrost can't know the new use until the session sends another message, so the limit shows
-  "-, reset at 09:07" instead, just like the Usage HUD. A plan with only a 7-day window hides the
+  "Reset 3 min ago" instead, just like the Usage HUD. A plan with only a 7-day window hides the
   5-hour row, while a session with no limits yet shows both rows with "-".
 - Worktree is the root of the session's Claude worktree, taken from its folder or, for a session
   that has stopped, from the worktree Bifrost saw while it ran. A plain folder shows "None".
 - The PR line says "Loading..." while the PR lookup runs, then "#12 Fix (open)" for a pull
   request (the state in lower case), "None" for a branch with no PR, or the reason Bifrost
-  couldn't check. A new folder or branch on the row asks again.
+  couldn't check. A new folder or branch on the row asks again. While the panel is open it also asks
+  again by itself, five minutes after an answer and 30 seconds after a failure, and keeps the line
+  it has until the new answer is there.
 - Until the first session list arrives the panel says "Waiting for the session list...", and once
   the list has no row for the session it says "This session isn't in the list any more."
 - A session with no live line and no model gets a hint under the sections: "Turn on Live details
@@ -353,8 +367,7 @@ as it does in the Overview.
   as it is now.
 - The rows never take the keyboard focus, so clicking one leaves your focus where it was, and the
   Bifrost keys act on the selection as usual.
-- With nothing watched, the panel says "Nothing on your watchlist yet. Right-click a session and
-  choose Add to watchlist."
+- With nothing watched, the panel says "No sessions. Right-click a session, then Add to watchlist."
 
 ### Reordering
 

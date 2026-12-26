@@ -24,22 +24,22 @@ struct BenchPlanTests {
             (.resize, 8), (.typeprep, 3), (.typing, 25),
         ]
         let steps = timeline.map { BenchPlan.Step(phase: $0.0, time: .seconds($0.1)) }
-        #expect(BenchPlan.gate.steps == steps)
-        #expect(BenchPlan.gate.total == .seconds(92))
+        expectEqual(BenchPlan.gate.steps, steps)
+        expectEqual(BenchPlan.gate.total, .seconds(92))
         #expect(BenchPhase(rawValue: "end") == nil)
         // The short plan of Step 4 has each phase of the gate plan, in the same order, and 30 s.
-        #expect(BenchPlan.short.steps.map(\.phase) == BenchPlan.gate.steps.map(\.phase))
-        #expect(BenchPlan.short.total == .seconds(30))
+        expectEqual(BenchPlan.short.steps.map(\.phase), BenchPlan.gate.steps.map(\.phase))
+        expectEqual(BenchPlan.short.total, .seconds(30))
         #expect(BenchPlan.short.steps.allSatisfy { $0.time >= .seconds(2) })
         // The plan names of the test port.
-        #expect(BenchPlan(TestBench.Plan.gate) == .gate)
-        #expect(BenchPlan(TestBench.Plan.short) == .short)
+        expectEqual(BenchPlan(TestBench.Plan.gate), .gate)
+        expectEqual(BenchPlan(TestBench.Plan.short), .short)
     }
 
     // The path of the drag: 420 by 220 points, and of the resize: 180 by 120 points (the
     // benchmark path of the prototype). Each is a sum of sine waves of the phase time.
     @Test func theDragAndTheResizeFollowThePrototypePath() {
-        #expect(BenchPath.drag(at: 0) == BenchPath.Offset(x: 0, y: 0))
+        expectEqual(BenchPath.drag(at: 0), BenchPath.Offset(x: 0, y: 0))
         let quarter = BenchPath.drag(at: 1)
         #expect(abs(quarter.x - 420) < 1e-9)
         #expect(abs(quarter.y - 220 * sin(2 * Double.pi / 3)) < 1e-9)
@@ -57,14 +57,14 @@ struct BenchPlanTests {
     // 454 apart, so each frame overlaps its neighbours. A smaller canvas scales the slots down.
     @Test func theSlotsOfThePrototypeLayoutOverlapAndFitTheCanvas() {
         let full = BenchRunner.slots(in: LayoutSize(w: 1900, h: 1000))
-        #expect(full.count == 8)
-        #expect(full[0] == LayoutRect(x: 16, y: 16, w: 520, h: 500))
-        #expect(full[5] == LayoutRect(x: 456, y: 470, w: 520, h: 500))
-        #expect(full[7] == LayoutRect(x: 1336, y: 470, w: 520, h: 500))
+        expectEqual(full.count, 8)
+        expectEqual(full[0], LayoutRect(x: 16, y: 16, w: 520, h: 500))
+        expectEqual(full[5], LayoutRect(x: 456, y: 470, w: 520, h: 500))
+        expectEqual(full[7], LayoutRect(x: 1336, y: 470, w: 520, h: 500))
         #expect(full[1].x < full[0].x + full[0].w)
         #expect(full[4].y < full[0].y + full[0].h)
         let small = BenchRunner.slots(in: LayoutSize(w: 936, h: 986))
-        #expect(small[0] == LayoutRect(x: 8, y: 8, w: 260, h: 250))
+        expectEqual(small[0], LayoutRect(x: 8, y: 8, w: 260, h: 250))
         #expect(small.allSatisfy { $0.x + $0.w <= 936 && $0.y + $0.h <= 986 })
     }
 
@@ -133,8 +133,8 @@ struct BenchPlanTests {
             start: 51234.5, startDate: 1_795_300_000.25)
         let data = try JSONEncoder().encode(sample)
         let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(object["start"] as? Double == 51234.5)
-        #expect(object["startDate"] as? Double == 1_795_300_000.25)
-        #expect(try JSONDecoder().decode(BenchSample.self, from: data) == sample)
+        expectEqual(object["start"] as? Double, 51234.5)
+        expectEqual(object["startDate"] as? Double, 1_795_300_000.25)
+        try expectEqual(JSONDecoder().decode(BenchSample.self, from: data), sample)
     }
 }

@@ -27,19 +27,18 @@ struct SharedClaudeStateTests {
         for home in [home, URL(fileURLWithPath: "/tmp/x")] {
             let state = SharedClaudeState(home: home)
             let labels = Mirror(reflecting: state).children.map(\.label)
-            #expect(
-                labels == [
-                    "liveSocket", "modFolder", "skillsFolder", "claudeSettings", "backups",
-                    "savedStatusLine", "bifrostHome", "reviewsFolder", "dailyUpdateFolder",
-                    "handoversFolder",
+            expectEqual(
+                labels,
+                [
+                    "liveSocket", "modFolder", "skillsFolder", "reviewsFolder",
+                    "dailyUpdateFolder", "handoversFolder",
                 ])
             let root = home.path
-            #expect(
-                paths(state) == [
+            expectEqual(
+                paths(state),
+                [
                     "\(root)/.bifrost/live.sock", "\(root)/.bifrost/mod",
-                    "\(root)/.bifrost/skills", "\(root)/.claude/settings.json",
-                    "\(root)/.bifrost/backups", "\(root)/.bifrost/statusline-original.json",
-                    "\(root)/.bifrost", "\(root)/.bifrost/reviews",
+                    "\(root)/.bifrost/skills", "\(root)/.bifrost/reviews",
                     "\(root)/.bifrost/daily-update", "\(root)/.bifrost/handovers",
                 ])
         }
@@ -54,7 +53,7 @@ struct SharedClaudeStateTests {
             (state.handoversFolder, "handovers"),
         ]
         for (folder, name) in folders {
-            #expect(folder.path == "/Users/someone/.bifrost/\(name)")
+            expectEqual(folder.path, "/Users/someone/.bifrost/\(name)")
             #expect(!folder.path.hasSuffix("/"))
         }
     }
@@ -70,22 +69,11 @@ struct SharedClaudeStateTests {
             return
         }
         let state = SharedClaudeState(home: testHome)
-        #expect(paths(state).count == 10)
+        expectEqual(paths(state).count, 6)
         for path in paths(state) {
             #expect(path.hasPrefix("/tmp/bifrost-test-home/"), "\(path)")
             #expect(!path.hasPrefix(home.path), "\(path)")
         }
-    }
-
-    // The saved status line of the user is a file in the dot folder of Bifrost, beside the
-    // backups of the settings file of Claude Code (statusline-original.json of the Electron
-    // integration).
-    @Test func theSavedStatusLineIsInTheBifrostFolder() {
-        let state = SharedClaudeState(home: home)
-        #expect(state.savedStatusLine.lastPathComponent == "statusline-original.json")
-        #expect(state.savedStatusLine.deletingLastPathComponent().path == state.bifrostHome.path)
-        #expect(state.backups.deletingLastPathComponent().path == state.bifrostHome.path)
-        #expect(state.bifrostHome.path == "/Users/someone/.bifrost")
     }
 
     // A file path gets no "/" at its end, also when a folder is at the path, so a text that names
@@ -93,23 +81,17 @@ struct SharedClaudeStateTests {
     @Test func aFolderAtAFilePathAddsNoSlash() throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
-        let files = [
-            ".bifrost/live.sock", ".claude/settings.json", ".bifrost/statusline-original.json",
-        ]
-        for file in files {
-            try FileManager.default.createDirectory(
-                atPath: folder.appending(file), withIntermediateDirectories: true)
-        }
+        let file = ".bifrost/live.sock"
+        try FileManager.default.createDirectory(
+            atPath: folder.appending(file), withIntermediateDirectories: true)
         let state = SharedClaudeState(home: folder.url)
-        let shown = [state.liveSocket, state.claudeSettings, state.savedStatusLine]
-            .map { $0.path(percentEncoded: false) }
-        #expect(shown == files.map { folder.appending($0) })
+        expectEqual(state.liveSocket.path(percentEncoded: false), folder.appending(file))
     }
 
     // The shared state never gives a store folder of the Electron app.
     @Test func noSharedPathIsInApplicationSupport() {
         let state = SharedClaudeState(home: home)
-        #expect(paths(state).count == 10)
+        expectEqual(paths(state).count, 6)
         for path in paths(state) {
             #expect(!path.contains("Library/Application Support"))
             #expect(path.hasPrefix("/Users/someone/"))

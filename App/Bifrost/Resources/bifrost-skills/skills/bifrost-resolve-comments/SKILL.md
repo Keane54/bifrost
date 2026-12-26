@@ -41,9 +41,9 @@ you call GitHub.
 - Never push before the user confirms. Never push with force. Never push to the fork of another
   person.
 - Never submit a review, approve, request changes or merge.
-- Each reply follows the rules in `${CLAUDE_PLUGIN_ROOT}/skills/bifrost-humanise/rules.md`. Read
-  that file before you write a reply. Use British spelling. Never add a note that Claude, an AI or
-  a tool wrote the text.
+- Each reply follows the writing guide, `${CLAUDE_PLUGIN_ROOT}/skills/bifrost-review/writing.md`.
+  Read that file before you write a reply. Never add a note that Claude, an AI or a tool wrote the
+  text.
 - "Fixed by {short sha}" is a fixed text. Write it exactly so, with the short SHA of the commit.
 
 ## 1. Find the PR and check the branch

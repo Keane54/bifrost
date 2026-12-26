@@ -87,7 +87,11 @@ package struct ProcessProbe: Sendable {
             Command(
                 "git", ["-C", path, "rev-parse", "--show-toplevel"], environment: environment,
                 timeout: Self.timeout))
-        return DirInfo(kind: .dir, git: result.succeeded)
+        // Git ends the path with one line feed.
+        let root = result.stdout.trimmed()
+        return DirInfo(
+            kind: .dir, git: result.succeeded,
+            root: result.succeeded && root.hasPrefix("/") ? root : nil)
     }
 
     // What is at the path, with the reads and the time limit of dirInfo, but with no git run and
@@ -95,6 +99,14 @@ package struct ProcessProbe: Sendable {
     package func kind(_ path: String) async -> DirInfo.Kind {
         guard Self.isReadable(path) else { return .missing }
         return await readWithinTheLimit(path, skipRootCheck: false).kind
+    }
+
+    // The path with its links followed, or nil when nothing is there or the read runs out of time.
+    package func realPath(of path: String) async -> String? {
+        guard Self.isReadable(path) else { return nil }
+        return await BlockingExecutor.run(within: Self.timeout, on: clock, else: nil) {
+            [realPath] in realPath(path)
+        }
     }
 
     // An absolute path with no NUL. Only such a path gets a read.

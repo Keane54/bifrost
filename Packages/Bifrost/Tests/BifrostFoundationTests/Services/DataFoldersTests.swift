@@ -16,9 +16,10 @@ private func developmentIdentity() throws -> AppIdentity {
 @Test func developmentFoldersAreNotElectronFolders() throws {
     let home = URL(fileURLWithPath: "/tmp/x")
     let folders = DataFolders(identity: try developmentIdentity(), home: home)
-    #expect(folders.support.path
-        == "/tmp/x/Library/Application Support/Bifrost Native Dev")
-    #expect(folders.dot.path == "/tmp/x/.bifrost-native-dev")
+    expectEqual(
+        folders.support.path,
+        "/tmp/x/Library/Application Support/Bifrost Native Dev")
+    expectEqual(folders.dot.path, "/tmp/x/.bifrost-native-dev")
     #expect(folders.support.lastPathComponent != "Bifrost")
     #expect(folders.dot.lastPathComponent != ".bifrost")
 }
@@ -29,8 +30,8 @@ private func developmentIdentity() throws -> AppIdentity {
     let home = temp.url
     let folders = DataFolders(identity: try developmentIdentity(), home: home)
     try folders.create()
-    #expect(try mode(of: folders.support) == 0o700)
-    #expect(try mode(of: folders.dot) == 0o700)
+    try expectEqual(mode(of: folders.support), 0o700)
+    try expectEqual(mode(of: folders.dot), 0o700)
 }
 
 @Test func createIsIdempotent() throws {
@@ -40,7 +41,7 @@ private func developmentIdentity() throws -> AppIdentity {
     let folders = DataFolders(identity: try developmentIdentity(), home: home)
     try folders.create()
     try folders.create()
-    #expect(try mode(of: folders.dot) == 0o700)
+    try expectEqual(mode(of: folders.dot), 0o700)
 }
 
 @Test func createRefusesAFileAtTheFolderPath() throws {
@@ -65,13 +66,13 @@ private func developmentIdentity() throws -> AppIdentity {
         attributes: [.posixPermissions: 0o755]
     )
     try folders.create()
-    #expect(try mode(of: folders.dot) == 0o755)
+    try expectEqual(mode(of: folders.dot), 0o755)
 }
 
 @Test func theLogsFolderIsInTheLibraryOfTheHome() throws {
     let home = URL(fileURLWithPath: "/tmp/x")
     let development = DataFolders(identity: try developmentIdentity(), home: home)
-    #expect(development.logs.path == "/tmp/x/Library/Logs/Bifrost Native Dev")
+    expectEqual(development.logs.path, "/tmp/x/Library/Logs/Bifrost Native Dev")
     let release = try #require(AppIdentity(bundleID: "com.example.app"))
-    #expect(DataFolders(identity: release, home: home).logs.path == "/tmp/x/Library/Logs/Bifrost")
+    expectEqual(DataFolders(identity: release, home: home).logs.path, "/tmp/x/Library/Logs/Bifrost")
 }

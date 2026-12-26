@@ -1,6 +1,5 @@
 import BifrostFoundation
 import BifrostModuleHostCore
-import BifrostSessions
 import Foundation
 import Synchronization
 
@@ -17,6 +16,12 @@ package final class JobsService: JobsCalls {
     package let queue: ModuleJobs
     private let root: URL
     private let running: RunningJobs
+    private let records: LogWriter
+    private let claude: @MainActor () -> ClaudeRunner?
+    private let claudeSearch: @MainActor () async -> Void
+    // The modules the Event log has had a line for, saying there's no Claude Code to run their
+    // jobs. One is enough, as Bifrost only looks for it as it opens.
+    private var saidMissing: Set<String> = []
 
     // clock times a job's wait for its turn. policy gives nil for a module the queue shouldn't
     // know, which refuses its jobs, count records that one of the module's jobs started, in its
@@ -29,10 +34,15 @@ package final class JobsService: JobsCalls {
         log: @escaping @Sendable (String) -> Void
     ) {
         self.root = root
+        records = links.records
+        claude = links.claude
+        claudeSearch = links.claudeSearch
         let running = RunningJobs()
         self.running = running
+        let me = ServiceRef()
         queue = ModuleJobs(
-            limits: limits, clock: clock, policy: policy, count: count,
+            limits: limits, clock: clock, policy: policy,
+            refusal: { me.service?.noClaude(for: $0) }, count: count,
             run: { [links, running] request, module, model in
                 guard let claude = await links.claude() else { return .failure(.jobFailed) }
                 return await running.follow(module: module) { started in
@@ -42,13 +52,29 @@ package final class JobsService: JobsCalls {
                         records: links.records)
                 }
             })
+        me.service = self
+    }
+
+    // Without Claude Code a job ends before it counts against the day's caps.
+    private func noClaude(for module: String) -> CallRefusal? {
+        guard claude() == nil else { return nil }
+        if saidMissing.insert(module).inserted {
+            records.record(
+                LogRecord(
+                    .job(of: module), fault: .outside, "A module job didn't start.",
+                    why: "Bifrost can't find Claude Code.",
+                    next: "Install it, then open Bifrost again."))
+        }
+        return .jobFailed
     }
 
     // The run's answer comes back as the module gets it, {"text": ...} or {"json": ...}, so one
-    // that's neither can only be a run gone wrong.
+    // that's neither can only be a run gone wrong. A module that asks as Bifrost opens waits until
+    // Bifrost has looked for Claude Code, or its job would fail on a Mac that has it.
     package func job(prompt: String, input: String, json: Bool, for module: CallingModule) async
         -> Result<JobAnswer, CallRefusal>
     {
+        if claude() == nil { await claudeSearch() }
         guard module.allows(.jobs) else { return .failure(.notAllowed) }
         let request = JobRequest(prompt: prompt, input: input, json: json)
         switch await queue.submit(request, module: module.id) {
@@ -80,7 +106,7 @@ package final class JobsService: JobsCalls {
     // Takes the job root away with whatever the last quit left in it, which the core does before
     // heimdall.json opens, so nothing a job left behind survives.
     func emptyRoot() async {
-        await Self.remove(root)
+        await Self.remove(root, of: nil, records: records)
     }
 
     // MARK: Lifecycle
@@ -101,7 +127,8 @@ package final class JobsService: JobsCalls {
     package func forget(module id: String) async {
         for run in queue.runs(of: id) { _ = await run.value }
         guard ModuleManifest.isValidID(id) else { return }
-        await Self.remove(root.appending(path: id, directoryHint: .isDirectory))
+        await Self.remove(
+            root.appending(path: id, directoryHint: .isDirectory), of: id, records: records)
     }
 
     package func stopAll() {
@@ -135,14 +162,31 @@ package final class JobsService: JobsCalls {
             request, module: module, model: model, secrets: secrets(), started: started)
     }
 
-    // Takes a folder away with whatever it holds. A link in its place goes as a link.
+    // Takes the job folder of a module away with whatever it holds, or the folder of them all
+    // with no module. A link in its place goes as a link. One that stays gets a record, as what's
+    // in it came from the module.
     @concurrent
-    private static func remove(_ folder: URL) async {
+    private static func remove(_ folder: URL, of module: String?, records: LogWriter) async {
         let path = folder.path(percentEncoded: false)
         var info = stat()
-        guard lstat(path, &info) == 0 else { return }
-        try? FileManager.default.removeItem(atPath: path)
+        if lstat(path, &info) == 0 {
+            do {
+                try FileManager.default.removeItem(atPath: path)
+            } catch {
+                let failure = FileError(error, call: .remove, path: path)
+                await records.record(.jobFilesStay(of: module, failure))
+                return
+            }
+        }
+        await records.worked(.deletingJobFiles(of: module))
     }
+}
+
+// Lets the init hand the queue a closure that reaches the service, which only exists once it's
+// made.
+@MainActor
+private final class ServiceRef {
+    weak var service: JobsService?
 }
 
 // The CLIs of the module jobs that run now. A run's CLI joins once it's started and leaves as the

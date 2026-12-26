@@ -72,7 +72,7 @@ package enum RequestQueries {
                 pageInfo { hasNextPage endCursor }
                 nodes {
                   id isResolved isOutdated path line diffSide
-                  viewerCanReply viewerCanResolve viewerCanUnresolve
+                  viewerCanReply viewerCanResolve
                   comments(first: 50) {
                     pageInfo { hasNextPage endCursor }
                     nodes { \(comment) pullRequestReview { id } diffHunk }

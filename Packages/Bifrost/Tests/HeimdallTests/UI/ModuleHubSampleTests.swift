@@ -117,8 +117,8 @@ struct ModuleHubSampleTests {
         let folder = try rig.moduleFolder("ideas", asks: everything, code: "draw()")
         try rig.writeSample(fullSample, in: folder)
         #expect(try await rig.loadAllowing(folder) == nil)
-        hub.setSampleData(true, for: "ideas")
-        #expect(hub.entry("ideas")?.sampleData == true)
+        hub.dev.setSampleData(true, for: "ideas")
+        expectEqual(hub.entry("ideas")?.sampleData, true)
         let before = rig.links.seen.values
 
         hub.panelOpened(mainPanel)
@@ -130,19 +130,20 @@ struct ModuleHubSampleTests {
             result(19, #"{"json":{"items":[1,2]}}"#),
         ]
         for answer in answers { #expect(rig.received(answer), "\(answer)") }
-        #expect(
-            rig.log.values.filter { $0.contains("Sample data") } == [
+        expectEqual(
+            rig.log.values.filter { $0.contains("Sample data") },
+            [
                 "ideas: Sample data: a notification, Hello",
                 "ideas: Sample data: a Discuss request, Look",
             ])
 
         await hub.waitForWrites()
-        #expect(rig.links.seen.values == before)
+        expectEqual(rig.links.seen.values, before)
         #expect(rig.links.notes.isEmpty)
         #expect(!fileExists(try rig.storageFolder))
         #expect(rig.claude.pid == nil && rig.claude.arguments.isEmpty)
-        #expect(hub.waiting("ideas") == 0)
-        #expect(core.record("ideas").jobsToday == 0)
+        expectEqual(hub.waiting("ideas"), 0)
+        expectEqual(core.record("ideas").jobsToday, 0)
         #expect(core.desk.current == nil)
         #expect(hub.notice(of: "ideas") == nil)
     }
@@ -162,16 +163,16 @@ struct ModuleHubSampleTests {
         #expect(await waitUntil { rig.received(result(11, "null")) })
         #expect(rig.links.seen.values.contains("usage"))
 
-        hub.setSampleData(true, for: "ideas")
+        hub.dev.setSampleData(true, for: "ideas")
         #expect(await waitUntil { rig.received(result(21, usageA)) })
-        #expect(rig.pids.count == 2)
+        expectEqual(rig.pids.count, 2)
         #expect(await waitUntil { hostGone(rig.pids[0]) })
 
         let reads = rig.links.seen.values.filter { $0 == "usage" }.count
-        hub.setSampleData(false, for: "ideas")
+        hub.dev.setSampleData(false, for: "ideas")
         #expect(await waitUntil { rig.received(result(31, "null")) })
-        #expect(rig.pids.count == 3)
-        #expect(rig.links.seen.values.filter { $0 == "usage" }.count == reads + 1)
+        expectEqual(rig.pids.count, 3)
+        expectEqual(rig.links.seen.values.filter { $0 == "usage" }.count, reads + 1)
         #expect(hub.notice(of: "ideas") == nil)
     }
 
@@ -189,12 +190,12 @@ struct ModuleHubSampleTests {
         let before = rig.links.seen.values
 
         hub.panelOpened(mainPanel)
-        hub.setSampleData(true, for: "ideas")
+        hub.dev.setSampleData(true, for: "ideas")
         #expect(await waitUntil { rig.received(result(11, usageA)) })
         await hub.waitForWrites()
-        #expect(rig.pids.count == 1)
-        #expect(rig.runs == 1)
-        #expect(rig.links.seen.values == before)
+        expectEqual(rig.pids.count, 1)
+        expectEqual(rig.runs, 1)
+        expectEqual(rig.links.seen.values, before)
         #expect(hub.notice(of: "ideas") == nil)
     }
 
@@ -209,16 +210,16 @@ struct ModuleHubSampleTests {
         let later = #"{"calendar.upcoming":[],"usage.get":{"weeks":1,\#(usageA.dropFirst())}"#
         try rig.writeSample(#"{"version":1,"calls":\#(later)}"#, in: folder)
         #expect(try await rig.loadAllowing(folder) == nil)
-        hub.setSampleData(true, for: "ideas")
+        hub.dev.setSampleData(true, for: "ideas")
         hub.panelOpened(mainPanel)
         #expect(await waitUntil { rig.received(result(12, usageA)) })
         let line = "ideas: sample-data.json has answers this version doesn't use: "
             + "calendar.upcoming, weeks in usage.get."
-        #expect(rig.log.values.filter { $0 == line }.count == 1)
+        expectEqual(rig.log.values.filter { $0 == line }.count, 1)
 
-        #expect(await hub.reload("ideas") == nil)
+        #expect(await hub.dev.reload("ideas") == nil)
         #expect(await waitUntil { rig.received(result(22, usageA)) })
-        #expect(rig.log.values.filter { $0 == line }.count == 2)
+        expectEqual(rig.log.values.filter { $0 == line }.count, 2)
         await hub.waitForWrites()
     }
 
@@ -234,13 +235,13 @@ struct ModuleHubSampleTests {
         let hub = rig.hub
         let folder = try rig.moduleFolder("ideas", code: "draw()")
         try rig.writeSample(#"{"version":1,"storage":{"count":3}}"#, in: folder)
-        #expect(await hub.load(folder: folder) == nil)
-        hub.setSampleData(true, for: "ideas")
+        #expect(await hub.dev.load(folder: folder) == nil)
+        hub.dev.setSampleData(true, for: "ideas")
         hub.panelOpened(mainPanel)
         #expect(await waitUntil { rig.received(result(13, "4")) })
         #expect(rig.received(result(11, "3")))
 
-        #expect(await hub.reload("ideas") == nil)
+        #expect(await hub.dev.reload("ideas") == nil)
         #expect(await waitUntil { rig.received(result(23, "4")) })
         #expect(rig.received(result(21, "3")))
         await hub.waitForWrites()
@@ -254,24 +255,24 @@ struct ModuleHubSampleTests {
         defer { rig.remove() }
         let hub = rig.hub
         let folder = try rig.moduleFolder("ideas", code: "draw()")
-        #expect(await hub.load(folder: folder) == nil)
-        hub.setSampleData(true, for: "ideas")
+        #expect(await hub.dev.load(folder: folder) == nil)
+        hub.dev.setSampleData(true, for: "ideas")
         hub.panelOpened(mainPanel)
         #expect(await waitUntil { hub.notice(of: "ideas") == .sampleDataInvalid })
-        #expect(hub.problem(of: "ideas") == .sampleData(.missing))
-        #expect(
-            hub.problem(of: "ideas")?.text == "This module's folder has no sample-data.json.")
+        expectEqual(hub.problem(of: "ideas"), .sampleData(.missing))
+        expectEqual(
+            hub.problem(of: "ideas")?.text, "This module's folder has no sample-data.json.")
         let notice = ModuleNotice.sampleDataInvalid
-        #expect(notice.text == "This module's sample data couldn't be read, so it didn't start.")
-        #expect(notice.action == .reload)
+        expectEqual(notice.text, "This module's sample data couldn't be read, so it didn't start.")
+        expectEqual(notice.action, .reload)
 
         try rig.writeSample(#"{"version":1,"colour":"red"}"#, in: folder)
         hub.act(.reload, on: "ideas")
         #expect(await waitUntil { hub.problem(of: "ideas") == .sampleData(.unknownKey("colour")) })
-        #expect(
-            hub.problem(of: "ideas")?.text
-                == "sample-data.json has a key Bifrost doesn't know: colour")
-        #expect(hub.notice(of: "ideas") == .sampleDataInvalid)
+        expectEqual(
+            hub.problem(of: "ideas")?.text,
+            "sample-data.json has a key Bifrost doesn't know: colour")
+        expectEqual(hub.notice(of: "ideas"), .sampleDataInvalid)
         #expect(rig.pids.isEmpty)
 
         // The read keeps the rules of the module's other files: a link is no file, and one over
@@ -282,14 +283,14 @@ struct ModuleHubSampleTests {
         try Data(#"{"version":1}"#.utf8).write(to: URL(filePath: elsewhere))
         try FileManager.default.removeItem(atPath: file)
         try FileManager.default.createSymbolicLink(atPath: file, withDestinationPath: elsewhere)
-        #expect(
-            await DevFolder.sampleData(in: path, limits: .standard)
-                == .failure(.sampleData(.missing)))
+        await expectEqual(
+            DevFolder.sampleData(in: path, limits: .standard),
+            .failure(.sampleData(.missing)))
         try FileManager.default.removeItem(atPath: file)
         try rig.writeSample(String(repeating: " ", count: 1_048_577), in: folder)
-        #expect(
-            await DevFolder.sampleData(in: path, limits: .standard)
-                == .failure(.sampleData(.notJSON)))
+        await expectEqual(
+            DevFolder.sampleData(in: path, limits: .standard),
+            .failure(.sampleData(.notJSON)))
 
         try rig.writeSample(#"{"version":1}"#, in: folder)
         hub.act(.reload, on: "ideas")
@@ -313,16 +314,16 @@ struct ModuleHubSampleTests {
         let manifest = try #require(hub.entry("ideas")).manifest
         let shown = rig.links.seen.values.filter { $0 == "openHeimdall" }.count
 
-        hub.setSampleData(true, for: "ideas")
+        hub.dev.setSampleData(true, for: "ideas")
         hub.panelOpened(mainPanel)
         #expect(await waitUntil { rig.received(result(11, "null")) })
         #expect(rig.log.values.contains("ideas: Sample data: a notification, Hello"))
         #expect(core.desk.current == nil)
 
-        hub.setSampleData(false, for: "ideas")
+        hub.dev.setSampleData(false, for: "ideas")
         #expect(await waitUntil { rig.received(refused(21, .notAllowed)) })
         #expect(core.desk.current == nil)
-        #expect(rig.links.seen.values.filter { $0 == "openHeimdall" }.count == shown)
+        expectEqual(rig.links.seen.values.filter { $0 == "openHeimdall" }.count, shown)
         #expect(rig.links.notes.isEmpty)
         #expect(!core.record("ideas").grants.has(.notify, in: manifest))
     }
@@ -340,14 +341,14 @@ struct ModuleHubSampleTests {
         // The runtime, and so the button, comes before the host has written its pid.
         #expect(await waitUntil { rig.pids.count == 1 && hub.canDiscuss("ideas") })
 
-        hub.setSampleData(true, for: "ideas")
+        hub.dev.setSampleData(true, for: "ideas")
         #expect(await waitUntil { rig.pids.count == 2 })
         #expect(hub.sessions["ideas"]?.runtime != nil && hub.notice(of: "ideas") == nil)
         #expect(!hub.canDiscuss("ideas"))
         hub.discuss(DiscussRequest(title: "Look", cards: []), from: "ideas")
         #expect(core.desk.current == nil)
 
-        hub.setSampleData(false, for: "ideas")
+        hub.dev.setSampleData(false, for: "ideas")
         #expect(await waitUntil { rig.pids.count == 3 && hub.canDiscuss("ideas") })
     }
 
@@ -365,22 +366,22 @@ struct ModuleHubSampleTests {
         hub.panelOpened(mainPanel)
         #expect(await waitUntil { rig.received(result(11, "null")) })
         watcher.change(SampleData.fileName, in: folder)
-        #expect(hub.reloadTimers["ideas"] == nil)
+        #expect(hub.dev.reloadTimers["ideas"] == nil)
 
-        hub.setSampleData(true, for: "ideas")
+        hub.dev.setSampleData(true, for: "ideas")
         #expect(await waitUntil { rig.received(result(21, usageA)) })
         try rig.writeSample(usageSample(usageB), in: folder)
         watcher.change(SampleData.fileName, in: folder)
-        #expect(hub.reloadTimers["ideas"]?.isPending == true)
+        expectEqual(hub.dev.reloadTimers["ideas"]?.isPending, true)
         rig.clock.advance(by: .milliseconds(300))
         #expect(await waitUntil { rig.reloads == 1 })
         #expect(await waitUntil { rig.received(result(31, usageB)) })
-        #expect(hub.entry("ideas")?.sampleData == true)
+        expectEqual(hub.entry("ideas")?.sampleData, true)
 
-        hub.setSampleData(false, for: "ideas")
+        hub.dev.setSampleData(false, for: "ideas")
         #expect(await waitUntil { rig.received(result(41, "null")) })
         watcher.change(SampleData.fileName, in: folder)
-        #expect(hub.reloadTimers["ideas"]?.isPending != true)
+        #expect(hub.dev.reloadTimers["ideas"]?.isPending != true)
     }
 
     // The switch is saved with the module, so the next launch's hub has it on, and a Reload of
@@ -390,21 +391,21 @@ struct ModuleHubSampleTests {
         defer { rig.remove() }
         let hub = rig.hub
         let folder = try rig.moduleFolder("ideas", code: "draw()")
-        #expect(await hub.load(folder: folder) == nil)
-        hub.setSampleData(true, for: "ideas")
-        #expect(await hub.reload("ideas") == nil)
-        #expect(hub.entry("ideas")?.sampleData == true)
+        #expect(await hub.dev.load(folder: folder) == nil)
+        hub.dev.setSampleData(true, for: "ideas")
+        #expect(await hub.dev.reload("ideas") == nil)
+        expectEqual(hub.entry("ideas")?.sampleData, true)
         await hub.waitForWrites()
 
         let next = rig.anotherHub()
         defer { next.stopAll() }
         await next.waitForOpen()
-        #expect(next.entry("ideas")?.sampleData == true)
-        next.setSampleData(false, for: "ideas")
+        expectEqual(next.entry("ideas")?.sampleData, true)
+        next.dev.setSampleData(false, for: "ideas")
         await next.waitForWrites()
         let last = rig.anotherHub()
         defer { last.stopAll() }
         await last.waitForOpen()
-        #expect(last.entry("ideas")?.sampleData == false)
+        expectEqual(last.entry("ideas")?.sampleData, false)
     }
 }

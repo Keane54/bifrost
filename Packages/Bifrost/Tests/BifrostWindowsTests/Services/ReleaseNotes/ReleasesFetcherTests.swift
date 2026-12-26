@@ -1,6 +1,7 @@
 // The requests of the release notes (docs/behaviour/updates.md, "Release notes"). Safety: each
 // session of these tests has the stub below as its first protocol, so no request reaches the
 // network, and the sandbox of the tests refuses each outbound connection.
+import BifrostFoundation
 import BifrostTestSupport
 import Foundation
 import Synchronization
@@ -166,6 +167,42 @@ struct ReleasesFetcherTests {
             let other = try #require(URL(string: text))
             #expect(SessionReleasesFetcher(releasesPage: other) == nil, "\(text)")
         }
+    }
+}
+
+// The read through gh. Safety: the runner is a fake, so no gh starts.
+@Suite("gh releases fetcher")
+struct GHReleasesFetcherTests {
+    private func fetch(_ runner: FakeRunner) async -> Data? {
+        let command = GHCommand(
+            path: "gh", environment: [:], folder: URL(filePath: "/tmp"), runner: runner)
+        return await GHReleasesFetcher(releasesPage: releasesPage, gh: { command })?.fetch()
+    }
+
+    @Test func theReadIsPinnedToGitHubAndKeepsTheLimits() async throws {
+        let bytes = Data("[]".utf8)
+        let runner = FakeRunner { _ in ExecResult(.exited(0), stdoutBytes: bytes) }
+        await expectEqual(fetch(runner), bytes)
+        expectEqual(runner.commands.count, 1)
+        let command = try #require(runner.commands.first)
+        expectEqual(
+            command.arguments,
+            ["api", "--hostname", "github.com", "repos/example/bifrost/releases?per_page=10"])
+        expectEqual(command.timeout, ReleaseNotesSource.timeout)
+        expectEqual(command.outputLimit, ReleaseNotesSource.maxBytes)
+    }
+
+    // No gh, no login (exit code 4), too slow and too large all give no answer, whatever gh wrote.
+    @Test func eachOtherEndIsNoAnswer() async {
+        for end in [ExecEnd.notStarted, .exited(4), .exited(1), .timedOut, .overflow] {
+            #expect(await fetch(FakeRunner { _ in ExecResult(end, stdout: "[]") }) == nil)
+        }
+        #expect(await GHReleasesFetcher(releasesPage: releasesPage, gh: { nil })?.fetch() == nil)
+    }
+
+    @Test func aPageOfAnotherFormHasNoFetcher() throws {
+        let other = try #require(URL(string: "https://example.invalid/a/b/releases"))
+        #expect(GHReleasesFetcher(releasesPage: other, gh: { nil }) == nil)
     }
 }
 

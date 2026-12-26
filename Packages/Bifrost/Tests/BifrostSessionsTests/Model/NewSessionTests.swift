@@ -2,6 +2,7 @@
 // session"): the clean values, the reason of each bad value, the claude command names, the name
 // of a worktree and the model options.
 import BifrostFoundation
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -57,7 +58,7 @@ struct NewSessionSpecTests {
 
     @Test(arguments: [("/a/b//", "/a/b"), ("///", "/"), ("/a b/", "/a b"), (" /x ", "/x")])
     func theLastSlashesOfTheFolderGo(cwd: String, expected: String) throws {
-        #expect(try check(cwd: cwd).get().cwd == expected)
+        try expectEqual(check(cwd: cwd).get().cwd, expected)
     }
 
     @Test(
@@ -91,14 +92,14 @@ struct NewSessionSpecTests {
             (check(prompt: "install"), .promptIsCommand),
         ])
     func badValue(result: Result<NewSessionSpec, ActionRefusal>, expected: ActionRefusal) {
-        #expect(refusal(result) == expected)
+        expectEqual(refusal(result), expected)
     }
 
     // claude reads an argument as a flag when its first byte is "-". A combining mark after the
     // dash makes one Character of the two, and the check must still see the dash.
     @Test func aDashWithACombiningMarkIsStillAFlag() {
-        #expect(refusal(check(name: "-\u{301}n")) == .nameFlag)
-        #expect(refusal(check(prompt: "-\u{301}x")) == .promptFlag)
+        expectEqual(refusal(check(name: "-\u{301}n")), .nameFlag)
+        expectEqual(refusal(check(prompt: "-\u{301}x")), .promptFlag)
         #expect(refusal(check(cwd: "/\u{301}a")) == nil)
     }
 
@@ -109,9 +110,9 @@ struct NewSessionSpecTests {
         func text(_ count: Int) -> String { String(repeating: unit, count: count) }
         let longest = NewSessionSpec.maxName
         #expect(refusal(check(name: text(longest))) == nil)
-        #expect(refusal(check(name: text(longest + 1))) == .nameTooLong)
+        expectEqual(refusal(check(name: text(longest + 1))), .nameTooLong)
         #expect(refusal(check(prompt: text(InputPlan.maxText))) == nil)
-        #expect(refusal(check(prompt: text(InputPlan.maxText + 1))) == .promptTooLong)
+        expectEqual(refusal(check(prompt: text(InputPlan.maxText + 1))), .promptTooLong)
     }
 
     // The limit counts the prompt after the clean and the trim.
@@ -134,9 +135,9 @@ struct NewSessionSpecTests {
             (.dirMissing, "This folder doesn't exist."),
             (.noGit, "This folder isn't in a git repository, so it can't use a worktree."),
         ]
-        for (refusal, text) in texts { #expect(refusal.message == text) }
-        #expect(NewSessionRules.reasonChecking == "Checking the folder...")
-        #expect(NewSessionRules.reasonCheckFailed == "Bifrost couldn't check this folder.")
+        for (refusal, text) in texts { expectEqual(refusal.message, text) }
+        expectEqual(NewSessionRules.reasonChecking, "Checking the folder...")
+        expectEqual(NewSessionRules.reasonCheckFailed, "Bifrost couldn't check this folder.")
     }
 }
 
@@ -151,10 +152,10 @@ struct ClaudeCommandTests {
         // A broken parse finds few names.
         #expect(names.count > 15)
         #expect(Set(["stop", "kill", "update", "upgrade", "rm"]).isSubset(of: names))
-        #expect(names.filter { !NewSessionRules.claudeCommands.contains($0) } == [])
+        expectEqual(names.filter { !NewSessionRules.claudeCommands.contains($0) }, [])
         let kept = ["config", "migrate-installer", "help"]
         #expect(Set(kept).isSubset(of: NewSessionRules.claudeCommands))
-        #expect(Set(NewSessionRules.claudeCommands).count == NewSessionRules.claudeCommands.count)
+        expectEqual(Set(NewSessionRules.claudeCommands).count, NewSessionRules.claudeCommands.count)
     }
 
     @Test func theParseReadsTheHelpForm() {
@@ -169,7 +170,7 @@ struct ClaudeCommandTests {
             Examples:
               claude agents
             """
-        #expect(helpCommands(help) == ["mcp", "install", "stop", "kill"])
+        expectEqual(helpCommands(help), ["mcp", "install", "stop", "kill"])
     }
 
     @Test(arguments: ["update", " help ", "stop", "kill", "rc", "rm", "migrate-installer"])
@@ -204,7 +205,16 @@ struct WorktreeNameTests {
             ("ÀÉÎ", "session"),
         ])
     func aNameThatGitAccepts(name: String, expected: String) {
-        #expect(NewSessionRules.worktreeName(name) == expected)
+        expectEqual(NewSessionRules.worktreeName(name), expected)
+    }
+
+    // The number of a name that's taken fits in the limit too.
+    @Test func aNumberGoesOnTheEnd() {
+        expectEqual(NewSessionRules.worktreeName("Fix login", number: 2), "fix-login-2")
+        expectEqual(NewSessionRules.worktreeName("À", number: 10), "session-10")
+        let long = String(repeating: "a", count: 60)
+        expectEqual(
+            NewSessionRules.worktreeName(long, number: 2), String(repeating: "a", count: 38) + "-2")
     }
 }
 
@@ -212,14 +222,15 @@ struct WorktreeNameTests {
 struct ModelOptionTests {
     @Test func theDialogNamesTheEmptyChoiceDefault() {
         let choices = NewSessionRules.modelChoices
-        #expect(choices.map { $0.value } == [.standard, .opus, .sonnet, .haiku])
-        #expect(choices.map { $0.label } == ["Default", "Opus", "Sonnet", "Haiku"])
+        expectEqual(choices.map { $0.value }, [.standard, .fable, .opus, .sonnet, .haiku])
+        expectEqual(choices.map { $0.label }, ["Default", "Fable", "Opus", "Sonnet", "Haiku"])
     }
 
     @Test func aSettingsSelectNamesTheEmptyChoiceTheClaudeCodeDefault() {
         let options = NewSessionRules.modelOptions()
-        #expect(options.map { $0.value } == [.standard, .opus, .sonnet, .haiku])
-        #expect(options.map { $0.label } == ["Claude Code default", "Opus", "Sonnet", "Haiku"])
+        expectEqual(options.map { $0.value }, [.standard, .fable, .opus, .sonnet, .haiku])
+        expectEqual(
+            options.map { $0.label }, ["Claude Code default", "Fable", "Opus", "Sonnet", "Haiku"])
     }
 }
 
@@ -227,11 +238,12 @@ struct ModelOptionTests {
 struct ModelChoiceOfAnIDTests {
     // The model of a transcript or a usage line gives the model choice of its family.
     @Test func aModelIDGivesItsModelChoice() {
-        #expect(ModelChoice(modelID: "claude-opus-5-5") == .opus)
-        #expect(ModelChoice(modelID: "opus[1m]") == .opus)
-        #expect(ModelChoice(modelID: "claude-sonnet-4-6-20260101") == .sonnet)
-        #expect(ModelChoice(modelID: "Haiku") == .haiku)
-        #expect(ModelChoice(modelID: "claude-fable-5-2") == nil)
+        expectEqual(ModelChoice(modelID: "claude-opus-5-5"), .opus)
+        expectEqual(ModelChoice(modelID: "opus[1m]"), .opus)
+        expectEqual(ModelChoice(modelID: "claude-sonnet-4-6-20260101"), .sonnet)
+        expectEqual(ModelChoice(modelID: "Haiku"), .haiku)
+        expectEqual(ModelChoice(modelID: "claude-fable-5-2"), .fable)
+        #expect(ModelChoice(modelID: "claude-other-5-2") == nil)
         #expect(ModelChoice(modelID: "gpt-opus") == nil)
         #expect(ModelChoice(modelID: "") == nil)
     }

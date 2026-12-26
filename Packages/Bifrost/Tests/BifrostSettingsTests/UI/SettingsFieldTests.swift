@@ -17,12 +17,12 @@ struct SettingsFieldTests {
         let p = try await SettingsParts()
         let escalation = SettingsRowID.general(.escalation)
         let flash = SettingsRowID.general(.rowFlash)
-        #expect(await p.model.save(escalation) { $0.escalationMinutes = 500 }.value == false)
+        await expectEqual(p.model.save(escalation) { $0.escalationMinutes = 500 }.value, false)
         #expect(await p.model.save(flash) { $0.rowFlash = false }.value)
         let reason = SettingsError.refused(.field(.escalationMinutes)).message
-        #expect(p.model.error(of: escalation) == reason)
+        expectEqual(p.model.error(of: escalation), reason)
         #expect(p.model.error(of: flash) == nil)
-        #expect(p.store.settings.escalationMinutes == 10)
+        expectEqual(p.store.settings.escalationMinutes, 10)
         #expect(await p.model.save(escalation) { $0.escalationMinutes = 20 }.value)
         #expect(p.model.error(of: escalation) == nil)
     }
@@ -41,8 +41,68 @@ struct SettingsFieldTests {
         editor.selectAll(nil)
         editor.insertText("12", replacementRange: NSRange(location: NSNotFound, length: 0))
         await s.model.saveAndClose()
-        #expect(s.store.settings.snapDistance == 12)
+        expectEqual(s.store.settings.snapDistance, 12)
         #expect(!s.parts.isOpen)
+    }
+
+    // Esc went on to the window, whose close then added what you were giving up.
+    @Test(arguments: [
+        (SettingsPage.pullRequests, ReviewsSection.folderFieldLabel, "~/.foo"),
+        (.pullRequests, ReviewsSection.ignoreFieldLabel, "example/pay"),
+        (.sessions, SlashSection.fieldLabel, "/review"),
+    ])
+    func escGivesUpWhatWouldBeAdded(page: SettingsPage, label: String, text: String) async throws {
+        let s = try await ShownSettings(page)
+        defer { s.close() }
+        let before = s.store.settings
+        let field = try #require(await s.field(label))
+        let editor = try #require(s.type(text, into: field))
+        let escape = #selector(NSResponder.cancelOperation(_:))
+        func takesEscape() -> Bool? {
+            field.delegate?.control?(field, textView: editor, doCommandBy: escape)
+        }
+        expectEqual(takesEscape(), true)
+        #expect(await waitUntil { editor.string.isEmpty })
+        // With nothing typed it's the window's.
+        expectEqual(takesEscape(), false)
+        #expect(await s.model.saveAndClose())
+        expectEqual(s.store.settings, before)
+    }
+
+    // Esc puts the saved value back, and with nothing typed it's the window's, which closes.
+    @Test func escInAnUnchangedFieldIsTheWindows() async throws {
+        let s = try await ShownSettings(.appearance)
+        defer { s.close() }
+        let field = try #require(await s.field("Terminal font family"))
+        let escape = #selector(NSResponder.cancelOperation(_:))
+        #expect(s.window.makeFirstResponder(field))
+        let editor = try #require(s.window.firstResponder as? NSTextView)
+        func takesEscape() -> Bool? {
+            field.delegate?.control?(field, textView: editor, doCommandBy: escape)
+        }
+        expectEqual(takesEscape(), false)
+        s.type("Menlo", into: field)
+        expectEqual(takesEscape(), true)
+        #expect(await waitUntil { editor.string == "SF Mono" })
+        expectEqual(takesEscape(), false)
+    }
+
+    // A text whose write failed is still in its field, so the field shows that it isn't saved, as
+    // one with a refused text does. In a row with two fields that says which one it is.
+    @Test func aTextWhoseWriteFailedIsMarked() async throws {
+        let s = try await ShownSettings(.appearance)
+        defer { s.close() }
+        // Nothing can be written over a folder.
+        let file = s.parts.folder.url.appending(path: "settings.json")
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        let row = SettingsRowID.general(.font)
+        let field = try #require(await s.field("Terminal font family"))
+        s.type("Menlo", into: field)
+        #expect(s.window.makeFirstResponder(s.other))
+        #expect(await waitUntil { s.model.refusedField(in: row) == "Terminal font family" })
+        let reason = try #require(s.model.error(of: row))
+        expectEqual(s.model.errorText(of: row), SettingsModel.notSaved(reason))
+        expectEqual(field.stringValue, "Menlo")
     }
 
     // While the close waits, the text fields are off. They are on again after it.

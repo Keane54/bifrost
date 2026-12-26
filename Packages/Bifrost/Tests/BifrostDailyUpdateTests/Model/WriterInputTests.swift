@@ -1,4 +1,5 @@
 import BifrostFoundation
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -34,17 +35,17 @@ struct WriterInputTests {
             #expect(!text.contains(secret), "\(secret)")
         }
         let fields = try object(text)
-        #expect(fields["words"] == .int(60))
+        expectEqual(fields["words"], .int(60))
         let work = try #require(fields["work"]?.array?.first?.object)
-        #expect(work["id"] == "w1")
-        #expect(work["state"] == "Ready for test")
-        #expect(
-            work["facts"]
-                == .object([
-                    "implemented": "unknown", "pushed": "yes", "in_review": "unknown",
-                    "reviewed": "unknown", "merged": "yes", "released": "no",
-                    "confirmed": "unknown",
-                ]))
+        expectEqual(work["id"], "w1")
+        expectEqual(work["state"], "Ready for test")
+        expectEqual(
+            work["facts"],
+            .object([
+                "implemented": "unknown", "pushed": "yes", "in_review": "unknown",
+                "reviewed": "unknown", "merged": "yes", "released": "no",
+                "confirmed": "unknown",
+            ]))
     }
 
     // The description of how they write is enough by itself. Else the newest and the shortest go.
@@ -55,14 +56,14 @@ struct WriterInputTests {
             WriterInput(.draft, settings: settings, areas: [areaOne], pieces: [], isLonger: true)
         }
         // The newest is the shortest as well, so the next newest goes with it.
-        #expect(input(own).examples == ["Nothing today.", "The newest."])
+        expectEqual(input(own).examples, ["Nothing today.", "The newest."])
         own.allExamples.append("One more, and it's the newest now.")
-        #expect(input(own).examples == ["One more, and it's the newest now.", "The newest."])
-        #expect(input(own).words == 120)
+        expectEqual(input(own).examples, ["One more, and it's the newest now.", "The newest."])
+        expectEqual(input(own).words, 120)
         own.style = "Short and friendly."
         let text = input(own).text(rules: "")
         #expect(input(own).examples.isEmpty)
-        #expect(try object(text)["how_you_write"] == "Short and friendly.")
+        try expectEqual(object(text)["how_you_write"], "Short and friendly.")
         #expect(try object(text)["examples"] == nil)
     }
 
@@ -74,7 +75,7 @@ struct WriterInputTests {
         #expect(picked[0].hasSuffix("newest one."))
         #expect(picked.map(\.count).reduce(0, +) <= WriterInput.maxExamples)
         let link = "See [the board](https://example.com/x) now."
-        #expect(WriterInput.pick([link]) == ["See the board now."])
+        expectEqual(WriterInput.pick([link]), ["See the board now."])
     }
 
     @Test func anAnswerHasEveryAreaAndHeadingOnce() throws {
@@ -85,9 +86,9 @@ struct WriterInputTests {
             pieces: [piece("a"), piece("b", area: nil)], isLonger: false)
         let good = writerReply([[("I've added it — **today**.", ["w1"])], [("Nothing", [])]])
         let answer = try #require(WriterAnswer("```json\n\(good)\n```", input: input))
-        #expect(answer.sentences["area-1"]?.map(\.text) == ["I've added it - today.", "Nothing"])
-        #expect(answer.sentences["area-1"]?.map(\.work) == [["a"], []])
-        #expect(answer.sentences["area-1"]?.map(\.heading) == [0, 1])
+        expectEqual(answer.sentences["area-1"]?.map(\.text), ["I've added it - today.", "Nothing"])
+        expectEqual(answer.sentences["area-1"]?.map(\.work), [["a"], []])
+        expectEqual(answer.sentences["area-1"]?.map(\.heading), [0, 1])
         for bad in [
             "No JSON at all.", writerReply([[("One heading.", ["w1"])]]),
             writerReply([[("x", ["w9"])], [("Nothing", [])]]),

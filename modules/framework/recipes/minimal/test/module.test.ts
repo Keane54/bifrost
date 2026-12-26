@@ -1,24 +1,8 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
-
-import { bundle } from '@bifrost-modules/module-framework/build'
-import { refusalTexts, runModule, sampleAnswers } from '@bifrost-modules/module-framework/testing'
-import { beforeAll, expect, test } from 'vitest'
-
-const root = join(import.meta.dirname, '..')
-const read = (file: string) => JSON.parse(readFileSync(join(root, file), 'utf8'))
-const manifest = read('bifrost-module.json')
-const sample = read('sample-data.json')
-
-let code: string
-beforeAll(async () => {
-  code = await bundle({ root })
-})
+import { openModule, refuse } from '@bifrost-modules/module-framework/testing'
+import { expect, test } from 'vitest'
 
 test('counts on from where it left off', async () => {
-  const answer = sampleAnswers(sample)
-  const run = runModule(code, { manifest, answer })
-  await run.settle()
+  const run = await openModule()
   run.find('Text', 'Count: 2')
   run.press(run.find('Button', 'Add one'))
   await run.settle()
@@ -26,23 +10,13 @@ test('counts on from where it left off', async () => {
   expect(run.errors).toEqual([])
   expect(run.refusals).toEqual([])
 
-  // The same answers again play the user opening the panel another time.
-  const later = runModule(code, { manifest, answer })
-  await later.settle()
+  // This plays the user opening the panel another time.
+  const later = await openModule({ after: run })
   later.find('Text', 'Count: 3')
 })
 
 test("says when it can't save the count", async () => {
-  const answer = sampleAnswers(sample)
-  const run = runModule(code, {
-    manifest,
-    answer: (name, args, context) => {
-      if (name === 'storage.set')
-        throw { code: 'call-failed', message: refusalTexts['call-failed'] }
-      return answer(name, args, context)
-    },
-  })
-  await run.settle()
+  const run = await openModule({ answers: { 'storage.set': () => refuse('call-failed') } })
   run.press(run.find('Button', 'Add one'))
   await run.settle()
   run.find('ErrorLine', "Couldn't load or save the count.")
@@ -50,16 +24,13 @@ test("says when it can't save the count", async () => {
 })
 
 test("never counts on from 0 when there's a count it hasn't loaded", async () => {
-  const answer = sampleAnswers({ ...sample, storage: { count: 50 } })
   let busy = true
-  const run = runModule(code, {
-    manifest,
-    answer: (name, args, context) => {
-      if (busy) throw { code: 'too-fast', message: refusalTexts['too-fast'] }
-      return answer(name, args, context)
+  const run = await openModule({
+    sample: { version: 1, storage: { count: 50 } },
+    answers: {
+      'storage.get': (_args, _context, fromSample) => (busy ? refuse('too-fast') : fromSample()),
     },
   })
-  await run.settle()
   run.find('Loading')
   expect(() => run.find('Button')).toThrow()
 

@@ -50,7 +50,7 @@ struct AttachClientTests {
             pid: 61, started: start(100), argument: .idStart("d00d0000"), app: nil)
         // The two clients of the app are not clients of a terminal, and the other commands are
         // not clients.
-        #expect(clients == [inWarp, inTmux])
+        expectEqual(clients, [inWarp, inTmux])
     }
 
     @Test func noProcessGivesNoClient() {
@@ -72,7 +72,7 @@ struct AttachClientTests {
             ([" /opt/claude ", "attach", "b72dc96f"], .some(.idStart("b72dc96f"))),
         ])
     func argument(arguments: [String], expected: AttachArgument?) {
-        #expect(AttachClient.argument(of: arguments) == expected)
+        expectEqual(AttachClient.argument(of: arguments), expected)
     }
 
     @Test(
@@ -102,7 +102,7 @@ struct AttachClientTests {
             11: client("b72dc96f", ppid: 10),
         ]
         #expect(table.attachClients(own: 10).isEmpty)
-        #expect(table.attachClients(own: 0).map(\.pid) == [11])
+        expectEqual(table.attachClients(own: 0).map(\.pid), [11])
     }
 }
 
@@ -130,8 +130,8 @@ struct AttachAppTests {
         var r = running()
         let changed = r.applyAttachClients([clientOf(.idStart("aaaaaaaa"))])
         #expect(changed)
-        #expect(r.terminalOf("aaaaaaaa-1111") == warp)
-        #expect(r.row("aaaaaaaa-1111")?.terminalApp == "Warp")
+        expectEqual(r.terminalOf("aaaaaaaa-1111"), warp)
+        expectEqual(r.row("aaaaaaaa-1111")?.terminalApp, "Warp")
         #expect(r.terminalOf("bbbbbbbb-2222") == nil)
         #expect(r.row("bbbbbbbb-2222")?.terminalApp == nil)
         // The same scan again changes nothing.
@@ -147,13 +147,13 @@ struct AttachAppTests {
             // A newer client with no app (tmux) does not hide the newest app.
             clientOf(.idStart("aaaaaaaa"), pid: 42, started: start(300), app: nil),
         ])
-        #expect(r.terminalOf("aaaaaaaa-1111") == iterm)
+        expectEqual(r.terminalOf("aaaaaaaa-1111"), iterm)
         // Two clients with the same start: the higher PID wins.
         r.applyAttachClients([
             clientOf(.idStart("aaaaaaaa"), pid: 44, started: start(100), app: warp),
             clientOf(.idStart("aaaaaaaa"), pid: 43, started: start(100), app: iterm),
         ])
-        #expect(r.terminalOf("aaaaaaaa-1111") == warp)
+        expectEqual(r.terminalOf("aaaaaaaa-1111"), warp)
     }
 
     // A client in tmux gives no app, but the session is open in a terminal all the same.
@@ -161,11 +161,11 @@ struct AttachAppTests {
         var r = running()
         let changed = r.applyAttachClients([clientOf(.idStart("aaaaaaaa"), app: nil)])
         #expect(changed)
-        #expect(r.row("aaaaaaaa-1111")?.inTerminal == true)
+        expectEqual(r.row("aaaaaaaa-1111")?.inTerminal, true)
         #expect(r.row("aaaaaaaa-1111")?.terminalApp == nil)
-        #expect(r.row("bbbbbbbb-2222")?.inTerminal == false)
+        expectEqual(r.row("bbbbbbbb-2222")?.inTerminal, false)
         r.applyAttachClients([])
-        #expect(r.row("aaaaaaaa-1111")?.inTerminal == false)
+        expectEqual(r.row("aaaaaaaa-1111")?.inTerminal, false)
     }
 
     @Test func aScanWithNoClientRemovesTheApp() {
@@ -182,11 +182,11 @@ struct AttachAppTests {
     @Test func theArgumentMatchesAnIDStartOrTheClaudeCodeName() {
         var r = running()
         r.applyAttachClients([clientOf(.name("fix login"))])
-        #expect(r.terminalOf("bbbbbbbb-2222") == warp)
+        expectEqual(r.terminalOf("bbbbbbbb-2222"), warp)
         r.applyAttachClients([clientOf(.idStart("aaaaaaaa-1111"))])
-        #expect(r.terminalOf("aaaaaaaa-1111") == warp)
+        expectEqual(r.terminalOf("aaaaaaaa-1111"), warp)
         r.applyAttachClients([clientOf(.idStart("bb"))])
-        #expect(r.terminalOf("bbbbbbbb-2222") == warp)
+        expectEqual(r.terminalOf("bbbbbbbb-2222"), warp)
     }
 
     // Claude Code refuses an argument of more than one session, and an external row has no
@@ -211,7 +211,7 @@ struct AttachAppTests {
         var r = registry()
         r.applyAgents([], sampledAt: 300, turn: 2)
         r.applyAllAgents([bg(pid: nil, status: .unknown)], complete: true, turn: 1)
-        #expect(r.row("s1")?.state == .parked)
+        expectEqual(r.row("s1")?.state, .parked)
         #expect(r.hasOwnedSession)
         r.applyAttachClients([clientOf(.idStart("aaaaaaaa"))])
         #expect(r.terminalOf("s1") == nil)

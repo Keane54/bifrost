@@ -17,7 +17,8 @@ package struct ReviewOutcome: Sendable, Equatable {
     // The text for the user only: what the PR does and what Claude checked. Bifrost never posts
     // it. A version 1 result has no note.
     package var note: String
-    // The body of the review. An empty text is no summary. An Approve has no summary.
+    // The body of the review. An empty text is no summary. An Approve can only have one when
+    // you've reviewed the PR before.
     package var summary: String
     // Each finding of the review, of all kinds, in the order of the file.
     package var findings: [Finding]
@@ -92,7 +93,8 @@ package enum ReviewResult {
         "version", "pr", "headSha", "recommendation", "why", "summary", "comments",
     ]
     private static let findingKeys: Set = [
-        "kind", "path", "line", "side", "startLine", "startSide", "body",
+        "kind", "path", "line", "side", "startLine", "startSide", "body", "earlier",
+        "rule",
     ]
     private static let findingNeeds = ["kind", "body"]
     private static let placeKeys = ["path", "line", "side", "startLine", "startSide"]
@@ -141,8 +143,9 @@ package enum ReviewResult {
         let (recommendation, reason) = try header(fields, input)
         let note = try noteOf(fields["note"])
         let summary = try summaryOf(fields["summary"])
-        if recommendation == .approve && !summary.isEmpty {
-            throw ResultRefusal("an Approve recommendation has a summary")
+        // Only a point of an earlier review that's still open is worth a text with an approval.
+        if recommendation == .approve && !summary.isEmpty && input.lastReview == nil {
+            throw ResultRefusal("an Approve recommendation of a first review has a summary")
         }
         guard let items = fields["findings"]?.array else {
             throw ResultRefusal("the findings field is not a list")
@@ -152,7 +155,11 @@ package enum ReviewResult {
         }
         var findings: [Finding] = []
         for (index, item) in items.enumerated() {
-            findings.append(try finding(item, number: index + 1, diff: input.diff))
+            findings.append(input.named(try finding(item, number: index + 1, diff: input.diff)))
+        }
+        if recommendation != .requestChanges && findings.contains(where: input.asksForChanges) {
+            throw ResultRefusal(
+                "a finding is a bug, but the recommendation is \(name(recommendation))")
         }
         if recommendation != .approve && summary.isEmpty && !findings.aboveNits {
             throw ResultRefusal("a \(name(recommendation)) recommendation has no text")
@@ -310,16 +317,19 @@ package enum ReviewResult {
         return summary.trimmed().isEmpty ? "" : summary
     }
 
-    // One finding: a kind, a place with the rules of a line comment or no place (a finding on
-    // the whole PR), and a body with no control character other than a line break or a tab.
-    // onDiff is true when a hunk of the diff of the round shows the place.
+    // One finding: a kind, a place with the rules of a line comment or no place (a finding on the
+    // whole PR), and a body with no control character other than a line break or a tab. onDiff is
+    // true when a hunk of the diff of the round shows the place. A null in the place is as if it
+    // weren't there, as the agent can copy it from an earlier finding (EarlierFinding.json).
+    // Whatever earlier and rule hold never refuses the file: one that isn't an ID is no ID.
     private static func finding(_ value: JSONValue, number n: Int, diff: [DiffFile])
         throws(ResultRefusal) -> Finding
     {
         let item = "finding \(n)"
-        guard let fields = value.object else {
+        guard let all = value.object else {
             throw ResultRefusal("\(item) is not a JSON object")
         }
+        let fields = all.filter { $0.value != .null || !placeKeys.contains($0.key) }
         if let problem = keyProblem(fields, allowed: findingKeys, needed: findingNeeds, missing: {
             "\(item) has no \($0) field"
         }) {
@@ -340,7 +350,9 @@ package enum ReviewResult {
             throw ResultRefusal("the body of \(item) has a control character")
         }
         let onDiff = place.map { DiffLines.shows(diff, $0.comment(body)) } ?? false
-        return Finding(kind: kind, place: place, body: body, onDiff: onDiff)
+        return Finding(
+            kind: kind, place: place, body: body, onDiff: onDiff,
+            earlier: fields["earlier"]?.string, rule: fields["rule"]?.string)
     }
 
     // One comment of a version 1 file: a place and a body that is not empty, with no control

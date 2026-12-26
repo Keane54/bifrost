@@ -1,5 +1,6 @@
 // The texts of Settings > Modules, as the user approved them with the mockups on 2026-11-30,
 // 2026-12-01 and 2026-12-07, and the short form of a module's folder that its row shows.
+import BifrostSessions
 
 package enum ModulesRows {
     package static let developerModeHint =
@@ -10,6 +11,13 @@ package enum ModulesRows {
     package static let openButton = "Open"
     package static let reloadButton = "Reload"
     package static let removeButton = "Remove"
+    package static func removeConfirm(_ name: String) -> ConfirmText {
+        ConfirmText(
+            title: "Remove \(name)?",
+            body: "Deletes the module's permissions, job settings and stored data. This can't be "
+                + "undone.",
+            confirm: "Remove")
+    }
     // The folder picker that Load from folder… opens. It's the system's own panel, so only its
     // message and its button are Bifrost's.
     package static let pickerMessage =
@@ -32,8 +40,7 @@ package enum ModulesRows {
     // What a copy says that has a host but not the lock on the modules' files: another copy of
     // Bifrost has it, or it couldn't be taken, with the reason at the end.
     package static let otherCopyHint =
-        "Modules were running in another copy of Bifrost when this one opened. Quit that one if "
-        + "it's still open, then open this one again to use them here."
+        "Modules are in use by another copy of Bifrost. Quit that copy, then reopen this one."
     package static func notLockedHint(_ reason: String) -> String {
         "Modules are off, because Bifrost couldn't check whether another copy is running them. "
             + "Quit any other copy, then open this one again. \(reason)"
@@ -115,11 +122,9 @@ package enum ModulesRows {
     package static let chooseChannels = "Choose channels…"
     // The same line while the module has channels it can't read now: Slack isn't connected, or it's
     // connected to a workspace the user hasn't chosen any in.
-    package static let channelsWaiting =
-        "The channels you chose come back when you reconnect to their workspace."
+    package static let channelsWaiting = "Reconnect the workspace to use the chosen channels."
     package static let channelsElsewhere =
-        "No channels chosen in this workspace yet. The ones you chose in another workspace come "
-        + "back when you reconnect to it."
+        "No channels chosen in this workspace. Those from another workspace are kept."
 
     package static func channels(_ names: [String]) -> String {
         names.isEmpty ? noChannels : "Channels: " + names.map { "#\($0)" }.joined(separator: ", ")

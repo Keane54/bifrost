@@ -1,5 +1,6 @@
 // The texts of the status icon of the Selected Item panel (docs/behaviour/actions.md, "The
 // Selected Item panel"): the lines in order, and the kind of the icon.
+import BifrostTestSupport
 import Testing
 
 @testable import BifrostSessions
@@ -13,37 +14,37 @@ private func texts(
 @Suite("the status texts")
 struct StatusTextsTests {
     @Test func noTextGivesNoLineAndNoIcon() {
-        #expect(texts() == StatusTexts(lines: [], kind: nil))
+        expectEqual(texts(), StatusTexts(lines: [], kind: nil))
     }
 
     @Test func aNoticeGivesTheInfoIcon() {
-        #expect(texts(notice: "Done.") == StatusTexts(lines: ["Done."], kind: .info))
+        expectEqual(texts(notice: "Done."), StatusTexts(lines: ["Done."], kind: .info))
     }
 
     @Test func aSendLineThatIsNotAFailureGivesTheInfoIcon() {
-        #expect(texts(sendLine: "Sending...") == StatusTexts(lines: ["Sending..."], kind: .info))
+        expectEqual(texts(sendLine: "Sending..."), StatusTexts(lines: ["Sending..."], kind: .info))
     }
 
     @Test func anErrorOfTheActionsGivesTheErrorIcon() {
-        #expect(texts(error: "Bad.").kind == .error)
+        expectEqual(texts(error: "Bad.").kind, .error)
     }
 
     @Test func aFailedSendGivesTheErrorIcon() {
-        #expect(
-            texts(sendLine: "No send.", sendFailed: true)
-                == StatusTexts(lines: ["No send."], kind: .error))
+        expectEqual(
+            texts(sendLine: "No send.", sendFailed: true),
+            StatusTexts(lines: ["No send."], kind: .error))
         // A failure with no line is not an error.
-        #expect(texts(notice: "N", sendFailed: true).kind == .info)
+        expectEqual(texts(notice: "N", sendFailed: true).kind, .info)
     }
 
     @Test func theLinesAreTheErrorThenTheNoticeThenTheSendLine() {
         let all = texts(error: "E", notice: "N", sendLine: "S")
-        #expect(all == StatusTexts(lines: ["E", "N", "S"], kind: .error))
-        #expect(all.text == "E\nN\nS")
+        expectEqual(all, StatusTexts(lines: ["E", "N", "S"], kind: .error))
+        expectEqual(all.text, "E\nN\nS")
     }
 
     @Test func anEmptyTextIsNoLine() {
-        #expect(texts(error: "", notice: "", sendLine: "") == StatusTexts(lines: [], kind: nil))
+        expectEqual(texts(error: "", notice: "", sendLine: ""), StatusTexts(lines: [], kind: nil))
         #expect(texts(error: "", sendLine: "", sendFailed: true).kind == nil)
     }
 }

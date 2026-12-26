@@ -40,17 +40,18 @@ struct OutboxRulesTests {
         let outbox = OutboxRules.plan(
             outcome, order: ids, full: try Self.full(head), seen: [:], head: head,
             mergeBase: head, startedAt: Rows.now, signed: true)
-        #expect(
-            outbox.posts.map(\.id) == [
+        expectEqual(
+            outbox.posts.map(\.id),
+            [
                 "commit", "push", "reply:PRRT_1", "resolve:PRRT_1", "comment:IC_1", "rerequest",
             ])
         #expect(outbox.posts.allSatisfy { $0.state == .todo })
-        #expect(outbox.posts[1].write == .push(commit: nil, signed: true))
-        #expect(
-            outbox.posts[4].write
-                == .comment(
-                    item: ids[2], quote: "> Can @\u{200B}user-c look?\n> Line 2.",
-                    text: "It stays.", by: nil, comment: nil))
+        expectEqual(outbox.posts[1].write, .push(commit: nil, signed: true))
+        expectEqual(
+            outbox.posts[4].write,
+            .comment(
+                item: ids[2], quote: "> Can @\u{200B}user-c look?\n> Line 2.",
+                text: "It stays.", by: nil, comment: nil))
     }
 
     // A "Fixed by" text waits for the push: it names the fix commit, or the commit that GitHub
@@ -74,15 +75,15 @@ struct OutboxRulesTests {
             ])
         #expect(OutboxRules.body(of: outbox.posts[2], in: outbox) == nil)
         outbox.posts[1].state = .done
-        #expect(OutboxRules.body(of: outbox.posts[2], in: outbox) == "Fixed by \(fix.short)")
+        expectEqual(OutboxRules.body(of: outbox.posts[2], in: outbox), "Fixed by \(fix.short)")
         outbox.posts[1].write = .push(commit: made, signed: true)
-        #expect(OutboxRules.body(of: outbox.posts[2], in: outbox) == "Fixed by \(made.short)")
+        expectEqual(OutboxRules.body(of: outbox.posts[2], in: outbox), "Fixed by \(made.short)")
         outbox.posts[1].state = .sending
         OutboxRules.dropFix(&outbox)
-        #expect(
-            outbox.posts.map(\.state) == [.dropped, .dropped, .dropped, .dropped, .todo, .todo])
+        expectEqual(
+            outbox.posts.map(\.state), [.dropped, .dropped, .dropped, .dropped, .todo, .todo])
         #expect(OutboxRules.counts(outbox) == (0, 2))
-        #expect(OutboxRules.openItems(outbox) == [one, two])
+        expectEqual(OutboxRules.openItems(outbox), [one, two])
     }
 
     // A sent reply is the comment of the viewer with the same text, made at most five minutes
@@ -98,7 +99,7 @@ struct OutboxRulesTests {
         ]
         let found = OutboxRules.sentComment(
             "We keep it.", in: comments, viewer: Rows.viewer.uppercased(), since: start)
-        #expect(found?.id == (try ReviewData.node("C_NEW")))
+        expectEqual(found?.id, (try ReviewData.node("C_NEW")))
     }
 
     // A reply sends its text without AI credit, and one that was nothing but credit sends
@@ -113,9 +114,9 @@ struct OutboxRulesTests {
         ]
         let outbox = Outbox(
             headSHA: head, mergeBase: head, startedAt: Rows.at(-10), seen: [:], posts: posts)
-        #expect(OutboxRules.body(of: posts[0], in: outbox) == "We keep it.")
-        #expect(OutboxRules.sentForms(of: posts[0], in: outbox) == ["We keep it.", stored])
-        #expect(OutboxRules.sentForms(of: posts[1], in: outbox) == ["Plain."])
+        expectEqual(OutboxRules.body(of: posts[0], in: outbox), "We keep it.")
+        expectEqual(OutboxRules.sentForms(of: posts[0], in: outbox), ["We keep it.", stored])
+        expectEqual(OutboxRules.sentForms(of: posts[1], in: outbox), ["Plain."])
         #expect(OutboxRules.body(of: posts[2], in: outbox) == nil)
     }
 
@@ -157,9 +158,9 @@ struct OutboxRulesTests {
             ])
         var state = PRState()
         let handled = OutboxRules.settle(&state, outbox, now: Rows.now)
-        #expect(handled == [ids[0]])
-        #expect(state.handled[ids[0]] == Handled(at: Rows.now, lastReplyAt: Rows.at(-60)))
-        #expect(state.held == [ids[1]])
+        expectEqual(handled, [ids[0]])
+        expectEqual(state.handled[ids[0]], Handled(at: Rows.now, lastReplyAt: Rows.at(-60)))
+        expectEqual(state.held, [ids[1]])
         #expect(!OutboxRules.commitOpen(outbox))
         var committing = outbox
         committing.posts.insert(
@@ -189,7 +190,7 @@ struct OutboxRulesTests {
         #expect(OutboxRules.pushedHead(outbox) == nil)
         outbox.posts[1] = OutboxPost(
             id: OutboxRules.pushID, state: .done, write: .push(commit: merged, signed: false))
-        #expect(OutboxRules.pushedHead(outbox) == merged)
+        expectEqual(OutboxRules.pushedHead(outbox), merged)
         outbox.posts[1].state = .dropped
         #expect(OutboxRules.pushedHead(outbox) == nil)
         outbox.posts.removeLast()
@@ -215,48 +216,49 @@ struct OutboxRulesTests {
             startedAt: Rows.now, signed: true)
         #expect(outbox.applying && !outbox.own && outbox.seen == seen)
         #expect(outbox.headSHA == base && outbox.mergeBase == base)
-        #expect(
-            outbox.posts.map(\.id) == [
+        expectEqual(
+            outbox.posts.map(\.id),
+            [
                 "commit", "push", "reply:PRRT_1", "resolve:PRRT_1", "comment:IC_1", "rerequest",
             ])
-        #expect(outbox.posts.map(\.state) == [.done, .todo, .todo, .todo, .todo, .todo])
-        #expect(
-            outbox.posts[0].write
-                == .commit(paths: change.paths, message: change.message, commit: held))
-        #expect(outbox.posts[1].write == .push(commit: nil, signed: true))
-        #expect(outbox.posts[2].write == .reply(item: ids[0], text: nil, by: nil, comment: nil))
-        #expect(
-            outbox.posts[4].write
-                == .comment(
-                    item: ids[1], quote: "> Can @\u{200B}user-c look?\n> Line 2.", text: nil,
-                    by: nil, comment: nil))
+        expectEqual(outbox.posts.map(\.state), [.done, .todo, .todo, .todo, .todo, .todo])
+        expectEqual(
+            outbox.posts[0].write,
+            .commit(paths: change.paths, message: change.message, commit: held))
+        expectEqual(outbox.posts[1].write, .push(commit: nil, signed: true))
+        expectEqual(outbox.posts[2].write, .reply(item: ids[0], text: nil, by: nil, comment: nil))
+        expectEqual(
+            outbox.posts[4].write,
+            .comment(
+                item: ids[1], quote: "> Can @\u{200B}user-c look?\n> Line 2.", text: nil,
+                by: nil, comment: nil))
         #expect(!OutboxRules.commitOpen(outbox))
         // The "Fixed by" text waits for the push, then names the held commit.
         #expect(OutboxRules.body(of: outbox.posts[2], in: outbox) == nil)
         var pushed = outbox
         pushed.posts[1] = OutboxPost(
             id: OutboxRules.pushID, state: .done, write: .push(commit: held, signed: false))
-        #expect(OutboxRules.body(of: pushed.posts[2], in: pushed) == "Fixed by \(held.short)")
+        expectEqual(OutboxRules.body(of: pushed.posts[2], in: pushed), "Fixed by \(held.short)")
 
         let reply = OutboxRules.planApply(
             items: [ids[0]], change: nil, reply: "Thanks @user-b, it stays.",
             full: try Self.full(head), seen: [ids[0]: Rows.at(-120)], startedAt: Rows.now,
             signed: true)
         #expect(reply.applying && reply.headSHA == head && reply.mergeBase == head)
-        #expect(reply.posts.map(\.id) == ["reply:PRRT_1", "resolve:PRRT_1", "rerequest"])
-        #expect(
-            OutboxRules.body(of: reply.posts[0], in: reply) == "Thanks @\u{200B}user-b, it stays.")
+        expectEqual(reply.posts.map(\.id), ["reply:PRRT_1", "resolve:PRRT_1", "rerequest"])
+        expectEqual(
+            OutboxRules.body(of: reply.posts[0], in: reply), "Thanks @\u{200B}user-b, it stays.")
 
         var dropped = DroppedFields()
-        #expect(Outbox(stored: outbox.stored, dropped: &dropped) == outbox)
-        #expect(outbox.stored.object?["applying"] == .bool(true))
+        expectEqual(Outbox(stored: outbox.stored, dropped: &dropped), outbox)
+        expectEqual(outbox.stored.object?["applying"], .bool(true))
         var plain = outbox
         plain.applying = false
         #expect(plain.stored.object?["applying"] == nil)
         #expect(plain.stored.object?["stopped"] == nil)
         var stopped = outbox
         stopped.stopped = true
-        #expect(Outbox(stored: stopped.stored, dropped: &dropped) == stopped)
+        expectEqual(Outbox(stored: stopped.stored, dropped: &dropped), stopped)
         var damaged = outbox.stored.object ?? [:]
         damaged["applying"] = "yes"
         #expect(Outbox(stored: .object(damaged), dropped: &dropped) == nil)
@@ -273,9 +275,9 @@ struct OutboxRulesTests {
             items: ids, change: change, reply: nil, full: try Self.full(head), seen: seen,
             startedAt: Rows.now, signed: false,
             sent: [ids[1]: Rows.at(-20), try ReviewData.node("PRRT_7"): Rows.at(-90)])
-        #expect(again.startedAt == Rows.at(-20))
-        #expect(
-            again.posts.map(\.state) == [.done, .todo, .todo, .todo, .sending, .todo])
+        expectEqual(again.startedAt, Rows.at(-20))
+        expectEqual(
+            again.posts.map(\.state), [.done, .todo, .todo, .todo, .sending, .todo])
     }
 
     // An Apply of a held CI fix alone has the commit and the push and nothing else: it answers no
@@ -292,7 +294,7 @@ struct OutboxRulesTests {
         #expect(OutboxRules.applied(outbox).isEmpty)
         var pushed = outbox
         pushed.posts[1].state = .done
-        #expect(OutboxRules.applied(pushed) == [CIHold.item])
+        expectEqual(OutboxRules.applied(pushed), [CIHold.item])
     }
 
     // An applying outbox that drops holds no item. An item whose writes all went is handled, an
@@ -320,30 +322,30 @@ struct OutboxRulesTests {
             headSHA: head, mergeBase: head, startedAt: Rows.at(-10),
             seen: Dictionary(uniqueKeysWithValues: ids.map { ($0, Rows.at(-60)) }), posts: posts,
             applying: true)
-        #expect(OutboxRules.applied(try #require(state.outbox)) == [ids[0], ids[1]])
-        #expect(OutboxRules.maybeSent(try #require(state.outbox)) == [ids[3]])
+        expectEqual(OutboxRules.applied(try #require(state.outbox)), [ids[0], ids[1]])
+        expectEqual(OutboxRules.maybeSent(try #require(state.outbox)), [ids[3]])
         var round = state
         round.outbox?.applying = false
 
-        #expect(state.dropOutbox(now: Rows.now, hold: false) == [ids[0]])
+        expectEqual(state.dropOutbox(now: Rows.now, hold: false), [ids[0]])
         #expect(state.outbox == nil && state.held.isEmpty)
-        #expect(state.handled[ids[0]] == Handled(at: Rows.now, lastReplyAt: Rows.at(-60)))
-        #expect(Set(state.questions.keys) == [ids[2], ids[3]])
+        expectEqual(state.handled[ids[0]], Handled(at: Rows.now, lastReplyAt: Rows.at(-60)))
+        expectEqual(Set(state.questions.keys), [ids[2], ids[3]])
         #expect(state.questions[ids[2]]?.sentFrom == nil)
-        #expect(state.questions[ids[3]]?.sentFrom == Rows.at(-10))
+        expectEqual(state.questions[ids[3]]?.sentFrom, Rows.at(-10))
         // The stamp survives the file. A damaged one falls back to the question's own time, so
         // the next Apply still looks on GitHub before it posts, and the log names the field.
         let stamped = try #require(state.questions[ids[3]])
         var dropped = DroppedFields()
-        #expect(Question(stored: stamped.stored, dropped: &dropped) == stamped)
+        expectEqual(Question(stored: stamped.stored, dropped: &dropped), stamped)
         #expect(dropped.sorted.isEmpty)
         var fields = stamped.stored.object ?? [:]
         fields["sentFrom"] = "soon"
         let read = try #require(Question(stored: .object(fields), dropped: &dropped))
         #expect(read.sentFrom == stamped.at && read.ask == stamped.ask)
-        #expect(dropped.sorted == ["prs.questions.sentFrom"])
+        expectEqual(dropped.sorted, ["prs.questions.sentFrom"])
 
-        #expect(round.dropOutbox(now: Rows.now, hold: true) == [ids[0]])
+        expectEqual(round.dropOutbox(now: Rows.now, hold: true), [ids[0]])
         #expect(round.held == [ids[1], ids[2], ids[3]] && round.questions.count == 4)
     }
 }

@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 
 // The parse of the output of the claude plugin commands (docs/behaviour/live.md, The plugin
@@ -48,12 +47,6 @@ package enum PluginFailure: MessageError, Sendable, Equatable {
     // A marketplace of another program has the name of the marketplace of Bifrost. place is its
     // path, else the kind of its source.
     case foreignMarketplace(name: String, place: String)
-    // Bifrost cannot read the Claude Code settings file, so it does not look for the old hook
-    // install. reason is the text of the read. keptOldHooks: Remove did its plugin steps, and
-    // only the old hooks stay; else nothing changed.
-    case unreadableSettings(reason: String, keptOldHooks: Bool)
-    // The removal of the old hook install from the settings file failed.
-    case settingsEdit(IntegrationFailure)
     // The copy or the removal of the mod folder or of the skills folder failed.
     case folder(SyncFailure)
 
@@ -83,11 +76,6 @@ package enum PluginFailure: MessageError, Sendable, Equatable {
             // (cleanText).
             "A marketplace with the name \(name) already exists at "
                 + "\(cleanText(place)). Bifrost did not change it."
-        case .unreadableSettings(let reason, let keptOldHooks):
-            "Bifrost can't read ~/.claude/settings.json, so it "
-                + (keptOldHooks ? "didn't remove the old hooks. " : "didn't change anything. ")
-                + reason
-        case .settingsEdit(let failure): failure.message
         case .folder(let failure): failure.message
         }
     }
@@ -128,6 +116,13 @@ package struct PluginEntry: Sendable, Equatable {
         enabled = fields["enabled"] == .bool(true)
         folder = fields["readFromFolder"]?.string
         errors = fields["errors"]?.array?.compactMap(\.string) ?? []
+    }
+
+    // What Claude Code says about a plugin that it couldn't load, or nil when it did.
+    package var loadProblem: String? {
+        let reasons = errors.map { cleanText($0).trimmed() }.filter { !$0.isEmpty }
+        guard !reasons.isEmpty else { return nil }
+        return "Claude Code couldn't load the plugin. \(reasons.joined(separator: " "))"
     }
 }
 

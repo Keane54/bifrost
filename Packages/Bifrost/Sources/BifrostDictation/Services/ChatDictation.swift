@@ -9,9 +9,10 @@ import BifrostFoundation
 // - A hold reads the vim mode of Claude first. In vim mode, a dictated letter can run as a command,
 //   so dictation stays off and the held key types its text (docs/behaviour/dictation.md, Vim
 //   mode).
-// - The final text of an end is typed only when the end answers the stop of a key release. After an
+// - The final text of an end is typed only when the end answers the stop of a key release or the
+//   2-minute limit. The limit acts as a release, with a notice, as the key is still down. After an
 //   early stop, that end and all later events of that dictation do nothing. An end that answers no
-//   stop of this chat is an early stop too, for example at the 2-minute limit.
+//   stop of this chat is an early stop too.
 // - An early stop or an error stops the typer of the dictation. The typed text stays.
 // - The ready of the service opens no microphone: the service gives it before the engine tries. The
 //   first level or text is the good start: the chat listens from then. A refused start, or an
@@ -242,16 +243,21 @@ package final class ChatDictation {
         case .checking:
             phase = .idle
         case .starting, .downloading, .downloaded, .listening:
-            phase = .stopping
-            // Before the good start, the end types nothing.
-            if !goodStart { typer?.cancel() }
             service?.stop(chat: session)
-            closeTimer.start(after: Self.closeWait) { [weak self] in self?.closeWaitEnded() }
-            keyWaitPassed = false
-            keyTimer.start(after: Self.keyWait) { [weak self] in self?.keyWaitEnded() }
+            waitForEnd()
         }
         publish()
         pump()
+    }
+
+    // The service stops the dictation, and its end follows.
+    private func waitForEnd() {
+        phase = .stopping
+        // Before the good start, the end types nothing.
+        if !goodStart { typer?.cancel() }
+        closeTimer.start(after: Self.closeWait) { [weak self] in self?.closeWaitEnded() }
+        keyWaitPassed = false
+        keyTimer.start(after: Self.keyWait) { [weak self] in self?.keyWaitEnded() }
     }
 
     // Another key, a blur or a close during the hold.
@@ -539,6 +545,12 @@ package final class ChatDictation {
             if phase.early { hear() }
             guard case .listening = phase else { return }
             typer?.give(final: final, volatile: volatile, end: false, lastSent: tail)
+        case .timeLimit:
+            // The key went up already, so the end answers that release.
+            guard phase.holding else { return }
+            waitForEnd()
+            setNotice(.timeLimit, for: Self.serviceNoticeTime)
+            publish()
         case .end(let final):
             if case .stopping = phase {
                 if goodStart { typer?.give(final: final, volatile: "", end: true, lastSent: tail) }

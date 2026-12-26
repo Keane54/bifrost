@@ -39,7 +39,9 @@ export async function checkRecipe(recipe: string): Promise<void> {
     const folder = await moduleFrom(recipe, join(temp, name))
     await run(name, ['build'], folder)
     const results = join(temp, 'results.json')
-    await run(name, ['test', '--reporter=json', `--outputFile=${results}`], folder)
+    // The default reporter says what failed, in the output run passes on, and the JSON is counted.
+    const reporters = ['--reporter=default', '--reporter=json', `--outputFile.json=${results}`]
+    await run(name, ['test', ...reporters], folder)
     const { numTotalTests: total, numPassedTests: passed } = JSON.parse(
       readFileSync(results, 'utf8'),
     ) as { numTotalTests: number; numPassedTests: number }
@@ -86,7 +88,11 @@ async function run(name: string, args: string[], folder: string): Promise<void> 
   }
 }
 
-const everyRecipe = () => readdirSync(shipped).map(name => join(shipped, name))
+// Only the folders, as Finder can leave a .DS_Store beside them.
+const everyRecipe = () =>
+  readdirSync(shipped, { withFileTypes: true })
+    .filter(each => each.isDirectory())
+    .map(each => join(shipped, each.name))
 
 export async function checkRecipes(recipes = everyRecipe()): Promise<void> {
   // Every one finishes first, so none is cut off with its folder left behind.

@@ -23,21 +23,21 @@ struct ModuleHubLaterTests {
         defer { rig.remove() }
         let typo = LoadRefusal.manifest(.unknownPermission(laterPermission))
         let folder = try rig.moduleFolder("later", entries: [laterEntry()], code: "draw()")
-        #expect(await rig.hub.load(folder: folder) == typo)
+        await expectEqual(rig.hub.dev.load(folder: folder), typo)
         try rig.writeManifest(id: "ideas", in: folder)
-        #expect(await rig.hub.load(folder: folder) == nil)
+        #expect(await rig.hub.dev.load(folder: folder) == nil)
         try rig.writeManifest(id: "ideas", entries: [laterEntry()], in: folder)
-        #expect(await rig.hub.reload("ideas") == typo)
-        #expect(rig.hub.problem(of: "ideas") == typo)
+        await expectEqual(rig.hub.dev.reload("ideas"), typo)
+        expectEqual(rig.hub.problem(of: "ideas"), typo)
         #expect(!rig.log.values.contains { $0.contains("incompatible") })
         try rig.writeManifest(
             id: "ideas", entries: [laterEntry()], requires: laterRequires, in: folder)
-        guard case .needsNewerBifrost(let found)? = await rig.hub.reload("ideas") else {
+        guard case .needsNewerBifrost(let found)? = await rig.hub.dev.reload("ideas") else {
             Issue.record("The Reload wasn't incompatible")
             return
         }
-        #expect(found.unmet.map(\.capability) == ["slack"])
-        #expect(found.permissions == [laterPermission])
+        expectEqual(found.unmet.map(\.capability), ["slack"])
+        expectEqual(found.permissions, [laterPermission])
     }
 
     // An optional one loads, starts and says so in the Event log, and a Reload of the same
@@ -47,13 +47,13 @@ struct ModuleHubLaterTests {
         defer { rig.remove() }
         let folder = try rig.moduleFolder(
             "ideas", entries: [laterEntry(optional: true)], code: "draw()")
-        #expect(await rig.hub.load(folder: folder) == nil)
+        #expect(await rig.hub.dev.load(folder: folder) == nil)
         rig.hub.panelOpened(mainPanel)
         #expect(await waitUntil { rig.pids.count == 1 })
-        #expect(await rig.hub.reload("ideas") == nil)
+        #expect(await rig.hub.dev.reload("ideas") == nil)
         #expect(await waitUntil { rig.pids.count == 2 })
         let line = "ideas: calendar-read is optional and isn't available in this version."
-        #expect(rig.log.values.filter { $0 == line }.count == 1)
+        expectEqual(rig.log.values.filter { $0 == line }.count, 1)
     }
 
     // A module a later Bifrost installed with a permission it can't do without keeps its record
@@ -67,19 +67,20 @@ struct ModuleHubLaterTests {
         let next = rig.anotherHub(installs: true)
         defer { next.stopAll() }
         await next.waitForOpen()
-        #expect(next.modules.map(\.id) == ["demo"])
+        expectEqual(next.lists.modules.map(\.id), ["demo"])
         next.panelOpened(demoPanel)
         guard case .needsNewerBifrost(let found)? = next.notice(of: "demo") else {
             Issue.record("The start wasn't refused as incompatible")
             return
         }
-        #expect(found.permissions == [laterPermission])
+        expectEqual(found.permissions, [laterPermission])
         #expect(!rig.fake.started)
     }
 
     // An entry this build can't use never runs, whichever list it's in: it isn't one of the hub's
-    // modules, its panel says why without a host being spawned, no Load can take its id, and a
-    // Remove takes a dev one off its list.
+    // modules, its panel says why without a host being spawned, no Load can take its id, a Remove
+    // takes a dev one off its list, and an installed one keeps its panel as Developer mode goes
+    // off.
     @Test func aHeldModuleNeverStarts() async throws {
         let rig = try HubRig(afterCode: HubRig.recordPid, installs: true)
         defer { rig.remove() }
@@ -99,8 +100,8 @@ struct ModuleHubLaterTests {
         let next = rig.anotherHub(installs: true)
         defer { next.stopAll() }
         await next.waitForOpen()
-        #expect(next.modules.isEmpty)
-        #expect(next.heldDevModules.map(\.id) == ["ideas"])
+        #expect(next.lists.modules.isEmpty)
+        expectEqual(next.lists.heldDev.map(\.id), ["ideas"])
         for (id, panel) in [("demo", demoPanel), ("ideas", mainPanel)] {
             next.panelOpened(panel)
             guard case .needsNewerBifrost? = next.notice(of: id) else {
@@ -113,13 +114,15 @@ struct ModuleHubLaterTests {
             #expect(rig.log.values.contains(line))
         }
         #expect(!rig.fake.started)
-        #expect(await next.load(folder: folder) == .duplicate("ideas"))
+        await expectEqual(next.dev.load(folder: folder), .duplicate("ideas"))
         try rig.writeManifest(id: "demo", in: folder)
-        #expect(await next.load(folder: folder) == .duplicate("demo"))
+        await expectEqual(next.dev.load(folder: folder), .duplicate("demo"))
         next.remove("ideas")
-        #expect(next.heldDevModules.isEmpty)
+        #expect(next.lists.heldDev.isEmpty)
         await next.waitForWrites()
         #expect(try StoreText.entries(StoreText.dev, in: support).isEmpty)
-        #expect(try StoreText.entries(StoreText.installed, in: support).count == 1)
+        try expectEqual(StoreText.entries(StoreText.installed, in: support).count, 1)
+        next.setDeveloperMode(false)
+        #expect(!rig.calls.closed.contains(demoPanel))
     }
 }

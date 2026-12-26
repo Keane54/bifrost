@@ -21,7 +21,11 @@ package enum SessionState: Sendable {
 
 // The cause of a red box.
 package enum SessionBoxReason: Sendable {
-    case prompt, escalated, error
+    // A dialog is open in the session: a permission prompt or a question with its choices.
+    case prompt
+    // The turn ended on a question in ordinary words, and any message answers it.
+    case question
+    case escalated, error
 }
 
 // The alert box of a row, with the time of the box in milliseconds since 1970. Only a red box
@@ -41,9 +45,18 @@ package enum SessionAlert: Sendable, Equatable {
 
     // A red box of a prompt blocks Send message, Run slash command, Compact and Rename
     // (docs/behaviour/input.md, The text plan), because typed text can answer the prompt by
-    // accident. An escalated yellow box and an error box do not block.
+    // accident. An escalated yellow box, an error box and a question in ordinary words do not
+    // block.
     package var blocksPrompt: Bool {
         if case .red(.prompt, _) = self { true } else { false }
+    }
+
+    // The box of a finished turn, also after it turned red. A look at the session is all it wants.
+    package var goesWithALook: Bool {
+        switch self {
+        case .yellow, .red(.escalated, _): true
+        case .none, .red: false
+        }
     }
 }
 
@@ -113,11 +126,19 @@ package struct HookEvent: Sendable, Equatable {
     // The reason of a SessionEnd, for example "clear" (a /clear keeps the process), or the error of
     // a StopFailure.
     package var reason: String?
+    // The end of an answer that's too long for lastAssistantMessage, and what the session itself
+    // says about an error.
+    package var answerEnd: String?
+    package var errorMessage: String?
+    // What the session does at this event. The registry takes it out before the event goes on to
+    // the Event log.
+    package var doing: LiveDoing?
 
     package init(
         _ name: HookEventName, _ sessionId: String, at: Int, seq: Int? = nil, cwd: String? = nil,
         toolName: String? = nil, notificationType: String? = nil,
-        lastAssistantMessage: String? = nil, reason: String? = nil
+        lastAssistantMessage: String? = nil, reason: String? = nil, answerEnd: String? = nil,
+        errorMessage: String? = nil, doing: LiveDoing? = nil
     ) {
         self.name = name
         self.sessionId = sessionId
@@ -128,6 +149,9 @@ package struct HookEvent: Sendable, Equatable {
         self.notificationType = notificationType
         self.lastAssistantMessage = lastAssistantMessage
         self.reason = reason
+        self.answerEnd = answerEnd
+        self.errorMessage = errorMessage
+        self.doing = doing
     }
 }
 
@@ -330,12 +354,14 @@ package struct LiveUsage: Sendable, Equatable {
     }
 }
 
-// One line of the Live details mod: a state event, a usage line or a prompt line. A prompt line
-// tells if a person sent the prompt (docs/behaviour/alerts.md).
+// One line of the Live details mod: a state event, a usage line, a prompt line or a doing line. A
+// prompt line tells if a person sent the prompt (docs/behaviour/alerts.md). A doing line only says
+// what the session does now (docs/behaviour/live.md).
 package enum LiveEvent: Sendable, Equatable {
     case state(HookEvent)
     case usage(sessionId: String, at: Int, LiveUsage)
     case prompt(sessionId: String, at: Int, person: Bool)
+    case doing(sessionId: String, at: Int, seq: Int?, LiveDoing)
 }
 
 // The newest rate limits, chosen from the usage lines of all sessions.
@@ -455,16 +481,19 @@ public struct SessionRow: Sendable, Equatable {
     package var status: AgentStatus
     package var listing: ActiveListing
     package var waitingFor: String?
-    // The state of the job in the last sample. A parked row has none.
+    // The state of the job in the last sample. A parked row has none, and neither has a row whose
+    // turn began since.
     package var jobState: AgentJobState?
     package var state: SessionState
     // The alert box. A row with a box flashes.
     package var alert: SessionAlert
+    // True once somebody looked at the finished turn, until the session gets a box or a prompt.
+    package var isSeen = false
     package var lastMessage: String?
     package var lastActivity: Int
-    // The sample time of the last sample of the session list that showed the session busy, or
-    // nil when no sample did. Only a busy sample moves it: not a hook event, a park, the start or
-    // another status.
+    // The sample time of the last sample of the session list that showed a turn running, or nil
+    // when no sample did. Only a busy sample moves it, and not one that's busy with just a command
+    // left running: not a hook event, a park, the start or another status.
     package var lastBusyAt: Int?
     package var startedAt: Int
     // The last usage line of the mod for the session, when the row gets its live lines.
@@ -489,6 +518,8 @@ public struct SessionRow: Sendable, Equatable {
     // True while a "claude attach" client outside Bifrost has the session open, also one with no
     // terminal app (tmux, ssh).
     package var inTerminal: Bool
+    // What the session and its agents are doing, as far as that's known.
+    package var activity: SessionActivity
 
     package init(
         sessionId: String, currentId: String? = nil, resumeId: String? = nil,
@@ -501,7 +532,7 @@ public struct SessionRow: Sendable, Equatable {
         branch: String? = nil,
         worktree: String? = nil, priority: SessionPriority? = nil, watch: RowWatch? = nil,
         resumable: Bool = false, prSession: Bool = false, terminalApp: String? = nil,
-        inTerminal: Bool = false
+        inTerminal: Bool = false, activity: SessionActivity = SessionActivity()
     ) {
         self.sessionId = sessionId
         self.currentId = currentId
@@ -533,6 +564,7 @@ public struct SessionRow: Sendable, Equatable {
         self.prSession = prSession
         self.terminalApp = terminalApp
         self.inTerminal = inTerminal
+        self.activity = activity
     }
 }
 

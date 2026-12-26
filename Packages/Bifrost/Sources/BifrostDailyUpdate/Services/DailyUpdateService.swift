@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 import Observation
 
@@ -22,6 +21,8 @@ package struct DailySnapshot: Sendable, Equatable {
         package var edited: Bool
         // A newer draft that waits beside the draft of the user.
         package var pending: String?
+        // When the draft was read, for one of an earlier day that isn't sent.
+        package var oldDraft: Date?
         // The time of the send of today, or nil when the area is not sent.
         package var sentAt: Date?
         // The start of the run that made the items.
@@ -107,10 +108,11 @@ package struct DailyFailure: Sendable, Equatable {
 // runs the drafts and changes the state of the store.
 // - The schedule is the next date, not a tick. One timer waits for the date
 //   (DailySchedule.nextWake). The owner calls timeChanged() after a wake, a change of the clock
-//   or of the time zone, and a new day, and the service plans again. settingsChanged() plans
-//   again too.
-// - The service marks a reminder as shown before it runs the drafts, so a wake or a second plan
-//   never gives the same reminder twice. The first and the second reminder never come together
+//   or of the time zone, and a new day, and the service plans again. settingsChanged() only
+//   sets the timer again.
+// - The service remembers which reminder is on its way, so a wake or a second plan never gives
+//   the same one twice, and saves it as shown once it was: a quit during the run leaves it for
+//   the next start. The first and the second reminder never come together
 //   (DailySchedule.action). One run goes at a time. The runs that the schedule starts wait in
 //   one queue, in the order of their start.
 // - The store is the one place of the state. Each change goes to the store at once, and the save
@@ -139,7 +141,7 @@ package final class DailyUpdateService {
 
     // What the queue does next.
     private enum Step {
-        case run(Reminder)
+        case run(Reminder, day: String)
         case notifySecond
     }
 
@@ -164,12 +166,16 @@ package final class DailyUpdateService {
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let currentCalendar: () -> Calendar
     @ObservationIgnored private let refused: @MainActor () -> Void
+    @ObservationIgnored private let networkReady: @MainActor () async -> Void
     @ObservationIgnored private let timer: TimerSlot
     @ObservationIgnored private var life = Life.new
     // The run that goes, from the schedule or from the user. One at a time. A step of the
-    // schedule that finds a run going waits for it and uses its result.
-    @ObservationIgnored private var running: Task<Outcome, Never>?
+    // schedule that finds a run going waits for it, and uses its result when it writes the day's
+    // drafts, not just one area or part again.
+    @ObservationIgnored private var running: (task: Task<Outcome, Never>, isWholeDay: Bool)?
     @ObservationIgnored private var queue: [Step] = []
+    // The reminders of the day whose run waits or goes.
+    @ObservationIgnored private var coming: (day: String, reminders: Set<Reminder>)?
     // Only for as long as the app runs (DailySnapshot).
     @ObservationIgnored private var undo: [String: DailyState.Before] = [:]
     @ObservationIgnored private var rewriting: DailySnapshot.Rewrite?
@@ -183,15 +189,18 @@ package final class DailyUpdateService {
     // settings gives the settings of now (nil for no block: the defaults count). now gives the
     // wall time. calendar gives the calendar of now, with the days and the time zone: the app
     // gives the calendar of the system, which follows a change of the time zone. A test pins
-    // both and can change the time zone.
+    // both and can change the time zone. networkReady ends when a run of the schedule can start:
+    // after a wake, the network takes a moment to come back.
     package init(
         store: DailyStateStore, runner: DailyRunner, settings: @escaping () -> DailySettings?,
         notifier: any Notifier, bounceDock: @escaping @MainActor () -> Void,
         openPanel: @escaping @MainActor (_ area: String?) -> Void, clock: any Clock<Duration>,
         now: @escaping () -> Date, calendar: @escaping () -> Calendar,
-        refused: @escaping @MainActor () -> Void = {}
+        refused: @escaping @MainActor () -> Void = {},
+        networkReady: @escaping @MainActor () async -> Void = {}
     ) {
         self.refused = refused
+        self.networkReady = networkReady
         self.store = store
         self.runner = runner
         self.settings = settings
@@ -223,13 +232,15 @@ package final class DailyUpdateService {
         drain = nil
         manual?.cancel()
         manual = nil
-        running?.cancel()
+        running?.task.cancel()
     }
 
     // A wake, a change of the clock or of the time zone, or a new day.
     package func timeChanged() { plan() }
 
-    package func settingsChanged() { plan() }
+    // The timer goes by the new settings. Nothing's written for them at once, as the user may still
+    // be filling them in, so a time that has passed waits for the next date or the next wake.
+    package func settingsChanged() { plan(acts: false) }
 
     // The end of the saves of the store. After a stop, the owner waits for it before it closes
     // the store.
@@ -250,27 +261,33 @@ package final class DailyUpdateService {
 
     private var calendar: Calendar { currentCalendar() }
 
-    // Plan again: roll the day, decide the action of now, then wait for the next date. The mark
-    // of the reminder is set and saved before the run, so no second plan gives it again.
-    private func plan() {
+    // Plan again: roll the day, decide the action of now, then wait for the next date.
+    private func plan(acts: Bool = true) {
         guard life == .started else { return }
         let current = now()
         let config = settings() ?? .defaults
         var next = state
         next.rollDay(to: DayMarks.dateText(current, calendar: calendar))
-        let action = DailySchedule.action(now: current, config, next.marks, calendar: calendar)
-        let step: Step?
+        let day = next.marks.date
+        var marks = next.marks
+        if coming?.day != day { coming = nil }
+        for reminder in coming?.reminders ?? [] { marks.show(reminder) }
+        let action =
+            acts ? DailySchedule.action(now: current, config, marks, calendar: calendar) : .none
+        var step: Step?
         switch action {
         case .none:
-            step = nil
+            break
         case .run(let reminder):
-            if reminder == .second { next.setSecondShown() } else { next.setFirstShown() }
-            step = .run(reminder)
+            coming = (day, (coming?.reminders ?? []).union([reminder]))
+            step = .run(reminder, day: day)
+        case .notifySecond where drain == nil:
+            next.marks.show(.second)
+            step = .notifySecond
         case .notifySecond:
             // A step of the schedule goes: its reminder is the only one. The second never shows
             // right after the first.
-            next.setSecondShown()
-            step = drain == nil ? .notifySecond : nil
+            coming = (day, (coming?.reminders ?? []).union([.second]))
         }
         update(next)
         arm(after: current, config)
@@ -308,9 +325,18 @@ package final class DailyUpdateService {
         switch step {
         case .notifySecond:
             notify(Self.secondText, bounce: true, sound: true)
-        case .run(let reminder):
+        case .run(let reminder, let day):
+            await networkReady()
+            guard life == .started, !Task.isCancelled else { return }
             let outcome = await runDrafts(waits: true)
             guard life == .started, !Task.isCancelled else { return }
+            if let coming, coming.day == day {
+                self.coming = nil
+                change { state in
+                    guard state.marks.date == day else { return }
+                    for reminder in coming.reminders { state.marks.show(reminder) }
+                }
+            }
             let second = reminder == .second
             // After the deadline, a late start makes no sound, also for a failure.
             let sound = reminder != .late
@@ -351,7 +377,7 @@ package final class DailyUpdateService {
     // MARK: - The runs
 
     // The panel opened. It runs the drafts only when no run goes and the last run ended more than
-    // the guard ago. With every area sent, there's nothing left to write.
+    // the guard ago. With every area sent or copied, there's nothing left to write.
     package func panelOpened() {
         guard !isRunning else { return }
         // A gap below zero (the clock went back) runs.
@@ -360,14 +386,30 @@ package final class DailyUpdateService {
         {
             return
         }
-        manualRun(area: nil)
+        let (sent, isToday) = (todayMarks().sent, state.marks == todayMarks())
+        let isDone = (settings() ?? .defaults).areas.filter(\.on).allSatisfy {
+            sent[$0.id] != nil || isToday && state.areas[$0.id]?.copied == true
+        }
+        if !isDone { manualRun(area: nil) }
     }
 
     // Refresh and Redo always run, unless a run goes. A Refresh leaves the areas that were sent
-    // today as they were sent, and only a Redo writes them again.
-    package func refresh() { manualRun(area: nil) }
+    // today as they were sent, and only a Redo writes them again. Both write again what was copied
+    // before.
+    package func refresh() {
+        askAgain(for: Array(state.areas.keys))
+        manualRun(area: nil)
+    }
 
-    package func redo(_ area: String) { manualRun(area: area) }
+    package func redo(_ area: String) {
+        askAgain(for: [area])
+        manualRun(area: area)
+    }
+
+    private func askAgain(for areas: [String]) {
+        guard life == .started, !isRunning else { return }
+        change { for id in areas { $0.areas[id]?.copied = false } }
+    }
 
     private static var guardSeconds: Double {
         Double(openGuard.components.seconds)
@@ -389,21 +431,39 @@ package final class DailyUpdateService {
     }
 
     // Run the drafts for all areas, or for one area (Redo), and keep the result in the state. A
-    // run that goes already: the step of the schedule waits for it and gives its result, a run
-    // of the user does nothing. A stopped run changes nothing.
+    // run that goes already: the step of the schedule waits for it and gives its result, or runs
+    // the drafts after it when it wrote only one draft again, and a run of the user does nothing.
+    // A stopped run changes nothing.
     private func runDrafts(only area: String? = nil, waits: Bool = false) async -> Outcome {
-        if let going = running { return waits ? await going.value : .skipped }
+        while let going = running {
+            guard waits else { return .skipped }
+            let outcome = await going.task.value
+            if going.isWholeDay { return outcome }
+            ended(going.task)
+            // The user may have sent or skipped the day meanwhile.
+            guard life == .started, !Task.isCancelled,
+                !todayMarks().allDone((settings() ?? .defaults).areas)
+            else { return .skipped }
+        }
         let task = Task { await self.execute(only: area) }
-        running = task
+        running = (task, area == nil)
         refreshSnapshot()
         let outcome = await withTaskCancellationHandler {
             await task.value
         } onCancel: {
             task.cancel()
         }
-        running = nil
+        ended(task)
         refreshSnapshot()
         return outcome
+    }
+
+    // The run is over. Both the one that started it and a step that waited for it say so, and by
+    // the second time another run may go.
+    private func ended(_ task: Task<Outcome, Never>) {
+        guard running?.task == task else { return }
+        running = nil
+        rewriting = nil
     }
 
     // MARK: - The work behind a draft
@@ -435,7 +495,7 @@ package final class DailyUpdateService {
         let task = Task {
             await self.executeRewrite(config, area, heading, work, isLonger: isLonger)
         }
-        running = task
+        running = (task, false)
         refreshSnapshot()
         manual = Task {
             _ = await withTaskCancellationHandler {
@@ -443,8 +503,7 @@ package final class DailyUpdateService {
             } onCancel: {
                 task.cancel()
             }
-            self.running = nil
-            self.rewriting = nil
+            self.ended(task)
             self.refreshSnapshot()
             if !Task.isCancelled { self.manual = nil }
         }
@@ -554,24 +613,54 @@ package final class DailyUpdateService {
         let config = settings() ?? .defaults
         do throws(RunFailure) {
             let start = now()
-            let result = try await runner.run(config, state: state, now: start)
+            let before = state
+            // What was sent today counts as told, so a Redo of it would find nothing new. It reads
+            // the day as it was before the send.
+            var reads = state
+            if let area, todayMarks().sent[area] != nil { reads.undoSent(area) }
+            // With a draft that stays as it is, work that the writer now puts in another area
+            // would be in neither.
+            let stays = area != nil || config.areas.contains { area in
+                let view = state.areas[area.id]
+                return area.on
+                    && (todayMarks().sent[area.id] != nil || view?.edited == true
+                        || view?.copied == true)
+            }
+            let result = try await runner.run(
+                config, state: reads, now: start, keepsAreas: stays)
             guard life == .started, !Task.isCancelled else { return .skipped }
             undo = [:]
             rewriteFailure = nil
             sent = result.sent
+            // Only a run from the repositories knows what was told before, so only that one can
+            // read a day again.
+            let isPartial = result.day != nil && result.notices.contains { $0.kind.isReadAgain }
             var next = state
             let end = now()
             next.rollDay(to: DayMarks.dateText(end, calendar: calendar))
             if let area {
                 if let one = result.areas.first(where: { $0.id == area }) {
-                    next.redo(one, since: result.since[area], readTo: start)
+                    // What the user did to the draft meanwhile isn't what they agreed to replace,
+                    // so the new one goes in as a Refresh's does.
+                    if state.areas[area]?.draft == before.areas[area]?.draft,
+                        state.marks.sent[area] == before.marks.sent[area]
+                    {
+                        next.redo(
+                            one, since: result.since[area], readTo: start, isPartial: isPartial)
+                    } else {
+                        next.apply(
+                            run: [one], unplaced: next.unplaced, at: end, since: result.since,
+                            readTo: start, isPartial: isPartial,
+                            template: DraftTemplate(config.format.template))
+                    }
                     next.day = result.day
                     next.lastRun = DailyRun(at: end, ok: true)
                 }
             } else {
                 next.apply(
                     run: result.areas, unplaced: result.unplaced, at: end, since: result.since,
-                    readTo: start, template: DraftTemplate(config.format.template))
+                    readTo: start, isPartial: isPartial,
+                    template: DraftTemplate(config.format.template))
                 next.day = result.day
             }
             next.notices = result.notices
@@ -604,12 +693,16 @@ package final class DailyUpdateService {
     // never moves the start of the next draft.
     package func markSent(_ area: String) {
         let time = now()
-        undo[area] = nil
-        change { if $0.marks.sent[area] == nil { $0.markSent(area, at: time) } }
+        guard todayMarks().sent[area] == nil else { return }
+        // Another area's Undo would put back what was told and noted before this send too.
+        undo = [:]
+        change { $0.markSent(area, at: time) }
     }
 
     package func undoSent(_ area: String) {
-        change { if $0.marks.sent[area] != nil { $0.undoSent(area) } }
+        guard todayMarks().sent[area] != nil else { return }
+        undo = [:]
+        change { $0.undoSent(area) }
     }
 
     package func skipToday() { change { $0.setSkipped(true) } }
@@ -617,6 +710,19 @@ package final class DailyUpdateService {
     // The Undo of Skip today. The next date of the schedule acts on it, so it gives no reminder at
     // once.
     package func undoSkip() { change { $0.setSkipped(false) } }
+
+    // The draft for the clipboard. The user is posting it, so what they send is this one, and a run
+    // that they didn't ask for leaves it alone. One of an earlier day still makes way for today's.
+    package func copy(_ area: String) -> String {
+        if let read = state.areas[area]?.read, isToday(read) {
+            change { $0.areas[area]?.copied = true }
+        }
+        return copyText(area)
+    }
+
+    private func isToday(_ date: Date) -> Bool {
+        DayMarks.dateText(date, calendar: calendar) == DayMarks.dateText(now(), calendar: calendar)
+    }
 
     // The draft of an area as standard Markdown, with each bold part as **text**.
     package func copyText(_ area: String) -> String {
@@ -646,10 +752,12 @@ package final class DailyUpdateService {
         let marks = state.marks
         let tabs = config.areas.filter(\.on).map { area in
             let view = state.areas[area.id]
+            let old = view?.read.flatMap { isToday($0) ? nil : $0 }
             return DailySnapshot.Tab(
                 id: area.id, name: area.name, channel: area.channel, hasDraft: view != nil,
                 items: view?.items ?? [], moved: view?.moved ?? false, draft: view?.draft ?? "",
-                edited: view?.edited ?? false, pending: view?.pending, sentAt: marks.sent[area.id],
+                edited: view?.edited ?? false, pending: view?.pending,
+                oldDraft: marks.sent[area.id] == nil ? old : nil, sentAt: marks.sent[area.id],
                 since: view?.since, work: view == nil ? nil : state.work[area.id],
                 canUndo: undo[area.id] != nil)
         }

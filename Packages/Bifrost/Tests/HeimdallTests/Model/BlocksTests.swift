@@ -1,4 +1,5 @@
 import BifrostModuleHostCore
+import BifrostTestSupport
 import Testing
 
 @testable import Heimdall
@@ -12,38 +13,38 @@ struct BlocksTests {
             let schema = BlockSchema.of(kind, limits: .standard)
             #expect(schema.required.isSubset(of: Set(schema.props.keys)), "\(kind)")
         }
-        #expect(BlockSchema.of(.panel, limits: .standard).required == ["id"])
-        #expect(BlockSchema.of(.stat, limits: .standard).required == ["label", "value"])
-        #expect(BlockSchema.of(.emptyState, limits: .standard).required == ["title"])
-        #expect(BlockSchema.of(.segmented, limits: .standard).props["options"] == .options(2...8))
-        #expect(BlockSchema.of(.select, limits: .standard).props["options"] == .options(1...50))
+        expectEqual(BlockSchema.of(.panel, limits: .standard).required, ["id"])
+        expectEqual(BlockSchema.of(.stat, limits: .standard).required, ["label", "value"])
+        expectEqual(BlockSchema.of(.emptyState, limits: .standard).required, ["title"])
+        expectEqual(BlockSchema.of(.segmented, limits: .standard).props["options"], .options(2...8))
+        expectEqual(BlockSchema.of(.select, limits: .standard).props["options"], .options(1...50))
         let field = BlockSchema.of(.textField, limits: .standard)
-        #expect(field.props["maxLength"] == .int(1...10_000))
+        expectEqual(field.props["maxLength"], .int(1...10_000))
         // ui.json can only write the top as a number, and it's the most a wire id can be.
-        #expect(field.props["valueSeq"] == .int(0...wireIDs.upperBound))
-        #expect(field.props["value"] == .text(max: 10_000, lines: true))
-        #expect(field.props["defaultValue"] == .text(max: 10_000, lines: true))
-        #expect(field.props["onChange"] == .handler)
-        #expect(BlockSchema.of(.text, limits: .standard).children == ChildRule.text)
-        #expect(BlockSchema.of(.stat, limits: .standard).children == ChildRule.none)
-        #expect(BlockSchema.of(.list, limits: .standard).children == ChildRule.blocks)
+        expectEqual(field.props["valueSeq"], .int(0...wireIDs.upperBound))
+        expectEqual(field.props["value"], .text(max: 10_000, lines: true))
+        expectEqual(field.props["defaultValue"], .text(max: 10_000, lines: true))
+        expectEqual(field.props["onChange"], .handler)
+        expectEqual(BlockSchema.of(.text, limits: .standard).children, ChildRule.text)
+        expectEqual(BlockSchema.of(.stat, limits: .standard).children, ChildRule.none)
+        expectEqual(BlockSchema.of(.list, limits: .standard).children, ChildRule.blocks)
         // A DiscussButton takes no handler, as a press never goes to the module.
         let discuss = BlockSchema.of(.discussButton, limits: .standard)
-        #expect(discuss.required == ["title"])
-        #expect(discuss.props["title"] == .line(1...80))
-        #expect(discuss.props["cards"] == .cards)
-        #expect(discuss.children == ChildRule.none)
+        expectEqual(discuss.required, ["title"])
+        expectEqual(discuss.props["title"], .line(1...80))
+        expectEqual(discuss.props["cards"], .cards)
+        expectEqual(discuss.children, ChildRule.none)
         #expect(!discuss.props.values.contains(.handler))
         // A SourceLink takes no handler either, and needs its label and exactly one of href and
         // slack, which no other block has.
         let link = BlockSchema.of(.sourceLink, limits: .standard)
-        #expect(link.required == ["label"])
-        #expect(link.exactlyOne == ["href", "slack"])
-        #expect(link.props["label"] == .line(1...ModuleLimits.standard.shortText))
-        #expect(link.props["href"] == .link)
-        #expect(link.props["slack"] == .slackRef)
-        #expect(link.props["disabled"] == .bool)
-        #expect(link.children == ChildRule.none)
+        expectEqual(link.required, ["label"])
+        expectEqual(link.exactlyOne, ["href", "slack"])
+        expectEqual(link.props["label"], .line(1...ModuleLimits.standard.shortText))
+        expectEqual(link.props["href"], .link)
+        expectEqual(link.props["slack"], .slackRef)
+        expectEqual(link.props["disabled"], .bool)
+        expectEqual(link.children, ChildRule.none)
         #expect(!link.props.values.contains(.handler))
         for kind in BlockKind.allCases where kind != .sourceLink {
             #expect(BlockSchema.of(kind, limits: .standard).exactlyOne.isEmpty, "\(kind)")

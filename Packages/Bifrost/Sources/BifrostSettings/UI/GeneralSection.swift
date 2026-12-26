@@ -9,8 +9,9 @@
 // Settings when macOS waits for the approval of the user. Account usage says why it gets
 // no updates, after a refused Keychain read or with no Claude Code login.
 //
-// The General page finds the installed apps of the two app menus when it shows, and again after
-// each change of the Terminal app (SettingsModel.findApps()).
+// The model finds the installed apps of the two app menus at each open of the window, and again
+// after each change of the Terminal app (SettingsModel.findApps()).
+import AppKit
 import BifrostFoundation
 import BifrostLayout
 import BifrostLook
@@ -77,8 +78,8 @@ package struct GeneralSection {
     nonisolated package static func hint(_ row: GeneralRow) -> String? {
         switch row {
         case .accountUsage:
-            "Shows usage from all your devices. Bifrost reads your Claude Code login from the "
-                + "Keychain. macOS may ask you to allow this."
+            "Usage from all your devices. Reads the Claude Code login from the Keychain, macOS may "
+                + "ask to allow this."
         case .animatedBackground:
             "Slowly shifting colours behind the panels. Turn it off to save battery."
         case .layoutMode:
@@ -200,10 +201,11 @@ package struct GeneralSection {
     }
 
     // A family of the menu. The edit of the focused field ends first, so a draft of the family
-    // field saves before the pick and cannot replace it at a later blur.
+    // field saves before the pick and cannot replace it at a later blur. A refused one goes.
     @discardableResult
     package func choose(fontFamily family: String) -> Task<Bool, Never> {
         model.endEditing()
+        model.giveUp(.general(.font), Self.familyLabel)
         return model.save(.general(.font)) { $0.terminalFont.family = family }
     }
 
@@ -220,6 +222,17 @@ package struct GeneralSection {
 
     package func openLoginItems() {
         model.links.openLoginItems()
+    }
+
+    private static let familyLabel = "Terminal font family"
+
+    // What's under the font row while this Mac doesn't have the family, as the terminal falls back
+    // to SF Mono then (ChatTerminalView.font).
+    static func fontNote(_ family: String) -> String? {
+        let isSystem = family.caseInsensitiveCompare("SF Mono") == .orderedSame
+        let font = NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: 13)
+        return isSystem || font != nil
+            ? nil : "\(family) isn't installed, the terminal shows SF Mono."
     }
 
     // What the text of the font family field saves: the trimmed family, or the reason.
@@ -298,7 +311,11 @@ package struct GeneralSection {
                 choices: CanvasMetrics.scaleChoices.map { RowChoice($0, Self.scaleText($0)) },
                 choose: { choose(scale: $0) })
         case .font:
-            SettingRow(model: model, row: id, label: label) { fontControls(id) }
+            SettingRow(model: model, row: id, label: label) {
+                fontControls(id)
+            } detail: {
+                RowNoteView(model: model, text: Self.fontNote(settings.terminalFont.family)) {}
+            }
         case .displayMode:
             SettingRow(model: model, row: id, label: label) {
                 ChoiceButtons(
@@ -322,7 +339,7 @@ package struct GeneralSection {
         let style = PanelStyle(model)
         let font = settings.terminalFont
         DraftField(
-            model: model, row: id, label: "Terminal font family", saved: font.family, width: 144,
+            model: model, row: id, label: Self.familyLabel, saved: font.family, width: 144,
             save: Self.saveFamily)
         Menu {
             ForEach(Self.fontFamilies, id: \.self) { family in

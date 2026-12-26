@@ -57,7 +57,7 @@ struct ClaudeProcessTests {
         let inspector = inspector(4242)
         let process = try #require(await probe(inspector: inspector).claudeProcess(4242))
         #expect(process.pid == 4242 && process.started == startA)
-        #expect(inspector.calls == [.identity(4242)])
+        expectEqual(inspector.calls, [.identity(4242)])
     }
 
     // The last path component of the trimmed command must be "claude".
@@ -81,7 +81,7 @@ struct ClaudeProcessTests {
     func aPidThatTheCheckRefusesIsNeverRead(pid: pid_t) async {
         let inspector = inspector(pid)
         #expect(await probe(inspector: inspector).claudeProcess(pid) == nil)
-        #expect(inspector.calls == [])
+        expectEqual(inspector.calls, [])
     }
 
     // The command is argv[0], as `ps -o comm=` gives it, and the start time stays.
@@ -91,9 +91,9 @@ struct ClaudeProcessTests {
         let child = try StandInProcess()
         let inspector = SystemProcessInspector()
         let identity = try #require(await inspector.identity(of: child.pid))
-        #expect(identity.command == "/bin/sleep")
+        expectEqual(identity.command, "/bin/sleep")
         #expect(identity.started.seconds > 0)
-        #expect(await inspector.identity(of: child.pid) == identity)
+        await expectEqual(inspector.identity(of: child.pid), identity)
         let real = ProcessProbe(
             inspector: inspector, runner: FakeRunner(ok), environment: [:], skipRoots: [])
         #expect(await real.claudeProcess(child.pid) == nil)
@@ -104,27 +104,29 @@ struct ClaudeProcessTests {
 struct DirInfoTests {
     @Test func aFolderInARepositoryGivesGitFromOneGitRun() async {
         let runner = FakeRunner(ok)
-        #expect(await probe(runner: runner).dirInfo("/p") == DirInfo(kind: .dir, git: true))
+        await expectEqual(
+            probe(runner: runner).dirInfo("/p"), DirInfo(kind: .dir, git: true, root: "/p"))
         let call = FakeRunner.Call(
             file: "git", args: ["-C", "/p", "rev-parse", "--show-toplevel"], timeout: .seconds(2))
-        #expect(runner.calls == [call])
-        #expect(runner.commands.first?.environment == ["PATH": "/login"])
-        #expect(ProcessProbe.timeout == .seconds(2))
+        expectEqual(runner.calls, [call])
+        expectEqual(runner.commands.first?.environment, ["PATH": "/login"])
+        expectEqual(ProcessProbe.timeout, .seconds(2))
     }
 
     @Test(arguments: [ExecEnd.exited(128), .timedOut, .notStarted])
     func aGitRunThatFailsGivesNoGit(end: ExecEnd) async {
         let runner = FakeRunner(ExecResult(end, stderr: "fatal: not a git repository"))
-        #expect(await probe(runner: runner).dirInfo("/p") == DirInfo(kind: .dir, git: false))
+        await expectEqual(probe(runner: runner).dirInfo("/p"), DirInfo(kind: .dir, git: false))
     }
 
     @Test(arguments: [DirInfo.Kind.other, .missing])
     func aFileOrAMissingPathRunsNoGit(kind: DirInfo.Kind) async {
         let stat = FakeStat(kind)
         let runner = FakeRunner(ok)
-        #expect(await probe(stat, runner: runner).dirInfo("/f") == DirInfo(kind: kind, git: false))
-        #expect(stat.paths == ["/f"])
-        #expect(runner.calls == [])
+        await expectEqual(
+            probe(stat, runner: runner).dirInfo("/f"), DirInfo(kind: kind, git: false))
+        expectEqual(stat.paths, ["/f"])
+        expectEqual(runner.calls, [])
     }
 
     // The stat of a relative path would read from the folder of the app, and the C string of a
@@ -134,9 +136,9 @@ struct DirInfoTests {
         let stat = FakeStat(.dir)
         let runner = FakeRunner(ok)
         let info = await probe(stat, runner: runner).dirInfo(path)
-        #expect(info == DirInfo(kind: .missing, git: false))
-        #expect(stat.paths == [])
-        #expect(runner.calls == [])
+        expectEqual(info, DirInfo(kind: .missing, git: false))
+        expectEqual(stat.paths, [])
+        expectEqual(runner.calls, [])
     }
 
     // A PR session can write the git config of its folder, and git reads that config.
@@ -144,16 +146,16 @@ struct DirInfoTests {
     func noGitRunsUnderASkipRoot(path: String) async {
         let runner = FakeRunner(ok)
         let info = await probe(runner: runner, skipRoots: ["/r/x", "/r/reviews"]).dirInfo(path)
-        #expect(info == DirInfo(kind: .dir, git: false))
-        #expect(runner.calls == [])
+        expectEqual(info, DirInfo(kind: .dir, git: false))
+        expectEqual(runner.calls, [])
     }
 
     @Test(arguments: ["/r/reviews-old", "/r", "/r/x2"])
     func aFolderBesideASkipRootRunsGit(path: String) async {
         let runner = FakeRunner(ok)
         let info = await probe(runner: runner, skipRoots: ["/r/x", "/r/reviews"]).dirInfo(path)
-        #expect(info == DirInfo(kind: .dir, git: true))
-        #expect(runner.calls.count == 1)
+        expectEqual(info, DirInfo(kind: .dir, git: true, root: "/p"))
+        expectEqual(runner.calls.count, 1)
     }
 
     // A link outside a skip root can point into it. The check also compares the real paths.
@@ -171,11 +173,12 @@ struct DirInfoTests {
         let real = ProcessProbe(
             inspector: FakeProcessInspector(), runner: runner, environment: [:],
             skipRoots: [reviews])
-        #expect(await real.dirInfo(link) == DirInfo(kind: .dir, git: false))
-        #expect(runner.calls == [])
-        #expect(await real.dirInfo(outside) == DirInfo(kind: .dir, git: true))
-        #expect(await real.dirInfo(folder.appending("none")) == DirInfo(kind: .missing, git: false))
-        #expect(runner.calls.count == 1)
+        await expectEqual(real.dirInfo(link), DirInfo(kind: .dir, git: false))
+        expectEqual(runner.calls, [])
+        await expectEqual(real.dirInfo(outside), DirInfo(kind: .dir, git: true, root: "/p"))
+        await expectEqual(
+            real.dirInfo(folder.appending("none")), DirInfo(kind: .missing, git: false))
+        expectEqual(runner.calls.count, 1)
     }
 
     // A stat can wait with no end, for example on a network volume that is offline. It holds
@@ -190,7 +193,7 @@ struct DirInfoTests {
             return .dir
         }
         _ = await probe.dirInfo("/p")
-        #expect(labels.values == ["bifrost.blocking"])
+        expectEqual(labels.values, ["bifrost.blocking"])
     }
 
     @Test func aStatThatHangsGivesMissing() async {
@@ -212,8 +215,8 @@ struct DirInfoTests {
         // The limit sleeps on and the stat waits at the gate, so the check has no result yet.
         #expect(clock.sleeperCount == 1 && gate.holding == 1)
         clock.advance(by: .milliseconds(1))
-        #expect(await info.value == DirInfo(kind: .missing, git: false))
-        #expect(runner.calls == [])
+        await expectEqual(info.value, DirInfo(kind: .missing, git: false))
+        expectEqual(runner.calls, [])
     }
 
     // The kind read of a resume runs no git and reads no real path of a skip root.
@@ -228,16 +231,16 @@ struct DirInfoTests {
             Issue.record("The kind read read the real path of \(path).")
             return path
         }
-        #expect(await probe.kind("/r/reviews/pr-1") == kind)
-        #expect(stat.paths == ["/r/reviews/pr-1"])
-        #expect(runner.calls == [])
+        await expectEqual(probe.kind("/r/reviews/pr-1"), kind)
+        expectEqual(stat.paths, ["/r/reviews/pr-1"])
+        expectEqual(runner.calls, [])
     }
 
     @Test(arguments: ["p", "", "./p", "/p\u{0}x"])
     func theKindOfARelativePathOrAPathWithANulIsMissingWithNoRead(path: String) async {
         let stat = FakeStat(.dir)
-        #expect(await probe(stat).kind(path) == .missing)
-        #expect(stat.paths == [])
+        await expectEqual(probe(stat).kind(path), .missing)
+        expectEqual(stat.paths, [])
     }
 
     // The real paths of the skip-root check run under the same limit as the stat.
@@ -257,8 +260,8 @@ struct DirInfoTests {
         await gate.waitUntilHolding()
         await clock.waitForSleepers(1)
         clock.advance(by: ProcessProbe.timeout)
-        #expect(await info.value == DirInfo(kind: .missing, git: false))
-        #expect(runner.calls == [])
+        await expectEqual(info.value, DirInfo(kind: .missing, git: false))
+        expectEqual(runner.calls, [])
     }
 }
 
@@ -315,8 +318,8 @@ struct SystemSignalsTests {
         let identity = FakeIdentity(ProcessIdentity(command: claudePath, started: startA))
         let kill = FakeKill()
         try signals(identity: identity, kill: kill).terminate(try await checkedProcess())
-        #expect(identity.reads == [4242])
-        #expect(kill.sent == [FakeKill.Sent(pid: 4242, signal: SIGTERM)])
+        expectEqual(identity.reads, [4242])
+        expectEqual(kill.sent, [FakeKill.Sent(pid: 4242, signal: SIGTERM)])
     }
 
     // The system can give the PID to a new process between the check and the signal, and the
@@ -332,7 +335,7 @@ struct SystemSignalsTests {
         #expect(throws: ActionRefusal.notClaudeProcess(pid: 4242)) {
             try signals(identity: FakeIdentity(now), kill: kill).terminate(process)
         }
-        #expect(kill.sent == [])
+        expectEqual(kill.sent, [])
     }
 
     // ESRCH: the process ended just before the signal, so Take control can go on.
@@ -347,7 +350,7 @@ struct SystemSignalsTests {
             try signals(kill: FakeKill(answer: code)).terminate(process)
         }
         let text = "Bifrost couldn't stop the terminal session. Try again."
-        #expect(ActionRefusal.signalFailed.message == text)
+        expectEqual(ActionRefusal.signalFailed.message, text)
     }
 
     // Signal 0 sends no signal: it only checks the process. EPERM: the process exists and is of
@@ -355,8 +358,8 @@ struct SystemSignalsTests {
     @Test(arguments: [(Int32(0), true), (ESRCH, false), (EPERM, true), (EINVAL, true)])
     func isAliveChecksWithSignalZero(code: Int32, alive: Bool) {
         let kill = FakeKill(answer: code)
-        #expect(signals(kill: kill).isAlive(4242) == alive)
-        #expect(kill.sent == [FakeKill.Sent(pid: 4242, signal: 0)])
+        expectEqual(signals(kill: kill).isAlive(4242), alive)
+        expectEqual(kill.sent, [FakeKill.Sent(pid: 4242, signal: 0)])
     }
 
     // Alive is the safe answer: Take control then starts no copy of the session.
@@ -364,8 +367,8 @@ struct SystemSignalsTests {
     func aPidOfOneOrLessIsAliveWithNoCall(pid: pid_t) {
         let kill = FakeKill(answer: ESRCH)
         #expect(signals(kill: kill).isAlive(pid))
-        #expect(kill.sent == [])
-        #expect(ActionRefusal.badPid.message == "The process ID of this session isn't valid.")
+        expectEqual(kill.sent, [])
+        expectEqual(ActionRefusal.badPid.message, "The process ID of this session isn't valid.")
     }
 
     // The child runs /bin/sleep with the first argument "claude", so it reads as a claude
@@ -425,12 +428,12 @@ struct SystemSignalsTests {
         let wait = Task { await signals.waitForEnd(of: 4242, within: .seconds(5), on: clock) }
         await clock.waitForSleepers(1)
         clock.advance(by: .seconds(5))
-        #expect(await wait.value == false)
-        #expect(kill.sent == [FakeKill.Sent(pid: 4242, signal: 0)])
+        await expectEqual(wait.value, false)
+        expectEqual(kill.sent, [FakeKill.Sent(pid: 4242, signal: 0)])
         for pid in [pid_t(1), 0, -1] {
-            #expect(await signals.waitForEnd(of: pid, within: .seconds(5), on: clock) == false)
+            await expectEqual(signals.waitForEnd(of: pid, within: .seconds(5), on: clock), false)
         }
-        #expect(kill.sent.count == 1)
+        expectEqual(kill.sent.count, 1)
     }
 
     // A cancel of the caller ends the wait with false.
@@ -445,6 +448,6 @@ struct SystemSignalsTests {
         let wait = Task { await signals.waitForEnd(of: 4242, within: .seconds(5), on: clock) }
         await clock.waitForSleepers(1)
         wait.cancel()
-        #expect(await wait.value == false)
+        await expectEqual(wait.value, false)
     }
 }

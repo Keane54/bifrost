@@ -24,7 +24,7 @@ package struct OpenItems: Sendable, Equatable {
     package var work: [Item] = []
     // Items from before the start of new work, the held items of a failed round, and the known
     // items with a newer trusted comment from before the start of new work. They wait for Address
-    // now.
+    // comments.
     package var older: [Item] = []
     // The threads of a later Copilot review. They wait for Address Copilot comments.
     package var laterCopilot: [Item] = []
@@ -70,10 +70,10 @@ package struct OpenItems: Sendable, Equatable {
         // 5. An open question with a newer trusted comment is older.
         // 6. A handled item stays handled, until a trusted comment after the last reply. Then it
         //    is older.
-        // 7. Each older item of rules 3, 5 and 6 is work after Address now, or after a trusted
+        // 7. Each older item of rules 3, 5 and 6 is work after Address comments, or after a trusted
         //    comment from the start of new work on that is after its mark: the full read of the
-        //    failed round, the question or the last reply. Without Address now it stays older when
-        //    the user has answered that comment on GitHub.
+        //    failed round, the question or the last reply. Without Address comments it stays older
+        //    when the user has answered that comment on GitHub.
         func known(_ id: NodeID, _ comments: [PRComment], answered: Bool = false) -> Place {
             if posting.contains(id) { return .posting }
             let question = state.questions[id]
@@ -103,7 +103,7 @@ package struct OpenItems: Sendable, Equatable {
         }
         // The place of a new item: older when it was open at the first turn-on, is from before the
         // start of new work or has the user's own answer on GitHub, unless the user clicked Address
-        // now.
+        // comments.
         func fresh(_ id: NodeID, _ time: Date?, answered: Bool = false) -> Place {
             let before = if let since, let time { time < since } else { false }
             let waits = answered || baseline.contains(id) || before
@@ -135,7 +135,7 @@ package struct OpenItems: Sendable, Equatable {
                 }
             }
             // The answer doesn't say whether it's resolved, so it counts as open but starts no
-            // round, not even after Address now.
+            // round, not even after Address comments.
             if thread.resolved == nil && place == .work { place = .older }
             add(item, place)
         }
@@ -197,7 +197,8 @@ enum MyPRRules {
         let baseline = Set(state.baseline)
         let since = state.fixFrom ?? state.turnedOnAt
         let posted = Set(state.posted.map(\.id))
-        // With automatic rounds off, or with no consent yet, new work waits for Address now too.
+        // With automatic rounds off, or with no consent yet, new work waits for Address comments
+        // too.
         let autoFix = state.allowsAutoFix(config.autoFix)
         // With the CI work off, or with no consent, the CI question is hidden.
         let showsCI = state.allowsCIFix(config.fixCI)
@@ -216,7 +217,10 @@ enum MyPRRules {
                 asks: (asks.proposals, asks.questions))
             let later = items.laterCopilot.count
             let unused = CIHold.hasUnused(in: prState) ? 1 : 0
-            let waiting = items.older.count + (autoFix ? 0 : items.work.count)
+            let open = Self.unanswered(
+                items.older + (autoFix ? [] : items.work), pr, viewer: answer.viewer,
+                posted: posted)
+            let waiting = open.count
             let note = RowText.oldTarget(pr.checks, base: pr.baseRef)
             var checks = RowText.checksMark(failed: pr.failedChecks, ci: pr.ci)
             let tip = RowText.joined(checks?.tip, note)
@@ -245,8 +249,7 @@ enum MyPRRules {
                 copyWaits: prState.waiting != nil && prState.lastError == nil,
                 resolvable: Self.isResolvable(pr, prState, queue: state.queue),
                 merge: Self.waitingMerge(pr, prState, queue: state.queue))
-            let said = Self.said(
-                items.older + (autoFix ? [] : items.work), pr, viewer: answer.viewer)
+            let said = Self.said(open, pr, viewer: answer.viewer)
             (row.waitingFrom, row.waitingAt) = (said.from, said.at)
             (row.choices, row.replies, row.ticketEdits) = ProposalRules.openKinds(prState)
             return (pr, row, rank(status, claude))
@@ -260,6 +263,22 @@ enum MyPRRules {
             }
             return left.pr.key < right.pr.key
         }.map(\.row)
+    }
+
+    // The items without the comments on the whole pull request, and the texts of reviews, that are
+    // from before your own last comment there. A conversation says for itself who spoke last.
+    private static func unanswered(
+        _ items: [OpenItems.Item], _ pr: PullRequest, viewer: String, posted: Set<NodeID>
+    ) -> [OpenItems.Item] {
+        let yours = pr.comments.filter {
+            $0.author.login.lowercased() == viewer.lowercased() && !posted.contains($0.id)
+        }.map(\.createdAt).max()
+        guard let yours else { return items }
+        let answered = Set(
+            pr.comments.filter { $0.createdAt < yours }.map(\.id)
+                + pr.reviews.filter { $0.isComment && $0.submittedAt.map { $0 < yours } == true }
+                .map(\.id))
+        return items.filter { !answered.contains($0.id) }
     }
 
     // Who had the last word in each of these, the newest first, and when that was.
@@ -296,10 +315,10 @@ enum MyPRRules {
         return (open.proposals, open.questions + (ciQuestion == nil ? 0 : 1), open.quiet)
     }
 
-    // True when Resolve now can start a conflict round: GitHub says that the PR has conflicts,
-    // the PR does not come from a fork, no round runs, no round of the user's side waits in the
-    // queue, no writes wait (an outbox), and no finished merge waits, which Push merge and Discard
-    // are for.
+    // True when Resolve conflicts can start a conflict round: GitHub says that the PR has
+    // conflicts, the PR does not come from a fork, no round runs, no round of the user's side waits
+    // in the queue, no writes wait (an outbox), and no finished merge waits, which Push merge and
+    // Discard are for.
     static func isResolvable(_ pr: PullRequest, _ prState: PRState, queue: [QueueEntry]) -> Bool {
         pr.mergeable == .conflicting && isFree(pr, prState, queue: queue)
             && prState.conflict?.merge(for: pr) == nil
@@ -347,7 +366,8 @@ enum MyPRRules {
     }
 
     // The review status. The first rule that holds wins:
-    // 1. Changes requested: the latest decision of a human reviewer requests changes.
+    // 1. Changes requested: a human reviewer's latest decision requests changes, and you haven't
+    //    asked them to look again since.
     // 2. Comments: a thread is open in the work, the older items, the questions or the outbox.
     //    Only a thread counts: a review body or a top-level comment stays work, but does not
     //    change the status, so a "Thanks" never hides an approval.
@@ -356,29 +376,13 @@ enum MyPRRules {
     // 5. Pending: each other case, also with no reviewer.
     // Copilot is never a reviewer here: its threads can give Comments, but never Approved.
     static func status(_ pr: PullRequest, viewer: String, items: OpenItems) -> ReviewStatus {
-        let decisions = humanDecisions(pr.decisions, viewer: viewer)
-        if decisions.contains(.changesRequested) { return .changesRequested }
+        if pr.changeRequest(besides: viewer) != nil { return .changesRequested }
         let lists = [items.work, items.older, items.questions, items.posting]
         if lists.joined().contains(where: { $0.kind == .thread }) { return .comments }
-        if decisions.contains(.approved) { return .approved }
-        return pr.isDraft ? .drafted : .pending
-    }
-
-    // The latest decision of each human reviewer: an approval, a change request or a dismissal.
-    // A comment does not change a decision, as on GitHub. The user and the bots are not
-    // reviewers.
-    private static func humanDecisions(_ decisions: [PRReview], viewer: String) -> [ReviewState] {
-        var latest: [String: PRReview] = [:]
-        for review in decisions {
-            let login = review.author.login.lowercased()
-            guard !review.author.isBot, login != viewer.lowercased(),
-                review.state != .commented, review.state != .pending,
-                let time = review.submittedAt
-            else { continue }
-            if let before = latest[login]?.submittedAt, before > time { continue }
-            latest[login] = review
+        if pr.decisions(besides: viewer).contains(where: { $0.state == .approved }) {
+            return .approved
         }
-        return latest.values.map(\.state)
+        return pr.isDraft ? .drafted : .pending
     }
 
     // The requested reviewers, then the authors of the reviews, each one time and without the
@@ -396,8 +400,9 @@ enum MyPRRules {
     }
 
     // The colour of a reviewer. The latest opinion decides: an approval is soft green and a
-    // change request is red. A later comment does not change it. With no opinion, a comment is
-    // amber. A dismissed opinion, a request with no review and Copilot are grey.
+    // change request is red, until you ask them to look again. A later comment does not change it.
+    // With no opinion, a comment is amber. A dismissed opinion, a request with no review and
+    // Copilot are grey.
     private static func tone(of login: String, in pr: PullRequest) -> RowTone {
         guard login != Authors.copilotLogin else { return .dim }
         var latest: PRReview?
@@ -410,7 +415,7 @@ enum MyPRRules {
         }
         switch latest?.state {
         case .approved?: return .green
-        case .changesRequested?: return .red
+        case .changesRequested?: return pr.isAsked(login) ? .dim : .red
         case nil: return commented ? .amber : .dim
         case .dismissed?, .commented?, .pending?: return .dim
         }
@@ -477,7 +482,7 @@ enum MyPRRules {
     // The reason of a failed conflict attempt on the head and the base of the PR, or of one that
     // keeps a finished merge for the head (ConflictMark.holds), or nil. A
     // failure with no reason (a mark that Bifrost could not read in full) gives nil, so the row
-    // shows the tip of Resolve now.
+    // shows the tip of Resolve conflicts.
     private static func conflictFailure(_ pr: PullRequest, _ mark: ConflictMark?) -> String? {
         guard let mark, mark.holds(pr), case .failed(let reason) = mark.outcome,
             !reason.isEmpty

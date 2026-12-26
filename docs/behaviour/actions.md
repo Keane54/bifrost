@@ -9,9 +9,10 @@ be done.
 
 Those shared rules live in `BifrostSessions`. The New session values are in
 `Model/NewSession.swift` and the form that collects them in `Model/NewSessionForm.swift`, the IDs
-of a row in `Model/SessionIDs.swift`, the reading of claude's output in `Model/ClaudeOutput.swift`,
-and the refusals in `Model/Actions/ActionRefusal.swift`. The action model, which decides whether
-each action is on for a row, is in `Model/Actions/ActionModel.swift`, with its reasons in
+of a row in `Model/SessionIDs.swift`, the reading of claude's output in `Model/ClaudeOutput.swift`
+(the text of a failed command is `ClaudeFailure` in `BifrostFoundation`), and the refusals in
+`Model/Actions/ActionRefusal.swift`. The action model, which decides whether each action is on for
+a row, is in `Model/Actions/ActionModel.swift`, with its reasons in
 `ActionReasons.swift` and the row menu in `RowMenuModel.swift`. What an action does once you choose
 it is in `RunPlan.swift` in the same folder, alongside the confirmation dialogs in
 `ConfirmText.swift`, the Rename dialog's rules in `RenameRules.swift` and the notices during a
@@ -28,15 +29,16 @@ terminal (`TerminalLauncher.swift`), and Open project, Copy session ID and Open 
 itself and the note file in `Services/Actions/HandOver.swift` and `NoteFile.swift`.
 
 The parts that you see live in `BifrostWindows/UI/Actions/`, because they use the window's layout,
-selection and chats: the action runner (`ActionRunner.swift`) with its notice and error lines
-(`TimedLine.swift`), the dialogs (`DialogHost.swift`, `ConfirmDialog.swift`, `RenameDialog.swift`
-and `NewSessionDialog.swift`), the row menu (`RowMenu.swift`) and the macOS side of opening apps
-and copying text (`WorkspaceApps.swift`). The Selected Item panel and its send box are next door
-in `BifrostWindows/UI/SelectedItem/`, and the texts of the panel's status icon are in
-`BifrostSessions/Model/Actions/StatusTexts.swift`. The shell (`BifrostApp/UI/Shell.swift`) puts
-all of this together in the running app, as "The action runner" describes. Where the native app
-deliberately differs from the Electron app, `docs/ports/actions/DELIBERATE-DIFFERENCES.md` explains
-how and why.
+selection and chats: the action runner (`ActionRunner.swift`), what it says in its notice and error
+lines (`ActionMessages.swift` and `TimedLine.swift`), the starts of new sessions
+(`SessionStarter.swift`), the dialogs (`DialogHost.swift`, `ConfirmDialog.swift`,
+`RenameDialog.swift` and `NewSessionDialog.swift`), the row menu (`RowMenu.swift`) and the macOS
+side of opening apps and copying text (`WorkspaceApps.swift`). The Selected Item panel and its send
+box are next door in `BifrostWindows/UI/SelectedItem/`, and the texts of the panel's status icon
+are in `BifrostSessions/Model/Actions/StatusTexts.swift`. The shell (`BifrostApp/UI/Shell.swift`)
+puts all of this together in the running app, as "The action runner" describes. Where the native
+app deliberately differs from the Electron app, `docs/ports/actions/DELIBERATE-DIFFERENCES.md`
+explains how and why.
 
 ## Which actions are on
 
@@ -79,8 +81,8 @@ The rules run in a fixed order, and the first one that matches gives the reason:
 10. Send message, Run slash command, Compact, Hand over, Interrupt and Stop need the short ID of
     the session, and so does Open in terminal for an owned row.
 11. Compact and Hand over wait while the session is working on a reply.
-12. Take control is off while the session works, while it has any red box, without a process ID,
-    and without a project folder.
+12. Take control is off while the session works or still runs a command, while it has any red box,
+    without a process ID, and without a project folder.
 13. Resume needs a project folder.
 14. Open in terminal needs an installed terminal app (Warp, Ghostty, iTerm2 or Terminal) for an
     owned row, and for an external row, the terminal app it runs in.
@@ -155,12 +157,12 @@ fit the action.
 | --- | --- |
 | Open | The chat window opens, or comes to the front |
 | Close window | The chat window closes |
-| Send message | The Selected Item panel opens with its send box focused and empty |
+| Send message | The Selected Item panel opens with its send box focused, or the details of the Overview get the focus when they show. The button in one of them goes to the box beside it |
 | Run slash command | The command you picked from the submenu is sent; Other..., or no command, focuses the send box with `/` in it |
 | Compact | `/compact` is sent straight away, with no argument and no confirmation |
 | Rename | The Rename dialog opens |
 | Show Info | The session's Show Info panel opens |
-| Stop session | The session stops, after a confirmation only while it's working, and its chat window closes once the Stop has worked |
+| Stop session | The session stops, after a confirmation only while it or one of its agents is working, and its chat window closes once the Stop has worked |
 | Delete session | The session is deleted after a confirmation, and its chat window closes |
 | Take control | The session is taken over after a confirmation, and its chat restarts |
 | Resume | The session resumes, and once its row runs again its chat opens, just as Open would ([actions X35](../ports/actions/DELIBERATE-DIFFERENCES.md)). A window that was already open attaches again |
@@ -180,7 +182,8 @@ restarts, because a terminal that has ended only attaches again after a restart.
 runs with an app from the installed list, and Show Info needs a row whose ID is a session ID.
 
 Send message and Run slash command select the row, open the Selected Item panel and then hand the
-focus straight to its send box. Opening the panel is immediate, so the box already shows the row
+focus straight to its send box. When the details of an Overview show, their send box takes it and no
+panel opens. Opening the panel is immediate, so the box already shows the row
 when the focus arrives, and asking twice in a row focuses the box twice.
 
 Clicking a notification opens that session's chat, but a new window can get the click before it
@@ -217,29 +220,34 @@ Once it has a plan, it opens the chat, the panel or the dialog, or runs the call
   notice line, and then asks with the texts that fit the result of that check. A Delete in a folder
   that another session uses runs no check and asks with the shared-folder text. If that other
   session goes while the dialog is open, the folder would be removed after all, so once you say
-  yes the runner runs the check and asks again with whatever unmerged work it finds. Once you
-  confirm, "Deleting the session..." stays in the notice line until the Delete ends. After a
-  Delete, the chat window closes and the row is no longer selected.
+  yes the runner runs the check and asks again with whatever unmerged work it finds. When the
+  session itself has gone by the end of the check, nothing asks. Once you confirm, "Deleting the
+  session..." stays in the notice line until the Delete ends. After a Delete, the chat window closes
+  and the row is no longer selected.
 - Take control selects the row and opens its chat window with the loader before the takeover
   starts. If it fails, the loader goes and the window closes. If it works, the chat restarts, and
   the loader waits for the chat's first output. The chat doesn't attach while the takeover runs,
   so its first attach is to the session that the takeover moved.
 - Resume restarts the chat, so an open window attaches again, and then opens the chat the way Open
-  or a double-click does. It only does that once the resumed row runs, which is when the resume
-  itself ends well, so if the row doesn't run again within the usual wait, Resume fails with its
-  normal error and nothing opens. If a session that Resume all brings
-  back has its chat open, that chat attaches again too, but Resume all opens no other chat.
+  or a double-click does, or behind the panel you're typing in by then (`docs/behaviour/keys.md`,
+  "Who may move the keyboard"). It only does that once the resumed row runs, which is when the
+  resume itself ends well, so if the row doesn't run again within the usual wait, Resume fails with
+  its normal error and nothing opens. If a session that Resume all brings back has its chat open,
+  that chat attaches again too, but Resume all opens no other chat.
 - Hand over shows "Writing the hand-over note..." in the notice line while it waits for the note,
-  and the session counts as running the whole time. After a good hand-over, the old session's
-  chat window, if it's open, shows the new session instead, the new row is selected, and the old
-  session is stopped so that it parks. The notice line then says "Handed over to <name>.". A
-  hand-over that fails shows its reason in the error line. The park waits for a fresh check that
-  the old session is still quiet, and when the check fails, the old session keeps running and the
-  error line says why. If the old session won't stop, the error line says "The new session
-  started, but Bifrost couldn't park the old one." with the reason after it. "Hand over" below has
-  the steps.
+  and the session counts as running the whole time. After a good hand-over, the old session's chat
+  window, if it's open, shows the new session instead, the new row is selected unless you've
+  selected another session meanwhile, an unsent message in the old session's send box moves to the
+  new one's, and the old session is stopped so that it parks. The notice
+  line then says "Handed over to <name>.". A hand-over that fails shows its reason in the error
+  line. The park waits for a fresh check that the old session is still quiet, and when the check
+  fails, the old session keeps running and the error line says why. If the old session won't stop,
+  the error line says "The new session started, but Bifrost couldn't park the old one." with the
+  reason after it. "Hand over" below has the steps.
 - A send types the text into the session through the session input. A `/rename` then clears the
   local name, and any other slash command goes first in your recent slash commands (see "Rename").
+  Compact and the commands of the Run slash command submenu show "Sending..." in the notice line
+  until then, and picking the same one for that session again meanwhile does nothing.
 - Resume all says "Resumed 1 session." or "Resumed 3 sessions." in the notice line, and lists the
   sessions it couldn't resume in the error line, each as its name and its reason, separated by
   semicolons. When it resumed nothing and some sessions failed, only the error line shows, so a
@@ -262,17 +270,26 @@ below describes.
 The runner keeps a notice line and an error line for the Selected Item panel to show. A notice
 shows for 5 seconds, and a new one replaces it and gets the full time again. An error stays until
 you close it or the next error replaces it, because an error can be long and you need time to read
-it. While a Delete runs, the notice line follows the rules in "Notices during a Delete".
+it. A notice about something that's still going, such as a hand-over, stays until that has ended,
+and it's back after another one that took its place for a moment. While a Delete runs, the notice
+line follows the rules in "Notices during a Delete".
+
+When the text you hadn't sent couldn't all be read at the start, that has a line of its own, which
+stays until you close the errors.
 
 A message that didn't go is kept apart from that one error, with one for each session, so a second
 failure never replaces the first. Each shows as "Message to <name>:" and the reason, on a line of
 its own after the error, whichever session you've selected by then, and it stays until you close the
 errors, send to that session again, change its draft or delete the session. It's the same for a
-slash command from the row menu.
+slash command from the row menu. A session that's gone by then has the name it had when you sent the
+message.
 
-The errors show in the Selected Item panel, or at the bottom of the sessions column in Fixed. When
-no frame shows the Selected Item panel, because it's closed, minimised or behind another tab, they
-show in the error line of the Overviews instead, with a close button.
+Both lines show in the Selected Item panel and in the details of an Overview, or at the bottom of
+the sessions column in Fixed. When no frame shows either of them, because it's closed, minimised or
+behind another tab, they show in the error line of the Overviews instead, and the errors have a
+close button there. When something fails while no Overview is in view either, the Selected Item
+panel opens. It leaves the keyboard alone when you're typing somewhere else
+(`docs/behaviour/keys.md`, "Who may move the keyboard").
 
 The Electron app had no unit tests for its runner, so the runner's tests (`ActionRunnerTests`) are
 new. They cover an action that's off doing nothing, the order of the Delete check and its
@@ -292,30 +309,40 @@ list, the panel says "No session selected." and shows the notice line and the er
 actions at its bottom, the error with a close button. In a frame that's too low for its content,
 the panel scrolls.
 
-With a row selected, the panel has these parts, from the top:
+With a row selected, the panel has these parts, from the top. The details of an Overview are the
+same view ("Details" in [overview](overview.md)).
 
-- The name line starts with the row icon from the Overview at 22 units, then the name in
-  semibold, with the alias tip (the local name and the Claude Code name) as its tooltip, the state
-  label in its tone, and the priority in its colour. A row with no priority shows nothing there,
-  not even a dash. When there's a notice or a line of the send box, an info icon comes last, with
-  them in its tooltip.
-- When an action has an error or a send failed, the error shows in words under the name line, then
-  the notice and the send box's line, each on a line of its own and with no info icon. A failed send
-  of another session shows there too, with that session's name, and the close button closes every
-  error it shows.
-- The buttons come next: one icon button for each of the panel's actions (listed in "Which actions
-  are on"), then the watch button. That's Add to watchlist for a row that isn't watched, which
-  opens the colours of the row menu below it, or Remove from watchlist for one that is. A button
-  runs its action on the row as it is at the click, and a button that's off keeps its place,
-  faded, with the reason in its tooltip, which VoiceOver reads as its hint. The buttons never take
-  the keyboard focus, so they aren't in the Tab loop, and from the keyboard the action keys do the
-  same work.
-- The facts are Project, Branch, Model and Cost, with "-" for anything the row doesn't have. The
-  Model row also has the context bar, which fills to the context percent in the band colour of
-  the percent it shows (green below 40, orange from 40 and red from 70), stays empty without a
-  percent, and is followed by a text such as "40% context". The panel shows no preview of the last
-  reply.
-- The send box comes last, and the next section describes it.
+- The row icon from the Overview, then the name, with the alias tip (the local name and the Claude
+  Code name) as its tooltip. When there's a notice, an info icon comes last, with it in its tooltip.
+- What the session is doing, in the words the Overview uses ("Cells and the icon" in
+  [overview](overview.md)), and how long it's been going. While a tool runs that says "total", as
+  the tool has a time of its own, and a tool that has run for 10 minutes gets a line to itself.
+- When an action has an error or a send failed, the error in words, then the notice and the send
+  box's failure, each on a line of its own and with no info icon. A failed send of another session
+  shows there too, with that session's name, and the close button closes every error it shows.
+- One icon button for each of the panel's actions (listed in "Which actions are on"), then the watch
+  button. That's Add to watchlist for a row that isn't watched, which opens the colours of the row
+  menu below it, or Remove from watchlist for one that is. A button runs its action on the row as it
+  is at the click, and a button that's off keeps its place, faded, with the reason in its tooltip,
+  which VoiceOver reads as its hint. The buttons never take the keyboard focus, so they aren't in
+  the Tab loop, and from the keyboard the action keys do the same work.
+- What the session waits for, when it does: its questions with their choices, or the command, file
+  or tool that needs approval, with the agent that asked. Only one undecided call shows its text.
+  With more than one, nothing says which one the prompt is about, so the box says "Open the session
+  to respond." instead. The blue button opens the session, or its terminal for an external one, as
+  Bifrost never answers a prompt itself.
+- Otherwise the end of the last response, or the reason of an error.
+- Its agents, which the next section describes.
+- The facts: Project, Branch, Priority, Model, Context, Cost and Started, with "-" for anything the
+  row doesn't have, and commands that still run in the background and the app of an external session
+  when there are any. Other sessions in the same folder are named in amber under the branch. The
+  context bar fills to the context percent in the band colour of the percent it shows (green below
+  40, orange from 40 and red from 70), and stays empty without a percent.
+- The send box, which stays at the bottom while the rest scrolls. In a panel lower than 240 units it
+  scrolls too.
+
+What isn't known is left out, so without the live events only the state word of the session list and
+the facts show. Everything here is in memory only, and never in a log.
 
 Each button has its lucide icon:
 
@@ -338,6 +365,25 @@ send box inside it as a representable. The body keeps one send box for its whole
 `SelectedItemModel` gives everything the panel shows as plain values, so the tests can read the
 panel without clicking it.
 
+### The agents of a session
+
+A session with agents has a line with how many run, are inactive, have finished, were interrupted or
+failed, and a button that shows them (Show agents) or hides them (Hide agents). Each agent counts
+once. An inactive one hasn't ended as far as anybody knows, but the session's own list doesn't have
+it any more, or no tool of it runs and nothing has been heard for 10 minutes. The line stays at the
+top while the list scrolls under it, so Hide agents is always in sight.
+
+The list has the ones that need approval first, then the inactive ones, then the longest run. An
+agent that another one started is under it, one step in. The ones that have ended fold into one line
+with an arrow, and when that's open the failed ones come first. The line you pick shows the agent's
+result, who started it, its type and its branch.
+
+From the keyboard, the list takes the focus when it opens: ↑ and ↓ move, Enter opens the fold or the
+session, and Esc goes back to the rows. The turning icon of a working agent is turned by macOS and
+not by Bifrost (`ActivitySign.swift`), and it stops while its line, tab or window is out of sight,
+so a long list costs nothing. `AgentsSection` works out the counts and the order, and
+`AgentsList.swift` draws them.
+
 ### The send box
 
 The send box is where you type a message for the selected session. It's a text box three lines
@@ -346,13 +392,16 @@ and its drafts, sends and line live in `SendBoxModel.swift`.
 
 - Each session has its own draft, which stays when you select another session and when the panel
   closes. The drafts are kept on disk, so they're there after a restart
-  ("unsent-text.json" in [stores](stores.md)). A send that works clears the draft. A send that fails
-  keeps it, and the failure becomes the send box's line until you change that draft or send again.
+  ("unsent-text.json" in [stores](stores.md)). The draft goes once the session has been given the
+  text and its Return, so a crash right after that can't make you send it twice. A send that fails
+  keeps it, or gives it back when nobody can tell whether the message got there, and the failure
+  becomes the send box's line until you change that draft or send again.
 - Enter sends the draft, and so do Option+Enter and Ctrl+Enter. Cmd+Enter would send too, but
   with the default keys it's Open, and the window's keys take it before the box sees it.
   Shift+Enter adds a line, and Enter during an input method composition (when you type Japanese,
   for example) only finishes the composition. Tab and Shift+Tab move the focus, as in any text
-  area. A draft of only white space sends nothing.
+  area. Cmd+Up and Cmd+Down go to the start and the end of the text here, not to another row (user
+  decision, 2026-12-26). A draft of only white space sends nothing.
 - A send counts as running from the key, so a second Enter starts no second send. You can select
   another session and type in its draft while the send runs, and the end of the send clears only
   the draft it sent.
@@ -360,10 +409,13 @@ and its drafts, sends and line live in `SendBoxModel.swift`.
   While a send of its session runs, it's read-only.
 - Its line is the first of these that applies: the reason Send message is off, "Sending...", the
   failure of the last send, or "This runs as a slash command." for a draft that starts with `/`.
-  The line shows in the info icon of the panel, and a failure in words under its name line.
-- When the selected session changes, the box gives up the focus straight away. It also checks the
-  selection before every key and every change of its text, so a key can never land in the draft
-  of another session, for example just after Take control selects a different row.
+  The line shows under the box, where the keys of the box are otherwise, and a failure at the top of
+  the panel.
+- When the selected session changes, or the box goes off, the text field gives up the focus straight
+  away. The box itself keeps it, so the rest of what you're typing goes nowhere and none of it is a
+  shortcut on the session. Click the box to type again, or press Esc for the plain keys. It also
+  checks the selection before every key and every change of its text, so a key can never land in the
+  draft of another session, for example just after Take control selects a different row.
 - Send message and Run slash command focus the box at once (see "What an action does"). The box
   first catches up with the selection, and it only takes the focus when it shows that session.
   Run slash command puts `/` into an empty draft, the caret goes to the end, and a low panel
@@ -393,7 +445,8 @@ the strong text colour.
   save or the checks of a start run, even though its fields are off then, and after a Rename save
   that fails, the name field has the focus again. A held key repeats in a field as usual, so a held
   Backspace deletes more than one character. When the dialog closes, the focus goes back to where
-  it was.
+  it was, with the cursor of a text field in its old place. A question that came up while you were
+  typing only takes the focus once you click it ("Who may move the keyboard" in [keys](keys.md)).
 - With Full Keyboard Access on, Tab reaches the buttons and the check boxes of a dialog, and Space
   presses the one with the focus. No button is the default one, so Return never confirms a
   Delete or any other question.
@@ -411,8 +464,12 @@ has a local name so there's no doubt which one you mean. Names, branches and ter
 without the hidden characters that a name can't hold, so a bidi control can't make the rest of the
 text read backwards.
 
-- Stop asks only while the session is working: "fix-a is working right now. Stop it anyway? The
-  current turn will end."
+- Stop asks only while the session or one of its agents is working. For the session it's "fix-a is
+  working right now. Stop it anyway? The current turn will end." When only its agents work they'd
+  lose that work, so it's "3 agents are still working. Stop anyway?", also while another agent or
+  the session waits for you. An agent at its own prompt doesn't count as working. A row can be a
+  whole poll behind, so a Stop that wouldn't ask reads the session list first, and asks after all
+  when a turn has just begun.
 - Take control always asks: "This closes the session in Warp and moves it into Bifrost." When
   Bifrost doesn't know the terminal app, it says "its terminal", and a session with a local name
   gets both names after "the session".
@@ -421,21 +478,22 @@ text read backwards.
 
 | What the Delete knows | Body | Asks twice |
 | --- | --- | --- |
-| Nothing unmerged, or the folder isn't a worktree | `Delete <name>? This removes the session from Claude Code and Bifrost.` | No |
-| Unmerged commits or changed files | `This session has <work> on <branch>.`, or `in its worktree.` without a branch, then the changed-files sentence when there are changed files, then `Are you sure you want to delete this?` | Yes, with Open worktree |
-| The check failed | `Bifrost could not check this session for unmerged work. Are you sure you want to delete this?` | Yes, with Open worktree when the session has a worktree |
-| Another session uses the folder | `Another session still uses this folder, so Bifrost keeps it. Delete <name>? It goes from the list now, and Bifrost removes it from Claude Code when you delete the last session in this folder.` | No, and no check runs |
+| The folder isn't a worktree | `Removes the session from Claude Code and Bifrost.` | No |
+| Nothing unmerged in the worktree | `Removes the session from Claude Code and Bifrost. The worktree is deleted too, with any ignored files.` | No |
+| Unmerged commits or changed files | `<work> on <branch>.`, or `<work> in its worktree.` without a branch, then the changed-files sentence when there are changed files | Yes, with Open worktree |
+| The check failed | `Couldn't check for unmerged work.` | Yes, with Open worktree when the session has a worktree |
+| Another session uses the folder | `The folder is kept, another session uses it. Removed from the list now, and from Claude Code with the last session in this folder.` | No, and no check runs |
 
-A session with an unsent message in its send box adds "The message you haven't sent to it goes
-too." to any of these, as the Delete takes the message with it.
+A session with an unsent message in its send box adds "The unsent message is deleted too." to any of
+these, as the Delete takes the message with it.
 
 The work reads like "2 commits that are not merged and 3 changed files", in the singular for one,
-and a count of zero leaves its part out. Changed files add "Claude Code keeps a worktree with
-changes that are not committed, so commit or discard them first.", because `claude rm` won't
-remove such a worktree. The body never says the conversation goes, since `claude rm` keeps the
-transcript. Open worktree shows the worktree in Finder and leaves the dialog open, so you can look
-at the work before you decide. After a failed check, it opens the worktree of the session's folder,
-or for a stopped session, the worktree Bifrost stored while it ran.
+and a count of zero leaves its part out. Changed files add "A worktree with uncommitted changes
+can't be deleted. Commit or discard them first.", because `claude rm` won't remove such a worktree.
+The body never says the conversation goes, since `claude rm` keeps the transcript. Open worktree
+shows the worktree in Finder and leaves the dialog open, so you can look at the work before you
+decide. After a failed check, it opens the worktree of the session's folder, or for a stopped
+session, the worktree Bifrost stored while it ran.
 
 The dialog has Open worktree on the left, when there's a folder to open, then Cancel and the
 confirm button on the right. Cancel and Esc give no.
@@ -483,9 +541,9 @@ so `/renamex` is just another command.
 
 A Delete can take a few minutes, and while one runs, its notice ("Deleting the session...") stays
 in the notice line. Other notices don't replace it: the latest one waits, then shows for the usual
-time once the last running Delete has finished. A notice that would stay until it's hidden, such
-as "Checking for unmerged work...", doesn't show at all while a Delete runs, and doesn't come back
-afterwards. A Delete that starts while that check notice is up replaces it. The one exception is
+time once the last running Delete has finished. A notice that stays until it's hidden, such as
+"Checking for unmerged work..." or the one of a hand-over, waits under the Delete's too, and shows
+after it when what it's about is still going. The one exception is
 "Checking sessions...", which shows over the Delete's notice while a command checks the session
 list, and then "Deleting the session..." is back.
 
@@ -515,8 +573,8 @@ value that fails gives the reason, in the order folder, name, prompt.
   and alias in the help text of Claude Code 2.1.318, plus `help`, the hidden commands, and
   `config` and `migrate-installer` from older versions. Only the whole trimmed prompt counts, so
   "update the docs" is fine.
-- The model is Default, Opus, Sonnet or Haiku. Default passes no `--model` flag, so `claude` uses
-  its own default. A model picker in Settings calls that same choice "Claude Code default".
+- The model is Default, Fable, Opus, Sonnet or Haiku. Default passes no `--model` flag, so `claude`
+  uses its own default. A model picker in Settings calls that same choice "Claude Code default".
 - The permission mode is none (no flag), acceptEdits, auto, manual, dontAsk or plan.
   bypassPermissions is never offered.
 - A worktree's name comes from the session name: it's lowercased, each run of characters outside
@@ -560,20 +618,34 @@ row menu and can't be selected, and the tab's filters don't hide it. As soon as 
 has the real row (Bifrost reads the list the moment `claude --bg` ends), that row takes its place.
 The start is done once Claude Code gives the session a process ID, a few seconds later: Bifrost
 then remembers the folder, the model and the permission mode for next time, selects the new
-session and opens its chat. If the start fails after the dialog has closed, the Starting… row
-goes, and the error line says "<name> didn't start." followed by the reason. When neither an
-Overview nor the Selected Item panel is in view to show that line, the Selected Item panel opens.
+session and opens its chat. If you're typing somewhere else by then, the keyboard and the selection
+stay with you and the chat opens behind (`docs/behaviour/keys.md`, "Who may move the keyboard").
+
+If the start fails after the dialog has closed, the Starting… row goes, and the error line says
+"<name> didn't start." followed by the reason. The next New session dialog then has all the values
+of that start, so its prompt can't end up in another folder, until one works or you press Cancel.
+Only the prompt survives a restart, and a name that Bifrost had suggested gets a new suffix.
+
+A session that isn't up after 30 seconds can still come, and starting it again would put two of them
+on one task. So the error line says "<name> isn't up after 30 seconds, but may still start.", with
+the `claude logs` hint, and the Starting… row stays until the session shows, for 5 minutes at most.
+The dialog doesn't get its values back then, as the session has them.
+
 Only one start runs at a time, so a New session dialog that you open while one is starting refuses
-its own start with "A new session is already starting. Please wait."
+its own start with "A new session is already starting. Please wait." The start of a Hand over waits
+for its turn instead, as the note is written by then and nobody is there to try again.
 
 ### A folder Claude Code doesn't trust
 
 `claude --bg` refuses to start in a folder you haven't trusted. Bifrost doesn't check for that
 beforehand; it waits for the refusal, and then asks you:
 
-1. The row stays and says "Trust needed" instead of "Starting…". In Fixed it moves to Needs you.
+1. The row stays and says "Requires trust" instead of "Starting…", and the start is in Requires
+   attention too, above the table of an Overview and in Fixed.
 2. The trust panel opens with `claude` running in that folder, so Claude Code's own question is
    there and you answer it yourself. Bifrost never types into it and never writes `~/.claude.json`.
+   When you're typing somewhere else by then, the panel doesn't get the keyboard until you click it,
+   so an Enter that was meant for a chat can't answer the question.
 3. When you've accepted, the panel closes and the same start runs once more, with the same values
    and prompt. The session then opens like any other.
 4. If you close the panel, or its `claude` ends, the start also runs once more, because only
@@ -649,7 +721,10 @@ SIGTERM rather than SIGKILL when it hits that limit or its job is cancelled, so 
 start cleanly instead of leaving a half-started session. If it's still running 5 seconds later, it
 gets SIGKILL, so the job always ends and frees its locks. `claude stop` gets SIGKILL straight
 away. Exit code 0 isn't proof that a session started, so a start also waits up to 30
-seconds for its row to appear in the session list. The commands read the rows
+seconds for its row to appear in the session list. It works the other way round too: a New session
+that hit its limit or gave no ID may well run. So Bifrost reads the list once more before it calls
+that a failure, and takes a background session that wasn't there before, with the same name and
+folder. The commands read the rows
 of the registry, the one place the rows live, so the row that ends the wait is already in the list
 Bifrost shows, and a start can give its result at once.
 
@@ -692,15 +767,15 @@ still runs ends it as cancelled.
 Stop uses the short ID, which a `/clear` doesn't change. A resume uses the continue ID of the row
 (see the IDs above) but waits for the row ID, since the resumed job keeps its short ID and so comes
 back to the same row. Bifrost never resumes a session that's running, because that would start a
-copy, and the "Workspace not trusted" error of a start or a resume gives the trust message for the
-folder.
+copy, nor one that you've carried on with in a terminal, and the "Workspace not trusted" error of a
+start or a resume gives the trust message for the folder.
 
 The arguments are fixed:
 
 - A new session gets `--bg`, then `--settings` with a statusline command that prints nothing, as
   one argument (`{"statusLine":{"type":"command","command":"true","refreshInterval":86400}}`), so
   your own statusline never runs in a session that Bifrost starts (see "Your statusline" below).
-  Then `--worktree <name>` when you asked for a worktree, `--model` unless
+  Then `--worktree <name>` when you asked for a worktree (see "Worktrees" below), `--model` unless
   the model is Default, `--permission-mode` when you picked one, `--name <name>`, and the prompt
   last, because `--worktree` takes an optional value.
 - A resume of an owned session is just `--bg --resume <resume id>`. A background session keeps
@@ -792,8 +867,9 @@ For a session with a short ID, Delete works through these steps:
 5. Bifrost looks for a sharer again, because another session can start in the worktree during
    the stop. If one shows up, the folder stays and the session leaves the list as a deferred
    delete, as in step 1.
-6. `claude rm <short id>` runs. Once it works, Bifrost runs the deferred deletes of the worktree,
-   then takes the row out of the list.
+6. `claude rm <short id>` runs. When Claude Code says that it has no such session, somebody removed
+   it elsewhere, and that counts as done. Once it works, Bifrost runs the deferred deletes of the
+   worktree, then takes the row out of the list.
 
 `claude rm` gets 10 minutes, where the other commands get 60 seconds, because discarding a large
 worktree takes a while. When it hits that limit, or prints more than 1 MiB of output, it gets
@@ -848,6 +924,12 @@ Delete is skipped and stays deferred. If a run fails, its entry and every later 
 the list as parked sessions, the last session still leaves the list because its own `claude rm`
 worked, and the Delete shows why the run failed. A Delete that's cancelled changes no entry.
 
+The last session of a shared worktree can also go some other way, such as a `claude rm` in a
+terminal. Once a full list shows that nobody uses the worktree any more, its deferred sessions come
+back to the list as parked ones, and you delete them there if you still want to. Bifrost doesn't run
+their `claude rm` by itself, as the worktree and its ignored files would go some time after a dialog
+that said the folder is kept.
+
 ### The dialog's check
 
 Before the Delete dialog shows, it asks for the worktree check of the session. That checks the
@@ -867,10 +949,13 @@ anything it checks, in this order:
 - The row is an external session that's running, and it's idle or has a yellow box. A working
   session would lose its turn, and any red box would lose the open prompt. The session list must
   agree, because a line of the Live details mod can give a yellow box: a session that the list
-  shows as busy is refused as working, and one that it shows waiting on a prompt is refused as
-  having an open prompt.
+  shows as busy is refused, and one that it shows waiting on a prompt is refused as having an open
+  prompt. The list also says busy while a command still runs after the turn, so the reason then is
+  "Taking control would stop a running command.", and the button is off with the same words.
 - The current ID is a session ID, and the row has a process ID above 1. PID 0 and -1 would signal
   a whole group of processes, and PID 1 is launchd.
+- The project folder isn't your home folder. Claude Code trusts that for one session at a time, so
+  the resume would be refused when the terminal session has already gone.
 - The project folder exists.
 - The transcript of the current ID has a user message, because Claude Code can't resume a session
   without one.
@@ -885,13 +970,13 @@ Sometimes that process ends on its own just before the signal. The system then r
 no such process, or the read just before the signal finds no process while nothing else has the
 PID. Either way the process needs no signal, and Take control carries on.
 
-Bifrost waits up to 5 seconds for the process to end. If it's still there, Bifrost starts no copy
-of the session. Otherwise it marks the session as started, so that a resume that fails leaves a
-parked row. Then it runs `claude --bg` with the statusline setting and
-`--resume <current id>` in the project folder, and waits for the row ID to run again as an owned
-row. A resume can fail just after it starts, so 3 seconds later Bifrost checks that the row still
-runs and its process is alive. If it doesn't, you get "Claude Code could not resume this
-session.", with the `claude logs` hint when Bifrost knows the short ID.
+Bifrost marks the session as started once the signal has gone, so that a resume that fails leaves a
+parked row. It waits up to 5 seconds for the process to end. If it's still there, Bifrost starts no
+copy of the session, and the row parks when the process ends after all. Otherwise it runs `claude
+--bg` with the statusline setting and `--resume <current id>` in the project folder, and waits for
+the row ID to run again as an owned row. A resume can fail just after it starts, so 3 seconds later
+Bifrost checks that the row still runs and its process is alive. If it doesn't, you get "Claude Code
+could not resume this session.", with the `claude logs` hint when Bifrost knows the short ID.
 
 ## Hand over
 
@@ -919,7 +1004,7 @@ starts:
    asks Claude to write the note without using a tool or changing anything, carries the rules
    word for word, and asks for the note between two lines of their own,
    `[[BIFROST-HAND-OVER-NOTE-START]]` and `[[BIFROST-HAND-OVER-NOTE-END]]`.
-4. It waits for the note (see below).
+4. It waits for the note (see below), even when nothing says yet that the request arrived.
 5. It removes every NUL character from the note and then runs the token mask over it, so a token
    that Claude copied by mistake becomes `***`. Removing the NULs first means one can't hide a
    token from the mask.
@@ -944,8 +1029,8 @@ and parks the old session, as "The action runner" above describes and "The park 
 session" below explains.
 
 The model comes from the reply in the transcript and goes to the new session as one of the New
-session choices, by its family: an Opus model gives Opus, and the same goes for Sonnet and Haiku.
-A model of another family, or a reply with no model, takes the model of the row's usage line
+session choices, by its family: an Opus model gives Opus, and the same goes for Fable, Sonnet and
+Haiku. A model of another family, or a reply with no model, takes the model of the row's usage line
 instead, and failing that, the new session uses Claude Code's default. The permission mode is the
 one the request ran in. When that's a mode a new session can't start with, such as the default
 mode or `bypassPermissions`, the new session gets no mode flag and starts in Claude Code's default
@@ -958,8 +1043,10 @@ start with.
 Each time the session's row changes in the session list, and each time the transcript file
 changes on disk, Bifrost reads the transcript from the baseline to its last full line. The file
 events matter because a short turn can start and finish between two samples of the session list,
-so the row may never show as working. The wait ends once the reply holds the note and the row is
-idle. Five minutes is a safety limit.
+so the row may never show as working. The wait ends once the reply holds the note and the turn is
+over. A dev server or another command that the session left running keeps the row busy after that,
+and the wait doesn't mind it. Five minutes is a safety limit, and a note that's complete by then
+still counts unless the session is working.
 
 The transcript format belongs to Claude Code and can change between versions, so the reader is
 strict, and anything it doesn't recognise is a failure:
@@ -971,18 +1058,19 @@ strict, and anything it doesn't recognise is a failure:
 - The note is the trimmed text between the two marker lines. Each marker must appear once, with
   the start before the end, and the note can't be empty.
 - A new message from you after the request fails the hand-over straight away, even after the end
-  of the turn, and so does an Interrupt. A note from a background task doesn't count as a message.
+  of the turn, and so does an Interrupt. The report of a background task and the summary of a
+  compact don't count as messages.
 
 ### The park of the old session
 
 Starting the new session can take a few seconds, and until the chat switches, the old session's
 chat is still live. So just before the park, Bifrost checks the old session again. It asks Claude
 Code for a fresh session list, and the row must still be a session that Bifrost started, not
-parked, idle and without a prompt box. It also reads the old transcript once more from where the
-wait stopped, and nothing new can have come in since the note: no message from you, no queued
-command and no reply from Claude. A line that the reader doesn't recognise counts as something
-new. When every check passes, the old session stops and parks. Otherwise it's left as it is, and
-the error line says why:
+parked, idle, without a prompt box and with nothing unsent in its chat. It also reads the old
+transcript once more from where the wait stopped, and nothing new can have come in since the note:
+no message from you, no queued command and no reply from Claude. A line that the reader doesn't
+recognise counts as something new. When every check passes, the old session stops and parks.
+Otherwise it's left as it is, and the error line says why:
 
 | When | Message |
 | --- | --- |
@@ -991,6 +1079,8 @@ the error line says why:
 | The row is parked already | `The new session started, but the old one has already stopped, so Bifrost didn't park it.` |
 | The row isn't a session that Bifrost started | `The new session started, but the old one now runs in another terminal, so Bifrost left it running.` |
 | The row has a prompt box | `The new session started, but the old one is waiting on a prompt, so Bifrost left it running.` |
+| You typed something in the old chat and haven't sent it, which a park would lose | `The new session started, but the old one's chat has unsent text, so Bifrost left it running.` |
+| The turn is over, but a command that the session started still runs | `Handed over. The old session still runs a command.` |
 | The row isn't idle | `The new session started, but the old one is busy again, so Bifrost left it running.` |
 | The transcript has something new | `The new session started, but the old one has a new message, so Bifrost left it running.` |
 | The transcript can't be read | `The new session started, but Bifrost couldn't read the old one's transcript, so it left it running.` |
@@ -1025,6 +1115,7 @@ and so on up to `-100`, and the write never follows a link.
 | The reply can't give a note | `Bifrost couldn't read the hand-over note, so it didn't start a new session. (<reason>)` |
 | The note can't be saved | `Bifrost couldn't save the hand-over note, so it didn't start a new session. <reason>` |
 | The new session doesn't start | `The note is saved at <path>, but the new session didn't start. <reason>` |
+| The new session isn't up after 30 seconds | `The note is saved at <path>. The session isn't up after 30 seconds, but may still start. Run claude logs <id> to see why.` |
 
 The reason in parentheses is one of these: "a line of the transcript has an unknown form", "a turn
 ended before the hand-over request", "the reply has a part that Bifrost doesn't know", "the
@@ -1041,6 +1132,10 @@ a new session with it." when the first prompt would pass the 20,000-character li
 Claude Code makes a session's worktree at `<repo>/.claude/worktrees/<name>`. A row's worktree
 comes from its working folder, or, for a session that has stopped and now reports its start
 folder, from the worktree Bifrost stored while it ran.
+
+A new session's worktree gets the session's name in lower case, with a dash for anything that isn't
+a letter from a to z or a digit. Claude Code opens a worktree that's already there, so when the name
+is taken Bifrost adds `-2`, `-3` and so on, and two sessions never end up in one folder that way.
 
 Two rows can share one worktree. Delete needs to know this, because `claude rm` can remove a
 clean worktree that another session is still using. The sharer of a row is the first other row,
@@ -1204,8 +1299,9 @@ terminal order is Warp, Ghostty, iTerm2 and Terminal.
 - The Settings select of the terminal app lists every installed terminal app, in the terminal
   order.
 - The existence check follows links.
-- The session actions look for the apps once when the settings have loaded and again after each
-  change of the terminal app in Settings, always off the main thread
+- The session actions look for the apps once when the settings have loaded, again after each change
+  of the terminal app in Settings and each time Bifrost becomes active, as you may have installed
+  one in the meantime. That's always off the main thread
   (`BifrostApp/Services/InstalledAppList.swift`). Until the first search ends, the list is empty,
   so Open project and Open in terminal are off for that moment.
 
@@ -1279,10 +1375,11 @@ the session needs its short ID. How the attach starts depends on the app:
 - With no `claude` path, or one that isn't an absolute path, Bifrost doesn't write the command
   file, and you get the message that it can't find Claude Code. A path that starts with `-` would
   be an option of `exec`.
-- Bifrost removes the command file 30 seconds later, also when the write or the open failed, and
-  the removal checks the `run` folder in the same way. Opening the same session again writes the
-  file again and starts the 30 seconds over. A failed write goes into the log with its error.
-- A quit inside those 30 seconds, or a write that never finished, can leave a command file or a
+- Bifrost removes the command file 10 minutes later, as a terminal app can take a while to start
+  and still has to find it. It does so also when the write or the open failed, and the removal
+  checks the `run` folder in the same way. Opening the same session again writes the file again and
+  starts the 10 minutes over. A failed write goes into the log with its error.
+- A quit inside those 10 minutes, or a write that never finished, can leave a command file or a
   temporary file of a write behind. So when the session actions start, Bifrost removes every
   `attach-<short id>.command` and every `.attach-<short id>.command.<UUID>.tmp` from the `run`
   folder, with the same checks of the folder, and leaves any other file alone. An Open in terminal
@@ -1335,13 +1432,16 @@ off in the action model, the message is that rule's reason.
 | A New session start already runs | `A new session is already starting. Please wait.` |
 | Resume all already runs | `Resume all is already running.` |
 | The job was cancelled, or Bifrost quit while it ran | `Bifrost stopped this action before it finished.` |
-| The session runs in another terminal | `This session runs in another terminal, so Bifrost can only show its status.` |
+| The session runs in another terminal | `Runs in another terminal, only the status is available.` |
 | The session is parked | `This session is parked. Resume it first.` |
 | An action for external sessions on another row | `This only works for a session that runs in another terminal.` |
 | An action for running Bifrost sessions on another row | `This only works for a Bifrost session that is running.` |
 | Resume of a session that isn't parked | `This session isn't parked, so there's nothing to resume.` |
+| Resume of a session whose conversation runs in another row, such as one you resumed in a terminal | `This session is already running.` |
 | Resume of a review session | `A review session can't be resumed. Click Review in the Reviews panel to start a new one.` |
 | The session is working on a reply | `This session is working right now. Try again when it has finished.` |
+| Take control of a session whose command still runs | `Taking control would stop a running command.` |
+| Take control of a session in your home folder | `Claude Code can't resume a session in your home folder, so Bifrost left this one in its terminal.` |
 | The session is waiting on a prompt | `This session is waiting on a prompt. Answer it in the chat window first.` |
 | Take control of a session that isn't idle | `Take control only works while the session is idle or has just finished.` |
 | No short ID yet | `Waiting for the session ID.` |
@@ -1356,7 +1456,7 @@ off in the action model, the message is that rule's reason.
 | The worktree changed after the check of the dialog | `The worktree changed after the check. Check it again, then delete.` |
 | The session didn't stop in time for Delete | `The session didn't stop in time. Try Delete again in a moment.` |
 | `claude --bg` gave no short ID | `Claude Code didn't give the new session an ID. Try again in a moment.` |
-| A new session didn't show within 30 seconds | `The session <id> did not start in 30 seconds. Run claude logs <id> to see the cause.` |
+| A new session didn't show within 30 seconds | `The session isn't up after 30 seconds, but may still start. Run claude logs <id> to see why.` |
 | A resumed session didn't show again within 30 seconds | `The session did not start again in 30 seconds.` |
 | The terminal process of Take control didn't end within 5 seconds | `The session process did not end in 5 seconds. Bifrost did not start a copy of the session.` |
 | The session that Take control resumed didn't stay | `Claude Code could not resume this session.`, then `Run claude logs <id> to see the cause.` when Bifrost knows the short ID |

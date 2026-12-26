@@ -26,7 +26,7 @@ public final class UIStateStore {
 
     private init(_ opened: FileSaver.Opened<UIState>, clock: any Clock<Duration>) {
         state = opened.value
-        queue = opened.saver.map(SaveQueue.init)
+        queue = opened.saver.map { SaveQueue($0, retries: clock, ended: nil) }
         timer = TimerSlot(clock: clock)
     }
 
@@ -68,10 +68,10 @@ public final class UIStateStore {
 
     // Save the state now if it changed after the last save: at a window close and at quit. A
     // hold does not stop this save. The call waits until the write of the newest state ends.
-    // With no change, it waits for the save task, because a save of the timer can still write.
-    // So the quit can stop the app after this call.
+    // With no change, it waits for the save task, because a save of the timer can still write, and
+    // tries a save that failed again. So the quit can stop the app after this call.
     public func saveNow() async {
-        await (startSave() ?? queue?.task)?.value
+        if let task = startSave() { await task.value } else { await queue?.retryNow() }
     }
 
     // Start the save of the state now if it changed after the last save. The save task writes

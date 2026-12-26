@@ -63,15 +63,15 @@ struct AudioRingTests {
         let ring = AudioRing(format: source.format)
         for _ in 0..<3 { try source.play(512, into: ring) }
         let buffer = try #require(ring.take())
-        #expect(buffer.format == source.format)
-        #expect(samples([buffer]) == expected(0..<1536))
+        expectEqual(buffer.format, source.format)
+        expectEqual(samples([buffer]), expected(0..<1536))
         #expect(ring.take() == nil)
     }
 
     // The ring is one second of audio when no capacity is given.
     @Test func theRingHoldsOneSecondOfAudio() throws {
         let source = try FakeSource(sampleRate: 44_100, channels: 1)
-        #expect(AudioRing(format: source.format).capacity == 44_100)
+        expectEqual(AudioRing(format: source.format).capacity, 44_100)
     }
 
     // The frames pass the end of the storage and the end of a block of samples many times.
@@ -83,7 +83,7 @@ struct AudioRingTests {
             try source.play(1_700, into: ring)
             got.append(try #require(ring.take()))
         }
-        #expect(samples(got) == expected(0..<20_400))
+        expectEqual(samples(got), expected(0..<20_400))
     }
 
     // The audio thread never waits for the reader. When the ring is full, the new frames go and
@@ -93,9 +93,9 @@ struct AudioRingTests {
         let ring = AudioRing(format: source.format, capacity: 1_000)
         try source.play(600, into: ring)
         try source.play(600, into: ring)
-        #expect(samples([try #require(ring.take())]) == expected(0..<1_000))
+        expectEqual(samples([try #require(ring.take())]), expected(0..<1_000))
         try source.play(300, into: ring)
-        #expect(samples([try #require(ring.take())]) == expected(1_200..<1_500))
+        expectEqual(samples([try #require(ring.take())]), expected(1_200..<1_500))
     }
 
     // The audio thread writes while a reader takes on another thread. The reader gets each frame
@@ -122,7 +122,7 @@ struct AudioRingTests {
             while ring.capacity - ring.waiting < 256 { await Task.yield() }
             try source.play(256, into: ring)
         }
-        #expect(await reader.value == expected(0..<(cycles * 256)))
+        await expectEqual(reader.value, expected(0..<(cycles * 256)))
     }
 }
 
@@ -162,16 +162,16 @@ struct AudioFeedTests {
         clock.advance(by: AudioFeed.drainStep)
         // The feed sleeps again after its drain.
         await clock.waitForSleepers(1)
-        #expect(receiver.joined == expected(0..<512))
+        expectEqual(receiver.joined, expected(0..<512))
         // A step with no frames gives nothing.
         clock.advance(by: AudioFeed.drainStep)
         await clock.waitForSleepers(1)
-        #expect(receiver.buffers.count == 1)
+        expectEqual(receiver.buffers.count, 1)
         try source.play(480, into: ring)
         try source.play(480, into: ring)
         clock.advance(by: AudioFeed.drainStep)
         await clock.waitForSleepers(1)
-        #expect(receiver.joined == expected(0..<1_472))
+        expectEqual(receiver.joined, expected(0..<1_472))
     }
 
     // After close, the receiver gets nothing more, and the drain task ends.
@@ -206,6 +206,6 @@ struct AudioFeedTests {
         feed.use(newRing)
         try new.play(200, into: newRing)
         feed.drain()
-        #expect(receiver.buffers == [expected(0..<300), expected(0..<200, channels: 1)])
+        expectEqual(receiver.buffers, [expected(0..<300), expected(0..<200, channels: 1)])
     }
 }

@@ -48,9 +48,10 @@ final class ModuleEngine {
             HostOutput.log("Uncaught " + Self.describe(exception))
         }
         // The timers run on the main queue, which is the main actor's, so a timer can't fire in
-        // the middle of other JavaScript.
+        // the middle of other JavaScript. They go by the wall clock, which runs on while the Mac
+        // sleeps, so one that came due meanwhile fires at the wake.
         let startTimer: @convention(block) (Int, Double) -> Void = { [weak self] id, delay in
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay / 1000) { self?.fire(id) }
+            DispatchQueue.main.asyncAfter(wallDeadline: .now() + delay / 1000) { self?.fire(id) }
         }
         // The ops come as JSON text and go out re-encoded, so whatever the module passes, the
         // batch line is plain JSON in the protocol's shape.

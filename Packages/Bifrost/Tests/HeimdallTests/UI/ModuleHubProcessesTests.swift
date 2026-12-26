@@ -22,21 +22,21 @@ struct ModuleHubProcessesTests {
         let rig = try HubRig(afterCode: HubRig.recordPid)
         defer { rig.remove() }
         let hub = rig.hub
-        #expect(await hub.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
+        #expect(await hub.dev.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
         #expect(
-            await hub.load(folder: try rig.moduleFolder("notes", id: "notes", code: "draw()"))
+            await hub.dev.load(folder: try rig.moduleFolder("notes", id: "notes", code: "draw()"))
                 == nil)
         #expect(hub.moduleProcesses().isEmpty)
         hub.panelOpened(ideasPanel)
         hub.panelOpened(notesPanel)
         #expect(await waitUntil { rig.pids.count == 2 && hub.moduleProcesses().count == 2 })
         let listed = hub.moduleProcesses()
-        #expect(Set(listed.map(\.pid)) == Set(rig.pids))
-        #expect(listed.map(\.module) == ["ideas", "notes"])
+        expectEqual(Set(listed.map(\.pid)), Set(rig.pids))
+        expectEqual(listed.map(\.module), ["ideas", "notes"])
         #expect(listed.allSatisfy { $0.name == "Ideas" && $0.kind == .host })
         // A module whose last panel closed has no host any more.
         hub.panelClosed(notesPanel)
-        #expect(hub.moduleProcesses().map(\.module) == ["ideas"])
+        expectEqual(hub.moduleProcesses().map(\.module), ["ideas"])
     }
 
     // The job's CLI is listed from its start, under the module's name, and leaves the list as its
@@ -62,13 +62,14 @@ struct ModuleHubProcessesTests {
                     ModuleProcess(pid: cli, module: "ideas", name: "Ideas", kind: .job),
                 ]
             })
-        #expect(
-            core.jobsService.processes() == [
+        expectEqual(
+            core.jobsService.processes(),
+            [
                 ModuleProcess(pid: cli, module: "ideas", name: "ideas", kind: .job)
             ])
 
         hub.panelClosed(ideasPanel)
-        #expect(await ended(job) == .failure(.jobCancelled))
+        await expectEqual(ended(job), .failure(.jobCancelled))
         #expect(await waitUntil { core.jobsService.processes().isEmpty })
         #expect(hub.moduleProcesses().isEmpty)
     }

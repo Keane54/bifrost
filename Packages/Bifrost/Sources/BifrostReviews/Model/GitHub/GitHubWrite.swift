@@ -6,7 +6,7 @@
 // none makes, adds to, edits or submits a pending review. Only a comment of your own in a
 // conversation can be edited or deleted. Those two, Ready for review, an approve, a review of a
 // commit, a merge, an update and the delete of an old pending review need a UserClick, which only
-// the Reviews panels make (the rule user-click).
+// the Reviews panels make (the rule user-click). A re-run needs one too, or the CI consent.
 //
 // Each value goes in a variable of the JSON on the stdin of gh, never in the text of a mutation
 // and never in the argv. The event of an approve and of a review of a commit is a part
@@ -95,6 +95,26 @@ package struct SignedCommit: Sendable, Equatable {
     }
 }
 
+// What the commit of a merge says. A part that's nil is left to GitHub, which then makes its own.
+package struct MergeMessage: Sendable, Equatable {
+    package var title: String?
+    // An empty one gives a commit with no description.
+    package var body: String?
+
+    package init(title: String? = nil, body: String? = nil) {
+        self.title = title
+        self.body = body
+    }
+}
+
+// Who lets failed jobs run again.
+package enum RerunLeave: Sendable, Equatable {
+    // "Fix failed checks automatically" is on, and the user agreed to it in this app.
+    case setting(CIConsent)
+    // Re-run failed in the review window.
+    case click(UserClick)
+}
+
 package enum GitHubWrite: Sendable, Equatable {
     case replyToThread(thread: NodeID, body: String)
     case resolveThread(NodeID)
@@ -110,16 +130,15 @@ package enum GitHubWrite: Sendable, Equatable {
     case reviewCommit(
         pr: NodeID, commit: CommitID, event: ReviewEvent, body: String, threads: [DraftComment],
         click: UserClick)
-    // Delete a pending review that an older Bifrost left. No case makes, adds to, edits or submits
-    // one (user decision, 2026-12-22).
-    case discardDraft(review: NodeID, click: UserClick)
     // REST POST that runs the failed jobs of one workflow run again. It needs the CIConsent that
-    // only a consenting ReviewsState makes. GitHub answers 201 with an empty body.
-    case rerunFailedJobs(RepoName, RunID, consent: CIConsent)
-    // mergePullRequest with the method the user chose and GitHub's default commit message. GitHub
-    // refuses it unless the PR's head is still the one the row showed, so a PR that moved since
-    // isn't merged. It never deletes the branch.
-    case mergePR(pr: NodeID, head: CommitID, method: MergeMethod, click: UserClick)
+    // only a consenting ReviewsState makes, or a click. GitHub answers 201 with an empty body.
+    case rerunFailedJobs(RepoName, RunID, by: RerunLeave)
+    // mergePullRequest with the method the user chose, and GitHub's default commit message where
+    // they didn't change it. GitHub refuses it unless the PR's head is still the one the row
+    // showed, so a PR that moved since isn't merged. It never deletes the branch.
+    case mergePR(
+        pr: NodeID, head: CommitID, method: MergeMethod, message: MergeMessage = MergeMessage(),
+        click: UserClick)
     // updatePullRequestBranch: GitHub merges the newest commit of the target into the PR's branch,
     // if that still has the head that was on the screen. The same mutation can rebase, which would
     // replace commits, so its method is fixed in the text and there's no value for it here.
@@ -142,7 +161,6 @@ package enum GitHubWrite: Sendable, Equatable {
         case .createSignedCommit: "createCommitOnBranch"
         case .approveCommit: "addPullRequestReview"
         case .reviewCommit: "addPullRequestReview"
-        case .discardDraft: "deletePullRequestReview"
         case .mergePR: "mergePullRequest"
         case .updateBranch: "updatePullRequestBranch"
         case .readyForReview: "markPullRequestReadyForReview"
@@ -260,20 +278,8 @@ package enum GitHubWrite: Sendable, Equatable {
         switch self {
         case .rerunFailedJobs:
             .object([:])
-        case .mergePR(let pr, let head, let method, _):
-            Self.request(
-                """
-                mutation MergePR($pr: ID!, $head: GitObjectID!, $method: PullRequestMergeMethod!) {
-                  mergePullRequest(input: {
-                    pullRequestId: $pr, expectedHeadOid: $head, mergeMethod: $method
-                  }) { pullRequest { id merged } }
-                }
-                """,
-                [
-                    "pr": .string(pr.text), "head": .string(head.hex),
-                    "method": .string(method.rawValue),
-                ]
-            )
+        case .mergePR(let pr, let head, let method, let message, _):
+            Self.merge(pr, head: head, method: method, message: message)
         case .updateBranch(let pr, let head, _):
             Self.request(
                 Self.updateText,
@@ -351,18 +357,38 @@ package enum GitHubWrite: Sendable, Equatable {
             Self.request(
                 Self.reviewText(event),
                 Self.reviewVariables(pr, commit: commit, body: body, threads: threads))
-        case .discardDraft(let review, _):
-            Self.request(
-                """
-                mutation DiscardDraft($review: ID!) {
-                  deletePullRequestReview(input: { pullRequestReviewId: $review }) {
-                    pullRequestReview { id }
-                  }
-                }
-                """,
-                ["review": .string(review.text)]
-            )
         }
+    }
+
+    // A part of the message that's GitHub's own isn't in the text at all. GitHub takes a title as
+    // it is and adds no number to it, so the "(#123)" has to be in there.
+    private static func merge(
+        _ pr: NodeID, head: CommitID, method: MergeMethod, message: MergeMessage
+    ) -> JSONValue {
+        var variables: [String: JSONValue] = [
+            "pr": .string(pr.text), "head": .string(head.hex), "method": .string(method.rawValue),
+        ]
+        var (types, input) = ("", "")
+        if let title = message.title {
+            variables["title"] = .string(title)
+            types += ", $title: String!"
+            input += ", commitHeadline: $title"
+        }
+        if let body = message.body {
+            variables["body"] = .string(body)
+            types += ", $body: String!"
+            input += ", commitBody: $body"
+        }
+        return request(
+            """
+            mutation MergePR(
+              $pr: ID!, $head: GitObjectID!, $method: PullRequestMergeMethod!\(types)
+            ) {
+              mergePullRequest(input: {
+                pullRequestId: $pr, expectedHeadOid: $head, mergeMethod: $method\(input)
+              }) { pullRequest { id merged } }
+            }
+            """, variables)
     }
 
     // The text of a review of a commit, with its event as a literal. One text for each event.

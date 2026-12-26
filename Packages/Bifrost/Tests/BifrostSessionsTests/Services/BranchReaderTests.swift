@@ -1,5 +1,6 @@
 import BifrostTestSupport
 import Foundation
+import Synchronization
 import Testing
 
 @testable import BifrostFoundation
@@ -18,15 +19,73 @@ private func strangeRepo(_ cwd: String) -> MemoryFileSystem {
     MemoryFileSystem(files: ["\(cwd)/.git": "nonsense\n"], folders: [cwd])
 }
 
+// A file system whose drive can go quiet: a look at a folder then ends with no answer.
+private final class QuietDrive: BranchFileSystem {
+    private let files: MemoryFileSystem
+    private let state = Mutex((quiet: false, asked: 0))
+
+    init(_ files: MemoryFileSystem) { self.files = files }
+
+    var asked: Int { state.withLock { $0.asked } }
+    func goQuiet(_ quiet: Bool) { state.withLock { $0.quiet = quiet } }
+
+    func info(_ path: String) async throws -> BranchFileInfo {
+        let quiet = state.withLock {
+            $0.asked += 1
+            return $0.quiet
+        }
+        if quiet { throw NoAnswerFromDrive() }
+        return try await files.info(path)
+    }
+    func readFile(_ path: String) async throws -> String { try await files.readFile(path) }
+    func realPath(_ path: String) async -> String? { await files.realPath(path) }
+}
+
 @Suite("the branch of a folder", .testTimeLimit)
 struct GitBranchTests {
+    // The branch loop reads one folder after another, so a folder on a dead network drive keeps
+    // its branch, and the reader leaves it alone for a while.
+    @Test func aDriveWithNoAnswerKeepsItsBranchAndIsLeftAlone() async {
+        let files = MemoryFileSystem(
+            files: ["/p/.git/HEAD": "ref: refs/heads/main\n"], folders: ["/p", "/p/.git"])
+        let (drive, clock, runner) = (QuietDrive(files), ManualClock(), fromGit())
+        let reader = BranchReader(runner: runner, fileSystem: drive, clock: clock)
+        await expectEqual(reader.read("/p"), "main")
+        drive.goQuiet(true)
+        await expectEqual(reader.read("/p"), "main")
+        let asked = drive.asked
+        drive.goQuiet(false)
+        clock.advance(by: BranchReader.noAnswerPause - .milliseconds(1))
+        await expectEqual(reader.read("/p"), "main")
+        expectEqual(drive.asked, asked)
+        clock.advance(by: .milliseconds(1))
+        await expectEqual(reader.read("/p"), "main")
+        #expect(drive.asked > asked)
+        // git would hang on the same drive.
+        #expect(runner.calls.isEmpty)
+    }
+
+    // Each call of the real file system goes through limited. A dead network drive holds one for
+    // minutes, and here a semaphore does.
+    @Test func aReadThatHangsEndsAfterTwoSeconds() async {
+        let drive = DispatchSemaphore(value: 0)
+        defer { drive.signal() }
+        let clock = ManualClock()
+        let fs = LocalBranchFileSystem(clock: clock)
+        let read = Task { try await fs.limited { drive.wait() } }
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(2))
+        await #expect(throws: NoAnswerFromDrive.self) { try await read.value }
+    }
+
     @Test("the branch of git is trimmed or missing")
     func trims() async {
         let runner = FakeRunner(ExecResult(.exited(0), stdout: "main\n"))
         let reader = BranchReader(runner: runner, fileSystem: strangeRepo("/p"))
-        #expect(await reader.read("/p") == "main")
-        #expect(
-            runner.calls == [
+        await expectEqual(reader.read("/p"), "main")
+        expectEqual(
+            runner.calls,
+            [
                 FakeRunner.Call(file: "git", args: gitArgs("/p"), timeout: .seconds(2))
             ])
         let failed = FakeRunner(ExecResult(.exited(128), stderr: "fatal"))
@@ -39,8 +98,8 @@ struct GitBranchTests {
         let runner = FakeRunner(ExecResult(.exited(0), stdout: "main\n"))
         let env = ["PATH": "/login/bin:/usr/bin"]
         let reader = BranchReader(runner: runner, fileSystem: strangeRepo("/p"), environment: env)
-        #expect(await reader.read("/p") == "main")
-        #expect(runner.commands.first?.environment == env)
+        await expectEqual(reader.read("/p"), "main")
+        expectEqual(runner.commands.first?.environment, env)
     }
 
     // A relative folder has no branch: no file read and no git.
@@ -67,9 +126,9 @@ struct GitBranchTests {
         for cwd in ["/h/.bifrost/reviews/repos-old", "/p"] {
             let reader = BranchReader(
                 runner: runner, fileSystem: strangeRepo(cwd), skipRoots: [root])
-            #expect(await reader.read(cwd) == "main")
+            await expectEqual(reader.read(cwd), "main")
         }
-        #expect(runner.calls.count == 2)
+        expectEqual(runner.calls.count, 2)
     }
 
     // The check also compares the real paths, through the file system of the reader: the
@@ -132,7 +191,7 @@ struct GitBranchTests {
         try FileManager.default.createDirectory(atPath: repo, withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(
             atPath: "\(repo)/.git", withDestinationPath: "\(dir)/store/.git")
-        #expect(await BranchReader(runner: runner).read(repo) == "linked")
+        await expectEqual(BranchReader(runner: runner).read(repo), "linked")
         #expect(runner.calls.isEmpty)
     }
 }
@@ -154,8 +213,8 @@ struct BranchReaderTests {
             files: ["/r/.git/HEAD": "ref: refs/heads/main\n"], folders: ["/r/.git", "/r/a/b"])
         let runner = fromGit()
         let reader = BranchReader(runner: runner, fileSystem: fs)
-        #expect(await reader.read("/r") == "main")
-        #expect(await reader.read("/r/a/b") == "main")
+        await expectEqual(reader.read("/r"), "main")
+        await expectEqual(reader.read("/r/a/b"), "main")
         #expect(runner.calls.isEmpty)
     }
 
@@ -169,8 +228,8 @@ struct BranchReaderTests {
             folders: ["/w/sub"])
         let runner = fromGit()
         let reader = BranchReader(runner: runner, fileSystem: fs)
-        #expect(await reader.read("/w") == "wt")
-        #expect(await reader.read("/w/sub") == "wt")
+        await expectEqual(reader.read("/w"), "wt")
+        await expectEqual(reader.read("/w/sub"), "wt")
         #expect(runner.calls.isEmpty)
     }
 
@@ -182,7 +241,7 @@ struct BranchReaderTests {
                 "/w/.git": "gitdir: /r/.git/worktrees/w\n",
             ],
             folders: [])
-        #expect(await BranchReader(runner: fromGit(), fileSystem: fs).read("/w") == "a")
+        await expectEqual(BranchReader(runner: fromGit(), fileSystem: fs).read("/w"), "a")
     }
 
     @Test
@@ -191,12 +250,12 @@ struct BranchReaderTests {
             files: ["/r/.git/HEAD": "ref: refs/heads/one\n"], folders: ["/r/.git"],
             mtimes: ["/r/.git/HEAD": 10])
         let reader = BranchReader(runner: fromGit(), fileSystem: fs)
-        #expect(await reader.read("/r") == "one")
-        #expect(await reader.read("/r") == "one")
-        #expect(fs.reads == ["/r/.git/HEAD"])
+        await expectEqual(reader.read("/r"), "one")
+        await expectEqual(reader.read("/r"), "one")
+        expectEqual(fs.reads, ["/r/.git/HEAD"])
         fs.set("/r/.git/HEAD", text: "ref: refs/heads/two\n", mtime: 20)
-        #expect(await reader.read("/r") == "two")
-        #expect(fs.reads.count == 2)
+        await expectEqual(reader.read("/r"), "two")
+        expectEqual(fs.reads.count, 2)
     }
 
     @Test("a detached head shows HEAD")
@@ -204,7 +263,7 @@ struct BranchReaderTests {
         let fs = MemoryFileSystem(
             files: ["/r/.git/HEAD": String(repeating: "c", count: 40) + "\n"], folders: ["/r/.git"])
         let runner = fromGit()
-        #expect(await BranchReader(runner: runner, fileSystem: fs).read("/r") == "HEAD")
+        await expectEqual(BranchReader(runner: runner, fileSystem: fs).read("/r"), "HEAD")
         #expect(runner.calls.isEmpty)
     }
 
@@ -212,14 +271,14 @@ struct BranchReaderTests {
     func unborn() async {
         let fs = MemoryFileSystem(
             files: ["/r/.git/HEAD": "ref: refs/heads/unborn\n"], folders: ["/r/.git"])
-        #expect(await BranchReader(runner: fromGit(), fileSystem: fs).read("/r") == "unborn")
+        await expectEqual(BranchReader(runner: fromGit(), fileSystem: fs).read("/r"), "unborn")
     }
 
     @Test("a branch named like a tag shows its plain name")
     func tagLike() async {
         let fs = MemoryFileSystem(
             files: ["/r/.git/HEAD": "ref: refs/heads/v1\n"], folders: ["/r/.git"])
-        #expect(await BranchReader(runner: fromGit(), fileSystem: fs).read("/r") == "v1")
+        await expectEqual(BranchReader(runner: fromGit(), fileSystem: fs).read("/r"), "v1")
     }
 
     @Test("git reads a HEAD that the reader cannot read")
@@ -227,9 +286,10 @@ struct BranchReaderTests {
         let fs = MemoryFileSystem(
             files: ["/r/.git/HEAD": "ref: refs/remotes/x\n"], folders: ["/r/.git"])
         let runner = fromGit()
-        #expect(await BranchReader(runner: runner, fileSystem: fs).read("/r") == "from-git")
-        #expect(
-            runner.calls == [
+        await expectEqual(BranchReader(runner: runner, fileSystem: fs).read("/r"), "from-git")
+        expectEqual(
+            runner.calls,
+            [
                 FakeRunner.Call(file: "git", args: gitArgs("/r"), timeout: .seconds(2))
             ])
     }
@@ -238,10 +298,10 @@ struct BranchReaderTests {
     func noGitdirAndMissingHead() async {
         let runner = fromGit()
         let a = MemoryFileSystem(files: ["/r/.git": "nonsense\n"], folders: [])
-        #expect(await BranchReader(runner: runner, fileSystem: a).read("/r") == "from-git")
+        await expectEqual(BranchReader(runner: runner, fileSystem: a).read("/r"), "from-git")
         let b = MemoryFileSystem(files: [:], folders: ["/r/.git"])
-        #expect(await BranchReader(runner: runner, fileSystem: b).read("/r") == "from-git")
-        #expect(runner.calls.count == 2)
+        await expectEqual(BranchReader(runner: runner, fileSystem: b).read("/r"), "from-git")
+        expectEqual(runner.calls.count, 2)
     }
 
     @Test("no .git up to the root gives no branch and calls no git")
@@ -269,7 +329,7 @@ struct BranchReaderTests {
         #expect(fs.reads.isEmpty)
         #expect(runner.calls.isEmpty)
         // A folder outside the reviews folder is a normal folder.
-        #expect(await reader.read("/p") == "main")
+        await expectEqual(reader.read("/p"), "main")
     }
 
     @Test
@@ -284,7 +344,7 @@ struct BranchReaderTests {
         let runner = fromGit()
         let reader = BranchReader(runner: runner, fileSystem: fs, skipRoots: [root])
         #expect(await reader.read("/elsewhere") == nil)
-        #expect(fs.reads == ["/elsewhere/.git"])
+        expectEqual(fs.reads, ["/elsewhere/.git"])
         #expect(runner.calls.isEmpty)
     }
 
@@ -301,7 +361,7 @@ struct BranchReaderTests {
             to: dir.appendingPathComponent(".git/HEAD"), atomically: true, encoding: .utf8)
         let runner = fromGit()
         let reader = BranchReader(runner: runner)
-        #expect(await reader.read(dir.appendingPathComponent("src").path) == "main")
+        await expectEqual(reader.read(dir.appendingPathComponent("src").path), "main")
         #expect(runner.calls.isEmpty)
     }
 }
@@ -328,8 +388,9 @@ struct SystemDepsTests {
         _ = try await deps.listAll()
         let active = ["agents", "--json"]
         let all = ["agents", "--json", "--all"]
-        #expect(
-            runner.calls == [
+        expectEqual(
+            runner.calls,
+            [
                 FakeRunner.Call(file: "/fake/claude", args: active, timeout: .seconds(10)),
                 FakeRunner.Call(file: "/fake/claude", args: all, timeout: .seconds(10)),
             ])
@@ -345,8 +406,8 @@ struct SystemDepsTests {
             claude: nil, runner: runner, skipRoots: [], saver: .noFile, processes: inspector)
         let warpApp = TerminalApp(name: "Warp", bundle: "/Applications/Warp.app")
         let expected = TerminalApps(apps: [63362: warpApp], noApp: [5])
-        #expect(await deps.readTerminalApps([63362, 5]) == expected)
-        #expect(inspector.calls == [.terminalApps([63362, 5])])
+        await expectEqual(deps.readTerminalApps([63362, 5]), expected)
+        expectEqual(inspector.calls, [.terminalApps([63362, 5])])
         #expect(runner.calls.isEmpty)
     }
 }

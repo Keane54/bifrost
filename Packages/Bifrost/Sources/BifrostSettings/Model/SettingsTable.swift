@@ -97,13 +97,15 @@ package enum SettingsRow: Hashable, Sendable {
         }
     }
 
-    // What the row saves and shows its errors as. The first is the row itself, and only the slash
-    // commands have a second, for the field of a new one. Empty for a row that saves nothing.
+    // What the row saves and shows its errors as. The first is the row itself. The slash commands
+    // have a second, for the field of a new one, and so has Developer mode, for the caps of the
+    // loaded modules. Empty for a row that saves nothing.
     package var ids: [SettingsRowID] {
         switch self {
         case .general(let row): [.general(row)]
         case .reviews(let row): [row.row]
         case .dailyUpdate(let row): [SettingsRowID(.dailyUpdate, row.rawValue)]
+        case .modules(.developerMode): [.modules(.developerMode), ModulesSection.loadedCapRow]
         case .modules(let row): [.modules(row)]
         case .updates(let row): [SettingsRowID(.updates, row.rawValue)]
         case .slash: [SlashSection.listRow, SlashSection.newRow]
@@ -137,7 +139,11 @@ package struct SettingsGroup: Sendable, Equatable {
 }
 
 package enum SettingsTable {
-    package static let automaticTitle = "What Bifrost does by itself"
+    package static let automaticTitle = "Automatic work"
+    package static let huginnTitle = "Huginn"
+    // The one place that says what the name is.
+    package static let huginnNote =
+        "Reviews pull requests, answers comments, and fixes conflicts and failed checks."
 
     // The rows of Daily update by group, in the order that DailyUpdateSection draws them.
     private static let when: [DailyUpdateRow] = [.days, .draftTime, .deadline]
@@ -181,10 +187,11 @@ package enum SettingsTable {
                 SettingsGroup("Commits Bifrost makes", reviews(.signedCommits, .aiCoAuthor)),
                 SettingsGroup("Review requests", reviews(.teamRequests, .pauseTime, .ignore)),
                 SettingsGroup(
-                    "The agent",
+                    huginnTitle,
                     reviews(.requestModel, .reviewModel, .maxSessions, .ticketEdits, .folders)
                         + [.explain]),
-                SettingsGroup("Copies on this Mac", reviews(.savedCopies, .removeClones)),
+                SettingsGroup(
+                    "Copies on this Mac", reviews(.identity, .savedCopies, .removeClones)),
             ]
         case .dailyUpdate:
             [
@@ -243,7 +250,7 @@ package enum SettingsTable {
 
     package static func group(of row: SettingsRow) -> SettingsGroup? { places[row]?.group }
 
-    // Where the row is, as a search result says it: "Pull requests › The agent". A group named
+    // Where the row is, as a search result says it: "Pull requests › Huginn". A group named
     // after its one row would only say the name twice.
     package static func path(of row: SettingsRow) -> String {
         let group = group(of: row)?.title
@@ -292,7 +299,7 @@ extension SettingsRow {
         switch self {
         case .reviews(let row):
             switch row {
-            case .watch, .savedCopies, .removeClones: []
+            case .watch, .identity, .savedCopies, .removeClones: []
             case .pushMerges: [.watchGitHub, .resolveConflicts]
             case .ticketEdits: [.watchGitHub, .ticketSource]
             case .autoFix, .resolveConflicts, .fixCI, .signedCommits, .aiCoAuthor, .teamRequests,

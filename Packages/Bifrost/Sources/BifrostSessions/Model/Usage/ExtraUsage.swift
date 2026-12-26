@@ -107,9 +107,9 @@ package enum ExtraUsageRules {
         let since = TimeText.clockOrDay(rise.from, now: now, zone: zone)
         let amount = amounts ? money(rise.amount, currency, locale: locale) : nil
         return (
-            title: "Claude has used extra credits",
-            body: amount.map { "Your account has used \($0) in extra credits since \(since)." }
-                ?? "Your account has used extra credits since \(since).")
+            title: "Extra credits used",
+            body: amount.map { "\($0) since \(since)." }
+                ?? "Since \(since).")
     }
 
     // The currencies without two decimals where macOS and ISO 4217 give the same number.

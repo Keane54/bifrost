@@ -162,11 +162,11 @@ private final class PollerFixture {
 @Suite("account poller")
 struct AccountPollerTests {
     @Test func theTimesAreFiveMinutesOneMinuteAndFifteenMinutes() {
-        #expect(AccountPoller.interval == .seconds(300))
-        #expect(AccountPoller.hudGap == .seconds(60))
-        #expect(AccountPoller.rateLimitWait == .seconds(900))
-        #expect(AccountPoller.requestTimeout == .seconds(10))
-        #expect(AccountPoller.deadline == .seconds(145))
+        expectEqual(AccountPoller.interval, .seconds(300))
+        expectEqual(AccountPoller.hudGap, .seconds(60))
+        expectEqual(AccountPoller.rateLimitWait, .seconds(900))
+        expectEqual(AccountPoller.requestTimeout, .seconds(10))
+        expectEqual(AccountPoller.deadline, .seconds(145))
     }
 
     @Test func aStartPollsAtOnceAndSetsTheValues() async {
@@ -174,21 +174,21 @@ struct AccountPollerTests {
         #expect(fixture.poller.value == nil)
         #expect(fixture.poller.lastResult == nil)
         await fixture.start()
-        #expect(fixture.poller.value == usage(percent: 37))
-        #expect(fixture.poller.lastResult == .ok)
-        #expect(fixture.fetcher.calls == [.fetch(loginToken: true, timeout: .seconds(10))])
+        expectEqual(fixture.poller.value, usage(percent: 37))
+        expectEqual(fixture.poller.lastResult, .ok)
+        expectEqual(fixture.fetcher.calls, [.fetch(loginToken: true, timeout: .seconds(10))])
         #expect(fixture.log.values.isEmpty)
     }
 
     @Test func theNextPollComesAfterFiveMinutesAndReadsTheTokenAgain() async {
         let fixture = PollerFixture([ok(37), ok(41)])
         await fixture.start()
-        #expect(await fixture.nextTimer() == .seconds(300))
+        await expectEqual(fixture.nextTimer(), .seconds(300))
         await fixture.nextPoll(after: .seconds(300))
-        #expect(fixture.keychain.readCount == 2)
-        #expect(fixture.fetches == 2)
-        #expect(fixture.poller.value == usage(percent: 41))
-        #expect(await fixture.nextTimer() == .seconds(600))
+        expectEqual(fixture.keychain.readCount, 2)
+        expectEqual(fixture.fetches, 2)
+        expectEqual(fixture.poller.value, usage(percent: 41))
+        await expectEqual(fixture.nextTimer(), .seconds(600))
     }
 
     // Each poll tells the health log its result (lastResult). A stop tells it that the poll
@@ -205,9 +205,9 @@ struct AccountPollerTests {
         }
         let fixture = PollerFixture([ok(37), nil], health: health)
         await fixture.start()
-        #expect(await toldEvents(1) == [.poll(.accountUsage, .ok)])
+        await expectEqual(toldEvents(1), [.poll(.accountUsage, .ok)])
         await fixture.nextPoll(after: .seconds(300))
-        #expect(fixture.poller.lastResult == .failed)
+        expectEqual(fixture.poller.lastResult, .failed)
         fixture.keychain.set(noKeychain)
         await fixture.nextPoll(after: .seconds(300))
         fixture.poller.stop()
@@ -215,8 +215,9 @@ struct AccountPollerTests {
         fixture.keychain.set(goodKeychain)
         await fixture.start()
         fixture.poller.stop()
-        #expect(
-            await toldEvents(6) == [
+        await expectEqual(
+            toldEvents(6),
+            [
                 .poll(.accountUsage, .ok), .poll(.accountUsage, .failed),
                 .poll(.accountUsage, .noData), .stopped(.accountUsage),
                 .poll(.accountUsage, .failed), .stopped(.accountUsage),
@@ -228,19 +229,19 @@ struct AccountPollerTests {
     @Test func aRiseOfTheSpendStaysThroughFailedPollsUntilItIsOld() async {
         let fixture = PollerFixture([spent(100), spent(150), nil], timeRuns: true)
         await fixture.start()
-        #expect(fixture.poller.value?.credits?.used == 100)
+        expectEqual(fixture.poller.value?.credits?.used, 100)
         #expect(fixture.poller.value?.rise == nil)
         await fixture.nextPoll(after: .seconds(300))
         let rise = CreditsRise(from: nowMs, to: nowMs + 300_000, amount: 50)
-        #expect(fixture.poller.value?.rise == rise)
+        expectEqual(fixture.poller.value?.rise, rise)
         for _ in 0..<3 {
             await fixture.nextPoll(after: .seconds(300))
-            #expect(fixture.poller.lastResult == .failed)
-            #expect(fixture.poller.value?.rise == rise)
+            expectEqual(fixture.poller.lastResult, .failed)
+            expectEqual(fixture.poller.value?.rise, rise)
         }
         await fixture.nextPoll(after: .seconds(300))
         #expect(fixture.poller.value?.rise == nil)
-        #expect(fixture.poller.value?.credits?.used == 150)
+        expectEqual(fixture.poller.value?.credits?.used, 150)
     }
 
     // Three rate limits in a row leave 50 minutes between two answers. The spend of that time still
@@ -252,9 +253,9 @@ struct AccountPollerTests {
         await fixture.start()
         await fixture.nextPoll(after: .seconds(300))
         for _ in 0..<3 { await fixture.nextPoll(after: .seconds(900)) }
-        #expect(
-            fixture.poller.value?.rise
-                == CreditsRise(from: nowMs, to: nowMs + 3_000_000, amount: 50))
+        expectEqual(
+            fixture.poller.value?.rise,
+            CreditsRise(from: nowMs, to: nowMs + 3_000_000, amount: 50))
     }
 
     // An expired login clears the values, as the next one can be of another account. So the next
@@ -266,7 +267,7 @@ struct AccountPollerTests {
         await fixture.nextPoll(after: .seconds(300))
         #expect(fixture.poller.value == nil)
         await fixture.nextPoll(after: .seconds(300))
-        #expect(fixture.poller.value?.credits?.used == 900)
+        expectEqual(fixture.poller.value?.credits?.used, 900)
         #expect(fixture.poller.value?.rise == nil)
     }
 
@@ -279,8 +280,8 @@ struct AccountPollerTests {
         #expect(fixture.poller.value?.rise != nil)
         fixture.keychain.set(ExecResult(.timedOut))
         await fixture.nextPoll(after: .seconds(300))
-        #expect(fixture.poller.problem == .notAllowed)
-        #expect(fixture.poller.value?.credits?.used == 150)
+        expectEqual(fixture.poller.problem, .notAllowed)
+        expectEqual(fixture.poller.value?.credits?.used, 150)
         #expect(fixture.poller.value?.rise == nil)
     }
 
@@ -297,14 +298,14 @@ struct AccountPollerTests {
         let on = ExtraUsageStatus(on: true, at: nowMs)
         #expect(fixture.poller.extraUsage == nil)
         await fixture.start()
-        #expect(fixture.poller.extraUsage == on)
+        expectEqual(fixture.poller.extraUsage, on)
         for _ in 0..<2 {
             await fixture.nextPoll(after: .seconds(300))
             #expect(fixture.poller.value == nil)
-            #expect(fixture.poller.extraUsage == on)
+            expectEqual(fixture.poller.extraUsage, on)
         }
         await fixture.nextPoll(after: .seconds(300))
-        #expect(fixture.poller.extraUsage == ExtraUsageStatus(on: false, at: nowMs + 900_000))
+        expectEqual(fixture.poller.extraUsage, ExtraUsageStatus(on: false, at: nowMs + 900_000))
         await fixture.nextPoll(after: .seconds(300))
         #expect(fixture.poller.extraUsage == nil)
         await fixture.nextPoll(after: .seconds(300))
@@ -322,19 +323,19 @@ struct AccountPollerTests {
         // Nothing is known about extra usage yet.
         fixture.poller.limitReached(resetsAt: reset)
         await fixture.start()
-        #expect(await fixture.nextTimer() == .seconds(300))
+        await expectEqual(fixture.nextTimer(), .seconds(300))
         fixture.clock.advance(by: .seconds(100))
         for _ in 0..<3 { fixture.poller.limitReached(resetsAt: reset) }
-        #expect(await fixture.nextTimer() == .seconds(160))
+        await expectEqual(fixture.nextTimer(), .seconds(160))
         await fixture.nextPoll(after: .seconds(60))
-        #expect(fixture.fetches == 2)
-        #expect(fixture.poller.value?.rise?.amount == 50)
+        expectEqual(fixture.fetches, 2)
+        expectEqual(fixture.poller.value?.rise?.amount, 50)
         // The same period again, and a reset time that moved a little.
         fixture.poller.limitReached(resetsAt: reset + 60_000)
-        #expect(await fixture.nextTimer() == .seconds(460))
+        await expectEqual(fixture.nextTimer(), .seconds(460))
         // The next period.
         fixture.poller.limitReached(resetsAt: reset + 18_000_000)
-        #expect(await fixture.nextTimer() == .seconds(220))
+        await expectEqual(fixture.nextTimer(), .seconds(220))
     }
 
     // A limit that fills up while a poll runs gets its own poll a minute after it.
@@ -345,7 +346,7 @@ struct AccountPollerTests {
         fixture.poller.hudOpened()
         fixture.poller.limitReached(resetsAt: nowMs + 3_600_000)
         await fixture.poller.pollTask?.value
-        #expect(await fixture.nextTimer() == .seconds(121))
+        await expectEqual(fixture.nextTimer(), .seconds(121))
     }
 
     // The wait after a 429 comes first, and with extra usage off there's nothing to look for.
@@ -355,18 +356,18 @@ struct AccountPollerTests {
         await fixture.start()
         await fixture.nextPoll(after: .seconds(300))
         fixture.poller.limitReached(resetsAt: nowMs + 3_600_000)
-        #expect(await fixture.nextTimer() == .seconds(1200))
+        await expectEqual(fixture.nextTimer(), .seconds(1200))
         let off = PollerFixture([ok(100)])
         await off.start()
         off.poller.limitReached(resetsAt: nowMs + 3_600_000)
-        #expect(await off.nextTimer() == .seconds(300))
+        await expectEqual(off.nextTimer(), .seconds(300))
     }
 
     @Test func aSecondStartDoesNothing() async {
         let fixture = PollerFixture([ok(37)])
         await fixture.start()
         await fixture.start()
-        #expect(fixture.fetches == 1)
+        expectEqual(fixture.fetches, 1)
     }
 
     @Test func noTokenGivesNoDataAndKeepsTheValues() async {
@@ -374,10 +375,10 @@ struct AccountPollerTests {
         await fixture.start()
         fixture.keychain.set(ExecResult(.exited(0), stdout: keychainText(validFor: 0)))
         await fixture.nextPoll(after: .seconds(300))
-        #expect(fixture.fetches == 1)
-        #expect(fixture.poller.value == usage(percent: 37))
-        #expect(fixture.poller.lastResult == .noData)
-        #expect(fixture.log.values == [.noToken])
+        expectEqual(fixture.fetches, 1)
+        expectEqual(fixture.poller.value, usage(percent: 37))
+        expectEqual(fixture.poller.lastResult, .noData)
+        expectEqual(fixture.log.values, [.noToken])
         // Claude Code renews an expired login, so there's nothing to tell the user.
         #expect(fixture.poller.problem == nil)
     }
@@ -389,19 +390,19 @@ struct AccountPollerTests {
         await fixture.start()
         fixture.keychain.set(noKeychain)
         await fixture.nextPoll(after: .seconds(300))
-        #expect(fixture.poller.problem == .noLogin)
-        #expect(fixture.poller.value == usage(percent: 37))
-        #expect(fixture.poller.lastResult == .noData)
-        #expect(fixture.log.values == [.noLogin])
+        expectEqual(fixture.poller.problem, .noLogin)
+        expectEqual(fixture.poller.value, usage(percent: 37))
+        expectEqual(fixture.poller.lastResult, .noData)
+        expectEqual(fixture.log.values, [.noLogin])
         await fixture.nextPoll(after: .seconds(300))
-        #expect(fixture.poller.problem == .noLogin)
+        expectEqual(fixture.poller.problem, .noLogin)
         fixture.keychain.set(goodKeychain)
         await fixture.nextPoll(after: .seconds(300))
         #expect(fixture.poller.problem == nil)
-        #expect(fixture.poller.value == usage(percent: 41))
+        expectEqual(fixture.poller.value, usage(percent: 41))
         fixture.keychain.set(noKeychain)
         await fixture.nextPoll(after: .seconds(300))
-        #expect(fixture.poller.problem == .noLogin)
+        expectEqual(fixture.poller.problem, .noLogin)
         fixture.poller.stop()
         #expect(fixture.poller.problem == nil)
     }
@@ -412,24 +413,24 @@ struct AccountPollerTests {
         let fixture = PollerFixture([ok(37)])
         fixture.keychain.set(ExecResult(.exited(128)))
         await fixture.start()
-        #expect(fixture.poller.problem == .notAllowed)
+        expectEqual(fixture.poller.problem, .notAllowed)
         #expect(fixture.poller.value == nil)
-        #expect(fixture.fetches == 0)
+        expectEqual(fixture.fetches, 0)
         fixture.poller.stop()
         fixture.keychain.set(goodKeychain)
         await fixture.start()
         #expect(fixture.poller.problem == nil)
-        #expect(fixture.poller.value == usage(percent: 37))
+        expectEqual(fixture.poller.value, usage(percent: 37))
     }
 
     @Test func eachProblemSaysWhatHappenedAndWhatToDo() {
-        #expect(
-            AccountUsageProblem.notAllowed.message
-                == "Bifrost didn't get permission to read your Claude Code login, so updates have "
+        expectEqual(
+            AccountUsageProblem.notAllowed.message,
+            "Bifrost didn't get permission to read your Claude Code login, so updates have "
                 + "stopped until you turn this off and on again.")
-        #expect(
-            AccountUsageProblem.noLogin.message
-                == "Bifrost can't find a Claude Code login, so there are no updates until you sign "
+        expectEqual(
+            AccountUsageProblem.noLogin.message,
+            "Bifrost can't find a Claude Code login, so there are no updates until you sign "
                 + "in to Claude Code with your Claude plan.")
     }
 
@@ -442,13 +443,13 @@ struct AccountPollerTests {
         fixture.keychain.set(ExecResult(.exited(0), stdout: keychainText(validFor: 7200)))
         await fixture.start()
         for _ in 1...12 { await fixture.nextPoll(after: .seconds(300)) }
-        #expect(fixture.source == .account(usage(percent: 37, after: 3600)))
+        expectEqual(fixture.source, .account(usage(percent: 37, after: 3600)))
         fixture.keychain.set(ExecResult(end))
         await fixture.nextPoll(after: .seconds(300))
         #expect(fixture.poller.value == nil)
-        #expect(fixture.source == .session(sessionUsage))
-        #expect(fixture.poller.problem == .notAllowed)
-        #expect(fixture.keychain.readCount == 14)
+        expectEqual(fixture.source, .session(sessionUsage))
+        expectEqual(fixture.poller.problem, .notAllowed)
+        expectEqual(fixture.keychain.readCount, 14)
         await fixture.clock.waitUntilNoSleepers()
     }
 
@@ -459,14 +460,14 @@ struct AccountPollerTests {
         await fixture.start()
         fixture.keychain.set(ExecResult(.timedOut))
         await fixture.nextPoll(after: .seconds(300))
-        #expect(fixture.poller.problem == .notAllowed)
-        #expect(fixture.source == .account(usage(percent: 37)))
+        expectEqual(fixture.poller.problem, .notAllowed)
+        expectEqual(fixture.source, .account(usage(percent: 37)))
         await fixture.clock.waitUntilNoSleepers()
         fixture.clock.advance(by: .seconds(600))
-        #expect(fixture.source == .account(usage(percent: 37)))
+        expectEqual(fixture.source, .account(usage(percent: 37)))
         fixture.clock.advance(by: .seconds(1))
-        #expect(fixture.source == .session(sessionUsage))
-        #expect(fixture.keychain.readCount == 2)
+        expectEqual(fixture.source, .session(sessionUsage))
+        expectEqual(fixture.keychain.readCount, 2)
     }
 
     // A refused Keychain read, or a question that nobody answered, ends the polling, so macOS
@@ -485,26 +486,26 @@ struct AccountPollerTests {
         }
         fixture.keychain.set(ExecResult(end))
         await fixture.nextPoll(after: .seconds(300))
-        #expect(fixture.poller.lastResult == .noData)
-        #expect(fixture.log.values == [end == .timedOut ? .unanswered : .denied])
-        #expect(fixture.poller.problem == .notAllowed)
+        expectEqual(fixture.poller.lastResult, .noData)
+        expectEqual(fixture.log.values, [end == .timedOut ? .unanswered : .denied])
+        expectEqual(fixture.poller.problem, .notAllowed)
         #expect(!changes.values.isEmpty)
         await fixture.clock.waitUntilNoSleepers()
         fixture.clock.advance(by: .seconds(3600))
         fixture.poller.hudOpened()
         fixture.poller.start()
         #expect(fixture.poller.pollTask == nil)
-        #expect(fixture.keychain.readCount == 2)
-        #expect(fixture.poller.problem == .notAllowed)
+        expectEqual(fixture.keychain.readCount, 2)
+        expectEqual(fixture.poller.problem, .notAllowed)
         fixture.poller.stop()
         #expect(fixture.poller.problem == nil)
         #expect(fixture.poller.value == nil)
         fixture.keychain.set(goodKeychain)
         await fixture.start()
-        #expect(fixture.keychain.readCount == 3)
-        #expect(fixture.poller.value == usage(percent: 41))
+        expectEqual(fixture.keychain.readCount, 3)
+        expectEqual(fixture.poller.value, usage(percent: 41))
         #expect(fixture.poller.problem == nil)
-        #expect(await fixture.nextTimer() == .seconds(4200))
+        await expectEqual(fixture.nextTimer(), .seconds(4200))
     }
 
     // The question of macOS can wait for two minutes. A token that ends meanwhile sends no
@@ -520,9 +521,9 @@ struct AccountPollerTests {
         fixture.clock.advance(by: .seconds(90))
         gate.open()
         await poll?.value
-        #expect(fixture.fetches == 0)
-        #expect(fixture.poller.lastResult == .noData)
-        #expect(fixture.log.values == [.noToken])
+        expectEqual(fixture.fetches, 0)
+        expectEqual(fixture.poller.lastResult, .noData)
+        expectEqual(fixture.log.values, [.noToken])
     }
 
     @Test(arguments: [401, 403])
@@ -531,10 +532,10 @@ struct AccountPollerTests {
         await fixture.start()
         await fixture.nextPoll(after: .seconds(300))
         #expect(fixture.poller.value == nil)
-        #expect(fixture.poller.lastResult == .noData)
-        #expect(fixture.log.values == [.loginRefused(status: status)])
+        expectEqual(fixture.poller.lastResult, .noData)
+        expectEqual(fixture.log.values, [.loginRefused(status: status)])
         // The next poll reads the token again, because Claude Code refreshes it.
-        #expect(await fixture.nextTimer() == .seconds(600))
+        await expectEqual(fixture.nextTimer(), .seconds(600))
     }
 
     // The status decides when the read of the body failed (UsageResponse.body is nil): a 401 or a
@@ -545,25 +546,25 @@ struct AccountPollerTests {
         await fixture.start()
         await fixture.nextPoll(after: .seconds(300))
         #expect(fixture.poller.value == nil)
-        #expect(fixture.log.values == [.loginRefused(status: status)])
+        expectEqual(fixture.log.values, [.loginRefused(status: status)])
     }
 
     @Test func aRateLimitWithAFailedReadStillWaitsFifteenMinutes() async {
         let fixture = PollerFixture([ok(37), UsageResponse(status: 429, body: nil), ok(41)])
         await fixture.start()
         await fixture.nextPoll(after: .seconds(300))
-        #expect(fixture.log.values == [.rateLimited])
-        #expect(await fixture.nextTimer() == .seconds(1200))
+        expectEqual(fixture.log.values, [.rateLimited])
+        await expectEqual(fixture.nextTimer(), .seconds(1200))
     }
 
     @Test func theRateLimitWaitsFifteenMinutesAndKeepsTheValues() async {
         let fixture = PollerFixture([ok(37), UsageResponse(status: 429, body: nil), ok(41)])
         await fixture.start()
         await fixture.nextPoll(after: .seconds(300))
-        #expect(fixture.poller.value == usage(percent: 37))
-        #expect(fixture.poller.lastResult == .noData)
-        #expect(fixture.log.values == [.rateLimited])
-        #expect(await fixture.nextTimer() == .seconds(1200))
+        expectEqual(fixture.poller.value, usage(percent: 37))
+        expectEqual(fixture.poller.lastResult, .noData)
+        expectEqual(fixture.log.values, [.rateLimited])
+        await expectEqual(fixture.nextTimer(), .seconds(1200))
         // The HUD does not poll during the wait.
         fixture.clock.advance(by: .seconds(120))
         fixture.poller.hudOpened()
@@ -572,11 +573,11 @@ struct AccountPollerTests {
         fixture.poller.stop()
         fixture.poller.start()
         #expect(fixture.poller.pollTask == nil)
-        #expect(await fixture.nextTimer() == .seconds(1200))
+        await expectEqual(fixture.nextTimer(), .seconds(1200))
         await fixture.nextPoll(after: .seconds(780))
-        #expect(fixture.fetches == 3)
-        #expect(fixture.poller.value == usage(percent: 41))
-        #expect(await fixture.nextTimer() == .seconds(1500))
+        expectEqual(fixture.fetches, 3)
+        expectEqual(fixture.poller.value, usage(percent: 41))
+        await expectEqual(fixture.nextTimer(), .seconds(1500))
     }
 
     @Test(arguments: [500, 404, 302, 100])
@@ -585,27 +586,27 @@ struct AccountPollerTests {
         let fixture = PollerFixture([ok(37), bad])
         await fixture.start()
         await fixture.nextPoll(after: .seconds(300))
-        #expect(fixture.poller.value == usage(percent: 37))
-        #expect(fixture.poller.lastResult == .failed)
-        #expect(fixture.log.values == [.badStatus(status)])
+        expectEqual(fixture.poller.value, usage(percent: 37))
+        expectEqual(fixture.poller.lastResult, .failed)
+        expectEqual(fixture.log.values, [.badStatus(status)])
     }
 
     @Test func aFetchErrorFailsAndKeepsTheValues() async {
         let fixture = PollerFixture([ok(37), nil])
         await fixture.start()
         await fixture.nextPoll(after: .seconds(300))
-        #expect(fixture.poller.value == usage(percent: 37))
-        #expect(fixture.poller.lastResult == .failed)
-        #expect(fixture.log.values == [.fetchFailed])
+        expectEqual(fixture.poller.value, usage(percent: 37))
+        expectEqual(fixture.poller.lastResult, .failed)
+        expectEqual(fixture.log.values, [.fetchFailed])
     }
 
     @Test func aReadErrorFailsAndKeepsTheValues() async {
         let fixture = PollerFixture([ok(37), UsageResponse(status: 200, body: nil)])
         await fixture.start()
         await fixture.nextPoll(after: .seconds(300))
-        #expect(fixture.poller.value == usage(percent: 37))
-        #expect(fixture.poller.lastResult == .failed)
-        #expect(fixture.log.values == [.readFailed])
+        expectEqual(fixture.poller.value, usage(percent: 37))
+        expectEqual(fixture.poller.lastResult, .failed)
+        expectEqual(fixture.log.values, [.readFailed])
     }
 
     @Test func aBadAnswerFailsAndClearsTheValues() async {
@@ -617,12 +618,12 @@ struct AccountPollerTests {
         await fixture.start()
         await fixture.nextPoll(after: .seconds(300))
         #expect(fixture.poller.value == nil)
-        #expect(fixture.poller.lastResult == .failed)
+        expectEqual(fixture.poller.lastResult, .failed)
         await fixture.nextPoll(after: .seconds(300))
-        #expect(fixture.poller.value == usage(percent: 41))
+        expectEqual(fixture.poller.value, usage(percent: 41))
         await fixture.nextPoll(after: .seconds(300))
         #expect(fixture.poller.value == nil)
-        #expect(fixture.log.values == [.badAnswer, .badAnswer])
+        expectEqual(fixture.log.values, [.badAnswer, .badAnswer])
     }
 
     @Test func aPollNeverLastsPastItsDeadline() async {
@@ -639,18 +640,18 @@ struct AccountPollerTests {
         await gate.waitUntilHolding(1)
         let request = fixture.poller.requestTask
         await fixture.clock.waitForSleepers(exactly: 1)
-        #expect(fixture.clock.nextDeadline?.offset == .seconds(445))
+        expectEqual(fixture.clock.nextDeadline?.offset, .seconds(445))
         fixture.clock.advance(by: .seconds(145))
         await poll?.value
-        #expect(fixture.poller.lastResult == .failed)
-        #expect(fixture.poller.value == usage(percent: 37))
-        #expect(fixture.log.values == [.pastDeadline])
-        #expect(await fixture.nextTimer() == .seconds(745))
+        expectEqual(fixture.poller.lastResult, .failed)
+        expectEqual(fixture.poller.value, usage(percent: 37))
+        expectEqual(fixture.log.values, [.pastDeadline])
+        await expectEqual(fixture.nextTimer(), .seconds(745))
         // The answer after the deadline changes nothing.
         gate.open()
         _ = await request?.value
-        #expect(fixture.poller.value == usage(percent: 37))
-        #expect(fixture.poller.lastResult == .failed)
+        expectEqual(fixture.poller.value, usage(percent: 37))
+        expectEqual(fixture.poller.lastResult, .failed)
     }
 
     @Test func aStopClearsTheValuesAndEndsThePolling() async {
@@ -663,7 +664,7 @@ struct AccountPollerTests {
         fixture.clock.advance(by: .seconds(3600))
         fixture.poller.hudOpened()
         #expect(fixture.poller.pollTask == nil)
-        #expect(fixture.fetches == 1)
+        expectEqual(fixture.fetches, 1)
     }
 
     @Test func aStopDuringAPollChangesNothing() async {
@@ -699,7 +700,7 @@ struct AccountPollerTests {
         fixture.poller.stop()
         gate.open()
         _ = await request?.value
-        #expect(fixture.fetches == 0)
+        expectEqual(fixture.fetches, 0)
         #expect(fixture.poller.value == nil)
     }
 
@@ -708,8 +709,8 @@ struct AccountPollerTests {
         await fixture.start()
         fixture.poller.stop()
         await fixture.start()
-        #expect(fixture.fetches == 2)
-        #expect(fixture.poller.value == usage(percent: 41))
+        expectEqual(fixture.fetches, 2)
+        expectEqual(fixture.poller.value, usage(percent: 41))
     }
 
     // A start after a stop polls again while the request of the old poll still waits. The old
@@ -732,8 +733,8 @@ struct AccountPollerTests {
         #expect(fixture.poller.lastResult == nil)
         gate.open()
         await poll?.value
-        #expect(fixture.fetches == 2)
-        #expect(fixture.poller.value == usage(percent: 41))
+        expectEqual(fixture.fetches, 2)
+        expectEqual(fixture.poller.value, usage(percent: 41))
         #expect(fixture.log.values.isEmpty)
     }
 
@@ -748,10 +749,10 @@ struct AccountPollerTests {
         fixture.clock.advance(by: .seconds(1))
         fixture.poller.hudOpened()
         await fixture.poller.pollTask?.value
-        #expect(fixture.fetches == 2)
-        #expect(fixture.poller.value == usage(percent: 41))
+        expectEqual(fixture.fetches, 2)
+        expectEqual(fixture.poller.value, usage(percent: 41))
         // The poll of the HUD moves the next timer.
-        #expect(await fixture.nextTimer() == .seconds(360))
+        await expectEqual(fixture.nextTimer(), .seconds(360))
     }
 
     @Test func openingTheHUDWhileStoppedOrDuringAPollDoesNothing() async {
@@ -764,10 +765,10 @@ struct AccountPollerTests {
         await gate.waitUntilHolding(1)
         let poll = fixture.poller.pollTask
         fixture.poller.hudOpened()
-        #expect(fixture.poller.pollTask == poll)
+        expectEqual(fixture.poller.pollTask, poll)
         gate.open()
         await poll?.value
-        #expect(fixture.fetches == 1)
+        expectEqual(fixture.fetches, 1)
     }
 
     @Test func noLogLineHoldsTheToken() async {
@@ -787,8 +788,9 @@ struct AccountPollerTests {
         fixture.keychain.set(noKeychain)
         await fixture.nextPoll(after: .seconds(300))
         let events = fixture.log.values
-        #expect(
-            events == [
+        expectEqual(
+            events,
+            [
                 .loginRefused(status: 401), .rateLimited, .badStatus(500), .fetchFailed,
                 .readFailed, .badAnswer, .noLogin,
             ])

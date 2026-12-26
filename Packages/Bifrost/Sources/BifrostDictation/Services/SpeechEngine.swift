@@ -58,9 +58,9 @@ package protocol SpeechSession: AnyObject, Sendable {
     // 1.5 s, the session stops and gives the text so far. It runs off the main actor: the close
     // stops the audio engine.
     @concurrent func end() async -> String
-    // Close the microphone and stop the session at once. It is synchronous because a window
-    // close and a quit (stopAll) must close the microphone before they go on. Each other close
-    // uses end().
+    // Close the microphone and stop the session at once. A window close, a quit and a failure of
+    // the engine call it on the main actor, after the release of the engine. The microphone is
+    // then released already, so it waits for no audio call. Each other close uses end().
     func cancel()
 }
 

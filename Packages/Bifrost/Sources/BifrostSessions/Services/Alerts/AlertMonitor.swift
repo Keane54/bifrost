@@ -36,9 +36,12 @@ package final class AlertMonitor {
     package var open: @MainActor (String) -> Void = { _ in }
     // macOS refused a notification. The shell adds one line to the Event log.
     package var refused: @MainActor () -> Void = {}
-    // True when the window has the focus. The shell reads it from the window, and a test sets
-    // it. The default counts the window as not focused.
+    // True when the main window has the focus, with its list of every session. The shell reads it
+    // from the window, and a test sets it. The default counts the window as not focused.
     package var focused: @MainActor () -> Bool = { false }
+    // The session that's up in the review window while that has the focus. It shows no other
+    // session, so the others still give their notifications.
+    package var seen: @MainActor () -> String? = { nil }
 
     private let sound: @MainActor () -> Void
     private let settings: @MainActor () -> AlertSettings
@@ -66,7 +69,7 @@ package final class AlertMonitor {
         let settings = settings()
         core.update(
             rows, now: timeline.now(), notifications: settings.notifications,
-            redBoxSound: settings.redBoxSound, focused: focused())
+            redBoxSound: settings.redBoxSound, focused: focused(), seen: seen())
         for effect in core.takeEffects() {
             switch effect {
             case .notify(let note):

@@ -6,7 +6,10 @@ import type { Json } from '../calls.ts'
 // list, your plan usage and the service status Bifrost checks. Times are whole milliseconds since
 // 1970, and a field with nothing in it is null rather than left out.
 
-/** One row of the session list, with its git branch, or null when it has none. */
+/**
+ * One row of the session list, with its git branch, or null when it has none. There's no id in it,
+ * and two rows can be the same, so don't save one or tell two apart by name.
+ */
 export interface Session {
   readonly name: string
   readonly state: SessionState

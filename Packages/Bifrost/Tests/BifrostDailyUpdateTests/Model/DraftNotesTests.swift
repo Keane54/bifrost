@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -40,7 +41,7 @@ struct DraftNotesTests {
         "Neither of these has shipped yet.",
     ])
     func ordinaryWordsGetNone(_ text: String) {
-        #expect(notes(text, [open]) == [], "\(text)")
+        expectEqual(notes(text, [open]), [], "\(text)")
     }
 
     @Test(arguments: [
@@ -50,53 +51,54 @@ struct DraftNotesTests {
         "It\u{2019}s merged, and it\u{2019}s live.",
     ])
     func aReleaseThatIsNotThere(_ text: String) {
-        #expect(notes(text, [merged]) == ["It isn't in a release yet."])
+        expectEqual(notes(text, [merged]), ["It isn't in a release yet."])
         // The same words, and Bifrost can't see releases: that's no sign that they're wrong.
-        #expect(
-            notes(text, [piece("w", yes: [.merged])]) == ["Release status couldn't be verified."])
-        #expect(notes(text, [piece("w", yes: [.merged, .released])]) == [])
+        expectEqual(
+            notes(text, [piece("w", yes: [.merged])]), ["Release status couldn't be verified."])
+        expectEqual(notes(text, [piece("w", yes: [.merged, .released])]), [])
     }
 
     @Test func aMergeOrAnApprovalThatIsNotThere() {
-        #expect(notes("Sign-in is merged.", [open]) == ["The PR is still open."])
-        #expect(
-            notes("Sign-in is merged.", [piece("w", no: [.merged])]) == ["It isn't merged yet."])
-        #expect(
-            notes("Sign-in is approved.", [piece("w", no: [.reviewed])])
-                == ["Nobody has approved it yet."])
+        expectEqual(notes("Sign-in is merged.", [open]), ["The PR is still open."])
+        expectEqual(
+            notes("Sign-in is merged.", [piece("w", no: [.merged])]), ["It isn't merged yet."])
+        expectEqual(
+            notes("Sign-in is approved.", [piece("w", no: [.reviewed])]),
+            ["Nobody has approved it yet."])
         var changed = piece("w", no: [.reviewed])
         changed.changedSinceApproval = true
-        #expect(notes("Sign-in is approved.", [changed]) == ["It changed after it was approved."])
+        expectEqual(notes("Sign-in is approved.", [changed]), ["It changed after it was approved."])
         // A review of somebody else's work beside the user's own.
         var review = Piece(keys: ["r"], kind: .review, area: "area-1", what: "Refund emails")
         review.yourReview = "approved"
         let both = "I'm still on vouchers, and I've approved a change."
-        #expect(notes(both, [open, review]) == [])
+        expectEqual(notes(both, [open, review]), [])
         review.yourReview = "commented"
-        #expect(notes("I've approved the emails.", [review]) == ["Your review didn't approve it."])
+        expectEqual(
+            notes("I've approved the emails.", [review]), ["Your review didn't approve it."])
     }
 
     @Test func aPercentageFromNowhere() {
-        #expect(
-            notes("Load times are down by 80%.", [merged]) == ["80% couldn't be verified."])
+        expectEqual(
+            notes("Load times are down by 80%.", [merged]), ["80% couldn't be verified."])
         var measured = merged
         measured.why = "It cuts load times by 80 percent"
-        #expect(notes("Load times are down by 80%.", [measured]) == [])
+        expectEqual(notes("Load times are down by 80%.", [measured]), [])
     }
 
     // One thing is said once, and what Bifrost can't see is said once in the whole draft.
     @Test func theSameThingIsNotSaidTwice() {
         let texts = ["Sign-in is merged.", "Sign-in is live.", "It's released and merged."]
-        #expect(
+        expectEqual(
             DraftNotes.notes(on: work([open], texts), draft: texts.joined(separator: " "))
-                .map(\.text) == ["The PR is still open."])
+                .map(\.text), ["The PR is still open."])
         let pieces = [piece("a", yes: [.merged]), piece("b", yes: [.merged])]
         let unseen = AreaWork(
             pieces: pieces,
             sentences: [sentence("Fines are live.", ["a"]), sentence("Loans are live.", ["b"])])
-        #expect(DraftNotes.notes(on: unseen, draft: "Fines are live. Loans are live.").count == 1)
+        expectEqual(DraftNotes.notes(on: unseen, draft: "Fines are live. Loans are live.").count, 1)
         // The user's own words are theirs.
-        #expect(DraftNotes.notes(on: unseen, draft: "Something else.") == [])
+        expectEqual(DraftNotes.notes(on: unseen, draft: "Something else."), [])
     }
 
     // A small edit doesn't change the evidence, so the note stays with the new words. It goes when
@@ -111,11 +113,11 @@ struct DraftNotesTests {
                 on: work, draft: draft.replacing("Sign-in is merged.", with: words), threeHeadings)
         }
         let edited = notes("Sign-in's merged at last!")
-        #expect(edited.map(\.text) == ["The PR is still open."])
-        #expect(edited.first?.sentence.text == "Sign-in's merged at last!")
-        #expect(edited.first?.id == notes("Sign-in is merged.").first?.id)
+        expectEqual(edited.map(\.text), ["The PR is still open."])
+        expectEqual(edited.first?.sentence.text, "Sign-in's merged at last!")
+        expectEqual(edited.first?.id, notes("Sign-in is merged.").first?.id)
         #expect(notes("Sign-in is up for review.") == [] && notes("") == [])
-        #expect(notes("I released the poster.") == [])
+        expectEqual(notes("I released the poster."), [])
 
         // With two edited under one heading, whose words are whose isn't known.
         let both = AreaWork(
@@ -124,7 +126,7 @@ struct DraftNotesTests {
                 sentence("Sign-in is merged.", ["w"]), sentence("Fines are merged.", ["m"]),
             ])
         let changed = "Sign-in is in review. Fines got merged."
-        #expect(DraftNotes.notes(on: both, draft: changed) == [])
+        expectEqual(DraftNotes.notes(on: both, draft: changed), [])
     }
 
     // It never reaches what's copied, sent or saved, and closing it changes no text.
@@ -149,7 +151,7 @@ struct DraftNotesTests {
         #expect(note.text == "The PR is still open." && draft?.contains(note.text) == false)
 
         state.closeNote(note.id, in: "area-1")
-        #expect(state.areas["area-1"]?.draft == draft)
+        expectEqual(state.areas["area-1"]?.draft, draft)
         // Closed is closed: after a start of the app, a new wording and a refresh.
         let data = try JSONEncoder().encode(state)
         #expect(!String(decoding: data, as: UTF8.self).contains(note.text))
@@ -163,15 +165,15 @@ struct DraftNotesTests {
 
         var sent = state
         sent.markSent("area-1", at: wednesday(9, 50))
-        #expect(sent.updates.last?.text == state.areas["area-1"]?.draft)
+        expectEqual(sent.updates.last?.text, state.areas["area-1"]?.draft)
         // Tomorrow's draft is another one.
         state.rollDay(to: "2026-11-19")
-        #expect(try notes(state).count == 1)
+        try expectEqual(notes(state).count, 1)
     }
 
     // A file from before there were notes.
     @Test func anOlderFileHasNoneClosed() throws {
         let file = Data(#"{"pieces":[],"sentences":[],"newer":[]}"#.utf8)
-        #expect(try JSONDecoder().decode(AreaWork.self, from: file) == AreaWork())
+        try expectEqual(JSONDecoder().decode(AreaWork.self, from: file), AreaWork())
     }
 }

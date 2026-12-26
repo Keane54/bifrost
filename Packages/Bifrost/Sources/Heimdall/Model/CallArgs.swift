@@ -1,6 +1,5 @@
 import BifrostFoundation
 import BifrostModuleHostCore
-import BifrostSessions
 
 // The primitives a call's args are read with, by ModuleCall and by the code the capability specs
 // generate. Each reader takes a WireValue? and gives nil when it's missing or isn't its shape, so

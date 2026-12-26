@@ -19,8 +19,10 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
     package static let takeOverReason =
         "Bifrost stopped this before it finished. Choose Try again."
 
-    // The time of the first turn-on.
+    // The time of the first turn-on, or of the first poll for the account that's signed in now.
     package var turnedOnAt: Date?
+    // The login of the last poll. nil until the first one, and in the file of an older Bifrost.
+    package var account: String?
     // The items (GitHub node IDs) that were open at the first turn-on.
     package var baseline: [NodeID] = []
     // The first sight of each review request.
@@ -41,7 +43,7 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
     package var repos: [RepoName: RepoMark] = [:]
     // The end of the trust set-up. nil until the set-up ran.
     package var setUpAt: Date?
-    // An item from before this time is older: it waits for Address now.
+    // An item from before this time is older: it waits for Address comments.
     package var fixFrom: Date?
     // true: the user turned on "Address comments on my PRs automatically" in this app and
     // confirmed it. false: the take-over asks for that confirm. nil: nothing asked for it. Only
@@ -55,7 +57,7 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
     // it. false: you said no, or were told that merges wait. nil: nobody asked yet, and with the
     // conflict rounds on, the first merge that waits does (asksAboutPushes). 1.7.0 keeps the field.
     package var mergePushConsent: Bool?
-    // true: the user turned on "Fix failing CI automatically" in this app and confirmed it. nil:
+    // true: the user turned on "Fix failed checks automatically" in this app and confirmed it. nil:
     // nothing asked for it. Only true lets a CI round start, and only true gives the CIConsent of
     // a re-run (ciConsent(_:)). The file of the Electron app does not have this field.
     package var ciConsent: Bool?
@@ -78,9 +80,11 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
     // The PRs you cleared, with the time of the clear. Only a review after that time brings one
     // back. The newest maxCleared stay.
     package var cleared: [PRKey: Date] = [:]
-    // When you last had a PR open in the review window, so its row can tell what's new since. The
-    // newest maxOpened stay.
+    // Until when you've seen what a PR says in the review window, so its row can tell what's new
+    // since. The newest maxOpened stay.
     package var opened: [PRKey: Date] = [:]
+    // What you said when you dismissed a finding, for the reviews of that repository.
+    package var rules = ReviewRules()
 
     package init() {}
 
@@ -89,7 +93,7 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
         "version", "turnedOnAt", "baseline", "requests", "pauses", "prs", "posted", "drafts",
         "voicePairs", "queue", "repos", "setUpAt", "fixFrom", "autoFixConsent",
         "conflictConsent", "mergePushConsent", "ciConsent", "hidden", "marksInDoubt",
-        "reviewedFrom", "reviewed", "cleared", "opened",
+        "reviewedFrom", "reviewed", "cleared", "opened", "account", "rules",
     ]
 
     // A value that is not an object gives the empty state. A version other than 1 gives the
@@ -103,6 +107,7 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
             return
         }
         turnedOnAt = object.read("turnedOnAt", &dropped, \.time)
+        account = object.read("account", &dropped, \.string)
         baseline = object.list("baseline", &dropped, \.nodeID)
         requests = object.map(
             "requests", &dropped, key: { PRKey(text: $0) }, RequestMark.init(stored:dropped:))
@@ -138,16 +143,17 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
         opened = Self.keepNewest(
             object.map("opened", &dropped, key: { PRKey(text: $0) }, \.time), Self.maxOpened
         ) { $0 }
+        rules = ReviewRules(object.list("rules", &dropped) { $0 }, dropped: &dropped)
     }
 
-    // You have the PR open now, or just left it.
+    // You've left the PR, after what was said in it until then was up in front of you.
     package mutating func noteOpened(_ pr: PRKey, now: Date) {
         opened[pr] = now
         opened = Self.keepNewest(opened, Self.maxOpened) { $0 }
     }
 
-    // The fields of the Reviewed tab, the opened PRs and the doubt flag are written only when they
-    // have a value, so the file of an older app gains no key.
+    // The fields of the Reviewed tab, the opened PRs, the rules and the doubt flag are written only
+    // when they have a value, so the file of an older app gains no key.
     package var stored: JSONValue {
         var fields: [String: JSONValue] = [
             "version": .int(Self.version),
@@ -170,10 +176,12 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
         ]
         if let mergePushConsent { fields["mergePushConsent"] = .bool(mergePushConsent) }
         if marksInDoubt { fields["marksInDoubt"] = .bool(true) }
+        if let account { fields["account"] = .string(account) }
         if let reviewedFrom { fields["reviewedFrom"] = .time(reviewedFrom) }
         if !reviewed.isEmpty { fields["reviewed"] = .stored(reviewed) }
         if !cleared.isEmpty { fields["cleared"] = .times(cleared) }
         if !opened.isEmpty { fields["opened"] = .times(opened) }
+        if !rules.isEmpty { fields["rules"] = rules.stored }
         return .object(unknown.merged(with: fields))
     }
 
@@ -186,7 +194,7 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
 
     // The user turned on "Address comments on my PRs automatically" in this app and confirmed it.
     // The automatic request rounds can start, and only the work from now on is new: an item from
-    // before now waits for Address now.
+    // before now waits for Address comments.
     package mutating func consentToAutoFix(now: Date) {
         autoFixConsent = true
         fixFrom = now
@@ -212,7 +220,8 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
     }
 
     // True when a failed CI on a PR of the user can start a CI round by itself: the setting "Fix
-    // failing CI automatically" is on, and the user confirmed it in this app (ciConsent is true).
+    // failed checks automatically" is on, and the user confirmed it in this app (ciConsent is
+    // true).
     package func allowsCIFix(_ setting: Bool) -> Bool {
         setting && ciConsent == true
     }
@@ -236,8 +245,8 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
         mergePushConsent = true
     }
 
-    // The user turned on "Fix failing CI automatically" in this app and confirmed it. The start of
-    // new work (fixFrom) does not change: the confirm text tells the user that a PR whose CI
+    // The user turned on "Fix failed checks automatically" in this app and confirmed it. The start
+    // of new work (fixFrom) does not change: the confirm text tells the user that a PR whose CI
     // fails now is in the work too.
     package mutating func consentToCIFix() {
         ciConsent = true
@@ -271,8 +280,8 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
     // - Each outbox goes: the items whose writes all went are handled, and the other items are
     //   held. Each request round stops, and its items are held. A PR with an unsent write or a
     //   stopped round gets the reason, so its row offers Try again.
-    // - The request entries of the queue go. Each Address now and Address Copilot comments click
-    //   goes too, also one with no entry (the Electron app kept a click after some failures).
+    // - The request entries of the queue go. Each Address comments and Address Copilot comments
+    //   click goes too, also one with no entry (the Electron app kept a click after some failures).
     // - Each answered question is held: the round of its answer was in the queue or ran.
     // - The review rounds, the review entries, the clones and the hidden rows stay as they are.
     package mutating func takeOver(now: Date) {
@@ -305,7 +314,7 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
     }
 }
 
-// The proof that the user turned on "Fix failing CI automatically" in this app and confirmed it,
+// The proof that the user turned on "Fix failed checks automatically" in this app and confirmed it,
 // while the setting is on. Only ReviewsState.ciConsent(_:) makes it, so a write that needs it (a
 // re-run of failed jobs) cannot start without the consent.
 package struct CIConsent: Sendable, Equatable {
@@ -368,6 +377,8 @@ package struct StoredReviewsState: Sendable, Decodable {
     package let state: ReviewsState
     // The dropped names, in sorted order.
     package let dropped: [String]
+    // False for a file that isn't there, that didn't parse or that lost a field in the read.
+    package let isWhole: Bool
     // The store never writes over a file of another version.
     package let version: StateVersion
 
@@ -375,6 +386,7 @@ package struct StoredReviewsState: Sendable, Decodable {
     package init() {
         state = ReviewsState()
         dropped = []
+        isWhole = false
         version = .current
     }
 
@@ -389,6 +401,7 @@ package struct StoredReviewsState: Sendable, Decodable {
         var names = DroppedFields()
         state = ReviewsState(stored: value, dropped: &names)
         dropped = names.sorted
+        isWhole = names.sorted.isEmpty
         version = StateVersion(value.object ?? [:])
     }
 }

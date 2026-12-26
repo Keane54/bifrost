@@ -81,7 +81,8 @@ struct DraftBuilder {
     // "Nothing" is next while somebody's still testing something merged: that is what's next.
     private func nothingNext(_ sentence: DraftSentence, in area: String) -> WriterInput.Fix? {
         guard sentence.work.isEmpty,
-            headings[sentence.heading].lowercased().firstMatch(of: /\bnext\b/) != nil
+            DraftTemplate.heading(sentence.heading, in: headings).lowercased()
+                .firstMatch(of: /\bnext\b/) != nil
         else { return nil }
         let tested = pieces.filter {
             $0.area == area && $0.isInTest && $0.facts.merged.state == .yes
@@ -104,7 +105,8 @@ struct DraftBuilder {
                 list[index] = new
             } else if !tooLong.contains(fix.id) {
                 let own = pieces.filter { fix.work.contains($0.id) && $0.area == fix.area }
-                let plain = Self.plain(own, under: headings[old.heading])
+                let plain = Self.plain(
+                    own, under: DraftTemplate.heading(old.heading, in: headings))
                 // With no work of the area behind it there's nothing true to put in its place.
                 if own.isEmpty || list.contains(where: { $0.text == plain }) {
                     list.remove(at: index)

@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 
 // The arguments of the two claude runs of the Daily update (docs/behaviour/daily-update.md, "The

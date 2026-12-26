@@ -68,6 +68,47 @@ struct GitRef: Sendable, Equatable {
     }
 }
 
+// The address of a remote that has the form host, owner and name.
+struct GitRemote: Sendable, Equatable {
+    var name: String
+    var host: String
+    // owner/name.
+    var repo: String
+    var isSSH: Bool
+
+    // GitHub answers SSH on the port of HTTPS under a name of its own.
+    static func isGitHub(_ host: String) -> Bool {
+        ["github.com", "www.github.com", "ssh.github.com"].contains(host.lowercased())
+    }
+
+    // A host that can be a name of the user's SSH config, such as gh-work or github.com-work.
+    var alias: String? { isSSH && !Self.isGitHub(host) ? host : nil }
+
+    // The output of git remote -v: the name, a tab, the address, and what it's for.
+    static func parse(_ output: String) -> [GitRemote] {
+        output.split(separator: "\n").compactMap { line in
+            let parts = line.split(separator: "\t", maxSplits: 1)
+            guard parts.count == 2, let end = parts[1].range(of: " (fetch)") else { return nil }
+            let url = parts[1][..<end.lowerBound]
+            // https://host/owner/name and ssh://git@host:22/owner/name, or git@host:owner/name.
+            let full = /(https?|ssh):\/\/(?:[^@\/]+@)?(\w[\w.\-]*)(?::\d+)?\/([\w.\-]+\/[\w.\-]+)/
+            let short = /(?:[^@\/:\s]+@)?(\w[\w.\-]*):\/?([\w.\-]+\/[\w.\-]+)/
+            let name = String(parts[0])
+            let text = url.replacing(/(?:\.git)?\/?$/, with: "")
+            if let match = text.wholeMatch(of: full) {
+                return GitRemote(
+                    name: name, host: String(match.output.2), repo: String(match.output.3),
+                    isSSH: match.output.1 == "ssh")
+            }
+            return text.wholeMatch(of: short).map { match in
+                GitRemote(
+                    name: name, host: String(match.output.1), repo: String(match.output.2),
+                    isSSH: true)
+            }
+        }
+    }
+}
+
 // A linked worktree, or the main one.
 struct GitWorktree: Sendable, Equatable {
     var path: String
@@ -217,22 +258,13 @@ enum GitWork {
         return refs.filter { $0.target == nil && names.contains($0.branch) }
     }
 
-    // owner/name of the first GitHub remote, with origin and upstream looked at first.
-    static func gitHub(_ remotes: String) -> String? {
-        let all = remotes.split(separator: "\n").compactMap { line -> (String, String)? in
-            let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
-            guard parts.count == 2,
-                let match = parts[1].wholeMatch(
-                    of: #/
-                        (?:https?:\/\/(?:[^@\/]+@)?|ssh:\/\/git@|git@)(?:www\.)?github\.com[:\/]
-                        ([A-Za-z0-9_.\-]+)\/([A-Za-z0-9_.\-]+?)(?:\.git)?\/?
-                    /#)
-            else { return nil }
-            return (parts[0], "\(match.output.1)/\(match.output.2)")
-        }
-        let order = ["remote.upstream.url", "remote.origin.url"]
-        return order.lazy.compactMap { name in all.first { $0.0 == name }?.1 }.first
-            ?? all.first?.1
+    // owner/name of the first GitHub remote, with origin and upstream looked at first. hosts has
+    // the real host of each name of the SSH config.
+    static func gitHub(_ remotes: [GitRemote], hosts: [String: String] = [:]) -> String? {
+        let all = remotes.filter { GitRemote.isGitHub(hosts[$0.host] ?? $0.host) }
+        return ["upstream", "origin"].lazy.compactMap { name in
+            all.first { $0.name == name }?.repo
+        }.first ?? all.first?.repo
     }
 
     // The patch ID of each commit, from git patch-id: "<patch> <commit>" on a line.

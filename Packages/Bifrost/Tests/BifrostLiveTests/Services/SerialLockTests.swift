@@ -13,7 +13,7 @@ import Testing
     let order = Recorder<String>()
 
     @Test func theBusyTextIsTheTextThatTheAppShows() {
-        #expect(SerialLock.busyText == "Another change is still running. Try again in a moment.")
+        expectEqual(SerialLock.busyText, "Another change is still running. Try again in a moment.")
     }
 
     @Test func aSecondCallDuringACallIsBusyAndTheFirstCallEnds() async throws {
@@ -30,19 +30,19 @@ import Testing
         }
         #expect(order.values.isEmpty)
         gate.open()
-        #expect(try await one.value == "one")
+        try await expectEqual(one.value, "one")
     }
 
     @Test func aNewCallRunsAfterTheFirstCallEnds() async throws {
-        #expect(try await lock.run { "one" } == "one")
-        #expect(try await lock.run { "next" } == "next")
+        try await expectEqual(lock.run { "one" }, "one")
+        try await expectEqual(lock.run { "next" }, "next")
     }
 
     @Test func aFailedCallFreesTheLockAndKeepsItsError() async throws {
         await #expect(throws: PluginFailure.refused("bad settings")) {
             try await lock.run { () throws(PluginFailure) in throw .refused("bad settings") }
         }
-        #expect(try await lock.run { "next" } == "next")
+        try await expectEqual(lock.run { "next" }, "next")
     }
 
     @Test func aCallDuringAStartWaitsForItThenRuns() async throws {
@@ -63,9 +63,9 @@ import Testing
         await waitUntil { lock.waiting == 1 }
         #expect(order.values.isEmpty)
         gate.open()
-        #expect(try await two.value == "two")
+        try await expectEqual(two.value, "two")
         try await starting.value
-        #expect(order.values == ["first", "two"])
+        expectEqual(order.values, ["first", "two"])
     }
 
     @Test func ofTwoCallsThatWaitForTheStartTheFirstRunsAndTheSecondIsBusy() async throws {
@@ -88,7 +88,7 @@ import Testing
         gate.open()
         await #expect(throws: PluginFailure.busy) { try await two.value }
         later.open()
-        #expect(try await one.value == "one")
+        try await expectEqual(one.value, "one")
         try await starting.value
     }
 
@@ -119,7 +119,7 @@ import Testing
         await #expect(throws: PluginFailure.busy) { try await starting.value }
         await #expect(throws: PluginFailure.busy) { try await two.value }
         later.open()
-        #expect(try await one.value == "one")
+        try await expectEqual(one.value, "one")
     }
 
     @Test func aStartTakesItsTurnAfterTheCallThatHoldsTheLock() async throws {
@@ -139,7 +139,7 @@ import Testing
         try await one.value
         try await starting.value
         try await two.value
-        #expect(order.values == ["one", "start", "two"])
+        expectEqual(order.values, ["one", "start", "two"])
     }
 
     @Test func twoStartsRunInTheirOrderAndACallWaitsForBoth() async throws {
@@ -171,12 +171,12 @@ import Testing
         await waitUntil { lock.waiting == 2 }
         gate.open()
         await second.waitUntilHolding()
-        #expect(order.values == ["live"])
+        expectEqual(order.values, ["live"])
         second.open()
-        #expect(await read.value == "read")
+        await expectEqual(read.value, "read")
         try await live.value
         try await skills.value
-        #expect(order.values == ["live", "skills", "read"])
+        expectEqual(order.values, ["live", "skills", "read"])
     }
 
     // A start of first counts from the call, so a status read and a change in the same turn wait
@@ -187,14 +187,14 @@ import Testing
             order.record("read")
             return "read"
         }
-        #expect(try await lock.run { "two" } == "two")
+        try await expectEqual(lock.run { "two" }, "two")
         await starting.value
-        #expect(read == "read")
-        #expect(order.values == ["start", "read"])
+        expectEqual(read, "read")
+        expectEqual(order.values, ["start", "read"])
     }
 
     @Test func afterFirstWithNoStartRunsAtOnce() async throws {
-        #expect(await lock.afterFirst { "read" } == "read")
+        await expectEqual(lock.afterFirst { "read" }, "read")
     }
 
     @Test func afterFirstWaitsForTheStartThenRuns() async throws {
@@ -215,9 +215,9 @@ import Testing
         await waitUntil { lock.waiting == 1 }
         #expect(order.values.isEmpty)
         gate.open()
-        #expect(await read.value == "read")
+        await expectEqual(read.value, "read")
         try await starting.value
-        #expect(order.values == ["first", "read"])
+        expectEqual(order.values, ["first", "read"])
     }
 
     @Test func afterFirstTakesNoLock() async throws {
@@ -233,9 +233,9 @@ import Testing
             }
         }
         await gate.waitUntilHolding()
-        #expect(await lock.afterFirst { "read" } == "read")
+        await expectEqual(lock.afterFirst { "read" }, "read")
         gate.open()
-        #expect(try await one.value == "one")
+        try await expectEqual(one.value, "one")
 
         let read = Task { [lock] in
             await lock.afterFirst {
@@ -244,9 +244,9 @@ import Testing
             }
         }
         await reading.waitUntilHolding()
-        #expect(try await lock.run { "two" } == "two")
+        try await expectEqual(lock.run { "two" }, "two")
         reading.open()
-        #expect(await read.value == "read")
+        await expectEqual(read.value, "read")
     }
 
     @Test func aWaitForAStartIgnoresACancel() async throws {
@@ -267,9 +267,9 @@ import Testing
         await waitUntil { lock.waiting == 1 }
         two.cancel()
         gate.open()
-        #expect(try await two.value == "two")
+        try await expectEqual(two.value, "two")
         try await starting.value
-        #expect(order.values == ["first", "two"])
+        expectEqual(order.values, ["first", "two"])
     }
 
     @Test func aStatusReadInsideTheWorkThatHoldsTheLockRunsAtOnce() async throws {
@@ -279,7 +279,7 @@ import Testing
         try await lock.run {
             order.record(await lock.afterFirst { "action read" })
         }
-        #expect(order.values == ["start read", "action read"])
+        expectEqual(order.values, ["start read", "action read"])
     }
 
     // A status read inside the work of a change runs at once, also while a start waits for the
@@ -296,9 +296,9 @@ import Testing
         let starting = Task { [lock, order] in try await lock.runFirst { order.record("start") } }
         await waitUntil { lock.waiting == 1 }
         gate.open()
-        #expect(try await one.value == "read")
+        try await expectEqual(one.value, "read")
         try await starting.value
-        #expect(order.values == ["start"])
+        expectEqual(order.values, ["start"])
     }
 
     // A task that the work makes and that runs after the end of the work is not nested: it takes
@@ -316,7 +316,7 @@ import Testing
         }
         await later.waitUntilHolding()
         later.open()
-        #expect(try await made.value == "later")
+        try await expectEqual(made.value, "later")
         #expect(misuses.values.isEmpty)
     }
 
@@ -336,7 +336,7 @@ import Testing
             }
         }
         #expect(order.values.isEmpty)
-        #expect(misuses.values.count == 4)
-        #expect(try await lock.run { "next" } == "next")
+        expectEqual(misuses.values.count, 4)
+        try await expectEqual(lock.run { "next" }, "next")
     }
 }

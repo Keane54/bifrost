@@ -30,9 +30,9 @@ struct StoreRecordsTests {
         await waitUntil { box.log.entries.first?.run?.worked != nil }
         let row = try #require(box.log.entries.first)
         #expect(box.log.entries.count == 1 && row.run?.count == 2)
-        #expect(row.record?.text == "Bifrost couldn't save the settings.")
-        #expect(row.record?.why == "\(ErrorText.reason(28)).")
-        #expect(base.values.count == 2)
+        expectEqual(row.record?.text, "Bifrost couldn't save the settings.")
+        expectEqual(row.record?.why, "\(ErrorText.reason(28)).")
+        expectEqual(base.values.count, 2)
     }
 
     // A command that ran into something is a record about its session. A no that belongs to the
@@ -45,7 +45,7 @@ struct StoreRecordsTests {
         log.record(.sessionCommandFailed(.stop, session: "s2", .notStopped))
         log.record(.sessionCommandDone(.stop, session: "s1"))
         let rows = await rows(box, 2)
-        #expect(rows.map(\.about) == [.session("s1"), .session("s2")])
+        expectEqual(rows.map(\.about), [.session("s1"), .session("s2")])
         await waitUntil { box.log.entries.first?.run?.worked != nil }
         #expect(box.log.entries.last?.run?.worked == nil)
     }
@@ -61,6 +61,6 @@ struct StoreRecordsTests {
         log.worked(.read(file: "/x/one.json"))
         log.worked(.read(file: "/x/three.json"))
         await waitUntil { box.problems.count == 1 }
-        #expect(box.problems.map(\.task.doing) == ["Reading /x/two.json"])
+        expectEqual(box.problems.map(\.task.doing), ["Reading /x/two.json"])
     }
 }

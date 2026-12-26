@@ -1,5 +1,6 @@
 // The typing rules: the edit of the typed text and the other rules. The tests of the typer are in
 // DictationTyperTests.swift.
+import BifrostTestSupport
 import Testing
 
 @testable import BifrostDictation
@@ -56,7 +57,7 @@ struct PlanEditTests {
 
     @Test("48 graphemes need 48 deletes")
     func mixedSentence() {
-        #expect([mixed.count, mixed.unicodeScalars.count, mixed.utf16.count] == [48, 55, 62])
+        expectEqual([mixed.count, mixed.unicodeScalars.count, mixed.utf16.count], [48, 55, 62])
         #expect(edit(mixed, "") == (48, "".exact))
     }
 
@@ -69,66 +70,67 @@ struct PlanEditTests {
 // New tests of the values and of the rules that the typer uses.
 struct TypingRulesTests {
     @Test func theValuesOfTheSpike() {
-        #expect(TypingRules.del == "\u{7F}")
-        #expect(TypingRules.maxWriteText == 100)
-        #expect(TypingRules.maxWriteDeletes == 1000)
-        #expect(TypingRules.writeGap == .milliseconds(20))
+        expectEqual(TypingRules.del, "\u{7F}")
+        expectEqual(TypingRules.maxWriteText, 100)
+        expectEqual(TypingRules.maxWriteDeletes, 1000)
+        expectEqual(TypingRules.writeGap, .milliseconds(20))
     }
 
     @Test func theGapAddsOneMillisecondForEachTwoDeletes() {
-        #expect(TypingRules.gap(afterDeletes: 0) == .milliseconds(20))
-        #expect(TypingRules.gap(afterDeletes: 1) == .milliseconds(21))
-        #expect(TypingRules.gap(afterDeletes: 3) == .milliseconds(22))
-        #expect(TypingRules.gap(afterDeletes: 1000) == .milliseconds(520))
+        expectEqual(TypingRules.gap(afterDeletes: 0), .milliseconds(20))
+        expectEqual(TypingRules.gap(afterDeletes: 1), .milliseconds(21))
+        expectEqual(TypingRules.gap(afterDeletes: 3), .milliseconds(22))
+        expectEqual(TypingRules.gap(afterDeletes: 1000), .milliseconds(520))
     }
 
     @Test func anEditIsEqualOnlyForTheSameBytes() {
         let composed = TypingEdit(deletes: 1, insert: "\u{E9}")
         #expect(composed != TypingEdit(deletes: 1, insert: "e\u{301}"))
-        #expect(TypingEdit(deletes: 1, insert: "é") == TypingEdit(deletes: 1, insert: "é"))
+        expectEqual(TypingEdit(deletes: 1, insert: "é"), TypingEdit(deletes: 1, insert: "é"))
         #expect(TypingEdit(deletes: 2, insert: "é") != TypingEdit(deletes: 1, insert: "é"))
     }
 
     @Test func theCleanChangesLineBreaksAndDropsControlAndFormatCharacters() {
         let clean = { TypingRules.clean($0, atStart: false, promptEmpty: true) }
-        #expect(clean("one\ntwo\r\nthree\tfour\rfive").exact == "one two three four five".exact)
-        #expect(clean("a\u{B}b\u{C}c\u{85}d\u{2028}e\u{2029}f").exact == "a b c d e f".exact)
-        #expect(clean("ab\u{1B}[2Jc\u{7F}d\u{8}e\u{9B}f\u{0}g").exact == "ab[2Jcdefg".exact)
-        #expect(clean("a\u{200B}b\u{FEFF}c\u{AD}d\u{200E}e\u{202E}f").exact == "abcdef".exact)
+        expectEqual(clean("one\ntwo\r\nthree\tfour\rfive").exact, "one two three four five".exact)
+        expectEqual(clean("a\u{B}b\u{C}c\u{85}d\u{2028}e\u{2029}f").exact, "a b c d e f".exact)
+        expectEqual(clean("ab\u{1B}[2Jc\u{7F}d\u{8}e\u{9B}f\u{0}g").exact, "ab[2Jcdefg".exact)
+        expectEqual(clean("a\u{200B}b\u{FEFF}c\u{AD}d\u{200E}e\u{202E}f").exact, "abcdef".exact)
         // ZWJ, ZWNJ and the tags stay, because emoji and some languages use them.
         let flag = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}"
-        #expect(clean("\(family) a\u{200C}b \(flag)").exact == "\(family) a\u{200C}b \(flag)".exact)
+        expectEqual(
+            clean("\(family) a\u{200C}b \(flag)").exact, "\(family) a\u{200C}b \(flag)".exact)
     }
 
     @Test func theStartOfADictationLosesItsJoinersAndMarks() {
         let start = "\u{301}\u{200D}\u{200C}\u{1F3FD}\u{E0041}\u{20DD}bug"
-        #expect(TypingRules.clean(start, atStart: true, promptEmpty: true).exact == "bug".exact)
+        expectEqual(TypingRules.clean(start, atStart: true, promptEmpty: true).exact, "bug".exact)
         // Not at the start: the marks stay.
-        #expect(
-            TypingRules.clean("\u{301}bug", atStart: false, promptEmpty: true).exact
-                == "\u{301}bug".exact)
+        expectEqual(
+            TypingRules.clean("\u{301}bug", atStart: false, promptEmpty: true).exact,
+            "\u{301}bug".exact)
         // A dropped format character can show a mark at the start. The mark goes too.
-        #expect(TypingRules.clean("\u{200B}\u{301}x", atStart: true, promptEmpty: true) == "x")
+        expectEqual(TypingRules.clean("\u{200B}\u{301}x", atStart: true, promptEmpty: true), "x")
     }
 
     @Test func theStartOfADictationGetsItsSpace() {
         let clean = { (text: String, empty: Bool) in
             TypingRules.clean(text, atStart: true, promptEmpty: empty).exact
         }
-        #expect(clean("hello", true) == "hello".exact)
-        #expect(clean("hello", false) == " hello".exact)
-        #expect(clean(" hello", false) == " hello".exact)
-        #expect(clean("\nhello", false) == " hello".exact)
+        expectEqual(clean("hello", true), "hello".exact)
+        expectEqual(clean("hello", false), " hello".exact)
+        expectEqual(clean(" hello", false), " hello".exact)
+        expectEqual(clean("\nhello", false), " hello".exact)
         for mark in ["/", "!", "?", "#"] {
-            #expect(clean("\(mark)help", true) == " \(mark)help".exact)
-            #expect(clean("\(mark)help", false) == " \(mark)help".exact)
+            expectEqual(clean("\(mark)help", true), " \(mark)help".exact)
+            expectEqual(clean("\(mark)help", false), " \(mark)help".exact)
         }
-        #expect(clean("@help", true) == "@help".exact)
-        #expect(clean("@help", false) == " @help".exact)
+        expectEqual(clean("@help", true), "@help".exact)
+        expectEqual(clean("@help", false), " @help".exact)
         // The rule reads the first scalar, as text[0] does: a slash with a mark is a slash.
-        #expect(clean("/\u{301}x", true) == " /\u{301}x".exact)
+        expectEqual(clean("/\u{301}x", true), " /\u{301}x".exact)
         // A text that the clean empties gets no space.
-        #expect(clean("\u{1B}\u{7F}", false) == "".exact)
+        expectEqual(clean("\u{1B}\u{7F}", false), "".exact)
     }
 
     @Test func theSpaceFirstReadsTheEndOfTheLastSentText() {
@@ -138,19 +140,19 @@ struct TypingRulesTests {
             (" \u{301}", false), ("\u{7F}", true),
         ]
         for (last, space) in cases {
-            #expect(TypingRules.spaceFirst(after: last) == space, "\(last.debugDescription)")
+            expectEqual(TypingRules.spaceFirst(after: last), space, "\(last.debugDescription)")
         }
     }
 
     @Test func theFirstPartCutsAtACharacterBoundary() {
         let words = String(repeating: "word ", count: 30)
-        #expect(TypingRules.firstPart(words).utf16.count == 100)
+        expectEqual(TypingRules.firstPart(words).utf16.count, 100)
         let accents = "x" + String(repeating: "e\u{301}", count: 60)
-        #expect(TypingRules.firstPart(accents).utf16.count == 99)
-        #expect(TypingRules.firstPart("short").exact == "short".exact)
+        expectEqual(TypingRules.firstPart(accents).utf16.count, 99)
+        expectEqual(TypingRules.firstPart("short").exact, "short".exact)
         // A Character longer than the limit is a part alone.
         let long = "e" + String(repeating: "\u{301}", count: 120)
-        #expect(TypingRules.firstPart(long + "x").exact == long.exact)
-        #expect(TypingRules.firstPart("ab" + long).exact == "ab".exact)
+        expectEqual(TypingRules.firstPart(long + "x").exact, long.exact)
+        expectEqual(TypingRules.firstPart("ab" + long).exact, "ab".exact)
     }
 }

@@ -1,11 +1,9 @@
 import BifrostFoundation
 import BifrostModuleHostCore
-import BifrostSessions
 import Foundation
 
-// What a module job hands the CLI and how its answer comes back. It's a sealed run
-// (BifrostSessions, SealedRun), with no tools, servers, settings or files, and the whole text goes
-// on stdin.
+// What a module job hands the CLI and how its answer comes back. It's a sealed run (SealedAgent in
+// BifrostSessions), with no tools, servers, settings or files, and the whole text goes on stdin.
 package enum JobArgs {
     package static let header = "This is a Bifrost module job."
     package static let jsonRule = "Answer with only one JSON value and no other text."
@@ -25,10 +23,6 @@ package enum JobArgs {
             + "Update Claude Code."
     }
 
-    package static func arguments(model: ModelChoice) -> [String] {
-        SealedRun.arguments(.result, model: model)
-    }
-
     // The header, the prompt, the input in its own block when there is one and the JSON rule for
     // a JSON job, each a blank line apart. The prompt and the input are masked first, as this
     // text leaves the Mac.
@@ -42,15 +36,14 @@ package enum JobArgs {
         return parts.joined(separator: "\n\n")
     }
 
-    // The module's answer from the CLI's JSON output: {"text": …}, or {"json": …} for a JSON
-    // job, masked on the way back too. An error result, or output that isn't the result object, is
-    // job-failed, and a JSON job whose answer isn't one JSON value is job-not-json, though a
-    // fenced block around the value is fine, as models often add one. Both decodes check the
-    // nesting first, as the decoder recurses and a deep enough answer runs its thread out of stack.
-    package static func answer(stdout: String, json: Bool, secrets: [String])
+    // The module's answer from the CLI's: {"text": …}, or {"json": …} for a JSON job, masked on
+    // the way back too. An error, or no result with a text, is job-failed, and a JSON job whose
+    // answer isn't one JSON value is job-not-json, though a fenced block around the value is fine,
+    // as models often add one.
+    package static func answer(_ reply: SealedOutput.Reply?, json: Bool, secrets: [String])
         -> Result<WireValue, CallRefusal>
     {
-        guard let reply = reply(stdout), !reply.isError, let result = reply.result else {
+        guard let reply, !reply.isError, let result = reply.text else {
             return .failure(.jobFailed)
         }
         guard json else {
@@ -58,31 +51,17 @@ package enum JobArgs {
             return .success(.object(["text": .string(text)]))
         }
         let data = Data(unfenced(result).utf8)
-        guard JSONNesting.isWithin(data, depth: HostLimits.nesting),
-            let value = try? JSONDecoder().decode(WireValue.self, from: data)
+        guard isShallow(data), let value = try? JSONDecoder().decode(WireValue.self, from: data)
         else {
             return .failure(.jobNotJSON)
         }
         return .success(.object(["json": SecretFilter.filter(value, secrets: secrets)]))
     }
 
-    // An error result's text, for the Event log, or nil when the output isn't one.
-    static func errorText(stdout: String) -> String? {
-        guard let reply = reply(stdout), reply.isError else { return nil }
-        return reply.result
-    }
-
-    // The fields of the one result object the CLI prints with --output-format json, or nil when
-    // the output is anything else.
-    private static func reply(_ stdout: String) -> (isError: Bool, result: String?)? {
-        let data = Data(stdout.utf8)
-        guard JSONNesting.isWithin(data, depth: HostLimits.nesting),
-            let value = try? JSONDecoder().decode(WireValue.self, from: data),
-            case .object(let fields) = value, case .string("result")? = fields["type"],
-            case .bool(let isError)? = fields["is_error"]
-        else { return nil }
-        guard case .string(let result)? = fields["result"] else { return (isError, nil) }
-        return (isError, result)
+    // Checked before each decode of what the CLI printed, as the decoder recurses and a deep enough
+    // answer runs its thread out of stack.
+    static func isShallow(_ data: Data) -> Bool {
+        JSONNesting.isWithin(data, depth: HostLimits.nesting)
     }
 
     // The text inside a fenced block that makes up the whole answer, or the answer as it is.

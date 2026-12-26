@@ -9,6 +9,8 @@
 	<string>$(BIFROST_RELEASES_URL)</string>
 	<key>SUFeedURL</key>
 	<string>$(SPARKLE_FEED_URL)</string>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
 	<key>SUPublicEDKey</key>
 	<string>$(SPARKLE_PUBLIC_KEY)</string>
 	<key>CFBundleURLTypes</key>

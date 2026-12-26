@@ -4,24 +4,20 @@ import AVFoundation
 import Accelerate
 
 struct LevelMeter: Sendable {
-    private let chunkFrames: Int
     // The sum of the squares of the samples of the chunk so far, and their number.
     private var sum: Float = 0
     private var count = 0
 
-    init(sampleRate: Double) {
-        chunkFrames = max(1, Int(sampleRate / 30))
-    }
-
-    // Add one buffer, and give the level of each chunk that it ends. It uses the first channel
-    // only.
+    // Add one buffer of one channel, and give the level of each chunk that it ends. The rate is
+    // the one of the buffer, as another audio device can have another rate.
     mutating func feed(_ buffer: AVAudioPCMBuffer) -> [Double] {
         guard let data = buffer.floatChannelData?[0] else { return [] }
+        let chunkFrames = max(1, Int(buffer.format.sampleRate / 30))
         let frames = Int(buffer.frameLength)
         var levels: [Double] = []
         var index = 0
         while index < frames {
-            let run = min(frames - index, chunkFrames - count)
+            let run = min(frames - index, max(1, chunkFrames - count))
             sum += vDSP.sumOfSquares(UnsafeBufferPointer(start: data + index, count: run))
             count += run
             index += run

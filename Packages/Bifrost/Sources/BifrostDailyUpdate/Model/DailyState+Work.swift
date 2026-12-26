@@ -46,7 +46,7 @@ extension DailyState {
                 }
                 var plain = sentence
                 plain.text = DraftBuilder.plain(
-                    others, under: template.headings[sentence.heading])
+                    others, under: template.heading(sentence.heading))
                 plain.work = others.map(\.id)
                 plain.needsCheck = true
                 text.replace(sentence, with: plain.text)
@@ -57,7 +57,7 @@ extension DailyState {
             for (index, answer) in sentences.enumerated()
             where !moved && answer.work.isEmpty && SentenceCheck.isYes(answer.text) {
                 let words = DraftBuilder.nothing(
-                    under: template.headings[answer.heading], moved: false)
+                    under: template.heading(answer.heading), moved: false)
                 text.replace(answer, with: words)
                 sentences[index].text = words
             }
@@ -93,24 +93,21 @@ extension DailyState {
         // A piece that was only left out has no send to remember.
         covered.removeAll { !$0.told && $0.piece == piece }
         put(
-            piece.kind == .said ? piece.what : PlainSentence.text(piece), of: piece, in: area,
+            PlainSentence.text(piece), of: piece, in: area,
             under: piece.blockedBy == nil ? 0 : DraftBuilder.blockedHeading(template.headings),
             template)
     }
 
     // Something that Bifrost couldn't know. It's in the draft in the user's own words, all of them,
-    // and a refresh leaves them alone. Only what the agent gets is cleaned and cut.
+    // and no agent gets them.
     package mutating func note(_ text: String, in area: String, _ template: DraftTemplate) {
         let text = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard !text.isEmpty, work[area] != nil else { return }
-        var piece = Piece(keys: ["said:\(UUID().uuidString)"], kind: .said, area: area, what: text)
-        piece.said = Scrub.note(text, max: Self.maxNote) ?? Scrub.nothing
+        let piece = Piece(keys: ["said:\(UUID().uuidString)"], kind: .said, area: area, what: text)
         notes.append(piece)
         work[area]?.pieces.append(piece)
         put(text, of: piece, in: area, under: 0, template)
     }
-
-    package static let maxNote = 300
 
     private mutating func put(
         _ words: String, of piece: Piece, in area: String, under heading: Int,

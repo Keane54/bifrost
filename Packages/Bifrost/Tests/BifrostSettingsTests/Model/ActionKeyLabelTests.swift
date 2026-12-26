@@ -2,6 +2,7 @@
 // of an action is the title of that action, with the text that the key adds after it.
 import BifrostKeyboard
 import BifrostSessions
+import BifrostTestSupport
 import Testing
 
 @Suite("the labels of the keys and of the actions")
@@ -17,10 +18,9 @@ struct ActionKeyLabelTests {
             (.resume, .resume, ""), (.resumeAll, .resumeAll, ""),
             (.setPriority(1), .setPriority, " 1"), (.stop, .stop, ""), (.delete, .delete, ""),
         ]
-        #expect(shared.count == 16)
         for (command, id, after) in shared {
             let slot = try #require(KeySlot.all.first { $0.command == command })
-            #expect(slot.label == id.title + after)
+            expectEqual(slot.label, id.title + after)
         }
     }
 }

@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 
 // What a run found out about the user's day.
@@ -47,7 +46,7 @@ struct WorkReader {
             settings, repos: repos, since: start, now: now, state: state,
             notices: &reading.notices)
         if settings.source.server != nil {
-            let tickets = builder.tickets()
+            let tickets = await Self.tickets(of: builder)
             do throws(RunFailure) {
                 builder.board = try await board(
                     settings, tickets: tickets, since: start, folder: folder)
@@ -62,10 +61,21 @@ struct WorkReader {
         }
         // Nothing could be read at all, so an empty day would be a lie.
         if repos.isEmpty && builder.board == nil { throw .reposMissing }
-        let answer = builder.build()
+        let answer = await Self.build(builder)
+        if Task.isCancelled { throw .stopped }
         reading.pieces = answer.pieces
         reading.rest = answer.rest
         return reading
+    }
+
+    // A big repository has thousands of branches, and each title is searched for their names, so
+    // this is never on the main actor.
+    @concurrent private static func build(_ builder: PieceBuilder) async -> PieceBuilder.Answer {
+        builder.build()
+    }
+
+    @concurrent private static func tickets(of builder: PieceBuilder) async -> [String] {
+        builder.tickets()
     }
 
     // MARK: - Git
@@ -111,6 +121,8 @@ struct WorkReader {
         case .success(let work):
             report(.pullRequestsRead)
             if work.isCut { notices.append(DailyNotice(.listCut)) }
+            // GitHub leaves out one that the login can't see, and says nothing else about it.
+            notices += work.missing.map { DailyNotice(.pullRequestsMissing, detail: $0) }
             return work
         case .failure(let error):
             report(.pullRequestsMissing(error))

@@ -7,7 +7,8 @@ import BifrostFoundation
 package enum ConflictFailure: Error, Sendable, Equatable {
     // git merged the base branch with no conflict: GitHub may not have the new state yet.
     case noConflict
-    // GitHub hadn't worked out whether the PR still has conflicts when the user chose Resolve now.
+    // GitHub hadn't worked out whether the PR still has conflicts when the user chose Resolve
+    // conflicts.
     case notWorkedOut
     // The merge has conflicts in more than MergeStart.maxFiles (50) files.
     case tooMany
@@ -71,39 +72,39 @@ package enum ConflictFailure: Error, Sendable, Equatable {
         switch self {
         case .noConflict:
             return "Bifrost merged the base branch without any conflicts, so GitHub may not have "
-                + "caught up yet. Click Refresh, or choose Resolve now to try again."
+                + "caught up yet. Click Refresh, or choose Resolve conflicts to try again."
         case .notWorkedOut:
             return "GitHub hasn't worked out yet whether this pull request still has conflicts. "
-                + "Choose Resolve now to try again in a moment."
+                + "Choose Resolve conflicts to try again in a moment."
         case .tooMany:
-            return "This merge has conflicts in more than 50 files, which is too many for the "
-                + "agent. Resolve them yourself."
+            return "This merge has conflicts in more than 50 files, which is too many for "
+                + "Huginn. Resolve them yourself."
         case .notText:
             return "Some of these conflicts aren't plain text changes (a file was deleted, "
-                + "renamed or is binary), so the agent didn't try. Resolve them yourself."
+                + "renamed or is binary), so Huginn didn't try. Resolve them yourself."
         // A submodule refuses each commit in the repository, not a commit of one file.
         case .forbidden(.repositoryWithSubmodule):
             return "This repository has a submodule, and Bifrost won't commit in a repository "
-                + "with one, so the agent didn't try. Resolve the conflicts yourself."
+                + "with one, so Huginn didn't try. Resolve the conflicts yourself."
         case .forbidden(let refusal):
             return "A conflict is in a file Bifrost won't change. \(refusal.message) Resolve it "
                 + "yourself."
         case .claude(let reason):
-            return "The agent couldn't resolve these conflicts: \(Self.sentence(reason)) Resolve "
-                + "them yourself, or choose Resolve now to try again."
+            return "Huginn couldn't resolve these conflicts: \(Self.sentence(reason)) Resolve "
+                + "them yourself, or choose Resolve conflicts to try again."
         case .markersLeft:
-            return "The agent left conflict markers in a file, so Bifrost didn't push the merge."
+            return "Huginn left conflict markers in a file, so Bifrost didn't push the merge."
                 + again
         case .otherFiles:
-            return "The agent changed files that weren't in conflict, so Bifrost didn't push the "
+            return "Huginn changed files that weren't in conflict, so Bifrost didn't push the "
                 + "merge." + again
         case .commitRefused(let refusal):
-            return "Bifrost didn't commit the agent's merge. \(refusal.message) Resolve it "
+            return "Bifrost didn't commit Huginn's merge. \(refusal.message) Resolve it "
                 + "yourself."
         case .mayHold(let hit, let path):
             let place = path.isEmpty ? "" : " in \(ProposalTexts.ciPath(path))"
             return "Nothing was pushed, as the merge may contain \(hit.words)\(place). Resolve it "
-                + "yourself, or choose Resolve now to try again."
+                + "yourself, or choose Resolve conflicts to try again."
         case .git(let line):
             let why = StepReason.words(line) ?? "The Event log has the details."
             return "Bifrost couldn't make the merge. \(why)" + again
@@ -120,12 +121,12 @@ package enum ConflictFailure: Error, Sendable, Equatable {
 
     private static func message(_ failure: RoundFailure, _ again: String) -> String {
         switch failure {
-        case .stopped: "You stopped the agent, so Bifrost pushed nothing." + again
+        case .stopped: "You stopped Huginn, so Bifrost pushed nothing." + again
         case .sessionEnded:
-            "The agent's session ended before it finished, so Bifrost pushed nothing." + again
+            "Huginn's session ended before it finished, so Bifrost pushed nothing." + again
         case .timeout:
-            "The agent took more than 30 minutes, so Bifrost stopped it and pushed nothing." + again
-        case .noResult: "The agent finished without a result, so Bifrost pushed nothing." + again
+            "Huginn took more than 30 minutes, so Bifrost stopped it and pushed nothing." + again
+        case .noResult: "Huginn finished without a result, so Bifrost pushed nothing." + again
         case .sessionNeedsYou:
             "The session needs something from you, such as a sign-in, so nothing was pushed. Open "
                 + "it to see what." + again
@@ -133,21 +134,21 @@ package enum ConflictFailure: Error, Sendable, Equatable {
             "The session ran into an error, so nothing was pushed. Open it to see what happened."
                 + again
         case .badResult(let refusal):
-            "The agent wrote a result Bifrost couldn't use (\(refusal.message)), so Bifrost pushed "
+            "Huginn wrote a result Bifrost couldn't use (\(refusal.message)), so Bifrost pushed "
                 + "nothing." + again
         case .blocked:
-            "The agent stopped to ask for approval, for example to change a settings, git or tool "
+            "Huginn stopped to ask for approval, for example to change a settings, git or tool "
                 + "file, which it can't do here. Bifrost stopped it and pushed nothing."
         case .sessionBusy:
             "A session is still working in Bifrost's copy of this pull request, so Bifrost didn't "
-                + "start. Choose Resolve now when it's finished."
+                + "start. Choose Resolve conflicts when it's finished."
         case .readFailed(let error):
             "Bifrost couldn't load this pull request from GitHub. \(error.message)" + again
         case .homeStaysOpen: failure.message
         case .prepareFailed(let why), .inputFailed(let why), .startFailed(let why):
-            "Bifrost couldn't get the agent started on these conflicts." + RoundFailure.said(why)
+            "Bifrost couldn't get Huginn started on these conflicts." + RoundFailure.said(why)
                 + again
-        default: "Bifrost couldn't get the agent started on these conflicts." + again
+        default: "Bifrost couldn't get Huginn started on these conflicts." + again
         }
     }
 
@@ -163,7 +164,7 @@ package enum ConflictFailure: Error, Sendable, Equatable {
         case .workflowScope:
             "GitHub refused the merge because it changes a workflow file and your GitHub login "
                 + "can't push workflow changes, so run \(PushRefusal.refreshCommand) in a "
-                + "terminal and then click \(kept ? "Push merge" : "Resolve now")."
+                + "terminal and then click \(kept ? "Push merge" : "Resolve conflicts")."
         case .git(let line):
             "Bifrost couldn't push the merge. "
                 + (StepReason.words(line) ?? "The Event log has the details.") + again
@@ -182,7 +183,7 @@ package enum ConflictFailure: Error, Sendable, Equatable {
     private static func sentence(_ reason: String) -> String {
         let text = reason.split(whereSeparator: \.isNewline).map { $0.trimmed() }
             .filter { !$0.isEmpty }.joined(separator: " ")
-        if text.isEmpty { return "The agent gave no reason." }
+        if text.isEmpty { return "Huginn gave no reason." }
         if text.utf16.count > maxReason {
             return text.cut(utf16: maxReason - 1).trimmed() + "\u{2026}"
         }

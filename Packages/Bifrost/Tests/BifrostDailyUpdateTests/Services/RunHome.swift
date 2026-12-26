@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -109,8 +108,15 @@ final class RunHome {
             .map(String.init)
     }
 
-    // The calls of the run of the drafts, and of the ticket jobs. A prompt with a line break goes
-    // on over the next lines of the log. Only the probe prints its steps with no tool allowed.
+    // The lines that the print runs got on stdin, where a ticket job has its prompt.
+    var inputs: [String] {
+        let text = FileManager.default.contents(atPath: folder.appending("claude-print-input.log"))
+        return String(decoding: text ?? Data(), as: UTF8.self).split(separator: "\n")
+            .map(String.init)
+    }
+
+    // The calls of the run of the drafts, and of the ticket jobs. Only the probe prints its steps
+    // with no tool allowed.
     var runCalls: [String] {
         calls.filter { call in
             call.hasPrefix("-p --output-format json ")

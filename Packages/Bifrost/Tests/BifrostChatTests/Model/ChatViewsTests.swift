@@ -38,8 +38,8 @@ private func layout(_ frames: [LayoutFrame]) -> WindowLayout {
 struct ChatIdTests {
     @Test("a chat panel ID and its session ID convert both ways")
     func bothWays() {
-        #expect(PanelID.chat(SessionID(a)!).text == "chat:\(a)")
-        #expect(panel(chat(a)) == .chat(SessionID(a)!))
+        expectEqual(PanelID.chat(SessionID(a)!).text, "chat:\(a)")
+        expectEqual(panel(chat(a)), .chat(SessionID(a)!))
         #expect(PanelID("chat:") == nil)
     }
 
@@ -49,7 +49,7 @@ struct ChatIdTests {
             frame(1, ["overview:1", chat(a), chat(b)], chat(a)),
             frame(2, [chat(c)], chat(c), minimised: true),
         ]
-        #expect(ChatViews.openChatIds(frames).map(\.text) == [a, b, c])
+        expectEqual(ChatViews.openChatIds(frames).map(\.text), [a, b, c])
     }
 }
 
@@ -59,8 +59,8 @@ struct ChatViewsTests {
     func theTopFrame() {
         let views = ChatViews.views(
             layout([frame(1, [chat(a)], chat(a)), frame(2, [chat(b)], chat(b))]))
-        #expect(views[b] == ChatView(visible: true, focused: true))
-        #expect(views[a] == ChatView(visible: true, focused: false))
+        expectEqual(views[b], ChatView(visible: true, focused: true))
+        expectEqual(views[a], ChatView(visible: true, focused: false))
     }
 
     @Test
@@ -70,10 +70,10 @@ struct ChatViewsTests {
                 frame(1, [chat(a), chat(b)], chat(a)),
                 frame(2, [chat(c)], chat(c), minimised: true),
             ]))
-        #expect(views[b] == ChatView(visible: false, focused: false))
-        #expect(views[c] == ChatView(visible: false, focused: false))
+        expectEqual(views[b], ChatView(visible: false, focused: false))
+        expectEqual(views[c], ChatView(visible: false, focused: false))
         // The minimised frame is on top but is not the top frame.
-        #expect(views[a] == ChatView(visible: true, focused: true))
+        expectEqual(views[a], ChatView(visible: true, focused: true))
     }
 
     // After a click on the background, no frame has the focus: the chat of the top frame stays
@@ -82,10 +82,10 @@ struct ChatViewsTests {
         var dropped = layout([frame(1, [chat(a)], chat(a)), frame(2, [chat(b)], chat(b))])
         dropped.apply(.dropFocus)
         let views = ChatViews.views(dropped)
-        #expect(views[b] == ChatView(visible: true, focused: false))
-        #expect(views[a] == ChatView(visible: true, focused: false))
+        expectEqual(views[b], ChatView(visible: true, focused: false))
+        expectEqual(views[a], ChatView(visible: true, focused: false))
         dropped.apply(.focus(frameID(2)))
-        #expect(ChatViews.views(dropped)[b] == ChatView(visible: true, focused: true))
+        expectEqual(ChatViews.views(dropped)[b], ChatView(visible: true, focused: true))
     }
 }
 
@@ -96,13 +96,13 @@ struct GainedFocusTests {
         let view = { (focused: Bool) in ChatView(visible: true, focused: focused) }
         let before = ["a": view(true), "b": view(false)]
         let after = ["a": view(false), "b": view(true)]
-        #expect(ChatViews.gainedFocus(before, after) == ["b"])
+        expectEqual(ChatViews.gainedFocus(before, after), ["b"])
         #expect(ChatViews.gainedFocus(after, after).isEmpty)
     }
 
     @Test("a new chat is focused")
     func aNewChat() {
         let after = ["c": ChatView(visible: true, focused: true)]
-        #expect(ChatViews.gainedFocus([:], after) == ["c"])
+        expectEqual(ChatViews.gainedFocus([:], after), ["c"])
     }
 }

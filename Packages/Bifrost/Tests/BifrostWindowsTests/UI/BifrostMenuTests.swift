@@ -519,6 +519,25 @@ struct BifrostMenuTests {
         expectEqual(d.chosen, ["lock", "p1"])
     }
 
+    // A menu that has no room lies under the pointer. Letting go of the right-click that opened it
+    // chooses nothing, also after a slip, and dragging on to a row still does.
+    @Test func theReleaseOfTheOpeningPressChoosesNothing() throws {
+        let d = MenuDriver()
+        d.menu.visibleFrame = { _ in NSRect(x: 0, y: 0, width: 1200, height: 160) }
+        let window = MenuDriver.window()
+        defer { window.close() }
+        let press = NSPoint(x: 100, y: 104)
+        d.show(Self.rows, at: .point(press), in: window)
+        let slip = NSPoint(x: press.x + 4, y: press.y - 2)
+        #expect(d.menu.rowPath(at: slip) != nil)
+        _ = d.menu.handleMouse(try MenuDriver.mouse(.rightMouseUp, at: slip, in: window))
+        #expect(d.menu.isOpen)
+        expectEqual(d.chosen, [])
+        let row = try d.screenCentre(of: d.row(0))
+        _ = d.menu.handleMouse(try MenuDriver.mouse(.rightMouseUp, at: row, in: window))
+        expectEqual(d.chosen, ["open"])
+    }
+
     @Test func aClosedParentWindowClosesTheMenu() async throws {
         let d = MenuDriver()
         let window = MenuDriver.window()

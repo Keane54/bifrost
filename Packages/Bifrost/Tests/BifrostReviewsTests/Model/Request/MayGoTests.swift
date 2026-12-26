@@ -38,48 +38,48 @@ struct MayGoTests {
 
     // Only a read that says all of it is a yes.
     @Test func whatGitHubDoesntSayIsNeverAYes() throws {
-        #expect(try Self.ask(Self.thread()) == .yes)
-        #expect(try Self.ask(Self.thread(resolved: nil)) == .notKnown)
-        #expect(try Self.ask(Self.thread(cut: true)) == .notKnown)
+        try expectEqual(Self.ask(Self.thread()), .yes)
+        try expectEqual(Self.ask(Self.thread(resolved: nil)), .notKnown)
+        try expectEqual(Self.ask(Self.thread(cut: true)), .notKnown)
         let id = try Self.thread().comments[0].id.text
-        #expect(try Self.ask(Self.thread(), now: [id], resolved: false) == .yes)
-        #expect(try Self.ask(Self.thread(), now: [id], resolved: .some(nil)) == .notKnown)
-        #expect(try Self.ask(Self.thread(), now: nil, resolved: false) == .notKnown)
-        #expect(try Self.ask(Self.thread(), now: [], resolved: false) == .notKnown)
+        try expectEqual(Self.ask(Self.thread(), now: [id], resolved: false), .yes)
+        try expectEqual(Self.ask(Self.thread(), now: [id], resolved: .some(nil)), .notKnown)
+        try expectEqual(Self.ask(Self.thread(), now: nil, resolved: false), .notKnown)
+        try expectEqual(Self.ask(Self.thread(), now: [], resolved: false), .notKnown)
     }
 
     // The newest read wins, and one the user brought back counts as open.
     @Test func aResolvedConversationTakesNothing() throws {
         let id = try Self.thread().comments[0].id.text
-        #expect(try Self.ask(Self.thread(resolved: true)) == .resolved)
-        #expect(try Self.ask(Self.thread(), now: [id], resolved: true) == .resolved)
-        #expect(try Self.ask(Self.thread(resolved: true), back: true) == .yes)
-        #expect(try Self.ask(Self.thread(resolved: true), now: [id], resolved: false) == .yes)
+        try expectEqual(Self.ask(Self.thread(resolved: true)), .resolved)
+        try expectEqual(Self.ask(Self.thread(), now: [id], resolved: true), .resolved)
+        try expectEqual(Self.ask(Self.thread(resolved: true), back: true), .yes)
+        try expectEqual(Self.ask(Self.thread(resolved: true), now: [id], resolved: false), .yes)
     }
 
     // Anybody's comment counts, unless Bifrost made it or the user was shown it.
     @Test func aNewCommentIsSeenWhereverItComes() throws {
         let asked = try Self.thread(["PRRC_Q"])
-        #expect(try Self.ask(asked) == .newComment(asked.comments[1]))
-        #expect(try Self.ask(asked, known: ["PRRC_Q"]) == .yes)
+        try expectEqual(Self.ask(asked), .newComment(asked.comments[1]))
+        try expectEqual(Self.ask(asked, known: ["PRRC_Q"]), .yes)
         let id = try Self.thread().comments[0].id.text
-        #expect(
-            try Self.ask(Self.thread(), now: [id, "PRRC_Q"], resolved: false) == .newComment(nil))
+        try expectEqual(
+            Self.ask(Self.thread(), now: [id, "PRRC_Q"], resolved: false), .newComment(nil))
         // Before a resolve, the last has to be the reply, and the one before it known.
         func after(_ ids: [String]) throws -> MayGo {
             try Self.ask(
                 Self.thread(), now: ids, resolved: false, known: ["PRRC_R"], reply: "PRRC_R")
         }
-        #expect(try after([id, "PRRC_R"]) == .yes)
-        #expect(try after(["PRRC_Q", "PRRC_R"]) == .newComment(nil))
-        #expect(try after(["PRRC_R", "PRRC_Q"]) == .newComment(nil))
+        try expectEqual(after([id, "PRRC_R"]), .yes)
+        try expectEqual(after(["PRRC_Q", "PRRC_R"]), .newComment(nil))
+        try expectEqual(after(["PRRC_R", "PRRC_Q"]), .newComment(nil))
         // Another reply of Bifrost's in between could hide a question before it.
-        #expect(
-            try Self.ask(
+        try expectEqual(
+            Self.ask(
                 Self.thread(), now: ["PRRC_P", "PRRC_R"], resolved: false,
-                known: ["PRRC_P", "PRRC_R"], reply: "PRRC_R") == .newComment(nil))
-        #expect(try after(["PRRC_R"]) == .notKnown)
-        #expect(try after([id]) == .notKnown)
+                known: ["PRRC_P", "PRRC_R"], reply: "PRRC_R"), .newComment(nil))
+        try expectEqual(after(["PRRC_R"]), .notKnown)
+        try expectEqual(after([id]), .notKnown)
     }
 
     // An edit since the round read the comment, or since the user was shown it, is new. One of
@@ -91,19 +91,19 @@ struct MayGoTests {
         func ask(seen: Double = -120, _ known: [NodeID: Date] = [:]) -> MayGo {
             MayGo.of(thread, seen: Rows.at(seen), known: known)
         }
-        #expect(ask() == .newComment(comment))
-        #expect(ask(seen: -30) == .yes)
-        #expect(ask([comment.id: Rows.at(-40)]) == .newComment(comment))
-        #expect(ask([comment.id: Rows.at(-30)]) == .yes)
-        #expect(ask([comment.id: .distantFuture]) == .yes)
+        expectEqual(ask(), .newComment(comment))
+        expectEqual(ask(seen: -30), .yes)
+        expectEqual(ask([comment.id: Rows.at(-40)]), .newComment(comment))
+        expectEqual(ask([comment.id: Rows.at(-30)]), .yes)
+        expectEqual(ask([comment.id: .distantFuture]), .yes)
     }
 
     // The reply is in the full read already, with a comment after it that the user was shown.
     @Test func aShownCommentAfterTheReplyIsNoSurprise() throws {
         let thread = try Self.thread(["PRRC_R", "PRRC_Q"])
-        #expect(
-            try Self.ask(
+        try expectEqual(
+            Self.ask(
                 thread, now: ["PRRC_R", "PRRC_Q"], resolved: false, known: ["PRRC_R", "PRRC_Q"],
-                reply: "PRRC_R") == .yes)
+                reply: "PRRC_R"), .yes)
     }
 }

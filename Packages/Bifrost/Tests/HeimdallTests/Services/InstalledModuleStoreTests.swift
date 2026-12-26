@@ -119,36 +119,37 @@ struct InstalledModuleStoreTests {
         let support = try TemporaryFolder()
         defer { support.remove() }
         let store = await openInstalledStore(support)
-        #expect(store.modules == [])
+        expectEqual(store.modules, [])
         let source = try exampleSource()
         let demo = installedModule(
             try installFiles("1.2.0"), previous: try installFiles("1.1.0"), source: source)
         let notes = installedModule(
             try installFiles("0.3.0", id: "notes"), source: .folder(path: "/Users/someone/notes"))
         await ended(store.replace([demo, notes]))
-        #expect(store.modules == [demo, notes])
+        expectEqual(store.modules, [demo, notes])
 
         let file = InstalledModuleStore.file(in: support.url)
-        #expect(file.path(percentEncoded: false) == support.appending("Modules/installed.json"))
-        #expect(try mode(support.appending("Modules")) == 0o700)
-        #expect(try mode(file.path(percentEncoded: false)) == 0o600)
+        expectEqual(file.path(percentEncoded: false), support.appending("Modules/installed.json"))
+        try expectEqual(mode(support.appending("Modules")), 0o700)
+        try expectEqual(mode(file.path(percentEncoded: false)), 0o600)
         let object = try readObject(file)
-        #expect(object?["version"] as? Int == 1)
+        expectEqual(object?["version"] as? Int, 1)
         let saved = try #require(object?["modules"] as? [[String: Any]])
-        #expect(saved.count == 2)
-        #expect((saved[0]["source"] as? [String: String])?["repo"] == "example-owner/demo-module")
-        #expect((saved[0]["current"] as? [String: Any])?["tag"] as? String == "v1.2.0")
-        #expect(saved[0]["repoID"] as? Int == releaseRepoID)
+        expectEqual(saved.count, 2)
+        expectEqual((saved[0]["source"] as? [String: String])?["repo"], "example-owner/demo-module")
+        expectEqual((saved[0]["current"] as? [String: Any])?["tag"] as? String, "v1.2.0")
+        expectEqual(saved[0]["repoID"] as? Int, releaseRepoID)
         #expect(saved[1]["previous"] is NSNull && saved[1]["repoID"] is NSNull)
         let folderCurrent = try #require(saved[1]["current"] as? [String: Any])
         #expect(folderCurrent["tag"] is NSNull && folderCurrent["commit"] is NSNull)
-        #expect(await openInstalledStore(support).modules == [demo, notes])
+        await expectEqual(openInstalledStore(support).modules, [demo, notes])
 
         let entry = demo.entry(support: support.url)
-        #expect(entry.folder == support.appending("Modules/installed/demo/\(demo.current.folder)"))
+        expectEqual(
+            entry.folder, support.appending("Modules/installed/demo/\(demo.current.folder)"))
         #expect(entry.manifest == demo.manifest && entry.origin == .installed(source))
-        #expect(entry.codeSha256 == demo.current.codeSha256)
-        #expect(entry.manifestSha256 == demo.current.manifestSha256)
+        expectEqual(entry.codeSha256, demo.current.codeSha256)
+        expectEqual(entry.manifestSha256, demo.current.manifestSha256)
     }
 
     // A record whose requires this build can't meet, as one a later Bifrost installed has once
@@ -163,8 +164,8 @@ struct InstalledModuleStoreTests {
         let store = await openInstalledStore(support)
         await ended(store.replace([later]))
         let reopened = await openInstalledStore(support)
-        #expect(reopened.modules == [later])
-        #expect(reopened.modules.first?.manifest.requires == ["slack": slackLater])
+        expectEqual(reopened.modules, [later])
+        expectEqual(reopened.modules.first?.manifest.requires, ["slack": slackLater])
     }
 
     // A hand-edited record can't point a start at a folder outside Modules/installed/<id>/, or
@@ -226,7 +227,7 @@ struct InstalledModuleStoreTests {
         var kept = [demo, notes, maps, older]
         kept[1].previous = nil
         kept[2].previous = nil
-        #expect(await openInstalledStore(support, log: log).modules == kept)
+        await expectEqual(openInstalledStore(support, log: log).modules, kept)
         let dropped = [
             "modules[1] (..?x)", "modules[2] (far)", "modules[3] (icons)", "modules[4] (demo)",
             "modules[5] (commit)", "modules[6] (other)", "modules[7] (unhashed)",
@@ -236,7 +237,7 @@ struct InstalledModuleStoreTests {
             "modules[18] (zero)", "modules[19] (negative)", "modules[20]",
             "modules[21] (numbered)",
         ]
-        #expect(log.values == [.defaulted(file: file.path(percentEncoded: false), keys: dropped)])
+        expectEqual(log.values, [.defaulted(file: file.path(percentEncoded: false), keys: dropped)])
     }
 
     // A later Bifrost can write an entry this one can't read: one from a kind of source it
@@ -281,29 +282,31 @@ struct InstalledModuleStoreTests {
         let log = Recorder<StoreEvent>()
 
         let store = await openInstalledStore(support, log: log)
-        #expect(store.modules == [demo, trailKept])
+        expectEqual(store.modules, [demo, trailKept])
         let file = InstalledModuleStore.file(in: support.url).path(percentEncoded: false)
         let dropped = ["modules[1]", "modules[2] (maps)", "modules[3].previous (trail)"]
-        #expect(log.values == [.defaulted(file: file, keys: dropped)])
-        #expect(contents("\(installed)/demo") == [demo.current.folder])
-        #expect(contents("\(installed)/notes") == ["extra", try #require(names["notes"])].sorted())
-        #expect(contents("\(installed)/maps") == [try #require(names["maps"])])
+        expectEqual(log.values, [.defaulted(file: file, keys: dropped)])
+        expectEqual(contents("\(installed)/demo"), [demo.current.folder])
+        expectEqual(
+            contents("\(installed)/notes"), ["extra", try #require(names["notes"])].sorted())
+        expectEqual(contents("\(installed)/maps"), [try #require(names["maps"])])
         let trailFolders = [trail.current.folder, try #require(trail.previous?.folder)]
-        #expect(contents("\(installed)/trail") == trailFolders.sorted())
+        expectEqual(contents("\(installed)/trail"), trailFolders.sorted())
 
-        #expect(store.held.map(\.id) == ["notes", "maps"])
+        expectEqual(store.held.map(\.id), ["notes", "maps"])
 
         await ended(store.replace(store.modules))
         let next = await openInstalledStore(support)
         #expect(next.modules == [demo, trailKept] && next.held == store.held)
-        #expect(contents(installed) == ["demo", "maps", "notes", "trail"])
-        #expect(contents("\(installed)/notes") == ["extra", try #require(names["notes"])].sorted())
-        #expect(contents("\(installed)/trail") == trailFolders.sorted())
+        expectEqual(contents(installed), ["demo", "maps", "notes", "trail"])
+        expectEqual(
+            contents("\(installed)/notes"), ["extra", try #require(names["notes"])].sorted())
+        expectEqual(contents("\(installed)/trail"), trailFolders.sorted())
 
         #expect(await next.removeHeld("notes").value)
         #expect(await next.removeHeld("maps").value)
         #expect(await openInstalledStore(support).held.isEmpty)
-        #expect(contents(installed) == ["demo", "trail"])
+        expectEqual(contents(installed), ["demo", "trail"])
     }
 
     // A file that doesn't parse opens empty and is copied before the first save over it. The
@@ -316,14 +319,14 @@ struct InstalledModuleStoreTests {
         let text = "{not JSON"
         let file = try writeStore(support, Data(text.utf8))
         let store = await openInstalledStore(support)
-        #expect(store.modules == [])
+        expectEqual(store.modules, [])
         let folder = support.appending("Modules/installed/demo/\(name)")
         #expect(FileManager.default.fileExists(atPath: folder))
         let demo = installedModule(files, source: try exampleSource())
         await ended(store.replace([demo]))
         let copy = file.path(percentEncoded: false) + ".unreadable"
-        #expect(try Data(contentsOf: URL(filePath: copy)) == Data(text.utf8))
-        #expect(await openInstalledStore(support).modules == [demo])
+        try expectEqual(Data(contentsOf: URL(filePath: copy)), Data(text.utf8))
+        await expectEqual(openInstalledStore(support).modules, [demo])
         #expect(FileManager.default.fileExists(atPath: folder))
     }
 
@@ -352,11 +355,11 @@ struct InstalledModuleStoreTests {
             let store = await openInstalledStore(support)
             #expect(store.modules == [] && store.state == .closed)
             #expect(FileManager.default.fileExists(atPath: folder))
-            #expect(await store.save([notes]).value == false)
+            await expectEqual(store.save([notes]).value, false)
             await ended(store.replace([demo]))
-            #expect(try Data(contentsOf: file) == Data(text.utf8))
-            #expect(contents(support.appending("Modules")) == ["installed", "installed.json"])
-            #expect(await openInstalledStore(support).modules == [])
+            try expectEqual(Data(contentsOf: file), Data(text.utf8))
+            expectEqual(contents(support.appending("Modules")), ["installed", "installed.json"])
+            await expectEqual(openInstalledStore(support).modules, [])
             #expect(FileManager.default.fileExists(atPath: folder))
         }
     }

@@ -140,7 +140,7 @@ package enum DraftNotes {
 
         func isIn(_ piece: Piece) -> Bool {
             let texts =
-                [piece.what, piece.why, piece.said, piece.next, piece.milestone?.name,
+                [piece.what, piece.why, piece.next, piece.milestone?.name,
                     piece.milestone?.why].compactMap(\.self) + piece.commits
             return texts.contains { text in
                 text.matches(of: /[0-9]+(?:[.,][0-9]+)*/).contains { $0.output == number }

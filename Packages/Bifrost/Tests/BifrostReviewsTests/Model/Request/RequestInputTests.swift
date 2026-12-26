@@ -1,6 +1,7 @@
 // The input file of a request round (docs/behaviour/reviews.md, "Request rounds"): the PR, the
 // items with their comments and the trust of each, the questions and the answers, and the files.
 import BifrostFoundation
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -66,39 +67,40 @@ struct RequestInputTests {
         let input = try Self.input()
         let json = try #require(input.json.object)
         #expect(json["version"] == 1 && json["round"] == "token-1")
-        #expect(json["viewer"] == .string(Rows.viewer))
-        #expect(json["canCommit"] == true)
+        expectEqual(json["viewer"], .string(Rows.viewer))
+        expectEqual(json["canCommit"], true)
         let protected = try #require(json["protectedPaths"]?.array)
         #expect(protected.contains(".husky/") && protected.contains(".npmrc"))
         let pr = try #require(json["pr"]?.object)
         #expect(pr["key"] == "Owner-A/Repo-A#7" && pr["headRef"] == "feat")
-        #expect(pr["headSha"] == .string(String(repeating: "c", count: 40)))
-        #expect(pr["mergeBase"] == .string(String(repeating: "b", count: 40)))
+        expectEqual(pr["headSha"], .string(String(repeating: "c", count: 40)))
+        expectEqual(pr["mergeBase"], .string(String(repeating: "b", count: 40)))
         let items = try #require(json["items"]?.array?.compactMap { $0.object })
-        #expect(items.map { $0["id"] } == ["PRRT_1", "PRR_3", "IC_2"])
-        #expect(input.itemIDs.map(\.text) == ["PRRT_1", "PRR_3", "IC_2"])
+        expectEqual(items.map { $0["id"] }, ["PRRT_1", "PRR_3", "IC_2"])
+        expectEqual(input.itemIDs.map(\.text), ["PRRT_1", "PRR_3", "IC_2"])
         let thread = items[0]
         #expect(thread["kind"] == "thread" && thread["path"] == "src/a.swift")
         #expect(thread["line"] == 4 && thread["outdated"] == true)
         #expect(thread["question"] == "Keep the old name?" && thread["answer"] == "Yes, keep it.")
         #expect(thread["proposal"] == .null && input.mustPropose.isEmpty)
         let comments = try #require(thread["comments"]?.array?.compactMap { $0.object })
-        #expect(comments.map { $0["trusted"] } == [true, false, false])
-        #expect(comments.map { $0["you"] } == [false, true, false])
-        #expect(comments.first?["association"] == "MEMBER")
-        #expect(comments.first?["at"] == "2026-11-10T10:00:00.000Z")
+        expectEqual(comments.map { $0["trusted"] }, [true, false, false])
+        expectEqual(comments.map { $0["you"] }, [false, true, false])
+        expectEqual(comments.first?["association"], "MEMBER")
+        expectEqual(comments.first?["at"], "2026-11-10T10:00:00.000Z")
         // The Copilot summary that a round still lists is trusted; a top-level comment has no
         // place.
         let review = items[1]
         #expect(review["kind"] == "review-body" && review["path"] == .null)
-        #expect(review["comments"]?.array?.first?.object?["trusted"] == true)
+        expectEqual(review["comments"]?.array?.first?.object?["trusted"], true)
         #expect(items[2]["kind"] == "comment" && items[2]["question"] == .null)
         let files = try #require(json["files"]?.object)
         #expect(files["result"] == "/tmp/io/7/result.json" && files["mode"] == "/tmp/io/7/mode.md")
-        #expect(files["fullDiff"] == "/tmp/io/7/full.diff")
-        #expect(input.files.input.path(percentEncoded: false) == "/tmp/io/7/input.json")
-        #expect(try Self.input(fullDiff: false).json.object?["files"]?.object?["fullDiff"] == .null)
-        #expect(input.fileData.last == UInt8(ascii: "\n"))
+        expectEqual(files["fullDiff"], "/tmp/io/7/full.diff")
+        expectEqual(input.files.input.path(percentEncoded: false), "/tmp/io/7/input.json")
+        try expectEqual(
+            Self.input(fullDiff: false).json.object?["files"]?.object?["fullDiff"], .null)
+        expectEqual(input.fileData.last, UInt8(ascii: "\n"))
     }
 
     // The input of a round in the round folder of a PR names the files of that round: each name
@@ -114,13 +116,13 @@ struct RequestInputTests {
             headSHA: try Rows.commit("c"), mergeBase: try Rows.commit("b"), itemIDs: [],
             files: files)
         let json = try #require(input.json.object?["files"]?.object)
-        #expect(json["result"] == "/tmp/io/7/result-0f8a2c1e5b7d.json")
-        #expect(json["mode"] == "/tmp/io/7/mode-0f8a2c1e5b7d.md")
-        #expect(json["rules"] == "/tmp/io/7/rules-0f8a2c1e5b7d.md")
-        #expect(json["fullDiff"] == "/tmp/io/7/full-0f8a2c1e5b7d.diff")
-        #expect(files.input.path(percentEncoded: false) == "/tmp/io/7/input-0f8a2c1e5b7d.json")
+        expectEqual(json["result"], "/tmp/io/7/result-0f8a2c1e5b7d.json")
+        expectEqual(json["mode"], "/tmp/io/7/mode-0f8a2c1e5b7d.md")
+        expectEqual(json["rules"], "/tmp/io/7/rules-0f8a2c1e5b7d.md")
+        expectEqual(json["fullDiff"], "/tmp/io/7/full-0f8a2c1e5b7d.diff")
+        expectEqual(files.input.path(percentEncoded: false), "/tmp/io/7/input-0f8a2c1e5b7d.json")
         // The own request file has one path for each PR, with no round ID.
-        #expect(json["ownRequest"] == "/tmp/io/7/own-request.json")
+        expectEqual(json["ownRequest"], "/tmp/io/7/own-request.json")
         #expect(RequestInput.Files(round, fullDiff: false).fullDiff == nil)
     }
 
@@ -128,10 +130,10 @@ struct RequestInputTests {
     @Test func aLongTextIsCut() throws {
         let input = try Self.input()
         let thread = try #require(input.items.first)
-        #expect(thread.diffHunk?.hasSuffix(ReviewInput.cutMarker) == true)
-        #expect(thread.diffHunk?.utf16.count == 3_000 + ReviewInput.cutMarker.utf16.count)
+        expectEqual(thread.diffHunk?.hasSuffix(ReviewInput.cutMarker), true)
+        expectEqual(thread.diffHunk?.utf16.count, 3_000 + ReviewInput.cutMarker.utf16.count)
         let comment = try #require(input.items.last?.comments.first?.body)
-        #expect(comment.utf16.count == 10_000 + ReviewInput.cutMarker.utf16.count)
+        expectEqual(comment.utf16.count, 10_000 + ReviewInput.cutMarker.utf16.count)
     }
 
     static let summary = "The reviewer wants the CI jobs to be read-only."
@@ -173,41 +175,41 @@ struct RequestInputTests {
                     ])),
             ],
             diffs: [held.commit: Self.diff])
-        #expect(input.mustPropose == [try Rows.node("PRRT_1")])
+        expectEqual(input.mustPropose, [try Rows.node("PRRT_1")])
         let items = try #require(input.json.object?["items"]?.array?.compactMap { $0.object })
         let thread = items[0]
         #expect(thread["question"] == .null && thread["answer"] == .string(notes))
         let change = try #require(thread["proposal"]?.object)
-        #expect(change.keys.sorted() == ["change", "kind", "proposal", "summary"])
+        expectEqual(change.keys.sorted(), ["change", "kind", "proposal", "summary"])
         #expect(change["kind"] == "change" && change["summary"] == .string(Self.summary))
-        #expect(change["proposal"] == "It's accurate.")
-        #expect(
-            change["change"]
-                == [
-                    "message": "ci: read-only jobs", "paths": [".github/workflows/ci.yml"],
-                    "diff": .string(Self.diff), "sameAs": .null,
-                ])
+        expectEqual(change["proposal"], "It's accurate.")
+        expectEqual(
+            change["change"],
+            [
+                "message": "ci: read-only jobs", "paths": [".github/workflows/ci.yml"],
+                "diff": .string(Self.diff), "sameAs": .null,
+            ])
         let ticket = try #require(items[1]["proposal"]?.object)
-        #expect(ticket.keys.sorted() == ["kind", "proposal", "summary", "ticket"])
-        #expect(
-            ticket["ticket"]
-                == [
-                    "key": "PTF-0808", "field": "criteria", "change": "drop the first criterion",
-                    "reply": "I've dropped it.", "current": "One\nTwo", "new": "Two",
-                ])
+        expectEqual(ticket.keys.sorted(), ["kind", "proposal", "summary", "ticket"])
+        expectEqual(
+            ticket["ticket"],
+            [
+                "key": "PTF-0808", "field": "criteria", "change": "drop the first criterion",
+                "reply": "I've dropped it.", "current": "One\nTwo", "new": "Two",
+            ])
         #expect(items[1]["question"] == .null && items[1]["answer"] == .null)
         let choices = try #require(items[2]["proposal"]?.object)
-        #expect(choices["kind"] == "choices")
-        #expect(
-            choices["choices"]
-                == [
-                    ["label": "Keep it", "suggested": true],
-                    ["label": "Drop it", "detail": "It's slower.", "suggested": false],
-                ])
+        expectEqual(choices["kind"], "choices")
+        expectEqual(
+            choices["choices"],
+            [
+                ["label": "Keep it", "suggested": true],
+                ["label": "Drop it", "detail": "It's slower.", "suggested": false],
+            ])
         // A diff Bifrost couldn't read goes in as null.
         let unread = try Self.input(
             asked: [try Rows.node("PRRT_1"): Self.proposal(.change(held), answer: notes)])
-        #expect(unread.items.first?.proposal?.json.object?["change"]?.object?["diff"] == .null)
+        expectEqual(unread.items.first?.proposal?.json.object?["change"]?.object?["diff"], .null)
     }
 
     // Two items that share one held change say so: the item whose result made it has no sameAs,
@@ -222,9 +224,9 @@ struct RequestInputTests {
             diffs: [held.commit: Self.diff])
         let changes = input.items.compactMap { $0.proposal?.json.object?["change"]?.object }
         #expect(changes.count == 2 && changes.first?["sameAs"] == .null)
-        #expect(changes.last?["sameAs"] == "PRRT_1")
+        expectEqual(changes.last?["sameAs"], "PRRT_1")
         #expect(changes.allSatisfy { $0["diff"] == .string(Self.diff) })
-        #expect(input.mustPropose == [try Rows.node("PRRT_1"), try Rows.node("PRR_3")])
+        expectEqual(input.mustPropose, [try Rows.node("PRRT_1"), try Rows.node("PRR_3")])
         // Once a later round gave the owner another change, the two share nothing any more.
         var moved = held
         moved.commit = try Rows.commit("e")
@@ -234,7 +236,7 @@ struct RequestInputTests {
                 try Rows.node("PRR_3"): Self.proposal(.change(held), answer: "Smaller."),
             ])
         let last = apart.items.compactMap { $0.proposal?.json.object?["change"]?.object }.last
-        #expect(last?["sameAs"] == .null)
+        expectEqual(last?["sameAs"], .null)
     }
 
     // A long held diff is cut at maxHeldDiff, with the marker after the kept text.
@@ -245,6 +247,6 @@ struct RequestInputTests {
             diffs: [held.commit: String(repeating: "d", count: 20_050)])
         let diff = try #require(input.items.first?.proposal?.diff)
         #expect(diff.hasSuffix(ReviewInput.cutMarker))
-        #expect(diff.utf16.count == RequestInput.maxHeldDiff + ReviewInput.cutMarker.utf16.count)
+        expectEqual(diff.utf16.count, RequestInput.maxHeldDiff + ReviewInput.cutMarker.utf16.count)
     }
 }

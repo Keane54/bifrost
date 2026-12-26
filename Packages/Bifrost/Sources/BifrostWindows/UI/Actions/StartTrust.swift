@@ -3,7 +3,6 @@
 // that Watch GitHub turns on. The trust window (TrustPanels) shows the run, and the user answers
 // Claude Code's own prompt there. This is the only file outside Reviews that may check a trust run
 // (the forbidden rule trust-run), and only for a RefusedFolder.
-import BifrostReviews
 import BifrostSessions
 import Foundation
 
@@ -23,7 +22,7 @@ package struct StartTrust {
 
     // claude with no prompt in the folder, or nil when the folder is gone or claude didn't
     // start.
-    func open(_ refused: RefusedFolder) async -> PTYRun? {
+    package func open(_ refused: RefusedFolder) async -> PTYRun? {
         guard let checked = await TrustRuns.check(refused: refused) else { return nil }
         do throws(PTYError) {
             return try await ptys.openTrust(checked, size: Self.size)
@@ -33,10 +32,10 @@ package struct StartTrust {
     }
 
     // The entries of ~/.claude.json that trust the folder now, or nil when the file can't be read.
-    func entries(_ refused: RefusedFolder) async -> Set<String>? {
+    package func entries(_ refused: RefusedFolder) async -> Set<String>? {
         await TrustCheck.entries(
             for: URL(filePath: refused.path, directoryHint: .isDirectory), home: home)
     }
 
-    func changes() -> AsyncStream<Void> { TrustCheck.changes(home: home) }
+    package func changes() -> AsyncStream<Void> { TrustCheck.changes(home: home) }
 }

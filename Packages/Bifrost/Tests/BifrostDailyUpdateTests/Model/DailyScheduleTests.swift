@@ -23,8 +23,8 @@ struct DailyScheduleTests {
     }
 
     @Test func theFirstReminderRunsAtTheDraftTime() {
-        #expect(action(9, 30) == .run(.first))
-        #expect(action(9, 49) == .run(.first))
+        expectEqual(action(9, 30), .run(.first))
+        expectEqual(action(9, 49), .run(.first))
         var shown = fresh
         shown.firstShown = true
         #expect(action(9, 45, shown) == .none)
@@ -34,17 +34,17 @@ struct DailyScheduleTests {
         var shown = fresh
         shown.firstShown = true
         #expect(action(9, 49, shown) == .none)
-        #expect(action(9, 50, shown) == .notifySecond)
+        expectEqual(action(9, 50, shown), .notifySecond)
         shown.secondShown = true
         #expect(action(9, 55, shown) == .none)
-        #expect(DailySchedule.secondLead == .seconds(600))
+        expectEqual(DailySchedule.secondLead, .seconds(600))
         // A start after the first reminder time runs the draft for the second reminder.
-        #expect(action(9, 50) == .run(.second))
+        expectEqual(action(9, 50), .run(.second))
     }
 
     @Test func aLateStartRunsOnceWithNoSecondReminder() {
-        #expect(action(10, 0) == .run(.late))
-        #expect(action(14, 30) == .run(.late))
+        expectEqual(action(10, 0), .run(.late))
+        expectEqual(action(14, 30), .run(.late))
         var shown = fresh
         shown.firstShown = true
         #expect(action(10, 5, shown) == .none)
@@ -70,11 +70,11 @@ struct DailyScheduleTests {
     }
 
     @Test func neverTheFirstAndSecondTogether() {
-        #expect(reminders(from: 9 * 60, to: 10 * 60 + 30) == [.run(.first), .notifySecond])
+        expectEqual(reminders(from: 9 * 60, to: 10 * 60 + 30), [.run(.first), .notifySecond])
         // The Mac wakes after the first reminder time: the second reminder is the only one.
-        #expect(reminders(from: 9 * 60 + 55, to: 10 * 60 + 30) == [.run(.second)])
+        expectEqual(reminders(from: 9 * 60 + 55, to: 10 * 60 + 30), [.run(.second)])
         // The start after the deadline gives the late run and nothing else.
-        #expect(reminders(from: 10 * 60 + 5, to: 12 * 60) == [.run(.late)])
+        expectEqual(reminders(from: 10 * 60 + 5, to: 12 * 60), [.run(.late)])
     }
 
     @Test func aSkippedOrSentDayHasNoReminder() {
@@ -88,7 +88,7 @@ struct DailyScheduleTests {
         let both = settings(areas: [areaOne, WorkArea(id: "area-2", on: false, name: "Beta")])
         #expect(action(9, 40, sent, both) == .none)
         let two = settings(areas: [areaOne, WorkArea(id: "area-2", name: "Beta")])
-        #expect(action(9, 40, sent, two) == .run(.first))
+        expectEqual(action(9, 40, sent, two), .run(.first))
     }
 
     @Test func aDayThatIsNotDueHasNone() {
@@ -102,7 +102,7 @@ struct DailyScheduleTests {
         // The marks of an earlier day count as fresh marks.
         var yesterday = DayMarks.fresh("2026-11-17")
         yesterday.skipped = true
-        #expect(action(9, 40, yesterday) == .run(.first))
+        expectEqual(action(9, 40, yesterday), .run(.first))
     }
 
     @Test func theMarkerStaysUntilMidnight() {
@@ -134,8 +134,8 @@ struct DailyScheduleTests {
             DailySchedule.nextWake(after: now, plan, .fresh("2026-03-08"), calendar: newYork))
         #expect(wake > now)
         let parts = newYork.dateComponents([.day, .hour], from: wake)
-        #expect(parts.day == 8)
-        #expect(parts.hour == 3)
+        expectEqual(parts.day, 8)
+        expectEqual(parts.hour, 3)
     }
 
     @Test func nextWakeAtAnAutumnChangeComesOnce() throws {
@@ -146,12 +146,12 @@ struct DailyScheduleTests {
         let start = moment(2026, 11, 1, 0, 0, in: newYork)
         let first = try #require(
             DailySchedule.nextWake(after: start, plan, marks, calendar: newYork))
-        #expect(first.timeIntervalSince(start) == 90 * 60)
+        expectEqual(first.timeIntervalSince(start), 90 * 60)
         // The next wake is not the second 01:30 of the same night.
         let second = try #require(
             DailySchedule.nextWake(after: first, plan, marks, calendar: newYork))
         #expect(second.timeIntervalSince(first) > 3 * 3600)
-        #expect(newYork.component(.hour, from: second) == 9)
+        expectEqual(newYork.component(.hour, from: second), 9)
     }
 
     @Test func nextWakeIsTheNearestOfTheFourTimes() throws {
@@ -159,31 +159,31 @@ struct DailyScheduleTests {
             DailySchedule.nextWake(
                 after: wednesday(hour, minute), settings(), fresh, calendar: london)
         }
-        #expect(wake(8, 0) == wednesday(9, 30))
-        #expect(wake(9, 30) == wednesday(9, 50))
-        #expect(wake(9, 50) == wednesday(10, 0))
-        #expect(wake(10, 0) == moment(2026, 11, 19, 0, 0, in: london))
+        expectEqual(wake(8, 0), wednesday(9, 30))
+        expectEqual(wake(9, 30), wednesday(9, 50))
+        expectEqual(wake(9, 50), wednesday(10, 0))
+        expectEqual(wake(10, 0), moment(2026, 11, 19, 0, 0, in: london))
     }
 
     @Test func sinceIsTheLastSendOrTheStartOfTheLastDueDay() {
         let sent = wednesday(9, 5)
-        #expect(
+        expectEqual(
             DailySchedule.since(
-                now: wednesday(9, 40), days: [1, 2, 3], lastSent: sent, calendar: london)
-                == sent)
-        #expect(
+                now: wednesday(9, 40), days: [1, 2, 3], lastSent: sent, calendar: london),
+            sent)
+        expectEqual(
             DailySchedule.since(
-                now: wednesday(9, 40), days: [1, 2, 3, 4, 5], lastSent: nil, calendar: london)
-                == moment(2026, 11, 17, 0, 0, in: london))
+                now: wednesday(9, 40), days: [1, 2, 3, 4, 5], lastSent: nil, calendar: london),
+            moment(2026, 11, 17, 0, 0, in: london))
         // Monday looks back to Friday.
         let monday = moment(2026, 11, 16, 9, 40, in: london)
-        #expect(
+        expectEqual(
             DailySchedule.since(
-                now: monday, days: [1, 2, 3, 4, 5], lastSent: nil, calendar: london)
-                == moment(2026, 11, 13, 0, 0, in: london))
+                now: monday, days: [1, 2, 3, 4, 5], lastSent: nil, calendar: london),
+            moment(2026, 11, 13, 0, 0, in: london))
         // One due day in the week looks back 7 days.
-        #expect(
-            DailySchedule.since(now: wednesday(9, 40), days: [3], lastSent: nil, calendar: london)
-                == moment(2026, 11, 11, 0, 0, in: london))
+        expectEqual(
+            DailySchedule.since(now: wednesday(9, 40), days: [3], lastSent: nil, calendar: london),
+            moment(2026, 11, 11, 0, 0, in: london))
     }
 }

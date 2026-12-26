@@ -42,12 +42,12 @@ struct PluginCLITests {
     // MARK: - The IDs and the limits
 
     @Test func theIDsAndTheLimitsAreTheValuesOfThePlugins() {
-        #expect(PluginIDs.live.plugin == "bifrost-live@bifrost-local")
-        #expect(PluginIDs.live.marketplace == "bifrost-local")
-        #expect(PluginIDs.skills.plugin == "bifrost@bifrost-skills")
-        #expect(PluginIDs.skills.marketplace == "bifrost-skills")
-        #expect(PluginCLI.timeout == .seconds(30))
-        #expect(PluginCLI.grace == .seconds(10))
+        expectEqual(PluginIDs.live.plugin, "bifrost-live@bifrost-local")
+        expectEqual(PluginIDs.live.marketplace, "bifrost-local")
+        expectEqual(PluginIDs.skills.plugin, "bifrost@bifrost-skills")
+        expectEqual(PluginIDs.skills.marketplace, "bifrost-skills")
+        expectEqual(PluginCLI.timeout, .seconds(30))
+        expectEqual(PluginCLI.grace, .seconds(10))
     }
 
     // MARK: - The lists
@@ -55,8 +55,8 @@ struct PluginCLITests {
     @Test func pluginReadsThePluginListAndFindsThePlugin() async throws {
         let runs = FakeRunner(ExecResult(.exited(0), stdout: pluginList))
         let entry = try await cli(runs).plugin()
-        #expect(entry == PluginEntry(enabled: true, folder: "/h/.bifrost/mod", errors: []))
-        #expect(runs.commands == [read(["plugin", "list", "--json"])])
+        expectEqual(entry, PluginEntry(enabled: true, folder: "/h/.bifrost/mod", errors: []))
+        expectEqual(runs.commands, [read(["plugin", "list", "--json"])])
     }
 
     @Test func pluginGivesNilWhenTheListHasNoPlugin() async throws {
@@ -69,7 +69,7 @@ struct PluginCLITests {
 
     @Test func pluginSkipsTextBeforeTheList() async throws {
         let runs = FakeRunner(ExecResult(.exited(0), stdout: "Update available\n\(pluginList)"))
-        #expect(try await cli(runs).plugin()?.enabled == true)
+        try await expectEqual(cli(runs).plugin()?.enabled, true)
     }
 
     @Test func aListThatFailsNamesItsList() async {
@@ -92,8 +92,8 @@ struct PluginCLITests {
                 .exited(0),
                 stdout: #"[{"name":"bifrost-local","source":"directory","path":"/h/m"}]"#))
         let entry = try await cli(runs).marketplace()
-        #expect(entry == MarketplaceEntry(source: "directory", path: "/h/m"))
-        #expect(runs.commands == [read(["plugin", "marketplace", "list", "--json"])])
+        expectEqual(entry, MarketplaceEntry(source: "directory", path: "/h/m"))
+        expectEqual(runs.commands, [read(["plugin", "marketplace", "list", "--json"])])
     }
 
     // MARK: - The write commands
@@ -111,7 +111,7 @@ struct PluginCLITests {
     ) async throws {
         let runs = FakeRunner(ExecResult(.exited(0), stdout: okLine))
         try await run(command, on: cli(runs))
-        #expect(runs.commands == [write(arguments + scope)])
+        expectEqual(runs.commands, [write(arguments + scope)])
     }
 
     // Run the write command with this name.
@@ -133,8 +133,9 @@ struct PluginCLITests {
         let skills = cli(runs, ids: .skills)
         try await skills.install()
         try await skills.removeMarketplace()
-        #expect(
-            runs.commands.map(\.arguments) == [
+        expectEqual(
+            runs.commands.map(\.arguments),
+            [
                 ["plugin", "install", "bifrost@bifrost-skills"] + scope,
                 ["plugin", "marketplace", "remove", "bifrost-skills"] + scope,
             ])
@@ -146,17 +147,17 @@ struct PluginCLITests {
                 .exited(0),
                 stdout: #"[{"id":"bifrost-live@bifrost-local","enabled":true},"#
                     + #"{"id":"bifrost@bifrost-skills"}]"#))
-        #expect(
-            try await cli(plugins, ids: .skills).plugin()
-                == PluginEntry(enabled: false, folder: nil, errors: []))
+        try await expectEqual(
+            cli(plugins, ids: .skills).plugin(),
+            PluginEntry(enabled: false, folder: nil, errors: []))
         let marketplaces = FakeRunner(
             ExecResult(
                 .exited(0),
                 stdout: #"[{"name":"bifrost-local","source":"directory","path":"/a"},"#
                     + #"{"name":"bifrost-skills","source":"directory","path":"/b"}]"#))
-        #expect(
-            try await cli(marketplaces, ids: .skills).marketplace()
-                == MarketplaceEntry(source: "directory", path: "/b"))
+        try await expectEqual(
+            cli(marketplaces, ids: .skills).marketplace(),
+            MarketplaceEntry(source: "directory", path: "/b"))
     }
 
     @Test func enableAndDisablePassForAPluginInTheGoalState() async throws {
@@ -180,7 +181,7 @@ struct PluginCLITests {
         let runs = FakeRunner(ExecResult(.exited(0), stdout: okLine))
         try await cli(runs).addMarketplace(URL(filePath: "/h/my mod/", directoryHint: .isDirectory))
         let arguments = runs.commands.map(\.arguments)
-        #expect(arguments == [["plugin", "marketplace", "add", "/h/my mod"] + scope])
+        expectEqual(arguments, [["plugin", "marketplace", "add", "/h/my mod"] + scope])
     }
 
     @Test(arguments: [
@@ -243,8 +244,8 @@ struct PluginCLITests {
         runs.release()
         // claude ended the write, so the caller gets its result and not a cancel.
         try await install.value
-        #expect(runs.commands.count == 1)
-        #expect(try await lock.run { "next" } == "next")
+        expectEqual(runs.commands.count, 1)
+        try await expectEqual(lock.run { "next" }, "next")
     }
 
     @MainActor
@@ -263,13 +264,13 @@ struct PluginCLITests {
 
         clock.advance(by: .seconds(40) - .milliseconds(1))
         // The limit still waits, so the command still holds the lock.
-        #expect(clock.sleeperCount == 1)
+        expectEqual(clock.sleeperCount, 1)
         await #expect(throws: PluginFailure.busy) { try await lock.run {} }
 
         clock.advance(by: .milliseconds(1))
         await #expect(throws: PluginFailure.timedOut) { try await disable.value }
-        #expect(try await lock.run { "next" } == "next")
-        #expect(log.events == [.writeHung(command: "disable")])
+        try await expectEqual(lock.run { "next" }, "next")
+        expectEqual(log.events, [.writeHung(command: "disable")])
     }
 
     // A write that claude ends by itself 30 s or more after its start gets a log line, also with
@@ -288,7 +289,7 @@ struct PluginCLITests {
         clock.advance(by: .seconds(31))
         runs.release()
         try await disable.value
-        #expect(log.events == [.writeEndedLate(command: "disable", after: .seconds(31))])
+        expectEqual(log.events, [.writeEndedLate(command: "disable", after: .seconds(31))])
     }
 
     // MARK: - The test home
@@ -310,11 +311,11 @@ struct PluginCLITests {
         try await plugins.install()
         try await plugins.addMarketplace(home.appending(path: ".bifrost/mod"))
         let environments = runs.commands.map { $0.environment ?? [:] }
-        #expect(environments.count == 4)
+        expectEqual(environments.count, 4)
         for environment in environments {
-            #expect(environment["HOME"] == "/nonexistent-bifrost-test/home")
-            #expect(environment["CLAUDE_CONFIG_DIR"] == "/nonexistent-bifrost-test/home/.claude")
-            #expect(environment["PATH"] == "/usr/bin")
+            expectEqual(environment["HOME"], "/nonexistent-bifrost-test/home")
+            expectEqual(environment["CLAUDE_CONFIG_DIR"], "/nonexistent-bifrost-test/home/.claude")
+            expectEqual(environment["PATH"], "/usr/bin")
             // The child env rule still removes the variables of a Claude Code session.
             #expect(environment["CLAUDECODE"] == nil)
             #expect(!environment.keys.contains { $0.hasPrefix("CLAUDE_CODE_") })
@@ -323,6 +324,6 @@ struct PluginCLITests {
 
     @Test func withNoTestHomeThePluginEnvironmentStaysAsItIs() {
         let base = ["HOME": "/Users/someone", "CLAUDE_CONFIG_DIR": "/elsewhere"]
-        #expect(PluginCLI.environment(base, testHome: nil) == base)
+        expectEqual(PluginCLI.environment(base, testHome: nil), base)
     }
 }

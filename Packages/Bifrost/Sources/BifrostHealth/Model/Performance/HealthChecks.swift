@@ -91,8 +91,8 @@ package enum HealthChecks {
 
     // The reasons, the problems first, then the warnings, each in the order of the checks. A
     // check with no data gives no reason: the checks of the samples need a fresh sample. The
-    // terminal, the growth, the CPU and the delay go to whole numbers first, so a reason always
-    // shows a value above its limit.
+    // terminal, the growth, the CPU, the frame rate and the delay go to whole numbers first, so a
+    // reason always shows a value past its limit.
     package static func reasons(_ input: HealthInput, zone: TimeZone = .current) -> [HealthReason]
     {
         var found: [HealthReason] = []
@@ -102,7 +102,7 @@ package enum HealthChecks {
             found += cpu(input)
         }
         if input.frameRates.count >= 2,
-            input.frameRates.suffix(2).allSatisfy({ $0 < lowFrameRate })
+            input.frameRates.suffix(2).allSatisfy({ $0.rounded() < lowFrameRate })
         {
             found.append(HealthReason(level: .warning, text: HealthText.lowFrameRate))
         }

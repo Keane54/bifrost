@@ -28,15 +28,15 @@ struct OldClientFixtureTests {
         let code = try Data(contentsOf: folder.appending(path: "built/module.js"))
         let manifest = try Data(contentsOf: folder.appending(path: "built/bifrost-module.json"))
         let sample = try Data(contentsOf: folder.appending(path: "built/sample-data.json"))
-        #expect(ModuleCode.sha256(of: code) == client.codeSha256)
-        #expect(ModuleCode.sha256(of: manifest) == client.manifestSha256)
-        #expect(ModuleCode.sha256(of: sample) == client.sampleSha256)
-        #expect(
-            Set(client.sourceSha256.keys.map { "source/\($0)" })
-                == OldClient.files.filter { $0.hasPrefix("source/") })
+        expectEqual(ModuleCode.sha256(of: code), client.codeSha256)
+        expectEqual(ModuleCode.sha256(of: manifest), client.manifestSha256)
+        expectEqual(ModuleCode.sha256(of: sample), client.sampleSha256)
+        expectEqual(
+            Set(client.sourceSha256.keys.map { "source/\($0)" }),
+            OldClient.files.filter { $0.hasPrefix("source/") })
         for (path, sha256) in client.sourceSha256 {
             let file = try Data(contentsOf: folder.appending(path: "source/\(path)"))
-            #expect(ModuleCode.sha256(of: file) == sha256, "source/\(path) has changed")
+            expectEqual(ModuleCode.sha256(of: file), sha256, "source/\(path) has changed")
         }
 
         let readme = try String(contentsOf: folder.appending(path: "README.md"), encoding: .utf8)
@@ -47,12 +47,12 @@ struct OldClientFixtureTests {
             #expect(readme.contains(text), "README.md doesn't record \(text)")
         }
         let source = try Data(contentsOf: folder.appending(path: "source/sample-data.json"))
-        #expect(source == sample, "built's sample-data.json isn't the one in source")
+        expectEqual(source, sample, "built's sample-data.json isn't the one in source")
 
         let files = try ModuleFolder.check(
             manifest: manifest, code: code, limits: .standard, inventory: .current
         ).get()
-        #expect(files.manifest.codeSha256 == client.codeSha256)
+        expectEqual(files.manifest.codeSha256, client.codeSha256)
         _ = try SampleData.parse(sample, limits: .standard).get()
     }
 
@@ -76,7 +76,7 @@ struct OldClientFixtureTests {
         let read = await DevFolder.read(
             try OldClient.devClient.built(), limits: .standard, inventory: .current)
         let snapshot = try read.get()
-        #expect(snapshot.state == .legacy)
+        expectEqual(snapshot.state, .legacy)
         let build = try #require(snapshot.build)
         #expect(!build.verified && build.files.manifest.requires == nil)
         #expect(HostInventory.current.incompatibility(of: build.files.manifest) == nil)
@@ -133,7 +133,7 @@ struct OldClientTests {
     func aModuleKeptFromAReleaseStillWorks(_ kept: KeptRelease) async throws {
         let run = try await OldClientRun.run(built: kept.built, host: RealModuleHost.require())
         run.checkRan()
-        #expect(compactJSON(run.seen) == compactJSON(try kept.seen()), "\(run.log)")
+        expectEqual(compactJSON(run.seen), compactJSON(try kept.seen()), "\(run.log)")
     }
 
     // A state this build doesn't know, as a later Bifrost could answer with, reaches a module built
@@ -164,7 +164,7 @@ struct OldClientTests {
                 "state":"needs-you"}]}}
                 """#.utf8), limits: .standard
         ).get()
-        #expect(sample.unused == ["calendar.upcoming", "pins in sessions.list"])
+        expectEqual(sample.unused, ["calendar.upcoming", "pins in sessions.list"])
         let run = try await OldClientRun.run(
             .devClient, host: RealModuleHost.require(), sample: sample)
         run.checkRan()
@@ -198,7 +198,7 @@ struct OldClientTests {
         #expect(run.log.contains(line), "\(run.log)")
         #expect(run.reports["done"] == nil)
         let links = [#"{"label":"About this check","href":"https://example.com/"}"#]
-        #expect(run.sourceLinks.map { compactJSON($0) } == links.map { compactJSON(wire($0)) })
+        expectEqual(run.sourceLinks.map { compactJSON($0) }, links.map { compactJSON(wire($0)) })
     }
 
     // The 1.7.0 client's own bundle, with the one Text it draws made into something this version of
@@ -214,8 +214,8 @@ struct OldClientTests {
     ) async throws {
         let run = try await OldClientRun.run(
             .devClient, host: RealModuleHost.require(), edit: (from, to))
-        #expect(run.end == .paused(refusal), "\(run.log)")
-        #expect(run.end.flatMap { ModuleNotice.of($0) } == .pausedOnUnknown)
+        expectEqual(run.end, .paused(refusal), "\(run.log)")
+        expectEqual(run.end.flatMap { ModuleNotice.of($0) }, .pausedOnUnknown)
         #expect(
             run.log.contains("Paused because Bifrost refused a change it sent: \(refusal)."),
             "\(run.log)")
@@ -236,13 +236,13 @@ struct OldClientTests {
                 Self.checkSlackClient(run)
             }
         } matching: { issue in
-            let step = cut.failing.first { step in
-                issue.comments.contains { $0.rawValue.hasPrefix("[\(step)]") }
-            }
+            // The step is on a line of its own, after what expectEqual says about the values.
+            let lines = issue.comments.flatMap { $0.rawValue.split(separator: "\n") }
+            let step = cut.failing.first { step in lines.contains { $0.hasPrefix("[\(step)]") } }
             if let step { red.record(step) }
             return step != nil
         }
-        #expect(Set(red.values) == cut.failing)
+        expectEqual(Set(red.values), cut.failing)
     }
 
     // MARK: What each old client has to see
@@ -320,7 +320,8 @@ struct OldClientTests {
             """#,
             #"{"label":"About this check","href":"https://example.com/"}"#,
         ].map { compactJSON(wire($0)) }
-        #expect(run.sourceLinks.map { compactJSON($0) } == links, "[panel] the panel's SourceLinks")
+        expectEqual(
+            run.sourceLinks.map { compactJSON($0) }, links, "[panel] the panel's SourceLinks")
         // Native policy: a channel the user didn't choose, then a permission the manifest
         // doesn't ask for.
         run.check(

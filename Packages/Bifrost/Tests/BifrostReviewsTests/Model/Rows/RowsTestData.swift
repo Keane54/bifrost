@@ -78,7 +78,7 @@ enum Rows {
         comments: [PRComment] = [], failedChecks: Int = 0, fork: Bool = false,
         cutThreads: Bool = false, mergeable: Mergeable? = nil, base: String = "",
         checks: HeadChecks = HeadChecks(), draft: Bool = false, mergeStatus: MergeStatus? = nil,
-        mergeSettings: MergeSettings? = nil
+        mergeSettings: MergeSettings? = nil, id: String? = nil
     ) throws -> PullRequest {
         PullRequest(
             key: try key(text), title: title, author: author, isDraft: draft, additions: 12,
@@ -92,7 +92,7 @@ enum Rows {
             viewerPendingReviewID: try pending.map(node), viewerReviews: viewerReviews,
             approvals: approvals, truncatedThreads: cutThreads, truncatedReviews: false,
             truncatedComments: false, truncatedChecks: false, mergeStatus: mergeStatus,
-            mergeSettings: mergeSettings)
+            mergeSettings: mergeSettings, id: try id.map(node))
     }
 
     // A state after the first turn-on one day ago, with no request seen yet.
@@ -104,7 +104,7 @@ enum Rows {
 
     static func answer(
         toReview: [PullRequest] = [], mine: [PullRequest] = [], cut: Bool = false,
-        errors: [String] = []
+        errors: [String] = [], viewer: String = Rows.viewer
     ) -> PollAnswer {
         PollAnswer(
             viewer: viewer, toReview: toReview, mine: mine, toReviewCut: cut, errors: errors)

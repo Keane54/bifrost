@@ -7,22 +7,21 @@ import PackageDescription
 //   for the app target. The modules have no default isolation: each type of the UI folders states
 //   @MainActor, so one module can hold pure rules, services and views;
 // - SE-0444: a file can use a member of a module only when the file imports that module;
-// - SE-0335: each existential type has "any".
-// The list has no .treatAllWarnings(as: .error). Xcode builds the targets of this package with
-// -suppress-warnings, and swiftc refuses that flag together with -warnings-as-errors. Thus
-// scripts/check.sh gives -warnings-as-errors to its SwiftPM builds (the tests and a release
-// build).
+// - SE-0335: each existential type has "any";
+// - every warning is an error. Xcode builds the app from these targets, so its Release build is
+//   what finds a warning in code only a release has (#if !DEBUG).
 let features: [SwiftSetting] = [
     .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
     .enableUpcomingFeature("InferIsolatedConformances"),
     .enableUpcomingFeature("MemberImportVisibility"),
     .enableUpcomingFeature("ExistentialAny"),
+    .treatAllWarnings(as: .error),
 ]
 
-// One module for each domain of the app (docs/specs/2026-11-14-native-architecture-design.md).
-// Each module has the folders Model (pure types and rules: no I/O, no AppKit, no SwiftUI),
-// Services (state, processes, files and sockets: no AppKit, no SwiftUI) and UI (AppKit and
-// SwiftUI), as it needs them. A module uses only the modules before it in the list of targets.
+// One module for each domain of the app, and a second one for the views of Reviews. Each has the
+// folders Model (pure types and rules: no I/O, no AppKit, no SwiftUI), Services (state, processes,
+// files and sockets: no AppKit, no SwiftUI) and UI (AppKit and SwiftUI), as it needs them. A module
+// uses only the modules before it in the list of targets.
 func module(_ name: String, _ dependencies: [Target.Dependency] = []) -> Target {
     .target(name: name, dependencies: dependencies, swiftSettings: features)
 }
@@ -82,12 +81,10 @@ let package = Package(
         // The panels of the session features (the Event log) use the panel IDs and the look.
         module("BifrostSessions", ["BifrostFoundation", "BifrostLayout", "BifrostLook"]),
         module("BifrostLive", ["BifrostFoundation", "BifrostSessions"]),
-        // The rules and the services of Reviews. Its panels live in BifrostWindows.
-        module(
-            "BifrostReviews",
-            ["BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostSessions"]),
-        // The rules and the state of the Daily update. Its panel and services come in later tasks.
-        module("BifrostDailyUpdate", ["BifrostFoundation", "BifrostSessions"]),
+        // The rules and the services of Reviews. Its panels live in BifrostReviewsUI.
+        module("BifrostReviews", ["BifrostFoundation", "BifrostSessions"]),
+        // The rules, the state and the runs of the Daily update. Its panel lives in BifrostWindows.
+        module("BifrostDailyUpdate", ["BifrostFoundation"]),
         // The rules, the services and the panels of Service status and Performance. Performance
         // reads the GitHub points through the gh command of BifrostFoundation (GHCommand).
         module(
@@ -110,22 +107,30 @@ let package = Package(
             "BifrostSettings",
             [
                 "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostKeyboard",
-                "BifrostSessions", "BifrostLive", "BifrostReviews", "BifrostDailyUpdate",
+                "BifrostSessions", "BifrostLive", "BifrostDailyUpdate",
             ]),
         module("BifrostDictation", ["BifrostFoundation", "BifrostLook", "BifrostKeyboard"]),
         module(
             "BifrostChat",
             [
                 "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostKeyboard",
-                "BifrostSessions", "BifrostSettings", "BifrostDictation",
+                "BifrostSessions", "BifrostDictation",
                 .product(name: "SwiftTerm", package: "SwiftTerm"),
             ]),
         module(
             "BifrostWindows",
             [
                 "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostKeyboard",
-                "BifrostSessions", "BifrostReviews", "BifrostSettings", "BifrostDictation",
+                "BifrostSessions", "BifrostLive", "BifrostSettings", "BifrostDictation",
                 "BifrostChat", "BifrostDailyUpdate",
+            ]),
+        // The panels of Reviews and the PR Workspace, with their texts. Only the app uses it, so a
+        // change to one of its views builds nothing else but the app and its own tests.
+        module(
+            "BifrostReviewsUI",
+            [
+                "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostKeyboard",
+                "BifrostSessions", "BifrostReviews", "BifrostSettings", "BifrostWindows",
             ]),
         // The app module joins the features: the services of the app, the shell of the window,
         // the start and the debug test port and bench. The shell runs Heimdall's module hub and
@@ -135,8 +140,9 @@ let package = Package(
             [
                 "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostKeyboard",
                 "BifrostSessions", "BifrostLive", "BifrostReviews", "BifrostSettings",
-                "BifrostDictation", "BifrostChat", "BifrostWindows", "BifrostHealth",
-                "BifrostDailyUpdate", "Heimdall", .product(name: "SwiftTerm", package: "SwiftTerm"),
+                "BifrostDictation", "BifrostChat", "BifrostWindows", "BifrostReviewsUI",
+                "BifrostHealth", "BifrostDailyUpdate", "Heimdall",
+                .product(name: "SwiftTerm", package: "SwiftTerm"),
             ]),
         // The shared fakes and helpers of the tests, which the app never links. Every test bundle
         // waits for all that its support uses to compile, so what needs a module higher up goes in
@@ -148,12 +154,14 @@ let package = Package(
         module(
             "BifrostReviewsTestSupport",
             ["BifrostFoundation", "BifrostReviews", "BifrostTestSupport"]),
-        // A chat in a real canvas, with a fake attach.
+        // A canvas with stand-in panels, a chat in one with a fake attach, real clicks, and the
+        // harness of the actions and the dialogs.
         module(
             "BifrostChatTestSupport",
             [
                 "BifrostFoundation", "BifrostLayout", "BifrostKeyboard", "BifrostSessions",
-                "BifrostDictation", "BifrostChat", "BifrostWindows", "BifrostTestSupport",
+                "BifrostSettings", "BifrostDictation", "BifrostChat", "BifrostWindows",
+                "BifrostTestSupport",
                 .product(name: "SwiftTerm", package: "SwiftTerm"),
             ]),
         // The tests of a module test that module. A test can also use another module when it joins
@@ -173,10 +181,7 @@ let package = Package(
         // The sample answers of GitHub for the tests of Reviews.
         tests(
             "BifrostReviews",
-            [
-                "BifrostReviewsTestSupport", "BifrostFoundation", "BifrostLayout",
-                "BifrostSessions",
-            ],
+            ["BifrostReviewsTestSupport", "BifrostFoundation", "BifrostSessions"],
             resources: [.copy("Fixtures")]),
         // The sample answers of the status pages for the tests of Service status.
         tests(
@@ -197,43 +202,44 @@ let package = Package(
             resources: [.copy("Fixtures")]),
         // The settings and the state files of the Daily update, as the Electron app wrote them.
         tests(
-            "BifrostDailyUpdate", ["BifrostFoundation", "BifrostSessions"],
+            "BifrostDailyUpdate", ["BifrostFoundation"],
             resources: [.copy("Fixtures")]),
         // The Keys tests check the menu that a new menu key gives, and the Live details tests
         // check the dot of the side bar (BifrostWindows).
         tests(
             "BifrostSettings",
             [
-                "BifrostReviewsTestSupport",
                 "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostKeyboard",
-                "BifrostSessions", "BifrostLive", "BifrostReviews", "BifrostWindows",
-                "BifrostDailyUpdate",
+                "BifrostSessions", "BifrostLive", "BifrostWindows", "BifrostDailyUpdate",
             ]),
         tests(
             "BifrostDictation",
-            [
-                "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostKeyboard",
-                "BifrostSessions",
-            ]),
+            ["BifrostFoundation", "BifrostLook", "BifrostKeyboard", "BifrostSessions"]),
         tests(
             "BifrostChat",
             [
-                "BifrostChatTestSupport",
+                "BifrostChatTestSupport", "BifrostFoundation",
                 "BifrostLayout", "BifrostLook", "BifrostKeyboard", "BifrostSessions",
-                "BifrostSettings", "BifrostDictation", "BifrostWindows",
+                "BifrostDictation", "BifrostWindows",
                 .product(name: "SwiftTerm", package: "SwiftTerm"),
             ]),
         // The scenarios of the window key filter, and the images of the snapshot tests.
         tests(
             "BifrostWindows",
             [
-                "BifrostReviewsTestSupport", "BifrostChatTestSupport",
-                "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostKeyboard",
-                "BifrostSessions", "BifrostReviews", "BifrostSettings", "BifrostDictation",
+                "BifrostChatTestSupport", "BifrostFoundation", "BifrostLayout", "BifrostLook",
+                "BifrostKeyboard", "BifrostSessions", "BifrostSettings", "BifrostDictation",
                 "BifrostChat", "BifrostDailyUpdate",
                 .product(name: "SwiftTerm", package: "SwiftTerm"),
             ],
             resources: [.copy("UI/Scenarios"), .copy("Fixtures/Snapshots")]),
+        tests(
+            "BifrostReviewsUI",
+            [
+                "BifrostReviewsTestSupport", "BifrostChatTestSupport",
+                "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostKeyboard",
+                "BifrostSessions", "BifrostReviews", "BifrostWindows",
+            ]),
         // The files of the stores of the Electron app for the tests of the one-time import, and
         // what Claude Code, gh and Slack answer.
         tests(
@@ -242,8 +248,8 @@ let package = Package(
                 "BifrostReviewsTestSupport", "BifrostChatTestSupport",
                 "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostKeyboard",
                 "BifrostSessions", "BifrostLive", "BifrostReviews", "BifrostSettings",
-                "BifrostDictation", "BifrostChat", "BifrostWindows", "BifrostHealth",
-                "BifrostDailyUpdate", "Heimdall",
+                "BifrostDictation", "BifrostChat", "BifrostWindows", "BifrostReviewsUI",
+                "BifrostHealth", "BifrostDailyUpdate", "Heimdall",
             ],
             resources: [.copy("Services/Import/Fixtures"), .copy("Fixtures/Answers")]),
         tests("BifrostModuleHostCore", []),

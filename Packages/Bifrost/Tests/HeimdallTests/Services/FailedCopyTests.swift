@@ -33,19 +33,19 @@ struct FailedCopyTests {
         let store = await HeimdallStore.open(folder: folder.url, clock: ManualClock(), log: log)
         await ended(store.update("demo") { $0.grants.allowed = [.notify, .readUsage] })
         await ended(store.update("demo") { $0.grants.set(.notify, on: false) })
-        #expect(store.taken["demo"]?.state == .unsaved)
+        expectEqual(store.taken["demo"]?.state, .unsaved)
         await store.retryNow()
-        #expect(store.taken["demo"]?.state == .unsaved)
-        #expect(try Data(contentsOf: file) == Data(later.utf8))
-        #expect(log.values.count { if case .copyFailed = $0 { true } else { false } } == 1)
+        expectEqual(store.taken["demo"]?.state, .unsaved)
+        try expectEqual(Data(contentsOf: file), Data(later.utf8))
+        expectEqual(log.values.count { if case .copyFailed = $0 { true } else { false } }, 1)
 
         try FileManager.default.removeItem(at: copy)
         await store.retryNow()
         #expect(store.taken.isEmpty)
-        #expect(try Data(contentsOf: copy) == Data(later.utf8))
+        try expectEqual(Data(contentsOf: copy), Data(later.utf8))
         let reopened = await HeimdallStore.open(folder: folder.url, log: Recorder<StoreEvent>())
-        #expect(reopened.record("demo") == store.record("demo"))
-        #expect(reopened.record("demo").grants.allowed == [.readUsage])
+        expectEqual(reopened.record("demo"), store.record("demo"))
+        expectEqual(reopened.record("demo").grants.allowed, [.readUsage])
     }
 
     // A module's storage has no retries of its own, so the next write tries the copy again.
@@ -62,10 +62,10 @@ struct FailedCopyTests {
             return
         }
         await storage.flush()
-        #expect(try Data(contentsOf: file) == Data(later.utf8))
+        try expectEqual(Data(contentsOf: file), Data(later.utf8))
         try FileManager.default.removeItem(at: copy)
         await storage.flush()
-        #expect(try Data(contentsOf: copy) == Data(later.utf8))
+        try expectEqual(Data(contentsOf: copy), Data(later.utf8))
         #expect(await ModuleStorage.holdsValues(in: folder.url))
     }
 }

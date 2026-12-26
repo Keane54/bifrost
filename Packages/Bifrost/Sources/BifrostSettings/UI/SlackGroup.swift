@@ -24,6 +24,9 @@ package struct SlackLinks {
     package var cancel: @MainActor () -> Void
     // Cancels both of Bifrost's tokens at Slack and deletes them from the Mac.
     package var disconnect: @MainActor () -> Void
+    // Whether a Disconnect runs, which can wait on Slack, so the buttons are off. It reads an
+    // observed value.
+    package var isDisconnecting: @MainActor () -> Bool
     // The client ID of the user's own Slack app while it's the one in use, else nil. It reads an
     // observed value, so the group follows each change.
     package var ownClientID: @MainActor () -> String?
@@ -42,6 +45,7 @@ package struct SlackLinks {
         connect: @escaping @MainActor () -> Void = {},
         cancel: @escaping @MainActor () -> Void = {},
         disconnect: @escaping @MainActor () -> Void = {},
+        isDisconnecting: @escaping @MainActor () -> Bool = { false },
         ownClientID: @escaping @MainActor () -> String? = { nil },
         setOwnClientID: @escaping @MainActor (String?) async -> String? = { _ in nil },
         isBifrostsApp: @escaping @MainActor (String) -> Bool = { _ in false },
@@ -51,6 +55,7 @@ package struct SlackLinks {
         self.connect = connect
         self.cancel = cancel
         self.disconnect = disconnect
+        self.isDisconnecting = isDisconnecting
         self.ownClientID = ownClientID
         self.setOwnClientID = setOwnClientID
         self.isBifrostsApp = isBifrostsApp
@@ -109,6 +114,7 @@ struct SlackGroup: View {
         }
         .buttonStyle(SettingsLook.button(style))
         .fixedSize()
+        .disabled(links.isDisconnecting())
         .pageSides(style)
         .padding(.top, style.points(4))
         .padding(.bottom, style.points(row.problem == nil ? 8 : 6))
@@ -158,6 +164,7 @@ struct SlackOwnApp: View {
     private func details(
         _ own: String?, section: ModulesSection, state: ModulesSectionState
     ) -> some View {
+        let busy = state.changingApp || section.links.slack.isDisconnecting()
         VStack(alignment: .leading, spacing: style.points(6)) {
             Text(SlackRows.ownAppHint(redirect: redirect))
                 .noteText(style)
@@ -171,7 +178,7 @@ struct SlackOwnApp: View {
                     style: style, width: 240,
                     text: { state.ownClientIDDraft ?? section.links.slack.ownClientID() ?? "" },
                     label: SlackRows.clientIDLabel, isWrong: state.ownAppRefusal != nil,
-                    enabled: !state.changingApp,
+                    enabled: !busy,
                     onChange: { text in
                         state.ownClientIDDraft = text
                         state.ownAppRefusal = nil
@@ -189,7 +196,7 @@ struct SlackOwnApp: View {
             }
             .buttonStyle(SettingsLook.button(style))
             .fixedSize()
-            .disabled(state.changingApp)
+            .disabled(busy)
             if case .connected = row {
                 Text(SlackRows.changingAppDisconnects)
                     .noteText(style)

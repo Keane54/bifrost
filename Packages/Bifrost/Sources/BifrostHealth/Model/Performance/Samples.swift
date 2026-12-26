@@ -113,7 +113,7 @@ package struct SampleHistory: Sendable {
     // a sleep of the Mac or a long failure of the reads. The ticks are 15 s at most, so a normal
     // tick never clears the history.
     package static let gap = Duration.seconds(60)
-    // The growth check needs samples for the full hour, so one step in the memory gives no trend.
+    // The growth check needs samples for the full hour.
     package static let growthSpan = Duration.seconds(3600)
     // The CPU check uses the average of this time.
     package static let cpuSpan = Duration.seconds(120)
@@ -164,21 +164,38 @@ package struct SampleHistory: Sendable {
         lastRead = nil
     }
 
-    // The least-squares slope of the memory of the app (the chat terminals not included) over the
-    // last hour, in bytes per hour. nil until the samples cover the full hour.
+    // How fast the memory of the app (the chat terminals not included) grew over the last hour, in
+    // bytes per hour: the smallest slope of the hour and of each of its halves. A single jump, as
+    // when a few chats open, is only in one of the halves, so it isn't growth. nil until the
+    // samples cover the full hour.
     package func growth(at now: Duration) -> Double? {
         guard let oldest = samples.first, now - oldest.at >= Self.growthSpan else { return nil }
         let used = samples.filter { $0.at >= now - Self.growthSpan }
-        guard used.count >= 2 else { return nil }
-        let times = used.map { $0.at / .seconds(3600) }
-        let values = used.map { Double($0.use.app.memory) }
-        let meanTime = times.reduce(0, +) / Double(used.count)
-        let meanValue = values.reduce(0, +) / Double(used.count)
+        let middle = now - Self.growthSpan / 2
+        let slopes = [
+            used, used.filter { $0.at < middle }, used.filter { $0.at >= middle },
+        ].compactMap(Self.slope)
+        return slopes.count == 3 ? slopes.min() : nil
+    }
+
+    // The least-squares slope of the memory in bytes per hour. Each sample counts for its span, so
+    // the short ticks while the panel shows don't take most of the weight.
+    private static func slope(_ samples: [Sample]) -> Double? {
+        let points = samples.map {
+            (
+                time: $0.at / .seconds(3600), value: Double($0.use.app.memory),
+                weight: $0.span / .seconds(1)
+            )
+        }
+        let total = points.reduce(0) { $0 + $1.weight }
+        guard total > 0 else { return nil }
+        let meanTime = points.reduce(0) { $0 + $1.time * $1.weight } / total
+        let meanValue = points.reduce(0) { $0 + $1.value * $1.weight } / total
         var covariance = 0.0
         var variance = 0.0
-        for (time, value) in zip(times, values) {
-            covariance += (time - meanTime) * (value - meanValue)
-            variance += (time - meanTime) * (time - meanTime)
+        for point in points {
+            covariance += (point.time - meanTime) * (point.value - meanValue) * point.weight
+            variance += (point.time - meanTime) * (point.time - meanTime) * point.weight
         }
         return variance > 0 ? covariance / variance : nil
     }

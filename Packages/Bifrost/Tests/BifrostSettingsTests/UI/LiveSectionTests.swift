@@ -26,9 +26,9 @@ struct LiveSectionTests {
     @Test func beforeTheControlsTheSectionChecks() async throws {
         let p = try await SettingsParts()
         let section = LiveSection(model: p.model)
-        #expect(section.content.stateLine == "Checking Live details...")
-        #expect(section.content.buttons == [])
-        #expect(section.claudeLine == "Checking Claude Code...")
+        expectEqual(section.content.stateLine, "Checking Live details...")
+        expectEqual(section.content.buttons, [])
+        expectEqual(section.claudeLine, "Checking Claude Code...")
         #expect(section.versionNotice == nil)
         #expect(!p.model.live.warning)
     }
@@ -40,21 +40,21 @@ struct LiveSectionTests {
         let live = p.model.live
         live.attach(nil)
         let section = LiveSection(model: p.model)
-        #expect(section.content.stateLine == "claude was not found.")
-        #expect(section.content.buttons == [.retry])
+        expectEqual(section.content.stateLine, "claude was not found.")
+        expectEqual(section.content.buttons, [.retry])
         #expect(section.claudeLine == nil)
-        #expect(
-            section.versionNotice
-                == "Bifrost can't find Claude Code. Check that the claude command works in a "
+        expectEqual(
+            section.versionNotice,
+            "Bifrost can't find Claude Code. Check that the claude command works in a "
                 + "terminal.")
         #expect(live.warning)
         #expect(live.readOnce(.live) == nil)
         await section.press(.retry).value
-        #expect(section.content.stateLine == LiveTexts.claudeStillNotFound)
-        #expect(section.content.buttons == [.retry])
+        expectEqual(section.content.stateLine, LiveTexts.claudeStillNotFound)
+        expectEqual(section.content.buttons, [.retry])
         #expect(section.content.error == nil)
-        #expect(
-            SkillsSection(model: p.model).content.stateLine == LiveTexts.claudeStillNotFound)
+        expectEqual(
+            SkillsSection(model: p.model).content.stateLine, LiveTexts.claudeStillNotFound)
     }
 
     @Test func aPluginThatIsNotInstalledOffersInstall() async throws {
@@ -63,11 +63,11 @@ struct LiveSectionTests {
         let p = try await SettingsParts(live: l.model)
         await l.attach()
         let section = LiveSection(model: p.model)
-        #expect(section.content.stateLine == "Not installed.")
-        #expect(section.content.without == LiveTexts.withoutLive)
-        #expect(section.content.buttons == [.install])
-        #expect(section.content.notes == [])
-        #expect(section.claudeLine == "Claude Code 2.1.300")
+        expectEqual(section.content.stateLine, "Not installed.")
+        expectEqual(section.content.without, LiveTexts.withoutLive)
+        expectEqual(section.content.buttons, [.install])
+        expectEqual(section.content.notes, [])
+        expectEqual(section.claudeLine, "Claude Code 2.1.300")
         #expect(section.versionNotice == nil)
         #expect(!l.model.warning)
     }
@@ -81,32 +81,34 @@ struct LiveSectionTests {
         await l.attach()
         let section = LiveSection(model: p.model)
         await section.press(.install).value
-        #expect(
-            section.content.steps == [
+        expectEqual(
+            section.content.steps,
+            [
                 "Copy the Live details plugin files to the folder ~/.bifrost/mod.",
                 #"Add that folder as the plugin marketplace "bifrost-local", then install the "#
                     + #"plugin "bifrost-live" for your user with claude plugin."#,
             ])
-        #expect(section.content.buttons == [])
-        #expect(l.livePlugins.writes == [])
+        expectEqual(section.content.buttons, [])
+        expectEqual(l.livePlugins.writes, [])
         section.cancelInstall()
         #expect(section.content.steps == nil)
-        #expect(section.content.buttons == [.install])
+        expectEqual(section.content.buttons, [.install])
         await section.press(.install).value
         await section.install().value
-        #expect(
-            l.livePlugins.writes == [
+        expectEqual(
+            l.livePlugins.writes,
+            [
                 "marketplace add \(l.modFolder)", "install bifrost-live@bifrost-local",
             ])
-        #expect(section.content.stateLine == "On. 0 sessions are sending live details.")
+        expectEqual(section.content.stateLine, "On. 0 sessions are sending live details.")
         #expect(section.content.steps == nil)
-        #expect(section.content.buttons == [.disable, .remove])
-        #expect(section.content.notes == [LiveTexts.reloadNote])
+        expectEqual(section.content.buttons, [.disable, .remove])
+        expectEqual(section.content.notes, [LiveTexts.reloadNote])
         #expect(!l.model.warning)
         // The next action ends the reload note.
         await section.press(.disable).value
-        #expect(section.content.stateLine == "Off.")
-        #expect(section.content.notes == [])
+        expectEqual(section.content.stateLine, "Off.")
+        expectEqual(section.content.notes, [])
     }
 
     // Remove asks first with the Remove text, and a cancel changes nothing. With no confirm
@@ -117,7 +119,7 @@ struct LiveSectionTests {
         let p = try await SettingsParts(live: l.model)
         await l.attach()
         let section = LiveSection(model: p.model)
-        #expect(section.content.buttons == [.enable, .remove])
+        expectEqual(section.content.buttons, [.enable, .remove])
         #expect(PluginBlock.isOff(p.model, .live, .remove))
         #expect(!PluginBlock.isOff(p.model, .live, .enable))
         let asked = Asked()
@@ -127,15 +129,15 @@ struct LiveSectionTests {
         }
         #expect(!PluginBlock.isOff(p.model, .live, .remove))
         await section.press(.remove).value
-        #expect(asked.texts == [LiveTexts.removeConfirm])
-        #expect(l.livePlugins.writes == [])
-        #expect(section.content.stateLine == "Off.")
+        expectEqual(asked.texts, [LiveTexts.removeConfirm])
+        expectEqual(l.livePlugins.writes, [])
+        expectEqual(section.content.stateLine, "Off.")
         asked.answer = true
         await section.press(.remove).value
-        #expect(asked.texts.count == 2)
-        #expect(l.livePlugins.writes == ["uninstall bifrost-live@bifrost-local"])
-        #expect(section.content.stateLine == "Not installed.")
-        #expect(section.content.notes == [])
+        expectEqual(asked.texts.count, 2)
+        expectEqual(l.livePlugins.writes, ["uninstall bifrost-live@bifrost-local"])
+        expectEqual(section.content.stateLine, "Not installed.")
+        expectEqual(section.content.notes, [])
     }
 
     // A failed action reads the status again, then the section shows the text of the failure
@@ -150,15 +152,15 @@ struct LiveSectionTests {
         let section = LiveSection(model: p.model)
         let lists = plugins.lists
         await section.press(.enable).value
-        #expect(section.content.error == "boom")
+        expectEqual(section.content.error, "boom")
         #expect(plugins.lists > lists + 1)
-        #expect(section.content.stateLine == "Off.")
-        #expect(section.content.notes == [])
+        expectEqual(section.content.stateLine, "Off.")
+        expectEqual(section.content.notes, [])
         l.model.closeError(.live)
         #expect(section.content.error == nil)
         // A section that goes away loses its error, as a new view of the section does.
         await section.press(.enable).value
-        #expect(section.content.error == "boom")
+        expectEqual(section.content.error, "boom")
         l.model.sectionHidden(.live)
         #expect(section.content.error == nil)
     }
@@ -173,12 +175,37 @@ struct LiveSectionTests {
         let p = try await SettingsParts(live: l.model)
         await l.attach()
         let section = LiveSection(model: p.model)
-        #expect(section.content.notes == ["Live details needs Claude Code 2.1.290 or later."])
-        #expect(section.claudeLine == "Claude Code 2.1.200")
-        #expect(
-            section.versionNotice
-                == "Claude Code 2.1.200 is older than 2.1.299, which Bifrost needs. Update "
+        expectEqual(section.content.notes, ["Live details needs Claude Code 2.1.329 or later."])
+        expectEqual(section.claudeLine, "Claude Code 2.1.200")
+        expectEqual(
+            section.versionNotice,
+            "Claude Code 2.1.200 is older than 2.1.299, which Bifrost needs. Update "
                 + "Claude Code.")
+        #expect(l.model.warning)
+    }
+
+    // Live details is on with an older Claude Code. The mod of an earlier Bifrost still works, so
+    // the section says On with the version it needs under that. The mod of this Bifrost doesn't
+    // load there, so the version takes the place of On.
+    @Test func anOldClaudeCodeWithLiveDetailsOnSaysWhichVersionItNeeds() async throws {
+        let l = try LiveParts(live: FakePlugins(.live, installed: true, enabled: true))
+        defer { l.finish() }
+        l.liveVersion = "2.1.328"
+        l.liveControl.start()
+        let p = try await SettingsParts(live: l.model)
+        await l.attach()
+        let section = LiveSection(model: p.model)
+        let needed = "Live details needs Claude Code 2.1.329 or later."
+        expectEqual(section.content.stateLine, "On. 0 sessions are sending live details.")
+        expectEqual(section.content.notes, [needed])
+        expectEqual(section.content.buttons, [.disable, .remove])
+        #expect(l.model.warning)
+
+        let mod = try Repo.root().appending(path: "App/Bifrost/Resources/live-mod")
+        try await FolderSync.syncMod(source: mod, dest: l.paths.modFolder)
+        await l.model.readOnce(.live)?.value
+        expectEqual(section.content.stateLine, needed)
+        expectEqual(section.content.notes, [])
         #expect(l.model.warning)
     }
 
@@ -189,16 +216,20 @@ struct LiveSectionTests {
         defer { l.finish() }
         let p = try await SettingsParts(live: l.model)
         await l.attach()
-        #expect(l.livePlugins.lists == 1)
+        expectEqual(l.livePlugins.lists, 1)
         let read = try #require(l.model.readOnce(.live))
         await read.value
         #expect(!l.model.liveState.busy)
-        #expect(l.livePlugins.lists == 2)
+        expectEqual(l.livePlugins.lists, 2)
         #expect(l.model.readOnce(.live) == nil)
-        #expect(l.livePlugins.lists == 2)
+        expectEqual(l.livePlugins.lists, 2)
         p.model.windowClosed()
+        // The window draws itself once more as it closes. That read would count for the next open,
+        // which would then show what this one read.
+        #expect(l.model.readOnce(.live) == nil)
+        p.model.windowOpened()
         await l.model.readOnce(.live)?.value
-        #expect(l.livePlugins.lists == 3)
+        expectEqual(l.livePlugins.lists, 3)
     }
 
     // A section that shows before the controls come reads when they come, with one read in place
@@ -208,11 +239,11 @@ struct LiveSectionTests {
         defer { l.finish() }
         _ = try await SettingsParts(live: l.model)
         #expect(l.model.readOnce(.live) == nil)
-        #expect(l.livePlugins.lists == 0)
+        expectEqual(l.livePlugins.lists, 0)
         await l.attach()
-        #expect(l.livePlugins.lists == 1)
+        expectEqual(l.livePlugins.lists, 1)
         #expect(l.model.readOnce(.live) == nil)
-        #expect(LiveNotice.of(l.model.status) == .notInstalled)
+        expectEqual(LiveNotice.of(l.model.status), .notInstalled)
     }
 
     @Test func theSearchFindsLiveDetailsByItsButtons() async throws {
@@ -220,8 +251,9 @@ struct LiveSectionTests {
         defer { l.finish() }
         let p = try await SettingsParts(live: l.model)
         await l.attach()
-        #expect(
-            l.model.words(.live) == [
+        expectEqual(
+            l.model.words(.live),
+            [
                 "Live details", "plugin", "Off.", "Turn on", "Remove", "Claude Code 2.1.300",
             ])
         func finds(_ query: String) -> Bool {
@@ -249,8 +281,8 @@ struct LiveSectionTests {
         await l.clock.waitForSleepers(1)
         l.clock.advance(by: .seconds(60))
         #expect(await waitUntil { !l.model.warning })
-        #expect(plugins.lists == 2)
-        #expect(LiveNotice.of(l.model.status) == .notInstalled)
+        expectEqual(plugins.lists, 2)
+        expectEqual(LiveNotice.of(l.model.status), .notInstalled)
     }
 
     // The Settings button of the side bar shows the dot, with its tooltip, while there is a
@@ -276,17 +308,17 @@ struct LiveSectionTests {
             })
         let view = SideBarView(model: sideBar, bodies: NoBodies())
         #expect(view.settingsButton.dot == nil)
-        #expect(view.settingsButton.tip == "Settings")
+        expectEqual(view.settingsButton.tip, "Settings")
         await l.attach()
-        #expect(SideBarView.settingsAttention == "Settings - something needs your attention")
-        #expect(view.settingsButton.dot == SideBarView.settingsAttention)
-        #expect(view.settingsButton.tip == SideBarView.settingsAttention)
-        #expect(view.settingsButton.label == "Settings")
+        expectEqual(SideBarView.settingsAttention, "Settings - requires attention")
+        expectEqual(view.settingsButton.dot, SideBarView.settingsAttention)
+        expectEqual(view.settingsButton.tip, SideBarView.settingsAttention)
+        expectEqual(view.settingsButton.label, "Settings")
         // Try again reads a good status, and the dot goes.
         plugins.change { $0.listFails = false }
         await LiveSection(model: p.model).press(.retry).value
         #expect(view.settingsButton.dot == nil)
-        #expect(view.settingsButton.tip == "Settings")
+        expectEqual(view.settingsButton.tip, "Settings")
     }
 
     // The view draws what the model gives: the steps of Install make the section taller, and
@@ -302,7 +334,7 @@ struct LiveSectionTests {
         let steps = fittingHeight(section)
         #expect(steps > buttons)
         section.cancelInstall()
-        #expect(fittingHeight(section) == buttons)
+        expectEqual(fittingHeight(section), buttons)
     }
 }
 

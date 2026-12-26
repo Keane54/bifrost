@@ -27,21 +27,24 @@ background, and it starts again from the top when a panel opens.
 - `pnpm build` writes `dist`, the folder Bifrost loads, once the module type checks and bundles.
   What stops it is named with its file, place and a code, such as BF-CAP-001, which the module
   guide explains.
-- `pnpm exec bifrost-module dev` builds the module and then again each time you save, until you
-  stop it with Ctrl-C, so Bifrost reloads it as you work.
+- `pnpm dev` builds the module and then again each time you save, until you stop it with Ctrl-C, so
+  Bifrost reloads it as you work.
 - `pnpm exec bifrost-module analyze` shows how big `module.js` is against Bifrost's 4 MiB limit
   and roughly which package each part of it comes from.
 - `pnpm exec bifrost-module fix --require <capability>@<revision> --dry-run` shows the change to
   `bifrost-module.json` that would let the module call something from a later Bifrost without
-  testing for it, and `--apply` in place of `--dry-run` makes it. These three and
-  `bifrost-module build` take `--json` for a script or an agent.
+  testing for it, and `--apply` in place of `--dry-run` makes it. These two, `bifrost-module dev`
+  and `bifrost-module build` take `--json` for a script or an agent.
 
 ## Trying it in Bifrost
 
-In Bifrost Dev, tick Developer mode in Settings > Modules, then use Load from folder… and pick the
+In Bifrost, tick Developer mode in Settings > Modules, then use Load from folder… and pick the
 `dist` folder. A module loaded from its folder like this reloads whenever you build, as Bifrost
 watches its built files. With Use sample data on, Bifrost answers the module's calls from
 `sample-data.json`, so you can try it without touching anything real.
+
+To use it yourself every day, leave it loaded like that. If you build it while Bifrost is closed,
+press Reload in its panel. Remove deletes what the module saved.
 
 ## Installing it
 

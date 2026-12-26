@@ -2,6 +2,7 @@
 // fake facts, so they read no file and open nothing. The tests of the facts of real files are in
 // LinkFileFactsTests.swift.
 import BifrostChat
+import BifrostTestSupport
 import Foundation
 import Testing
 import UniformTypeIdentifiers
@@ -16,29 +17,29 @@ private func url(_ text: String) throws -> URL {
 struct LinkTargetTests {
     @Test("http and https links open as web targets")
     func webLinks() throws {
-        #expect(
-            LinkRules.target("https://github.com/a/b/pull/1", localHost: host)
-                == .web(try url("https://github.com/a/b/pull/1")))
-        #expect(
-            LinkRules.target("http://localhost:5173/", localHost: host)
-                == .web(try url("http://localhost:5173/")))
+        expectEqual(
+            LinkRules.target("https://github.com/a/b/pull/1", localHost: host),
+            .web(try url("https://github.com/a/b/pull/1")))
+        expectEqual(
+            LinkRules.target("http://localhost:5173/", localHost: host),
+            .web(try url("http://localhost:5173/")))
     }
 
     @Test("a file link with no host, localhost or the own host is a file target")
     func fileLinks() {
-        #expect(
-            LinkRules.target("file:///Users/dev-user/repo/src/a.ts", localHost: host)
-                == .file("/Users/dev-user/repo/src/a.ts"))
+        expectEqual(
+            LinkRules.target("file:///Users/dev-user/repo/src/a.ts", localHost: host),
+            .file("/Users/dev-user/repo/src/a.ts"))
         for link in ["file://localhost/tmp/a.txt", "file://DEVBOX.local/tmp/a.txt"] {
-            #expect(LinkRules.target(link, localHost: host) == .file("/tmp/a.txt"))
+            expectEqual(LinkRules.target(link, localHost: host), .file("/tmp/a.txt"))
         }
     }
 
     @Test
     func decodesThePath() {
-        #expect(
-            LinkRules.target("file:///tmp/my%20notes.md#L12", localHost: host)
-                == .file("/tmp/my notes.md"))
+        expectEqual(
+            LinkRules.target("file:///tmp/my%20notes.md#L12", localHost: host),
+            .file("/tmp/my notes.md"))
     }
 
     @Test("a file link of another host is refused")
@@ -64,19 +65,19 @@ struct LinkTargetTests {
         for bad in ["file:///tmp/a%zz", "file:///tmp/a%E0%A4%A", "file:///tmp/%FF"] {
             #expect(LinkRules.target(bad, localHost: host) == nil)
         }
-        #expect(LinkRules.target("file:///tmp/a%20b c", localHost: host) == .file("/tmp/a b c"))
-        #expect(LinkRules.target("file:///tmp/%C3%BCber", localHost: host) == .file("/tmp/über"))
-        #expect(LinkRules.target("file:///tmp/über", localHost: host) == .file("/tmp/über"))
-        #expect(LinkRules.target("file:///tmp/a%2Fb", localHost: host) == .file("/tmp/a/b"))
-        #expect(LinkRules.target("file:///tmp/a?x=%zz", localHost: host) == .file("/tmp/a"))
-        #expect(LinkRules.target(" file:///tmp/a.txt\n", localHost: host) == .file("/tmp/a.txt"))
-        #expect(LinkRules.target("file:///tmp/a\r\n.txt", localHost: host) == .file("/tmp/a.txt"))
-        #expect(
-            LinkRules.target("https://example.com/über?q=a b#x y", localHost: host)
-                == .web(try url("https://example.com/%C3%BCber?q=a%20b#x%20y")))
-        #expect(
-            LinkRules.target("https://example.com/a%20b ü", localHost: host)
-                == .web(try url("https://example.com/a%20b%20%C3%BC")))
+        expectEqual(LinkRules.target("file:///tmp/a%20b c", localHost: host), .file("/tmp/a b c"))
+        expectEqual(LinkRules.target("file:///tmp/%C3%BCber", localHost: host), .file("/tmp/über"))
+        expectEqual(LinkRules.target("file:///tmp/über", localHost: host), .file("/tmp/über"))
+        expectEqual(LinkRules.target("file:///tmp/a%2Fb", localHost: host), .file("/tmp/a/b"))
+        expectEqual(LinkRules.target("file:///tmp/a?x=%zz", localHost: host), .file("/tmp/a"))
+        expectEqual(LinkRules.target(" file:///tmp/a.txt\n", localHost: host), .file("/tmp/a.txt"))
+        expectEqual(LinkRules.target("file:///tmp/a\r\n.txt", localHost: host), .file("/tmp/a.txt"))
+        expectEqual(
+            LinkRules.target("https://example.com/über?q=a b#x y", localHost: host),
+            .web(try url("https://example.com/%C3%BCber?q=a%20b#x%20y")))
+        expectEqual(
+            LinkRules.target("https://example.com/a%20b ü", localHost: host),
+            .web(try url("https://example.com/a%20b%20%C3%BC")))
     }
 }
 
@@ -150,21 +151,21 @@ private func fileAction(
 struct OpenLinkTests {
     @Test("a web link opens in the default browser")
     func aWebLink() throws {
-        #expect(action("https://example.com/a") == .openWeb(try url("https://example.com/a")))
+        expectEqual(action("https://example.com/a"), .openWeb(try url("https://example.com/a")))
     }
 
     @Test func aMissingFileOrARefusedLinkDoesNothing() {
-        #expect(action("file:///r/missing.ts") == .nothing)
-        #expect(action("javascript:alert(1)") == .nothing)
+        expectEqual(action("file:///r/missing.ts"), .nothing)
+        expectEqual(action("javascript:alert(1)"), .nothing)
     }
 
     // A plain folder opens, also with the extension of a script.
     @Test func aFileAndAFolderOpen() {
         let folder = Item(folder: true, mode: 0o755)
         let items = ["/r/a.ts": Item(), "/r/src": folder, "/r/tools.sh": folder]
-        #expect(action("file:///r/a.ts", items) == inEditor("/r/a.ts"))
-        #expect(action("file:///r/src", items) == inEditor("/r/src"))
-        #expect(action("file:///r/tools.sh", items) == inEditor("/r/tools.sh"))
+        expectEqual(action("file:///r/a.ts", items), inEditor("/r/a.ts"))
+        expectEqual(action("file:///r/src", items), inEditor("/r/src"))
+        expectEqual(action("file:///r/tools.sh", items), inEditor("/r/tools.sh"))
     }
 
     // A document opens in its default app, also a type that macOS does not know.
@@ -173,7 +174,7 @@ struct OpenLinkTests {
         "photo.png", "archive.zip", "disk.dmg", "notes.xyzzy", ".zshrc", "LICENSE",
     ])
     func aDocumentOpens(name: String) {
-        #expect(fileAction(name) == inEditor("/r/\(name)"))
+        expectEqual(fileAction(name), inEditor("/r/\(name)"))
     }
 
     // A program, a script that a shell or Script Editor runs, or a file that macOS installs or
@@ -186,7 +187,7 @@ struct OpenLinkTests {
         "Flow.workflow", "a.cer", "a.crt", "a.der", "a.pem", "a.p12", "a.pfx",
     ])
     func aRunnableTypeShowsInFinder(name: String) {
-        #expect(fileAction(name) == .showInFinder("/r/\(name)"))
+        expectEqual(fileAction(name), .showInFinder("/r/\(name)"))
     }
 
     // Source code and the parts of a program open, also when macOS marks their type as a
@@ -197,31 +198,31 @@ struct OpenLinkTests {
         "lib.dylib",
     ])
     func sourceCodeOpens(name: String) {
-        #expect(fileAction(name) == inEditor("/r/\(name)"))
+        expectEqual(fileAction(name), inEditor("/r/\(name)"))
     }
 
     // The execute bits, the package mark and the alias mark show a file in Finder, whatever its
     // type. A folder needs its execute bits to open, so they do not count for a folder.
     @Test func theMarksOfAFileShowItInFinder() {
-        #expect(fileAction("run", Item(mode: 0o755)) == .showInFinder("/r/run"))
-        #expect(fileAction("notes.txt", Item(mode: 0o001)) == .showInFinder("/r/notes.txt"))
-        #expect(fileAction("app.js", Item(mode: 0o755)) == .showInFinder("/r/app.js"))
+        expectEqual(fileAction("run", Item(mode: 0o755)), .showInFinder("/r/run"))
+        expectEqual(fileAction("notes.txt", Item(mode: 0o001)), .showInFinder("/r/notes.txt"))
+        expectEqual(fileAction("app.js", Item(mode: 0o755)), .showInFinder("/r/app.js"))
         let package = Item(folder: true, mode: 0o755, package: true)
-        #expect(fileAction("Notes.rtfd", package) == .showInFinder("/r/Notes.rtfd"))
-        #expect(fileAction("Plain", package) == .showInFinder("/r/Plain"))
-        #expect(fileAction("tool", Item(alias: true)) == .showInFinder("/r/tool"))
-        #expect(fileAction("src", Item(folder: true, mode: 0o755)) == inEditor("/r/src"))
+        expectEqual(fileAction("Notes.rtfd", package), .showInFinder("/r/Notes.rtfd"))
+        expectEqual(fileAction("Plain", package), .showInFinder("/r/Plain"))
+        expectEqual(fileAction("tool", Item(alias: true)), .showInFinder("/r/tool"))
+        expectEqual(fileAction("src", Item(folder: true, mode: 0o755)), inEditor("/r/src"))
     }
 
     // A folder of a bundle type and an alias type show in Finder also with no mark.
     @Test func aBundleFolderAndAnAliasTypeShowInFinder() {
         let folder = Item(folder: true, mode: 0o755)
-        #expect(fileAction("Tool.app", folder) == .showInFinder("/r/Tool.app"))
-        #expect(fileAction("Flow.workflow", folder) == .showInFinder("/r/Flow.workflow"))
+        expectEqual(fileAction("Tool.app", folder), .showInFinder("/r/Tool.app"))
+        expectEqual(fileAction("Flow.workflow", folder), .showInFinder("/r/Flow.workflow"))
         let alias = LinkRules.check(.file("/r/tool")) {
             FileFacts(realPath: $0, contentType: .aliasFile)
         }
-        #expect(alias == .done(.showInFinder("/r/tool")))
+        expectEqual(alias, .done(.showInFinder("/r/tool")))
     }
 
     // A path with a NUL does nothing, and the rule asks for no facts of it. The system reads a
@@ -229,12 +230,12 @@ struct OpenLinkTests {
     @Test func aPathWithANulDoesNothing() {
         var asked: [String] = []
         let target = LinkRules.target("file:///A/Tool.app%00", localHost: host)
-        #expect(target == .file("/A/Tool.app\u{0}"))
+        expectEqual(target, .file("/A/Tool.app\u{0}"))
         let check = LinkRules.check(target) { path in
             asked.append(path)
             return FileFacts(realPath: "/A/Tool.app", contentType: .plainText)
         }
-        #expect(check == .done(.nothing))
+        expectEqual(check, .done(.nothing))
         #expect(asked.isEmpty)
     }
 
@@ -242,25 +243,25 @@ struct OpenLinkTests {
     // comes from Launch Services. A web link, a runnable type and a missing file need no app.
     @Test func onlyAFileThatTheTypeRulesOpenNeedsItsApp() throws {
         let notes = FileFacts(realPath: "/r/notes.txt", contentType: .plainText)
-        #expect(LinkRules.check(.file("/r/notes.txt")) { _ in notes } == .askOpener(notes))
-        #expect(
-            LinkRules.check(.file("/r/x.sh")) { facts($0, Item()) }
-                == .done(.showInFinder("/r/x.sh")))
-        #expect(LinkRules.check(.file("/r/gone")) { _ in nil } == .done(.nothing))
+        expectEqual(LinkRules.check(.file("/r/notes.txt")) { _ in notes }, .askOpener(notes))
+        expectEqual(
+            LinkRules.check(.file("/r/x.sh")) { facts($0, Item()) },
+            .done(.showInFinder("/r/x.sh")))
+        expectEqual(LinkRules.check(.file("/r/gone")) { _ in nil }, .done(.nothing))
         let web = try url("https://example.com/a")
-        #expect(LinkRules.check(.web(web)) { _ in notes } == .done(.openWeb(web)))
-        #expect(LinkRules.check(nil) { _ in notes } == .done(.nothing))
+        expectEqual(LinkRules.check(.web(web)) { _ in notes }, .done(.openWeb(web)))
+        expectEqual(LinkRules.check(nil) { _ in notes }, .done(.nothing))
     }
 
     // A file that the type rules open shows in Finder when the app that opens it runs it: a
     // terminal or a launcher. The same file opens in the checked app when that app is an editor.
     @Test func aFileWhoseAppRunsItShowsInFinder() {
-        #expect(fileAction("app.js", opener: opener(app(terminal))) == .showInFinder("/r/app.js"))
+        expectEqual(fileAction("app.js", opener: opener(app(terminal))), .showInFinder("/r/app.js"))
         let java = opener(app("com.apple.JavaLauncher"))
-        #expect(fileAction("Main.class", opener: java) == .showInFinder("/r/Main.class"))
+        expectEqual(fileAction("Main.class", opener: java), .showInFinder("/r/Main.class"))
         let notes = fileAction("notes.txt", opener: opener(app(terminal)))
-        #expect(notes == .showInFinder("/r/notes.txt"))
-        #expect(fileAction("app.js") == inEditor("/r/app.js"))
+        expectEqual(notes, .showInFinder("/r/notes.txt"))
+        expectEqual(fileAction("app.js"), inEditor("/r/app.js"))
     }
 
     // A per-file Open With binding (the extended attribute com.apple.LaunchServices.OpenWith)
@@ -275,38 +276,38 @@ struct OpenLinkTests {
         let terminals: Set = [terminal]
         for item in [wish, app("dev.example.tool"), editor] {
             let bound = OpenerFacts(app: item, typeApp: xcode.url, terminalIDs: terminals)
-            #expect(fileAction("notes.md", opener: bound) == .showInFinder("/r/notes.md"))
+            expectEqual(fileAction("notes.md", opener: bound), .showInFinder("/r/notes.md"))
         }
         // A copy of the editor in another folder, with the same bundle ID.
         let copy = AppFacts(
             url: URL(filePath: "/tmp/x/dev.example.editor.app/"), bundleID: editor.bundleID)
         let copied = OpenerFacts(app: copy, typeApp: editor.url, terminalIDs: terminals)
-        #expect(fileAction("notes.md", opener: copied) == .showInFinder("/r/notes.md"))
+        expectEqual(fileAction("notes.md", opener: copied), .showInFinder("/r/notes.md"))
         // An app for the file and none for its type, or the reverse.
         let fileOnly = OpenerFacts(app: editor, typeApp: nil, terminalIDs: terminals)
-        #expect(fileAction("notes.xyzzy", opener: fileOnly) == .showInFinder("/r/notes.xyzzy"))
+        expectEqual(fileAction("notes.xyzzy", opener: fileOnly), .showInFinder("/r/notes.xyzzy"))
         let typeOnly = OpenerFacts(app: nil, typeApp: editor.url, terminalIDs: terminals)
-        #expect(fileAction("notes.md", opener: typeOnly) == .showInFinder("/r/notes.md"))
+        expectEqual(fileAction("notes.md", opener: typeOnly), .showInFinder("/r/notes.md"))
         // The same app for the file and for its type opens the file in that app.
         let same = OpenerFacts(app: xcode, typeApp: xcode.url, terminalIDs: terminals)
-        #expect(fileAction("notes.md", opener: same) == .openFile("/r/notes.md", app: xcode.url))
+        expectEqual(fileAction("notes.md", opener: same), .openFile("/r/notes.md", app: xcode.url))
     }
 
     // A lookup that cannot name the app shows the file in Finder: no answer in the time limit,
     // no terminal (Terminal is always there, so Launch Services did not answer), and an app with
     // no bundle ID. Only a file with no app at all opens, with no app: macOS asks for an app.
     @Test func aLookupThatCannotNameTheAppShowsTheFileInFinder() {
-        #expect(fileAction("notes.txt", opener: nil) == .showInFinder("/r/notes.txt"))
-        #expect(
-            fileAction("notes.txt", opener: opener(editor, terminals: []))
-                == .showInFinder("/r/notes.txt"))
-        #expect(
-            fileAction("notes.xyzzy", opener: opener(nil, terminals: []))
-                == .showInFinder("/r/notes.xyzzy"))
+        expectEqual(fileAction("notes.txt", opener: nil), .showInFinder("/r/notes.txt"))
+        expectEqual(
+            fileAction("notes.txt", opener: opener(editor, terminals: [])),
+            .showInFinder("/r/notes.txt"))
+        expectEqual(
+            fileAction("notes.xyzzy", opener: opener(nil, terminals: [])),
+            .showInFinder("/r/notes.xyzzy"))
         let noID = AppFacts(url: URL(filePath: "/Applications/Plain.app/"), bundleID: nil)
-        #expect(fileAction("notes.txt", opener: opener(noID)) == .showInFinder("/r/notes.txt"))
+        expectEqual(fileAction("notes.txt", opener: opener(noID)), .showInFinder("/r/notes.txt"))
         let noApp = fileAction("notes.xyzzy", opener: opener(nil))
-        #expect(noApp == .openFile("/r/notes.xyzzy", app: nil))
+        expectEqual(noApp, .openFile("/r/notes.xyzzy", app: nil))
     }
 
     // An app runs a file that it opens when it is a terminal of this Mac or a launcher. Archive

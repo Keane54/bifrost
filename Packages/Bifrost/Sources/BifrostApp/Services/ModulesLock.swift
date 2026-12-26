@@ -7,9 +7,10 @@ import Foundation
 // copies running modules on one support folder could give back a permission the user took away in
 // the other, on a healthy disk and with nothing to show for it. So one copy at a time runs modules.
 //
-// The app takes the lock before it makes the shell, which opens the files (Shell.Start), and keeps
-// it until its process ends, so it outlives the last save of a quit, and a crash frees it too. A
-// copy that doesn't get it starts as a build with no module host does, and opens none of the files.
+// The app takes the lock before it opens any store (Shell.Start), and keeps it until its process
+// ends, so it outlives the last save of a quit, and a crash frees it too. A copy that doesn't get
+// it gives way to the one that has it. When it can't find that one it starts as a build with no
+// module host does, and opens none of the files.
 package enum ModulesLock {
     // A copy that's quitting still holds the lock while it saves, for 2 s at most (QuitWait), and
     // so does a child it had just forked, until that child's exec. So a held lock is tried again

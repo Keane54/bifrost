@@ -31,6 +31,8 @@ package enum DictationViewEvent: Sendable, Equatable {
     case level(Double)
     // The text so far. final does not change any more. volatile can still change.
     case text(final: String, volatile: String)
+    // The dictation reached its time limit, and it stops with the key still down. Its end follows.
+    case timeLimit
     // The final text of the dictation, after a stop.
     case end(final: String)
     // The dictation could not start, or it stopped.

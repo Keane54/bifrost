@@ -7,6 +7,7 @@
 // registry on fake session lists (ActionsHarness), so no test runs a program or signals a
 // process.
 import AppKit
+import BifrostChatTestSupport
 import BifrostFoundation
 import BifrostLayout
 import BifrostLook
@@ -312,8 +313,7 @@ struct WatchlistPanelTests {
         #expect(!p.body.emptyText.isHidden)
         expectEqual(
             p.body.emptyText.stringValue,
-            "Nothing on your watchlist yet. Right-click a session and choose Add to "
-                + "watchlist.")
+            "No sessions. Right-click a session, then Add to watchlist.")
         // A watched row hides the text.
         #expect(p.h.deps.registry.watchAdd(s2, .white))
         await p.settle()

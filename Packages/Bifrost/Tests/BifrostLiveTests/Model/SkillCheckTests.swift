@@ -21,40 +21,45 @@ private func fields(_ text: String) throws -> [String: SkillField] {
 @Suite("Skill check")
 struct SkillCheckTests {
     @Test func readsPlainDoubleQuotedAndSingleQuotedValues() throws {
-        #expect(try fields("---\ndescription: \"say \\\"hi\\\"\"\n---\n")["description"]
-            == .text("say \"hi\""))
-        #expect(
-            try fields("---\ndescription: \"a \\\\ b\"\n---\n")["description"] == .text("a \\ b"))
-        #expect(try fields("---\ndescription: 'it''s'\n---\n")["description"] == .text("it's"))
-        #expect(try fields("---\ndescription: plain text\n---\n")["description"]
-            == .text("plain text"))
-        #expect(try fields("---\nargument-hint: \"[path]\"\n---\n")["argument-hint"]
-            == .text("[path]"))
+        try expectEqual(
+            fields("---\ndescription: \"say \\\"hi\\\"\"\n---\n")["description"],
+            .text("say \"hi\""))
+        try expectEqual(
+            fields("---\ndescription: \"a \\\\ b\"\n---\n")["description"], .text("a \\ b"))
+        try expectEqual(fields("---\ndescription: 'it''s'\n---\n")["description"], .text("it's"))
+        try expectEqual(
+            fields("---\ndescription: plain text\n---\n")["description"],
+            .text("plain text"))
+        try expectEqual(
+            fields("---\nargument-hint: \"[path]\"\n---\n")["argument-hint"],
+            .text("[path]"))
     }
 
     @Test func trimsTheWhiteSpaceAroundAValue() throws {
-        #expect(try fields("---\ndescription:   a b \t\n---\n")["description"] == .text("a b"))
-        #expect(try fields("---\ndescription: \u{A0}a\u{FEFF}\n---\n")["description"] == .text("a"))
+        try expectEqual(fields("---\ndescription:   a b \t\n---\n")["description"], .text("a b"))
+        try expectEqual(
+            fields("---\ndescription: \u{A0}a\u{FEFF}\n---\n")["description"], .text("a"))
     }
 
     @Test func aKeyWithNoValueIsAnEmptyText() throws {
-        #expect(try fields("---\ndescription:\n---\n")["description"] == .text(""))
-        #expect(try fields("---\ndescription: \n---\n")["description"] == .text(""))
+        try expectEqual(fields("---\ndescription:\n---\n")["description"], .text(""))
+        try expectEqual(fields("---\ndescription: \n---\n")["description"], .text(""))
     }
 
     @Test func readsABooleanFieldAsABoolean() throws {
-        #expect(try fields("---\ndisable-model-invocation: true\n---\n")["disable-model-invocation"]
-            == .flag(true))
-        #expect(try fields("---\nbackground: false\n---\n")["background"] == .flag(false))
-        #expect(try fields("---\nuser-invocable: true\n---\n")["user-invocable"] == .flag(true))
-        #expect(try fields("---\nname: true\n---\n")["name"] == .text("true"))
+        try expectEqual(
+            fields("---\ndisable-model-invocation: true\n---\n")["disable-model-invocation"],
+            .flag(true))
+        try expectEqual(fields("---\nbackground: false\n---\n")["background"], .flag(false))
+        try expectEqual(fields("---\nuser-invocable: true\n---\n")["user-invocable"], .flag(true))
+        try expectEqual(fields("---\nname: true\n---\n")["name"], .text("true"))
     }
 
     @Test func countsTheLinesOfTheFile() {
         let text = skillText([("description", "x")], bodyLines: 3)
-        #expect(SkillCheck.lines(of: text).count == 6)
-        #expect(SkillCheck.lines(of: text + "\n").count == 6)
-        #expect(SkillCheck.lines(of: text + "\n\n").count == 7)
+        expectEqual(SkillCheck.lines(of: text).count, 6)
+        expectEqual(SkillCheck.lines(of: text + "\n").count, 6)
+        expectEqual(SkillCheck.lines(of: text + "\n\n").count, 7)
         #expect(SkillCheck.lines(of: "").isEmpty)
     }
 
@@ -90,26 +95,27 @@ struct SkillCheckTests {
             ("---\ndescription: a\u{2028}b\n---\n", .notAKeyAndValue(2)),
         ])
     func doesNotParse(text: String, reason: SkillParseError) {
-        #expect(SkillCheck.parse(text) == .failure(reason))
+        expectEqual(SkillCheck.parse(text), .failure(reason))
     }
 
     @Test func aCombiningMarkDoesNotHideAQuote() throws {
         // As one Character, a quote and a combining acute accent are not a quote, and a space
         // and a combining mark are not a space. As Unicode scalars, the value still starts with
         // a quote, and ": " is still in the value.
-        #expect(try fields("---\ndescription: \"\u{301}a\"\n---\n")["description"]
-            == .text("\u{301}a"))
-        #expect(
-            SkillCheck.parse("---\ndescription: a: \u{301}b\n---\n")
-                == .failure(.needsQuotes("description")))
+        try expectEqual(
+            fields("---\ndescription: \"\u{301}a\"\n---\n")["description"],
+            .text("\u{301}a"))
+        expectEqual(
+            SkillCheck.parse("---\ndescription: a: \u{301}b\n---\n"),
+            .failure(.needsQuotes("description")))
     }
 
     @Test func mapsTheBooleanToAGroup() {
-        #expect(SkillCheck.group(["disable-model-invocation": .flag(true)]) == .calledByName)
-        #expect(SkillCheck.group(["disable-model-invocation": .flag(false)]) == .listed)
+        expectEqual(SkillCheck.group(["disable-model-invocation": .flag(true)]), .calledByName)
+        expectEqual(SkillCheck.group(["disable-model-invocation": .flag(false)]), .listed)
         #expect(SkillCheck.group([:]) == nil)
-        #expect(SkillGroup.calledByName.rawValue == "called-by-name")
-        #expect(SkillGroup.listed.rawValue == "listed")
+        expectEqual(SkillGroup.calledByName.rawValue, "called-by-name")
+        expectEqual(SkillGroup.listed.rawValue, "listed")
     }
 
     // The skills folder of the repo, as the app bundles it. A new skill, or a skill that changes
@@ -122,17 +128,18 @@ struct SkillCheckTests {
         let expected: [String: SkillGroup] = [
             "bifrost-daily-update": .calledByName, "bifrost-fix-ci": .calledByName,
             "bifrost-grill": .listed, "bifrost-hand-over": .calledByName,
-            "bifrost-humanise": .listed, "bifrost-resolve-comments": .calledByName,
+            "bifrost-humanise": .listed, "bifrost-release-notes": .listed,
+            "bifrost-resolve-comments": .calledByName,
             "bifrost-resolve-conflicts": .calledByName, "bifrost-review": .calledByName,
         ]
-        #expect(folders == expected.keys.sorted())
+        expectEqual(folders, expected.keys.sorted())
         for folder in folders {
             let text = try String(
                 contentsOf: skills.appending(path: "\(folder)/SKILL.md"), encoding: .utf8)
             switch SkillCheck.parse(text) {
             case .success(let fields):
-                #expect(SkillCheck.group(fields) == expected[folder], "\(folder)")
-                #expect(fields["name"] == .text(folder), "\(folder)")
+                expectEqual(SkillCheck.group(fields), expected[folder], "\(folder)")
+                expectEqual(fields["name"], .text(folder), "\(folder)")
             case .failure(let reason):
                 Issue.record("\(folder)/SKILL.md: \(reason.message)")
             }
@@ -174,7 +181,7 @@ struct SkillCheckTests {
         let manifest = try JSONDecoder().decode(
             JSONValue.self,
             from: Data(contentsOf: plugin.appending(path: ".claude-plugin/plugin.json")))
-        #expect(manifest.fields?["name"] == .string("bifrost"))
+        expectEqual(manifest.fields?["name"], .string("bifrost"))
         #expect(manifest.fields?["hooks"] == nil)
         #expect(!FileManager.default.fileExists(
             atPath: plugin.appending(path: "hooks/hooks.json").path(percentEncoded: false)))

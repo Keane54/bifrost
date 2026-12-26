@@ -1,6 +1,8 @@
 // When a poll starts a conflict round on a PR of the user, and the message of the merge commit
 // (docs/behaviour/reviews.md, "Merging the base branch"). The table starts from a PR with
 // conflicts, the setting on and its consent, and changes one thing in each case.
+import BifrostFoundation
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -161,11 +163,11 @@ struct ConflictRuleTests {
     ) throws {
         var inputs = try RuleInputs()
         try rule.change(&inputs)
-        #expect(inputs.startsRound == rule.starts)
+        expectEqual(inputs.startsRound, rule.starts)
     }
 
     // The merge commit names the base branch and the branch of the PR.
     @Test func theMergeMessageNamesTheBaseAndTheBranch() {
-        #expect(ConflictRule.mergeMessage(base: "main", branch: "feat") == "Merge main into feat")
+        expectEqual(ConflictRule.mergeMessage(base: "main", branch: "feat"), "Merge main into feat")
     }
 }

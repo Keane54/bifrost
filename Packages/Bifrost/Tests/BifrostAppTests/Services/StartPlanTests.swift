@@ -98,7 +98,7 @@ struct StartPlanTests {
 
     // The plugin commands run in the test home only with a test home of the development app.
     @Test func thePluginHomeIsTheTestHomeOnly() throws {
-        #expect(plan(try development(), testHome: true).pluginHome == home)
+        expectEqual(plan(try development(), testHome: true).pluginHome, home)
         #expect(plan(try development(), testHome: false).pluginHome == nil)
         for testHome in [true, false] {
             #expect(plan(try release(), testHome: testHome).pluginHome == nil)
@@ -106,10 +106,10 @@ struct StartPlanTests {
     }
 
     @Test func aTestHomeUsesTheEnvironmentPath() throws {
-        #expect(plan(try development(), testHome: true).claude == .environmentPath)
-        #expect(plan(try development(), testHome: false).claude == .loginShell)
+        expectEqual(plan(try development(), testHome: true).claude, .environmentPath)
+        expectEqual(plan(try development(), testHome: false).claude, .loginShell)
         for testHome in [true, false] {
-            #expect(plan(try release(), testHome: testHome).claude == .loginShell)
+            expectEqual(plan(try release(), testHome: testHome).claude, .loginShell)
         }
     }
 
@@ -121,8 +121,8 @@ struct StartPlanTests {
         let plan = plan(identity, testHome: true, folders: other)
         #expect(plan.testPort == nil)
         let support = "/tmp/x/Library/Application Support/Bifrost Native Dev"
-        #expect(plan.settingsFile.path == "\(support)/settings.json")
-        #expect(plan.registryFile.path == "\(support)/registry.json")
+        expectEqual(plan.settingsFile.path, "\(support)/settings.json")
+        expectEqual(plan.registryFile.path, "\(support)/registry.json")
     }
 
     // The reviews folder of the development app and the reviews
@@ -131,32 +131,33 @@ struct StartPlanTests {
         let own = "/tmp/x/.bifrost-native-dev/reviews/repos"
         let electron = "/tmp/x/.bifrost/reviews/repos"
         for identity in [try development(), try release()] {
-            #expect(plan(identity, testHome: false).branchSkipRoots == [own, electron])
+            expectEqual(plan(identity, testHome: false).branchSkipRoots, [own, electron])
         }
         // A test home also skips the folders of the real home: the claude of a test home can
         // list the real sessions.
         let roots = plan(try development(), testHome: true).branchSkipRoots
-        #expect(
-            roots == [
+        expectEqual(
+            roots,
+            [
                 own, electron, "/Users/someone/.bifrost-native-dev/reviews/repos",
                 "/Users/someone/.bifrost/reviews/repos",
             ])
-        #expect(Set(roots).count == roots.count)
+        expectEqual(Set(roots).count, roots.count)
     }
 
     // The sandbox of a request session of Reviews refuses the secret paths of the real home, also
     // with a test home.
     @Test func theRealHomeIsTheHomeOfTheUser() throws {
-        #expect(plan(try development(), testHome: true).realHome.path == "/Users/someone")
-        #expect(plan(try release(), testHome: false).realHome.path == "/tmp/x")
+        expectEqual(plan(try development(), testHome: true).realHome.path, "/Users/someone")
+        expectEqual(plan(try release(), testHome: false).realHome.path, "/tmp/x")
     }
 
     @Test func theStoresAreInTheDevelopmentSupportFolder() throws {
         let plan = plan(try development(), testHome: true)
         let support = "/tmp/x/Library/Application Support/Bifrost Native Dev"
-        #expect(plan.settingsFile.path == "\(support)/settings.json")
-        #expect(plan.registryFile.path == "\(support)/registry.json")
-        #expect(plan.usageAlertsFile.path == "\(support)/usage-alerts.json")
+        expectEqual(plan.settingsFile.path, "\(support)/settings.json")
+        expectEqual(plan.registryFile.path, "\(support)/registry.json")
+        expectEqual(plan.usageAlertsFile.path, "\(support)/usage-alerts.json")
     }
 
     // The services that the app makes for a test home record the notifications and have no
@@ -177,7 +178,7 @@ struct StartPlanTests {
     // support folder (docs/behaviour/updates.md).
     @Test func theReleaseNotesFollowTheHomeAndTheVariant() throws {
         let test = plan(try development(), testHome: true)
-        #expect(test.releasesFile == home.appendingPathComponent("github-releases.json"))
+        expectEqual(test.releasesFile, home.appendingPathComponent("github-releases.json"))
         #expect(!test.opensWhatsNew)
         let dev = plan(try development(), testHome: false)
         #expect(dev.releasesFile == nil)
@@ -190,7 +191,7 @@ struct StartPlanTests {
         let folders = DataFolders(identity: try release(), home: home)
         let rel = plan(try release(), testHome: false, folders: folders)
         let notes = folders.support.appendingPathComponent("release-notes.json")
-        #expect(rel.releaseNotesFile == notes)
+        expectEqual(rel.releaseNotesFile, notes)
     }
 
     // A test home records each notification and shows none, and it has no account poller, so a
@@ -220,7 +221,7 @@ struct StartPlanTests {
         let identity = try development()
         let test = plan(identity, testHome: true)
         let folders = DataFolders(identity: identity, home: URL(fileURLWithPath: "/tmp/x"))
-        #expect(test.healthLogFolder == folders.logs)
+        expectEqual(test.healthLogFolder, folders.logs)
         #expect(test.healthLogFolder.path.hasPrefix("/tmp/x/Library/Logs/"))
     }
 
@@ -229,7 +230,7 @@ struct StartPlanTests {
     @Test func noTestPortWithoutATestHome() throws {
         #expect(plan(try development(), testHome: false).testPort == nil)
         let plan = plan(try development(), testHome: true)
-        #expect(plan.testPort == "/tmp/x/.bifrost-native-dev/test.sock")
+        expectEqual(plan.testPort, "/tmp/x/.bifrost-native-dev/test.sock")
     }
 
     // A Release build never has a test port, also when a caller says that it has a test home.
@@ -269,7 +270,7 @@ struct StartPlanTests {
         }
         // Only the development identity with a test home that is not the real home, and its own
         // folders, has a test port.
-        #expect(ports == ["/tmp/x/.bifrost-native-dev/test.sock"])
+        expectEqual(ports, ["/tmp/x/.bifrost-native-dev/test.sock"])
     }
 
     // The shared home is the home that the plan gets (the resolved home), for each identity,
@@ -279,12 +280,12 @@ struct StartPlanTests {
             for home in [home, someRealHome] {
                 for testHome in [true, false] {
                     let plan = plan(identity, home: home, testHome: testHome)
-                    #expect(plan.sharedHome == home)
+                    expectEqual(plan.sharedHome, home)
                 }
             }
         }
         let plan = plan(try development(), testHome: true)
-        #expect(plan.sharedHome.path == "/tmp/x")
+        expectEqual(plan.sharedHome.path, "/tmp/x")
     }
 
     // A test home gives no real shared path: the plan and the services give each shared path
@@ -296,11 +297,11 @@ struct StartPlanTests {
         let services = AppServices(
             plan: plan, home: home, environment: [:], processes: FakeProcessInspector(),
             speechEngine: { _ in FakeSpeechEngine() })
-        #expect(services.sharedState == SharedClaudeState(home: plan.sharedHome))
-        let paths = Mirror(reflecting: services.sharedState).children.compactMap {
-            ($0.value as? URL)?.path
-        }
-        #expect(paths.count == 10)
+        expectEqual(services.sharedState, SharedClaudeState(home: plan.sharedHome))
+        let fields = Mirror(reflecting: services.sharedState).children
+        let paths = fields.compactMap { ($0.value as? URL)?.path }
+        // Each field is a path, so none of them gets past the checks below.
+        #expect(!paths.isEmpty && paths.count == fields.count)
         for path in paths {
             #expect(path.hasPrefix("/tmp/x/"), "\(path)")
             #expect(!path.hasPrefix(someRealHome.path), "\(path)")
@@ -314,9 +315,9 @@ struct StartPlanTests {
         let other = DataFolders(identity: try release(), home: home)
         for folders in [nil, other] {
             let plan = plan(try development(), testHome: true, folders: folders)
-            #expect(plan.uiStateFile.path == "\(support)/ui-state.json")
-            #expect(plan.windowStateFile.path == "\(support)/window-state.json")
-            #expect(plan.unsentTextFile.path == "\(support)/unsent-text.json")
+            expectEqual(plan.uiStateFile.path, "\(support)/ui-state.json")
+            expectEqual(plan.windowStateFile.path, "\(support)/window-state.json")
+            expectEqual(plan.unsentTextFile.path, "\(support)/unsent-text.json")
         }
     }
 
@@ -327,9 +328,9 @@ struct StartPlanTests {
         let other = DataFolders(identity: try release(), home: home)
         for folders in [nil, other] {
             let plan = plan(try development(), testHome: true, folders: folders)
-            #expect(plan.runFolder.path == "/tmp/x/.bifrost-native-dev/run")
+            expectEqual(plan.runFolder.path, "/tmp/x/.bifrost-native-dev/run")
         }
-        #expect(plan(try release(), testHome: false).runFolder.path == "/tmp/x/.bifrost/run")
+        expectEqual(plan(try release(), testHome: false).runFolder.path, "/tmp/x/.bifrost/run")
     }
 }
 
@@ -389,8 +390,8 @@ struct StartPlanBranchTests {
         #expect(runner.calls.isEmpty)
 
         try makeRepo(control)
-        #expect(try await deps.readBranch(control) == "main")
-        #expect(runner.calls.count == 1)
+        try await expectEqual(deps.readBranch(control), "main")
+        expectEqual(runner.calls.count, 1)
     }
 
     // The Electron reviews folder and the reviews folder of the development app.

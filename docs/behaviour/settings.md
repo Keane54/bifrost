@@ -40,6 +40,10 @@ Closing the window first ends the edit of the field you're in, waits for the sav
 of Reset all keys, come up in Bifrost's own dialog over this window, and until you've answered,
 nothing behind the dialog takes a key and the window doesn't close.
 
+When Bifrost can't save the settings at all, since the file couldn't be read or copied as Bifrost
+started ("Loading a file" in [stores.md](stores.md)), every page says at its top that changes are
+lost when Bifrost quits, and that the Event log has the reason.
+
 ## How it looks
 
 Settings has the look of every rebuilt window ("The rebuilt windows and panels" in
@@ -70,7 +74,7 @@ what you've added.
 | Alerts | The macOS notification, the sound, the row flash and the escalation time |
 | Keyboard | The table of the keys (`docs/behaviour/keys.md`) |
 | Sessions | Live details, the poll interval, account usage, the slash commands and the skills |
-| Pull requests | Watch GitHub, what Bifrost does by itself, its commits, the review requests, the agent, and the copies on this Mac |
+| Pull requests | Watch GitHub, what Bifrost does by itself, its commits, the review requests, Huginn, and the copies on this Mac |
 | Daily update | When it comes, how it's written, what goes in it and the work areas |
 | Modules | The installed modules and their daily cap, Slack and Developer mode |
 
@@ -83,8 +87,8 @@ it, the section stays and says why at the top.
 While Live details or Claude Code needs your attention, Sessions has an amber sign beside its name,
 and the Settings gear of the side bar has its square ("The warning dot" in `live.md`).
 
-"What Bifrost does by itself" starts with one sentence that adds up its four settings, such as
-"On your own pull requests, Bifrost fixes failing CI without asking." (`AutomaticWork`).
+"Automatic work" starts with one sentence that adds up its four settings, such as "On your own pull
+requests, Bifrost fixes failed checks without asking." (`AutomaticWork`).
 
 This page covers the rows of Bifrost itself, the slash commands and Modules in full. The others
 have their own pages: the keys in `docs/behaviour/keys.md` ("Changing a key"), the pull requests in
@@ -111,23 +115,24 @@ The label is the one thing that names a row, and `GeneralRow` holds each one exa
 | Panel transparency | Appearance | A menu from "0% (solid)" to 50%, in steps of 5 |
 | Animated background | Appearance | On or off, with the hint "Slowly shifting colours behind the panels. Turn it off to save battery." |
 | macOS notification | Alerts | On or off |
-| Sound for a red box | Alerts | On or off |
+| Sound for red alerts | Alerts | On or off |
 | Row flash | Alerts | On or off |
 | Escalation time | Alerts | Minutes from 0 to 120, where 0 turns escalation off |
 | Poll interval | Sessions | A menu: 1, 2, 3, 5 or 10 seconds |
-| Account usage from Anthropic | Sessions | On or off, with the hint "Shows usage from all your devices. Bifrost reads your Claude Code login from the Keychain. macOS may ask you to allow this." It's off until you turn it on, here or in the Setup dialog. When it can't read your login, the reason shows under the row (`AccountUsageProblem`, in [usage.md](usage.md), "What each answer does") |
+| Account usage from Anthropic | Sessions | On or off, with the hint "Usage from all your devices. Reads the Claude Code login from the Keychain, macOS may ask to allow this." It's off until you turn it on, here or in the Setup dialog. When it can't read your login, the reason shows under the row (`AccountUsageProblem`, in [usage.md](usage.md), "What each answer does") |
 
 A few rows need more than their control to explain them:
 
-- The two app menus only list apps that are installed on this Mac. Bifrost looks for them when
-  General opens, and again whenever you change the Terminal app, because the list for "Open
+- The two app menus only list apps that are installed on this Mac. Bifrost looks for them each time
+  Settings opens, and again whenever you change the Terminal app, because the list for "Open
   project" ends with the chosen terminal app. A saved app that isn't installed any more stays in
   its menu with "(not installed)" after its name, such as "Ghostty (not installed)".
 - Finder is never a choice for "Open project". A settings file that still names Finder, from an
   older version, shows Automatic.
 - The font menu offers SF Mono, Menlo, Monaco and Courier New, and a family you pick there saves
   straight away. A typed family is trimmed and checked first, and a bad one gets "Use 1 to 64
-  characters, without quotes or ; { } < >."
+  characters, without quotes or ; { } < >." While this Mac doesn't have the family, a line under
+  the row says so, as the terminal shows SF Mono instead.
 - Display mode isn't a setting, because the window keeps its own mode in window-state.json. The row
   shows the main window's mode and follows a change from the View menu, the Fullscreen key or the
   green button. Picking a mode in the row changes the window the same way the View menu does.
@@ -143,12 +148,14 @@ A few rows need more than their control to explain them:
 
 The search reads the name of every section and row, the line under it, its choices, and other words
 people use for the same thing (`SettingsRowText.swift`), so "voice" finds the examples of your
-updates. It also finds each shortcut by its name or its key, each slash command, skill and module,
-and four things that aren't settings but are looked for here: the Event log, Performance, the
-Overview's settings and the Usage HUD, which open their own panels.
+updates, and "agent" and "Claude" find the rows of Huginn. It also finds each shortcut by
+its name or its key, each slash command, skill and module, and four things that aren't settings but
+are looked for here: the Event log, Performance, the Overview's settings and the Usage HUD, which
+open their own panels.
 
 - A question works, since words such as "why" and "my" don't count: "why isn't it fixing my CI"
-  finds Fix failing CI. So do another ending ("notifications") and one wrong letter.
+  finds Fix failed checks automatically. So do another ending ("notifications") and one wrong
+  letter.
 - Every other word has to fit. When nothing fits them all, you get what fits the most.
 - A name beats another word for it, and that beats a hint, a choice or the name of the section.
   Results that fit much worse than the best one are left out.
@@ -212,7 +219,7 @@ the sidebar is a new start.
 | From | It opens |
 | --- | --- |
 | Reviews, and the review window | Watch GitHub while it's off, else the row about handling comments |
-| The line about failing CI in the review window | Fix failing CI automatically |
+| The line about failing CI in the review window | Fix failed checks automatically |
 | Daily update | The Daily update section |
 | Choose channels… of a module | Slack |
 | Help > Keyboard Shortcuts | Keyboard |
@@ -263,43 +270,44 @@ A draft that saves empties its field before its save counts as finished, so a se
 adds the same command twice. A draft that you've just sent with Enter is still saving, so the close
 waits for that save instead of starting another, and if it fails the draft is there for the next
 one. A draft with nothing but spaces has nothing to save. Typing in the field clears the reason of a
-refused draft. A draft stays when you go to another section and while the window is closed, until
-Bifrost quits.
+refused draft. Esc empties the field and adds nothing, and only closes Settings once there's nothing
+in it. A draft stays when you go to another section and while the window is closed, until Bifrost
+quits.
 
-Other text fields save when you leave them or press Enter, such as the terminal font family, and
-Esc puts back the saved value. The text is trimmed first. If the trimmed text is the value that's
-already saved, nothing is saved and the field shows the saved value again. An empty field still
-tries to save, so that you see why it's refused (`DraftRule`). A number field refuses text that
-isn't a whole number in the range of its row before anything saves, with "Enter a whole number
-from 0 to 32." or the range of that row. A refused text stays in its field with the reason under
-it, so you can put it right rather than type it again. The caps of the modules do the same.
+Other text fields save when you leave them or press Enter, such as the terminal font family, and Esc
+puts back the saved value. In a field of many lines, such as an example of the Daily update, Undo in
+the field brings back what Esc took away. With nothing typed, Esc closes Settings. The text is
+trimmed first. If the trimmed text is the value that's already saved, nothing is saved and the field
+shows the saved value again. An empty field still tries to save, so that you see why it's refused
+(`DraftRule`). A number field refuses text that isn't a whole number in the range of its row before
+anything saves, with "Enter a whole number from 0 to 32." or the range of that row. A refused text
+stays in its field with the reason under it, so you can put it right rather than type it again. In a
+row with several fields, such as the terminal font, the reason stays until that field is put right
+or given up, whatever the others save. A text whose write failed is marked in the same way. The caps
+of the modules do the same, and when the close stops at one, its module opens.
 
 ## When a setting changes
 
 Most settings need nothing more than the save to take effect. The window applies its look, the
-Interface scale, the snap distance, the panel transparency, the animated background and the
-terminal font of the chats included, every time the settings change, and the Overviews take Row
-flash at the same time. The registry follows the escalation time and the poll interval on its
-own. A few settings reach further, into macOS or into a part of the app that has to start, stop or
-rebuild something, and that work is the effect of the change (`SettingsEffects`). Bifrost compares
-the settings before and after each change and runs one effect for each of these settings that
-changed, always in this order:
+Interface scale, the snap distance, the panel transparency, the animated background and the terminal
+font of the chats included, every time the settings change, and the Overviews take Row flash at the
+same time. The registry follows the escalation time and the poll interval on its own, and Reviews
+follows its settings (`ReviewsParts`). A few settings reach further, into macOS or into a part of
+the app that has to start, stop or rebuild something, and that work is the effect of the change
+(`SettingsEffects`). Bifrost compares the settings before and after each change and runs one effect
+for each of these settings that changed, always in this order:
 
 | Order | Setting | Effect |
 | --- | --- | --- |
 | 1 | Start at login | The login item is registered or removed, as described below |
-| 2 | The key of Close Panel, Fullscreen or Settings | The menu is built again, so it shows the new key |
-| 3 | Interface scale | Nothing more: the window already applies the new scale with the rest of its look |
-| 4 | Account usage from Anthropic | The account usage poll starts or stops |
-| 5 | Watch GitHub | The Reviews watcher starts or stops |
-| 6 | Show team requests, or Repositories to ignore | The Reviews rows are built again |
-| 7 | GitHub poll interval | The next Reviews poll is planned with the new interval |
-| 8 | Address comments on my PRs automatically | The automatic handling turns on or off |
-| 9 | Check for updates automatically | The updater's automatic checks and downloads turn on or off |
+| 2 | The key of Close Panel, Fullscreen, Settings or Open PR Workspace | The menu is built again, so it shows the new key |
+| 3 | Account usage from Anthropic | The account usage poll starts or stops |
+| 4 | Check for updates automatically | The updater's automatic checks and downloads turn on or off |
 
-Only the keys of Close Panel, Fullscreen and Settings rebuild the menu, because they're the only
-keys the menu shows. Every other key change goes straight to the key handling of the window. A key
-that's stored but reads the same as before, such as a slot set to its own default, changes nothing.
+Only the keys of Close Panel, Fullscreen, Settings and Open PR Workspace rebuild the menu, because
+they're the only ones it shows that you can change. Every other key change goes straight to the key
+handling of the window. A key that's stored but reads the same as before, such as a slot set to its
+own default, changes nothing.
 
 Opening the settings when Bifrost starts runs no effects, since nothing has changed yet. Instead,
 the menu takes the stored keys and the updater takes Check for updates automatically as the
@@ -386,11 +394,11 @@ and a Release app whose host has gone missing "This copy of Bifrost is missing i
 download Bifrost again to use modules."
 
 Only one copy of Bifrost at a time runs modules on a support folder (`Modules/.lock` in
-`docs/behaviour/stores.md`). A second one shows "Modules were running in another copy of Bifrost
-when this one opened. Quit that one if it's still open, then open this one again to use them here."
-When Bifrost can't take that lock at all it shows "Modules are off, because Bifrost couldn't check
-whether another copy is running them. Quit any other copy, then open this one again." and then the
-reason, such as "Cannot lock /path/Modules/.lock: Permission denied."
+`docs/behaviour/stores.md`). A second one shows "Modules are in use by another copy of Bifrost. Quit
+that copy, then reopen this one." When Bifrost can't take that lock at all it shows "Modules are
+off, because Bifrost couldn't check whether another copy is running them. Quit any other copy, then
+open this one again." and then the reason, such as "Cannot lock /path/Modules/.lock: Permission
+denied."
 
 In all four cases the reason is at the top of the section, a module's panel in a saved layout gives
 the same one, and Bifrost never opens or creates the files described below, apart from
@@ -450,8 +458,9 @@ With the host there, the installed modules come first, whether Developer mode is
 - A module that asks for permissions or module jobs has an arrow at the left of its row, which
   opens the same Permissions and Module jobs groups a dev module's row has (below). An installed
   module has no sample data switch.
-- Remove takes the module off the list, closes its panels and forgets everything Bifrost kept for
-  it, its version folders included. Installing it again asks for everything.
+- Remove asks you to confirm, by the module's name, then takes the module off the list, closes its
+  panels and forgets everything Bifrost kept for it, its version folders included. Installing it
+  again asks for everything.
 
 ### The cap for all modules
 
@@ -493,9 +502,11 @@ Why the last Connect didn't work shows under the button in the error line's look
 connect, as Allow wasn't pressed.", "Slack didn't connect in time, so try again.", "Bifrost couldn't
 reach Slack, so check your connection and try again.", "Slack gave Bifrost more access than it
 asked for, so Bifrost disconnected straight away.", "Bifrost couldn't save the Slack sign-in in
-your keychain, so it didn't connect." or, with Slack's own error code, "Slack didn't connect
-(\<code\>)." A Disconnect the keychain stopped says "Couldn't disconnect, the keychain didn't open.
-Try again." and leaves Disconnect there, as Slack is still connected.
+your keychain, so it didn't connect.", "Token rotation is off in your Slack app, so turn it on and
+connect again." or, with Slack's own error code, "Slack didn't connect (\<code\>)." Connect,
+Disconnect and the buttons that change the app are off while a Disconnect waits on Slack. A
+Disconnect the keychain stopped says "Couldn't disconnect, the keychain didn't open. Try again." and
+leaves Disconnect there, as Slack is still connected.
 
 At the foot of the group, "Use your own Slack app" opens with an arrow. It's for a Slack app you've
 made for your own workspace, which reads at Slack's usual limits rather than the ones Slack gives
@@ -513,7 +524,8 @@ change does, and the field and buttons are off while a change waits on Slack.
   them." under the buttons until the field changes. Bifrost's own client ID goes as Use Bifrost's
   app does.
 - A change that doesn't go through, as when the keychain stops the Disconnect, keeps what you typed,
-  so you can try again. Once the app is in use the field shows its ID.
+  so you can try again. Once the app is in use the field shows its ID. An ID you typed and never
+  used goes when Settings closes, as the field would look as if that app was in use.
 - The client ID goes into `slack.json`, whether or not Slack's connected, and there's no client
   secret anywhere, as the sign-in is PKCE.
 
@@ -570,12 +582,12 @@ Developer mode comes last:
   changed, while the module's module jobs permission is off, as an Allow there would still leave
   it off.
 - A module that asks for module jobs also has a Module jobs group, headed with how many it's
-  started today, such as "3 of 50 today". It has a Model pick, which is Default, Opus, Sonnet or
-  Haiku with the New session dialog's labels, and a Daily cap field that takes a whole number from
-  1 to 500 and ignores anything else. Until you change them, the model and the cap follow the
+  started today, such as "3 of 50 today". It has a Model pick, which is Default, Fable, Opus, Sonnet
+  or Haiku with the New session dialog's labels, and a Daily cap field that takes a whole number
+  from 1 to 500 and ignores anything else. Until you change them, the model and the cap follow the
   module's `suggests` as you last allowed it, then the standard 50 a day.
-- Remove also forgets what Bifrost kept for the module: its permissions, its job settings, its
-  storage and its job folder.
+- Remove asks you to confirm, by the module's name, as it also forgets what Bifrost kept for the
+  module: its permissions, its job settings, its storage and its job folder.
 
 Turning Developer mode off stops every module that was loaded from a folder and closes its panels,
 but Bifrost keeps the list of folders, so they come back when you turn it on again (user decision,
@@ -586,19 +598,19 @@ in the support folder, and the installed modules in `Modules/installed.json`
 ### How the section is wired
 
 Settings knows nothing about how modules run. The shell makes Heimdall's module hub with the window
-and hands the section its links (`ModulesLinks`, built by `Shell.moduleLinks`): whether there's a
-host, the installed rows with their update states and the dev rows, each with their permissions and
-job settings, the folder pickers, the install dialog, Install, Load, Open, Update, Go back, Reload
-and Remove, Check for updates, the sample data and permission switches, Choose channels…, the
-cap for all modules with its count for the day, and the folder check. Slack has links of its own
-(`SlackLinks`, built by `Shell.slackLinks`), and the shell maps the account's state to the group's
-line, with the text of why the last Connect didn't work already filled in, so Settings never sees
-Heimdall's account. The shell also gives the hub Developer mode each time the settings change, and
-until the first time it does, a dev module's panel restored at launch shows no notice, so it never
-says "isn't installed or loaded" for a moment while the settings open. If Bifrost stops first, the
-hub counts Developer mode as off. A quit stops the update checks, waits for the last save of both
-lists along with the other stores, then kills every module host. Each line a module or its host
-logs reaches the Event log with the module's id in front, such as `ideas: ...`.
+and hands the section its links (`ModulesLinks`, built by `ShellModules.settingsLinks`): whether
+there's a host, the installed rows with their update states and the dev rows, each with their
+permissions and job settings, the folder pickers, the install dialog, Install, Load, Open, Update,
+Go back, Reload and Remove, Check for updates, the sample data and permission switches, Choose
+channels…, the cap for all modules with its count for the day, and the folder check. Slack has links
+of its own (`SlackLinks`, built by `ShellModules.slackLinks`), and `HeimdallRows` maps the account's
+state to the group's line, with the text of why the last Connect didn't work already filled in, so
+Settings never sees Heimdall's account. The shell also gives the hub Developer mode each time the
+settings change, and until the first time it does, a dev module's panel restored at launch shows no
+notice, so it never says "isn't installed or loaded" for a moment while the settings open. If
+Bifrost stops first, the hub counts Developer mode as off. A quit stops the update checks, waits for
+the last save of both lists along with the other stores, then kills every module host. Each line a
+module or its host logs reaches the Event log with the module's id in front, such as `ideas: ...`.
 
 What the two files have to hold, how installs, updates and loads check them, how a module's panels
 run and what they say when something goes wrong are in `docs/behaviour/modules.md`.

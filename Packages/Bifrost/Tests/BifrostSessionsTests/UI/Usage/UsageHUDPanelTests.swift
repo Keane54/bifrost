@@ -289,40 +289,41 @@ struct UsageHUDPanelTests {
         #expect(f.panels.body(for: .eventLog) == nil)
         #expect(host.rootView.hud === f.hud)
         // No source yet.
-        #expect(f.hud.content.bars.map(\.label) == ["5-hour limit", "7-day limit"])
-        #expect(f.hud.content.bars.map(\.percentText) == ["-", "-"])
-        #expect(f.hud.content.bars.map(\.detail) == ["No data", "No data"])
-        #expect(f.hud.content.source.sentence == "No usage data yet.")
+        expectEqual(f.hud.content.bars.map(\.label), ["5-hour limit", "7-day limit"])
+        expectEqual(f.hud.content.bars.map(\.percentText), ["-", "-"])
+        expectEqual(f.hud.content.bars.map(\.detail), ["No data", "No data"])
+        expectEqual(f.hud.content.source.sentence, "No usage data yet.")
         // The usage line of a session. Above 70 % is raised, and 90 % and more is high.
         let changes = Mutex(0)
         withObservationTracking { _ = f.hud.content } onChange: { changes.withLock { $0 += 1 } }
         f.pushSession(
             fiveHour: RateWindow(usedPercent: 42.4, resetsAt: start + 7_500_000),
             sevenDay: RateWindow(usedPercent: 91, resetsAt: start + 176_400_000))
-        #expect(changes.withLock { $0 } == 1)
+        expectEqual(changes.withLock { $0 }, 1)
         var bars = f.hud.content.bars
-        #expect(bars.map(\.percentText) == ["42%", "91%"])
-        #expect(bars.map(\.fill) == [0.42, 0.91])
-        #expect(bars.map(\.level) == [.normal, .high])
-        #expect(bars.map(\.colour) == [ThemeTokens.usage, ThemeTokens.usageHigh])
-        #expect(
-            bars.map(\.detail) == [
+        expectEqual(bars.map(\.percentText), ["42%", "91%"])
+        expectEqual(bars.map(\.fill), [0.42, 0.91])
+        expectEqual(bars.map(\.level), [.normal, .high])
+        expectEqual(bars.map(\.colour), [ThemeTokens.usage, ThemeTokens.usageHigh])
+        expectEqual(
+            bars.map(\.detail),
+            [
                 "Resets in 2 h 05 min (14:05)", "Resets in 2 d 1 h (Sat 13:00)",
             ])
-        #expect(f.hud.content.source.sentence == "From a1b2c3d4, 0 s ago.")
+        expectEqual(f.hud.content.source.sentence, "From a1b2c3d4, 0 s ago.")
         // The time moves each 30 s.
         withObservationTracking { _ = f.hud.content } onChange: { changes.withLock { $0 += 1 } }
         await f.nextTick()
-        #expect(changes.withLock { $0 } == 2)
-        #expect(f.hud.content.source.sentence == "From a1b2c3d4, 30 s ago.")
+        expectEqual(changes.withLock { $0 }, 2)
+        expectEqual(f.hud.content.source.sentence, "From a1b2c3d4, 30 s ago.")
         await f.nextTick()
-        #expect(f.hud.content.source.sentence == "From a1b2c3d4, 1 min ago.")
+        expectEqual(f.hud.content.source.sentence, "From a1b2c3d4, 1 min ago.")
         // The account values win over the session values.
         await f.startPoller()
         bars = f.hud.content.bars
-        #expect(bars.map(\.percentText) == ["10%", "95%"])
-        #expect(bars.map(\.level) == [.normal, .high])
-        #expect(f.hud.content.source.sentence == "From your Anthropic account, updated 0 s ago.")
+        expectEqual(bars.map(\.percentText), ["10%", "95%"])
+        expectEqual(bars.map(\.level), [.normal, .high])
+        expectEqual(f.hud.content.source.sentence, "From your Anthropic account, updated 0 s ago.")
         // The HUD lays out in a frame. A released body stops the time, and a new body is a new
         // host.
         f.frame.addSubview(host)
@@ -342,13 +343,13 @@ struct UsageHUDPanelTests {
         _ = try f.body()
         f.pushSession(
             fiveHour: nil, sevenDay: RateWindow(usedPercent: 12, resetsAt: start + 176_400_000))
-        #expect(f.hud.content.bars.map(\.label) == ["7-day limit"])
-        #expect(f.hud.content.bars.map(\.percentText) == ["12%"])
-        #expect(f.hud.content.source.sentence == "From a1b2c3d4, 0 s ago.")
+        expectEqual(f.hud.content.bars.map(\.label), ["7-day limit"])
+        expectEqual(f.hud.content.bars.map(\.percentText), ["12%"])
+        expectEqual(f.hud.content.source.sentence, "From a1b2c3d4, 0 s ago.")
         await f.startPoller()
-        #expect(f.hud.content.bars.map(\.label) == ["7-day limit"])
-        #expect(f.hud.content.bars.map(\.percentText) == ["30%"])
-        #expect(f.hud.content.source.sentence == "From your Anthropic account, updated 0 s ago.")
+        expectEqual(f.hud.content.bars.map(\.label), ["7-day limit"])
+        expectEqual(f.hud.content.bars.map(\.percentText), ["30%"])
+        expectEqual(f.hud.content.source.sentence, "From your Anthropic account, updated 0 s ago.")
     }
 
     // The first answer shows the spend with no notice, and a higher one after it brings the notice.
@@ -358,17 +359,17 @@ struct UsageHUDPanelTests {
         let f = HUDFixture(answers: [spent(1000), spent(1234)])
         defer { f.close() }
         let host = try f.body()
-        #expect(f.hud.extraUsage == ExtraUsageView(value: "-", detail: "Unavailable"))
+        expectEqual(f.hud.extraUsage, ExtraUsageView(value: "-", detail: "Unavailable"))
         await f.startPoller()
-        #expect(
-            f.hud.extraUsage
-                == ExtraUsageView(
-                    value: "$10.00 of $50.00", detail: "$40.00 left this billing period"))
+        expectEqual(
+            f.hud.extraUsage,
+            ExtraUsageView(
+                value: "$10.00 of $50.00", detail: "$40.00 left this billing period"))
         f.clock.advance(by: .seconds(61))
         f.poller.hudOpened()
         await f.pollEnded()
-        #expect(f.hud.extraUsage.notice == "Extra credits used since 12:00")
-        #expect(f.hud.extraUsage.value == "$12.34 of $50.00")
+        expectEqual(f.hud.extraUsage.notice, "Extra credits used since 12:00")
+        expectEqual(f.hud.extraUsage.value, "$12.34 of $50.00")
         f.frame.addSubview(host)
         host.frame = f.frame.bounds
         let link = try await f.link(in: host)
@@ -377,7 +378,7 @@ struct UsageHUDPanelTests {
         #expect(f.window.makeFirstResponder(link))
         #expect(f.window.firstResponder === link)
         link.performClick(nil)
-        #expect(f.opened.values.map(\.absoluteString) == ["https://claude.ai/settings/usage"])
+        expectEqual(f.opened.values.map(\.absoluteString), ["https://claude.ai/settings/usage"])
     }
 
     // In a frame that's too low for everything the strip and the limits stay on top and only the
@@ -395,7 +396,7 @@ struct UsageHUDPanelTests {
         let scroll = try #require(try await f.link(in: host).enclosingScrollView)
         let top = scroll.frame(in: host).minY
         #expect(top > 20)
-        #expect((top > 100) == limitsStay)
+        expectEqual((top > 100), limitsStay)
     }
 
     // At its first size the panel shows everything after a rise, with no scrolling.
@@ -419,7 +420,7 @@ struct UsageHUDPanelTests {
         let whole = try await f.link(in: wide).frame(in: wide)
         let narrow = try f.show(NSSize(width: 198, height: 400))
         let link = try await f.link(in: narrow).frame(in: narrow)
-        #expect(link.size == whole.size)
+        expectEqual(link.size, whole.size)
         #expect(abs((198 - link.maxX) - (420 - whole.maxX)) < 1)
     }
 
@@ -430,7 +431,7 @@ struct UsageHUDPanelTests {
             defer { f.close() }
             f.pushSession(
                 fiveHour: RateWindow(usedPercent: 42, resetsAt: start + 7_500_000), sevenDay: nil)
-            #expect(f.hud.content.source.name == "From \(name)")
+            expectEqual(f.hud.content.source.name, "From \(name)")
             let host = try f.show(NSSize(width: 260, height: 260))
             let image = try #require(Snapshot.image(of: host, background: .black))
             func part(_ x: Int, _ width: Int) throws -> [UInt8] {
@@ -442,7 +443,7 @@ struct UsageHUDPanelTests {
         let short = try strip("storefront")
         let long = try strip("storefront-checkout-with-a-name-that-goes-on")
         #expect(short.name != long.name)
-        #expect(short.age == long.age)
+        expectEqual(short.age, long.age)
         #expect(Set(short.age).count > 8)
     }
 
@@ -462,10 +463,10 @@ struct UsageHUDPanelTests {
             return manageLink(in: host) != nil && labels(in: host).contains(source)
         }
         let labels = labels(in: host)
-        #expect(labels.filter { $0.contains("Anthropic account") } == [source])
+        expectEqual(labels.filter { $0.contains("Anthropic account") }, [source])
         #expect(!labels.contains("0 s ago"))
         let extra = "Extra usage, $10.00 of $50.00, $40.00 left this billing period"
-        #expect(labels.filter { $0.contains("left this billing period") } == [extra])
+        expectEqual(labels.filter { $0.contains("left this billing period") }, [extra])
         #expect(labels.contains("Manage usage"))
     }
 
@@ -522,14 +523,14 @@ struct UsageHUDPanelTests {
         let f = HUDFixture()
         defer { f.close() }
         await f.startPoller()
-        #expect(f.fetcher.fetches == 1)
+        expectEqual(f.fetcher.fetches, 1)
         // More than a minute after the first poll, so the poller polls when the HUD asks.
         f.clock.advance(by: .seconds(61))
         let host = try f.body()
         #expect(f.poller.pollTask == nil)
         f.frame.addSubview(host)
         await f.pollEnded()
-        #expect(f.fetcher.fetches == 2)
+        expectEqual(f.fetcher.fetches, 2)
         #expect(!host.acceptsFirstResponder)
         #expect(!host.canBecomeKeyView)
         _ = f.window.makeFirstResponder(host)
@@ -551,14 +552,14 @@ struct UsageHUDPanelTests {
         // The frame comes back from the side bar.
         f.frame.isHidden = false
         await f.pollEnded()
-        #expect(f.fetcher.fetches == 2)
+        expectEqual(f.fetcher.fetches, 2)
         // Another tab of the frame becomes active, then the tab of the HUD again.
         f.clock.advance(by: .seconds(61))
         host.removeFromSuperview()
         #expect(f.poller.pollTask == nil)
         f.frame.addSubview(host)
         await f.pollEnded()
-        #expect(f.fetcher.fetches == 3)
+        expectEqual(f.fetcher.fetches, 3)
     }
 
     // A click on a usage notification shows the window, then opens the Usage HUD. The canvas then
@@ -575,9 +576,9 @@ struct UsageHUDPanelTests {
             if let f, let body = f.panels.body(for: panel) { f.frame.addSubview(body) }
         }
         f.panels.notificationClicked()
-        #expect(calls.values == [.showWindow, .open(.usageHud)])
+        expectEqual(calls.values, [.showWindow, .open(.usageHud)])
         await f.pollEnded()
-        #expect(f.fetcher.fetches == 2)
+        expectEqual(f.fetcher.fetches, 2)
     }
 
     // A new answer of the poller reaches the view through Observation, also with no change of
@@ -589,8 +590,8 @@ struct UsageHUDPanelTests {
         let changes = Mutex(0)
         withObservationTracking { _ = f.hud.content } onChange: { changes.withLock { $0 += 1 } }
         await f.startPoller()
-        #expect(changes.withLock { $0 } == 1)
-        #expect(f.hud.content.bars.map(\.percentText) == ["10%", "95%"])
+        expectEqual(changes.withLock { $0 }, 1)
+        expectEqual(f.hud.content.bars.map(\.percentText), ["10%", "95%"])
     }
 
     // With no poller (a test home, or before the start of the services), the HUD shows the
@@ -605,11 +606,11 @@ struct UsageHUDPanelTests {
             now: { Date(timeIntervalSince1970: Double(start) / 1000) }, zone: .gmt)
         let host = try #require(panels.body(for: .usageHud) as? UsageHUDHost)
         defer { panels.releaseBody(for: .usageHud) }
-        #expect(panels.hud.content.source.sentence == "No usage data yet.")
+        expectEqual(panels.hud.content.source.sentence, "No usage data yet.")
         f.pushSession(
             fiveHour: RateWindow(usedPercent: 42, resetsAt: start + 7_500_000),
             sevenDay: RateWindow(usedPercent: 12, resetsAt: start + 176_400_000))
-        #expect(panels.hud.content.bars.map(\.percentText) == ["42%", "12%"])
+        expectEqual(panels.hud.content.bars.map(\.percentText), ["42%", "12%"])
         f.frame.addSubview(host)
         panels.windowShown()
         #expect(f.poller.pollTask == nil)
@@ -632,10 +633,10 @@ struct UsageHUDPanelTests {
         #expect(f.poller.pollTask == nil)
         f.frame.isHidden = false
         await f.pollEnded()
-        #expect(f.fetcher.fetches == 2)
+        expectEqual(f.fetcher.fetches, 2)
         f.clock.advance(by: .seconds(61))
         f.panels.windowShown()
         await f.pollEnded()
-        #expect(f.fetcher.fetches == 3)
+        expectEqual(f.fetcher.fetches, 3)
     }
 }

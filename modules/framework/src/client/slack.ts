@@ -5,34 +5,32 @@
 // again by itself every 10 seconds while its page is pending, six times at most, and
 // useSlackChannels does the same while Bifrost answers too-fast as it waits for Slack's names. A
 // read that Bifrost answers with call-failed has ended, so a hook keeps what it holds with the
-// error and waits for Refresh: asking again on every update would keep a failing Slack busy for as
-// long as the panel stays open. The updates Bifrost sends when Slack connects or goes, and when the
-// user changes the module's channels or slack-read, say so, and those wake every hook, as what the
-// module can read has changed. What a hook held was read under the old access, so it goes at once,
-// before the next answer, and nothing asked before the change fills it in again. That's only what
-// these hooks keep: what the module has made of it since is the module's. Each hook makes its call
-// through orAbsent, so on a Bifrost that hasn't got the call it sends nothing and gets
-// not-available-yet, which ends the read until Refresh, as call-failed does.
+// error and takes no notice of a read's own updates: asking again on each would keep a failing
+// Slack busy for as long as the panel stays open. useSlack asks again by itself, a minute later at
+// first and then after longer and longer waits, and the others wait for Refresh. The updates
+// Bifrost sends when Slack connects or goes, and when the user changes the module's channels or
+// slack-read, say so, and those wake every hook, as what the module can read has changed. What a
+// hook held was read under the old access, so it goes at once, before the next answer, and nothing
+// asked before the change fills it in again. That's only what these hooks keep: what the module has
+// made of it since is the module's. Each hook makes its call through orAbsent, so on a Bifrost that
+// hasn't got the call it sends nothing and gets not-available-yet, which ends the read until
+// Refresh.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { BifrostCallError, Json, SlackChannel, SlackPage } from './calls.ts'
 import { bifrost } from './calls.ts'
 import type { CallState } from './hooks.ts'
 import { orAbsent } from './hooks.ts'
-import { losesAccess, retryWait, wasUnasked } from './refusals.ts'
+import { failedWait, losesAccess, retries, retryWait, wasUnasked } from './refusals.ts'
 import { onSignal } from './signals.ts'
-
-// How many times useSlack asks again for a pending page, and useSlackChannels after a refusal that
-// never reached the reader, with retryWait before each, before they leave the rest to Bifrost's
-// update or the user's Refresh.
-const retries = 6
+import { inTurn } from './turns.ts'
 
 // Every call rejects with a BifrostCallError, whatever went wrong.
 const refusalOf = (error: unknown) => error as BifrostCallError
 
-// A refusal that ends the read until the user asks again: call-failed when Slack failed it, or
-// one asking again wouldn't change. Bifrost has already said the read ended, so a hook stops
-// asking by itself and an update doesn't start it again, while Refresh still does. An ask the host
-// or the call cap turned down isn't one, as whatever was waiting for Slack still is.
+// A refusal that ends the read until the user asks again: call-failed when Slack failed it, or one
+// asking again wouldn't change. Bifrost has already said the read ended, so an update doesn't start
+// it again, while Refresh still does. An ask the host or the call cap turned down isn't one, as
+// whatever was waiting for Slack still is.
 const endsTheRead = (error: BifrostCallError) => !losesAccess(error) && !wasUnasked(error)
 
 const idle = { page: null, loading: false, error: null }
@@ -91,8 +89,8 @@ type PageState = { channel: string | null; page: SlackPage | null } & CallState
  * `slack-not-connected` means the user has to connect Slack in Settings > Modules,
  * `channel-not-chosen` that they haven't ticked this channel, and `channel-not-readable` that it's
  * no longer accessible. Those and `not-allowed` clear the page, as does any change to what the
- * module can read. Any other refusal keeps it, and after `call-failed` nothing is read again until
- * Refresh, `reload()` or another channel, so offer a retry.
+ * module can read. Any other refusal keeps it. After `call-failed` it tries again by itself after a
+ * minute, and then after longer waits, up to 16 minutes, so offer a retry with `reload()` too.
  *
  * A message's `text` is in Slack's own markup, so draw it through `slackText`, and its `user` is an
  * id, which `useSlackUser` gives the name for. Keep channel ids and `ts` in storage, never the
@@ -106,9 +104,10 @@ type PageState = { channel: string | null; page: SlackPage | null } & CallState
 // says what the module can read has changed, and then the hook goes on asking after a refusal that
 // never reached the reader, as it does for a pending page. An access refusal clears it, as the
 // module can't read the channel any more. A refusal that ends the read, such as call-failed, stops
-// the asking again and the updates until Refresh, reload, another channel, or an update that says
-// what the module can read has changed, while too-fast and too-many-calls never reached the reader,
-// so the asking again goes on. A null channel reads nothing. Only the newest ask's answer counts.
+// the updates until the next ask, which is on Refresh, reload, another channel or an update that
+// says what the module can read has changed, and after call-failed once failedWait is up as well.
+// too-fast and too-many-calls never reached the reader, so the asking again goes on. A null channel
+// reads nothing. Only the newest ask's answer counts.
 export function useSlack(
   channel: string | null,
   options: { limit?: number } = {},
@@ -132,13 +131,13 @@ export function useSlack(
     let latest = 0
     let left = retries
     let timer: ReturnType<typeof setTimeout> | undefined
-    // Whether the last page Bifrost gave was pending, or what the module can read has changed since
-    // it gave one, so asking again goes on after a refusal that never reached the reader.
-    let pending = false
     // Whether the last read ended in a refusal that ends it, so an update doesn't ask again.
     let stopped = false
+    // How many reads in a row Slack has failed. A pending page in between is still waiting for the
+    // next one, so only a page that's been read, or somebody asking, starts the count again.
+    let failed = 0
     const again = () => {
-      if (!pending || left <= 0) return
+      if (left <= 0) return
       left -= 1
       timer = setTimeout(() => load(true), retryWait)
     }
@@ -146,8 +145,8 @@ export function useSlack(
       clearTimeout(timer)
       timer = undefined
       if (!retry) left = retries
+      if (changed) failed = 0
       stopped = false
-      if (changed) pending = true
       const mine = ++latest
       setState(now => {
         if (now.channel !== channel || changed) return { ...idle, channel, loading: true }
@@ -159,14 +158,13 @@ export function useSlack(
         page => {
           if (!live || mine !== latest) return
           setState({ channel, page, loading: false, error: null })
-          pending = page.pending
-          again()
+          if (page.pending) again()
+          else failed = 0
         },
         error => {
           if (!live || mine !== latest) return
           const refused = refusalOf(error)
           if (losesAccess(refused)) {
-            pending = false
             setState({ channel, page: null, loading: false, error: refused })
             return
           }
@@ -176,18 +174,21 @@ export function useSlack(
             loading: false,
             error: refused,
           }))
-          if (endsTheRead(refused)) {
-            pending = false
-            stopped = true
-          } else {
-            again()
-          }
+          stopped = endsTheRead(refused)
+          if (!stopped) again()
+          if (refused.code !== 'call-failed') return
+          timer = setTimeout(() => load(false), failedWait(failed))
+          failed += 1
         },
       )
     }
-    ask.current = () => load(false)
+    const asked = () => {
+      failed = 0
+      load(false)
+    }
+    ask.current = asked
     load(false)
-    const offRefresh = onSignal('refresh', () => load(false))
+    const offRefresh = onSignal('refresh', asked)
     const offUpdate = onSignal('update', value => {
       const named = updatedChannels(value).includes(channel)
       const changed = accessChanged(value)
@@ -298,12 +299,15 @@ export function useSlackChannels(): CallState & {
   return { ...state, reload }
 }
 
+// How a lookup went: named, or ended by a refusal that only Refresh gets past, or open when Bifrost
+// couldn't tell yet or never asked, so it's worth asking again.
+type Lookup = 'named' | 'ended' | 'open'
+
 // Names already looked up and the lookups on their way, shared by every useSlackUser in the module,
 // so a page of 30 messages from three people makes three calls rather than 30. A name that isn't
-// found isn't kept, so a later lookup asks again. A lookup gives whether it was refused in a way
-// that ends it, so a hook waits for Refresh before it asks again.
+// found isn't kept, so a later lookup asks again.
 const knownNames = new Map<string, string>()
-const lookups = new Map<string, Promise<boolean>>()
+const lookups = new Map<string, Promise<Lookup>>()
 
 // How many times what the module can read has changed. An id means nobody in particular in another
 // workspace, and somebody the module may not ask about once a channel has gone, so every name goes
@@ -340,13 +344,12 @@ function forgetNamesOnChange() {
 // A lookup can wait several seconds while Bifrost reads Slack, and the host lets a module have 32
 // calls waiting at once, so no more than four lookups go at a time, leaving room for the rest. One
 // from before a change that's still out keeps its place, as the host is still working on it.
-const mostLookups = 4
-let lookingUp = 0
-const waitingLookups: (() => void)[] = []
+const lookUpInTurn = inTurn(4)
 
-async function nameOf(id: string): Promise<boolean> {
+// A fresh lookup asks for a name that's known as well, which goes on showing until the answer.
+async function nameOf(id: string, fresh = false): Promise<Lookup> {
   forgetNamesOnChange()
-  if (knownNames.has(id)) return false
+  if (knownNames.has(id) && !fresh) return 'named'
   const shared = lookups.get(id)
   if (shared !== undefined) return shared
   const lookup = lookUp(id).finally(() => {
@@ -357,27 +360,21 @@ async function nameOf(id: string): Promise<boolean> {
   return lookup
 }
 
-async function lookUp(id: string): Promise<boolean> {
+function lookUp(id: string): Promise<Lookup> {
   const mine = access
-  if (lookingUp < mostLookups) lookingUp += 1
-  else await new Promise<void>(resolve => waitingLookups.push(resolve))
-  try {
+  return lookUpInTurn(async () => {
     // Whoever still wants the name has asked again since the change.
-    if (mine !== access) return false
-    const user = await orAbsent(bifrost.slack.user)(id)
-    if (user !== null && mine === access) {
+    if (mine !== access) return 'open'
+    try {
+      const user = await orAbsent(bifrost.slack.user)(id)
+      if (user === null || mine !== access) return 'open'
       knownNames.set(id, user.name)
       namesChanged()
+      return 'named'
+    } catch (error) {
+      return endsTheRead(refusalOf(error)) ? 'ended' : 'open'
     }
-    return false
-  } catch (error) {
-    return endsTheRead(refusalOf(error))
-  } finally {
-    // The slot goes straight to the next lookup that's waiting, so none can slip in between.
-    const next = waitingLookups.shift()
-    if (next === undefined) lookingUp -= 1
-    else next()
-  }
+  })
 }
 
 /**
@@ -394,30 +391,43 @@ async function lookUp(id: string): Promise<boolean> {
  */
 // The name of the user with this id, such as a message's author, or null while it loads, when
 // Bifrost doesn't know it or the lookup is refused. Bifrost only names someone who wrote or was
-// mentioned in one of the module's channels. A name that hasn't come is asked for again on
-// Refresh and on Bifrost's update, as a lookup can give null while Bifrost waits its turn to read
-// Slack, but after a refusal that ends it, such as call-failed, only on Refresh or an update that
-// says what the module can read has changed. That one takes every name away first, so a name that's
-// known is asked for again as well.
+// mentioned in one of the module's channels. A name that hasn't come is asked for again by itself
+// after 10 seconds, six times at most, and on Refresh and Bifrost's update, as a lookup can give
+// null while Bifrost waits its turn to read Slack. After a refusal that ends it, such as
+// call-failed, it's only on Refresh or an update that says what the module can read has changed.
+// That one takes every name away first, so a name that's known is asked for again as well, as it
+// is on Refresh, since people change theirs.
 export function useSlackUser(id: string | null): string | null {
   useEffect(() => {
     if (id === null) return
-    let live = true
+    let latest = 0
+    let left = retries
+    let timer: ReturnType<typeof setTimeout> | undefined
     let stopped = false
-    const look = () => {
+    const look = (fresh = false) => {
+      clearTimeout(timer)
       stopped = false
-      const mine = access
-      void nameOf(id).then(ended => {
-        if (live && mine === access) stopped = ended
+      const mine = ++latest
+      void nameOf(id, fresh).then(outcome => {
+        if (mine !== latest) return
+        stopped = outcome === 'ended'
+        if (outcome !== 'open' || knownNames.has(id) || left <= 0) return
+        left -= 1
+        timer = setTimeout(() => look(), retryWait)
       })
     }
+    const lookAfresh = (fresh: boolean) => {
+      left = retries
+      look(fresh)
+    }
     look()
-    const offRefresh = onSignal('refresh', look)
+    const offRefresh = onSignal('refresh', () => lookAfresh(true))
     const offUpdate = onSignal('update', value => {
-      if (asksAgain(value, stopped)) look()
+      if (asksAgain(value, stopped)) lookAfresh(false)
     })
     return () => {
-      live = false
+      latest += 1
+      clearTimeout(timer)
       offRefresh()
       offUpdate()
     }

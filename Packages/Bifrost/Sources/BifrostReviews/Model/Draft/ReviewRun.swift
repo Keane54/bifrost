@@ -46,9 +46,17 @@ package struct SavedFinding: Sendable, Equatable, Identifiable {
     package let finding: Finding
     // The text of its lines on that commit, or nil when the diff of the round didn't show them.
     package let lines: String?
+    // The finding of an earlier review that this one is, or nil.
+    package internal(set) var earlier: String?
+    // The rule of the repository that covers it (ReviewRules), or nil.
+    package internal(set) var rule: String?
     // Your text in place of the agent's, or nil.
     package var edited: String?
-    package var state: State
+    package var state: State {
+        didSet { movedToSummary = false }
+    }
+    // It has lines, but it went into the summary, as GitHub takes no comment there.
+    fileprivate(set) var movedToSummary = false
     // How it was before you did anything with it.
     fileprivate var start: State
     fileprivate var unknown = UnknownFields()
@@ -56,6 +64,9 @@ package struct SavedFinding: Sendable, Equatable, Identifiable {
     // The bug and minor findings start in the review, the nits don't.
     package init(id: String, _ finding: Finding, lines: String? = nil) {
         self.id = id
+        (earlier, rule) = (finding.earlier, finding.rule)
+        var finding = finding
+        (finding.earlier, finding.rule) = (nil, nil)
         self.finding = finding
         self.lines = lines
         start = Self.start(finding)
@@ -66,11 +77,46 @@ package struct SavedFinding: Sendable, Equatable, Identifiable {
         finding.kind == .nit ? .open : .included
     }
 
+    mutating func putInSummary() {
+        state = .drafted
+        movedToSummary = finding.place != nil
+    }
+
     // This one with the tick it starts with, whatever its kind.
     fileprivate func starting(_ state: State) -> SavedFinding {
         var one = self
         (one.start, one.state) = (state, state)
         return one
+    }
+
+    // This one with what you did to the one of an earlier review that it is. nil: it's a new one.
+    func goingOn(from old: SavedFinding?) -> SavedFinding {
+        var one = self
+        one.earlier = old?.id
+        if let old { (one.start, one.state, one.edited) = (old.start, old.state, old.edited) }
+        return one
+    }
+
+    // A rule put it with the dismissed ones and you've left it there.
+    package var isByRule: Bool { state == .dismissed && start == .dismissed }
+
+    // This one by the rules there are now. One that a rule covers is dismissed from the start, but
+    // a bug never is, and what you've done with one yourself stays.
+    func ruled(by rules: Set<String>) -> SavedFinding {
+        var one = self
+        one.rule = rule.flatMap { rules.contains($0) ? $0 : nil }
+        if isTouched { return one }
+        if one.rule != nil, finding.kind != .bug { return one.starting(.dismissed) }
+        return isByRule ? one.starting(.open) : one
+    }
+
+    // The agent says the same in a later review, about the same lines, which can have moved.
+    func isAgain(_ later: SavedFinding) -> Bool {
+        let (old, new) = (finding.place, later.finding.place)
+        return finding.body == later.finding.body
+            && (old == new
+                || old?.path == new?.path && old?.side == new?.side && lines != nil
+                    && lines == later.lines)
     }
 
     // The agent's words for it, or yours, at the same place.
@@ -86,10 +132,21 @@ package struct SavedFinding: Sendable, Equatable, Identifiable {
         edited != nil || state != start || !unknown.values.isEmpty
     }
 
-    // What goes into your draft's summary of one about the whole pull request. nil with no text.
-    package var summaryText: String? {
-        let text = Attribution.strip(current.body).trimmed()
-        return text.isEmpty ? nil : text
+    // Your draft's summary has it, and no comment does.
+    package var isInSummary: Bool {
+        state == .drafted && (finding.place == nil || movedToSummary)
+    }
+
+    // What goes into your draft's summary, with its file and line when it has those. nil with no
+    // text.
+    package var summaryText: String? { summaryText(current.body) }
+    // The same in the agent's own words.
+    package var agentsSummaryText: String? { summaryText(finding.body) }
+
+    private func summaryText(_ body: String) -> String? {
+        var said = finding
+        said.body = Attribution.strip(body).trimmed()
+        return said.body.isEmpty ? nil : said.paragraph
     }
 
     // The finding with your text, which is what a review sends.
@@ -121,7 +178,7 @@ package struct ReviewRun: Sendable, Equatable, Identifiable {
     // summary opens it again.
     package fileprivate(set) var summaryState = SavedFinding.State.open
     package var findings: [SavedFinding]
-    // True once a review of this run went.
+    // True once a review of this run went, or one of your draft on the same commit.
     package private(set) var sent = false
     private var unknown = UnknownFields()
 
@@ -169,18 +226,21 @@ package struct ReviewRun: Sendable, Equatable, Identifiable {
     // This run with what the agent says now. A finding you've done something with stays as you have
     // it, and the agent's same words for it aren't added again. The others become what the agent
     // says now and keep their tick. Whatever else there is comes in without one, so it never goes
-    // along by itself.
-    func updated(with new: ReviewRun) -> ReviewRun {
+    // along by itself. sorted: what an earlier review knows of those (SavedReview.sorted).
+    func updated(
+        with new: ReviewRun, sorted: ([SavedFinding]) -> [SavedFinding] = { $0 }
+    ) -> ReviewRun {
         var rest = findings
         func take(_ matches: (SavedFinding) -> Bool) -> SavedFinding? {
             rest.firstIndex(where: matches).map { rest.remove(at: $0) }
         }
         let yours = findings.filter(\.isTouched)
         func isYours(_ one: Finding) -> Bool { yours.contains { $0.says(one) } }
-        // The same words go first, also at another place, so another finding on the same line can't
-        // take the tick of one that's still there.
-        var old = new.findings.map { one in
-            take { $0.isTouched == isYours(one.finding) && $0.says(one.finding) }
+        // One that the agent names is that one. Then the same words go first, also at another
+        // place, so another finding on the same line can't take the tick of one that's still there.
+        var old = new.findings.map { one in take { $0.id == one.earlier } }
+        for (index, one) in new.findings.enumerated() where old[index] == nil {
+            old[index] = take { $0.isTouched == isYours(one.finding) && $0.says(one.finding) }
         }
         let matches: [(Finding, Finding) -> Bool] = [
             { $0.body == $1.body }, { $0.place != nil && $0.place == $1.place },
@@ -191,9 +251,14 @@ package struct ReviewRun: Sendable, Equatable, Identifiable {
                 old[index] = take { !$0.isTouched && match($0.finding, one.finding) }
             }
         }
+        let unseen = zip(new.findings, old).filter { $1 == nil && !isYours($0.finding) }
+        let added = sorted(unseen.map { $0.0.starting(.open) })
         let said = zip(new.findings, old).compactMap { one, old -> SavedFinding? in
-            guard let old else { return isYours(one.finding) ? nil : one.starting(.open) }
-            return old.isTouched || old.finding == one.finding ? old : one.starting(old.state)
+            guard let old else { return added.first { $0.id == one.id } }
+            if old.isTouched { return old }
+            var next = old.finding == one.finding ? old : one.starting(old.state)
+            (next.earlier, next.rule) = (old.earlier, one.rule)
+            return next
         }
         var run = ReviewRun(self, new)
         run.findings = said + rest.filter(\.isTouched)
@@ -239,12 +304,13 @@ package struct ReviewRun: Sendable, Equatable, Identifiable {
         if !sent, !isSummaryTaken { untouched.editedSummary = nil }
         for index in findings.indices {
             let finding = findings[index]
-            untouched.findings[index] = SavedFinding(
-                id: finding.id, finding.finding, lines: finding.lines
-            ).starting(finding.start)
+            untouched.findings[index] = finding.starting(finding.start)
+            untouched.findings[index].edited = nil
+            untouched.findings[index].unknown = UnknownFields()
             if case .other = finding.state { return false }
             if sent || finding.isTaken {
                 untouched.findings[index].state = finding.state
+                untouched.findings[index].movedToSummary = finding.movedToSummary
                 if finding.isTaken { untouched.findings[index].edited = finding.edited }
             }
         }
@@ -281,19 +347,15 @@ package struct ReviewRun: Sendable, Equatable, Identifiable {
 
     // What your draft's summary has of this one, once that has another state.
     mutating func markInSummary(_ state: SavedFinding.State) {
-        for at in findings.indices
-        where findings[at].finding.place == nil && findings[at].state == .drafted {
-            findings[at].state = state
-        }
+        for at in findings.indices where findings[at].isInSummary { findings[at].state = state }
         if summaryState == .drafted { summaryState = state }
     }
 
     // Cmd+Z brought your draft's summary back, with these in it.
     mutating func draft(in text: String) {
-        for at in findings.indices
-        where findings[at].finding.place == nil && !findings[at].isTaken {
+        for at in findings.indices where !findings[at].isTaken {
             if let own = findings[at].summaryText, text.contains(own) {
-                findings[at].state = .drafted
+                findings[at].putInSummary()
             }
         }
         let own = Attribution.strip(currentSummary).trimmed()
@@ -307,6 +369,8 @@ package struct ReviewRun: Sendable, Equatable, Identifiable {
             findings[index].edited = nil
         }
     }
+
+    mutating func markSent() { sent = true }
 
     // The review with these findings and the summary went, so they don't go again.
     package mutating func submitted(_ sent: Set<String>) {
@@ -393,13 +457,21 @@ extension SavedFinding {
         self.state = State(state)
         lines = fields["lines"]?.string
         edited = fields["edited"]?.string
+        earlier = fields["earlier"]?.string
+        rule = fields["rule"]?.string
         var known: Set = [
             "id", "state", "lines", "edited", "kind", "body", "onDiff", "path", "line", "side",
             "startLine",
         ]
+        if fields["movedToSummary"] == true {
+            movedToSummary = true
+            known.insert("movedToSummary")
+        }
+        if earlier != nil { known.insert("earlier") }
+        if rule != nil { known.insert("rule") }
         start = Self.start(finding)
         if let saved = fields["start"]?.string.map(State.init),
-            saved == .open || saved == .included
+            saved == .open || saved == .included || saved == .dismissed
         {
             start = saved
             known.insert("start")
@@ -413,6 +485,9 @@ extension SavedFinding {
         fields["state"] = .string(state.name)
         if let lines { fields["lines"] = .string(lines) }
         if let edited { fields["edited"] = .string(edited) }
+        if let earlier { fields["earlier"] = .string(earlier) }
+        if let rule { fields["rule"] = .string(rule) }
+        if movedToSummary { fields["movedToSummary"] = true }
         if start != Self.start(finding) { fields["start"] = .string(start.name) }
         return .object(unknown.merged(with: fields))
     }

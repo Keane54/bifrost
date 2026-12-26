@@ -1,4 +1,5 @@
 import AppKit
+import BifrostChatTestSupport
 import BifrostFoundation
 import BifrostLook
 import BifrostSessions
@@ -93,7 +94,78 @@ struct WindowKeyFilterTests {
             return view
         }
 
+        func chat(_ session: String) -> StandInChatView {
+            let view = add(StandInChatView())
+            view.sessionId = session
+            return view
+        }
+
+        // A turn of both sessions ends.
+        func finish() {
+            let ended = [s1, s2].map { id in
+                var row = SessionRow.test(sessionId: id, name: id, state: .needsYou)
+                row.alert = .yellow(since: 1)
+                return row
+            }
+            rows.apply(rows: ended, error: nil)
+        }
+
         deinit { folder.remove() }
+    }
+
+    // MARK: - A look at a chat
+
+    // Turns end one after the other in the chat in front. Each box waits for somebody to do
+    // something there, and a scroll that runs on by itself is nobody.
+    @Test func aChatIsLookedAtWhenSomebodyUsesIt() async throws {
+        let p = try await Parts()
+        let mouse = MouseDriver(window: p.window)
+        let inside = NSPoint(x: 300, y: 100)
+        let click = try #require(mouse.event(.leftMouseDown, at: inside))
+        let scroll = try #require(mouse.scroll(at: inside))
+        let later = try #require(scroll.cgEvent?.copy())
+        // It's between the start and the end of the run.
+        later.setIntegerValueField(.scrollWheelEventMomentumPhase, value: 2)
+        let runsOn = try #require(NSEvent(cgEvent: later))
+        #expect(!runsOn.momentumPhase.isEmpty)
+
+        p.finish()
+        #expect(p.window.makeFirstResponder(p.chat(Self.s1)))
+        expectEqual(p.rows.looks, [Self.s1])
+        p.finish()
+        p.window.sendEvent(runsOn)
+        expectEqual(p.rows.looks.count, 1)
+        p.send("a")
+        expectEqual(p.rows.looks.count, 2)
+        // The mouse needs no keyboard.
+        #expect(p.window.makeFirstResponder(nil))
+        for (event, looks) in [(click, 3), (scroll, 4)] {
+            p.finish()
+            p.window.sendEvent(event)
+            expectEqual(p.rows.looks.count, looks)
+        }
+        expectEqual(Set(p.rows.looks), [Self.s1])
+    }
+
+    // A click on the notification of the other session brings the window up first, with a chat in
+    // front that nobody has read yet.
+    @Test func theWindowInFrontIsNoLookAtItsChat() async throws {
+        let p = try await Parts()
+        #expect(p.window.makeFirstResponder(p.chat(Self.s1)))
+        p.finish()
+        p.window.becomeKey()
+        #expect(p.window.makeFirstResponder(p.chat(Self.s2)))
+        expectEqual(p.rows.looks, [Self.s2])
+    }
+
+    // The chat has been read, so the key doesn't come back to it.
+    @Test func theNextAlertLeavesAChatThatWasRead() async throws {
+        let p = try await Parts()
+        #expect(p.window.makeFirstResponder(p.chat(Self.s1)))
+        p.finish()
+        p.send("n", [.meta, .shift])
+        expectEqual(p.opened, [Self.s2])
+        expectEqual(p.rows.looks, [Self.s1])
     }
 
     // While a dialog shows, a field of the dialog gets the repeats and the release of a held key,

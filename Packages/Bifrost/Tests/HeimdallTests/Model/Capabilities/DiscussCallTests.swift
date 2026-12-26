@@ -1,4 +1,5 @@
 import BifrostModuleHostCore
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -37,7 +38,7 @@ struct DiscussCallTests {
             ),
         ]
         for (name, json, call) in rows {
-            #expect(try parse(name, json) == .success(call), "\(name) \(json)")
+            try expectEqual(parse(name, json), .success(call), "\(name) \(json)")
         }
     }
 
@@ -48,7 +49,7 @@ struct DiscussCallTests {
             ("discuss.request", #"{"title":"Look","module":"b"}"#)
         ]
         for (name, json) in rows {
-            #expect(try parse(name, json) == .failure(.badInput), "\(name) \(json)")
+            try expectEqual(parse(name, json), .failure(.badInput), "\(name) \(json)")
         }
     }
 
@@ -79,7 +80,7 @@ struct DiscussCallTests {
             ("discuss.request", #"{"cards":[]}"#),
         ]
         for (name, json) in rows {
-            #expect(try parse(name, json) == .failure(.badInput), "\(name) \(json.prefix(80))")
+            try expectEqual(parse(name, json), .failure(.badInput), "\(name) \(json.prefix(80))")
         }
     }
 
@@ -92,7 +93,7 @@ struct DiscussCallTests {
             ("discuss.request", #"{"title":"\#(repeated(80))","cards":[\#(eightCards)]}"#)
         ]
         for (name, json) in rows {
-            #expect(try parse(name, json).map { _ in true } == .success(true), "\(name)")
+            try expectEqual(parse(name, json).map { _ in true }, .success(true), "\(name)")
         }
     }
 
@@ -107,7 +108,7 @@ struct DiscussCallTests {
             ("discuss.request", #"{"title":"Look","cards":[{"label":"L","text":"\#(five)"}]}"#),
         ]
         for (name, json) in rows {
-            #expect(try parse(name, json) == .failure(.badInput), "\(json)")
+            try expectEqual(parse(name, json), .failure(.badInput), "\(json)")
         }
         let fine = try parse(
             "discuss.request", #"{"title":"\#(four)","cards":[{"label":"\#(four)","text":"T"}]}"#)
@@ -115,14 +116,14 @@ struct DiscussCallTests {
             Issue.record("Four marks were refused: \(fine)")
             return
         }
-        #expect(title.unicodeScalars.count == 5)
+        expectEqual(title.unicodeScalars.count, 5)
     }
 
     // The DiscussButton block's cards prop reads the same rule, where a prop that's left out
     // means no cards.
     @Test func cardsLeftOutAreNone() {
-        #expect(DiscussRequest.cards(nil, limits: .standard) == [])
-        #expect(DiscussRequest.cards(.array([]), limits: .standard) == [])
+        expectEqual(DiscussRequest.cards(nil, limits: .standard), [])
+        expectEqual(DiscussRequest.cards(.array([]), limits: .standard), [])
         #expect(DiscussRequest.cards(.null, limits: .standard) == nil)
         #expect(DiscussRequest.parse(title: nil, cards: nil, limits: .standard) == nil)
         var limits = CallLimits.standard
@@ -131,6 +132,6 @@ struct DiscussCallTests {
             Array(
                 repeating: .object(["label": .string("L"), "text": .string("T")]), count: 2))
         #expect(DiscussRequest.cards(two, limits: limits) == nil)
-        #expect(DiscussRequest.cards(two, limits: .standard)?.count == 2)
+        expectEqual(DiscussRequest.cards(two, limits: .standard)?.count, 2)
     }
 }

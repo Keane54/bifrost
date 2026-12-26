@@ -25,11 +25,11 @@ struct DictationNoticeViewTests {
         // The notice lays out in the layout pass of AppKit. The test runs the pass.
         parent.layoutSubtreeIfNeeded()
         #expect(!notice.isHidden)
-        #expect(notice.label.stringValue == DictationNoticeText.modelReady)
+        expectEqual(notice.label.stringValue, DictationNoticeText.modelReady)
         #expect(notice.button.isHidden)
-        #expect(notice.accessibilityChildren()?.count == 1)
+        expectEqual(notice.accessibilityChildren()?.count, 1)
         // The line is at the top of the chat, in the middle, and it takes no pointer input.
-        #expect(notice.box.frame.minY == 8)
+        expectEqual(notice.box.frame.minY, 8)
         #expect(abs(notice.box.frame.midX - 300) <= 1)
         let middle = parent.convert(
             NSPoint(x: notice.box.bounds.midX, y: notice.box.bounds.midY), from: notice.box)
@@ -37,7 +37,7 @@ struct DictationNoticeViewTests {
         notice.show(NoticeLine(text: DictationNoticeText.error(.micDenied), opensSettings: true))
         parent.layoutSubtreeIfNeeded()
         #expect(!notice.button.isHidden)
-        #expect(notice.button.title == DictationNoticeText.openSettings)
+        expectEqual(notice.button.title, DictationNoticeText.openSettings)
         let button = parent.convert(
             NSPoint(x: notice.button.bounds.midX, y: notice.button.bounds.midY),
             from: notice.button)
@@ -54,14 +54,15 @@ struct DictationNoticeViewTests {
         let ready = NoticeLine(text: DictationNoticeText.modelReady, opensSettings: false)
         notice.show(ready)
         notice.show(ready)
-        #expect(said == [DictationNoticeText.modelReady])
+        expectEqual(said, [DictationNoticeText.modelReady])
         notice.show(nil)
         notice.show(ready)
         let denied = NoticeLine(
             text: DictationNoticeText.error(.micDenied), opensSettings: true)
         notice.show(denied)
-        #expect(
-            said == [
+        expectEqual(
+            said,
+            [
                 DictationNoticeText.modelReady, DictationNoticeText.modelReady,
                 DictationNoticeText.error(.micDenied),
             ])

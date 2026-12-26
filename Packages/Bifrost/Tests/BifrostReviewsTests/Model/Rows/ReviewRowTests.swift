@@ -17,34 +17,36 @@ struct ReviewRowTests {
         state.recordPoll(answer, now: R.now)
 
         let toReview = R.toReview(answer, state)
-        #expect(
-            try toReview.map(\.id)
-                == [R.key("owner-a/repo-b#101"), R.key("owner-a/repo-b#102"),
-                    R.key("owner-a/repo-a#7")])
+        try expectEqual(
+            toReview.map(\.id),
+            [
+                R.key("owner-a/repo-b#101"), R.key("owner-a/repo-b#102"),
+                R.key("owner-a/repo-a#7"),
+            ])
         #expect(toReview.allSatisfy { $0.tab == .toReview && !$0.flash })
-        #expect(
-            toReview.map(\.toReviewState) == [.waitingForYou, .approvedByOthers, .teamRequest])
+        expectEqual(
+            toReview.map(\.toReviewState), [.waitingForYou, .approvedByOthers, .teamRequest])
         let first = toReview[0]
         #expect(first.repo == "repo-b" && first.title == "Add search box")
-        #expect(first.notes == ["user-a", "+10 \u{2212}2", "4d ago"])
-        #expect(first.status == RowLabel(text: "Waiting for you", tone: .plain, tip: nil))
-        #expect(toReview[2].tag == RowLabel(text: "team", tone: .dim, tip: nil))
-        #expect(toReview[2].notes == ["user-b", "+10 \u{2212}2", "6d ago"])
+        expectEqual(first.notes, ["user-a", "+10 \u{2212}2", "4d ago"])
+        expectEqual(first.status, RowLabel(text: "Waiting for you", tone: .plain, tip: nil))
+        expectEqual(toReview[2].tag, RowLabel(text: "team", tone: .dim, tip: nil))
+        expectEqual(toReview[2].notes, ["user-b", "+10 \u{2212}2", "6d ago"])
 
         let mine = R.mine(answer, state)
-        #expect(try mine.map(\.id) == [R.key("owner-a/repo-b#90"), R.key("owner-a/repo-a#31")])
+        try expectEqual(mine.map(\.id), [R.key("owner-a/repo-b#90"), R.key("owner-a/repo-a#31")])
         #expect(mine.allSatisfy { $0.tab == .mine && !$0.flash })
-        #expect(mine[0].mineState?.status == .changesRequested)
-        #expect(mine[0].mineState?.claude == .waiting)
-        #expect(
-            mine[0].reviewers
-                == [Reviewer(name: "user-e", tone: .red), Reviewer(name: "Copilot", tone: .dim)])
-        // The open items of the first turn-on wait for Address now: the Copilot thread, the
+        expectEqual(mine[0].mineState?.status, .changesRequested)
+        expectEqual(mine[0].mineState?.claude, .waiting)
+        expectEqual(
+            mine[0].reviewers,
+            [Reviewer(name: "user-e", tone: .red), Reviewer(name: "Copilot", tone: .dim)])
+        // The open items of the first turn-on wait for Address comments: the Copilot thread, the
         // review body and the comment.
-        #expect(mine[0].notes == ["3 older comments"])
-        #expect(mine[0].tag?.tip == "1 check failed")
-        #expect(mine[1].mineState?.status == .approved)
-        #expect(mine[1].reviewers == [Reviewer(name: "user-f", tone: .green)])
+        expectEqual(mine[0].notes, ["3 older comments"])
+        expectEqual(mine[0].tag?.tip, "1 check failed")
+        expectEqual(mine[1].mineState?.status, .approved)
+        expectEqual(mine[1].reviewers, [Reviewer(name: "user-f", tone: .green)])
         // Its CI passed, so it shows the green tick.
         #expect(mine[1].notes.isEmpty && mine[1].tag?.tip == "The checks passed.")
     }
@@ -57,12 +59,12 @@ struct ReviewRowTests {
         state.recordPoll(answer, now: R.now)
         let old = R.toReview(answer, state)
         let (a, b, c) = (old[0], old[1], old[2])
-        #expect(ReviewRows.holding([b.id], old: old, new: [a, c]) == old)
-        #expect(ReviewRows.holding([c.id], old: old, new: [a]) == [a, c])
-        #expect(ReviewRows.holding([a.id, c.id], old: old, new: [b]) == old)
+        expectEqual(ReviewRows.holding([b.id], old: old, new: [a, c]), old)
+        expectEqual(ReviewRows.holding([c.id], old: old, new: [a]), [a, c])
+        expectEqual(ReviewRows.holding([a.id, c.id], old: old, new: [b]), old)
         var changed = b
         changed.title = "Add search box, part 2"
-        #expect(ReviewRows.holding([b.id], old: old, new: [a, changed, c]) == [a, changed, c])
-        #expect(ReviewRows.holding([], old: old, new: [c]) == [c])
+        expectEqual(ReviewRows.holding([b.id], old: old, new: [a, changed, c]), [a, changed, c])
+        expectEqual(ReviewRows.holding([], old: old, new: [c]), [c])
     }
 }

@@ -1,5 +1,6 @@
 // The texts of a failed review round or request round (docs/behaviour/reviews.md, "Review
 // rounds" and "Request rounds").
+import BifrostFoundation
 import BifrostReviewsTestSupport
 import BifrostSessions
 import BifrostTestSupport
@@ -23,8 +24,8 @@ struct RoundFailureTests {
     @Test func aHomeThatStaysOpenSaysWhy() {
         let text = RoundFailure.homeStaysOpen.message
         #expect(text.contains("home folder") && !text.contains("Try again"))
-        #expect(RoundFailure.homeStaysOpen.message(for: .request) == text)
-        #expect(ConflictFailure.session(.homeStaysOpen).message == text)
+        expectEqual(RoundFailure.homeStaysOpen.message(for: .request), text)
+        expectEqual(ConflictFailure.session(.homeStaysOpen).message, text)
     }
 
     // A request round has its own texts for the failures that both kinds share: each one says
@@ -41,21 +42,21 @@ struct RoundFailureTests {
             #expect(text != failure.message, "\(failure)")
             #expect(text.contains("posted nothing"), "\(failure)")
             #expect(!text.contains("review"), "\(failure)")
-            #expect(failure.message(for: .review) == failure.message)
+            expectEqual(failure.message(for: .review), failure.message)
         }
-        #expect(
-            RoundFailure.badResult(ResultRefusal("a missing item")).message(for: .request)
-                == "The agent wrote a result Bifrost couldn't use (a missing item), so Bifrost "
+        expectEqual(
+            RoundFailure.badResult(ResultRefusal("a missing item")).message(for: .request),
+            "Huginn wrote a result Bifrost couldn't use (a missing item), so Bifrost "
                 + "posted nothing. Choose Try again.")
         // A request session that asks for approval (a write to a settings, git or tool file
         // under --restricted) gets a reason that says so.
         #expect(RoundFailure.blocked.message(for: .request).contains("approval"))
-        #expect(RoundFailure.fork.message == RowText.forkReason)
+        expectEqual(RoundFailure.fork.message, RowText.forkReason)
         // The session of the PR was busy for busyWait: the round did not start.
-        #expect(
-            RoundFailure.sessionBusy.message(for: .request)
-                == "A session is still working in Bifrost's copy of this pull request, so the "
-                + "agent didn't start. Choose Try again when it's finished.")
+        expectEqual(
+            RoundFailure.sessionBusy.message(for: .request),
+            "A session is still working in Bifrost's copy of this pull request, so "
+                + "Huginn didn't start. Choose Try again when it's finished.")
         #expect(!RoundFailure.endFailed.message(for: .request).contains("Nothing was posted"))
     }
 
@@ -67,31 +68,38 @@ struct RoundFailureTests {
         let line = "git fetch failed: fatal: unable to access 'https://github.com/': Could not "
             + "resolve host: github.com"
         let known = RoundFailure.prepareFailed(StepReason(line))
-        #expect(
-            known.message(for: .request)
-                == "Bifrost couldn't get this pull request ready for the agent, so it posted "
+        expectEqual(
+            known.message(for: .request),
+            "Bifrost couldn't get this pull request ready for Huginn, so it posted "
                 + "nothing. GitHub couldn't be reached. Choose Try again.")
         #expect(known.message.contains("ready for a review. GitHub couldn't be reached. Nothing"))
-        #expect(
-            known.record(for: pr, kind: .request)
-                == LogRecord(
-                    .round(.request, pr), fault: .outside,
-                    "The agent's work on the comments of \(pr.text) failed.",
-                    why: "GitHub couldn't be reached.", next: "Choose Try again.", detail: line))
+        // A download that stalled, which the next try can get through.
+        let stalled = StepReason("error: RPC failed; curl 28 Operation too slow.")
+        #expect(stalled.words == "GitHub couldn't be reached." && stalled.passes)
+        for line in [RepoGit.noIdentity, RepoGit.tooOld + "."] {
+            let toSet = RoundFailure.prepareFailed(StepReason(RepoError.prepareFailed + line))
+            #expect(toSet.message(for: .request).contains(line))
+        }
+        expectEqual(
+            known.record(for: pr, kind: .request),
+            LogRecord(
+                .round(.request, pr), fault: .outside,
+                "Huginn's work on the comments of \(pr.text) failed.",
+                why: "GitHub couldn't be reached.", next: "Choose Try again.", detail: line))
         let odd = RoundFailure.prepareFailed(StepReason("fatal: bad object /Users/user-a/x"))
-        #expect(odd.message == RoundFailure.prepareFailed(.unknown).message)
+        expectEqual(odd.message, RoundFailure.prepareFailed(.unknown).message)
         let oddRecord = odd.record(for: pr, kind: .review)
         #expect(oddRecord?.why == nil && oddRecord?.detail == "fatal: bad object ~/x")
         // With nothing known, the record says neither why nor whose it was.
         let unknown = RoundFailure.startFailed(.unknown).record(for: pr, kind: .ci)
-        #expect(unknown?.text == "Bifrost couldn't fix the failed checks of \(pr.text).")
+        expectEqual(unknown?.text, "Bifrost couldn't fix the failed checks of \(pr.text).")
         #expect(unknown?.fault == nil && unknown?.why == nil && unknown?.detail == nil)
         // What Claude Code wrote changes each time, so it's the detail and not the reason.
         let said = RoundFailure.startFailed(StepReason(.claudeReported("No such model.")))
         let saidRecord = said.record(for: pr, kind: .review)
         #expect(saidRecord?.why == nil && saidRecord?.detail?.contains("No such model.") == true)
-        #expect(saidRecord?.keepsDetailInMemory == true)
-        #expect(oddRecord?.keepsDetailInMemory == false)
+        expectEqual(saidRecord?.keepsDetailInMemory, true)
+        expectEqual(oddRecord?.keepsDetailInMemory, false)
     }
 
     // The writes that failed have a record already (WritesFailure), so an own request or an Apply
@@ -119,17 +127,50 @@ struct RoundFailureTests {
         for (stop, severity) in stops {
             let record = try #require(stop.record(for: pr, fromRound: false), "\(stop)")
             #expect(record.why == stop.message && record.severity == severity, "\(stop)")
-            #expect(record.text == "Bifrost didn't push the change you asked for on \(pr.text).")
+            expectEqual(record.text, "Bifrost didn't push the change you asked for on \(pr.text).")
             // The push that goes later ends the row.
-            #expect(record.task == .writes(of: .ownRequest, pr))
+            expectEqual(record.task, .writes(of: .ownRequest, pr))
         }
-        #expect(
-            OwnRequestStop.notSaved.record(for: pr, fromRound: true)?.text
-                == "Bifrost didn't push a change that the agent made while it worked on "
+        expectEqual(
+            OwnRequestStop.notSaved.record(for: pr, fromRound: true)?.text,
+            "Bifrost didn't push a change that Huginn made while it worked on "
                 + "\(pr.text).")
         let held = try #require(RoundFailure.pushFailed(.unknown("")).heldRecord(for: pr))
         #expect(held.why == ProposalTexts.notOnBranch && held.severity == .warning)
-        #expect(RoundFailure.alreadyResolved.heldRecord(for: pr)?.severity == .info)
+        expectEqual(held.text, "Bifrost didn't go on with what you applied on \(pr.text).")
+        expectEqual(RoundFailure.alreadyResolved.heldRecord(for: pr)?.severity, .info)
+    }
+
+    // The card of an Apply that sent nothing. It quotes the first line of a comment that says
+    // something.
+    @Test func aClickThatSentNothingSaysWhatHappened() throws {
+        let comment = try Rows.comment(
+            "PRRC_Q", by: Rows.person("user-b"),
+            body: "\nWhat about the old rows?\nThey matter.")
+        let texts: [(RoundFailure, String)] = [
+            (.alreadyResolved, "This conversation is already resolved, so nothing was sent."),
+            (.commentGone, "This comment isn't on GitHub any more, so nothing was sent."),
+            (
+                .newComment(comment, isYours: false, isEdit: false),
+                "user-b has commented here since this was written: “What about the old rows?” "
+                    + "Check it still fits, then try again."
+            ),
+            (
+                .newComment(comment, isYours: false, isEdit: true),
+                "user-b has changed their comment here since this was written: “What about the "
+                    + "old rows?” Check it still fits, then try again."
+            ),
+        ]
+        for (failure, text) in texts { expectEqual(failure.message(for: .request), text) }
+    }
+
+    // A change that isn't on the branch says so before the agent's own line, and only once.
+    @Test func aChangeThatIsntOnTheBranchKeepsItsLine() {
+        let text =
+            "This isn't on the branch now, and Bifrost can't tell whether it was removed or never "
+            + "got there. It's accurate."
+        expectEqual(ProposalTexts.notOnBranch("It's accurate."), text)
+        expectEqual(ProposalTexts.notOnBranch(text), text)
     }
 
     // The card can quote a comment, GitHub, git or Claude Code. A record's reason stays on disk, so
@@ -138,12 +179,16 @@ struct RoundFailureTests {
         let (pr, words) = (try ReviewData.pr(), "the old rows")
         let author = Author(login: "user-b", isBot: false, association: .member)
         let comment = try Rows.comment("PRRC_Q", by: author, body: "Keep \(words).")
-        for isEdit in [false, true] {
+        let reasons = [
+            (false, "Somebody has written in the conversation since."),
+            (true, "Somebody has changed their comment in the conversation since."),
+        ]
+        for (isEdit, reason) in reasons {
             let failure = RoundFailure.newComment(comment, isYours: false, isEdit: isEdit)
             #expect(failure.message(for: .request).contains(words))
             let record = try #require(failure.heldRecord(for: pr))
-            #expect(record.why?.hasPrefix("Somebody has") == true && record.detail == nil)
-            #expect(record.why?.contains("user-b") == false && record.severity == .info)
+            expectEqual(record.why, reason)
+            #expect(record.detail == nil && record.severity == .info)
         }
         let quoting: [RoundFailure] = [
             .readFailed(.refused(words)), .prepareFailed(StepReason(words)),
@@ -157,9 +202,9 @@ struct RoundFailureTests {
             for record in records {
                 let record = try #require(record, "\(failure)")
                 #expect(record.why?.contains(words) != true, "\(failure)")
-                #expect(record.detail?.contains(words) == true, "\(failure)")
+                expectEqual(record.detail?.contains(words), true, "\(failure)")
                 let isSaid = if case .startFailed = failure { true } else { false }
-                #expect(record.keepsDetailInMemory == isSaid, "\(failure)")
+                expectEqual(record.keepsDetailInMemory, isSaid, "\(failure)")
             }
         }
     }
@@ -179,10 +224,10 @@ struct RoundFailureTests {
     @Test func aReasonIsOneLineWithNoSecret() {
         let token = "ghp_" + String(repeating: "A", count: 24)
         let reason = StepReason(.claudeReported("No such model.\n  key \(token)"))
-        #expect(reason.log == "Claude Code reported a problem: No such model. key ***")
-        #expect(reason.words == reason.log + ".")
+        expectEqual(reason.log, "Claude Code reported a problem: No such model. key ***")
+        expectEqual(reason.words, reason.log + ".")
         #expect(StepReason(.claudeExited(code: 1)).words == nil)
-        #expect(StepReason(String(repeating: "x", count: 900)).log.count == StepReason.max)
+        expectEqual(StepReason(String(repeating: "x", count: 900)).log.count, StepReason.max)
     }
 
     // What isn't a failure writes no line, and neither does what somebody wrote on the PR or a
@@ -218,9 +263,9 @@ struct RoundFailureTests {
             let same = String((next.hasSuffix(step) ? step : next).dropLast())
             #expect(row.contains(same), "\(failure)")
         }
-        #expect(
-            RoundFailure.readFailed(.notLoggedIn).record(for: pr, kind: .review)?.next
-                == "Run gh auth login -s workflow in a terminal. Choose Review once that's sorted.")
+        expectEqual(
+            RoundFailure.readFailed(.notLoggedIn).record(for: pr, kind: .review)?.next,
+            "Run gh auth login -s workflow in a terminal. Choose Review once that's sorted.")
         #expect(RoundFailure.homeStaysOpen.record(for: pr, kind: .request)?.next == nil)
     }
 
@@ -231,32 +276,32 @@ struct RoundFailureTests {
         func next(_ failure: WritesFailure, _ owner: WritesOwner) -> String? {
             failure.record(of: owner, pr).next
         }
-        let ask = "Ask the agent in its session to try again"
+        let ask = "Ask Huginn in its session to try again"
         let scope = "Run \(PushRefusal.refreshCommand) in a terminal."
         let noScope = WritesFailure.push(.workflowScope("no workflow scope"))
-        #expect(next(noScope, .round) == scope + " Choose Apply once that's sorted.")
-        #expect(next(noScope, .apply) == next(noScope, .round))
-        #expect(next(noScope, .ownRequest) == scope + " \(ask) once that's sorted.")
+        expectEqual(next(noScope, .round), scope + " Choose Apply once that's sorted.")
+        expectEqual(next(noScope, .apply), next(noScope, .round))
+        expectEqual(next(noScope, .ownRequest), scope + " \(ask) once that's sorted.")
         let full = WritesFailure.push(.git("error: No space left on device"))
         let unsure = PushRefusal.unknown("timeout")
         for owner in [WritesOwner.round, .apply, .ownRequest] {
-            #expect(next(full, owner) == "Choose Try again once that's sorted.")
+            expectEqual(next(full, owner), "Choose Try again once that's sorted.")
             let advice = try #require(next(.push(unsure), owner))
             #expect(RoundFailure.pushFailed(unsure).message(for: .request).hasSuffix(advice))
-            #expect(next(.read(.timedOut), owner) == "Choose Try again.")
-            #expect(next(.write(.refused("rate limit")), owner) == "Choose Try again in a while.")
+            expectEqual(next(.read(.timedOut), owner), "Choose Try again.")
+            expectEqual(next(.write(.refused("rate limit")), owner), "Choose Try again in a while.")
         }
         let refused = WritesFailure.write(.refused("Not Found"))
-        #expect(next(refused, .round) == "Choose Address now once that's sorted.")
-        #expect(next(refused, .apply) == "Choose Apply once that's sorted.")
-        #expect(next(.read(.refused("Not Found")), .ownRequest) == ask + " once that's sorted.")
-        #expect(next(.commit("fatal: x"), .ownRequest) == ask + ".")
+        expectEqual(next(refused, .round), "Choose Address comments once that's sorted.")
+        expectEqual(next(refused, .apply), "Choose Apply once that's sorted.")
+        expectEqual(next(.read(.refused("Not Found")), .ownRequest), ask + " once that's sorted.")
+        expectEqual(next(.commit("fatal: x"), .ownRequest), ask + ".")
         // The row says the same after a file of the fix changed.
         let edited = WritesFailure.edited(["src/a.swift"])
         let advice = try #require(next(edited, .round))
         #expect(RoundFailure.fixHadEdits.message(for: .request).hasSuffix(advice))
         // Your own change goes again by itself, so nobody has to do anything.
-        #expect(edited.record(of: .ownRequest, pr).severity == .warning)
+        expectEqual(edited.record(of: .ownRequest, pr).severity, .warning)
     }
 
     // Try again only shows where the same again can work, and the text names what the row offers.
@@ -272,62 +317,62 @@ struct RoundFailureTests {
         (.tooLarge, .onGitHub), (.homeStaysOpen, .byHand), (.blocked, .byHand),
     ])
     func eachFailureHasOneNextStep(failure: RoundFailure, step: NextStep) {
-        #expect(failure.next(for: .request) == step)
+        expectEqual(failure.next(for: .request), step)
         let text = failure.message(for: .request)
-        #expect(text.contains("Try again") == step.offersTryAgain, "\(text)")
-        #expect(!step.offersTryAgain || !text.contains("Address now"))
+        expectEqual(text.contains("Try again"), step.offersTryAgain, "\(text)")
+        #expect(!step.offersTryAgain || !text.contains("Address comments"))
     }
 
     // A review names its own button.
     @Test func aReviewNamesReviewOnceTheReasonIsGone() {
         let text = RoundFailure.readFailed(.notLoggedIn).message
         #expect(text.hasSuffix(" Choose Review once that's sorted."))
-        #expect(RoundFailure.blocked.next(for: .review) == .again)
+        expectEqual(RoundFailure.blocked.next(for: .review), .again)
     }
 
     // A session that went has a text of its own, not the stop text.
     @Test func aSessionThatEndedIsNotAStop() {
-        #expect(
-            RoundFailure.sessionEnded.message(for: .request)
-                == "The agent's session ended before it finished, so Bifrost posted nothing. "
+        expectEqual(
+            RoundFailure.sessionEnded.message(for: .request),
+            "Huginn's session ended before it finished, so Bifrost posted nothing. "
                 + "Choose Try again to start over.")
         #expect(!RoundFailure.sessionEnded.message.contains("You stopped"))
         #expect(RoundFailure.sessionEnded.message != RoundFailure.stopped.message)
     }
 
     // A conflict round keeps its failures in its mark (ConflictFailure). Only the safety net gives
-    // it a reason of the row, which sends the user to Resolve now, not to Address now.
+    // it a reason of the row, which sends the user to Resolve conflicts, not to Address comments.
     @Test func aConflictRoundHasTheTextOfTheSafetyNet() {
-        #expect(
-            RoundFailure.changesNotOnGitHub.message(for: .conflict)
-                == "Bifrost's copy of this pull request has changes that aren't on GitHub yet, so "
-                + "Bifrost didn't push a merge of the base branch. Ask the agent in its session to "
-                + "commit or undo them, then choose Resolve now.")
-        #expect(RoundFailure.stopped.message(for: .conflict) == RoundFailure.stopped.message)
+        expectEqual(
+            RoundFailure.changesNotOnGitHub.message(for: .conflict),
+            "Bifrost's copy of this pull request has changes that aren't on GitHub yet, so "
+                + "Bifrost didn't push a merge of the base branch. Ask Huginn in its session to "
+                + "commit or undo them, then choose Resolve conflicts.")
+        expectEqual(RoundFailure.stopped.message(for: .conflict), RoundFailure.stopped.message)
     }
 
     // A CI round keeps its failures in its CI question (CIStop). Only the safety net gives it a
     // reason of the row, which names the failed checks.
     @Test func aCIRoundHasTheTextOfTheSafetyNet() {
-        #expect(
-            RoundFailure.changesNotOnGitHub.message(for: .ci)
-                == "Bifrost's copy of this pull request has changes that aren't on GitHub yet, so "
-                + "the agent didn't start on the failed checks. Ask the agent in its session to "
+        expectEqual(
+            RoundFailure.changesNotOnGitHub.message(for: .ci),
+            "Bifrost's copy of this pull request has changes that aren't on GitHub yet, so "
+                + "Huginn didn't start on the failed checks. Ask Huginn in its session to "
                 + "commit or undo them.")
-        #expect(RoundFailure.stopped.message(for: .ci) == RoundFailure.stopped.message)
+        expectEqual(RoundFailure.stopped.message(for: .ci), RoundFailure.stopped.message)
     }
 
     // The writes of a request round: a refusal before any write says that nothing was posted,
     // writes that stopped give the count and send the user to Try again, and a push that may
     // have landed never says that nothing was posted.
     @Test func theWritesOfARequestRoundSayWhatWent() {
-        #expect(
-            RoundFailure.commitRefused(.workflow).message(for: .request)
-                == "Bifrost didn't commit the agent's fix. Bifrost won't commit a GitHub workflow "
+        expectEqual(
+            RoundFailure.commitRefused(.workflow).message(for: .request),
+            "Bifrost didn't commit Huginn's fix. Bifrost won't commit a GitHub workflow "
                 + "or action. Nothing was posted.")
-        #expect(
-            RoundFailure.writesStopped(done: 2, total: 5, .timedOut).message(for: .request)
-                == "GitHub stopped after 2 of 5 updates. GitHub didn't answer in time. Choose Try "
+        expectEqual(
+            RoundFailure.writesStopped(done: 2, total: 5, .timedOut).message(for: .request),
+            "GitHub stopped after 2 of 5 updates. GitHub didn't answer in time. Choose Try "
                 + "again to send the rest.")
         // A limit of GitHub needs some time, and a sign-in comes before the rest.
         #expect(
@@ -337,11 +382,12 @@ struct RoundFailureTests {
             RoundFailure.writesStopped(done: 2, total: 5, .notLoggedIn).message(for: .request)
                 .hasSuffix("Then choose Try again to send the rest."))
         // A refusal that comes again in each run drops the rest, so the next round starts over.
-        #expect(
+        expectEqual(
             RoundFailure.writesRefused(done: 1, total: 3, .refused("Not allowed"))
-                .message(for: .request)
-                == "GitHub stopped after 1 of 3 updates. GitHub refused the request: Not allowed. "
-                + "Bifrost dropped the rest. Once that's sorted, choose Address now to start over.")
+                .message(for: .request),
+            "GitHub stopped after 1 of 3 updates. GitHub refused the request: Not allowed. "
+                + "Bifrost dropped the rest. Once that's sorted, choose Address comments to start "
+                + "over.")
         #expect(PushRefusal.refused("").message.contains("protected"))
         // A stop of the user after the earlier writes says that they went.
         let stopped = RoundFailure.stoppedAfterEarlierWrites.message(for: .request)
@@ -353,11 +399,11 @@ struct RoundFailureTests {
         // A fix with no commit stays in the copy, and the row says why and what to do.
         let stayed = RoundFailure.fixNotCommitted(.link)
         #expect(stayed.waitsForYou && RoundFailure.fixNotCommitted(nil).waitsForYou)
-        #expect(
-            stayed.message(for: .request)
-                == "Bifrost couldn't commit the agent's fix, but its files are still in Bifrost's "
+        expectEqual(
+            stayed.message(for: .request),
+            "Bifrost couldn't commit Huginn's fix, but its files are still in Bifrost's "
                 + "copy. Bifrost won't commit a link or anything that isn't a plain file. Replies "
-                + "that need no fix went. Ask the agent in its session to finish it, or discard "
+                + "that need no fix went. Ask Huginn in its session to finish it, or discard "
                 + "the changes.")
         #expect(
             RoundFailure.fixNotCommitted(nil).message.contains(ProposalTexts.eventLogDetails))

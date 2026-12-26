@@ -43,7 +43,7 @@ private struct HealthRig {
             + #""permissions":[],"version":"1.0.0"}"#
         try Data(manifest.utf8).write(to: module.appending(path: ModuleFolder.manifestName))
         try Data("draw()".utf8).write(to: module.appending(path: ModuleFolder.codeName))
-        #expect(await hub.load(folder: module) == nil)
+        #expect(await hub.dev.load(folder: module) == nil)
         hub.panelOpened(ideasPanel)
     }
 

@@ -142,30 +142,30 @@ struct EventLogPanelTests {
     @Test func theTextsOfAnEmptyLog() async {
         let shown = await ShownEventLog(level: .problems)
         #expect(shown.rows.isHidden && !shown.body.emptyText.isHidden)
-        #expect(shown.body.emptyText.stringValue == "Nothing's gone wrong lately.")
+        expectEqual(shown.body.emptyText.stringValue, "No problems")
         #expect(shown.body.hintButton.isHidden)
-        #expect(shown.body.countLabel.stringValue == "0 problems")
+        expectEqual(shown.body.countLabel.stringValue, "0 problems")
         // Events only come with Live details.
         shown.body.choose(LogFilter(level: .everything))
-        #expect(
-            shown.body.emptyText.stringValue
-                == "Turn on Live details to see what your sessions do.")
+        expectEqual(
+            shown.body.emptyText.stringValue,
+            "Session activity requires Live details.")
         var opened = 0
         shown.body.links.openLiveDetails = { opened += 1 }
         #expect(!shown.body.hintButton.isHidden)
         shown.body.hintButton.performClick(nil)
-        #expect(opened == 1)
+        expectEqual(opened, 1)
         shown.live.on = true
         await shown.settle()
-        #expect(shown.body.emptyText.stringValue == "No events yet.")
+        expectEqual(shown.body.emptyText.stringValue, "No events yet.")
         #expect(shown.body.hintButton.isHidden)
         shown.body.choose(LogFilter(level: .everything, search: "x"))
-        #expect(shown.body.emptyText.stringValue == "Nothing matches.")
+        expectEqual(shown.body.emptyText.stringValue, "No results")
         shown.body.choose(LogFilter(level: .everything))
         shown.model.line("Hello.")
         await shown.settle()
         #expect(shown.body.emptyText.isHidden && !shown.rows.isHidden)
-        #expect(shown.body.countLabel.stringValue == "1 event")
+        expectEqual(shown.body.countLabel.stringValue, "1 event")
     }
 
     @Test func aBurstOf20000EventsGivesAtMostOneTableUpdateEach250ms() async {
@@ -174,21 +174,21 @@ struct EventLogPanelTests {
         for i in 1...20_000 { shown.model.append([event(i, "s1")]) }
         await shown.settle()
         // The first event goes at once. The others wait for the end of the gap.
-        #expect(shown.reloads == start + 1)
-        #expect(shown.table.numberOfRows == 1)
+        expectEqual(shown.reloads, start + 1)
+        expectEqual(shown.table.numberOfRows, 1)
         await shown.clock.waitForSleepers(1)
         shown.clock.advance(by: .milliseconds(249))
         // The timer of the gap still sleeps, so no batch can come.
-        #expect(shown.clock.sleeperCount == 1)
-        #expect(shown.reloads == start + 1)
+        expectEqual(shown.clock.sleeperCount, 1)
+        expectEqual(shown.reloads, start + 1)
         shown.clock.advance(by: .milliseconds(1))
         await waitUntil { shown.table.numberOfRows == 5000 }
         await shown.settle()
-        #expect(shown.reloads == start + 2)
+        expectEqual(shown.reloads, start + 2)
         // The newest first.
-        #expect(shown.rows.entry(atRow: 0)?.seq == 20_000)
-        #expect(shown.rows.entry(atRow: 4999)?.seq == 15_001)
-        #expect(shown.body.countLabel.stringValue == "5000 events")
+        expectEqual(shown.rows.entry(atRow: 0)?.seq, 20_000)
+        expectEqual(shown.rows.entry(atRow: 4999)?.seq, 15_001)
+        expectEqual(shown.body.countLabel.stringValue, "5000 events")
         // Five more bursts, one in each gap: one update for each gap.
         for round in 1...5 {
             for i in 1...1000 { shown.model.append([event(i, "s1")]) }
@@ -197,7 +197,7 @@ struct EventLogPanelTests {
             let last = 20_000 + round * 1000
             await waitUntil { shown.rows.entry(atRow: 0)?.seq == last }
             await shown.settle()
-            #expect(shown.reloads == start + 2 + round)
+            expectEqual(shown.reloads, start + 2 + round)
         }
     }
 
@@ -216,14 +216,14 @@ struct EventLogPanelTests {
             shown.source.apply(rows: [changed], error: nil)
         }
         await shown.settle()
-        #expect(shown.reloads == reloads)
+        expectEqual(shown.reloads, reloads)
         // A new name changes the label of the session.
         var renamed = row
         renamed.name = "beta"
         shown.source.apply(rows: [renamed], error: nil)
         await shown.settle()
-        #expect(shown.reloads == reloads + 1)
-        #expect(shown.cell(0)?.session.stringValue == "beta")
+        expectEqual(shown.reloads, reloads + 1)
+        expectEqual(shown.cell(0)?.session.stringValue, "beta")
     }
 
     // The panel starts with what went wrong. The menus and the search narrow it down together,
@@ -238,24 +238,24 @@ struct EventLogPanelTests {
         await shown.clock.waitForSleepers(1)
         shown.clock.advance(by: EventBatcher.gap)
         await waitUntil { shown.table.numberOfRows == 3 }
-        #expect(shown.body.levelMenu.itemTitles == ["Everything", "Problems", "Errors"])
-        #expect(shown.body.countLabel.stringValue == "3 problems")
+        expectEqual(shown.body.levelMenu.itemTitles, ["Everything", "Problems", "Errors"])
+        expectEqual(shown.body.countLabel.stringValue, "3 problems")
         shown.pick(shown.body.levelMenu, 2)
-        #expect(shown.table.numberOfRows == 2)
+        expectEqual(shown.table.numberOfRows, 2)
         shown.pick(shown.body.sourceMenu, 1)
-        #expect(shown.body.sourceMenu.selectedItem?.title == "GitHub and pull requests")
-        #expect(shown.rows.shown.map(\.record?.task) == [approve])
-        #expect(shown.body.countLabel.stringValue == "1 error")
-        #expect(shown.menuTitles == ["Any session or PR", "", "alpha", "", "a/b#7"])
+        expectEqual(shown.body.sourceMenu.selectedItem?.title, "GitHub and pull requests")
+        expectEqual(shown.rows.shown.map(\.record?.task), [approve])
+        expectEqual(shown.body.countLabel.stringValue, "1 error")
+        expectEqual(shown.menuTitles, ["Any session or PR", "", "alpha", "", "a/b#7"])
         shown.pick(shown.body.sourceMenu, 0)
         shown.pick(shown.body.aboutMenu, 2)
-        #expect(shown.body.filter == LogFilter(level: .errors, about: .session("s1")))
+        expectEqual(shown.body.filter, LogFilter(level: .errors, about: .session("s1")))
         // A failed turn is a record about its session.
-        #expect(shown.rows.shown.map(\.about) == [.session("s1")])
+        expectEqual(shown.rows.shown.map(\.about), [.session("s1")])
         // A new body, as after a close of the panel.
         shown.panels.releaseBody(for: .eventLog)
         let again = try #require(shown.panels.body(for: .eventLog) as? EventLogPanel)
-        #expect(again.filter == shown.body.filter)
+        expectEqual(again.filter, shown.body.filter)
     }
 
     // Two sessions with the same name are two choices.
@@ -266,9 +266,9 @@ struct EventLogPanelTests {
         ])
         shown.model.append([event(1, "s1"), event(2, "s2")])
         await shown.settle()
-        #expect(shown.menuTitles == ["Any session or PR", "", "same", "same"])
+        expectEqual(shown.menuTitles, ["Any session or PR", "", "same", "same"])
         shown.pick(shown.body.aboutMenu, 3)
-        #expect(shown.rows.shown.map(\.sessionId) == ["s2"])
+        expectEqual(shown.rows.shown.map(\.sessionId), ["s2"])
     }
 
     // The menu keeps the choice, so it always shows what the table shows.
@@ -282,8 +282,8 @@ struct EventLogPanelTests {
             [event(3, "s2"), event(4, "s2"), event(5, "s2")],
             expected: (3...5).map { LogEntry(seq: $0, at: $0, sessionId: "s2", name: .stop) })
         await shown.flush()
-        #expect(shown.menuTitles == ["Any session or PR", "", "s2", "alpha"])
-        #expect(shown.body.aboutMenu.selectedItem?.title == "alpha")
+        expectEqual(shown.menuTitles, ["Any session or PR", "", "s2", "alpha"])
+        expectEqual(shown.body.aboutMenu.selectedItem?.title, "alpha")
         #expect(shown.table.numberOfRows == 0 && !shown.body.emptyText.isHidden)
     }
 
@@ -305,16 +305,16 @@ struct EventLogPanelTests {
                 LogEntry(seq: 2, at: 2, sessionId: "s2", name: .stop),
             ])
         await shown.flush()
-        #expect(shown.table.numberOfRows == 2)
-        #expect(shown.menuTitles == ["Any session or PR", "", "beta"])
+        expectEqual(shown.table.numberOfRows, 2)
+        expectEqual(shown.menuTitles, ["Any session or PR", "", "beta"])
         // The choice of beta in the open menu, at its old place.
         shown.pick(shown.body.aboutMenu, 2)
-        #expect(shown.body.filter.about == .session("s1"))
+        expectEqual(shown.body.filter.about, .session("s1"))
         shown.body.menuDidClose(menu)
-        #expect(shown.menuTitles == ["Any session or PR", "", "beta"])
+        expectEqual(shown.menuTitles, ["Any session or PR", "", "beta"])
         shown.body.menuNeedsUpdate(menu)
-        #expect(shown.menuTitles == ["Any session or PR", "", "alpha", "beta"])
-        #expect(shown.body.aboutMenu.selectedItem?.title == "beta")
+        expectEqual(shown.menuTitles, ["Any session or PR", "", "alpha", "beta"])
+        expectEqual(shown.body.aboutMenu.selectedItem?.title, "beta")
     }
 
     // MARK: - The rows
@@ -329,9 +329,9 @@ struct EventLogPanelTests {
             cell.layoutSubtreeIfNeeded()
         }
         show(LogEntry(seq: 1, at: 1000, sessionId: "s1", name: .postToolUse, tool: "Bash"))
-        #expect(cell.time.stringValue == TimeText.clockMs(1000))
+        expectEqual(cell.time.stringValue, TimeText.clockMs(1000))
         #expect(cell.session.stringValue == "alpha" && !cell.session.isHidden)
-        #expect(cell.text.stringValue == "PostToolUse (Bash)")
+        expectEqual(cell.text.stringValue, "PostToolUse (Bash)")
         #expect(cell.mark.isHidden && cell.count.isHidden)
         let sessionX = cell.session.frame.minX
         // With no session the text starts there.
@@ -340,8 +340,8 @@ struct EventLogPanelTests {
         show(log.record(approveFailed, at: 2))
         #expect(cell.session.isHidden && cell.text.frame.minX == sessionX)
         #expect(!cell.mark.isHidden && cell.count.stringValue == "2×")
-        #expect(cell.text.textColor == EventLogLook.line.nsColor)
-        #expect(shown.table.rowHeight == 24)
+        expectEqual(cell.text.textColor, EventLogLook.line.nsColor)
+        expectEqual(shown.table.rowHeight, 24)
         // Clicking never takes the keyboard.
         #expect(!shown.table.acceptsFirstResponder)
         shown.window.makeFirstResponder(shown.table)
@@ -357,7 +357,7 @@ struct EventLogPanelTests {
         shown.model.append([event(1, "s1")])
         await shown.settle()
         let menu = try #require(shown.rows.menu(row: 0))
-        #expect(menu.items.map(\.title) == ["Copy this line", "Copy the details"])
+        expectEqual(menu.items.map(\.title), ["Copy this line", "Copy the details"])
         shown.append(
             [event(2, "s1", .preToolUse)],
             expected: [
@@ -366,9 +366,10 @@ struct EventLogPanelTests {
             ])
         await shown.flush()
         menu.performActionForItem(at: 0)
-        #expect(pasteboard.string(forType: .string) == "\(TimeText.clockMs(1))  alpha  Stop")
+        expectEqual(pasteboard.string(forType: .string), "\(TimeText.clockMs(1))  alpha  Stop")
         menu.performActionForItem(at: 1)
-        #expect(pasteboard.string(forType: .string)?.contains("From: Sessions and agents") == true)
+        expectEqual(
+            pasteboard.string(forType: .string)?.contains("From: Sessions and agents"), true)
         #expect(shown.rows.menu(row: -1) == nil && shown.rows.menu(row: 9) == nil)
     }
 
@@ -391,16 +392,16 @@ struct EventLogPanelTests {
         #expect(shown.table.rect(ofRow: 0).height > 60)
         #expect(shown.rows.detail.superview === shown.cell(0))
         let buttons = shown.rows.detail.buttons
-        #expect(
-            shown.rows.detail.actions.map(\.title)
-                == ["Go to a/b#7", "Open in Settings", "Show around this time", "Copy"])
+        expectEqual(
+            shown.rows.detail.actions.map(\.title),
+            ["Go to a/b#7", "Open in Settings", "Show around this time", "Copy"])
         buttons[0].performClick(nil)
         buttons[1].performClick(nil)
         buttons[3].performClick(nil)
-        #expect(went == ["\(LogSubject.pr("a/b#7"))", "github"])
-        #expect(pasteboard.string(forType: .string)?.contains("It said: gh: 422") == true)
+        expectEqual(went, ["\(LogSubject.pr("a/b#7"))", "github"])
+        expectEqual(pasteboard.string(forType: .string)?.contains("It said: gh: 422"), true)
         shown.rows.open(nil)
-        #expect(shown.table.rect(ofRow: 0).height == 24)
+        expectEqual(shown.table.rect(ofRow: 0).height, 24)
     }
 
     // The row somebody reads stays where it is while new ones come in above it, also when it
@@ -417,23 +418,23 @@ struct EventLogPanelTests {
         }
         shown.model.append([event(201, "s1")])
         await more(201)
-        #expect(shown.top == 0)
+        expectEqual(shown.top, 0)
         let clip = shown.rows.scrollView.contentView
         clip.scroll(to: NSPoint(x: 0, y: 905))
         let seen = try #require(shown.rows.entry(atRow: shown.table.row(at: NSPoint(x: 5, y: 906))))
         shown.model.append((202...230).map { event($0, "s1") })
         await more(230)
-        #expect(Double(shown.top) == 905 + 29 * 24)
+        expectEqual(Double(shown.top), 905 + 29 * 24)
         let row = shown.table.row(at: NSPoint(x: 5, y: shown.top + 1))
-        #expect(shown.rows.entry(atRow: row)?.seq == seen.seq)
+        expectEqual(shown.rows.entry(atRow: row)?.seq, seen.seq)
         // An open row stays too, with its details.
         clip.scroll(to: .zero)
         shown.rows.open(230)
         let before = shown.table.rect(ofRow: 0).minY - shown.top
         shown.model.append([event(231, "s1"), event(232, "s1")])
         await more(232)
-        #expect(shown.rows.openRow == 2)
-        #expect(shown.table.rect(ofRow: 2).minY - shown.top == before)
+        expectEqual(shown.rows.openRow, 2)
+        expectEqual(shown.table.rect(ofRow: 2).minY - shown.top, before)
     }
 
     @Test func aroundThisTimeShowsWhatCameBeforeAndAfter() async throws {
@@ -447,9 +448,9 @@ struct EventLogPanelTests {
         await shown.settle()
         shown.rows.open(101)
         try #require(shown.rows.detail.buttons.dropLast().last).performClick(nil)
-        #expect(shown.body.filter == LogFilter(level: .everything))
-        #expect(shown.table.numberOfRows == 201)
-        #expect(shown.rows.openRow == 100)
+        expectEqual(shown.body.filter, LogFilter(level: .everything))
+        expectEqual(shown.table.numberOfRows, 201)
+        expectEqual(shown.rows.openRow, 100)
         let sight = shown.rows.scrollView.contentView.bounds
         #expect(abs(shown.table.rect(ofRow: 100).midY - sight.midY) < 2)
     }
@@ -484,11 +485,11 @@ struct EventLogPanelTests {
     // empty.
     @Test func theMenuOpensAHiddenSearch() async throws {
         let shown = await ShownEventLog()
-        #expect(shown.body.moreMenu().items.map(\.title) == ["Clear the Event log…"])
+        expectEqual(shown.body.moreMenu().items.map(\.title), ["Clear the Event log…"])
         shown.body.frame.size = NSSize(width: 200, height: 92)
         shown.body.layoutSubtreeIfNeeded()
         let menu = shown.body.moreMenu()
-        #expect(menu.items.map(\.title) == ["Search", "", "Clear the Event log…"])
+        expectEqual(menu.items.map(\.title), ["Search", "", "Clear the Event log…"])
         menu.performActionForItem(at: 0)
         shown.body.layoutSubtreeIfNeeded()
         #expect(!shown.body.search.isHidden && shown.body.search.currentEditor() != nil)
@@ -537,15 +538,15 @@ struct EventLogPanelTests {
         await shown.clock.waitForSleepers(1)
         shown.clock.advance(by: EventBatcher.gap)
         await waitUntil { shown.rows.openRow != nil }
-        #expect(shown.body.filter == LogFilter())
+        expectEqual(shown.body.filter, LogFilter())
         #expect(shown.body.search.stringValue.isEmpty)
-        #expect(shown.rows.openRow.flatMap(shown.rows.entry(atRow:))?.record == approveFailed)
+        expectEqual(shown.rows.openRow.flatMap(shown.rows.entry(atRow:))?.record, approveFailed)
         #expect(shown.model.asked == nil && shown.body.goneText.isHidden)
         shown.model.show(.module("gone"))
         await waitUntil { !shown.body.goneText.isHidden }
-        #expect(
-            shown.body.goneText.stringValue
-                == "This was too long ago, so the details have gone.")
+        expectEqual(
+            shown.body.goneText.stringValue,
+            "Details no longer available.")
         #expect(shown.model.asked == nil)
         // The next link that finds its row takes the line away, though the filter stays the same.
         shown.model.show(.pr("a/b#7"))
@@ -561,11 +562,11 @@ struct EventLogPanelTests {
         await shown.settle()
         #expect(shown.body.hintButton.isHidden)
         shown.body.choose(LogFilter(about: .session("s1")))
-        #expect(shown.body.emptyText.stringValue == EventLogPanel.noProblems)
+        expectEqual(shown.body.emptyText.stringValue, EventLogPanel.noProblems)
         #expect(!shown.body.hintButton.isHidden)
-        #expect(shown.body.hintButton.title == "Show everything")
+        expectEqual(shown.body.hintButton.title, "Show everything")
         shown.body.hintButton.performClick(nil)
-        #expect(shown.body.filter == LogFilter(level: .everything, about: .session("s1")))
+        expectEqual(shown.body.filter, LogFilter(level: .everything, about: .session("s1")))
         #expect(shown.table.numberOfRows == 1 && shown.body.hintButton.isHidden)
     }
 }

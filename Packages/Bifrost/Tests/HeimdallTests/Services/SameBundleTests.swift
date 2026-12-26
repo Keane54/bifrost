@@ -97,11 +97,11 @@ struct SameBundleFixtureTests {
         let built = try SameBundle.built()
         let listed = try FileManager.default.contentsOfDirectory(
             atPath: built.path(percentEncoded: false))
-        #expect(Set(listed.filter { $0 != ".DS_Store" }) == SameBundle.files)
+        expectEqual(Set(listed.filter { $0 != ".DS_Store" }), SameBundle.files)
         for inventory in [HostInventory.current, SameBundle.withoutSlack] {
             let dev = try await DevFolder.load(built, limits: .standard, inventory: inventory).get()
             #expect(dev.manifest.id == SameBundle.id && dev.manifest.requires == nil)
-            #expect(dev.manifest.permissions.map(\.permission) == [.slackRead])
+            expectEqual(dev.manifest.permissions.map(\.permission), [.slackRead])
         }
         _ = try await DevFolder.sampleData(
             in: ModuleFolder.path(of: built), limits: .standard
@@ -122,16 +122,16 @@ struct SameBundleFixtureTests {
         let hub = rig.hub
         hub.panelOpened(.module(id: SameBundle.id, panel: "main"))
         let copy = try SameBundle.copy(into: rig.folder, named: "copy", requires: above.requires)
-        let refusal = await hub.load(folder: copy)
+        let refusal = await hub.dev.load(folder: copy)
         guard case .needsNewerBifrost(let incompatibility)? = refusal else {
             Issue.record("Not refused for its requires: \(String(describing: refusal))")
             return
         }
-        #expect(refusal?.text == "Incompatible with this version of Bifrost.")
-        #expect(incompatibility.logLine == above.line)
-        #expect(rig.log.values.filter { $0 == above.line }.count == 1)
+        expectEqual(refusal?.text, "Incompatible with this version of Bifrost.")
+        expectEqual(incompatibility.logLine, above.line)
+        expectEqual(rig.log.values.filter { $0 == above.line }.count, 1)
         #expect(try rig.core.desk.current == nil)
-        #expect(hub.modules.isEmpty && !rig.saved(SameBundle.id))
+        #expect(hub.lists.modules.isEmpty && !rig.saved(SameBundle.id))
         #expect(!rig.fake.started)
 
         let same = try SameBundle.copy(into: rig.folder, named: "same", requires: nil)
@@ -326,8 +326,8 @@ struct SameBundleRun: Sendable {
     // The run was the committed bundle, byte for byte, and went on until the test stopped it,
     // with the module reporting what it saw at each step and nothing failing.
     func checkRan(_ middle: String, sourceLocation: SourceLocation = #_sourceLocation) {
-        #expect(
-            codeSha256 == (try? SameBundle.codeSha256()), "the code that ran isn't the bundle's",
+        expectEqual(
+            codeSha256, (try? SameBundle.codeSha256()), "the code that ran isn't the bundle's",
             sourceLocation: sourceLocation)
         #expect(
             end == .stopped && steps == ["client", middle, "done"],
@@ -337,8 +337,8 @@ struct SameBundleRun: Sendable {
 
     // What the module reported at a step, as compact JSON with sorted keys.
     func check(_ step: String, is json: String, sourceLocation: SourceLocation = #_sourceLocation) {
-        #expect(
-            compactJSON(reports[step].map(WireValue.object)) == compactJSON(wire(json)),
+        expectEqual(
+            compactJSON(reports[step].map(WireValue.object)), compactJSON(wire(json)),
             "what the module saw at \(step)", sourceLocation: sourceLocation)
     }
 }
@@ -369,11 +369,12 @@ struct SameBundleRealHostTests {
         run.checkRan("fallback")
         run.check("client", is: #"{"history":false,"listed":false,"revision":null}"#)
         run.check("fallback", is: #"{"count":2}"#)
-        #expect(run.crossed == [#"storage.get {"key":"read-messages"}"#])
+        expectEqual(run.crossed, [#"storage.get {"key":"read-messages"}"#])
         #expect(run.names.filter { $0.hasPrefix("slack.") }.isEmpty)
         #expect(run.slack.isEmpty)
-        #expect(
-            run.texts == [
+        expectEqual(
+            run.texts,
+            [
                 "Slack unavailable. Searched 2 saved messages.", "One of them mentions release.",
                 "Release notes are in the doc.",
             ])
@@ -387,12 +388,13 @@ struct SameBundleRealHostTests {
         run.checkRan("read")
         run.check("client", is: try Self.clientWithSlack())
         run.check("read", is: #"{"ok":true,"count":4}"#)
-        #expect(run.names == ["slack.history", "storage.set"])
-        #expect(run.crossed.first == Self.history)
-        #expect(run.slack == ["slack.history C0123ABCD 10"])
+        expectEqual(run.names, ["slack.history", "storage.set"])
+        expectEqual(run.crossed.first, Self.history)
+        expectEqual(run.slack, ["slack.history C0123ABCD 10"])
         #expect(run.reports["fallback"] == nil && !run.names.contains("storage.get"))
-        #expect(
-            run.texts == [
+        expectEqual(
+            run.texts,
+            [
                 "Searched the newest 4 messages in the channel.", "2 of them mention release.",
                 "The release build is green, so I'll tag it after lunch.",
                 "Release notes are in the doc.",
@@ -408,10 +410,10 @@ struct SameBundleRealHostTests {
         run.checkRan("read")
         run.check("client", is: try Self.clientWithSlack())
         run.check("read", is: #"{"ok":false,"code":"not-allowed","callError":true}"#)
-        #expect(run.crossed == [Self.history])
+        expectEqual(run.crossed, [Self.history])
         #expect(run.slack.isEmpty)
         #expect(run.reports["fallback"] == nil)
-        #expect(run.texts == ["Couldn't read the channel: not-allowed."])
+        expectEqual(run.texts, ["Couldn't read the channel: not-allowed."])
     }
 
     // With slack-read turned off while the read is on its way, the service has the messages, but
@@ -421,8 +423,8 @@ struct SameBundleRealHostTests {
             on: .current, grant: .lostMeanwhile, host: RealModuleHost.require())
         run.checkRan("read")
         run.check("read", is: #"{"ok":false,"code":"not-allowed","callError":true}"#)
-        #expect(run.crossed == [Self.history])
-        #expect(run.slack == ["slack.history C0123ABCD 10"])
-        #expect(run.texts == ["Couldn't read the channel: not-allowed."])
+        expectEqual(run.crossed, [Self.history])
+        expectEqual(run.slack, ["slack.history C0123ABCD 10"])
+        expectEqual(run.texts, ["Couldn't read the channel: not-allowed."])
     }
 }

@@ -10,7 +10,7 @@ struct DeadlineTests {
     @Test func aTaskThatEndsFirstGivesItsValue() async {
         let clock = ManualClock()
         let work = Task { 42 }
-        #expect(await firstResult(of: work, within: .seconds(5), on: clock) == 42)
+        await expectEqual(firstResult(of: work, within: .seconds(5), on: clock), 42)
         await clock.waitUntilNoSleepers()
     }
 
@@ -27,12 +27,12 @@ struct DeadlineTests {
         await gate.waitUntilHolding(1)
         await clock.waitForSleepers(1)
         clock.advance(by: .seconds(5) - .milliseconds(1))
-        #expect(gate.holding == 1)
+        expectEqual(gate.holding, 1)
         clock.advance(by: .milliseconds(1))
         #expect(await result == nil)
         #expect(!work.isCancelled)
         gate.open()
-        #expect(await work.value == 7)
+        await expectEqual(work.value, 7)
     }
 
     // A cancel of the caller gives nil at once, and the task is not cancelled.
@@ -52,6 +52,6 @@ struct DeadlineTests {
         #expect(!work.isCancelled)
         await clock.waitUntilNoSleepers()
         gate.open()
-        #expect(await work.value == 7)
+        await expectEqual(work.value, 7)
     }
 }

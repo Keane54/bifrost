@@ -242,10 +242,31 @@ package enum Ask: Sendable, Equatable {
 
     package static let choiceCounts = 2...4
 
-    // True for every kind but a plain question. The row counts these as proposals, and the
-    // panel's footer that nothing goes out until you apply it only shows when every card is one.
+    // True for every kind but a plain question. The row counts these as proposals.
     package var isProposal: Bool {
         if case .question = self { false } else { true }
+    }
+
+    // The words that are posted with it, which can be yours instead of the agent's. A change has
+    // Bifrost's own.
+    package var reply: String? {
+        get {
+            switch self {
+            case .reply(let text): text
+            case .ticket(let edit): edit.reply
+            case .change, .question, .choices: nil
+            }
+        }
+        set {
+            guard let newValue else { return }
+            switch self {
+            case .reply: self = .reply(newValue)
+            case .ticket(var edit):
+                edit.reply = newValue
+                self = .ticket(edit)
+            case .change, .question, .choices: break
+            }
+        }
     }
 
     // True for one that only waits for an answer, and has nothing to apply yet.
@@ -253,16 +274,6 @@ package enum Ask: Sendable, Equatable {
         switch self {
         case .question, .choices: true
         case .change, .ticket, .reply: false
-        }
-    }
-
-    // True for a proposal that's ready to apply as it is: a held change, a ticket edit or a held
-    // reply. Choices still wait for a pick, so the panel's intro only says there's a proposal for
-    // each comment when every ask is ready.
-    package var allReady: Bool {
-        switch self {
-        case .change, .ticket, .reply: true
-        case .question, .choices: false
         }
     }
 

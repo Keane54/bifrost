@@ -25,6 +25,11 @@ import Foundation
 // |               | costUsd?, rateLimits [{ kind, percentUsed,     |                              |
 // |               | resetsAt }], version?, effort?,                |                              |
 // |               | permissionMode?, transcriptPath?               |                              |
+// | doing         | now                                            | doing line                   |
+//
+// turn.start, ask and turn.complete can have now as well, and LiveDoingLine.swift has its fields.
+// A turn.complete with a long answer has answerEnd, the end of it, and a stop.failure can have
+// message, the session's own words for the error.
 //
 // A bad line gives nil. A bad field of a usage line is left out and the line stays. A rate
 // limit item needs resetsAt (an ISO 8601 time): an item without it is left out. Each text loses
@@ -34,6 +39,8 @@ import Foundation
 package enum LiveLimits {
     package static let version = 1, answerMax = 4000, textMax = 200
     package static let transcriptPathMax = 1024, atDriftMs = 10_000
+    // The longest text of an error, before it's masked and cut for the screen.
+    static let doingTextMax = 1000
 }
 
 // The one decoder of the lines. A decode does not change its options, so the threads of the
@@ -58,11 +65,15 @@ extension LiveEvent {
             self = .usage(sessionId: mod.sessionId, at: at, usage)
         case .prompt(let person):
             self = .prompt(sessionId: mod.sessionId, at: at, person: person)
+        case .doing(let doing):
+            self = .doing(
+                sessionId: mod.sessionId, at: at, seq: mod.seq, doing.value(now: receivedAt))
         case .state(let name, let toolName, let message, let reason):
             self = .state(
                 HookEvent(
                     name, mod.sessionId, at: at, seq: mod.seq, toolName: toolName,
-                    lastAssistantMessage: message, reason: reason))
+                    lastAssistantMessage: message, reason: reason, answerEnd: mod.answerEnd,
+                    errorMessage: mod.errorMessage, doing: mod.now?.value(now: receivedAt)))
         }
     }
 
@@ -81,6 +92,7 @@ private struct ModLine: Decodable {
         case sessionStart = "session.start", sessionEnd = "session.end"
         case turnStart = "turn.start", ask, toolDone = "tool.done", permission
         case turnComplete = "turn.complete", stopFailure = "stop.failure", usage, prompt
+        case doing
     }
 
     // The reason of a turn.complete line.
@@ -94,10 +106,11 @@ private struct ModLine: Decodable {
         case usage(LiveUsage)
         // True when a person sent the prompt.
         case prompt(person: Bool)
+        case doing(DoingFields)
     }
 
     enum Key: String, CodingKey {
-        case v, sid, at, seq, kind, reason, tool, answer, person, error
+        case v, sid, at, seq, kind, reason, tool, answer, person, error, now, answerEnd, message
         case model, context, costUsd, rateLimits, version, effort, permissionMode, transcriptPath
     }
 
@@ -107,6 +120,10 @@ private struct ModLine: Decodable {
     // A whole number of 0 or more. A bad seq goes, and the line stays.
     let seq: Int?
     let content: Content
+    // What the session does at this moment. Without it, or with a bad one, the line stays.
+    let now: DoingFields?
+    let answerEnd: String?
+    let errorMessage: String?
 
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
@@ -122,7 +139,15 @@ private struct ModLine: Decodable {
         sessionId = session.text
         sentAt = try c.decode(Double.self, forKey: .at)
         seq = c.field(.seq) { $0 >= 0 }
-        content = try Self.content(of: c.decode(Kind.self, forKey: .kind), in: c)
+        let kind = try c.decode(Kind.self, forKey: .kind)
+        content = try Self.content(of: kind, in: c)
+        now = c.field(.now)
+        answerEnd =
+            kind == .turnComplete
+            ? c.shortText(.answerEnd, max: LiveLimits.answerMax, lines: true) : nil
+        errorMessage =
+            kind == .stopFailure
+            ? c.shortText(.message, max: LiveLimits.doingTextMax, lines: true) : nil
     }
 
     private static func content(of kind: Kind, in c: KeyedDecodingContainer<Key>) throws
@@ -138,6 +163,7 @@ private struct ModLine: Decodable {
         case .stopFailure: return .state(.stopFailure, reason: c.shortText(.error))
         // The flag is a JSON true or false. A missing flag or another value makes the line bad.
         case .prompt: return .prompt(person: try c.decode(Bool.self, forKey: .person))
+        case .doing: return .doing(try c.decode(DoingFields.self, forKey: .now))
         case .turnComplete:
             let answer = c.shortText(.answer, max: LiveLimits.answerMax, lines: true)
             switch try c.decode(Ending.self, forKey: .reason) {

@@ -446,7 +446,7 @@ package enum OverviewTabMenu {
         let filter: [MenuRow] =
             states + [
                 .separator,
-                .check(spec(.boxOnly, "Only rows with a box"), checked: tab.filter.boxOnly),
+                .check(spec(.boxOnly, "Only alerts"), checked: tab.filter.boxOnly),
                 .check(
                     spec(.watchedOnly, "Only watched sessions"), checked: tab.filter.watchedOnly),
             ]

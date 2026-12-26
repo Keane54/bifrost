@@ -33,9 +33,10 @@ package enum HealthEvent: Sendable, Equatable {
     case moduleStopped(module: String, why: ModuleKill, cpuTime: Duration?)
 }
 
-// Why the watchdog stopped a module's host: its footprint in bytes went over the cap, or it
-// stopped answering pings.
+// Why the watchdog stopped a module's host: its footprint in bytes went over the cap, it stopped
+// answering pings, or it kept a processor core busy for too long.
 package enum ModuleKill: Sendable, Equatable {
     case memory(UInt64)
     case hang
+    case busy
 }

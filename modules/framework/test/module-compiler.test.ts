@@ -1855,7 +1855,8 @@ test('aMissingOrIncompatibleTypeScriptSaysWhatToInstall', t => {
   assert.equal(requiredTypeScript, framework.peerDependencies.typescript)
   const folder = mkdtempSync(join(tmpdir(), 'bifrost-module-compiler-typescript-'))
   t.onTestFinished(() => rmSync(folder, { recursive: true, force: true }))
-  const fix = `Run pnpm add -D typescript@${requiredTypeScript}.`
+  const again = "then start dev again if it's running."
+  const fix = `Run pnpm add -D typescript@${requiredTypeScript}, ${again}`
   assert.throws(
     () => checkTypeScript(folder),
     new ModuleCompilerError(

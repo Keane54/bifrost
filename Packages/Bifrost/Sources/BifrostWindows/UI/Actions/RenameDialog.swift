@@ -174,6 +174,7 @@ struct RenameDialogView: View {
                     .disabled(model.busy)
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(model.title)
         .focusOnAppear { focused = true }
         // While a save runs, the field is off and the layer holds the focus, so the focus state

@@ -49,29 +49,42 @@ package final class AnalyzerEngine: SpeechEngine {
     }
 
     private struct State {
+        // Each release gives a new one, as the old one can hang with the audio system.
+        var microphone: Microphone
         var language: Language?
         // True after a model download failed. The next prepare gives no-model.
         var downloadFailed = false
+        var askedForAccess = false
     }
 
-    private let state = Mutex(State())
-    private let microphone = Microphone()
+    private let state: Mutex<State>
+    private let microphones = MicrophoneCounts()
     // The analyzer of the next session. Its epoch counts the releases.
     private let analyzers = Preload<Language, Prepared> {
         try await AnalyzerEngine.makeAnalyzer($0)
     }
 
     // The init makes nothing: no audio engine, no model and no call of the Speech framework.
-    package init() {}
+    package init() {
+        state = Mutex(State(microphone: Microphone(counts: microphones)))
+    }
 
-    package var microphoneOpens: Int { microphone.opens }
-    package var microphoneCloses: Int { microphone.closes }
+    package var microphoneOpens: Int { microphones.opens.load(ordering: .relaxed) }
+    package var microphoneCloses: Int { microphones.closes.load(ordering: .relaxed) }
 
     // macOS 26 needs no Speech Recognition permission for the analyzer. Only the microphone
     // counts.
-    package func permission() -> SpeechPermission { microphone.permission() }
+    package func permission() -> SpeechPermission { Microphone.permission() }
 
-    package func ask() { microphone.ask() }
+    // Show the prompt one time. Do not wait for the answer, because a prompt can stay open for
+    // minutes.
+    package func ask() {
+        let first = state.withLock { s in
+            defer { s.askedForAccess = true }
+            return !s.askedForAccess
+        }
+        if first { AVCaptureDevice.requestAccess(for: .audio) { _ in } }
+    }
 
     // installedLocales is the check. AssetInventory.status alone can be wrong.
     @concurrent package func modelDownload() async throws(SpeechError) -> AsyncStream<Double>? {
@@ -110,7 +123,7 @@ package final class AnalyzerEngine: SpeechEngine {
             return s.downloadFailed
         }
         if failed { throw .code(.noModel) }
-        microphone.warm()
+        state.withLock { $0.microphone }.warm()
         do {
             try await analyzers.prepare(language)
         } catch {
@@ -120,11 +133,10 @@ package final class AnalyzerEngine: SpeechEngine {
     }
 
     @concurrent package func begin() async throws(SpeechError) -> any SpeechSession {
-        // A release during the begin makes the begin fail before the microphone opens. The
-        // microphone checks its own epoch in its lock, so a release after the last check here
-        // makes no new audio engine.
+        // A release during the begin makes the begin fail before the microphone opens: the
+        // microphone of this begin is then released, and it never opens again.
         let epoch = analyzers.epoch
-        let microphoneEpoch = microphone.epoch
+        let microphone = state.withLock { $0.microphone }
         let language = try await pick()
         let prepared: Prepared
         do {
@@ -132,11 +144,9 @@ package final class AnalyzerEngine: SpeechEngine {
         } catch {
             throw .code(.failed)
         }
-        let input = try microphone.inputFormat(epoch: microphoneEpoch)
         let (stream, analyzerInput) = AsyncStream<AnalyzerInput>.makeStream()
         let session = AnalyzerSession(
-            prepared: prepared, input: analyzerInput, sampleRate: input.sampleRate,
-            microphone: microphone,
+            prepared: prepared, input: analyzerInput, microphone: microphone,
             finished: { [weak self] in self?.analyzers.loadNext(language, epoch: epoch) })
         session.read(prepared.transcriber)
         do {
@@ -150,9 +160,10 @@ package final class AnalyzerEngine: SpeechEngine {
             throw .code(.failed)
         }
         do {
-            try microphone.open(format: input, epoch: microphoneEpoch) { buffer in
-                session.feed(buffer)
-            }
+            try microphone.open(
+                onBuffer: { session.feed($0) },
+                // No more audio comes, so the chat must not stay green.
+                onLost: { session.fail() })
         } catch {
             // The session did not start, so its text goes nowhere.
             session.cancel()
@@ -165,15 +176,17 @@ package final class AnalyzerEngine: SpeechEngine {
 
     // The state changes at once, and a new epoch starts: a load and a begin of the old epoch do
     // nothing more. The language is picked again at the next use, so a new language of the
-    // system counts, and a failed download no longer blocks the load. The audio engine stops
-    // off the caller (Microphone.release), and the model retention ends off the caller.
+    // system counts, and a failed download no longer blocks the load. The microphone stops off
+    // the caller (Microphone.release), and the model retention ends off the caller.
     package func release() {
-        state.withLock { s in
+        let microphone = state.withLock { s in
+            defer { s.microphone = Microphone(counts: microphones) }
             s.language = nil
             s.downloadFailed = false
+            return s.microphone
         }
-        analyzers.release()
         microphone.release()
+        analyzers.release()
         Task { await SpeechModels.endRetention() }
     }
 
@@ -185,13 +198,21 @@ package final class AnalyzerEngine: SpeechEngine {
             reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
     }
 
+    // The first language of the language settings. Locale.current only knows the languages that the
+    // app has texts in, so for Bifrost it's always English.
+    static func systemLanguage(_ preferred: [String] = Locale.preferredLanguages) -> Locale {
+        preferred.first.map(Locale.init(identifier:)) ?? .current
+    }
+
     // The system language. English only when macOS has no speech model for the system
     // language.
     private func pick() async throws(SpeechError) -> Language {
         if let known = state.withLock({ $0.language }) { return known }
         guard SpeechTranscriber.isAvailable else { throw .code(.unavailable) }
         let language: Language
-        if let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) {
+        if let locale = await SpeechTranscriber.supportedLocale(
+            equivalentTo: Self.systemLanguage())
+        {
             language = Language(locale: locale, fallback: false)
         } else if let locale = await SpeechTranscriber.supportedLocale(
             equivalentTo: Locale(identifier: "en-US"))
@@ -260,6 +281,28 @@ private final class Once: Sendable {
     }
 }
 
+// Read the parts of a recognition: a final part adds to the final text and clears the text that can
+// change. onText gets the text after each part. The result is the text of all parts. When the
+// recognition fails, that's the text so far with the words that could still change, as they are on
+// the screen already.
+func readText(
+    _ parts: some AsyncSequence<(text: String, isFinal: Bool), any Error>,
+    onText: (_ final: String, _ volatile: String) -> Void
+) async -> (text: String, failed: Bool) {
+    var final = ""
+    var volatile = ""
+    do {
+        for try await part in parts {
+            volatile = part.isFinal ? "" : part.text
+            if part.isFinal { final += part.text }
+            onText(final, volatile)
+        }
+    } catch {
+        return (final + volatile, true)
+    }
+    return (final, false)
+}
+
 // One session of the analyzer. The drain task of the microphone, the results task and the
 // service use it. Its state is in a Mutex. The levels of the microphone and the texts of the
 // results go to the service through events.
@@ -277,7 +320,8 @@ private final class AnalyzerSession: SpeechSession {
         // Only the drain task of the microphone uses the converter. A new input format gets a
         // new converter.
         var converter: AVAudioConverter?
-        var meter: LevelMeter
+        var voice = VoiceChannel()
+        var meter = LevelMeter()
         // The text so far: the final and the volatile text of the last result.
         var text = ""
     }
@@ -292,34 +336,29 @@ private final class AnalyzerSession: SpeechSession {
 
     init(
         prepared: AnalyzerEngine.Prepared, input: AsyncStream<AnalyzerInput>.Continuation,
-        sampleRate: Double, microphone: Microphone, finished: @escaping @Sendable () -> Void
+        microphone: Microphone, finished: @escaping @Sendable () -> Void
     ) {
         (events, output) = AsyncThrowingStream<SpeechEvent, any Error>.makeStream()
-        state = Mutex(State(input: input, meter: LevelMeter(sampleRate: sampleRate)))
+        state = Mutex(State(input: input))
         analyzer = prepared.analyzer
         format = prepared.format
         self.microphone = microphone
         self.finished = finished
     }
 
-    // Read the results: a final result adds to the final text and clears the text that can
-    // change. The task gives the final text at its end.
+    // Read the results. The task gives the final text at its end.
     func read(_ transcriber: SpeechTranscriber) {
         let output = output
         let task = Task { [weak self] in
-            var final = ""
-            do {
-                for try await result in transcriber.results {
-                    let part = String(result.text.characters)
-                    let volatile = result.isFinal ? "" : part
-                    if result.isFinal { final += part }
-                    self?.state.withLock { $0.text = final + volatile }
-                    output.yield(.text(final: final, volatile: volatile))
-                }
-            } catch {
-                self?.fail()
+            let parts = transcriber.results.map {
+                (text: String($0.text.characters), isFinal: $0.isFinal)
             }
-            return final
+            let result = await readText(parts) { final, volatile in
+                self?.state.withLock { $0.text = final + volatile }
+                output.yield(.text(final: final, volatile: volatile))
+            }
+            if result.failed { self?.fail() }
+            return result.text
         }
         state.withLock { $0.results = task }
     }
@@ -338,8 +377,9 @@ private final class AnalyzerSession: SpeechSession {
     func feed(_ buffer: AVAudioPCMBuffer) {
         let levels = state.withLock { s -> [Double] in
             guard let input = s.input else { return [] }
-            let levels = s.meter.feed(buffer)
-            if let converted = convert(buffer, &s) { input.yield(AnalyzerInput(buffer: converted)) }
+            let voice = s.voice.take(from: buffer)
+            let levels = s.meter.feed(voice)
+            if let converted = convert(voice, &s) { input.yield(AnalyzerInput(buffer: converted)) }
             return levels
         }
         for value in levels { output.yield(.level(value)) }
@@ -348,14 +388,15 @@ private final class AnalyzerSession: SpeechSession {
     // End the input with the last frames of the microphone, then let the analyzer make the rest
     // of the text final. When the final text does not come in endLimit, stop the session and give
     // the text so far. It runs off the main actor: the end of the input stops the audio engine.
+    // That stop is in the race too, as the audio system can hang.
     @concurrent func end() async -> String {
-        let results = stopInput()
         let analyzer = analyzer
         // The final text and the end limit race. The end reads only the first result, so a
         // finalize that never ends cannot hold it. Then both tasks get a cancel: the winner is
         // done, and the loser stops.
         let (first, input) = AsyncStream<String?>.makeStream()
         let finalize = Task {
+            let results = stopInput()
             try? await analyzer.finalizeAndFinishThroughEndOfInput()
             input.yield(await results?.value ?? "")
         }
@@ -372,7 +413,7 @@ private final class AnalyzerSession: SpeechSession {
         limit.cancel()
         defer { finish() }
         guard let final else {
-            stopAnalysis(results)
+            stopAnalysis(state.withLock { $0.results })
             return state.withLock { $0.text }
         }
         return final
@@ -383,9 +424,9 @@ private final class AnalyzerSession: SpeechSession {
         finish()
     }
 
-    // The results failed: close the microphone, stop the analysis, and end the events with the
-    // failure.
-    private func fail() {
+    // The results failed, or the microphone is gone: close the microphone, stop the analysis, and
+    // end the events with the failure.
+    func fail() {
         let first = state.withLock { s in
             defer { s.ending = true }
             return !s.ending

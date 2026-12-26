@@ -24,19 +24,19 @@ struct StoreTextEdgeTests {
             "\u{FEFF}{}", "[{\"names\":{\"a\":\"x\"}}]", "{\"names\":{\"a\":\"x\"}",
         ])
     func empty(text: String) {
-        #expect(load(text) == RegistryStore())
+        expectEqual(load(text), RegistryStore())
     }
 
     @Test func anObjectWithOnlyAnUnknownKeyGivesAnEmptyStoreWithThatKey() {
         var expected = RegistryStore()
         expected.unknown = UnknownFields(["x": 1])
-        #expect(load("{\"x\":1}") == expected)
+        expectEqual(load("{\"x\":1}"), expected)
     }
 
     @Test("a file with only the older fields loads and the missing fields are empty")
     func older() {
-        #expect(
-            load(#"{"names":{"a":"x"},"started":[]}"#) == RegistryStore(names: ["a": "x"]))
+        expectEqual(
+            load(#"{"names":{"a":"x"},"started":[]}"#), RegistryStore(names: ["a": "x"]))
     }
 
     @Test(
@@ -44,9 +44,9 @@ struct StoreTextEdgeTests {
         arguments: ["__proto__", "constructor", "toString", "7", "10", "2"])
     func plainKeys(key: String) {
         let text = #"{"names":{"\#(key)":"x"},"started":["\#(key)"],"priorities":{"\#(key)":3}}"#
-        #expect(
-            load(text)
-                == RegistryStore(names: [key: "x"], started: [key], priorities: [key: .p3]))
+        expectEqual(
+            load(text),
+            RegistryStore(names: [key: "x"], started: [key], priorities: [key: .p3]))
     }
 }
 
@@ -60,11 +60,11 @@ struct StoreFieldEdgeTests {
     func wrongShape(value: String) {
         for key in ["names", "aliases", "current", "jobs", "priorities"]
         where !(key == "priorities" && value == #"{"a":1}"#) {
-            #expect(load("{\"\(key)\":\(value)}") == RegistryStore(), "\(key) \(value)")
+            expectEqual(load("{\"\(key)\":\(value)}"), RegistryStore(), "\(key) \(value)")
         }
         for key in ["started", "lastActive", "prSessions", "prNames", "watch", "worktrees"]
         where !value.hasPrefix("[\"a\"]") {
-            #expect(load("{\"\(key)\":\(value)}") == RegistryStore(), "\(key) \(value)")
+            expectEqual(load("{\"\(key)\":\(value)}"), RegistryStore(), "\(key) \(value)")
         }
     }
 
@@ -75,7 +75,7 @@ struct StoreFieldEdgeTests {
             (#"{"a":""}"#, ["a": ""]), (#"{"a":true,"b":"y"}"#, ["b": "y"]),
         ])
     func names(json: String, expected: [String: String]) {
-        #expect(load("{\"names\":\(json)}").names == expected)
+        expectEqual(load("{\"names\":\(json)}").names, expected)
     }
 
     @Test(
@@ -92,7 +92,7 @@ struct StoreFieldEdgeTests {
             (#"{"a":"Work","b":"","c":7,"d":"Home"}"#, ["a": "Work", "d": "Home"]),
         ] as [(String, [String: String])])
     func aliases(json: String, expected: [String: String]) {
-        #expect(load("{\"aliases\":\(json)}").aliases == expected)
+        expectEqual(load("{\"aliases\":\(json)}").aliases, expected)
     }
 
     @Test(
@@ -107,7 +107,7 @@ struct StoreFieldEdgeTests {
             (#"{"s1":"\#(uuidA)","s2":"nope","s3":"\#(uuidB)"}"#, ["s1": uuidA, "s3": uuidB]),
         ] as [(String, [String: String])])
     func current(json: String, expected: [String: String]) {
-        #expect(load("{\"current\":\(json)}").current == expected)
+        expectEqual(load("{\"current\":\(json)}").current, expected)
     }
 
     @Test(
@@ -119,7 +119,7 @@ struct StoreFieldEdgeTests {
             (#"{"s1":"2f493bf0","s2":"zz"}"#, ["s1": "2f493bf0"]),
         ] as [(String, [String: String])])
     func jobs(json: String, expected: [String: String]) {
-        #expect(load("{\"jobs\":\(json)}").jobs.mapValues(\.text) == expected)
+        expectEqual(load("{\"jobs\":\(json)}").jobs.mapValues(\.text), expected)
     }
 
     @Test(
@@ -134,7 +134,7 @@ struct StoreFieldEdgeTests {
             (#"{"a":2,"b":9}"#, ["a": .p2]),
         ] as [(String, [String: SessionPriority])])
     func priorities(json: String, expected: [String: SessionPriority]) {
-        #expect(load("{\"priorities\":\(json)}").priorities == expected)
+        expectEqual(load("{\"priorities\":\(json)}").priorities, expected)
     }
 
     @Test(
@@ -148,10 +148,10 @@ struct StoreFieldEdgeTests {
         let all = load(
             "{\"started\":\(json),\"lastActive\":\(json),\"prSessions\":\(json),"
                 + "\"prNames\":\(json)}")
-        #expect(all.started == expected)
-        #expect(all.lastActive == expected)
-        #expect(all.prSessions == expected)
-        #expect(all.prNames == expected)
+        expectEqual(all.started, expected)
+        expectEqual(all.lastActive, expected)
+        expectEqual(all.prSessions, expected)
+        expectEqual(all.prNames, expected)
     }
 
     @Test(
@@ -185,7 +185,7 @@ struct StoreFieldEdgeTests {
             ),
         ] as [(String, [WatchEntry])])
     func watch(json: String, expected: [WatchEntry]) {
-        #expect(load("{\"watch\":\(json)}").watch == expected)
+        expectEqual(load("{\"watch\":\(json)}").watch, expected)
     }
 
     @Test(
@@ -206,7 +206,7 @@ struct StoreFieldEdgeTests {
             (#"[{"path":"\#(worktree)","sessionId":"a"},{"sessionId":"b"},null]"#, ["a": worktree]),
         ] as [(String, [String: String])])
     func worktrees(json: String, expected: [String: String]) {
-        #expect(load("{\"worktrees\":\(json)}").worktrees == expected)
+        expectEqual(load("{\"worktrees\":\(json)}").worktrees, expected)
     }
 
     @Test(
@@ -254,7 +254,7 @@ struct StoreFieldEdgeTests {
             ),
         ] as [(String, [DeferredDelete])])
     func deferred(json: String, expected: [DeferredDelete]) {
-        #expect(load("{\"deferred\":\(json)}").deferred == expected)
+        expectEqual(load("{\"deferred\":\(json)}").deferred, expected)
     }
 
     // A row ID in the UUID form is lower case at the load (row D25), in each map key and each
@@ -281,19 +281,19 @@ struct StoreFieldEdgeTests {
                 + #""shortId":"1db82d17","worktree":"\#(second)"}]"#,
         ]
         let store = load("{" + fields.joined(separator: ",") + "}")
-        #expect(store.names == [uuidA: "new", "Plain": "p"])
-        #expect(store.aliases == [uuidA: "Alpha"])
-        #expect(store.jobs == [uuidA: "2f493bf0"])
-        #expect(store.priorities == [uuidA: .p2])
-        #expect(store.current == [uuidA: uuidB])
-        #expect(store.started == [uuidA])
-        #expect(store.lastActive == [uuidA])
-        #expect(store.prSessions == [uuidA])
-        #expect(store.watch == [WatchEntry(uuidA, .red)])
-        #expect(store.worktrees == [uuidA: worktree])
-        #expect(
-            store.deferred
-                == [DeferredDelete(sessionId: uuidA, shortId: "2f493bf0", worktree: worktree)])
+        expectEqual(store.names, [uuidA: "new", "Plain": "p"])
+        expectEqual(store.aliases, [uuidA: "Alpha"])
+        expectEqual(store.jobs, [uuidA: "2f493bf0"])
+        expectEqual(store.priorities, [uuidA: .p2])
+        expectEqual(store.current, [uuidA: uuidB])
+        expectEqual(store.started, [uuidA])
+        expectEqual(store.lastActive, [uuidA])
+        expectEqual(store.prSessions, [uuidA])
+        expectEqual(store.watch, [WatchEntry(uuidA, .red)])
+        expectEqual(store.worktrees, [uuidA: worktree])
+        expectEqual(
+            store.deferred,
+            [DeferredDelete(sessionId: uuidA, shortId: "2f493bf0", worktree: worktree)])
     }
 }
 
@@ -312,14 +312,14 @@ struct StoreSaveEdgeTests {
             prNames: ["n2", "n1"], started: ["s3", "s1", "s2"],
             worktrees: ["s2": worktree, "s1": "/q/.claude/worktrees/w2"])
         let file = try fields(store)
-        #expect(file["started"] as? [String] == ["s1", "s2", "s3"])
-        #expect(file["lastActive"] as? [String] == ["s1", "s2"])
-        #expect(file["prSessions"] as? [String] == ["p1", "p2"])
-        #expect(file["prNames"] as? [String] == ["n1", "n2"])
+        expectEqual(file["started"] as? [String], ["s1", "s2", "s3"])
+        expectEqual(file["lastActive"] as? [String], ["s1", "s2"])
+        expectEqual(file["prSessions"] as? [String], ["p1", "p2"])
+        expectEqual(file["prNames"] as? [String], ["n1", "n2"])
         let lines = try #require(file["worktrees"] as? [[String: String]])
-        #expect(lines.map { $0["sessionId"] } == ["s1", "s2"])
-        #expect(lines.map { $0["path"] } == ["/q/.claude/worktrees/w2", worktree])
-        #expect(RegistryStore.load(from: try JSONEncoder().encode(store)) == store)
+        expectEqual(lines.map { $0["sessionId"] }, ["s1", "s2"])
+        expectEqual(lines.map { $0["path"] }, ["/q/.claude/worktrees/w2", worktree])
+        expectEqual(RegistryStore.load(from: try JSONEncoder().encode(store)), store)
     }
 
     @Test("an empty value adds no key")
@@ -329,15 +329,15 @@ struct StoreSaveEdgeTests {
         for key in ["aliases", "current", "jobs", "lastActive", "names", "priorities", "started"] {
             #expect(file[key] != nil, "\(key)")
         }
-        #expect((file["watch"] as? [Any])?.isEmpty == true)
-        #expect((file["worktrees"] as? [Any])?.isEmpty == true)
+        expectEqual((file["watch"] as? [Any])?.isEmpty, true)
+        expectEqual((file["worktrees"] as? [Any])?.isEmpty, true)
     }
 
     @Test("a repeated value of a loaded file counts and saves once")
     func repeated() throws {
         let file = try fields(load(#"{"started":["a","a","b"],"prSessions":["p","p"]}"#))
-        #expect(file["started"] as? [String] == ["a", "b"])
-        #expect(file["prSessions"] as? [String] == ["p"])
+        expectEqual(file["started"] as? [String], ["a", "b"])
+        expectEqual(file["prSessions"] as? [String], ["p"])
     }
 
     @Test
@@ -352,6 +352,6 @@ struct StoreSaveEdgeTests {
             prSessions: ["s2"], prNames: ["n-review"], started: ["s1"], priorities: ["s1": .p4],
             watch: [WatchEntry("s2", .darkBlue), WatchEntry("s1", .amber)],
             worktrees: ["s1": worktree])
-        #expect(RegistryStore.load(from: try JSONEncoder().encode(store)) == store)
+        expectEqual(RegistryStore.load(from: try JSONEncoder().encode(store)), store)
     }
 }

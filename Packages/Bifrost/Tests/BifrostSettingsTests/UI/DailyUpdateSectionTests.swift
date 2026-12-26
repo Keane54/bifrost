@@ -78,9 +78,9 @@ private func links(_ calls: Calls, read: InventoryRead = .found(inventory)) -> S
 struct DailyUpdateSectionTests {
     @Test func theRowsAreInOrder() async throws {
         let p = try await SettingsParts()
-        #expect(
-            await shownLabels(DailyUpdateSection(model: p.model))
-                == DailyUpdateRow.allCases.map(\.rawValue))
+        await expectEqual(
+            shownLabels(DailyUpdateSection(model: p.model)),
+            DailyUpdateRow.allCases.map(\.rawValue))
     }
 
     // Every server is offered, also a Slack server (user decision, 2026-11-18). A server that
@@ -90,18 +90,19 @@ struct DailyUpdateSectionTests {
         let p = try await SettingsParts()
         p.model.links = links(calls)
         let section = DailyUpdateSection(model: p.model)
-        #expect(section.sourceChoices.map(\.name) == [""])
+        expectEqual(section.sourceChoices.map(\.name), [""])
         await section.findServers()
-        #expect(calls.reads == 1)
-        #expect(
-            section.sourceChoices.map(\.name) == [
+        expectEqual(calls.reads, 1)
+        expectEqual(
+            section.sourceChoices.map(\.name),
+            [
                 "", "board", "plugin:slack:slack", "claude.ai Claude Docs",
             ])
-        #expect(await section.choose(server: "plugin:slack:slack")?.value == true)
-        #expect(p.store.settings.dailyUpdate?.source.server == "plugin:slack:slack")
+        await expectEqual(section.choose(server: "plugin:slack:slack")?.value, true)
+        expectEqual(p.store.settings.dailyUpdate?.source.server, "plugin:slack:slack")
         #expect(section.choose(server: "claude.ai Claude Docs") == nil)
-        #expect(p.model.error(of: section.id(.source))?.contains("needs sign-in") == true)
-        #expect(p.store.settings.dailyUpdate?.source.server == "plugin:slack:slack")
+        expectEqual(p.model.error(of: section.id(.source))?.contains("needs sign-in"), true)
+        expectEqual(p.store.settings.dailyUpdate?.source.server, "plugin:slack:slack")
     }
 
     @Test func theProposedToolsWaitForTheConfirm() async throws {
@@ -110,31 +111,50 @@ struct DailyUpdateSectionTests {
         p.model.links = links(calls)
         let section = DailyUpdateSection(model: p.model)
         await section.findServers()
-        #expect(await section.choose(server: "board")?.value == true)
+        await expectEqual(section.choose(server: "board")?.value, true)
         // The server saves with no tools. The read tools wait, ticked.
-        #expect(p.store.settings.dailyUpdate?.source.tools == [])
+        expectEqual(p.store.settings.dailyUpdate?.source.tools, [])
         let proposed = ["mcp__board__list_items", "mcp__board__get_item"]
-        #expect(section.currentProposal?.tools == proposed)
-        #expect(section.toolRows.map(\.on) == [true, true, false])
+        expectEqual(section.currentProposal?.tools, proposed)
+        expectEqual(section.toolRows.map(\.on), [true, true, false])
         // A tick changes the proposal only.
         let get = try #require(section.toolRows.first { $0.name == "get_item" })
         #expect(section.set(tool: get, on: false) == nil)
-        #expect(section.currentProposal?.tools == ["mcp__board__list_items"])
-        #expect(p.store.settings.dailyUpdate?.source.tools == [])
+        expectEqual(section.currentProposal?.tools, ["mcp__board__list_items"])
+        expectEqual(p.store.settings.dailyUpdate?.source.tools, [])
         // The confirm saves the proposal, and then each tick saves at once.
-        #expect(await section.useProposedTools()?.value == true)
-        #expect(p.store.settings.dailyUpdate?.source.tools == ["mcp__board__list_items"])
+        await expectEqual(section.useProposedTools()?.value, true)
+        expectEqual(p.store.settings.dailyUpdate?.source.tools, ["mcp__board__list_items"])
         #expect(section.currentProposal == nil)
         let again = try #require(section.toolRows.first { $0.name == "get_item" })
-        #expect(await section.set(tool: again, on: true)?.value == true)
-        #expect(
-            p.store.settings.dailyUpdate?.source.tools == [
+        await expectEqual(section.set(tool: again, on: true)?.value, true)
+        expectEqual(
+            p.store.settings.dailyUpdate?.source.tools,
+            [
                 "mcp__board__list_items", "mcp__board__get_item",
             ])
         // A tool with a write word never gets a tick.
         let update = try #require(section.toolRows.first { $0.name == "update_item" })
         #expect(update.write)
         #expect(section.set(tool: update, on: true) == nil)
+    }
+
+    // The proposal is only in memory, so after a restart the source has no tools and nothing to
+    // confirm. The next read of the servers proposes them again.
+    @Test func aSourceWithNoToolsGetsTheProposalAgain() async throws {
+        let p = try await SettingsParts()
+        p.model.links = links(Calls())
+        let section = DailyUpdateSection(model: p.model)
+        await section.findServers()
+        await expectEqual(section.choose(server: "board")?.value, true)
+        let proposed = try #require(section.currentProposal)
+        p.model.dailyUpdate.proposal = nil
+        await section.findServers()
+        expectEqual(section.currentProposal, proposed)
+        // With its tools saved there's nothing to propose.
+        await expectEqual(section.useProposedTools()?.value, true)
+        await section.findServers()
+        #expect(section.currentProposal == nil)
     }
 
     // The write tools of Ticket edits (Settings > Pull requests) belong to the board, so a new
@@ -148,15 +168,15 @@ struct DailyUpdateSectionTests {
         let edits = TicketEdits(
             fields: [.criteria, .title], tools: [.criteria: "mcp__board__update_item"])
         for next in ["plugin:slack:slack", ""] {
-            #expect(await section.choose(server: "board")?.value == true)
+            await expectEqual(section.choose(server: "board")?.value, true)
             let saving = p.model.save(section.id(.source)) { settings in
                 DailyUpdateSection.change(&settings) { $0.ticketEdits = edits }
             }
             #expect(await saving.value)
-            #expect(p.store.settings.dailyUpdate?.ticketEdits == edits)
-            #expect(await section.choose(server: next)?.value == true)
-            #expect(p.store.settings.dailyUpdate?.ticketEdits.tools == [:])
-            #expect(p.store.settings.dailyUpdate?.ticketEdits.fields == [.criteria, .title])
+            expectEqual(p.store.settings.dailyUpdate?.ticketEdits, edits)
+            await expectEqual(section.choose(server: next)?.value, true)
+            expectEqual(p.store.settings.dailyUpdate?.ticketEdits.tools, [:])
+            expectEqual(p.store.settings.dailyUpdate?.ticketEdits.fields, [.criteria, .title])
         }
     }
 
@@ -165,55 +185,56 @@ struct DailyUpdateSectionTests {
         p.model.links = links(Calls(), read: .failed)
         let section = DailyUpdateSection(model: p.model)
         await section.findServers()
-        #expect(p.model.dailyUpdate.readError == DailyUpdateRows.readFailed)
+        expectEqual(p.model.dailyUpdate.readError, DailyUpdateRows.readFailed)
         p.model.links = links(Calls(), read: .noClaude)
         await section.findServers()
-        #expect(p.model.dailyUpdate.readError == "Bifrost couldn't find Claude Code.")
+        expectEqual(p.model.dailyUpdate.readError, "Bifrost couldn't find Claude Code.")
         // The default link has no claude.
         p.model.links = SettingsLinks()
         await section.findServers()
-        #expect(p.model.dailyUpdate.readError == DailyUpdateRows.noClaude)
+        expectEqual(p.model.dailyUpdate.readError, DailyUpdateRows.noClaude)
     }
 
     @Test func aSecondAreaThatTakesAllIsRefused() async throws {
         let p = try await SettingsParts()
         let section = DailyUpdateSection(model: p.model)
-        #expect(await section.addArea(id: "a1")?.value == true)
-        #expect(await section.addArea(id: "a2")?.value == true)
-        #expect(p.store.settings.dailyUpdate?.areas.map(\.name) == ["Work area 1", "Work area 2"])
-        #expect(await section.set(area: "a1", takesRest: true)?.value == true)
+        await expectEqual(section.addArea(id: "a1")?.value, true)
+        await expectEqual(section.addArea(id: "a2")?.value, true)
+        expectEqual(
+            p.store.settings.dailyUpdate?.areas.map(\.name), ["Work area 1", "Work area 2"])
+        await expectEqual(section.set(area: "a1", takesRest: true)?.value, true)
         #expect(section.set(area: "a2", takesRest: true) == nil)
-        #expect(p.model.error(of: section.id(.areas)) == DailyUpdateRows.restReason)
-        #expect(p.store.settings.dailyUpdate?.areas.map(\.takesRest) == [true, false])
+        expectEqual(p.model.error(of: section.id(.areas)), DailyUpdateRows.restReason)
+        expectEqual(p.store.settings.dailyUpdate?.areas.map(\.takesRest), [true, false])
         // The flag can move after the first area gives it up.
-        #expect(await section.set(area: "a1", takesRest: false)?.value == true)
-        #expect(await section.set(area: "a2", takesRest: true)?.value == true)
-        #expect(p.store.settings.dailyUpdate?.areas.map(\.takesRest) == [false, true])
+        await expectEqual(section.set(area: "a1", takesRest: false)?.value, true)
+        await expectEqual(section.set(area: "a2", takesRest: true)?.value, true)
+        expectEqual(p.store.settings.dailyUpdate?.areas.map(\.takesRest), [false, true])
     }
 
     @Test func atMostTwentyExamples() async throws {
         let p = try await SettingsParts()
         let section = DailyUpdateSection(model: p.model)
-        for _ in 0..<20 { #expect(await section.addExample()?.value == true) }
+        for _ in 0..<20 { await expectEqual(section.addExample()?.value, true) }
         // An older Bifrost still finds its three.
-        #expect(p.store.settings.dailyUpdate?.format.examples.count == 3)
-        #expect(p.store.settings.dailyUpdate?.moreExamples.count == 17)
+        expectEqual(p.store.settings.dailyUpdate?.format.examples.count, 3)
+        expectEqual(p.store.settings.dailyUpdate?.moreExamples.count, 17)
         var ids = p.model.dailyUpdate.exampleIDs
-        #expect(Set(ids).count == 20)
+        expectEqual(Set(ids).count, 20)
         #expect(!section.canAddExample)
         #expect(section.addExample() == nil)
-        #expect(p.model.error(of: section.id(.examples)) == DailyUpdateRows.examplesReason)
-        #expect(p.store.settings.dailyUpdate?.allExamples.count == 20)
+        expectEqual(p.model.error(of: section.id(.examples)), DailyUpdateRows.examplesReason)
+        expectEqual(p.store.settings.dailyUpdate?.allExamples.count, 20)
         // The edit of an open field ends before the remove.
         let ended = Ends()
         p.model.endEditing = { ended.reverts += 1 }
-        #expect(await section.removeExample(at: 1)?.value == true)
-        #expect(ended.reverts == 1)
+        await expectEqual(section.removeExample(at: 1)?.value, true)
+        expectEqual(ended.reverts, 1)
         #expect(section.canAddExample)
         // The other boxes keep their identity.
         ids.remove(at: 1)
-        #expect(p.model.dailyUpdate.exampleIDs == ids)
-        #expect(section.exampleItems.map(\.id) == ids.map(\.uuidString))
+        expectEqual(p.model.dailyUpdate.exampleIDs, ids)
+        expectEqual(section.exampleItems.map(\.id), ids.map(\.uuidString))
         #expect(p.model.dailyUpdate.pendingExamples == nil)
     }
 
@@ -227,20 +248,36 @@ struct DailyUpdateSectionTests {
         answer(.found("/work/shop"))
         let section = DailyUpdateSection(model: p.model)
         await section.addRepo()
-        #expect(p.store.settings.dailyUpdate?.repos == [DailyRepo(path: "/work/shop")])
+        expectEqual(p.store.settings.dailyUpdate?.repos, [DailyRepo(path: "/work/shop")])
         // Twice the same, a folder with no repository and a cancel change nothing.
         await section.addRepo()
-        #expect(p.model.error(of: section.id(.repos)) == DailyUpdateRows.repoThere)
+        expectEqual(p.model.error(of: section.id(.repos)), DailyUpdateRows.repoThere)
         answer(.notARepository("Pictures"))
         await section.addRepo()
-        #expect(p.model.error(of: section.id(.repos)) == "Pictures isn't in a Git repository.")
+        expectEqual(p.model.error(of: section.id(.repos)), "Pictures isn't in a Git repository.")
         answer(.cancelled)
         await section.addRepo()
-        #expect(p.store.settings.dailyUpdate?.repos.count == 1)
-        #expect(await section.set(repo: "/work/shop", area: "a1")?.value == true)
-        #expect(p.store.settings.dailyUpdate?.repos.first?.area == "a1")
-        #expect(await section.removeRepo("/work/shop")?.value == true)
-        #expect(p.store.settings.dailyUpdate?.repos == [])
+        expectEqual(p.store.settings.dailyUpdate?.repos.count, 1)
+        await expectEqual(section.set(repo: "/work/shop", area: "a1")?.value, true)
+        expectEqual(p.store.settings.dailyUpdate?.repos.first?.area, "a1")
+        await expectEqual(section.removeRepo("/work/shop")?.value, true)
+        expectEqual(p.store.settings.dailyUpdate?.repos, [])
+    }
+
+    // Only a repository that git could read is said not to be on GitHub.
+    @Test func theRepositoriesThatArentOnGitHubAreFound() async throws {
+        let p = try await SettingsParts()
+        let answers = ["/work/shop": true, "/work/ferns": false]
+        p.model.links = SettingsLinks(
+            dailyUpdate: DailyUpdateLinks(isOnGitHub: { answers[$0] }))
+        let section = DailyUpdateSection(model: p.model)
+        await expectEqual(section.reposNotOnGitHub(), [])
+        _ = try await p.store.edit { settings in
+            var daily = DailySettings.defaults
+            daily.repos = ["/work/shop", "/work/ferns", "/work/gone"].map { DailyRepo(path: $0) }
+            settings.dailyUpdate = daily
+        }
+        await expectEqual(section.reposNotOnGitHub(), ["/work/ferns"])
     }
 
     // The run without a repository sends neither the style nor the examples after the third.
@@ -271,29 +308,83 @@ struct DailyUpdateSectionTests {
             $0.dailyUpdate?.allExamples = ["Morning all!"]
         }
         await section.suggestStyle()
-        #expect(p.model.dailyUpdate.suggestion == "Short and friendly.")
-        #expect(p.store.settings.dailyUpdate?.style == "My own.")
+        expectEqual(p.model.dailyUpdate.suggestion, "Short and friendly.")
+        expectEqual(p.store.settings.dailyUpdate?.style, "My own.")
         section.discardSuggestion()
-        #expect(p.store.settings.dailyUpdate?.style == "My own.")
+        expectEqual(p.store.settings.dailyUpdate?.style, "My own.")
         await section.suggestStyle()
         p.model.dailyUpdate.suggestion? += " Never excited."
-        #expect(await section.keepSuggestion()?.value == true)
-        #expect(p.store.settings.dailyUpdate?.style == "Short and friendly. Never excited.")
+        await expectEqual(section.keepSuggestion()?.value, true)
+        expectEqual(p.store.settings.dailyUpdate?.style, "Short and friendly. Never excited.")
         #expect(p.model.dailyUpdate.suggestion == nil)
+    }
+
+    // The suggestion takes the box away, so what's typed there saves before the agent is asked, and
+    // a text that was refused is there again after Discard.
+    @Test func aSuggestionLosesNothingThatWasTyped() async throws {
+        let shown = try await ShownSettings(.dailyUpdate)
+        defer { shown.close() }
+        let saved = Recorder<String?>()
+        shown.model.links = SettingsLinks(
+            dailyUpdate: DailyUpdateLinks(suggestStyle: { [store = shown.store] in
+                await waitUntil { store.settings.dailyUpdate?.style != "My own." }
+                saved.record(store.settings.dailyUpdate?.style)
+                return .made("Short and friendly.")
+            }))
+        try await shown.store.edit {
+            $0.dailyUpdate = .defaults
+            $0.dailyUpdate?.style = "My own."
+            $0.dailyUpdate?.allExamples = ["Morning all!"]
+            $0.dailyUpdate?.repos = [DailyRepo(path: "/tmp/shop")]
+        }
+        let section = DailyUpdateSection(model: shown.model)
+        func type(_ text: String, over old: String) async throws {
+            var found: AreaTextView?
+            await render(shown.host) {
+                found = areaViews(in: shown.host).first { $0.string == old }
+                return found != nil
+            }
+            let box = try #require(found)
+            #expect(shown.window.makeFirstResponder(box))
+            box.selectAll(nil)
+            box.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        }
+        try await type("Mine, but shorter.", over: "My own.")
+        await section.suggestStyle()
+        expectEqual(saved.values, ["Mine, but shorter."])
+        section.discardSuggestion()
+        let long = String(repeating: "s", count: DailySettings.maxStyle + 1)
+        try await type(long, over: "Mine, but shorter.")
+        await section.suggestStyle()
+        section.discardSuggestion()
+        await render(shown.host) { areaViews(in: shown.host).contains { $0.string == long } }
+        #expect(shown.model.error(of: section.id(.examples)) != nil)
+        await section.suggestStyle()
+        await expectEqual(section.keepSuggestion()?.value, true)
+        #expect(shown.model.error(of: section.id(.examples)) == nil)
+        expectEqual(shown.store.settings.dailyUpdate?.style, "Short and friendly.")
     }
 
     // The tools for ticket edits go with the old board, and the row says so.
     @Test func aNewSourceSaysWhatElseItChanged() async throws {
         let p = try await SettingsParts()
         let section = DailyUpdateSection(model: p.model)
-        #expect(await section.choose(server: "board")?.value == true)
+        await expectEqual(section.choose(server: "board")?.value, true)
         #expect(p.model.dailyUpdate.sourceNote == nil)
         try await p.store.edit {
             $0.dailyUpdate?.ticketEdits.tools = [.title: "mcp__board__update_item"]
         }
-        #expect(await section.choose(server: "other")?.value == true)
-        #expect(p.model.dailyUpdate.sourceNote == DailyUpdateRows.editToolsGone)
-        #expect(p.store.settings.dailyUpdate?.ticketEdits.tools == [:])
+        await expectEqual(section.choose(server: "other")?.value, true)
+        expectEqual(p.model.dailyUpdate.sourceNote, DailyUpdateRows.editToolsGone)
+        expectEqual(p.store.settings.dailyUpdate?.ticketEdits.tools, [:])
+        // A new write tool makes that old news, and so does a close.
+        let pick = ReviewsSection(model: p.model).choose(tool: "mcp__other__edit", for: .title)
+        await expectEqual(pick?.value, true)
+        #expect(p.model.dailyUpdate.sourceNote == nil)
+        await expectEqual(section.choose(server: "board")?.value, true)
+        #expect(p.model.dailyUpdate.sourceNote != nil)
+        p.model.windowClosed()
+        #expect(p.model.dailyUpdate.sourceNote == nil)
     }
 
     // A remove takes its box with the text that the box kept. Box 2 of 3 holds a refused text;
@@ -318,15 +409,15 @@ struct DailyUpdateSectionTests {
         box.insertText(long, replacementRange: NSRange(location: NSNotFound, length: 0))
         #expect(shown.window.makeFirstResponder(shown.other))
         let section = DailyUpdateSection(model: shown.model)
-        #expect(shown.model.error(of: section.id(.examples)) == DailyUpdateRows.examplesReason)
-        #expect(await section.removeExample(at: 1)?.value == true)
-        #expect(shown.store.settings.dailyUpdate?.format.examples == ["one", "three"])
+        expectEqual(shown.model.error(of: section.id(.examples)), DailyUpdateRows.examplesReason)
+        await expectEqual(section.removeExample(at: 1)?.value, true)
+        expectEqual(shown.store.settings.dailyUpdate?.format.examples, ["one", "three"])
         await render(shown.host) { exampleTexts(in: shown.host) == ["one", "three"] }
-        #expect(exampleTexts(in: shown.host) == ["one", "three"])
+        expectEqual(exampleTexts(in: shown.host), ["one", "three"])
         let third = try #require(areaViews(in: shown.host).first { $0.string == "three" })
         #expect(shown.window.makeFirstResponder(third))
         #expect(shown.window.makeFirstResponder(shown.other))
-        #expect(shown.store.settings.dailyUpdate?.format.examples == ["one", "three"])
+        expectEqual(shown.store.settings.dailyUpdate?.format.examples, ["one", "three"])
     }
 
     @Test func theTextRowsCheckTheirValues() async throws {
@@ -336,45 +427,45 @@ struct DailyUpdateSectionTests {
             Issue.record("A bad time saved.")
             return
         }
-        #expect(reason == DailyUpdateRows.timeReason)
+        expectEqual(reason, DailyUpdateRows.timeReason)
         guard case .refused(let gap) = section.saveTime("09:55", deadline: false) else {
             Issue.record("A time 5 minutes before the deadline saved.")
             return
         }
-        #expect(gap == DailyUpdateRows.gapReason)
+        expectEqual(gap, DailyUpdateRows.gapReason)
         guard case .edit(let change) = section.saveTime("10:30", deadline: true) else {
             Issue.record("A good deadline was refused.")
             return
         }
         try await p.store.edit(change)
-        #expect(p.store.settings.dailyUpdate?.deadline == ClockTime(hour: 10, minute: 30))
+        expectEqual(p.store.settings.dailyUpdate?.deadline, ClockTime(hour: 10, minute: 30))
         // The last day cannot go.
         var days = DailySettings.defaults
         days.days = [3]
         try await p.store.edit { $0.dailyUpdate = days }
         #expect(section.toggle(day: 3) == nil)
-        #expect(p.model.error(of: section.id(.days)) == DailyUpdateRows.daysReason)
+        expectEqual(p.model.error(of: section.id(.days)), DailyUpdateRows.daysReason)
     }
 
     // Remove takes the area away without a question, and Undo puts it back whole and in its place.
     @Test func aRemovedAreaComesBackWithUndo() async throws {
         let p = try await SettingsParts()
         let section = DailyUpdateSection(model: p.model)
-        for id in ["a1", "a2", "a3"] { #expect(await section.addArea(id: id)?.value == true) }
+        for id in ["a1", "a2", "a3"] { await expectEqual(section.addArea(id: id)?.value, true) }
         try await p.store.edit { settings in
             settings.dailyUpdate?.areas[1].description = "The payments work."
             settings.dailyUpdate?.areas[1].takesRest = true
         }
         let before = p.store.settings.dailyUpdate?.areas
-        #expect(await section.removeArea("a2")?.value == true)
-        #expect(p.store.settings.dailyUpdate?.areas.map(\.id) == ["a1", "a3"])
+        await expectEqual(section.removeArea("a2")?.value, true)
+        expectEqual(p.store.settings.dailyUpdate?.areas.map(\.id), ["a1", "a3"])
         // Another area takes all other work by now, so Undo says why it can't, and waits.
-        #expect(await section.set(area: "a1", takesRest: true)?.value == true)
+        await expectEqual(section.set(area: "a1", takesRest: true)?.value, true)
         #expect(section.undoRemoval() == nil)
-        #expect(p.model.error(of: section.id(.areas)) == DailyUpdateRows.restReason)
-        #expect(await section.set(area: "a1", takesRest: false)?.value == true)
-        #expect(await section.undoRemoval()?.value == true)
-        #expect(p.store.settings.dailyUpdate?.areas == before)
+        expectEqual(p.model.error(of: section.id(.areas)), DailyUpdateRows.restReason)
+        await expectEqual(section.set(area: "a1", takesRest: false)?.value, true)
+        await expectEqual(section.undoRemoval()?.value, true)
+        expectEqual(p.store.settings.dailyUpdate?.areas, before)
         #expect(p.model.removedArea == nil)
     }
 
@@ -382,11 +473,35 @@ struct DailyUpdateSectionTests {
     @Test func closingForgetsTheRemovedArea() async throws {
         let p = try await SettingsParts()
         let section = DailyUpdateSection(model: p.model)
-        #expect(await section.addArea(id: "a1")?.value == true)
-        #expect(await section.removeArea("a1")?.value == true)
+        await expectEqual(section.addArea(id: "a1")?.value, true)
+        await expectEqual(section.removeArea("a1")?.value, true)
         #expect(p.model.removedArea != nil)
         p.model.windowClosed()
         #expect(section.undoRemoval() == nil)
+    }
+
+    // A removed example comes back in its place with Undo, as a work area does. An empty box has
+    // nothing to bring back, so it leaves the Undo of an earlier one alone.
+    @Test func aRemovedExampleComesBackWithUndo() async throws {
+        let p = try await SettingsParts()
+        let section = DailyUpdateSection(model: p.model)
+        let texts = ["One.", "Two.", "Three.", "Four."]
+        try await p.store.edit {
+            $0.dailyUpdate = .defaults
+            $0.dailyUpdate?.allExamples = texts
+        }
+        await expectEqual(section.removeExample(at: 1)?.value, true)
+        await expectEqual(section.addExample()?.value, true)
+        await expectEqual(section.removeExample(at: 3)?.value, true)
+        expectEqual(p.store.settings.dailyUpdate?.allExamples, ["One.", "Three.", "Four."])
+        await expectEqual(section.undoExample()?.value, true)
+        expectEqual(p.store.settings.dailyUpdate?.allExamples, texts)
+        expectEqual(section.exampleItems.map(\.text), texts)
+        expectEqual(Set(section.exampleItems.map(\.id)).count, 4)
+        #expect(section.undoExample() == nil)
+        await expectEqual(section.removeExample(at: 0)?.value, true)
+        p.model.windowClosed()
+        #expect(section.undoExample() == nil)
     }
 
     // The format, an example and the description of an area each refuse a text over their
@@ -394,8 +509,8 @@ struct DailyUpdateSectionTests {
     @Test func theManyLineFieldsRefuseATextOverTheirLimit() async throws {
         let p = try await SettingsParts()
         let section = DailyUpdateSection(model: p.model)
-        #expect(await section.addExample()?.value == true)
-        #expect(await section.addArea(id: "a1")?.value == true)
+        await expectEqual(section.addExample()?.value, true)
+        await expectEqual(section.addArea(id: "a1")?.value, true)
         let template = DailySettings.defaultTemplate
         let cases: [(String, String, (String) -> TextSave, String)] = [
             (String(repeating: "f", count: 2001), template, section.saveTemplate,
@@ -410,7 +525,7 @@ struct DailyUpdateSectionTests {
                 Issue.record("A text over the limit saved: \(reason)")
                 continue
             }
-            #expect(given == reason)
+            expectEqual(given, reason)
         }
         let same = DraftArea.end(template + "\n", saved: template, save: section.saveTemplate)
         guard case .nothing = same else {
@@ -442,17 +557,17 @@ struct DailyUpdateSectionTests {
         view.insertText(long, replacementRange: NSRange(location: NSNotFound, length: 0))
         #expect(shown.window.makeFirstResponder(shown.other))
         let row = SettingsRowID(.dailyUpdate, DailyUpdateRow.format.rawValue)
-        #expect(shown.model.error(of: row) == DailyUpdateRows.formatReason)
+        expectEqual(shown.model.error(of: row), DailyUpdateRows.formatReason)
         let size = view.font?.pointSize
         try await shown.store.edit { $0.interfaceScale = 120 }
         await render(shown.host) { view.font?.pointSize != size }
-        #expect(view.string == long)
-        #expect(shown.store.settings.dailyUpdate?.format.template ?? template == template)
+        expectEqual(view.string, long)
+        expectEqual(shown.store.settings.dailyUpdate?.format.template ?? template, template)
     }
 
-    // A many-line field has its own undo. Esc puts the saved text back with no undo and saves
-    // nothing, and a new saved value clears the undo too.
-    @Test func anEscapeAndANewValueClearTheUndoOfAField() {
+    // A many-line field has its own undo. Esc puts the saved text back and saves nothing, and Undo
+    // brings back what it took away. A new saved value clears the undo.
+    @Test func undoBringsBackWhatEscTookAway() async {
         UITestApp.prepare()
         let ends = Ends()
         let area = SettingsTextArea(
@@ -470,20 +585,25 @@ struct DailyUpdateSectionTests {
         view.frame = NSRect(x: 0, y: 0, width: 300, height: 200)
         window.contentView?.addSubview(view)
         #expect(window.makeFirstResponder(view))
-        view.insertText(" more", replacementRange: NSRange(location: 5, length: 0))
-        #expect(view.undoManager?.canUndo == true)
         let escape = #selector(NSResponder.cancelOperation(_:))
+        // With nothing typed Esc is the window's.
+        #expect(!coordinator.textView(view, doCommandBy: escape))
+        view.insertText(" more", replacementRange: NSRange(location: 5, length: 0))
+        expectEqual(view.undoManager?.canUndo, true)
+        // What's typed and the Esc are two events, and each has its own undo.
+        await waitUntil { view.undo.groupingLevel == 0 }
         #expect(coordinator.textView(view, doCommandBy: escape))
-        #expect(view.string == "Saved")
-        #expect(view.undoManager?.canUndo == false)
+        expectEqual(view.string, "Saved")
         #expect(ends.texts.isEmpty)
-        #expect(ends.reverts == 1)
+        expectEqual(ends.reverts, 1)
+        await waitUntil { view.undo.groupingLevel == 0 }
         #expect(window.makeFirstResponder(view))
-        view.insertText("!", replacementRange: NSRange(location: 5, length: 0))
+        view.undoManager?.undo()
+        expectEqual(view.string, "Saved more")
         #expect(window.makeFirstResponder(nil))
-        #expect(ends.texts == ["Saved!"])
+        expectEqual(ends.texts, ["Saved more"])
         view.show("Other")
-        #expect(view.undoManager?.canUndo == false)
+        expectEqual(view.undoManager?.canUndo, false)
     }
 
     @Test func theNoticeAndThePanelButton() async throws {
@@ -494,8 +614,8 @@ struct DailyUpdateSectionTests {
                 unavailable: { DailyStoreError.otherCopy.message },
                 openPanel: { calls.panels += 1 }))
         let section = DailyUpdateSection(model: p.model)
-        #expect(section.notice == "Daily update is running in another copy of Bifrost.")
+        expectEqual(section.notice, "Daily update is running in another copy of Bifrost.")
         section.openPanel()
-        #expect(calls.panels == 1)
+        expectEqual(calls.panels, 1)
     }
 }

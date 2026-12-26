@@ -66,8 +66,9 @@ private func items(_ id: ActionID, _ row: SessionRow, _ ctx: ActionContext = con
 @Suite("the row menu")
 struct RowMenuModelTests {
     @Test func anOwnedRowWithAnOpenChatWindowGivesTheEntriesInOrder() {
-        #expect(
-            labels(RowMenuModel.entries(owned, context())) == [
+        expectEqual(
+            labels(RowMenuModel.entries(owned, context())),
+            [
                 "Send message...", "Run slash command", "Compact", "Hand over", "Interrupt", "-",
                 "Set priority", "Add to watchlist", "Rename...", "Show Info", "Copy session ID",
                 "Open project", "Open in terminal", "-", "Close window", "Stop session...",
@@ -77,7 +78,7 @@ struct RowMenuModelTests {
 
     @Test func openShowsOnlyWhileTheChatWindowIsClosed() {
         let closed = RowMenuModel.entries(owned, context(chatOpen: false))
-        #expect(actions(closed).first == .open)
+        expectEqual(actions(closed).first, .open)
         #expect(entry(.closeWindow, in: closed) == nil)
         let open = RowMenuModel.entries(owned, context(chatOpen: true))
         #expect(entry(.open, in: open) == nil)
@@ -95,26 +96,26 @@ struct RowMenuModelTests {
         #expect(entry(.takeControl, in: ownedMenu) == nil)
         #expect(entry(.resume, in: ownedMenu) == nil)
         let ids = actions(externalMenu)
-        #expect(Array(ids.suffix(4)) == [.takeControl, .closeWindow, .stop, .delete])
-        #expect(Array(actions(parkedMenu).suffix(4)) == [.resume, .closeWindow, .stop, .delete])
+        expectEqual(Array(ids.suffix(4)), [.takeControl, .closeWindow, .stop, .delete])
+        expectEqual(Array(actions(parkedMenu).suffix(4)), [.resume, .closeWindow, .stop, .delete])
     }
 
     // Each entry shows for each row class. An entry that does not fit is off, with its reason.
     @Test func anEntryThatDoesNotFitTheRowIsOffWithItsReason() {
         let compact = ActionState(enabled: false, reason: ActionReasons.external)
-        #expect(
-            entry(.compact, in: RowMenuModel.entries(external, context()))
-                == .item(.compact, label: "Compact", state: compact))
+        expectEqual(
+            entry(.compact, in: RowMenuModel.entries(external, context())),
+            .item(.compact, label: "Compact", state: compact))
         let menu = RowMenuModel.entries(parked, context())
         for case .item(let id, _, let state) in menu {
-            #expect(state == ActionModel.state(id, parked, context()))
+            expectEqual(state, ActionModel.state(id, parked, context()))
         }
     }
 
     @Test func handOverIsOnInTheMenuOfAnOwnedIdleRow() {
-        #expect(
-            entry(.handOver, in: RowMenuModel.entries(owned, context()))
-                == .item(.handOver, label: "Hand over", state: .on))
+        expectEqual(
+            entry(.handOver, in: RowMenuModel.entries(owned, context())),
+            .item(.handOver, label: "Hand over", state: .on))
     }
 
     @Test func anUnwatchedRowGetsAddToWatchlistWithTheEightColours() {
@@ -122,19 +123,20 @@ struct RowMenuModelTests {
         #expect(entry(.watchColour, in: menu) == nil)
         #expect(entry(.watchRemove, in: menu) == nil)
         let add = items(.watchAdd, owned)
-        #expect(
-            add?.map(\.label) == [
+        expectEqual(
+            add?.map(\.label),
+            [
                 "Dark red", "Red", "Amber", "Yellow", "Green", "Light blue", "Dark blue", "White",
             ])
-        #expect(add?.map(\.arg) == WatchColour.allCases.map(MenuArg.colour))
-        #expect(add?.map(\.key) == WatchColour.allCases.map(\.rawValue))
-        #expect(add.map(RowMenuModel.checkedKey) == .some(nil))
+        expectEqual(add?.map(\.arg), WatchColour.allCases.map(MenuArg.colour))
+        expectEqual(add?.map(\.key), WatchColour.allCases.map(\.rawValue))
+        expectEqual(add.map(RowMenuModel.checkedKey), .some(nil))
         guard case .submenu(_, let label, let state, _) = entry(.watchAdd, in: menu) else {
             Issue.record("Add to watchlist is not a submenu")
             return
         }
-        #expect(label == "Add to watchlist")
-        #expect(state == ActionState(enabled: true, reason: nil))
+        expectEqual(label, "Add to watchlist")
+        expectEqual(state, ActionState(enabled: true, reason: nil))
     }
 
     @Test func aWatchedRowGetsChangeColourWithItsColourCheckedAndRemove() {
@@ -142,32 +144,33 @@ struct RowMenuModelTests {
         let menu = RowMenuModel.entries(row, context())
         #expect(entry(.watchAdd, in: menu) == nil)
         let remove = ActionState(enabled: true, reason: nil)
-        #expect(
-            entry(.watchRemove, in: menu)
-                == .item(.watchRemove, label: "Remove from watchlist", state: remove))
+        expectEqual(
+            entry(.watchRemove, in: menu),
+            .item(.watchRemove, label: "Remove from watchlist", state: remove))
         let change = items(.watchColour, row)
-        #expect(change?.filter(\.checked).map(\.arg) == [.colour(.lightBlue)])
-        #expect(change.map(RowMenuModel.checkedKey) == "light-blue")
+        expectEqual(change?.filter(\.checked).map(\.arg), [.colour(.lightBlue)])
+        expectEqual(change.map(RowMenuModel.checkedKey), "light-blue")
         let ids = actions(menu)
         let colour = ids.firstIndex(of: .watchColour)
-        #expect(colour.map { ids[$0 + 1] } == .watchRemove)
+        expectEqual(colour.map { ids[$0 + 1] }, .watchRemove)
     }
 
     @Test func setPriorityChecksThePriorityOfTheRowOrNone() {
         var row = owned
         row.priority = .p2
         let withPriority = items(.setPriority, row)
-        #expect(withPriority?.map(\.label) == ["1", "2", "3", "4", "5", "None"])
-        #expect(withPriority?.map(\.key) == ["1", "2", "3", "4", "5", "none"])
+        expectEqual(withPriority?.map(\.label), ["1", "2", "3", "4", "5", "None"])
+        expectEqual(withPriority?.map(\.key), ["1", "2", "3", "4", "5", "none"])
         let args = SessionPriority.allCases.map { MenuArg.priority($0) } + [.priority(nil)]
-        #expect(withPriority?.map(\.arg) == args)
-        #expect(withPriority?.filter(\.checked).map(\.arg) == [.priority(.p2)])
-        #expect(items(.setPriority, owned).map(RowMenuModel.checkedKey) == "none")
+        expectEqual(withPriority?.map(\.arg), args)
+        expectEqual(withPriority?.filter(\.checked).map(\.arg), [.priority(.p2)])
+        expectEqual(items(.setPriority, owned).map(RowMenuModel.checkedKey), "none")
     }
 
     @Test func openProjectListsTheApps() {
-        #expect(
-            items(.openProject, owned) == [
+        expectEqual(
+            items(.openProject, owned),
+            [
                 SubItem(key: "finder", label: "Finder", arg: .app(.finder)),
                 SubItem(key: "warp", label: "Warp", arg: .app(.warp)),
             ])
@@ -180,25 +183,27 @@ struct RowMenuModelTests {
             slashFavourites: ["/compact", "/clear", "/context"],
             slashRecent: ["/context", "/a", "/b", "/c", "/d", "/e", "/f"])
         let slash = try #require(items(.runSlash, owned, ctx))
-        #expect(
-            slash.map(\.label) == [
+        expectEqual(
+            slash.map(\.label),
+            [
                 "/compact", "/clear", "/context", "/a", "/b", "/c", "/d", "/e", "Other...",
             ])
-        #expect(
-            slash.map(\.key) == [
+        expectEqual(
+            slash.map(\.key),
+            [
                 "fav:/compact", "fav:/clear", "fav:/context", "recent:/a", "recent:/b",
                 "recent:/c", "recent:/d", "recent:/e", "other",
             ])
-        #expect(slash.filter(\.separatorBefore).map(\.label) == ["/a", "Other..."])
-        #expect(slash.last?.arg == .otherSlash)
-        #expect(slash.dropLast().map(\.arg) == slash.dropLast().map { .slash($0.label) })
-        #expect(ActionModel.slashMenuRecent == 5)
+        expectEqual(slash.filter(\.separatorBefore).map(\.label), ["/a", "Other..."])
+        expectEqual(slash.last?.arg, .otherSlash)
+        expectEqual(slash.dropLast().map(\.arg), slash.dropLast().map { .slash($0.label) })
+        expectEqual(ActionModel.slashMenuRecent, 5)
     }
 
     @Test func runSlashCommandWithNoCommandsHasOnlyOther() {
         let other = SubItem(
             key: "other", label: "Other...", arg: .otherSlash, separatorBefore: true)
-        #expect(items(.runSlash, owned) == [other])
+        expectEqual(items(.runSlash, owned), [other])
     }
 
     @Test func theOtherEntriesHaveNoSubmenu() {
@@ -206,13 +211,13 @@ struct RowMenuModelTests {
         let submenus = menu.compactMap { entry -> ActionID? in
             if case .submenu(let id, _, _, _) = entry { id } else { nil }
         }
-        #expect(submenus == [.runSlash, .setPriority, .watchAdd, .openProject])
+        expectEqual(submenus, [.runSlash, .setPriority, .watchAdd, .openProject])
     }
 
     @Test func theCheckedKeyIsTheKeyOfTheFirstCheckedItem() {
         let one = SubItem(key: "1", label: "One", arg: .priority(.p1))
         let two = SubItem(key: "2", label: "Two", arg: .priority(.p2), checked: true)
-        #expect(RowMenuModel.checkedKey([one, two]) == "2")
+        expectEqual(RowMenuModel.checkedKey([one, two]), "2")
         #expect(RowMenuModel.checkedKey([one]) == nil)
         #expect(RowMenuModel.checkedKey([]) == nil)
     }

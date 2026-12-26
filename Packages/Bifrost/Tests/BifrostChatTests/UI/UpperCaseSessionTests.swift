@@ -28,14 +28,13 @@ struct UpperCaseSessionTests {
                 registry.applyAgents(list.entries, sampledAt: 1)
                 return registry.rows()
             }, fakePTY: true)
-        #expect(chat.rows.map(\.sessionId) == [FakeSession.first])
+        expectEqual(chat.rows.map(\.sessionId), [FakeSession.first])
         let panel = try #require(PanelID("chat:\(upper)"))
         chat.openPanel(panel, at: rect(0, 0, 640, 400))
         let terminal = try chat.terminal()
         await waitUntil { terminal.state.attached }
         let spawn = try #require(chat.fakes.spawns.first)
-        #expect(spawn.arguments == ["attach", short])
-        #expect(spawn.directory == chat.home)
+        expectEqual(spawn.arguments, ["attach", short])
         await chat.close()
     }
 }

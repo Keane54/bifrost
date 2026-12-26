@@ -38,12 +38,22 @@ package struct Finding: Sendable, Equatable, StoredValue {
     // True when the diff of the round shows the place (DiffLines.shows), so the finding can be a
     // line comment. False with no place.
     package var onDiff: Bool
+    // The ID of the finding of an earlier review that this one is, and of the rule that covers it,
+    // as the agent says them. Only the result has these. Saved, they're looked up first and then in
+    // SavedFinding.
+    package var earlier: String?
+    package var rule: String?
 
-    package init(kind: FindingKind, place: FindingPlace?, body: String, onDiff: Bool) {
+    package init(
+        kind: FindingKind, place: FindingPlace?, body: String, onDiff: Bool,
+        earlier: String? = nil, rule: String? = nil
+    ) {
         self.kind = kind
         self.place = place
         self.body = body
         self.onDiff = onDiff
+        self.earlier = earlier
+        self.rule = rule
     }
 
     // The line comment of the finding when the diff shows its place. Else nil: GitHub refuses a

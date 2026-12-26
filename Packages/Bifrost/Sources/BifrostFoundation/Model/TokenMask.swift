@@ -4,8 +4,8 @@
 // - The mask hides the caller's known token, or each of its literal secrets of 8 units or more,
 //   every time it occurs, as plain text.
 // - It hides each token of a known form (TokenMask.forms), private key blocks included.
-// - It hides the value of a Bearer header. The word "Bearer" and the space after it stay, so the
-//   text keeps its sense.
+// - It hides the value of a Bearer header, of a login in npm's settings and of a password in an
+//   address. What says which it is stays, so the text keeps its sense.
 //
 // Matching reads a view of the text with the hidden scalars left out (isHidden), and each match
 // takes its whole span of the real text, hidden scalars and all, so a zero-width character
@@ -25,33 +25,53 @@ package enum TokenMask {
     private static let shortestSecret = 8
 
     // The known forms of a token: a GitHub token (classic and fine-grained), an Anthropic key or
-    // token, an AWS access key ID, a Slack token (bot, user, app, refresh, workflow and the older
-    // forms), a JSON web token and a private key block.
+    // token, an AWS access key ID (also a temporary one), a Slack token (bot, user, app, refresh,
+    // workflow and the older forms), an npm token, a Stripe key, a Google API key, a GitLab token,
+    // a JSON web token and a private key block.
     //
     // - A GitHub token's body never holds the start of another one, so two tokens that touch
-    //   are two matches rather than one that swallows the second token's prefix.
+    //   are two matches rather than one that swallows the second token's prefix. The body of an
+    //   app's token can be a web token, so it has underscores, hyphens and dots, and a dot only
+    //   counts with more of the token after it.
     // - A web token only starts where a run of its characters does, or a long run of "eyJ"
     //   would make the pattern rescan the rest of the run from each one.
     // - A key block ends at its END line. With none, it runs to the end of the text, but only
     //   when key data follows the header, so a sentence that mentions a header keeps the rest of
     //   its text. Escaped line breaks such as \n or \\r\\n count as space there, as a key in a
-    //   JSON or .env value is written that way. The search for END stops at the next BEGIN, so a
-    //   text full of bare headers doesn't make each one scan to the end.
+    //   JSON or .env value is written that way, and so does the time GitHub puts before each line
+    //   of a job's log. The search for END stops at the next BEGIN, so a text full of bare headers
+    //   doesn't make each one scan to the end.
     private static let forms = [
-        "gh[oprsu]_(?:(?!gh[oprsu]_)[A-Za-z0-9]){20,}", "github_pat_[A-Za-z0-9_]{20,}",
-        "sk-ant-[A-Za-z0-9_-]{20,}", "AKIA[0-9A-Z]{16}",
+        "gh[oprsu]_(?:(?!gh[oprsu]_)[A-Za-z0-9_-]){20,}"
+            + "(?:\\.(?:(?!gh[oprsu]_)[A-Za-z0-9_-])+)*",
+        "github_pat_[A-Za-z0-9_]{20,}", "sk-ant-[A-Za-z0-9_-]{20,}", "A[KS]IA[0-9A-Z]{16}",
         "(?:xoxe\\.)?xox[abeprs]-[A-Za-z0-9-]{10,}", "x(?:app|wfp)-[A-Za-z0-9-]{10,}",
+        "npm_[A-Za-z0-9]{20,}", "[rs]k_(?:live|test)_[A-Za-z0-9]{16,}",
+        "AIza[A-Za-z0-9_-]{35}", "glpat-[A-Za-z0-9_-]{20,}(?:\\.[A-Za-z0-9_-]+)*",
         "(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+\\.eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*",
         "(?s)-----BEGIN[A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----"
             + "(?:(?:(?!-----BEGIN).)*?-----END[A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----"
-            + "|(?:\\s|\\\\+[rn])*[A-Za-z0-9+/=]{16}.*)",
+            + "|(?:\\s|\\\\+[rn]|\\d{4}-\\d\\d-\\d\\dT[0-9:.]+Z )*[A-Za-z0-9+/=]{16}.*)",
     ].map(pattern)
 
-    // The value of a Bearer header: 16 or more token characters, then the padding. Group 1 is
-    // the word and the space after it.
-    private static let bearer = pattern("(?i)(bearer\\s+)[A-Za-z0-9._~+/-]{16,}=*")
+    // The forms where only a part is the secret. Group 1 is what comes before it, and stays.
+    //
+    // - The value of a Bearer header: 16 or more token characters, then the padding.
+    // - The value of a Basic header, which only counts after the header's name, as "basic" is an
+    //   ordinary word.
+    // - A login in npm's settings, where the name starts the line or follows the registry, so code
+    //   that has a variable of that name isn't one.
+    // - The password in an address, up to the @ before the host. One that only names a variable or
+    //   is hidden already isn't one, nor is a port with a path after it that has an @.
+    private static let values = [
+        "(?i)(bearer\\s+)[A-Za-z0-9._~+/-]{16,}=*",
+        "(?i)(authorization[\"']?\\s*[:=]\\s*[\"']?basic\\s+)[A-Za-z0-9+/_-]{4,}=*",
+        "(?m)((?:^|:|Z )_(?:authToken|auth|password)\\s*=\\s*[\"']?)[A-Za-z0-9._~+/-]{10,}=*",
+        "(?i)(\\b[a-z][a-z0-9+.-]{0,20}://[^\\s/:@?#\"'<>]{0,200}:)(?!\\$|\\{|\\*{3}@)"
+            + "[^\\s/@\"'<>]+(?=@)",
+    ].map(pattern)
 
-    // Each form and the Bearer value need a run of at least this many token characters.
+    // Each form but the password in an address needs a run of at least this many token characters.
     private static let shortestRun = 10
 
     // The text with each secret replaced by ***. An empty token is no token.
@@ -65,6 +85,13 @@ package enum TokenMask {
         mask(text, literals: secrets, shortest: shortestSecret)
     }
 
+    // The log of a CI job with each token of a known form hidden, and how many there were. A secret
+    // over several lines keeps its line breaks, so every other line keeps its number.
+    package static func mask(log text: String) -> (text: String, hidden: Int) {
+        let spans = merged(spans(of: text, literals: [], shortest: shortestSecret))
+        return (replacing(spans, in: text, keepsLines: true), spans.count)
+    }
+
     // True when the text has a token of a known form in it.
     package static func holdsToken(_ text: String) -> Bool {
         mask(text, secrets: []) != text
@@ -76,43 +103,42 @@ package enum TokenMask {
     }
 
     // True for a scalar that shows nothing, so it could sit inside a token unseen: every
-    // character isUnsafeInText refuses (BifrostSessions/Model/Rules.swift) except the tab and LF,
-    // plus the joiners and variation selectors that text keeps for emoji, plus anything else
-    // that's default-ignorable. Foundation can't import Sessions, so this is its own list, and
-    // SecretFilterTests checks it still covers that one.
+    // character isUnsafeInText refuses except the tab and LF, plus the joiners and variation
+    // selectors that text keeps for emoji, plus anything else that's default-ignorable.
     package static func isHidden(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {
-        case 0x00...0x08, 0x0B...0x1F, 0x7F...0x9F, 0x00AD, 0x034F, 0x061C, 0x115F, 0x1160,
-            0x17B4...0x17B5, 0x180E, 0x200B...0x200F, 0x2028...0x202E, 0x2060...0x206F, 0x3164,
-            0xFE00...0xFE0F, 0xFEFF, 0xFFA0, 0xFFF9...0xFFFB, 0x1BCA0...0x1BCA3,
-            0x1D173...0x1D17A, 0xE0000...0xE007F:
-            true
-        default:
-            scalar.properties.isDefaultIgnorableCodePoint
+        case 0x09, 0x0A: false
+        case 0x200C...0x200D, 0xFE00...0xFE0F: true
+        default: isUnsafeInText(scalar) || scalar.properties.isDefaultIgnorableCodePoint
         }
     }
 
-    // Each literal of at least shortest units (counted without its hidden scalars) and each
-    // known form, found in the view and replaced in the text. The forms read the real text too
-    // when it differs from the view, and those spans need no mapping back.
     private static func mask(_ text: String, literals: [String], shortest: Int) -> String {
+        replacing(merged(spans(of: text, literals: literals, shortest: shortest)), in: text)
+    }
+
+    // Each literal of at least shortest units (counted without its hidden scalars) and each
+    // known form, found in the view and placed in the text. The forms read the real text too
+    // when it differs from the view, and those spans need no mapping back.
+    private static func spans(
+        of text: String, literals: [String], shortest: Int
+    ) -> [Range<Int>] {
         let needles = literals.map(visibleUnits).filter { $0.count >= shortest }
         let view = View(text)
-        let long = hasLongRun(view.text)
-        guard long || !needles.isEmpty else { return text }
+        let mayHold = mayHoldForm(view.text)
+        guard mayHold || !needles.isEmpty else { return [] }
         var inView: [Range<Int>] = []
         if !needles.isEmpty {
             let units = Array(view.text.utf16)
             for needle in needles { inView += occurrences(of: needle, in: units) }
         }
-        if long { inView += formSpans(in: view.text) }
+        if mayHold { inView += formSpans(in: view.text) }
         var spans = inView.filter { !$0.isEmpty }.map(view.span)
-        if long, view.source != nil { spans += formSpans(in: text) }
-        guard !spans.isEmpty else { return text }
-        return replacing(spans, in: text)
+        if mayHold, view.source != nil { spans += formSpans(in: text) }
+        return spans
     }
 
-    // The non-empty spans, in the text's code units, of every known form and Bearer value.
+    // The non-empty spans, in the text's code units, of every known form and value.
     private static func formSpans(in text: String) -> [Range<Int>] {
         let whole = NSRange(location: 0, length: text.utf16.count)
         var spans: [Range<Int>] = []
@@ -121,27 +147,44 @@ package enum TokenMask {
                 spans.append(match.range.location..<NSMaxRange(match.range))
             }
         }
-        for match in bearer.matches(in: text, range: whole) {
-            spans.append(NSMaxRange(match.range(at: 1))..<NSMaxRange(match.range))
+        for value in values {
+            for match in value.matches(in: text, range: whole) {
+                spans.append(NSMaxRange(match.range(at: 1))..<NSMaxRange(match.range))
+            }
         }
         return spans.filter { !$0.isEmpty }
     }
 
-    // The text with each span replaced by ***. Spans that overlap or touch become one, so no
-    // part of a secret is left between them and two secrets side by side read as one ***.
-    private static func replacing(_ spans: [Range<Int>], in text: String) -> String {
+    // The spans in order. Ones that overlap or touch become one, so no part of a secret is left
+    // between them and two secrets side by side read as one ***.
+    private static func merged(_ spans: [Range<Int>]) -> [Range<Int>] {
+        var all: [Range<Int>] = []
+        for span in spans.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if let last = all.last, span.lowerBound <= last.upperBound {
+                all[all.count - 1] = last.lowerBound..<max(last.upperBound, span.upperBound)
+            } else {
+                all.append(span)
+            }
+        }
+        return all
+    }
+
+    // The text with each of the merged spans replaced by ***, and by its line breaks when those
+    // are kept.
+    private static func replacing(
+        _ spans: [Range<Int>], in text: String, keepsLines: Bool = false
+    ) -> String {
+        guard !spans.isEmpty else { return text }
         let units = Array(text.utf16)
+        let lineBreak: UInt16 = 0x0A
         var out: [UInt16] = []
         out.reserveCapacity(units.count)
         var at = 0
-        var first = true
-        for span in spans.sorted(by: { $0.lowerBound < $1.lowerBound }) {
-            if first || span.lowerBound > at {
-                out += units[at..<span.lowerBound]
-                out += replacement.utf16
-                first = false
-            }
-            at = max(at, span.upperBound)
+        for span in spans {
+            out += units[at..<span.lowerBound]
+            out += replacement.utf16
+            if keepsLines { out += units[span].filter { $0 == lineBreak } }
+            at = span.upperBound
         }
         out += units[at...]
         return String(decoding: out, as: UTF16.self)
@@ -178,14 +221,20 @@ package enum TokenMask {
         }
     }
 
-    // True when the text has a run of token characters that a form or a Bearer value needs. A
-    // text with no such run has no secret of a known form, so the mask skips the patterns. Most
-    // texts of the Event log are short, and the check reads each byte one time.
-    private static func hasLongRun(_ text: String) -> Bool {
-        var run = 0
+    // True when the text has a run of token characters that a form needs, or an address. A text
+    // with neither has no secret of a known form, so the mask skips the patterns. Most texts of the
+    // Event log are short, and the check reads each byte one time.
+    private static func mayHoldForm(_ text: String) -> Bool {
+        var (run, address) = (0, 0)
         for byte in text.utf8 {
             run = isTokenByte(byte) ? run + 1 : 0
-            if run >= shortestRun { return true }
+            address =
+                switch byte {
+                case UInt8(ascii: ":"): 1
+                case UInt8(ascii: "/"): address == 0 ? 0 : address + 1
+                default: 0
+                }
+            if run >= shortestRun || address == 3 { return true }
         }
         return false
     }

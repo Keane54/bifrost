@@ -7,13 +7,14 @@ import assert from 'node:assert/strict'
 import type { ReactNode } from 'react'
 import React from 'react'
 import type { TestContext } from 'vitest'
-import { test } from 'vitest'
+import { test, vi } from 'vitest'
 
-import { Text } from '../src/blocks/generated/blocks.ts'
+import { Text, TextField } from '../src/blocks/generated/blocks.ts'
 import { onSignal, useFocus, usePanels } from '../src/client/index.ts'
 import { Panels } from '../src/client/panels.ts'
 import type { Op } from '../src/renderer/renderer.ts'
 import { createRoot } from '../src/renderer/renderer.ts'
+import { replay } from '../src/testing/replay.ts'
 import { idOf, record, settle, waitFor } from './harness.ts'
 
 const h = React.createElement
@@ -239,4 +240,50 @@ test('theStartOfRunFocusReachesTheFirstRender', t => {
   signal('panels', ['main'])
   signal('focus', 'main')
   assert.deepEqual(heard, ['main'])
+})
+
+// A component that throws on data it didn't expect used to take every panel of the module with it,
+// and whatever the user was typing in another one.
+test('anErrorInOnePanelLeavesTheOthersAsTheyWere', async t => {
+  const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+  let broken = true
+  let type = (_text: string) => {}
+  const panels = {
+    main: () => {
+      if (broken) throw new Error('No rows')
+      return h(Text, null, 'Main')
+    },
+    detail: () => {
+      const [typed, setTyped] = React.useState('')
+      type = setTyped
+      return h(TextField, { value: typed, onChange: setTyped })
+    },
+  }
+  signal('panels', ['main', 'detail'])
+  const batches = mount(t, h(Panels, { panels }))
+  const shown = () => {
+    const [main, detail] = replay(batches)
+    assert.ok(typeof main === 'object' && typeof detail === 'object')
+    return [main.children, detail.children].flat().map(block => {
+      assert.ok(typeof block === 'object')
+      return block.type === 'TextField' ? block.props.value : [block.type, ...block.children]
+    })
+  }
+  const failed = ['ErrorLine', 'This panel stopped unexpectedly. Refresh to try again.']
+  assert.deepEqual(shown(), [failed, ''])
+  assert.deepEqual(said.mock.calls[0]?.[0], 'Uncaught render error')
+  type('Half a note')
+  await settle()
+  assert.deepEqual(shown(), [failed, 'Half a note'])
+
+  // Refresh tries again, and says the same while it still fails.
+  signal('refresh', null)
+  await settle()
+  assert.deepEqual(shown(), [failed, 'Half a note'])
+  assert.equal(said.mock.calls.length, 2)
+  broken = false
+  signal('refresh', null)
+  await settle()
+  assert.deepEqual(shown(), [['Text', 'Main'], 'Half a note'])
+  assert.equal(said.mock.calls.length, 2)
 })

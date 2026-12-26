@@ -61,10 +61,11 @@ package struct ShadowTree: Sendable {
     package var nodeCount: Int { nodes.count - 1 }
 
     // Checks a batch op by op on the tree itself, logging how to undo each change, and rolls
-    // the lot back when an op fails, something is left unplaced or the tree ends over the text
-    // budget. So a refused batch leaves the tree as it was, and a batch costs what its ops cost
-    // rather than the size of the tree. The budget is checked once the batch is done, as a
-    // renderer can make the new text before it removes the old.
+    // the lot back when an op fails, something is left unplaced or the tree ends over the node cap
+    // or the text budget. So a refused batch leaves the tree as it was, and a batch costs what its
+    // ops cost rather than the size of the tree. Both are checked once the batch is done, as a
+    // renderer can make the new rows before it removes the old, such as when they move to another
+    // list. Until then opsPerBatch bounds how far over the tree can be.
     package mutating func apply(_ ops: [WireValue]) -> Result<CheckedBatch, BatchRefusal> {
         guard ops.count <= limits.opsPerBatch else { return .failure(.tooManyOps) }
         undo = []
@@ -75,6 +76,7 @@ package struct ShadowTree: Sendable {
             for (index, value) in ops.enumerated() {
                 checked.append(try check(ScreenOp.decode(value, at: index), at: index))
             }
+            guard nodeCount <= limits.nodes else { throw BatchRefusal.tooManyNodes }
             if let id = loose.min() { throw BatchRefusal.detached(id) }
             guard textUnits <= limits.textBudget else { throw BatchRefusal.tooMuchText }
             return .success(CheckedBatch(ops: checked))
@@ -116,7 +118,7 @@ package struct ShadowTree: Sendable {
     private mutating func check(_ op: ScreenOp, at index: Int) throws(BatchRefusal) -> ScreenOp {
         switch op {
         case .create(let id, let kind, let props):
-            try makeRoom(for: id)
+            try checkFree(id)
             var kept: [String: WireValue] = [:]
             for (key, value) in props.sorted(by: { $0.key < $1.key }) where value != .null {
                 guard let type = schema(kind).props[key] else {
@@ -131,7 +133,7 @@ package struct ShadowTree: Sendable {
             setLoose(id, true)
             return .create(id, kind, kept)
         case .text(let id, let text):
-            try makeRoom(for: id)
+            try checkFree(id)
             try checkText(
                 text, max: limits.longText, lines: true, node: id, tooLong: .badOp(index: index))
             setNode(id, Node(content: .text(text)))
@@ -166,10 +168,9 @@ package struct ShadowTree: Sendable {
         schemas[kind] ?? BlockSchema.of(kind, limits: limits)
     }
 
-    // A new node needs an ID nothing else has and room under the node cap.
-    private func makeRoom(for id: NodeID) throws(BatchRefusal) {
+    // A new node needs an ID nothing else has.
+    private func checkFree(_ id: NodeID) throws(BatchRefusal) {
         guard nodes[id] == nil else { throw .duplicateID(id) }
-        guard nodeCount < limits.nodes else { throw .tooManyNodes }
     }
 
     // Every required prop is there, and of the props a block needs exactly one of, one is, so

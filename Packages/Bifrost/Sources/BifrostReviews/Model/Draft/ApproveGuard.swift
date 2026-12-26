@@ -169,21 +169,12 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
     case draftWaits
     // The guard refused the write: it didn't match Claude's review. Nothing was sent.
     case guardRefused
-    // The record of the review isn't on disk, so a crash would forget that it went. Nothing was
-    // sent.
-    case notSaved
-    // The review of the panel was changed since the click (FindingsRefusal.changed). Nothing was
-    // sent.
-    case changed
     // The fresh read failed. Nothing was sent.
     case readFailed(GitHubError)
-    // An approval of the PR runs now, and an approval of the Review panel never waits for it.
-    // Nothing was sent.
-    case busy
-    // A review write of the findings form of the PR may have gone, and no poll after it has
-    // shown the true state on GitHub (ReviewWrites.waitsForPoll). Nothing was sent.
+    // A submission of the PR may have something on GitHub, and no read has settled it
+    // (ReviewWrites.waitsForPoll). Nothing was sent.
     case waitsForPoll
-    // The same, but only the user can end the wait (FindingsRefusal.unclear). Nothing was sent.
+    // The same, but only the user can end the wait. Nothing was sent.
     case unclear
     // Bifrost leaves the saved file of the PR alone, and it may hold a review that's on its way.
     // Nothing was sent.
@@ -227,10 +218,10 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
         case .closed: "This pull request is closed or merged, so Bifrost didn't approve it."
         case .ownPR: "You can't approve your own pull request."
         case .notSuggested:
-            "The agent doesn't suggest Approve for this pull request any more, so Bifrost didn't "
+            "Huginn doesn't suggest Approve for this pull request any more, so Bifrost didn't "
                 + "approve it."
         case .headMoved:
-            "This pull request changed after the agent's review, so Bifrost didn't approve it. It "
+            "This pull request changed after Huginn's review, so Bifrost didn't approve it. It "
                 + "needs a new review."
         case .alreadyApproved: "You already approved this commit on GitHub."
         case .ciFailing: "Checks failed on this pull request, so Bifrost didn't approve it."
@@ -254,8 +245,6 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
                     + "reported yet. Approve when they have passed."
         case .pendingReview:
             "You have a pending review on GitHub. Submit or delete it before submitting this one."
-        case .notSaved: FindingsRefusal.notSaved.message
-        case .changed: FindingsRefusal.changed.message
         case .notWhole:
             "This review may not cover every change for the pull request's current target branch, "
                 + "so Bifrost can't approve it. Start a new review, or approve on GitHub."
@@ -265,12 +254,11 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
         case .hasMoreToSend:
             "You've changed this review, so open it and approve it from there."
         case .guardRefused:
-            "Bifrost stopped this approval because it didn't match the agent's review. Nothing was "
+            "Bifrost stopped this approval because it didn't match Huginn's review. Nothing was "
                 + "posted."
         case .readFailed(let error):
             "Bifrost couldn't load this pull request from GitHub, so it didn't approve it. "
                 + error.message
-        case .busy: "This pull request is still being approved, so try again once it's done."
         case .waitsForPoll: FindingsRefusal.unknown.message
         case .unclear: FindingsRefusal.unclear.message
         case .shut(let shut): shut.message
@@ -294,16 +282,14 @@ package enum ApproveGuard {
     }
 
     // The fresh check of an approval: the reason not to write, or nil. The first rule that holds
-    // wins. panel: the approval comes from the findings form, where the user can approve against
-    // the suggestion with the findings in front of them. base: what the review was compared with.
+    // wins. base: what the review was compared with.
     package static func refusal(
-        _ fresh: FreshPR, viewer: String, mark: RecommendationMark, base: ReviewedBase?,
-        panel: Bool = false
+        _ fresh: FreshPR, viewer: String, mark: RecommendationMark, base: ReviewedBase?
     ) -> ApproveRefusal? {
         if fresh.account.lowercased() != viewer.lowercased() { return .otherAccount }
         if fresh.state != .open { return .closed }
         if fresh.author.lowercased() == viewer.lowercased() { return .ownPR }
-        if !isApprovable(mark) && !(panel && FindingsPlan.offers(mark)) { return .notSuggested }
+        if !isApprovable(mark) { return .notSuggested }
         // Approve never submits a draft: Claude's old Approve draft opens in the Review panel.
         if mark.reviewID != nil { return .notSuggested }
         if fresh.headSHA != mark.headSHA { return .headMoved }
@@ -366,22 +352,16 @@ package enum ApproveGuard {
     // The one write of the approval, or nil when the guard refuses it. The write goes only to the
     // PR of the row (the key of the address that GitHub gave), only on the reviewed commit, only
     // when CI passed on it, only with no pending review of the user, only for a review of every
-    // change, and only for a mark with no draft: it approves the head commit with no text. An
-    // approval of the Review panel with a summary or a finding goes in one review write with the
-    // event Approve (FindingsPlan.write).
+    // change, and only for a mark with no draft: it approves the head commit with no text.
     package static func write(
         _ fresh: FreshPR, pr: PRKey, mark: RecommendationMark, base: ReviewedBase?,
-        panel: PanelApproval? = nil, click: UserClick
+        click: UserClick
     ) -> GitHubWrite? {
-        guard fresh.key == pr, isApprovable(mark) || panel?.mark == mark, mark.reviewID == nil,
+        guard fresh.key == pr, isApprovable(mark), mark.reviewID == nil,
             fresh.headSHA == mark.headSHA, checksRefusal(fresh) == nil, fresh.pending == nil,
             isWhole(base, for: fresh.target)
         else { return nil }
-        guard let run = panel?.run, !FindingsPlan.review(run, .approve).isEmpty else {
-            return .approveCommit(pr: fresh.id, commit: fresh.headSHA, click: click)
-        }
-        return FindingsPlan.write(
-            fresh, pr: pr, mark: mark, run: run, event: .approve, click: click)
+        return .approveCommit(pr: fresh.id, commit: fresh.headSHA, click: click)
     }
 
     // The result of the write from the answer of GitHub: nil when GitHub approved. An answer with

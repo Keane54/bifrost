@@ -316,6 +316,23 @@ test.each([
 
 // The out folder stays out even when the set names it or a file in it, so a publication there is
 // never an edit, and nothing in it ever has a watch.
+// The kept file counts only when it goes, once each time, and nothing holds it open.
+test('theKeptFileIsReportedWhenItGoes', async () => {
+  const root = module()
+  const kept = join(root, 'dist', 'module.js')
+  const { watcher, reports } = await watching(root, { pollInterval: 50 }, { ...setOf(root), kept })
+  writeInPlace(kept, 'rebuilt\n')
+  const looks = watcher.counts.looks
+  assert.ok(await until(() => watcher.counts.looks >= looks + 4, 2000))
+  assert.deepEqual(reports, [])
+  assert.ok(!watcher.kqueueWatched().includes(kept))
+  rmSync(join(root, 'dist'), { recursive: true })
+  assert.ok(await until(() => reports.length === 1), 'the kept file going was never reported')
+  const gone = watcher.counts.looks
+  assert.ok(await until(() => watcher.counts.looks >= gone + 4, 2000))
+  assert.deepEqual(reports, [['dist/module.js']])
+})
+
 test('theOutFolderIsNeverWatched', async () => {
   const root = module()
   const dist = join(root, 'dist')

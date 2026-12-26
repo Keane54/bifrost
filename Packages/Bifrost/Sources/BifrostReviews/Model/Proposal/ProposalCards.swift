@@ -1,8 +1,8 @@
-// The cards of the Proposals panel (docs/behaviour/reviews.md, "The Proposals panel"): the card of
-// the question about failed CI first, then one card for each unanswered question of the PR,
+// The cards of the agent's proposals (docs/behaviour/reviews.md, "Huginn's proposals"): the card
+// of the question about failed CI first, then one card for each unanswered question of the PR,
 // oldest first. A card's texts come from what the round stored, the board and the gh login's
-// scopes. What only the panel knows, such as a running Apply or a patch that won't show, the flow
-// adds on top (ProposalsFlow).
+// scopes. What only the flow knows, such as a running Apply or a patch that won't show, it adds on
+// top (ProposalsFlow).
 import Foundation
 
 // A card: an item's question, or the question about failed CI.
@@ -17,18 +17,6 @@ package enum CardID: Hashable, Sendable {
 
 package enum CardTag: Sendable, Equatable {
     case workflow, code, ticket, choice, reply, question, ci
-
-    package var text: String {
-        switch self {
-        case .workflow: ProposalTexts.workflowTag
-        case .code: ProposalTexts.codeTag
-        case .ticket: ProposalTexts.ticketTag
-        case .choice: ProposalTexts.choiceTag
-        case .reply: ProposalTexts.replyTag
-        case .question: ProposalTexts.questionTag
-        case .ci: ProposalTexts.ciTag
-        }
-    }
 }
 
 // Where a card is. outOfDate, noWorkflowScope and blocked come from the state, the board and the
@@ -38,20 +26,20 @@ package enum CardPhase: Sendable, Equatable {
     case ready
     // Its Apply runs.
     case applying
-    // Its Apply went, with what went. The card stays until the panel closes.
+    // Its Apply went, with what went. The card stays as long as the flow does.
     case done(String)
-    // Ask for changes or Redo it went back to the session.
+    // Revise or Redo went back to the session.
     case reworking
     // A pick or a typed answer went back to the session.
     case working
-    // It doesn't apply as it is any more, so it offers Redo it.
+    // It doesn't apply as it is any more, so it offers Redo.
     case outOfDate(String)
     // A workflow change that the gh login can't push.
     case noWorkflowScope
     // Why Apply is off, or why the last Apply stopped or didn't go.
     case blocked(String)
     // Its proposal left the state before its Apply could go, so it says so and takes no click.
-    // Like a done card, it stays until the panel closes.
+    // It stays the way a done card does.
     case gone
     // A held CI fix whose commit is gone from the clone. It stays the way a gone card does.
     case lost(LostFix)
@@ -97,6 +85,14 @@ package enum CardAction: Sendable, Equatable {
     case bringBack, clear
 }
 
+// Why the board can't read any ticket for now, for the cards that wait for their texts.
+package enum TicketWait: Sendable, Equatable {
+    // Claude Code is older than ClaudeVersionCheck.mentionsMinimum.
+    case oldVersion
+    // Its version couldn't be read.
+    case unknownVersion
+}
+
 // What the cards need of the ticket board: its name, or nil with none, why it can't read a ticket
 // for now, if it can't, and whether a proposal may edit a field now (TicketBoard.canEdit).
 package struct BoardFacts {
@@ -125,7 +121,7 @@ package struct ProposalCard: Identifiable, Equatable {
     package var isComment = false
     // The comment's author as the card names them, Copilot as "Copilot".
     package var author: String?
-    // The reviewer's comment, folded away. Only with an author to name the fold by.
+    // The reviewer's comment, when its author is known.
     package var quote: String?
     // What the reviewer wants, or the question.
     package var summary: String
@@ -136,15 +132,15 @@ package struct ProposalCard: Identifiable, Equatable {
     package var agentChecks: RowLabel?
     // Why Apply all leaves the card out, or nil.
     package var leftOut: String?
-    // What Apply or a pick does. A question card has none.
-    package var after: String?
+    // What a ticket card says while the board reads the field's texts, or nil.
+    package var reading: String?
     // What the card applies or answers. nil for the CI card.
     package var ask: Ask?
     package var phase: CardPhase
     // True when Apply goes from here now.
     package var canApply: Bool
-    // True when Ask for changes goes back to the session. A ticket edit that can't be applied
-    // from here only offers I'll handle it.
+    // True when Revise goes back to the session. A ticket edit that can't be applied
+    // from here only offers Dismiss.
     package var canAskForChanges: Bool
     // True on a ticket edit whose read failed and can be tried again.
     package var canReadAgain = false
@@ -155,11 +151,11 @@ package struct ProposalCard: Identifiable, Equatable {
     // False while something that runs holds a quiet card (ProposalRules.canClear). The flow sets
     // it.
     package var canClear = true
-    // True while a click of the panel on the card is on its way, so it takes no other click. The
+    // True while a click on the card is on its way, so it takes no other click. The
     // flow sets it.
     package var busy = false
     // True when the card's thread is resolved. No round takes it, so nothing the card could send
-    // back would ever be answered: it only keeps Apply, where that's on, and I'll handle it. The
+    // back would ever be answered: it only keeps Apply, where that's on, and Dismiss. The
     // flow sets it.
     package var resolved = false
     // True while the question is quiet (Question.isQuiet): it waits for nobody, so the card only
@@ -167,6 +163,8 @@ package struct ProposalCard: Identifiable, Equatable {
     package var isQuiet = false
     // What happened to the conversation on GitHub since the round, or nil.
     package var note: String?
+    // The reply has your words by now.
+    package var isEdited = false
     // What can help after a failure that takes no answer (CIQuestion.step), or nil. Only the CI
     // card has one.
     package var step: NextStep?
@@ -183,7 +181,7 @@ package struct ProposalCard: Identifiable, Equatable {
         switch phase {
         case .applying, .done, .reworking, .working, .gone, .lost: return []
         // A held CI fix goes out of date when its head moves or its checks pass, which leaves a
-        // round nothing to redo, so it only offers I'll handle it.
+        // round nothing to redo, so it only offers Dismiss.
         case .outOfDate: all = isCI ? [.handleMyself] : [.redo, .handleMyself]
         case .ready, .noWorkflowScope, .blocked:
             switch tag {
@@ -226,17 +224,6 @@ package struct ProposalCard: Identifiable, Equatable {
         }
     }
 
-    // The title of the open fold of what's proposed: the diff, the ticket's new text or the
-    // reply. A ticket edit's reply goes under replyFold too.
-    package var fold: String? {
-        switch ask {
-        case .change?: ProposalTexts.changeFold
-        case .ticket(let edit)?: ProposalTexts.ticketFold(edit.field)
-        case .reply?: ProposalTexts.replyFold
-        case .question?, .choices?, nil: nil
-        }
-    }
-
     // True for the card of the question about failed CI or of a held CI fix, which are about the
     // checks rather than a comment.
     package var isCI: Bool { id == .ci || id == .item(CIHold.item) }
@@ -245,12 +232,6 @@ package struct ProposalCard: Identifiable, Equatable {
     package var isUnusedFix: Bool {
         guard id == .item(CIHold.item), case .outOfDate = phase else { return false }
         return true
-    }
-
-    // The title of the closed fold of the reviewer's comment.
-    package var commentFold: String? {
-        guard quote != nil, let author else { return nil }
-        return ProposalTexts.commentFold(author)
     }
 }
 
@@ -278,11 +259,12 @@ package enum ProposalCards {
         var card = ProposalCard(
             id: .item(id), tag: .question, place: place, url: question.url, author: author,
             quote: author == nil ? nil : question.body, summary: question.text, line: nil,
-            after: nil, ask: question.ask, phase: .ready, canApply: false,
+            ask: question.ask, phase: .ready, canApply: false,
             canAskForChanges: false, at: question.at)
         card.leftOut = question.mayHold.map { ProposalTexts.leftOut($0, line: question.line) }
         card.isComment = question.kind == .comment
         card.isQuiet = question.isQuiet
+        card.isEdited = question.agentReply != nil
         card.note = note(question)
         switch question.ask {
         case .question(let reason):
@@ -300,7 +282,6 @@ package enum ProposalCards {
             card.tag = held.touchesWorkflow ? .workflow : .code
             card.line = ProposalTexts.changesReady(held.stat, question.line)
             card.agentChecks = ProposalTexts.agentChecks(question.checks)
-            card.after = ci ? ProposalTexts.afterCIFix : ProposalTexts.afterChange
             card.canAskForChanges = true
             if question.outOfDate {
                 card.phase = .outOfDate(ci ? ProposalTexts.ciOutOfDate : ProposalTexts.outOfDate)
@@ -315,7 +296,6 @@ package enum ProposalCards {
         case .reply:
             card.tag = .reply
             card.line = question.line
-            card.after = ProposalTexts.afterReply
             card.canAskForChanges = true
             if question.outOfDate {
                 card.phase = .outOfDate(ProposalTexts.outOfDate)
@@ -325,7 +305,6 @@ package enum ProposalCards {
         case .choices:
             card.tag = .choice
             card.line = question.line
-            card.after = ProposalTexts.afterChoice
         }
         // The user sent it back, so what it held isn't theirs to send any more.
         if question.answer != nil { card.canApply = false }
@@ -333,7 +312,7 @@ package enum ProposalCards {
     }
 
     // What a quiet, reopened or brought back question says about its conversation. A quiet one the
-    // user had answered keeps their words in view, but not the fixed line of Redo it.
+    // user had answered keeps their words in view, but not the fixed line of Redo.
     private static func note(_ question: Question) -> String? {
         switch question.thread {
         case nil: nil
@@ -364,20 +343,13 @@ package enum ProposalCards {
         card.place = author.map { ProposalTexts.place(place, author: $0) } ?? place
         card.line = question.line.map(ProposalTexts.suggestion)
         if edit.doubtful {
-            card.phase = .blocked(ProposalTexts.doubtful(edit.key))
+            card.phase = .blocked(
+                ProposalTexts.doubtful(edit.key, isComment: card.isComment))
             card.canApply = true
             card.canAskForChanges = true
             return
         }
         let editable = board.name.map { _ in board.canEdit(edit.field) } ?? false
-        if let name = board.name, editable {
-            // Until the board answers with the field's texts, the card says it's reading them
-            // rather than what Apply will do.
-            card.after =
-                edit.texts == nil && !edit.prepareFailed && !question.outOfDate
-                ? ProposalTexts.readingTicket(key: edit.key, board: name)
-                : ProposalTexts.afterTicket(key: edit.key, board: name)
-        }
         card.canAskForChanges = editable && !edit.prepareFailed
         if question.outOfDate {
             card.phase = .outOfDate(ProposalTexts.ticketOutOfDate(edit.key))
@@ -392,6 +364,9 @@ package enum ProposalCards {
                 card.phase = .blocked(ProposalTexts.waiting(wait, key: edit.key))
             } else {
                 card.canApply = edit.texts != nil
+                if edit.texts == nil {
+                    card.reading = ProposalTexts.readingTicket(key: edit.key, board: name)
+                }
             }
         } else {
             card.phase = .blocked(ProposalTexts.turnOnTicketEdits)
@@ -403,19 +378,19 @@ package enum ProposalCards {
         var card = ProposalCard(
             id: .ci, tag: .ci, place: ProposalTexts.ciPlace(ci.question.head), url: nil,
             author: nil, quote: nil, summary: ci.question.text,
-            line: ProposalTexts.ciFailed(ci.failedJobs), after: nil, ask: nil, phase: .ready,
+            line: ProposalTexts.ciFailed(ci.failedJobs), ask: nil, phase: .ready,
             canApply: false, canAskForChanges: false)
         card.step = ci.question.step
         return card
     }
 
-    // A change card with its patch as the flow read it, or nil while it loads. Apply only goes
-    // once the patch can show, since the user has to see what goes, but size never stops it: the
-    // card shows a large one collapsed (HeldDiff). A patch past git's output limit or one that
-    // HeldPatch.files can't read turns it off with the reason, as does one git couldn't hand over
-    // just now, which is read again. One that git doesn't have any more (the held commit is gone)
-    // sends the card out of date, with a held CI fix's own text. A card that's already out of date
-    // stays so, and a missing scope keeps its own reason.
+    // A change card with its patch as the flow read it, or nil while it loads. Apply only goes once
+    // the patch can show, since the user has to see what goes, but size never stops it. A patch
+    // past git's output limit or one that can't show (HeldPatch.canShow) turns it off with the
+    // reason, as does one git couldn't hand over just now, which is read again. One that git
+    // doesn't have any more (the held commit is gone) sends the card out of date, with a held CI
+    // fix's own text. A card that's already out of date stays so, and a missing scope keeps its own
+    // reason.
     package static func showing(_ card: ProposalCard, patch: PatchRead?, shows: Bool)
         -> ProposalCard
     {
@@ -442,32 +417,6 @@ package enum ProposalCards {
             }
         }
         return card
-    }
-
-    // The footer line shows only when every card is a proposal: a question card or the CI card
-    // means an answer that can start a round that pushes.
-    package static func footerShows(_ cards: [ProposalCard]) -> Bool {
-        cards.allSatisfy { $0.isQuiet || $0.ask?.isProposal == true }
-    }
-
-    // The intro counts the cards that still need the user the way Apply all counts them: the
-    // comment cards and a held CI fix, but not the CI card, an unused CI fix, a quiet card, one
-    // whose Apply went or one whose proposal has gone. With both kinds it names each, and with no
-    // comment card it's nil, so a panel with only CI cards keeps the CI intro.
-    package static func intro(_ cards: [ProposalCard]) -> String? {
-        let open = cards.filter { card in
-            if card.id == .ci || card.isUnusedFix || card.isQuiet { return false }
-            switch card.phase {
-            case .done, .gone, .lost: return false
-            default: return true
-            }
-        }
-        let fixes = open.count(where: \.isCI)
-        let comments = open.count - fixes
-        guard comments > 0 else { return nil }
-        if fixes > 0 { return ProposalTexts.intro(comments: comments, ciFixes: fixes) }
-        let ready = open.allSatisfy { $0.ask?.allReady == true }
-        return ProposalTexts.intro(comments: comments, allProposals: ready)
     }
 
     // The name the card gives the comment's author: GitHub's Copilot login reads as "Copilot".

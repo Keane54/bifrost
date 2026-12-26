@@ -1,4 +1,5 @@
 import AppKit
+import BifrostChatTestSupport
 import BifrostFoundation
 import BifrostSessions
 import BifrostTestSupport
@@ -321,13 +322,13 @@ struct OverviewTableTests {
         await p.settle()
         let ids = p.table.tableColumns.map(\.identifier.rawValue)
         expectEqual(ids, ["kind", "project", "name", "state", "branch", "activity"])
-        expectEqual(p.table.tableColumns.map(\.width), [28, 200, 150, 84, 130, 112])
+        expectEqual(p.table.tableColumns.map(\.width), [28, 200, 150, 304, 130, 112])
         expectEqual(p.table.rowHeight, 22)
         expectEqual(p.header.frame.height, 18)
         // At an Interface scale of 150, each length is 1.5 times as long.
         p.look.interfaceScale = 150
         await p.settle()
-        expectEqual(p.table.tableColumns.map(\.width), [42, 300, 225, 126, 195, 168])
+        expectEqual(p.table.tableColumns.map(\.width), [42, 300, 225, 456, 195, 168])
         expectEqual(p.table.rowHeight, 33)
         expectEqual(p.header.frame.height, 27)
     }
@@ -437,7 +438,7 @@ struct OverviewTableTests {
         }
         await resize(.name, by: 40)
         expectEqual(p.tab.widths, [.name: 224])
-        expectEqual(p.table.tableColumns.map(\.width), [28, 224, 84, 200, 112])
+        expectEqual(p.table.tableColumns.map(\.width), [28, 224, 304, 200, 112])
         // A resize does not sort.
         expectEqual(p.tab.sort, SortSpec(column: .name))
         await resize(.name, by: 1000)
@@ -477,6 +478,28 @@ struct OverviewTableTests {
         p.mouse(.leftMouseDown, row: 0)
         p.mouse(.leftMouseUp, row: 1)
         expectEqual(p.selection.selectedId, ids[2])
+    }
+
+    @Test func aDoubleClickOnASessionInATerminalGoesThere() async throws {
+        var rows = Self.three
+        rows[1].kind = .external
+        let p = try await OverviewParts(rows: rows)
+        var terminals: [String] = []
+        p.model.openTerminal = { terminals.append($0) }
+        let place = try #require(p.shownIDs.firstIndex(of: rows[1].sessionId))
+        p.doubleClick(row: place)
+        expectEqual(terminals, [rows[1].sessionId])
+        #expect(p.sinks.opened.isEmpty)
+    }
+
+    // The rows moved after the first click, so the second one is on another row.
+    @Test func aDoubleClickOnTwoRowsOnlySelects() async throws {
+        let p = try await OverviewParts(rows: Self.three)
+        p.click(row: 0)
+        p.mouse(.leftMouseDown, row: 1, clicks: 2)
+        p.mouse(.leftMouseUp, row: 1, clicks: 2)
+        expectEqual(p.selection.selectedId, p.shownIDs[1])
+        #expect(p.sinks.opened.isEmpty)
     }
 
     @Test func aDoubleClickDuringAHoldDoesNotOpen() async throws {
@@ -533,7 +556,7 @@ struct OverviewTableTests {
         p.source.apply(rows: [overviewRow(1, state: .parked)], error: nil)
         await p.settle()
         #expect(!p.rows.emptyText.isHidden)
-        expectEqual(p.rows.emptyText.stringValue, "No sessions match the filters of this tab.")
+        expectEqual(p.rows.emptyText.stringValue, "No matching sessions.")
         p.source.apply(rows: Self.three, error: nil)
         await p.settle()
         #expect(p.rows.emptyText.isHidden)
@@ -596,7 +619,7 @@ struct OverviewTableTests {
 
     @Test func aNewSelectionScrollsItsRowIntoView() async throws {
         let rows = (1...60).map { overviewRow($0, name: String(format: "row %02d", $0)) }
-        let p = try await OverviewParts(rows: rows, size: NSSize(width: 800, height: 200))
+        let p = try await OverviewParts(rows: rows, size: NSSize(width: 900, height: 200))
         let last = try #require(p.shownIDs.last)
         #expect(!p.table.visibleRect.intersects(p.table.rect(ofRow: 59)))
         p.selection.selectedId = last
@@ -801,6 +824,25 @@ struct OverviewTableTests {
         await p.clock.waitForSleepers(exactly: 1)
     }
 
+    // The Overview of a minimised frame, or of a covered window, has no age timer either.
+    @Test func theAgeTimerRestsWhileNobodySeesTheRows() async throws {
+        let p = try await OverviewParts(rows: [])
+        p.source.apply(
+            rows: [overviewRow(1, name: "alpha", lastActivity: p.wall.milliseconds - 59_000)],
+            error: nil)
+        await p.settle()
+        await p.clock.waitForSleepers(exactly: 1)
+        p.content.isHidden = true
+        await p.clock.waitUntilNoSleepers()
+        p.wall.advance(61)
+        p.content.isHidden = false
+        expectEqual(p.text(row: 0, column: .activity), "2 min")
+        await p.clock.waitForSleepers(exactly: 1)
+        NotificationCenter.default.post(
+            name: NSWindow.didChangeOcclusionStateNotification, object: p.window)
+        await p.clock.waitUntilNoSleepers()
+    }
+
     // The header has the panel colour: a row that scrolls under it does not show through.
     @Test func theHeaderHidesTheRowsThatScrollUnderIt() async throws {
         var rows = (1...60).map { overviewRow($0, name: String(format: "row %02d", $0)) }
@@ -934,11 +976,14 @@ struct OverviewTableTests {
         let failed = AgentListError.commandFailed(detail: "exit 1")
         p.source.apply(rows: Self.three, error: failed)
         await waitUntil { !p.body.errorLine.isHidden }
-        expectEqual(p.body.errorLine.label.stringValue, failed.message)
+        expectEqual(
+            p.body.errorLine.label.stringValue,
+            OverviewPanelState.failed(updatedAt: p.sessions.updatedAt))
         // The rows of the update stay.
         expectEqual(p.table.numberOfRows, 3)
         p.body.layoutSubtreeIfNeeded()
-        expectEqual(p.body.errorLine.frame.maxY, p.body.bounds.maxY)
+        expectEqual(p.body.errorLine.frame.maxY, p.body.keyLine.frame.minY)
+        expectEqual(p.body.keyLine.frame.maxY, p.body.bounds.maxY)
         expectEqual(p.body.rows.frame.maxY, p.body.errorLine.frame.minY)
         p.source.apply(rows: Self.three, error: nil)
         await waitUntil { p.body.errorLine.isHidden }

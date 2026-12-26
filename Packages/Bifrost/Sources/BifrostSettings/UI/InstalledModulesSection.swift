@@ -297,7 +297,9 @@ private struct InstalledRowView: View {
                 Button(ModulesRows.goBackButton(version)) { Task { await section.goBack(id) } }
                     .disabled(working)
             }
-            Button(ModulesRows.removeButton) { section.remove(id) }
+            Button(ModulesRows.removeButton) {
+                Task { await section.remove(id, named: row.name) }
+            }
         } below: {
             if let problem = row.problem {
                 ClippedErrorLine(text: problem, style: style, close: nil)
@@ -310,7 +312,7 @@ private struct InstalledRowView: View {
             if open && row.hasDetails {
                 ModuleDetails(
                     section: section, id: id, permissions: row.permissions, jobs: row.jobs,
-                    style: style)
+                    capRow: .modules(.installed), style: style)
             }
         }
         .onChange(of: row.update) { _, update in section.updateChanged(id, to: update) }

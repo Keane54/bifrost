@@ -2,12 +2,12 @@
 // - the host: the terminal view of the chat at the top left. The sublayer transform of the host
 //   zooms the terminal to fit the panel (docs/behaviour/chat.md, "The size"): never above 1, with
 //   the top left corner in place.
-// - the pointer blocker: a clear cover over a zoomed terminal of a window that is not focused.
-//   A zoomed terminal gives wrong mouse cells, so the first click on such a window only focuses
-//   it. The press still gets to the frame, which comes to the front.
+// - the pointer blocker: a clear cover over a zoomed terminal. A zoomed terminal gives wrong mouse
+//   cells, so the first click on such a window only focuses it, or takes the size back when it is
+//   focused already. The press still gets to the frame, which comes to the front.
 // - the note: the reason why the window cannot attach, or the agent view limit.
-// - the Reconnect button at the bottom right, while the window has ended and its session can still
-//   be attached to.
+// - the Reconnect button at the bottom right, while the window has ended or gave up at the agent
+//   view, and its session can still be attached to.
 // - the Take control loader (LoaderLayer) over the whole body. While it shows, the host, the
 //   note and the button are transparent: the terminal keeps its size and its focus, so the attach
 //   does not change (docs/behaviour/chat.md, "The Take control loader").
@@ -52,7 +52,9 @@ package final class ChatPanelBody: NSView {
 
     // Takes each press while it shows, so the terminal does not get it.
     final class PointerBlocker: NSView {
-        override func mouseDown(with event: NSEvent) {}
+        var pressed: () -> Void = {}
+
+        override func mouseDown(with event: NSEvent) { pressed() }
         override func rightMouseDown(with event: NSEvent) {}
         override func otherMouseDown(with event: NSEvent) {}
     }
@@ -81,6 +83,8 @@ package final class ChatPanelBody: NSView {
         wantsLayer = true
         clipsToBounds = true
         blocker.isHidden = true
+        // In the focused window, another client gave the session its size.
+        blocker.pressed = { [weak self] in self?.owner?.used() }
         // The note: the background colour at 80 %, the dim text, in the middle.
         note.wantsLayer = true
         note.layer?.backgroundColor = ThemeTokens.bg.nsColor.withAlphaComponent(0.8).cgColor
@@ -145,13 +149,13 @@ package final class ChatPanelBody: NSView {
         needsLayout = true
     }
 
-    // The Reconnect button. Its press attaches the window again (ChatTerminal.restart).
+    // The Reconnect button. Its press attaches the window again (ChatTerminal.reconnect).
     func showReconnect(_ shows: Bool) {
         reconnect.isHidden = !shows
     }
 
     @objc private func reconnectPressed() {
-        owner?.restart()
+        owner?.reconnect()
     }
 
     // True while the Take control loader shows.

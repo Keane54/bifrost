@@ -55,8 +55,15 @@ package struct AreaView: Sendable, Equatable, Codable {
     package var edited: Bool
     // A newer draft that Bifrost keeps apart from the draft that the user changed.
     package var pending: String?
+    // The work behind the pending draft. The text that shows doesn't rest on it.
+    package var pendingWork: AreaWork?
     // The start of the run that made the items.
     package var since: Date?
+    // When the draft was read, and the pending one.
+    package var read: Date?
+    package var pendingRead: Date?
+    // The user copied it to post it, so only a Refresh or a Redo writes it again today.
+    package var copied = false
 
     package init(
         items: [DailyItem] = [], moved: Bool = false, draft: String, edited: Bool = false,
@@ -72,6 +79,7 @@ package struct AreaView: Sendable, Equatable, Codable {
 
     private enum Key: String, CodingKey {
         case items, moved, draft, edited, pending, since
+        case pendingWork, read, pendingRead, copied
     }
 
     // A view with no draft text is not a view: the decode throws, and the state drops it.
@@ -83,6 +91,10 @@ package struct AreaView: Sendable, Equatable, Codable {
         items = Lists.items(container, forKey: .items)
         pending = try? container.decode(String.self, forKey: .pending)
         since = Stamps.decodeOne(container, forKey: .since)
+        pendingWork = try? container.decode(AreaWork.self, forKey: .pendingWork)
+        read = Stamps.decodeOne(container, forKey: .read)
+        pendingRead = Stamps.decodeOne(container, forKey: .pendingRead)
+        copied = (try? container.decode(Bool.self, forKey: .copied)) ?? false
     }
 
     package func encode(to encoder: any Encoder) throws {
@@ -93,6 +105,14 @@ package struct AreaView: Sendable, Equatable, Codable {
         try container.encode(edited, forKey: .edited)
         try container.encodeIfPresent(pending, forKey: .pending)
         try container.encodeIfPresent(since.map(Stamps.milliseconds), forKey: .since)
+        try container.encodeIfPresent(pendingWork, forKey: .pendingWork)
+        try container.encodeIfPresent(read.map(Stamps.milliseconds), forKey: .read)
+        try container.encodeIfPresent(pendingRead.map(Stamps.milliseconds), forKey: .pendingRead)
+        if copied { try container.encode(copied, forKey: .copied) }
+    }
+
+    mutating func dropPending() {
+        (pending, pendingWork, pendingRead) = (nil, nil, nil)
     }
 }
 
@@ -126,6 +146,7 @@ package enum FailureCode: String, Sendable, Codable, CaseIterable {
     case claudeFailed = "claude-failed"
     case nothingToRead = "nothing-to-read"
     case reposMissing = "repos-missing"
+    case gitHubMissing = "github-missing"
     case agentTooOld = "agent-too-old"
     case notSealed = "not-sealed"
 
@@ -139,6 +160,9 @@ package enum FailureCode: String, Sendable, Codable, CaseIterable {
             return "Choose a ticket source or turn on merged PRs in \(place)."
         case .reposMissing:
             return "Bifrost couldn't read any of your repositories. Check them in \(place)."
+        case .gitHubMissing:
+            let text = "Bifrost couldn't read your pull requests."
+            return detail.map { "\(text) \($0)" } ?? text
         case .agentTooOld:
             return "Your daily update needs a newer Claude Code. Update it, then refresh."
         case .notSealed:
@@ -149,14 +173,13 @@ package enum FailureCode: String, Sendable, Codable, CaseIterable {
             let reason = detail.map { " (\($0))" } ?? ""
             return "Bifrost couldn't reach \(name)\(reason). Check it in Claude Code with /mcp."
         case .noUser:
-            return "Claude couldn't find you on the board. Add your name, email or ID in \(place)."
+            return "Not found on the board. Add your name, email or ID in \(place)."
         case .toolDenied:
             return
                 "The run needed a tool that it isn't allowed to use. Check the tools in \(place)."
         case .badResult:
             return
-                "Claude's answer didn't have the right shape, so Bifrost didn't use it. "
-                + "Try Refresh."
+                "Couldn't use the agent's answer. Refresh to try again."
         case .timeout:
             return "The run took more than 5 minutes, so Bifrost stopped it."
         case .claudeFailed:
@@ -227,6 +250,9 @@ package struct DailyState: Sendable, Equatable, Codable {
     // After a failed run, a draft that's older than this is from another day, so a send isn't
     // taken as a send of it.
     static let staleDraft: TimeInterval = 12 * 3600
+    // How far back the next draft reads again at most, for what a run couldn't read. GitHub can be
+    // missing for good, and the period would grow every day.
+    static let longestAgain: TimeInterval = 7 * 86400
 
     package var marks: DayMarks
     // The area ID to the time of the last send, and of the send before it (for Undo).
@@ -236,7 +262,8 @@ package struct DailyState: Sendable, Equatable, Codable {
     // The items that no area claimed.
     package var unplaced: [DailyItem]
     package var lastRun: DailyRun?
-    // When the draft that an area shows was read, and the draft that waits beside it.
+    // How far the draft that an area shows had read, and the draft that waits beside it. The next
+    // one starts there. When something couldn't be read, it's the start of that draft's period.
     package var readTo: [String: Date] = [:]
     package var pendingReadTo: [String: Date] = [:]
     // The last two sends of each area, so an Undo finds the one before.
@@ -290,8 +317,9 @@ package struct DailyState: Sendable, Equatable, Codable {
     package mutating func rollDay(to today: String) {
         guard marks.date != today else { return }
         for id in areas.keys {
-            areas[id]?.pending = nil
+            areas[id]?.dropPending()
             areas[id]?.edited = false
+            areas[id]?.copied = false
         }
         pendingReadTo = [:]
         for id in work.keys { work[id]?.closedNotes = nil }
@@ -302,18 +330,22 @@ package struct DailyState: Sendable, Equatable, Codable {
 
     // A run replaces the items of each area and its draft. A draft that the user changed stays,
     // and a different new draft waits beside it as the pending draft. An area that was sent today
-    // stays as it was sent. since gives the start of the run for an area, and readTo the time up
-    // to which the run read. With the work behind a changed draft known, the new one goes into it
-    // sentence by sentence (DraftMerge).
+    // stays as it was sent, and one that was copied stays as it was copied. since gives the start
+    // of the run for an area, and readTo the time up to which the run read. isPartial is true when
+    // it couldn't read something. With the work behind a changed draft known, the new one goes into
+    // it sentence by sentence (DraftMerge).
     package mutating func apply(
         run results: [DailyAreaResult], unplaced: [DailyItem], at: Date,
-        since: [String: Date] = [:], readTo time: Date? = nil,
+        since: [String: Date] = [:], readTo time: Date? = nil, isPartial: Bool = false,
         template: DraftTemplate = DraftTemplate("")
     ) {
-        for result in results where marks.sent[result.id] == nil {
+        for result in results
+        where marks.sent[result.id] == nil && areas[result.id]?.copied != true {
             var view = AreaView(
                 items: result.items, moved: result.moved, draft: result.draft,
                 since: since[result.id])
+            view.read = time
+            let reached = Self.reached(time, from: since[result.id], isPartial: isPartial)
             let before = work[result.id]
             setWork(result.work, of: result.id)
             if let old = areas[result.id], old.edited, let before, let new = result.work {
@@ -324,14 +356,19 @@ package struct DailyState: Sendable, Equatable, Codable {
             } else if let old = areas[result.id], old.edited {
                 view.draft = old.draft
                 view.edited = true
-                if result.draft != old.draft { view.pending = result.draft }
+                if result.draft != old.draft {
+                    view.pending = result.draft
+                    (view.pendingWork, view.pendingRead) = (result.work, time)
+                    view.read = old.read
+                    setWork(nil, of: result.id)
+                }
             }
             // The user's own text still only covers what they had read when they wrote it.
             if view.pending == nil {
-                readTo[result.id] = time
+                readTo[result.id] = reached
                 pendingReadTo[result.id] = nil
             } else {
-                pendingReadTo[result.id] = time
+                pendingReadTo[result.id] = reached
             }
             areas[result.id] = view
         }
@@ -339,15 +376,25 @@ package struct DailyState: Sendable, Equatable, Codable {
         lastRun = DailyRun(at: at, ok: true)
     }
 
+    // How far a run got. One that couldn't read something is read again from its start by the next
+    // draft, and what was told by then doesn't come back (covered).
+    private static func reached(_ time: Date?, from since: Date?, isPartial: Bool) -> Date? {
+        guard isPartial, let time, let since else { return time }
+        return max(since, time.addingTimeInterval(-longestAgain))
+    }
+
     // Redo replaces the area of its own tab, also a draft that the user changed.
     package mutating func redo(
-        _ result: DailyAreaResult, since: Date? = nil, readTo time: Date? = nil
+        _ result: DailyAreaResult, since: Date? = nil, readTo time: Date? = nil,
+        isPartial: Bool = false
     ) {
-        readTo[result.id] = time
+        readTo[result.id] = Self.reached(time, from: since, isPartial: isPartial)
         pendingReadTo[result.id] = nil
         setWork(result.work, of: result.id)
-        areas[result.id] = AreaView(
+        var view = AreaView(
             items: result.items, moved: result.moved, draft: result.draft, since: since)
+        view.read = time
+        areas[result.id] = view
     }
 
     package mutating func editDraft(_ id: String, text: String) {
@@ -357,16 +404,19 @@ package struct DailyState: Sendable, Equatable, Codable {
 
     // Take the pending draft in place of the draft of the user.
     package mutating func usePending(_ id: String) {
-        guard let pending = areas[id]?.pending else { return }
-        areas[id]?.draft = pending
-        areas[id]?.pending = nil
-        areas[id]?.edited = false
+        guard var view = areas[id], let pending = view.pending else { return }
+        view.draft = pending
+        view.read = view.pendingRead
+        view.edited = false
+        setWork(view.pendingWork, of: id)
+        view.dropPending()
+        areas[id] = view
         readTo[id] = pendingReadTo.removeValue(forKey: id)
     }
 
     // Keep the draft of the user and drop the pending draft.
     package mutating func keepMine(_ id: String) {
-        areas[id]?.pending = nil
+        areas[id]?.dropPending()
         pendingReadTo[id] = nil
     }
 
@@ -397,14 +447,12 @@ package struct DailyState: Sendable, Equatable, Codable {
     // Skip today for all areas.
     package mutating func setSkipped(_ skipped: Bool) { marks.skipped = skipped }
 
-    package mutating func setFirstShown() { marks.firstShown = true }
-
-    package mutating func setSecondShown() { marks.secondShown = true }
-
     package mutating func failRun(at: Date, _ failure: FailureCode, detail: String? = nil) {
         lastRun = DailyRun(at: at, ok: false, failure: failure, detail: detail)
         // With no draft of today, what the user sends is their own, and it covers all of it.
-        readTo = readTo.filter { at.timeIntervalSince($0.value) < Self.staleDraft }
+        readTo = readTo.filter { id, value in
+            at.timeIntervalSince(areas[id]?.read ?? value) < Self.staleDraft
+        }
     }
 
     // MARK: Codable
@@ -431,6 +479,8 @@ package struct DailyState: Sendable, Equatable, Codable {
         lastRun = try? container.decode(DailyRun.self, forKey: .lastRun)
         readTo = Stamps.decode(container, forKey: .readTo)
         pendingReadTo = Stamps.decode(container, forKey: .pendingReadTo)
+        // An older Bifrost only kept how far a draft had read, which was the same time.
+        for (id, time) in readTo where areas[id]?.read == nil { areas[id]?.read = time }
         let sends = try? container.decode([String: Lenient<[SendMark]>].self, forKey: .sends)
         self.sends = (sends ?? [:]).compactMapValues(\.decoded)
         updates = Lists.values(container, forKey: .updates)

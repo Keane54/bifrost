@@ -26,7 +26,7 @@ struct MenuSnapshotTests {
             .separator,
             .checkbox(MenuItemSpec(id: "lock", label: "Lock"), checked: true),
             .checkbox(MenuItemSpec(id: "wrap", label: "Wrap"), checked: false),
-            .check(MenuItemSpec(id: "box", label: "Only rows with a box"), checked: true),
+            .check(MenuItemSpec(id: "box", label: "Only alerts"), checked: true),
             .radio(
                 MenuItemSpec(id: "p1", label: "Priority 1", swatch: ThemeTokens.icons[0]),
                 checked: true),

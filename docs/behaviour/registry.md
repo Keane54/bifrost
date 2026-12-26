@@ -30,9 +30,17 @@ mod, and the polls of the session list then confirm or clear them.
   again, the row keeps its box and the time of that box.
 - A stop gives `needs-you` with a yellow box, and keeps the session's last message.
 - A stop failure gives `error` with a red error box, and a repeated error keeps the box it has.
-- Only a red box carries a reason, which is prompt, escalated or error.
+- Only a red box carries a reason, which is prompt, question, escalated or error.
 - A yellow box turns red once the escalation time has passed. That time is a setting, 10 minutes
-  by default, and 0 turns escalation off. A PR review session never gets a yellow box.
+  by default, and 0 turns escalation off. While the session's agents work the box stays yellow, and
+  the time counts from the end of the last one. An agent that nobody has news of any more doesn't
+  hold it back, and neither does a command in the background. A PR session never gets a yellow box
+  or the box of a question in ordinary words, as its round looks after the end of a turn.
+- A look at the session takes the box of a finished turn away, also once it has turned red
+  ([chat.md](chat.md) says what a look is). The row goes to `idle`, or to `working` while the
+  session's agents work, and what it says about the session stays the same. A poll that started
+  before the look doesn't bring the box back. A prompt, a question or an error needs an answer, so
+  its box stays, and so does a box that's newer than the look. Bifrost doesn't save any of this.
 - When the user stops a turn, the row goes to `idle` with no box and no alert, and the partial
   answer stays as its last message.
 - Events apply in order: an event older than the last one applied is skipped, and two events with
@@ -54,13 +62,68 @@ the boxes that the events set:
   a red prompt box only when it starts more than 1 s after the box, so an older poll that finishes
   late can't clear a new box, and a sample that isn't newer than the box is ignored.
 - A waiting status with a question gives a red prompt box, or confirms the one that's there.
-- On a live row a busy sample never clears a red prompt box, as only the mod's tool line or turn
-  start ends a prompt there. Background agents can keep the list switching between waiting and
-  busy while the prompt is still open, and clearing it would make each waiting sample a new box.
+- On a live row a busy sample never clears a red prompt box, as only the mod ends a prompt there:
+  with its tool line, a turn start, or a line that says nothing waits and no call is undecided. A
+  waiting sample that's older than such a line is ignored. Background agents can keep the
+  list switching between waiting and busy while the prompt is still open, and clearing it would make
+  each waiting sample a new box.
+- A tool line or a turn start doesn't end a prompt while the mod's newest line still has an
+  undecided call. The main agent works on while one of its agents waits for you, and each of its
+  tools would otherwise bring the same prompt back as a new one, with another notification and
+  sound.
 - Without recent lines from the mod, the polls alone can end a turn: an idle sample that follows
   busy or waiting, on a row with no box, gives `needs-you` with a yellow box.
+- A background session also has a `state`, which knows more about its turn than the status does.
+  With `done` or `blocked` the turn is over, also while a command that somebody left running keeps
+  the status busy. With `working` it goes on, also when the status is idle for a moment, as it is
+  between an agent's end and the turn that this wakes.
+- A session in a terminal has no `state`. There, a busy sample means a command in the background
+  when the mod's newest line says idle, with no turn and no agent that works. It doesn't put the row
+  to work, and it leaves the box alone.
+- The list needs a moment to notice that a turn began. So `done` and `blocked` don't count for a
+  second after its start, or while the mod says that a turn runs.
+- `blocked` with nothing in `waitingFor` is a question in ordinary words, and gives `needs-you` with
+  a red question box, in the place of the yellow one and with its time. It doesn't count while an
+  agent works or after you've stopped the turn. The box goes when the session gets a message or the
+  `state` changes, and it never blocks a message, as that's how you answer.
 - A row is live for 90 s after the last line from the mod. A usage line doesn't count as
   activity.
+
+## What a row says about its session
+
+`SessionRow.activity` has what the views show: one state, and the facts that go with it. Each fact
+can be missing, and one that isn't known isn't shown.
+
+| State | When |
+| --- | --- |
+| Working | A turn runs, with its tool and since when, if the mod says so |
+| Waiting for its agents | The turn has ended and at least one agent still works |
+| A question, an approval | A red prompt box, or for a question also a red question box. A wait that nobody can name has no state |
+| Finished | The turn has ended, with the commands that still run in the background |
+| Interrupted | You stopped the turn |
+| Error | The turn ended with an error, or the session ended by itself in the middle of one |
+| Parked | The session has ended |
+
+- The facts come from the mod (see "What a session does" in [live.md](live.md)) and only while the
+  row is live. Without the mod a session that works only says that it does.
+- For a question in ordinary words, the text is the end of the last response, at most 500 characters
+  of it. Claude Code decides what's a question, so "Anything else?" is one too, and some offers
+  aren't. A session in a terminal has no `state`, so there it's Finished with its yellow box, and
+  the same goes for a session of a pull request.
+- A background session ended unexpectedly when it goes from the list in the middle of a turn, it
+  never said goodbye, and the `--all` list says that its job didn't end and wasn't stopped. That
+  gives no box, and it goes once you've dismissed it.
+- An agent has a branch only when it works in a worktree of its own.
+
+### What happened while you were away
+
+When the Mac slept or its screen was dark for 30 minutes or more, the service gathers what
+finished, failed, stopped or asked in that time (`RegistryService.recent`), with one entry for each
+session. A session that's stopped at an open prompt was interrupted, though Claude Code says that
+its turn ended with an answer: that one has no text, and the session ends within a second. The list
+is there until you dismiss it, and a time away with nothing in it brings nothing up. The
+events are in memory only, the newest 1,000 of this run, so what happened while Bifrost was closed
+isn't in it.
 
 ## Rows and identity
 
@@ -124,18 +187,29 @@ it's sure the session has gone.
 - Only a counted `--all` list can remove a row. A list counts when it's complete, isn't empty,
   holds every background session of the last active list, and either has a background entry or
   comes at a time when the registry knows no parked owned session.
+- An active list that's empty, or that has an entry Bifrost couldn't read, is no proof that a
+  session has ended. The rows it lacks stay as they are, and leave with the next list that lacks
+  them too. A session that Bifrost stopped, or whose end the mod told, leaves with the first one.
 - A session that two counted lists in a row don't have is forgotten. A session that has left the
-  active list stays in `lastActive` for 60 s.
+  active list stays in `lastActive` for 60 s, and one that Resume all offers after a start stays
+  there while it's offered, so a second start of Bifrost still offers it. Stop takes a session out
+  at once, and a list that began before the Stop doesn't put it back.
 - The gone count watches the owned rows, each row with a stored value other than `lastActive` and
-  the PR flag, and each session that has a line from the mod.
-- Deleting a session whose worktree another session uses is deferred. The delete goes ahead after
-  two counted lists without the row, or once no row, running entry or background job uses the
-  worktree, and a deferred session that runs again cancels it.
+  the PR flag, what Resume all still offers, and each session that has a line from the mod.
+- Deleting a session whose worktree another session uses is deferred. It ends after two counted
+  lists without the session, as somebody else removed it by then, and a deferred session that runs
+  again cancels it. Once no row, running entry or background job uses the worktree, the session
+  comes back to the list ("Deferred deletes" in [actions.md](actions.md)).
+- The times in the registry only go forward, except when somebody sets the clock of the Mac back by
+  more than a minute. Every time that's still ahead then becomes now, or each new event would count
+  as an old one until the clock had caught up.
 
 ## Rate limits
 
 The Usage HUD shows the newest rate limits, which the registry picks from the usage lines of all
-sessions. It picks the five-hour and the seven-day window separately: the latest `resetsAt` wins,
+sessions. An idle session keeps the last reading it had, which can be days old and of another
+account, so a session that isn't live only counts for a window that no live session has a reading
+of. It picks the five-hour and the seven-day window separately: the latest `resetsAt` wins,
 readings within 10 minutes of it count as the same window, and inside that window the highest use
 wins. An equal use goes to the newer reading, and a full tie goes to the lowest session ID.
 
@@ -149,8 +223,14 @@ The registry service runs the registry on the main actor. It polls Claude Code, 
 back, saves the store and publishes the rows, using four loops.
 
 - The active poll runs every 2 s by default (the Poll setting), or every 15 s or more while the
-  window is hidden, and it runs at once when the window shows again. The wait starts when a poll
-  ends, and a new interval applies from the next wait.
+  window is hidden, and it runs at once when the window shows again. The PR Workspace counts as the
+  window too while it has a session up. The wait starts when a poll ends, and a new interval applies
+  from the next wait.
+- The end of a turn brings the next poll forward to half a second later, as only the session list
+  knows that an answer was a question in ordinary words, and a hidden window would hear of it up to
+  15 s late. Ends that come close together share one poll, and when a poll is running by then, the
+  next one follows straight away. The end of a PR session's turn doesn't count, and neither does one
+  whose agents still work.
 - The `--all` poll runs every 30 s, the branch loop every 10 s and the tick every 1 s. These three
   start when the first active poll ends, so they work on real rows.
 - Only one `claude agents` process runs at a time. The sample time of an active poll is the moment
@@ -160,7 +240,8 @@ back, saves the store and publishes the rows, using four loops.
   nothing rebuilds nothing, so a quiet registry does no work each second.
 - The rows live only in the registry. The session list reads them from it rather than keeping a
   copy, so a row that `waitForRow` returns is already in the list. The list counts as loaded once
-  the first active poll ends, with either its rows or its error.
+  the first active poll ends, with either its rows or its error. The alerts, and a click on a
+  notification that started Bifrost, wait for the first poll that worked (`hasList`).
 - A failed active poll keeps the rows and shows a friendly reason in the session list until a
   poll succeeds. The details of the failure, such as the stderr of claude, go to the log once for
   each kind of failure, so a stderr that changes on every run can't crowd out later loop errors.
@@ -206,6 +287,11 @@ The branch reader finds the git branch of each session's folder, mostly without 
   git config there. That check also compares real paths, so a link into a review folder is
   caught too.
 - A relative folder, or one that no longer exists, has no branch.
+- Each look at the disk gets 2 s, because the folders are read one after another and a network drive
+  that's gone would hold up the branches of every session. A folder that ran out of time keeps the
+  branch it had, and Bifrost leaves it alone for 5 minutes.
+- A repository with the newer ref storage (reftable) has `.invalid` as the branch in its HEAD file,
+  so there git gives the name.
 - git runs with the login environment of the claude runs, so it's the git on the login `PATH`.
 
 Some Electron behaviour wasn't carried over because it belonged to the web stack rather than to
@@ -233,6 +319,7 @@ small tables of inputs and results (Swift Testing arguments).
 - `RegistryMatchingTests`, `RegistryParkingTests`, `RegistryForgetTests`, `RegistryUsageTests`
   and `RegistryWatchlistTests`: matching entries to rows, parking, forgetting, the live lines and
   rate limits, and the watchlist.
+- `UsageWindowsTests` (in `Usage`): which session's reading gives each rate limit window.
 - `BranchReaderEdgeTests` (in `Services`): the branch reader on small file trees.
 - `ServiceTests` (in `Services`): the service on a manual clock with fake dependencies, covering
   the loops, the window, the saves, the stop, the waits for a row, the events and the rate limits.

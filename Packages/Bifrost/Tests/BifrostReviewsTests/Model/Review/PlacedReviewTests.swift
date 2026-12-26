@@ -31,13 +31,14 @@ struct PlacedReviewTests {
         let nit = D.finding(.nit, line: 13, body: "Rename it.", onDiff: true)
         let offNit = D.finding(.nit, line: 99, body: "Order.")
         let placed = PlacedReview(outcome(findings: [nit, inside, offNit, minor]))
-        #expect(
-            placed.comments == [
+        expectEqual(
+            placed.comments,
+            [
                 insideComment,
                 DraftComment(
                     path: "src/a.swift", line: 11, side: .right, startLine: 10, body: "Range."),
             ])
-        #expect(placed.summary == "Summary.")
+        expectEqual(placed.summary, "Summary.")
     }
 
     // GitHub refuses a whole review with a comment outside the diff, so a finding that the diff
@@ -50,16 +51,17 @@ struct PlacedReviewTests {
             kind: .minor, place: FindingPlace(path: "a`b.swift", line: 3, side: .right),
             body: "Tick.", onDiff: false)
         let placed = PlacedReview(outcome(findings: [inside, outside, whole]))
-        #expect(placed.comments == [insideComment])
-        #expect(
-            placed.summary == """
-                Summary.
+        expectEqual(placed.comments, [insideComment])
+        expectEqual(
+            placed.summary,
+            """
+            Summary.
 
-                `src/a.swift` line 99: Out.
+            `src/a.swift` line 99: Out.
 
-                The PR misses its main goal.
-                """)
+            The PR misses its main goal.
+            """)
         let fenced = PlacedReview(outcome(summary: " ", findings: [tick]))
-        #expect(fenced.summary == "``a`b.swift`` line 3: Tick.")
+        expectEqual(fenced.summary, "``a`b.swift`` line 3: Tick.")
     }
 }

@@ -18,6 +18,8 @@ private final class FakeFetcher: ReleasesFetcher {
 
     init(_ data: Data?) { answer.withLock { $0 = data } }
 
+    func setAnswer(_ data: Data?) { answer.withLock { $0 = data } }
+
     func fetch() async -> Data? {
         await gate.pass()
         return answer.withLock { $0 }
@@ -76,6 +78,51 @@ struct ReleaseNotesDialogTests {
         #expect(model.shown.isEmpty)
         #expect(!model.isEmpty)
         expectEqual(ReleaseNotesText.failed, "Couldn't load the release notes.")
+    }
+
+    // With every release the app keeps newer than the version last seen, older ones can be missing,
+    // so the dialog has the button of the Releases page.
+    @Test(arguments: [("1.0.0", true), ("1.4.0", false)])
+    func aFullListPointsToTheOlderReleases(since: String, more: Bool) async {
+        let entries = (0..<14).map { releaseJSON(tag: "v1.\($0).0") }
+        let range = WhatsNewRange(since: version(since), version: version("1.13.0"))
+        let (model, fetcher) = make(
+            .whatsNew(range), Data(("[" + entries.joined(separator: ",") + "]").utf8))
+        fetcher.gate.openAll()
+        model.start()
+        await model.loading?.value
+        expectEqual(model.hasMore, more)
+    }
+
+    // Try again shows only after a failed load, and loads once more.
+    @Test func tryAgainLoadsOnceMore() async throws {
+        UITestApp.prepare()
+        let (model, fetcher) = make(.all, nil)
+        let view = NSHostingView(
+            rootView: ReleaseNotesDialogView(model: model, style: PanelStyle(look: PanelLook()))
+                .environment(\.accessibilityEnabled, true))
+        view.frame = NSRect(x: 0, y: 0, width: 560, height: 400)
+        let window = NSWindow(
+            contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+        func shown(_ label: String) -> AnyObject? {
+            view.layoutSubtreeIfNeeded()
+            return button(label, in: view)
+        }
+        await waitUntil { shown("Close") != nil }
+        #expect(shown("Try again") == nil)
+
+        fetcher.gate.openAll()
+        model.start()
+        await model.loading?.value
+        expectEqual(model.load, .failed)
+        try #require(await waitUntil { shown("Try again") != nil })
+        fetcher.setAnswer(manyReleases)
+        expectEqual(shown("Try again")?.accessibilityPerformPress?(), true)
+        await waitUntil { model.shown.count == 4 }
+        await waitUntil { shown("Try again") == nil }
     }
 
     @Test func aListWithNoReleaseToShowIsEmpty() async {
@@ -196,4 +243,19 @@ struct ReleaseNotesDialogTests {
         host.backdropClick()
         #expect(host.dialog == nil)
     }
+}
+
+// The button with the label among the accessibility elements under the view.
+@MainActor
+private func button(_ label: String, in view: NSView) -> AnyObject? {
+    var next: [AnyObject] = [view]
+    while let item = next.popLast() {
+        if (item.accessibilityRole?() ?? nil) == .button,
+            (item.accessibilityLabel?() ?? nil) == label
+        {
+            return item
+        }
+        next += ((item.accessibilityChildren?() ?? nil) ?? []).map { $0 as AnyObject }
+    }
+    return nil
 }

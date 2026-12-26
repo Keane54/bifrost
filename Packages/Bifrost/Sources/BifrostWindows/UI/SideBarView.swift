@@ -9,7 +9,8 @@
 // button has the Bifrost tooltip at its right, not the native tooltip (user decision,
 // 2026-11-09). While Live details or Claude Code has a warning, the Settings button shows a small
 // square dot at its top right, and its tooltip and its accessibility hint say that something
-// needs attention. The Reviews button shows the same dot while a pull request waits for the user.
+// needs attention. The Overview button shows it in red while a session can't go on without the
+// user. The Reviews button shows the same dot while a pull request waits for the user.
 // The Usage HUD button has it in amber while the account used extra usage credits lately.
 // The Daily update button has the same dot on a due day after the draft time while an area is not
 // sent. The Performance button, the last panel button, has a dot in the colour of the level while
@@ -41,11 +42,16 @@ public struct SideBarView: View {
         bodies.icon(for: panel).flatMap(IconName.init(rawValue:)) ?? panel.kind.icon
     }
 
-    // The Overview button opens the top Overview, else overview:1.
+    // The text of the dot of the Overview button.
+    package static let overviewAttention = "Overview - requires attention"
+
+    // The Overview button opens the top Overview, else overview:1. The dot is the same for every
+    // Overview, so the shell gives it for the first.
     var overviewButton: SideBarButton {
-        SideBarButton(
+        let dot = model.dot(.overview(1))
+        return SideBarButton(
             id: "overview", icon: PanelKind.overview.icon, label: BuiltInNames.overview,
-            tip: BuiltInNames.overview
+            tip: dot?.text ?? BuiltInNames.overview, dot: dot?.text, dotColour: dot?.colour
         ) { [model] in model.openOverview() }
     }
 
@@ -70,7 +76,7 @@ public struct SideBarView: View {
     package static let usageAttention = "Usage HUD - extra credits used recently"
 
     // The text of the dot of the Daily update button.
-    package static let dailyUpdateAttention = "Daily update - Not sent yet"
+    package static let dailyUpdateAttention = "Daily update - not sent"
 
     // The panel buttons below Selected Item, in the order of the side bar of the Electron app.
     // Each button opens its panel, or brings it to the front, and shows the dot of its panel
@@ -95,7 +101,7 @@ public struct SideBarView: View {
     }
 
     // The text of the dot of the Reviews button.
-    package static let reviewsAttention = "Reviews - a pull request waits for you"
+    package static let reviewsAttention = "Reviews - requires attention"
 
     // One button for each module panel, in the order SideBarModel.modulePanels gives them, in the
     // panel buttons' style. Each opens its panel or brings it to the front, with the icon from
@@ -157,7 +163,7 @@ public struct SideBarView: View {
     }
 
     // The text of the dot of the Settings button.
-    package static let settingsAttention = "Settings - something needs your attention"
+    package static let settingsAttention = "Settings - requires attention"
 
     // The Settings button opens Settings. It shows the dot while there is a warning.
     var settingsButton: SideBarButton {

@@ -1,4 +1,5 @@
 import BifrostFoundation
+import BifrostTestSupport
 import Testing
 
 @testable import Heimdall
@@ -14,6 +15,6 @@ struct RuntimeEndTests {
             (.overMemory(300_000_000), "Stopped because it used 286 MB of memory."),
             (.hung, "Stopped because the module was not responding."),
         ]
-        for (end, line) in cases { #expect(end.logLine == line, "\(end)") }
+        for (end, line) in cases { expectEqual(end.logLine, line, "\(end)") }
     }
 }

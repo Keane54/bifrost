@@ -171,11 +171,11 @@ struct LiveServerTests {
         defer { folder.remove() }
         let (server, socketPath, _) = make(folder)
         defer { server.stop() }
-        #expect(await server.start() == open)
-        #expect(mode(socketPath) == 0o600)
-        #expect(mode(folder.appending("run")) == 0o700)
-        #expect(await server.start() == open)
-        #expect(server.state == open)
+        await expectEqual(server.start(), open)
+        expectEqual(mode(socketPath), 0o600)
+        expectEqual(mode(folder.appending("run")), 0o700)
+        await expectEqual(server.start(), open)
+        expectEqual(server.state, open)
     }
 
     @Test("a good line gives 204 and one event")
@@ -185,10 +185,10 @@ struct LiveServerTests {
         let (server, socketPath, events) = make(folder)
         defer { server.stop() }
         _ = await server.start()
-        #expect(try await send(socketPath, "POST", "/v1/event", good) == 204)
-        #expect(events.all.count == 1)
+        try await expectEqual(send(socketPath, "POST", "/v1/event", good), 204)
+        expectEqual(events.all.count, 1)
         if case .state(let event)? = events.all.first {
-            #expect(event.name == .stop)
+            expectEqual(event.name, .stop)
         } else {
             Issue.record("no state event: \(events.all)")
         }
@@ -201,7 +201,7 @@ struct LiveServerTests {
         let (server, socketPath, events) = make(folder)
         defer { server.stop() }
         _ = await server.start()
-        #expect(try await send(socketPath, "POST", "/v1/event", "not json") == 204)
+        try await expectEqual(send(socketPath, "POST", "/v1/event", "not json"), 204)
         #expect(events.all.isEmpty)
     }
 
@@ -212,8 +212,8 @@ struct LiveServerTests {
         let (server, socketPath, events) = make(folder)
         defer { server.stop() }
         _ = await server.start()
-        #expect(try await send(socketPath, "GET", "/v1/event") == 404)
-        #expect(try await send(socketPath, "POST", "/other", good) == 404)
+        try await expectEqual(send(socketPath, "GET", "/v1/event"), 404)
+        try await expectEqual(send(socketPath, "POST", "/other", good), 404)
         #expect(events.all.isEmpty)
     }
 
@@ -225,7 +225,7 @@ struct LiveServerTests {
         defer { server.stop() }
         _ = await server.start()
         let large = String(repeating: "x", count: 70_000)
-        #expect(try await send(socketPath, "POST", "/v1/event", large) == 413)
+        try await expectEqual(send(socketPath, "POST", "/v1/event", large), 413)
         let head = "POST /v1/event HTTP/1.1\r\nHost: bifrost\r\nContent-Length: 70000\r\n\r\n"
         let raw = try await exchange(socketPath, bytes(head + large))
         #expect(raw.hasPrefix("HTTP/1.1 413"))
@@ -251,7 +251,7 @@ struct LiveServerTests {
         #expect(await client.readToEnd(limit: .milliseconds(100)) == nil)
         clock.advance(by: .milliseconds(1))
         // The server closes the connection with no answer.
-        #expect(await client.readToEnd() == [])
+        await expectEqual(client.readToEnd(), [])
         #expect(events.all.isEmpty)
     }
 
@@ -264,7 +264,7 @@ struct LiveServerTests {
         mkdir(folder.appending("run"), 0o700)
         try makeStaleSocket(socketPath)
         #expect(exists(socketPath))
-        #expect(await server.start() == open)
+        await expectEqual(server.start(), open)
     }
 
     @Test
@@ -278,11 +278,11 @@ struct LiveServerTests {
         let other = try UnixGreeter(path: socketPath, text: "hi")
         defer { other.close() }
         let text = "Another program listens on \(socketPath)."
-        #expect(await server.start() == LiveServerState(listening: false, error: text))
+        await expectEqual(server.start(), LiveServerState(listening: false, error: text))
         // The server logs why it does not listen.
-        #expect(events.logs == [.notListening(.inUse(socketPath))])
+        expectEqual(events.logs, [.notListening(.inUse(socketPath))])
         server.stop()
-        #expect(try await exchange(socketPath, []) == "hi")
+        try await expectEqual(exchange(socketPath, []), "hi")
     }
 
     @Test
@@ -294,11 +294,11 @@ struct LiveServerTests {
         mkdir(folder.appending("run"), 0o700)
         try "keep me".write(toFile: socketPath, atomically: false, encoding: .utf8)
         let text = "\(socketPath) exists and is not a socket. Bifrost did not change it."
-        #expect(await server.start() == LiveServerState(listening: false, error: text))
+        await expectEqual(server.start(), LiveServerState(listening: false, error: text))
         // A stop clears the error.
         server.stop()
-        #expect(server.state == closed)
-        #expect(try String(contentsOfFile: socketPath, encoding: .utf8) == "keep me")
+        expectEqual(server.state, closed)
+        try expectEqual(String(contentsOfFile: socketPath, encoding: .utf8), "keep me")
     }
 
     @Test
@@ -310,7 +310,7 @@ struct LiveServerTests {
         defer { server.stop() }
         // A stop before a start does nothing.
         server.stop()
-        #expect(server.state == closed)
+        expectEqual(server.state, closed)
         _ = await server.start()
         let client = try UnixClient(path: socketPath)
         defer { client.close() }
@@ -318,11 +318,11 @@ struct LiveServerTests {
         await clock.waitForSleepers(1)
         server.stop()
         #expect(!exists(socketPath))
-        #expect(server.state.listening == false)
-        #expect(await client.readToEnd() == [])
+        expectEqual(server.state.listening, false)
+        await expectEqual(client.readToEnd(), [])
         // A second stop does nothing.
         server.stop()
-        #expect(server.state == closed)
+        expectEqual(server.state, closed)
     }
 
     // The first start runs until it waits, then the stop, then the second start. Task.immediate
@@ -338,11 +338,11 @@ struct LiveServerTests {
         let first = Task.immediate { await server.start() }
         server.stop()
         let second = await server.start()
-        #expect(await first.value == closed)
-        #expect(second == open)
+        await expectEqual(first.value, closed)
+        expectEqual(second, open)
         let names = try FileManager.default.contentsOfDirectory(atPath: folder.appending("run"))
         // The lock file stays beside the socket.
-        #expect(names.sorted() == ["l.lock", "l.sock"])
+        expectEqual(names.sorted(), ["l.lock", "l.sock"])
     }
 
     // A second start while a start runs waits for it. Two listens on one path cannot both
@@ -355,13 +355,13 @@ struct LiveServerTests {
         defer { server.stop() }
         let first = Task.immediate { await server.start() }
         let second = await server.start()
-        #expect(await first.value == open)
-        #expect(second == open)
+        await expectEqual(first.value, open)
+        expectEqual(second, open)
         let names = try FileManager.default.contentsOfDirectory(atPath: folder.appending("run"))
         // The lock file stays beside the socket.
-        #expect(names.sorted() == ["l.lock", "l.sock"])
-        #expect(try await send(socketPath, "POST", "/v1/event", good) == 204)
-        #expect(events.all.count == 1)
+        expectEqual(names.sorted(), ["l.lock", "l.sock"])
+        try await expectEqual(send(socketPath, "POST", "/v1/event", good), 204)
+        expectEqual(events.all.count, 1)
     }
 
     // A stop at each point of a start: before the start runs, after the bind, and when the
@@ -375,8 +375,8 @@ struct LiveServerTests {
         let (server, socketPath, _) = make(folder, hold: hold)
         defer { server.stop() }
         let start = try await stop(server, at: point, hold)
-        #expect(await start.value == (point == .listening ? open : closed))
-        #expect(server.state == closed)
+        await expectEqual(start.value, (point == .listening ? open : closed))
+        expectEqual(server.state, closed)
         #expect(!exists(socketPath))
     }
 
@@ -390,10 +390,10 @@ struct LiveServerTests {
         let (server, socketPath, _) = make(folder, hold: hold)
         defer { server.stop() }
         let first = try await stop(server, at: point, hold)
-        #expect(await server.start() == open)
-        #expect(server.state == open)
+        await expectEqual(server.start(), open)
+        expectEqual(server.state, open)
         #expect(exists(socketPath))
-        #expect(try await send(socketPath, "POST", "/v1/event", good) == 204)
+        try await expectEqual(send(socketPath, "POST", "/v1/event", good), 204)
         _ = await first.value
         server.stop()
     }
@@ -414,7 +414,7 @@ struct LiveServerTests {
             try #require(await gate.waitUntilHolding())
             server.stop()
         case .listening:
-            #expect(await start.value == open)
+            await expectEqual(start.value, open)
             server.stop()
         }
         return start
@@ -429,9 +429,9 @@ struct LiveServerTests {
         defer { server.stop() }
         let start = Task.immediate { await server.start() }
         server.stop()
-        #expect(await start.value == closed)
+        await expectEqual(start.value, closed)
         #expect(!exists(folder.appending("run")))
-        #expect(server.state == closed)
+        expectEqual(server.state, closed)
     }
 
     // The server holds the listener from the start of its listen. A stop when the listen made
@@ -454,11 +454,11 @@ struct LiveServerTests {
         #expect(mode(socketPath) != 0o600)
         server.stop()
         gate.open()
-        #expect(await start.value == closed)
+        await expectEqual(start.value, closed)
         #expect(!exists(socketPath))
         hold.gate = nil
-        #expect(await server.start() == open)
-        #expect(try await send(socketPath, "POST", "/v1/event", good) == 204)
+        await expectEqual(server.start(), open)
+        try await expectEqual(send(socketPath, "POST", "/v1/event", good), 204)
     }
 
     // A failed start keeps its error until the result of the next start. The next start tries
@@ -473,19 +473,19 @@ struct LiveServerTests {
         try "x".write(toFile: socketPath, atomically: false, encoding: .utf8)
         let text = "\(socketPath) exists and is not a socket. Bifrost did not change it."
         let failed = LiveServerState(listening: false, error: text)
-        #expect(await server.start() == failed)
+        await expectEqual(server.start(), failed)
         // A failed start after a stop does not set the error.
         server.stop()
         let cancelled = Task.immediate { await server.start() }
         server.stop()
-        #expect(await cancelled.value == closed)
-        #expect(server.state == closed)
-        #expect(await server.start() == failed)
+        await expectEqual(cancelled.value, closed)
+        expectEqual(server.state, closed)
+        await expectEqual(server.start(), failed)
         unlink(socketPath)
         let again = Task.immediate { await server.start() }
-        #expect(server.state == failed)
-        #expect(await again.value == open)
-        #expect(server.state == open)
+        expectEqual(server.state, failed)
+        await expectEqual(again.value, open)
+        expectEqual(server.state, open)
     }
 }
 
@@ -500,11 +500,11 @@ struct LiveServerRuleTests {
         defer { folder.remove() }
         let (server, socketPath, _) = make(folder, socketPath: folder.appending("a/b/c/l.sock"))
         defer { server.stop() }
-        #expect(await server.start() == open)
-        #expect(mode(folder.appending("a")) == 0o700)
-        #expect(mode(folder.appending("a/b")) == 0o700)
-        #expect(mode(folder.appending("a/b/c")) == 0o700)
-        #expect(mode(socketPath) == 0o600)
+        await expectEqual(server.start(), open)
+        expectEqual(mode(folder.appending("a")), 0o700)
+        expectEqual(mode(folder.appending("a/b")), 0o700)
+        expectEqual(mode(folder.appending("a/b/c")), 0o700)
+        expectEqual(mode(socketPath), 0o600)
     }
 
     // sun_path has 104 bytes with the NUL at its end. A longer path gives an
@@ -516,14 +516,14 @@ struct LiveServerRuleTests {
         let fits = base + String(repeating: "s", count: 103 - base.utf8.count)
         let (server, _, _) = make(folder, socketPath: fits)
         defer { server.stop() }
-        #expect(fits.utf8.count == 103)
-        #expect(await server.start() == open)
+        expectEqual(fits.utf8.count, 103)
+        await expectEqual(server.start(), open)
         server.stop()
         let long = base + String(repeating: "t", count: 104 - base.utf8.count)
         let (other, _, _) = make(folder, socketPath: long)
         defer { other.stop() }
         let text = "The socket path is too long: \(long)"
-        #expect(await other.start() == LiveServerState(listening: false, error: text))
+        await expectEqual(other.start(), LiveServerState(listening: false, error: text))
         #expect(!exists(long))
     }
 
@@ -547,21 +547,21 @@ struct LiveServerRuleTests {
         }
         let extra = try UnixClient(path: socketPath)
         defer { extra.close() }
-        #expect(await extra.readToEnd() == [])
+        await expectEqual(extra.readToEnd(), [])
         // The 64 timers and the minute of the count of refused connections.
         await clock.waitForSleepers(exactly: 65)
         #expect(events.logs.isEmpty)
         let last = clients[63]
         _ = await last.write(request("POST", "/v1/event", good))
-        #expect(await last.readToEnd() == bytes(noContent))
+        await expectEqual(last.readToEnd(), bytes(noContent))
         // A connection that got its answer can end on the client before the server drops it.
         await clock.waitForSleepers(exactly: 64)
-        #expect(clock.sleeperCount == 64)
-        #expect(try await exchange(socketPath, request("POST", "/v1/event", good)) == noContent)
-        #expect(events.all.count == 2)
+        expectEqual(clock.sleeperCount, 64)
+        try await expectEqual(exchange(socketPath, request("POST", "/v1/event", good)), noContent)
+        expectEqual(events.all.count, 2)
         clock.advance(by: .seconds(60))
         await waitUntil { events.logs == [.refusedConnections(1)] }
-        #expect(events.logs == [.refusedConnections(1)])
+        expectEqual(events.logs, [.refusedConnections(1)])
     }
 
     // Only the holder of the lock file probes and listens: a second server on the same socket,
@@ -574,14 +574,14 @@ struct LiveServerRuleTests {
         defer { first.stop() }
         let (second, _, _) = make(folder)
         defer { second.stop() }
-        #expect(await first.start() == open)
+        await expectEqual(first.start(), open)
         let text = "Another program listens on \(socketPath)."
-        #expect(await second.start() == LiveServerState(listening: false, error: text))
+        await expectEqual(second.start(), LiveServerState(listening: false, error: text))
         second.stop()
-        #expect(try await send(socketPath, "POST", "/v1/event", good) == 204)
-        #expect(events.all.count == 1)
+        try await expectEqual(send(socketPath, "POST", "/v1/event", good), 204)
+        expectEqual(events.all.count, 1)
         first.stop()
-        #expect(await second.start() == open)
+        await expectEqual(second.start(), open)
     }
 
     // A stop removes only the socket file of its own listen: a file that another program put at
@@ -591,11 +591,11 @@ struct LiveServerRuleTests {
         defer { folder.remove() }
         let (server, socketPath, _) = make(folder)
         defer { server.stop() }
-        #expect(await server.start() == open)
+        await expectEqual(server.start(), open)
         unlink(socketPath)
         try Data("other".utf8).write(to: URL(fileURLWithPath: socketPath))
         server.stop()
-        #expect(FileManager.default.contents(atPath: socketPath) == Data("other".utf8))
+        expectEqual(FileManager.default.contents(atPath: socketPath), Data("other".utf8))
     }
 
     // At the ready state the listener sets the mode with no follow of a link and checks the
@@ -619,8 +619,8 @@ struct LiveServerRuleTests {
         gate.open()
         let text = "The socket \(socketPath) is not a socket of this user with mode 0600. "
             + "Bifrost closed it."
-        #expect(await start.value == LiveServerState(listening: false, error: text))
-        #expect(mode(target) == 0o644)
+        await expectEqual(start.value, LiveServerState(listening: false, error: text))
+        expectEqual(mode(target), 0o644)
     }
 
     // A folder whose access list allows another user is refused, also with the mode 0700.
@@ -634,12 +634,12 @@ struct LiveServerRuleTests {
         chmod.arguments = ["+a", "everyone allow list,search", run]
         try chmod.run()
         chmod.waitUntilExit()
-        #expect(chmod.terminationStatus == 0)
+        expectEqual(chmod.terminationStatus, 0)
         let (server, socketPath, _) = make(folder)
         defer { server.stop() }
         let text =
             "Bifrost doesn't listen in \(run), because its access list can let other users in."
-        #expect(await server.start() == LiveServerState(listening: false, error: text))
+        await expectEqual(server.start(), LiveServerState(listening: false, error: text))
         #expect(!exists(socketPath))
     }
 
@@ -656,13 +656,13 @@ struct LiveServerRuleTests {
         let held = Darwin.open("\(run)/l.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         #expect(held >= 0 && flock(held, LOCK_EX | LOCK_NB) == 0)
         let text = "Another program listens on \(socketPath)."
-        #expect(await server.start() == LiveServerState(listening: false, error: text))
+        await expectEqual(server.start(), LiveServerState(listening: false, error: text))
         #expect(isSocket(socketPath))
         // Unlock before the close, as the app does: a child another test is just starting can hold
         // a copy of the descriptor, and a close alone would leave the lock with it.
-        #expect(flock(held, LOCK_UN) == 0)
+        expectEqual(flock(held, LOCK_UN), 0)
         close(held)
-        #expect(await server.start() == open)
+        await expectEqual(server.start(), open)
     }
 
     // A stale socket of another program that comes at the path after the start stays at the
@@ -672,7 +672,7 @@ struct LiveServerRuleTests {
         defer { folder.remove() }
         let (server, socketPath, _) = make(folder)
         defer { server.stop() }
-        #expect(await server.start() == open)
+        await expectEqual(server.start(), open)
         unlink(socketPath)
         try makeStaleSocket(socketPath)
         server.stop()
@@ -700,10 +700,10 @@ struct LiveServerRuleTests {
                 "\(lock) is not a regular file of this user with one link. "
                 + "Bifrost did not change it."
             let state = await server.start()
-            #expect(state == LiveServerState(listening: false, error: text), "\(kind)")
+            expectEqual(state, LiveServerState(listening: false, error: text), "\(kind)")
             #expect(!exists(socketPath))
             #expect(exists(lock))
-            #expect(FileManager.default.contents(atPath: target) == Data("t".utf8))
+            expectEqual(FileManager.default.contents(atPath: target), Data("t".utf8))
         }
     }
 
@@ -726,13 +726,13 @@ struct LiveServerRuleTests {
         }
         #expect(events.batches.isEmpty)
         clock.advance(by: .milliseconds(50))
-        for answer in answers { #expect(try await answer.value == 204) }
-        #expect(events.batches.count == 1)
+        for answer in answers { try await expectEqual(answer.value, 204) }
+        expectEqual(events.batches.count, 1)
         let order = events.all.compactMap { line -> Int? in
             if case .state(let event) = line { return event.seq }
             return nil
         }
-        #expect(order == [1, 2, 3])
+        expectEqual(order, [1, 2, 3])
     }
 
     // One request for each connection: the server closes the connection after its answer, so
@@ -756,9 +756,9 @@ struct LiveServerRuleTests {
             (bytes("POST /v1/event HTTP/1.0\r\nContent-Length: 2\r\n\r\nhi"), ""),
         ]
         for item in cases {
-            #expect(try await exchange(socketPath, item.request + item.request) == item.answer)
+            try await expectEqual(exchange(socketPath, item.request + item.request), item.answer)
         }
-        #expect(events.all.count == 1)
+        expectEqual(events.all.count, 1)
     }
 
     // Node answers 400 to an HTTP/1.1 request with no Host line.
@@ -770,7 +770,7 @@ struct LiveServerRuleTests {
         _ = await server.start()
         let length = good.utf8.count
         let http11 = "POST /v1/event HTTP/1.1\r\nContent-Length: \(length)\r\n\r\n\(good)"
-        #expect(try await exchange(socketPath, bytes(http11)) == badRequest)
+        try await expectEqual(exchange(socketPath, bytes(http11)), badRequest)
         #expect(events.all.isEmpty)
     }
 
@@ -784,9 +784,9 @@ struct LiveServerRuleTests {
         defer { server.stop() }
         _ = await server.start()
         let partial = "POST /other HTTP/1.1\r\nHost: b\r\nContent-Length: 500\r\n\r\n{\"v\":"
-        #expect(try await exchange(socketPath, bytes(partial)) == notFound)
+        try await expectEqual(exchange(socketPath, bytes(partial)), notFound)
         let large = "GET /v1/event HTTP/1.1\r\nHost: b\r\nContent-Length: 70000\r\n\r\n"
-        #expect(try await exchange(socketPath, bytes(large)) == notFound)
+        try await expectEqual(exchange(socketPath, bytes(large)), notFound)
         #expect(events.all.isEmpty)
     }
 
@@ -804,8 +804,8 @@ struct LiveServerRuleTests {
         let head = "POST /v1/event HTTP/1.1\r\nHost: b\r\nContent-Length: 500\r\n\r\n"
         _ = await client.write(bytes(head + #"{"v":"#))
         client.endWriting()
-        #expect(await client.readToEnd() == [])
-        #expect(clock.sleeperCount == 0)
+        await expectEqual(client.readToEnd(), [])
+        expectEqual(clock.sleeperCount, 0)
         #expect(events.all.isEmpty)
     }
 
@@ -820,19 +820,19 @@ struct LiveServerRuleTests {
         let (file, _, _) = make(folder)
         defer { file.stop() }
         let atFile = "Cannot create the folder \(folder.appending("run")): File exists."
-        #expect(await file.start() == LiveServerState(listening: false, error: atFile))
+        await expectEqual(file.start(), LiveServerState(listening: false, error: atFile))
         let (through, _, _) = make(folder, socketPath: folder.appending("run/a/l.sock"))
         defer { through.stop() }
         let throughFile =
             "Cannot create the folder \(folder.appending("run/a")): Not a directory."
-        #expect(await through.start() == LiveServerState(listening: false, error: throughFile))
+        await expectEqual(through.start(), LiveServerState(listening: false, error: throughFile))
         mkdir(folder.appending("ro"), 0o500)
         defer { chmod(folder.appending("ro"), 0o700) }
         let (denied, _, _) = make(folder, socketPath: folder.appending("ro/a/run/l.sock"))
         defer { denied.stop() }
         let noWrite =
             "Cannot create the folder \(folder.appending("ro/a/run")): Permission denied."
-        #expect(await denied.start() == LiveServerState(listening: false, error: noWrite))
+        await expectEqual(denied.start(), LiveServerState(listening: false, error: noWrite))
     }
 
     // The probe gives the text of a failed connect, with the path and the text of the system. A
@@ -847,7 +847,7 @@ struct LiveServerRuleTests {
         defer { other.close() }
         chmod(socketPath, 0o000)
         let text = "Cannot connect to \(socketPath): Permission denied."
-        #expect(await server.start() == LiveServerState(listening: false, error: text))
+        await expectEqual(server.start(), LiveServerState(listening: false, error: text))
         #expect(exists(socketPath))
     }
 
@@ -858,28 +858,29 @@ struct LiveServerRuleTests {
         func text(_ code: Int32, _ call: SystemCall) -> String {
             ErrorText.system(code, call: call, path: path)
         }
-        #expect(
-            text(EACCES, .createFolder) == "Cannot create the folder /tmp/a: Permission denied.")
-        #expect(
-            text(ENOENT, .setPermissions)
-                == "Cannot set the permissions of /tmp/a: No such file or directory.")
-        #expect(text(ENOTDIR, .check) == "Cannot check /tmp/a: Not a directory.")
-        #expect(text(EACCES, .remove) == "Cannot remove /tmp/a: Permission denied.")
-        #expect(text(EADDRINUSE, .listen) == "Cannot listen on /tmp/a: Address already in use.")
-        #expect(text(ECONNREFUSED, .connect) == "Cannot connect to /tmp/a: Connection refused.")
-        #expect(
-            text(EMFILE, .createSocket)
-                == "Cannot create a socket for /tmp/a: Too many open files.")
-        #expect(
-            text(EBADF, .setUpSocket)
-                == "Cannot set up the socket for /tmp/a: Bad file descriptor.")
-        #expect(
-            text(EINTR, .waitForAnswer)
-                == "Cannot get an answer from /tmp/a: Interrupted system call.")
-        #expect(
-            text(ENAMETOOLONG, .createFolder)
-                == "Cannot create the folder /tmp/a: File name too long.")
-        #expect(text(EIO, .createFolder) == "Cannot create the folder /tmp/a: Input/output error.")
+        expectEqual(
+            text(EACCES, .createFolder), "Cannot create the folder /tmp/a: Permission denied.")
+        expectEqual(
+            text(ENOENT, .setPermissions),
+            "Cannot set the permissions of /tmp/a: No such file or directory.")
+        expectEqual(text(ENOTDIR, .check), "Cannot check /tmp/a: Not a directory.")
+        expectEqual(text(EACCES, .remove), "Cannot remove /tmp/a: Permission denied.")
+        expectEqual(text(EADDRINUSE, .listen), "Cannot listen on /tmp/a: Address already in use.")
+        expectEqual(text(ECONNREFUSED, .connect), "Cannot connect to /tmp/a: Connection refused.")
+        expectEqual(
+            text(EMFILE, .createSocket),
+            "Cannot create a socket for /tmp/a: Too many open files.")
+        expectEqual(
+            text(EBADF, .setUpSocket),
+            "Cannot set up the socket for /tmp/a: Bad file descriptor.")
+        expectEqual(
+            text(EINTR, .waitForAnswer),
+            "Cannot get an answer from /tmp/a: Interrupted system call.")
+        expectEqual(
+            text(ENAMETOOLONG, .createFolder),
+            "Cannot create the folder /tmp/a: File name too long.")
+        expectEqual(
+            text(EIO, .createFolder), "Cannot create the folder /tmp/a: Input/output error.")
     }
 
     // When the listener fails after the listen, the server logs it, goes to the
@@ -890,22 +891,22 @@ struct LiveServerRuleTests {
         let clock = ManualClock()
         let (server, socketPath, events) = make(folder, clock: clock)
         defer { server.stop() }
-        #expect(await server.start() == open)
+        await expectEqual(server.start(), open)
         let client = try UnixClient(path: socketPath)
         defer { client.close() }
         await clock.waitForSleepers(1)
         server.listenerFailed(.system(.listen, path: socketPath, code: EPERM))
         let text = "Cannot listen on \(socketPath): Operation not permitted."
-        #expect(server.state == LiveServerState(listening: false, error: text))
-        #expect(events.logs == [.failed(.system(.listen, path: socketPath, code: EPERM))])
+        expectEqual(server.state, LiveServerState(listening: false, error: text))
+        expectEqual(events.logs, [.failed(.system(.listen, path: socketPath, code: EPERM))])
         // A second failure changes nothing.
         server.listenerFailed(.system(.listen, path: socketPath, code: EIO))
-        #expect(server.state == LiveServerState(listening: false, error: text))
-        #expect(events.logs.count == 1)
+        expectEqual(server.state, LiveServerState(listening: false, error: text))
+        expectEqual(events.logs.count, 1)
         #expect(!exists(socketPath))
-        #expect(await client.readToEnd() == [])
-        #expect(await server.start() == open)
-        #expect(try await send(socketPath, "POST", "/v1/event", good) == 204)
+        await expectEqual(client.readToEnd(), [])
+        await expectEqual(server.start(), open)
+        try await expectEqual(send(socketPath, "POST", "/v1/event", good), 204)
     }
 
     // A failure of the listener during the listen: the listen made the socket file and is not
@@ -926,16 +927,16 @@ struct LiveServerRuleTests {
         #expect(exists(socketPath))
         #expect(mode(socketPath) != 0o600)
         server.listenerFailed(.system(.listen, path: socketPath, code: EIO))
-        #expect(events.logs == [.failed(.system(.listen, path: socketPath, code: EIO))])
+        expectEqual(events.logs, [.failed(.system(.listen, path: socketPath, code: EIO))])
         hold.gate = nil
         let next = Task.immediate { await server.start() }
         gate.open()
-        #expect(await start.value == failed)
-        #expect(await next.value == open)
-        #expect(server.state == open)
+        await expectEqual(start.value, failed)
+        await expectEqual(next.value, open)
+        expectEqual(server.state, open)
         #expect(exists(socketPath))
-        #expect(try await send(socketPath, "POST", "/v1/event", good) == 204)
-        #expect(events.logs.count == 1)
+        try await expectEqual(send(socketPath, "POST", "/v1/event", good), 204)
+        expectEqual(events.logs.count, 1)
     }
 
     // A failure of the listener at the end of the listen: the listen is ready (the socket file
@@ -959,12 +960,12 @@ struct LiveServerRuleTests {
         }
         let start = Task.immediate { await server.start() }
         try #require(await failure.came.wait(for: "the failure after the ready state"))
-        #expect(failure.modeBefore == 0o600)
+        expectEqual(failure.modeBefore, 0o600)
         #expect(!failure.fileAfter)
-        #expect(await start.value == failed)
-        #expect(events.logs == [.failed(.system(.listen, path: socketPath, code: EIO))])
-        #expect(await failure.next?.value == open)
-        #expect(try await send(socketPath, "POST", "/v1/event", good) == 204)
+        await expectEqual(start.value, failed)
+        expectEqual(events.logs, [.failed(.system(.listen, path: socketPath, code: EIO))])
+        await expectEqual(failure.next?.value, open)
+        try await expectEqual(send(socketPath, "POST", "/v1/event", good), 204)
     }
 
     // The shell closes the old listener and listens again on one socket file.
@@ -973,13 +974,13 @@ struct LiveServerRuleTests {
         defer { folder.remove() }
         let (server, socketPath, events) = make(folder)
         defer { server.stop() }
-        #expect(await server.start() == open)
+        await expectEqual(server.start(), open)
         server.stop()
         #expect(!exists(socketPath))
-        #expect(await server.start() == open)
-        #expect(try await send(socketPath, "POST", "/v1/event", good) == 204)
-        #expect(events.all.count == 1)
+        await expectEqual(server.start(), open)
+        try await expectEqual(send(socketPath, "POST", "/v1/event", good), 204)
+        expectEqual(events.all.count, 1)
         let names = try FileManager.default.contentsOfDirectory(atPath: folder.appending("run"))
-        #expect(names.sorted() == ["l.lock", "l.sock"])
+        expectEqual(names.sorted(), ["l.lock", "l.sock"])
     }
 }

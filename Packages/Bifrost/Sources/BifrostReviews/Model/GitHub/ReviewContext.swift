@@ -124,7 +124,7 @@ package struct ReviewContext: Sendable, Equatable {
     // The threads that the viewer started. Only a PR with a submitted review of the viewer reads
     // them.
     package var threads: [ViewerThread]
-    // True when a list had more pages than Bifrost reads.
+    // True when a list had more than Bifrost reads.
     package var truncated: Bool
 
     package init(
@@ -179,6 +179,8 @@ package enum ReviewAnswer {
     package struct ThreadsPage: Sendable, Equatable {
         package var threads: [ViewerThread]
         package var next: String?
+        // One of them has comments in the middle that the read left out.
+        package var isCut = false
     }
 
     // The first page of the context. withHead reads the PR fields: only page 1 has them.
@@ -215,16 +217,23 @@ package enum ReviewAnswer {
     }
 
     // One page of the threads. A thread counts when the viewer wrote its first comment (the case
-    // of the login does not count).
+    // of the login does not count). The read gives that one and the newest ones, so what was
+    // settled at the end of a long conversation is there.
     package static func threadsPage(_ data: Data, viewer: String)
         -> Result<ThreadsPage, GitHubError>
     {
         pullRequest(data).map { node in
             let list = node["reviewThreads"]
+            var isCut = false
             let threads = list.nodes.compactMap { item -> ViewerThread? in
-                let comments = item["comments"].nodes
+                var comments = item["comments"].nodes
+                if let first = item["first"].nodes.first, first["url"] != comments.first?["url"] {
+                    comments.insert(first, at: 0)
+                }
                 let author = comments.first?["author"]?.object?["login"]?.string ?? ""
                 guard author.lowercased() == viewer.lowercased() else { return nil }
+                let total = item["comments"]?.object?["totalCount"]?.wholeNumber ?? 0
+                isCut = isCut || total > comments.count
                 return ViewerThread(
                     path: item["path"]?.string ?? "", line: item["line"]?.wholeNumber,
                     isResolved: item["isResolved"] == .bool(true),
@@ -236,7 +245,7 @@ package enum ReviewAnswer {
                             body: $0["body"]?.string ?? "")
                     })
             }
-            return ThreadsPage(threads: threads, next: cursor(list))
+            return ThreadsPage(threads: threads, next: cursor(list), isCut: isCut)
         }
     }
 

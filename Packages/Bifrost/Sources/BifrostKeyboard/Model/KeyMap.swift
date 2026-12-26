@@ -120,13 +120,12 @@ public struct KeyMap: Equatable, Sendable {
             uniqueKeysWithValues: KeySlot.all.map { slot in
                 (slot, changes[slot] ?? .chord(slot.defaultBinding))
             })
-        // The review window's key came later than the others. Whoever gave it to something else
-        // before that keeps it there, and the window has no key until they pick one.
-        let late = KeySlot.openReviewWindow
-        let taken = changes.bindings.contains {
-            $0.key.slotClass == late.slotClass && $0.value == .chord(late.defaultBinding)
+        for late in KeySlot.late where changes[late] == nil {
+            let taken = changes.bindings.contains {
+                $0.key.slotClass == late.slotClass && $0.value == .chord(late.defaultBinding)
+            }
+            if taken { bindings[late] = .off }
         }
-        if changes[late] == nil, taken { bindings[late] = .off }
         self.bindings = bindings
     }
 

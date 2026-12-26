@@ -1,6 +1,7 @@
 import BifrostFoundation
 import BifrostLive
 import BifrostSessions
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -165,7 +166,7 @@ private let kindRows: [([String: JSONValue], LiveEvent?)] = [
 struct LiveLineTests {
     @Test(arguments: kindRows)
     func eachKindAndEachBadField(fields: [String: JSONValue], expected: LiveEvent?) {
-        #expect(parse(line(fields)) == expected)
+        expectEqual(parse(line(fields)), expected)
     }
 
     // A later good window of the same kind replaces an earlier one. A bad item does not.
@@ -180,18 +181,18 @@ struct LiveLineTests {
             ],
         ])
         let expected = RateLimits(fiveHour: RateWindow(usedPercent: 20, resetsAt: resetMs))
-        #expect(usage(text)?.rateLimits == expected)
+        expectEqual(usage(text)?.rateLimits, expected)
     }
 
     // JSON has one number type. 1.0 and 1e0 are 1, and -0 is a zero.
     @Test func eachFormOfAJSONNumberGivesTheSameValue() {
         let sid = "\"sid\":\"\(S)\""
         let text = "{\"v\":1.0,\(sid),\"at\":1.0e3,\"seq\":3.0,\"kind\":\"turn.start\"}"
-        #expect(parse(text) == .state(HookEvent(.userPromptSubmit, S, at: 1000, seq: 3)))
+        expectEqual(parse(text), .state(HookEvent(.userPromptSubmit, S, at: 1000, seq: 3)))
         let other = "{\"v\":1e0,\(sid),\"at\":1000,\"seq\":-0,\"kind\":\"turn.start\"}"
-        #expect(stateEvent(other)?.seq == 0)
+        expectEqual(stateEvent(other)?.seq, 0)
         let tokens = "{\"v\":1,\(sid),\"at\":1000,\"kind\":\"usage\",\"context\":{\"tokens\":-0}}"
-        #expect(usage(tokens)?.contextTokens == 0)
+        expectEqual(usage(tokens)?.contextTokens, 0)
     }
 
     // L1: the mod cuts an answer at 4,000 UTF-16 units, so a cut can split a surrogate pair.
@@ -201,13 +202,13 @@ struct LiveLineTests {
         let head = "{\"v\":1,\"sid\":\"\(S)\",\"at\":1000,\"kind\":\"turn.complete\""
         let cut = head + ",\"reason\":\"answer\",\"answer\":\"ab\\ud83d\"}"
         let stop = HookEvent(.stop, S, at: 1000, lastAssistantMessage: "ab\u{FFFD}")
-        #expect(stateEvent(cut) == stop)
+        expectEqual(stateEvent(cut), stop)
         let low = head + ",\"reason\":\"answer\",\"answer\":\"\\uDE00x\\ud83d\\u0041\"}"
-        #expect(stateEvent(low)?.lastAssistantMessage == "\u{FFFD}x\u{FFFD}A")
+        expectEqual(stateEvent(low)?.lastAssistantMessage, "\u{FFFD}x\u{FFFD}A")
         let pair = head + ",\"reason\":\"answer\",\"answer\":\"\\ud83d\\ude00\\uD83D\\uDE00\"}"
-        #expect(stateEvent(pair)?.lastAssistantMessage == "😀😀")
+        expectEqual(stateEvent(pair)?.lastAssistantMessage, "😀😀")
         let escaped = head + ",\"reason\":\"answer\",\"answer\":\"\\\\ud83d\"}"
-        #expect(stateEvent(escaped)?.lastAssistantMessage == "\\ud83d")
+        expectEqual(stateEvent(escaped)?.lastAssistantMessage, "\\ud83d")
     }
 
     // The body of a request goes to the decoder as bytes. A byte that is not UTF-8 becomes
@@ -217,14 +218,15 @@ struct LiveLineTests {
         let body = Array((head + ",\"reason\":\"answer\",\"answer\":\"a").utf8) + [0xFF]
             + Array("b\"}".utf8)
         let event = LiveEvent(body: body, receivedAt: R)
-        #expect(event == .state(HookEvent(.stop, S, at: 1000, lastAssistantMessage: "a\u{FFFD}b")))
+        expectEqual(
+            event, .state(HookEvent(.stop, S, at: 1000, lastAssistantMessage: "a\u{FFFD}b")))
         #expect(LiveEvent(body: Array(head.utf8), receivedAt: R) == nil)
     }
 
     // The session ID of a line is kept in lower case, as the registry keeps the ID of a row.
     @Test func anUpperCaseSessionIDIsKeptInLowerCase() {
         let upper = "{\"v\":1,\"sid\":\"\(S.uppercased())\",\"at\":1000,\"kind\":\"turn.start\"}"
-        #expect(stateEvent(upper) == HookEvent(.userPromptSubmit, S, at: 1000))
+        expectEqual(stateEvent(upper), HookEvent(.userPromptSubmit, S, at: 1000))
     }
 
     // V2: a reset time is ISO 8601, as Date.ISO8601FormatStyle reads it. The times of the forms
@@ -266,7 +268,7 @@ struct LiveLineTests {
             "kind": "usage",
             "rateLimits": [["kind": "five_hour", "percentUsed": 5, "resetsAt": .string(time)]],
         ])
-        #expect(usage(text)?.rateLimits?.fiveHour?.resetsAt == expected)
+        expectEqual(usage(text)?.rateLimits?.fiveHour?.resetsAt, expected)
     }
 
     // L2: the rules of the JSON decoder (S6 of the stores port, D11 of the registry). A number
@@ -274,10 +276,10 @@ struct LiveLineTests {
     // drops the line.
     @Test func theJSONDecoderReadsTheLine() {
         let head = "{\"v\":1,\"sid\":\"\(S)\",\"kind\":\"usage\""
-        #expect(usage(head + ",\"at\":1000,\"costUsd\":1e400}") == LiveUsage())
-        #expect(usage(head + ",\"at\":1000,\"other\":1e400,\"costUsd\":1}")?.costUsd == 1)
+        expectEqual(usage(head + ",\"at\":1000,\"costUsd\":1e400}"), LiveUsage())
+        expectEqual(usage(head + ",\"at\":1000,\"other\":1e400,\"costUsd\":1}")?.costUsd, 1)
         #expect(parse(head + ",\"at\":1e400}") == nil)
         #expect(parse(head + ",\"at\":1e-400}") == nil)
-        #expect(usage(head + ",\"at\":1000,\"costUsd\":1,\"costUsd\":2}")?.costUsd == 1)
+        expectEqual(usage(head + ",\"at\":1000,\"costUsd\":1,\"costUsd\":2}")?.costUsd, 1)
     }
 }

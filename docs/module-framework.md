@@ -16,10 +16,106 @@ formats all of it and keeps its imports sorted, except in the framework's two in
 exports set the order the SDK's modules load in, and `biome ci` checks both. The framework and the
 scaffold go to npm from Bifrost's Release workflow, as [`release.md`](release.md) explains.
 
+## The module system
+
+These are its parts, each with the one rule to keep to in it:
+
+- `modules/protocol`: a JSON spec for each capability, and the generator. A call changes in its
+  spec, never in a `*.generated.swift` file or a `generated` folder.
+- `modules/framework`: what an author installs. `src/client`, `src/blocks` and `src/renderer` go
+  into every built module, so they have to work on every Bifrost it supports.
+  - `src/build` checks and bundles a module, and only a finished build ever reaches `dist`.
+  - `src/build/compiler` is ModuleCompiler, the one type check every author's tool goes through.
+    Only its `adapter.ts` and `later.ts` import TypeScript.
+  - `src/dev` rebuilds on each save, with the same checks and publication as `build`.
+  - `src/eir` is Eir, the remedies behind `bifrost-module fix`. It never applies a stale plan.
+  - `src/testing` is the harness, which has to refuse whatever Bifrost would.
+- `modules/framework/recipes`: example modules `inspect recipe` prints for people to copy. Packing
+  stops unless each one builds and passes its tests.
+- `modules/create-module`: the scaffold, which pins every version exactly. Its starters are copies
+  of the recipes, made by the build.
+- `modules/host-check` has the test modules, built as an author's are, and `modules/test` and
+  `modules/scripts` the workspace's tests and packing.
+- `Packages/Bifrost/Sources/Heimdall`: the Swift host, the only check that counts at run time.
+- `Packages/Bifrost/Sources/BifrostModuleHost*`: the process a module runs in, which puts its
+  sandbox on and proves it before it reads any input.
+
+Don't add anything to the generator, the type check or `bifrost-module fix` until a real call, block
+or module needs it. Nothing in the SDK came later than its first version yet, so what's there for
+that has only ever run on made-up examples.
+
+### What to run for a change
+
+The `pnpm` ones run from `modules/`, after a `pnpm build`.
+
+- Swift: the two commands in the README's "Build and test", with `HeimdallTests` and
+  `--filter BlocksTests`, say.
+- The module host or `ModuleRuntime.swift`: `scripts/build-module-host.sh`, then
+  `scripts/module-host-check/old-clients.sh`, the only tests here that run the real host.
+- Blocks, limits, or the manifest, sample data, link or host protocol rules in Swift: the
+  framework's tests that read the Swift as text. If tidying it fails one, teach
+  `test/swift-source.ts` the new form.
+
+  ```sh
+  pnpm exec vitest run --project framework schema manifest build.test testing clean cuts \
+      access drawn-props
+  ```
+
+- A spec: `node modules/protocol/generate.ts`, then `pnpm exec vitest run --project protocol` and
+  the Swift suites with `--filter 'CapabilityExamples|HostInventory|CallTests'`.
+
+### Where to start on something new
+
+- A call: its spec, then its service in `Heimdall/Services/Capabilities`. A new secret also goes in
+  `TokenMask.swift` and `scripts/check_forbidden.py`, and a new outside service in `PRIVACY.md`.
+- A block: `ui.json`, which both sides' rules and the component come from, then its view in
+  `Heimdall/UI/Blocks` and its case in `BlockView.swift` there. A new kind of prop needs `PropType`,
+  `PropRule` and its check on both sides too, and the build names what's missing. A block, prop,
+  choice or icon can still come after a release, and "How `ui` grows" in
+  `modules/protocol/README.md` says what that takes.
+- A diagnostic: `src/build/compiler/index.ts` for the type check or `src/build/inputs.ts` for the
+  bundle, then its words in `src/build/diagnostics.ts`, which every message and `inspect` read. Then
+  run `node modules/framework/tools/tables.ts`, which writes its row in the build guide.
+- A remedy: a file in `src/eir`, its request in `src/eir/index.ts` and its flag in `src/cli.ts`.
+
+## Its tests
+
+- `pnpm test` is the only full check of the TypeScript workspace, so leave it for the end, before
+  you hand the work on, and never take a narrower run passing for it. While you work, run the file
+  you're changing, then its package's `--project`. The README's "Build and test" has the commands
+  and what each one misses. Judge a run by its exit status, never its counts or the JSON's
+  `success`.
+- The workspace's tests keep `node:assert/strict`, as they did under node:test, and new tests can
+  use `expect`. Vite's loader runs the test files and is more forgiving than Node's, so a test that
+  proves what real Node does (a child process, the CLI, a package's exports, the compiler, or code a
+  generator writes) runs Node itself with `spawnSync(process.execPath, ...)`, asks
+  `import.meta.resolve`, or has its project hand the files to Node with `server.deps.external`. A
+  child that runs Vitest leaves the `VITEST` variables out of its environment. No test runs
+  `scripts/pack.ts`, which clears and rebuilds `lib/`: test/pack-first.ts packs both packages once,
+  before any test starts, and a test that needs them takes them with `inject('packed')` in a project
+  that names that global set-up, as test/vitest-config.test.ts checks.
+- Type tests are `*.test-d.ts` or `*.test-d.tsx` files that tsc checks in a `<package>:types`
+  project rather than Node runs. Put every check, `@ts-expect-error` lines included, inside a named
+  `test`, as an error outside one fails only the file. A type project's tsconfig extends the one its
+  code is checked with, adds only `skipLibCheck`, and takes in its package's src as well as the type
+  tests, as a module's globals, such as console, come from the framework it imports. The
+  framework's files are checked again with `exactOptionalPropertyTypes` on in
+  `framework:types-exact`, and a new type project goes on the list in test/vitest-config.test.ts.
+- A test that tries one thing across many cases is a `test.each` or `describe.each` whose names
+  say the case, such as `'$path $when, on a Bifrost $bifrost'`, rather than a loop in one test. Take
+  the cases from the source of truth, such as the catalogue, the lock or a shared case table, only
+  where that can't hide a defect, and work out what each case expects from something other than the
+  code under test, such as comparing two revisions; where the code under test reads the same source,
+  write the cases by hand.
+
+## Recipes, specs and packing
+
 The recipes are in `modules/framework/recipes`, each a folder with a `README.md`, a manifest, sample
 data, `src` and `test`. Their README's front matter is what `inspect` lists and searches, so its
-`uses` has to name things `inspect` knows. `pnpm --dir modules build` copies minimal and notes into
-the scaffold's `template/starters`, so change them in `recipes` and build again. People and agents
+`uses` has to name things `inspect` knows. `pnpm --dir modules build` copies each one into the
+scaffold's `template/starters`, so change them in `recipes` and build again. A new one goes in
+`starters` in `create-module/src/scaffold.ts` too, and has one panel, as that panel gets the new
+module's name. People and agents
 copy a recipe as it is, so packing builds each one and runs its tests first and stops if one fails
 or is skipped, and `node modules/scripts/recipes.ts <recipe>` does the same for one after a build.
 

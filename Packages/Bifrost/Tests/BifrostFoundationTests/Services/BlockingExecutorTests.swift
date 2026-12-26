@@ -13,12 +13,12 @@ struct BlockingExecutorTests {
         let label = await BlockingExecutor.run {
             String(cString: __dispatch_queue_get_label(nil))
         }
-        #expect(label == BlockingExecutor.label)
+        expectEqual(label, BlockingExecutor.label)
     }
 
     @Test func theWorkGivesItsResultAndItsError() async {
         struct Refused: Error, Equatable {}
-        #expect(await BlockingExecutor.run { 6 * 7 } == 42)
+        await expectEqual(BlockingExecutor.run { 6 * 7 }, 42)
         await #expect(throws: Refused()) {
             try await BlockingExecutor.run { () throws(Refused) -> Int in throw Refused() }
         }
@@ -30,8 +30,8 @@ struct BlockingExecutorTests {
         let label = await BlockingExecutor.run(within: .seconds(2), on: clock, else: "late") {
             String(cString: __dispatch_queue_get_label(nil))
         }
-        #expect(label == BlockingExecutor.label)
-        #expect(await BlockingExecutor.run(within: .seconds(2), on: clock, else: 0) { 42 } == 42)
+        expectEqual(label, BlockingExecutor.label)
+        await expectEqual(BlockingExecutor.run(within: .seconds(2), on: clock, else: 0) { 42 }, 42)
     }
 
     // A work that hangs gives the fallback at the limit on the clock.
@@ -46,9 +46,9 @@ struct BlockingExecutorTests {
         await gate.waitUntilHolding(1)
         await clock.waitForSleepers(1)
         clock.advance(by: .milliseconds(1999))
-        #expect(gate.holding == 1)
+        expectEqual(gate.holding, 1)
         clock.advance(by: .milliseconds(1))
-        #expect(await result == -1)
+        await expectEqual(result, -1)
     }
 
     // The limit counts from the start of the work. While the work waits for a thread of its
@@ -61,9 +61,9 @@ struct BlockingExecutorTests {
         ) { 42 }
         await waitUntil { executor.heldCount == 1 }
         clock.advance(by: .seconds(5))
-        #expect(clock.sleeperCount == 0)
+        expectEqual(clock.sleeperCount, 0)
         executor.release()
-        #expect(await result == 42)
+        await expectEqual(result, 42)
     }
 
     // A work that starts late and then hangs gives the fallback at the limit after its start.
@@ -84,9 +84,9 @@ struct BlockingExecutorTests {
         await gate.waitUntilHolding(1)
         await clock.waitForSleepers(1)
         clock.advance(by: .milliseconds(1999))
-        #expect(gate.holding == 1)
+        expectEqual(gate.holding, 1)
         clock.advance(by: .milliseconds(1))
-        #expect(await result == -1)
+        await expectEqual(result, -1)
     }
 
     // A cancel of the caller while the work waits for its start gives the fallback at once.
@@ -100,7 +100,7 @@ struct BlockingExecutorTests {
         }
         await waitUntil { executor.heldCount == 1 }
         call.cancel()
-        #expect(await call.value == -1)
+        await expectEqual(call.value, -1)
         executor.release()
     }
 
@@ -116,7 +116,7 @@ struct BlockingExecutorTests {
         }
         await gate.waitUntilHolding(1)
         call.cancel()
-        #expect(await call.value == -1)
+        await expectEqual(call.value, -1)
     }
 
     // More blocked calls than CPU cores. If the calls held threads of the cooperative pool, the
@@ -140,7 +140,7 @@ struct BlockingExecutorTests {
         await BlockingExecutor.run {
             for _ in 0..<count { started.wait() }
         }
-        #expect(await Task.detached { 1 + 1 }.value == 2)
+        await expectEqual(Task.detached { 1 + 1 }.value, 2)
         for _ in 0..<count { gate.signal() }
         await calls.value
     }

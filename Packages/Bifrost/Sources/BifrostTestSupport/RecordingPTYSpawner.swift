@@ -51,8 +51,9 @@ package final class RecordingPTYSpawner: PTYSpawner {
         package var children: [PTYProcess] = []
         // The gates of the next spawns, in order.
         var gates: [TestGate] = []
-        // The arguments of the next spawns in place of the arguments of the manager.
+        // The arguments and the folder of the next spawns in place of the ones of the manager.
         var replacement: [String]?
+        var folder: String?
     }
 
     // The log of the spawner and of its children.
@@ -102,30 +103,35 @@ package final class RecordingPTYSpawner: PTYSpawner {
         shared.log.withLock { $0.gates.append(gate) }
     }
 
-    // The arguments of the next spawns in place of the arguments of the manager. nil: the
-    // arguments of the manager. A test of the PTY itself runs a program with its own arguments.
-    package func use(arguments: [String]?) {
-        shared.log.withLock { $0.replacement = arguments }
+    // The arguments and the folder of the next spawns in place of the ones of the manager. nil: the
+    // one of the manager. A test of the PTY itself runs a program with its own arguments in its
+    // own folder.
+    package func use(arguments: [String]?, directory: String? = nil) {
+        shared.log.withLock {
+            $0.replacement = arguments
+            $0.folder = directory
+        }
     }
 
     package func spawn(
         program: String, arguments: [String], environment: [String: String],
         directory: String, size: TerminalSize
     ) throws(PTYError) -> any PTYChild {
-        let (gate, used) = shared.log.withLock { log in
+        let (gate, used, folder) = shared.log.withLock { log in
             let used = log.replacement ?? arguments
             log.arguments.append(used)
             log.opens.append(size)
             log.events.append(.spawn(size))
             log.spawning += 1
-            return (log.gates.isEmpty ? nil : log.gates.removeFirst(), used)
+            let gate = log.gates.isEmpty ? nil : log.gates.removeFirst()
+            return (gate, used, log.folder ?? directory)
         }
         defer { shared.log.withLock { $0.spawning -= 1 } }
         gate?.passBlocking()
         let shared = self.shared
         let child = try PTYProcess(
             program: program, arguments: used, environment: environment,
-            directory: directory, size: size,
+            directory: folder, size: size,
             send: { pid, number in
                 shared.log.withLock { $0.kills.append(Kill(pid, number)) }
                 PTYProcess.defaultSend(pid, number)

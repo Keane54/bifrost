@@ -16,25 +16,21 @@ package struct LiveStatus: Sendable, Equatable {
     // True when the mod folder has the bytes of the mod of the app, and the plugin reads that
     // folder (or the list gives no folder).
     package var modCurrent: Bool
-    // True when the Claude Code settings still have the old hook install.
-    package var oldInstall: Bool
     package var listening: Bool
     // The number of rows that are live and not parked.
     package var liveSessions: Int
     // The version of claude, or nil when the check got none.
     package var claudeVersion: String?
     package var versionOk: Bool
-    // The errors of the plugin list, of the settings read and of the server, with a space between
-    // them, or nil.
+    // The errors of the plugin list and of the server, with a space between them, or nil.
     package var error: String?
 
     package init(
-        plugin: LivePluginState, modCurrent: Bool, oldInstall: Bool, listening: Bool,
-        liveSessions: Int, claudeVersion: String?, versionOk: Bool, error: String?
+        plugin: LivePluginState, modCurrent: Bool, listening: Bool, liveSessions: Int,
+        claudeVersion: String?, versionOk: Bool, error: String?
     ) {
         self.plugin = plugin
         self.modCurrent = modCurrent
-        self.oldInstall = oldInstall
         self.listening = listening
         self.liveSessions = liveSessions
         self.claudeVersion = claudeVersion
@@ -53,11 +49,12 @@ public enum LiveAction: String, Sendable {
 // the four actions (Install, Turn on, Turn off and Remove) and the status. Bifrost listens on the
 // shared socket only while the plugin is on.
 //
-// - start() runs the start of the app as one task in the lock (SerialLock.runFirst): first the
-//   clean-up of the old hook data, then the start rule. With forceListen, it listens at once.
+// - start() runs the start of the app as one task in the lock (SerialLock.runFirst): the
+//   start rule. With forceListen, it listens at once.
 //   With the plugin on, it syncs the mod folder and listens. A failed sync still listens,
-//   because the old mod files still send lines. When the plugin list fails, it listens only when
-//   the mod manifest exists.
+//   because the old mod files still send lines, and so does a start with a Claude Code that's too
+//   old for the mod, which leaves the folder alone. When the plugin list fails, it listens only
+//   when the mod manifest exists.
 // - stop() cancels the start task and stops the server. After a stop, nothing listens again and
 //   no action runs. A start that a stop came before does nothing. The check for a stop and the
 //   start of the server are in one turn of the main actor, so a stop always comes before the
@@ -69,7 +66,10 @@ public enum LiveAction: String, Sendable {
 //   that would change something.
 // - Turn off and Remove stop the server first, then end the live flag of each row, so no line
 //   comes after the change and the status shows 0 live sessions at once.
-// - status() waits for the start (SerialLock.afterFirst) and takes no lock.
+// - status() waits for the start (SerialLock.afterFirst) and takes no lock. With the plugin on and
+//   nothing listening, it listens again, so each read of the settings model and each of its
+//   retries is a new try, unless Turn off or Remove stopped the server. A listener that fails
+//   later tells the model (onServerFailure), so the warning and its retries start then too.
 // - The health log of the app (HealthReporter) gets the result of each start of the server: a
 //   good start, or the reason of a start that did not listen. Turn off and Remove tell it that
 //   Live details does not listen now, so an old failure no longer applies.
@@ -87,7 +87,6 @@ package final class LiveControl {
     @ObservationIgnored private let forceListen: Bool
     @ObservationIgnored private let log: any LiveLog
     @ObservationIgnored private let health: HealthReporter
-    @ObservationIgnored private let now: @Sendable () -> Date
     // The phase of the control: before the start, after the start (with the task of the start,
     // which stop() cancels), or after the stop.
     private enum Phase: Equatable {
@@ -97,20 +96,25 @@ package final class LiveControl {
     }
 
     @ObservationIgnored private var phase = Phase.waiting
+    // True from a Turn off or a Remove until the next listen: a status read then leaves the server
+    // alone, also when the plugin command of the Turn off failed.
+    @ObservationIgnored private var isHalted = false
+    // Gets the reason when the server stops listening on its own.
+    @ObservationIgnored package var onServerFailure: ((String) -> Void)?
 
     // paths: the shared paths of the home. cli: the plugin commands of Live details, or nil when
     // the app has no claude. version: the version check of claude with the normal runner.
     // server: makes the server on a socket path. registry: the live count and the live flags.
     // modSource: the mod folder of the app. lock: the one lock of the plugin changes, which the
     // skills control shares. forceListen: listen at the start with no plugin check (only a
-    // development app with a test home, StartPlan.forceListen). now: the wall time of a backup
-    // name of the settings file. health: the results of the starts of the server.
+    // development app with a test home, StartPlan.forceListen). health: the results of the starts
+    // of the server.
     package init(
         paths: SharedClaudeState, cli: @escaping () -> PluginCLI?,
         version: @escaping () async -> ClaudeVersionCheck,
         server: (URL) -> LiveServer, registry: RegistryService?, modSource: URL,
         lock: SerialLock, forceListen: Bool, log: any LiveLog,
-        now: @escaping @Sendable () -> Date = Date.init, health: HealthReporter = .none
+        health: HealthReporter = .none
     ) {
         self.paths = paths
         self.cli = cli
@@ -121,9 +125,12 @@ package final class LiveControl {
         self.lock = lock
         self.forceListen = forceListen
         self.log = log
-        self.now = now
         self.health = health
+        self.server.onFailure = { [weak self] in self?.serverFailed($0) }
     }
+
+    // The number of sessions that send live details now, or nil with no registry.
+    package var liveSessions: Int? { registry?.liveCount }
 
     // MARK: - The start and the stop
 
@@ -143,13 +150,9 @@ package final class LiveControl {
         server.stop()
     }
 
-    // The start: the clean-up of the old hook data, then the start rule. Each failure goes to
-    // the log, and the start goes on. A start that a stop came before does nothing.
+    // The start rule. Each failure goes to the log, and the start goes on. A start that a stop came
+    // before does nothing.
     private func boot() async {
-        if phase == .stopped { return }
-        let old = await ClaudeSettingsFile.oldInstall(paths)
-        await OldHookData.remove(
-            paths.bifrostHome, keepScripts: ClaudeSettingsFile.keepOldScripts(old))
         if phase == .stopped { return }
         if forceListen {
             await listen()
@@ -168,15 +171,22 @@ package final class LiveControl {
             return
         }
         guard entry?.enabled == true, phase != .stopped else { return }
+        // An older Claude Code refuses this mod, while the one an earlier Bifrost left there still
+        // works. That one works with a newer Claude Code too, so it also stays when the version
+        // can't be read. The first start that finds a new enough version copies the mod.
+        if await version().ok, phase != .stopped { await updateMod() }
+        await listen()
+    }
+
+    // Copy the mod at the start. A current mod folder gets no copy. The old mod files still send
+    // lines, so a failed copy only goes to the log and the start goes on to listen.
+    private func updateMod() async {
         do throws(SyncFailure) {
-            // A current mod folder gets no copy.
             try await FolderSync.syncMod(source: modSource, dest: paths.modFolder)
             log.worked(.updatingLive)
         } catch {
-            // The old mod files still send lines, so the start listens also after a failed copy.
             log.record(.modCopyFailed(error))
         }
-        await listen()
     }
 
     // True when the manifest of the mod is in the mod folder.
@@ -190,6 +200,7 @@ package final class LiveControl {
     // gets the result. A start that a stop or Turn off ended gives no result.
     private func listen() async {
         guard phase != .stopped else { return }
+        isHalted = false
         let state = await server.start()
         guard phase != .stopped else { return }
         if state.listening {
@@ -199,10 +210,17 @@ package final class LiveControl {
         }
     }
 
+    private func serverFailed(_ reason: String) {
+        guard phase != .stopped else { return }
+        health.record(.liveStart(failed: reason))
+        onServerFailure?(reason)
+    }
+
     // Stop the server and end the live flags at once. No line can come after the stop. So the
     // yellow box of the poll applies again at once, and the status gives 0 live sessions. Live
     // details does not listen now, so the health log drops an old failed start.
     private func haltAndClear() {
+        isHalted = true
         server.stop()
         registry?.clearLive()
         health.record(.liveStart(failed: nil))
@@ -215,27 +233,25 @@ package final class LiveControl {
         await lock.afterFirst { await read() }
     }
 
-    // Read the plugin, the mod folder, the old install and the version at the same time, then the
-    // server and the live count.
+    // Read the plugin, the mod folder and the version at the same time, then the server and the
+    // live count. A server that should listen and doesn't gets another try first.
     private func read() async -> LiveStatus {
         let plugins = cli()
         let (source, dest) = (modSource, paths.modFolder)
         async let plugin = PluginRead.of(plugins)
         async let folderCurrent = FolderSync.modCurrent(source: source, dest: dest)
-        async let old = ClaudeSettingsFile.oldInstall(paths)
         let check = await version()
         let read = await plugin
         let current = await folderCurrent
-        let oldInstall = await old
-        let oldError: String? =
-            if case .failure(let failure) = oldInstall { failure.message } else { nil }
+        if read.state == .enabled, !self.server.state.listening, !isHalted { await listen() }
         let server = self.server.state
-        let errors = [read.error, oldError, server.error].compactMap { $0 }.filter { !$0.isEmpty }
+        let errors = [read.error, read.entry?.loadProblem, server.error]
+            .compactMap { $0 }.filter { !$0.isEmpty }
         return LiveStatus(
             plugin: read.state, modCurrent: current && (read.entry?.reads(dest) ?? true),
-            oldInstall: (try? oldInstall.get()) == true, listening: server.listening,
-            liveSessions: registry?.liveCount ?? 0, claudeVersion: check.version?.description,
-            versionOk: check.ok, error: errors.isEmpty ? nil : errors.joined(separator: " "))
+            listening: server.listening, liveSessions: liveSessions ?? 0,
+            claudeVersion: check.version?.description, versionOk: check.ok,
+            error: errors.isEmpty ? nil : errors.joined(separator: " "))
     }
 
     // MARK: - The actions
@@ -262,8 +278,7 @@ package final class LiveControl {
     }
 
     // Install: refuse a version below the minimum and the marketplace of another program, then
-    // remove an old hook install, sync the mod, add the marketplace, install the plugin, turn it
-    // on and listen.
+    // sync the mod, add the marketplace, install the plugin, turn it on and listen.
     private func install(_ steps: PluginSteps) async throws(PluginFailure) {
         try await checkVersion(steps)
         let plugins = try steps.plugins
@@ -271,22 +286,19 @@ package final class LiveControl {
         let market = try await plugins.marketplace()
         if let failure = market?.foreignRefusal(.live, folder: paths.modFolder) { throw failure }
         try steps.checkCancel()
-        try await removeOldInstall(keptOldHooks: false)
-        try steps.checkCancel()
         try await syncMod()
         try await steps.installAndEnable(market: market, folder: paths.modFolder)
         try steps.checkCancel()
         await listen()
     }
 
-    // Turn on: refuse a version below the minimum and a plugin that is not installed, then
-    // remove an old hook install, sync the mod, turn the plugin on and listen.
+    // Turn on: refuse a version below the minimum and a plugin that is not installed, then sync
+    // the mod, turn the plugin on and listen.
     private func enable(_ steps: PluginSteps) async throws(PluginFailure) {
         try await checkVersion(steps)
         _ = try steps.plugins
         try steps.checkCancel()
         try await steps.requireInstalled()
-        try await removeOldInstall(keptOldHooks: false)
         try steps.checkCancel()
         try await syncMod()
         try await steps.enable()
@@ -304,9 +316,7 @@ package final class LiveControl {
     }
 
     // Remove: stop the server, uninstall the plugin, remove the marketplace of Bifrost (never a
-    // marketplace with another path) and the mod folder. The old hook install goes last, so
-    // settings that Bifrost cannot read reject after the plugin steps, and the user sees why the
-    // old hooks can stay.
+    // marketplace with another path) and the mod folder.
     private func uninstall(_ steps: PluginSteps) async throws(PluginFailure) {
         haltAndClear()
         let plugins = try steps.plugins
@@ -322,8 +332,6 @@ package final class LiveControl {
         } catch {
             throw .folder(error)
         }
-        try steps.checkCancel()
-        try await removeOldInstall(keptOldHooks: true)
     }
 
     // MARK: - The steps
@@ -344,24 +352,6 @@ package final class LiveControl {
             try await FolderSync.syncMod(source: modSource, dest: paths.modFolder)
         } catch {
             throw .folder(error)
-        }
-    }
-
-    // Remove an old hook install. Settings that Bifrost cannot read reject with the text of the
-    // read. A failed removal rejects too.
-    private func removeOldInstall(keptOldHooks: Bool) async throws(PluginFailure) {
-        switch await ClaudeSettingsFile.oldInstall(paths) {
-        case .failure(let failure):
-            throw .unreadableSettings(reason: failure.message, keptOldHooks: keptOldHooks)
-        case .success(false):
-            return
-        case .success(true):
-            break
-        }
-        do throws(IntegrationFailure) {
-            try await ClaudeSettingsFile.uninstall(paths, now: now())
-        } catch {
-            throw .settingsEdit(error)
         }
     }
 }

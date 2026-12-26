@@ -23,7 +23,7 @@ const sdk = 'modules/framework/AGENTS.md'
 const own = 'modules/create-module/template/AGENTS.md'
 const files = [sdk, own]
 // The scripts the scaffold gives a module, and pnpm's own.
-const scripts = ['build', 'test', 'typecheck', 'lint', 'format', 'install', 'exec']
+const scripts = ['build', 'dev', 'test', 'typecheck', 'lint', 'format', 'install', 'exec']
 
 const codeIn = (path: string) => [...read(path).matchAll(/`([^`]+)`/g)].map(([, code = '']) => code)
 

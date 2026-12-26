@@ -46,10 +46,10 @@ struct ProcessChannelTests {
     // T1e
     @Test func linesComeInOrderAndAPartialLastLineIsDropped() async throws {
         let channel = try await shell(#"printf 'a\nb\nc'"#)
-        #expect(try await channel.nextLine(limit: lineLimit) == bytes("a"))
-        #expect(try await channel.nextLine(limit: lineLimit) == bytes("b"))
+        try await expectEqual(channel.nextLine(limit: lineLimit), bytes("a"))
+        try await expectEqual(channel.nextLine(limit: lineLimit), bytes("b"))
         #expect(try await channel.nextLine(limit: lineLimit) == nil)
-        #expect(await channel.exit() == .exited(0))
+        await expectEqual(channel.exit(), .exited(0))
     }
 
     // The child can't write the rest while nobody reads, so it's still there to be killed.
@@ -59,18 +59,18 @@ struct ProcessChannelTests {
             _ = try await channel.nextLine(limit: 1_048_576)
         }
         channel.kill()
-        #expect(await channel.exit() == .signalled(SIGKILL))
+        await expectEqual(channel.exit(), .signalled(SIGKILL))
     }
 
     @Test func anUnreadChildIsHeldByThePipe() async throws {
         let channel = try await program("/usr/bin/yes")
-        #expect(try await channel.nextLine(limit: lineLimit) == bytes("y"))
+        try await expectEqual(channel.nextLine(limit: lineLimit), bytes("y"))
         let before = try #require(cpuTime(of: channel.pid))
         try await Task.sleep(for: .milliseconds(300))
         let after = try #require(cpuTime(of: channel.pid))
         #expect(after - before < .milliseconds(20))
         channel.kill()
-        #expect(await channel.exit() == .signalled(SIGKILL))
+        await expectEqual(channel.exit(), .signalled(SIGKILL))
     }
 
     @Test func offerRefusesWhenTheOutboxIsFull() async throws {
@@ -79,12 +79,12 @@ struct ProcessChannelTests {
         #expect(channel.offer(bytes("two")))
         #expect(!channel.offer(bytes("three")))
         let pump = Task { try await channel.pumpOutbox() }
-        #expect(try await channel.nextLine(limit: lineLimit) == bytes("one"))
-        #expect(try await channel.nextLine(limit: lineLimit) == bytes("two"))
+        try await expectEqual(channel.nextLine(limit: lineLimit), bytes("one"))
+        try await expectEqual(channel.nextLine(limit: lineLimit), bytes("two"))
         channel.closeOutbox()
         try await ended(pump)
         #expect(try await channel.nextLine(limit: lineLimit) == nil)
-        #expect(await channel.exit() == .exited(0))
+        await expectEqual(channel.exit(), .exited(0))
     }
 
     // A waiting send keeps its place, so an offer behind it is refused even once there's room.
@@ -99,12 +99,12 @@ struct ProcessChannelTests {
         let pump = Task { try await channel.pumpOutbox() }
         #expect(await ended(send))
         for line in ["one", "two", "three"] {
-            #expect(try await channel.nextLine(limit: lineLimit) == bytes(line))
+            try await expectEqual(channel.nextLine(limit: lineLimit), bytes(line))
         }
         channel.closeOutbox()
         try await ended(pump)
         #expect(try await channel.nextLine(limit: lineLimit) == nil)
-        #expect(await channel.exit() == .exited(0))
+        await expectEqual(channel.exit(), .exited(0))
     }
 
     // Had the broken pipe raised SIGPIPE, this process wouldn't be here to finish the test.
@@ -114,14 +114,14 @@ struct ProcessChannelTests {
         await #expect(throws: ChannelWriteError.brokenPipe) { try await channel.pumpOutbox() }
         #expect(!channel.offer(bytes("late")))
         channel.kill()
-        #expect(await channel.exit() == .signalled(SIGKILL))
+        await expectEqual(channel.exit(), .signalled(SIGKILL))
     }
 
     @Test func killEndsTheChild() async throws {
         let channel = try await program("/bin/sleep", ["60"])
         #expect(channel.kill())
         channel.kill()
-        #expect(await channel.exit() == .signalled(SIGKILL))
+        await expectEqual(channel.exit(), .signalled(SIGKILL))
     }
 
     // Once the child is reaped its pid can belong to another process, so nothing goes to it. A
@@ -129,12 +129,12 @@ struct ProcessChannelTests {
     // checks that errno stays 0, which only a kill that makes no call at all leaves.
     @Test func aKillAfterTheReapDoesNothing() async throws {
         let channel = try await shell("exit 3")
-        #expect(await channel.exit() == .exited(3))
+        await expectEqual(channel.exit(), .exited(3))
         errno = 0
         let sent = channel.kill()
         let code = errno
         #expect(!sent)
-        #expect(code == 0)
+        expectEqual(code, 0)
     }
 
     // Dropping the channel kills a child that's still running and reaps it. A zombie still
@@ -154,17 +154,17 @@ struct ProcessChannelTests {
     @Test func footprintReadsTheChild() async throws {
         let channel = try await perl(
             #"my $s = "x" x (64 * 1024 * 1024); $| = 1; print "ready\n"; <STDIN>;"#)
-        #expect(try await channel.nextLine(limit: lineLimit) == bytes("ready"))
+        try await expectEqual(channel.nextLine(limit: lineLimit), bytes("ready"))
         let footprint = try #require(channel.footprint())
         #expect(footprint > 48 * 1024 * 1024)
         channel.closeOutbox()
-        #expect(await channel.exit() == .exited(0))
+        await expectEqual(channel.exit(), .exited(0))
         // A read of the reaped pid would fail and give nil too, so errno shows that none ran.
         errno = 0
         let after = channel.footprint()
         let code = errno
         #expect(after == nil)
-        #expect(code == 0)
+        expectEqual(code, 0)
     }
 
     // The child holds 64 MB and spends at least 50 ms of its own CPU time before it says ready,
@@ -173,20 +173,20 @@ struct ProcessChannelTests {
         let channel = try await perl(
             #"my $s = "x" x (64 * 1024 * 1024); my $u = (times)[0]; "#
                 + #"1 while (times)[0] - $u < 0.05; $| = 1; print "ready\n"; <STDIN>;"#)
-        #expect(try await channel.nextLine(limit: lineLimit) == bytes("ready"))
+        try await expectEqual(channel.nextLine(limit: lineLimit), bytes("ready"))
         let usage = try #require(channel.usage())
         #expect(usage.footprint > 48 * 1024 * 1024)
         #expect(usage.cpuTime >= .milliseconds(50))
         let kernel = try #require(cpuTime(of: channel.pid))
         #expect(max(usage.cpuTime - kernel, kernel - usage.cpuTime) < .milliseconds(1))
         channel.closeOutbox()
-        #expect(await channel.exit() == .exited(0))
+        await expectEqual(channel.exit(), .exited(0))
         #expect(channel.usage() == nil)
     }
 
     @Test func stderrKeepsItsTail() async throws {
         let channel = try await perl(#"printf STDERR "line %05d\n", $_ for 1 .. 10000;"#)
-        #expect(await channel.exit() == .exited(0))
+        await expectEqual(channel.exit(), .exited(0))
         let tail = channel.stderrTail
         #expect(tail.utf8.count <= 8192)
         #expect(tail.hasSuffix("line 10000\n"))
@@ -201,22 +201,22 @@ struct ProcessChannelTests {
         let send = Task { await channel.send(bytes("two")) }
         try #require(await waitUntil { channel.waitingSenders == 1 })
         send.cancel()
-        #expect(await ended(send) == false)
+        await expectEqual(ended(send), false)
         read.cancel()
         #expect(try await ended(read) == nil)
         let pump = Task { try await channel.pumpOutbox() }
-        #expect(try await channel.nextLine(limit: lineLimit) == bytes("one"))
+        try await expectEqual(channel.nextLine(limit: lineLimit), bytes("one"))
         pump.cancel()
         try await ended(pump)
         #expect(!channel.offer(bytes("three")))
         #expect(try await channel.nextLine(limit: lineLimit) == nil)
-        #expect(await channel.exit() == .exited(0))
+        await expectEqual(channel.exit(), .exited(0))
     }
 
     @Test func aCancelledExitKillsTheChild() async throws {
         let channel = try await program("/bin/sleep", ["60"])
         let exit = Task { await channel.exit() }
         exit.cancel()
-        #expect(await ended(exit) == .signalled(SIGKILL))
+        await expectEqual(ended(exit), .signalled(SIGKILL))
     }
 }

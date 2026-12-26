@@ -61,90 +61,107 @@ private func samples() throws -> [GitCommand] {
         .patch(from: head, to: other, ["src/a.swift"]), .blobPatch(head, other), .blobSize(head),
         .lineCounts(from: try commit(), to: try commit(other)),
         .find(["-x"], in: head, ["src/a.swift"]), .generatedMarks(in: head, ["src/a.swift"]),
-        .isHere(try commit()),
+        .isHere(try commit()), .identity, .version, .maintain,
     ]
 }
 
-// The name of each case. The switch has no default, so a new case does not compile until it gets
-// a name here and a sample above.
-private func caseName(_ command: GitCommand) -> String {
+// The cases of GitCommand with nothing in them, so a test can go through them all.
+private enum CommandCase: String, CaseIterable {
+    case add, addHeld, blob, blobPatch, blobSize, catFile, changedPaths, checkAttrFilter
+    case checkout, checkoutPaths, clone, commit, commitsBetween, commitTree, configGetAll
+    case deleteRef, diff, dropSeen, fetch, fileList, filtered, find, generatedMarks
+    case hashObjects, hasObject, headTree, heldRefs, identity, ignored, isAncestor, isHere
+    case keepSeen, lineCounts, lsFilesStage, maintain, marks, mergeBase, mergeDiff, mergeMarks
+    case mergeTree, mergeTreeNames, neverExpire, newCommits, onlyHere, onlyInClone, ownRefs, patch
+    case pathDiff, place, published, push, refill, remoteURLs, replay, resetIndex, revParse
+    case save, savedRefs, seenRefs, status, treeEntries, treeSizes, unsave, updateRef, version
+    case worktreeAdd, writeTree
+}
+
+// The case of a command. The switch has no default, so a new command doesn't compile until it has a
+// case above, and then eachCaseHasASample wants a sample of it.
+private func caseName(_ command: GitCommand) -> CommandCase {
     switch command {
-    case .clone: "clone"
-    case .fetch: "fetch"
-    case .worktreeAdd: "worktreeAdd"
-    case .checkout: "checkout"
-    case .resetIndex: "resetIndex"
-    case .checkoutPaths: "checkoutPaths"
-    case .status: "status"
-    case .add: "add"
-    case .commit: "commit"
-    case .mergeTree: "mergeTree"
-    case .mergeTreeNames: "mergeTreeNames"
-    case .mergeMarks: "mergeMarks"
-    case .writeTree: "writeTree"
-    case .commitTree: "commitTree"
-    case .revParse: "revParse"
-    case .catFile: "catFile"
-    case .hasObject: "hasObject"
-    case .blob: "blob"
-    case .configGetAll: "configGetAll"
-    case .remoteURLs: "remoteURLs"
-    case .treeEntries: "treeEntries"
-    case .treeSizes: "treeSizes"
-    case .lsFilesStage: "lsFilesStage"
-    case .headTree: "headTree"
-    case .checkAttrFilter: "checkAttrFilter"
-    case .hashObjects: "hashObjects"
-    case .diff: "diff"
-    case .pathDiff: "pathDiff"
-    case .changedPaths: "changedPaths"
-    case .mergeDiff: "mergeDiff"
-    case .push: "push"
-    case .isAncestor: "isAncestor"
-    case .commitsBetween: "commitsBetween"
-    case .newCommits: "newCommits"
-    case .onlyHere: "onlyHere"
-    case .onlyInClone: "onlyInClone"
-    case .marks: "marks"
-    case .filtered: "filtered"
-    case .refill: "refill"
-    case .save: "save"
-    case .unsave: "unsave"
-    case .savedRefs: "savedRefs"
-    case .ownRefs: "ownRefs"
-    case .published: "published"
-    case .place: "place"
-    case .ignored: "ignored"
-    case .neverExpire: "neverExpire"
-    case .mergeBase: "mergeBase"
-    case .addHeld: "addHeld"
-    case .updateRef: "updateRef"
-    case .deleteRef: "deleteRef"
-    case .heldRefs: "heldRefs"
-    case .keepSeen: "keepSeen"
-    case .dropSeen: "dropSeen"
-    case .seenRefs: "seenRefs"
-    case .fileList: "fileList"
-    case .replay: "replay"
-    case .patch: "patch"
-    case .lineCounts: "lineCounts"
-    case .blobPatch: "blobPatch"
-    case .blobSize: "blobSize"
-    case .find: "find"
-    case .generatedMarks: "generatedMarks"
-    case .isHere: "isHere"
+    case .clone: .clone
+    case .fetch: .fetch
+    case .worktreeAdd: .worktreeAdd
+    case .checkout: .checkout
+    case .resetIndex: .resetIndex
+    case .checkoutPaths: .checkoutPaths
+    case .status: .status
+    case .add: .add
+    case .commit: .commit
+    case .mergeTree: .mergeTree
+    case .mergeTreeNames: .mergeTreeNames
+    case .mergeMarks: .mergeMarks
+    case .writeTree: .writeTree
+    case .commitTree: .commitTree
+    case .revParse: .revParse
+    case .catFile: .catFile
+    case .hasObject: .hasObject
+    case .blob: .blob
+    case .configGetAll: .configGetAll
+    case .remoteURLs: .remoteURLs
+    case .treeEntries: .treeEntries
+    case .treeSizes: .treeSizes
+    case .lsFilesStage: .lsFilesStage
+    case .headTree: .headTree
+    case .checkAttrFilter: .checkAttrFilter
+    case .hashObjects: .hashObjects
+    case .diff: .diff
+    case .pathDiff: .pathDiff
+    case .changedPaths: .changedPaths
+    case .mergeDiff: .mergeDiff
+    case .push: .push
+    case .isAncestor: .isAncestor
+    case .commitsBetween: .commitsBetween
+    case .newCommits: .newCommits
+    case .onlyHere: .onlyHere
+    case .onlyInClone: .onlyInClone
+    case .marks: .marks
+    case .filtered: .filtered
+    case .refill: .refill
+    case .save: .save
+    case .unsave: .unsave
+    case .savedRefs: .savedRefs
+    case .ownRefs: .ownRefs
+    case .published: .published
+    case .place: .place
+    case .ignored: .ignored
+    case .neverExpire: .neverExpire
+    case .mergeBase: .mergeBase
+    case .addHeld: .addHeld
+    case .updateRef: .updateRef
+    case .deleteRef: .deleteRef
+    case .heldRefs: .heldRefs
+    case .keepSeen: .keepSeen
+    case .dropSeen: .dropSeen
+    case .seenRefs: .seenRefs
+    case .fileList: .fileList
+    case .replay: .replay
+    case .patch: .patch
+    case .lineCounts: .lineCounts
+    case .blobPatch: .blobPatch
+    case .blobSize: .blobSize
+    case .find: .find
+    case .generatedMarks: .generatedMarks
+    case .isHere: .isHere
+    case .identity: .identity
+    case .version: .version
+    case .maintain: .maintain
     }
 }
 
 @Suite("the git commands of Reviews", .testTimeLimit)
 struct GitCommandTests {
     @Test func eachCaseHasASample() throws {
-        #expect(Set(try samples().map(caseName)).count == 64)
+        expectEqual(Set(try samples().map(caseName)), Set(CommandCase.allCases))
     }
 
     @Test func thePushHasOneFormAndNoForce() throws {
-        #expect(
-            GitCommand.push(try push()).arguments == [
+        expectEqual(
+            GitCommand.push(try push()).arguments,
+            [
                 "-c", "push.gpgSign=false", "push", "--porcelain", "--no-follow-tags",
                 "--recurse-submodules=no", "origin", "\(head):refs/heads/fix/thing",
             ])
@@ -157,10 +174,10 @@ struct GitCommandTests {
             // below.
             #expect(
                 !args.contains("-d")
-                    || ["deleteRef", "unsave", "dropSeen"].contains(caseName(command)))
+                    || [.deleteRef, .unsave, .dropSeen].contains(caseName(command)))
             // Only the push command pushes.
             let pushes = args.contains("push") || args.contains("send-pack")
-            #expect(pushes == (caseName(command) == "push"), "\(caseName(command))")
+            expectEqual(pushes, (caseName(command) == .push), "\(caseName(command))")
         }
     }
 
@@ -174,15 +191,20 @@ struct GitCommandTests {
             #expect(!signs, "\(caseName(command))")
         }
         let made = GitCommand.commit(message: "Fix")
-        #expect(
-            made.arguments == [
-                "commit", "--quiet", "--no-gpg-sign", "--no-verify", "--cleanup=whitespace", "-m",
-                "Fix",
+        expectEqual(
+            made.arguments,
+            [
+                "-c", "user.useConfigOnly=true", "commit", "--quiet", "--no-gpg-sign",
+                "--no-verify", "--cleanup=whitespace", "-m", "Fix",
             ])
         let tree = GitCommand.commitTree(tree: other, parents: [try commit()], message: "M")
-        #expect(
-            tree.arguments == ["commit-tree", "--no-gpg-sign", "-p", head, "-m", "M", other])
-        #expect(GitCommand.push(try push()).arguments.prefix(2) == ["-c", "push.gpgSign=false"])
+        expectEqual(
+            tree.arguments,
+            [
+                "-c", "user.useConfigOnly=true", "commit-tree", "--no-gpg-sign", "-p", head, "-m",
+                "M", other,
+            ])
+        expectEqual(GitCommand.push(try push()).arguments.prefix(2), ["-c", "push.gpgSign=false"])
     }
 
     // A partial clone can download a file from origin in any command (a checkout, a reset, a
@@ -190,8 +212,9 @@ struct GitCommandTests {
     @Test func everyCommandGetsTheNoPromptConfig() throws {
         let runner = FakeRunner(ExecResult(.exited(0)))
         let git = RepoGit(path: "git", environment: [:], layout: layout, runner: runner)
-        #expect(
-            RepoGit.networkConfig == [
+        expectEqual(
+            RepoGit.networkConfig,
+            [
                 "-c", "core.askPass=", "-c", "protocol.ssh.allow=never", "-c",
                 "protocol.allow=never", "-c", "protocol.https.allow=always",
             ])
@@ -199,14 +222,21 @@ struct GitCommandTests {
         let newClone = URL(filePath: "/r/new", directoryHint: .isDirectory)
         for command in try samples() {
             let place: GitPlace =
-                caseName(command) == "clone" ? .newClone(newClone) : .worktree(try pr())
+                caseName(command) == .clone ? .newClone(newClone) : .worktree(try pr())
             let args = git.arguments(for: command, in: place)
-            #expect(Array(args.prefix(items.count)) == items, "\(caseName(command))")
-            // Only the pin and the command come after the items, and neither can undo them.
-            #expect(
-                Array(args.dropFirst(items.count)) == place.arguments(layout) + command.arguments)
-            let network = ["clone", "fetch", "push"].contains(caseName(command))
-            #expect(command.usesNetwork == network, "\(caseName(command))")
+            expectEqual(Array(args.prefix(items.count)), items, "\(caseName(command))")
+            // Only the address, the pin, the limit of a stall and the command come after the items,
+            // and none of them can undo them.
+            let url = "https://github.com/owner-a/repo-a.git"
+            let address = [
+                "-c", "url.\(url).insteadOf=\(url)", "-c", "url.\(url).pushInsteadOf=\(url)",
+            ]
+            expectEqual(
+                Array(args.dropFirst(items.count)),
+                (caseName(command) == .clone ? address : []) + place.arguments(layout)
+                    + (command.downloads ? GitCommand.stallLimit : []) + command.arguments)
+            let network = [.clone, .fetch, .push].contains(caseName(command))
+            expectEqual(command.usesNetwork, network, "\(caseName(command))")
         }
     }
 
@@ -216,65 +246,75 @@ struct GitCommandTests {
         let newClone = GitPlace.newClone(URL(filePath: "/r/new", directoryHint: .isDirectory))
         let clone = GitPlace.clone(try pr().repo)
         let worktree = GitPlace.worktree(try pr())
-        let workTree: Set = [
-            "checkout", "resetIndex", "checkoutPaths", "status", "add", "addHeld",
-            "commit", "writeTree", "lsFilesStage", "headTree", "checkAttrFilter", "hashObjects",
-            "ignored", "marks", "filtered", "refill",
+        let workTree: Set<CommandCase> = [
+            .checkout, .resetIndex, .checkoutPaths, .status, .add, .addHeld,
+            .commit, .writeTree, .lsFilesStage, .headTree, .checkAttrFilter, .hashObjects,
+            .ignored, .marks, .filtered, .refill,
         ]
         for command in try samples() {
             let name = caseName(command)
-            #expect(command.needsWorkTree == workTree.contains(name), "\(name)")
-            #expect(newClone.allows(command) == (name == "clone"), "\(name)")
-            #expect(clone.allows(command) == (name != "clone" && !workTree.contains(name)))
-            #expect(worktree.allows(command) == (name != "clone"), "\(name)")
+            expectEqual(command.needsWorkTree, workTree.contains(name), "\(name)")
+            expectEqual(newClone.allows(command), (name == .clone), "\(name)")
+            expectEqual(clone.allows(command), (name != .clone && !workTree.contains(name)))
+            expectEqual(worktree.allows(command), (name != .clone), "\(name)")
         }
         let root = "/Users/someone/.bifrost/reviews/repos/owner-a/repo-a"
         #expect(newClone.arguments(layout).isEmpty)
-        #expect(newClone.folder(layout) == "/r/new")
-        #expect(clone.arguments(layout) == ["--git-dir=\(root)/.git"])
-        #expect(clone.folder(layout) == root)
-        #expect(
-            worktree.arguments(layout) == [
+        expectEqual(newClone.folder(layout), "/r/new")
+        expectEqual(clone.arguments(layout), ["--git-dir=\(root)/.git"])
+        expectEqual(clone.folder(layout), root)
+        expectEqual(
+            worktree.arguments(layout),
+            [
                 "--git-dir=\(root)/.git/worktrees/7", "--work-tree=\(root)/.bifrost-worktrees/7",
             ])
-        #expect(worktree.folder(layout) == "\(root)/.bifrost-worktrees/7")
+        expectEqual(worktree.folder(layout), "\(root)/.bifrost-worktrees/7")
     }
 
     @Test func aPathLikeAFlagIsNeverAdded() throws {
-        #expect(
-            GitCommand.add(["-A"]).arguments == ["--literal-pathspecs", "add", "-A", "--", "-A"])
-        #expect(CommitFileRule.pathRefusal("-A") == .outside)
-        #expect(
-            GitCommand.lsFilesStage(["-x"]).arguments == [
+        expectEqual(
+            GitCommand.add(["-A"]).arguments, ["--literal-pathspecs", "add", "-A", "--", "-A"])
+        expectEqual(CommitFileRule.pathRefusal("-A"), .outside)
+        expectEqual(
+            GitCommand.lsFilesStage(["-x"]).arguments,
+            [
                 "--literal-pathspecs", "ls-files", "--stage", "-z", "--", "-x",
             ])
-        #expect(
-            GitCommand.checkAttrFilter(["-x"]).arguments == [
+        expectEqual(
+            GitCommand.checkAttrFilter(["-x"]).arguments,
+            [
                 "--literal-pathspecs", "check-attr", "-z", "filter", "--", "-x",
             ])
-        #expect(
-            GitCommand.hashObjects(["-x"]).arguments == ["hash-object", "--no-filters", "--", "-x"])
+        expectEqual(
+            GitCommand.hashObjects(["-x"]).arguments, ["hash-object", "--no-filters", "--", "-x"])
         // A text that is not a path ends the options first.
-        #expect(
-            GitCommand.revParse("-x").arguments == [
+        expectEqual(
+            GitCommand.revParse("-x").arguments,
+            [
                 "rev-parse", "--verify", "--quiet", "--end-of-options", "-x",
             ])
-        #expect(
-            GitCommand.catFile("-x").arguments == [
+        expectEqual(
+            GitCommand.catFile("-x").arguments,
+            [
                 "cat-file", "commit", "--end-of-options", "-x",
             ])
-        #expect(
-            GitCommand.configGetAll("-x").arguments == [
+        expectEqual(
+            GitCommand.configGetAll("-x").arguments,
+            [
                 "config", "--get-all", "--end-of-options", "-x",
             ])
-        #expect(
-            GitCommand.fetch(refspec: "-x").arguments == [
-                "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--", "origin", "-x",
+        expectEqual(
+            GitCommand.fetch(refspec: "-x").arguments,
+            [
+                "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--refmap=", "--",
+                "origin", "-x",
             ])
         let folder = URL(filePath: "/r/-x", directoryHint: .isDirectory)
-        #expect(
-            GitCommand.worktreeAdd(folder, try commit()).arguments == [
-                "worktree", "add", "--quiet", "--detach", "--", "/r/-x", head,
+        expectEqual(
+            GitCommand.worktreeAdd(folder, try commit()).arguments,
+            [
+                "worktree", "add", "--quiet", "--no-checkout", "--lock", "--reason",
+                "initializing", "--detach", "--", "/r/-x", head,
             ])
     }
 
@@ -312,12 +352,12 @@ struct GitCommandTests {
     // A session can write the folder of a submodule, so no command looks into one: status and
     // diff ignore the submodules, and the commands that could go into them say no.
     @Test func noCommandLooksIntoASubmodule() throws {
-        let forms: [String: String] = [
-            "status": "--ignore-submodules=all", "diff": "--ignore-submodules=all",
-            "pathDiff": "--ignore-submodules=all",
-            "checkout": "--no-recurse-submodules", "resetIndex": "--no-recurse-submodules",
-            "fetch": "--no-recurse-submodules",
-            "push": "--recurse-submodules=no",
+        let forms: [CommandCase: String] = [
+            .status: "--ignore-submodules=all", .diff: "--ignore-submodules=all",
+            .pathDiff: "--ignore-submodules=all",
+            .checkout: "--no-recurse-submodules", .resetIndex: "--no-recurse-submodules",
+            .fetch: "--no-recurse-submodules",
+            .push: "--recurse-submodules=no",
         ]
         for command in try samples() {
             guard let flag = forms[caseName(command)] else { continue }
@@ -337,7 +377,7 @@ struct GitCommandTests {
             #expect(GitCommand.addHeld([workflow, path]).isRefused, "\(path)")
         }
         let paths = [workflow, "src/a.swift"]
-        #expect(GitCommand.addHeld(paths).arguments == GitCommand.add(paths).arguments)
+        expectEqual(GitCommand.addHeld(paths).arguments, GitCommand.add(paths).arguments)
         #expect(GitCommand.addHeld(paths).needsWorkTree)
     }
 
@@ -346,13 +386,14 @@ struct GitCommandTests {
     @Test func theHeldRefCommandsHaveFixedForms() throws {
         let ref = HeldRef(number: 7, commit: try commit())
         let name = "refs/bifrost/held/7/\(head)"
-        #expect(ref.name == name)
-        #expect(HeldRef.prefix(7) == "refs/bifrost/held/7/")
-        #expect(GitCommand.updateRef(ref).arguments == ["update-ref", "--no-deref", name, head])
-        #expect(
-            GitCommand.deleteRef(ref).arguments == ["update-ref", "--no-deref", "-d", name, head])
-        #expect(
-            GitCommand.heldRefs(number: 7).arguments == [
+        expectEqual(ref.name, name)
+        expectEqual(HeldRef.prefix(7), "refs/bifrost/held/7/")
+        expectEqual(GitCommand.updateRef(ref).arguments, ["update-ref", "--no-deref", name, head])
+        expectEqual(
+            GitCommand.deleteRef(ref).arguments, ["update-ref", "--no-deref", "-d", name, head])
+        expectEqual(
+            GitCommand.heldRefs(number: 7).arguments,
+            [
                 "for-each-ref", "--format=%(objectname) %(refname)", "refs/bifrost/held/7/",
             ])
         let commands: [GitCommand] = [.updateRef(ref), .deleteRef(ref), .heldRefs(number: 7)]
@@ -367,57 +408,64 @@ struct GitCommandTests {
         let (seen, held) = (
             SeenRef(number: 7, commit: try commit()), HeldRef(number: 7, commit: try commit())
         )
-        #expect(seen.name == "refs/bifrost/seen/7/\(head)")
+        expectEqual(seen.name, "refs/bifrost/seen/7/\(head)")
         let pairs: [(GitCommand, GitCommand)] = [
             (.keepSeen(seen), .updateRef(held)), (.dropSeen(seen), .deleteRef(held)),
             (.seenRefs(number: 7), .heldRefs(number: 7)),
         ]
         for (command, same) in pairs {
-            #expect(
-                command.arguments
-                    == same.arguments.map { $0.replacing("bifrost/held/", with: "bifrost/seen/") })
+            expectEqual(
+                command.arguments,
+                same.arguments.map { $0.replacing("bifrost/held/", with: "bifrost/seen/") })
             #expect(!command.needsWorkTree && !command.isRefused)
         }
-        #expect(GitCommand.seenRefs(number: nil).arguments.last == "refs/bifrost/seen/")
+        expectEqual(GitCommand.seenRefs(number: nil).arguments.last, "refs/bifrost/seen/")
         // Only a name that Bifrost makes reads back as a ref.
-        #expect(SeenRef(name: seen.name) == seen)
+        expectEqual(SeenRef(name: seen.name), seen)
         for name in [held.name, seen.name + "/x", "refs/bifrost/seen/07/\(head)", "7/\(head)"] {
             #expect(SeenRef(name: name) == nil)
         }
     }
 
     @Test func theAncestorAndRevListFormsAreExact() throws {
-        #expect(
-            GitCommand.isAncestor(try commit(), of: try commit(other)).arguments == [
+        expectEqual(
+            GitCommand.isAncestor(try commit(), of: try commit(other)).arguments,
+            [
                 "merge-base", "--is-ancestor", head, other,
             ])
-        #expect(
-            GitCommand.mergeBase(try commit(), try commit(other)).arguments == [
+        expectEqual(
+            GitCommand.mergeBase(try commit(), try commit(other)).arguments,
+            [
                 "merge-base", "--all", head, other,
             ])
-        #expect(
-            GitCommand.commitsBetween(try commit(), try commit(other)).arguments == [
+        expectEqual(
+            GitCommand.commitsBetween(try commit(), try commit(other)).arguments,
+            [
                 "rev-list", "--ancestry-path", "--parents", "\(head)..\(other)",
             ])
-        #expect(
-            GitCommand.onlyHere([try commit()], number: 7).arguments == [
+        expectEqual(
+            GitCommand.onlyHere([try commit()], number: 7).arguments,
+            [
                 "rev-list", "--ignore-missing", head, "--not", "--remotes",
                 "--glob=refs/bifrost/pr/*", "--glob=refs/bifrost/base/*",
                 "--glob=refs/bifrost/remote/*", "--glob=refs/bifrost/target/*",
-                "--glob=refs/bifrost/placed/7/*", "--",
+                "--glob=refs/bifrost/approval/*", "--glob=refs/bifrost/placed/7/*", "--",
             ])
-        #expect(
-            GitCommand.unsave(id: "7-a", try commit()).arguments == [
+        expectEqual(
+            GitCommand.unsave(id: "7-a", try commit()).arguments,
+            [
                 "update-ref", "--no-deref", "-d", "refs/bifrost/saved/7-a/\(head)", head,
             ])
-        #expect(
-            GitCommand.published(after: try commit(), number: 7).arguments == [
+        expectEqual(
+            GitCommand.published(after: try commit(), number: 7).arguments,
+            [
                 "rev-list", "--ignore-missing", "--max-count=1000", "--format=%T %P", "--remotes",
                 "refs/bifrost/pr/7", "refs/bifrost/remote/7", "--glob=refs/bifrost/placed/7/*",
                 "--not", head, "--",
             ])
-        #expect(
-            GitCommand.place(number: 7, try commit()).arguments == [
+        expectEqual(
+            GitCommand.place(number: 7, try commit()).arguments,
+            [
                 "update-ref", "--no-deref", "refs/bifrost/placed/7/\(head)", head,
             ])
     }
@@ -425,22 +473,26 @@ struct GitCommandTests {
     // The checks of a push target read the addresses of origin from the config only, and the
     // signed push reads the entries of a commit at its literal paths.
     @Test func theRemoteAndTreeFormsAreExact() throws {
-        #expect(
-            GitCommand.remoteURLs(push: false).arguments == [
+        expectEqual(
+            GitCommand.remoteURLs(push: false).arguments,
+            [
                 "remote", "get-url", "--all", "origin",
             ])
-        #expect(
-            GitCommand.remoteURLs(push: true).arguments == [
+        expectEqual(
+            GitCommand.remoteURLs(push: true).arguments,
+            [
                 "remote", "get-url", "--push", "--all", "origin",
             ])
-        #expect(
-            GitCommand.treeEntries(try commit(), ["-a", "src/*.swift"]).arguments == [
+        expectEqual(
+            GitCommand.treeEntries(try commit(), ["-a", "src/*.swift"]).arguments,
+            [
                 "-c", "core.precomposeunicode=true", "--literal-pathspecs",
                 "ls-tree", "-r", "-z", "--full-tree", head, "--", "-a",
                 "src/*.swift",
             ])
-        #expect(
-            GitCommand.treeSizes(try commit(), ["-a"]).arguments == [
+        expectEqual(
+            GitCommand.treeSizes(try commit(), ["-a"]).arguments,
+            [
                 "--literal-pathspecs", "ls-tree", "-r", "-z", "-l", "--full-tree", head, "--", "-a",
             ])
         #expect(!GitCommand.remoteURLs(push: true).usesNetwork)
@@ -452,9 +504,11 @@ struct GitCommandTests {
     // lists the changed paths of two commits. Neither needs a work tree. The list of the paths
     // has each submodule entry: it compares two trees, so git reads no folder of a submodule.
     @Test func theBlobAndChangedPathFormsAreExact() throws {
-        #expect(GitCommand.blob(other).arguments == ["cat-file", "blob", "--end-of-options", other])
-        #expect(
-            GitCommand.changedPaths(try commit(), try commit(other)).arguments == [
+        expectEqual(
+            GitCommand.blob(other).arguments, ["cat-file", "blob", "--end-of-options", other])
+        expectEqual(
+            GitCommand.changedPaths(try commit(), try commit(other)).arguments,
+            [
                 "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
                 "--ignore-submodules=none", "--name-only", "-z", head, other, "--",
             ])
@@ -463,46 +517,54 @@ struct GitCommandTests {
     }
 
     @Test func theOtherFormsAreExact() throws {
-        #expect(
-            GitCommand.clone(try #require(URL(string: "https://github.com/o/r.git"))).arguments == [
+        expectEqual(
+            GitCommand.clone(try #require(URL(string: "https://github.com/o/r.git"))).arguments,
+            [
                 "-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60", "clone", "--progress",
                 "--no-checkout", "--single-branch", "--no-tags", "--filter=blob:none", "--origin",
                 "origin", "--template=", "--", "https://github.com/o/r.git", ".",
             ])
-        #expect(
-            GitExpiry.allCases.map { GitCommand.neverExpire($0).arguments } == [
+        expectEqual(
+            GitExpiry.allCases.map { GitCommand.neverExpire($0).arguments },
+            [
                 ["config", "gc.reflogExpire", "never"],
                 ["config", "gc.reflogExpireUnreachable", "never"],
                 ["config", "gc.worktreePruneExpire", "never"],
             ])
-        #expect(
-            GitCommand.checkout(try commit()).arguments == [
+        expectEqual(
+            GitCommand.checkout(try commit()).arguments,
+            [
                 "checkout", "--quiet", "--no-overwrite-ignore", "--no-recurse-submodules",
                 "--detach", head, "--",
             ])
-        #expect(
-            GitCommand.resetIndex(try commit()).arguments == [
+        expectEqual(
+            GitCommand.resetIndex(try commit()).arguments,
+            [
                 "reset", "--mixed", "--quiet", "--no-recurse-submodules", head, "--",
             ])
-        #expect(GitCommand.headTree.arguments == ["ls-tree", "-r", "-z", "--full-tree", "HEAD"])
-        #expect(
-            GitCommand.status.arguments == [
+        expectEqual(GitCommand.headTree.arguments, ["ls-tree", "-r", "-z", "--full-tree", "HEAD"])
+        expectEqual(
+            GitCommand.status.arguments,
+            [
                 "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all",
                 "--no-renames", "--ignore-submodules=all",
             ])
-        #expect(
-            GitCommand.ignored.arguments == [
+        expectEqual(
+            GitCommand.ignored.arguments,
+            [
                 "ls-files", "--others", "--ignored", "--exclude-standard", "--directory",
                 "--no-empty-directory", "-z",
             ])
-        #expect(
+        expectEqual(
             GitCommand.mergeTree(base: try commit(), ours: try commit(other), theirs: try commit())
-                .arguments == [
-                    "merge-tree", "--write-tree", "--no-messages", "--merge-base=\(head)", other,
-                    head,
-                ])
-        #expect(
-            GitCommand.diff(try commit(), try commit(other)).arguments == [
+                .arguments,
+            [
+                "merge-tree", "--write-tree", "--no-messages", "--merge-base=\(head)", other,
+                head,
+            ])
+        expectEqual(
+            GitCommand.diff(try commit(), try commit(other)).arguments,
+            [
                 "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames",
                 "--ignore-submodules=all", "--src-prefix=a/", "--dst-prefix=b/", head, other,
                 "--",
@@ -514,25 +576,26 @@ struct GitCommandTests {
     // reads trees only, so it needs no work tree.
     @Test func theMergeTreeNamesCommandListsOnlyNames() throws {
         let command = GitCommand.mergeTreeNames(ours: try commit(other), theirs: try commit())
-        #expect(
-            command.arguments == [
+        expectEqual(
+            command.arguments,
+            [
                 "merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", other, head,
             ])
         let union = GitCommand.mergeTreeNames(
             ours: try commit(other), theirs: try commit(), attributes: "/tmp/union")
-        #expect(
-            union.arguments == ["-c", "core.attributesFile=/tmp/union"] + command.arguments)
+        expectEqual(
+            union.arguments, ["-c", "core.attributesFile=/tmp/union"] + command.arguments)
         // The paths and the values, whatever other attribute comes with them.
-        #expect(
+        expectEqual(
             GitCommand.attributes("a b.md\0merge\0union\0c.md\0merge\0unspecified\0").map {
                 "\($0.path)=\($0.value)"
-            } == ["a b.md=union", "c.md=unspecified"])
+            }, ["a b.md=union", "c.md=unspecified"])
         #expect(!command.needsWorkTree && !command.usesNetwork && !command.isRefused)
     }
 
     // write-tree reads the index of the worktree, so it runs only in a worktree.
     @Test func writeTreeNeedsAWorkTree() throws {
-        #expect(GitCommand.writeTree.arguments == ["write-tree"])
+        expectEqual(GitCommand.writeTree.arguments, ["write-tree"])
         #expect(GitCommand.writeTree.needsWorkTree && !GitCommand.writeTree.usesNetwork)
         #expect(!GitPlace.clone(try pr().repo).allows(.writeTree))
         #expect(GitPlace.worktree(try pr()).allows(.writeTree))
@@ -542,8 +605,9 @@ struct GitCommandTests {
     // literal path: a path like a flag or a pattern is only a path.
     @Test func aPathDiffTakesLiteralPaths() throws {
         let command = GitCommand.pathDiff(try commit(), try commit(other), ["-a", "src/*.swift"])
-        #expect(
-            command.arguments == [
+        expectEqual(
+            command.arguments,
+            [
                 "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color",
                 "--find-renames", "--ignore-submodules=all", "--src-prefix=a/", "--dst-prefix=b/",
                 head, other, "--", "-a", "src/*.swift",

@@ -23,21 +23,21 @@ struct LoaderLayerTests {
     // upper half, a soft opacity and a slow shift.
     @Test func theLookHasTheValuesOfTheLoader() {
         let look = LoaderLook.standard
-        #expect(look.colours == Motion.baseColours)
-        #expect(look.angle == 100)
-        #expect(look.widthFactor == 2)
-        #expect(look.heightPart == 0.4)
-        #expect(look.fade.first == LoaderLook.FadeStep(0, 0))
-        #expect(look.fade.last == LoaderLook.FadeStep(1, 1))
+        expectEqual(look.colours, Motion.baseColours)
+        expectEqual(look.angle, 100)
+        expectEqual(look.widthFactor, 2)
+        expectEqual(look.heightPart, 0.4)
+        expectEqual(look.fade.first, LoaderLook.FadeStep(0, 0))
+        expectEqual(look.fade.last, LoaderLook.FadeStep(1, 1))
         #expect(look.fade.count >= 5)
         #expect(look.fade.filter { $0.at <= 0.5 }.allSatisfy { $0.alpha <= 0.25 })
-        #expect(look.fade.map(\.at) == look.fade.map(\.at).sorted())
-        #expect(look.fade.map(\.alpha) == look.fade.map(\.alpha).sorted())
-        #expect(look.opacity == 0.25)
-        #expect(look.shiftTime == .seconds(12))
-        #expect(look.textTop == 0.4)
-        #expect(look.textSize == 13)
-        #expect(look.textInset == 16)
+        expectEqual(look.fade.map(\.at), look.fade.map(\.at).sorted())
+        expectEqual(look.fade.map(\.alpha), look.fade.map(\.alpha).sorted())
+        expectEqual(look.opacity, 0.25)
+        expectEqual(look.shiftTime, .seconds(12))
+        expectEqual(look.textTop, 0.4)
+        expectEqual(look.textSize, 13)
+        expectEqual(look.textInset, 16)
     }
 
     // The layer covers the body, the terminal and the note are transparent, and a click goes
@@ -49,37 +49,37 @@ struct LoaderLayerTests {
         chat.open()
         let body = try #require(chat.chats.body(for: chat.panel()) as? ChatPanelBody)
         #expect(body.showsLoader)
-        #expect(body.loader.text == "Taking control of fake...")
-        #expect(body.host.alphaValue == 0)
-        #expect(body.note.alphaValue == 0)
+        expectEqual(body.loader.text, "Taking control of fake...")
+        expectEqual(body.host.alphaValue, 0)
+        expectEqual(body.note.alphaValue, 0)
         body.layoutSubtreeIfNeeded()
         let loader = body.loader
-        #expect(loader.frame == body.bounds)
+        expectEqual(loader.frame, body.bounds)
         #expect(loader.hitTest(NSPoint(x: 10, y: 10)) == nil)
         let rainbow = loader.rainbow
-        #expect(rainbow.frame.height == (body.bounds.height * 0.4).rounded())
-        #expect(rainbow.frame.maxY == loader.bounds.height)
-        #expect(rainbow.alphaValue == 0.25)
+        expectEqual(rainbow.frame.height, (body.bounds.height * 0.4).rounded())
+        expectEqual(rainbow.frame.maxY, loader.bounds.height)
+        expectEqual(rainbow.alphaValue, 0.25)
         // The mask goes from the top edge (y = 1 in the unit space) to the bottom edge.
-        #expect(rainbow.mask.startPoint.y == 1)
-        #expect(rainbow.mask.endPoint.y == 0)
-        #expect(rainbow.mask.locations?.map(\.doubleValue) == LoaderLook.standard.fade.map(\.at))
+        expectEqual(rainbow.mask.startPoint.y, 1)
+        expectEqual(rainbow.mask.endPoint.y, 0)
+        expectEqual(rainbow.mask.locations?.map(\.doubleValue), LoaderLook.standard.fade.map(\.at))
         // The gradient has the colours of the background, from the left to the right.
         let colours = Motion.baseColours.map { [$0.r, $0.g, $0.b, $0.a].map { CGFloat($0) } }
-        #expect((rainbow.gradient.colors as? [CGColor])?.map { $0.components ?? [] } == colours)
-        #expect(rainbow.gradient.bounds.width == rainbow.bounds.width * 2)
+        expectEqual((rainbow.gradient.colors as? [CGColor])?.map { $0.components ?? [] }, colours)
+        expectEqual(rainbow.gradient.bounds.width, rainbow.bounds.width * 2)
         #expect(rainbow.gradient.startPoint.x < rainbow.gradient.endPoint.x)
         #expect(loader.isMoving)
         let shift = try #require(
             rainbow.gradient.animation(forKey: LoaderLayer.shiftKey) as? CABasicAnimation)
-        #expect(shift.duration == 12)
+        expectEqual(shift.duration, 12)
         #expect(shift.autoreverses)
-        #expect(shift.repeatCount == .infinity)
+        expectEqual(shift.repeatCount, .infinity)
         chat.chats.stopLoader(id)
         #expect(!body.showsLoader)
         #expect(body.loader.text == nil)
-        #expect(body.host.alphaValue == 1)
-        #expect(body.note.alphaValue == 1)
+        expectEqual(body.host.alphaValue, 1)
+        expectEqual(body.note.alphaValue, 1)
         #expect(!loader.isMoving)
         await chat.close()
     }
@@ -113,7 +113,7 @@ struct LoaderLayerTests {
         #expect(chat.chats.loaderTimer(id) == nil)
         let body = try #require(chat.chats.body(for: chat.panel()) as? ChatPanelBody)
         #expect(!body.showsLoader)
-        #expect(body.host.alphaValue == 1)
+        expectEqual(body.host.alphaValue, 1)
         await chat.close()
     }
 
@@ -153,7 +153,7 @@ struct LoaderLayerTests {
         #expect(terminal.state.note == nil)
         chat.chats.finishLoader(id)
         try #require(await chat.waitForAttach())
-        #expect(chat.fakes.spawns.count == 1)
+        expectEqual(chat.fakes.spawns.count, 1)
         await waitUntil { !chat.chats.showsLoader(id) }
         await chat.close()
     }
@@ -167,7 +167,7 @@ struct LoaderLayerTests {
         #expect({ if case .waiting = terminal.attachState { true } else { false } }())
         chat.chats.stopLoader(id)
         await waitUntil { terminal.state.attached }
-        #expect(chat.fakes.spawns.count == 1)
+        expectEqual(chat.fakes.spawns.count, 1)
         await chat.close()
     }
 
@@ -208,13 +208,13 @@ struct LoaderLayerTests {
         chat.chats.finishLoader(id)
         #expect(chat.chats.showsLoader(id))
         await chat.clock.waitForSleepers(1)
-        #expect(chat.clock.nextDeadline == start.advanced(by: .seconds(20)))
+        expectEqual(chat.clock.nextDeadline, start.advanced(by: .seconds(20)))
         chat.clock.advance(by: .seconds(20))
         await waitUntil { !chat.chats.showsLoader(id) }
         #expect(!body.showsLoader)
-        #expect(
-            body.noteText
-                == "This session runs in another terminal, so Bifrost can only show its status.")
+        expectEqual(
+            body.noteText,
+            "Runs in another terminal, only the status is available.")
         await chat.close()
     }
 
@@ -256,20 +256,20 @@ struct LoaderLayerTests {
         let gradient = layer.rainbow.gradient
         let shift = try #require(
             gradient.animation(forKey: LoaderLayer.shiftKey) as? CABasicAnimation)
-        #expect(shift.keyPath == "anchorPoint")
-        #expect(shift.fromValue as? CGPoint == CGPoint(x: 0, y: 0.5))
-        #expect(shift.toValue as? CGPoint == CGPoint(x: 0.5, y: 0.5))
-        #expect(shift.duration == 12)
+        expectEqual(shift.keyPath, "anchorPoint")
+        expectEqual(shift.fromValue as? CGPoint, CGPoint(x: 0, y: 0.5))
+        expectEqual(shift.toValue as? CGPoint, CGPoint(x: 0.5, y: 0.5))
+        expectEqual(shift.duration, 12)
         #expect(shift.autoreverses)
-        #expect(shift.repeatCount == .infinity)
+        expectEqual(shift.repeatCount, .infinity)
         var c1: [Float] = [0, 0]
         var c2: [Float] = [0, 0]
         shift.timingFunction?.getControlPoint(at: 1, values: &c1)
         shift.timingFunction?.getControlPoint(at: 2, values: &c2)
         #expect(c1 == [0.42, 0] && c2 == [0.58, 1])
         let band = layer.rainbow.bounds
-        #expect(band.height == 120)
-        #expect(gradient.bounds.size == CGSize(width: 800, height: 120))
+        expectEqual(band.height, 120)
+        expectEqual(gradient.bounds.size, CGSize(width: 800, height: 120))
         let line = Motion.gradientLine(100, 800, 120)
         #expect(abs(gradient.startPoint.x - line.x0 / 800) < 1e-9)
         #expect(abs(gradient.startPoint.y - (1 - line.y0 / 120)) < 1e-9)
@@ -292,9 +292,9 @@ struct LoaderLayerTests {
         layer.show(long, reduceMotion: true)
         layer.layoutSubtreeIfNeeded()
         #expect(layer.label.frame.height > one * 2)
-        #expect(layer.label.frame.minX == 16)
-        #expect(layer.label.frame.width == 168)
-        #expect(layer.label.frame.minY == 120)
+        expectEqual(layer.label.frame.minX, 16)
+        expectEqual(layer.label.frame.width, 168)
+        expectEqual(layer.label.frame.minY, 120)
     }
 
     // A close of the window (detachAll) ends a loader that waits for the first output, and
@@ -336,7 +336,7 @@ struct LoaderLayerTests {
         let start = chat.clock.now
         chat.chats.finishLoader(id)
         await chat.clock.waitForSleepers(1)
-        #expect(chat.clock.nextDeadline == start.advanced(by: .seconds(20)))
+        expectEqual(chat.clock.nextDeadline, start.advanced(by: .seconds(20)))
         chat.clock.advance(by: .seconds(20))
         await waitUntil { !chat.chats.showsLoader(id) }
         await chat.close()

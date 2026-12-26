@@ -21,6 +21,7 @@ struct ThreadMarkTests {
 
     private static func state(_ questions: [String: Question]) throws -> ReviewsState {
         var state = Rows.turnedOn()
+        state.account = Rows.viewer
         var prState = PRState()
         for (id, question) in questions { prState.questions[try Rows.node(id)] = question }
         state.prs[try Rows.key(pr)] = prState
@@ -46,9 +47,9 @@ struct ThreadMarkTests {
     @Test(arguments: [false, true]) func aResolvedThreadMakesItsProposalQuiet(_ cut: Bool) throws {
         var state = try Self.state(["PRRT_1": Self.question()])
         try Self.poll(&state, ["PRRT_1": true], cut: cut)
-        #expect(
-            state.prs[try Rows.key(Self.pr)]?.questions
-                == [try Rows.node("PRRT_1"): Self.question(mark: .resolved)])
+        expectEqual(
+            state.prs[try Rows.key(Self.pr)]?.questions,
+            [try Rows.node("PRRT_1"): Self.question(mark: .resolved)])
     }
 
     // Only a conversation can be resolved, so GitHub isn't asked about a PR comment.
@@ -58,7 +59,7 @@ struct ThreadMarkTests {
         var comment = Self.question()
         comment.kind = .comment
         state.questions[try Rows.node("IC_1")] = comment
-        #expect(state.unresolvedItems == [try Rows.node("PRRT_1")])
+        expectEqual(state.unresolvedItems, [try Rows.node("PRRT_1")])
     }
 
     // An answer that doesn't list a conversation, or doesn't say whether it's resolved, changes
@@ -70,12 +71,12 @@ struct ThreadMarkTests {
         ])
         var state = before
         try Self.poll(&state, [:], cut: true)
-        #expect(state == before)
+        expectEqual(state, before)
         try Self.poll(&state, [:])
-        #expect(state == before)
+        expectEqual(state, before)
         try Self.poll(
             &state, ["PRRT_1": Bool?.none, "PRRT_2": nil, "PRRT_3": nil, "PRRT_4": nil])
-        #expect(state == before)
+        expectEqual(state, before)
     }
 
     // Each mark with what GitHub says next. A brought back proposal stays the user's choice while
@@ -89,7 +90,7 @@ struct ThreadMarkTests {
     func gitHubsNextWordMovesTheMark(_ from: ThreadMark?, _ said: Bool, _ to: ThreadMark?) throws {
         var state = try Self.state(["PRRT_1": Self.question(mark: from)])
         try Self.poll(&state, ["PRRT_1": said])
-        #expect(try Self.mark(state, "PRRT_1") == to)
+        try expectEqual(Self.mark(state, "PRRT_1"), to)
     }
 
     // A new head, a rewritten branch or a reply of the user says nothing about the conversation.
@@ -110,7 +111,7 @@ struct ThreadMarkTests {
         for mark in [ThreadMark?.none, .resolved, .reopened, .broughtBack] {
             var dropped = DroppedFields()
             let question = Self.question(mark: mark)
-            #expect(Question(stored: question.stored, dropped: &dropped) == question)
+            expectEqual(Question(stored: question.stored, dropped: &dropped), question)
             #expect(dropped.names.isEmpty)
         }
         guard case .object(var fields) = Self.question(mark: .resolved).stored else {
@@ -119,7 +120,7 @@ struct ThreadMarkTests {
         }
         fields["thread"] = "finished"
         var dropped = DroppedFields()
-        #expect(Question(stored: .object(fields), dropped: &dropped) == Self.question())
+        expectEqual(Question(stored: .object(fields), dropped: &dropped), Self.question())
         #expect(!dropped.names.isEmpty)
     }
 }

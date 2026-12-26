@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -36,18 +37,18 @@ struct ManifestReadingTests {
                 Issue.record("It wasn't incompatible: \(read)")
                 return
             }
-            #expect(found.logLine == row.logLine)
-            #expect(found.text == "Incompatible with this version of Bifrost.")
+            expectEqual(found.logLine, row.logLine)
+            expectEqual(found.text, "Incompatible with this version of Bifrost.")
         case .refused:
             switch read {
             case .success(let reading):
-                #expect(refusal(reading) == row.refusal.map(LoadRefusal.manifest))
-            case .failure(let refusal): #expect(refusal == row.refusal)
+                expectEqual(refusal(reading), row.refusal.map(LoadRefusal.manifest))
+            case .failure(let refusal): expectEqual(refusal, row.refusal)
             }
         }
         switch ModuleManifest.parse(row.manifest) {
         case .success: #expect(row.refusal == nil)
-        case .failure(let refusal): #expect(refusal == row.refusal)
+        case .failure(let refusal): expectEqual(refusal, row.refusal)
         }
     }
 
@@ -63,8 +64,8 @@ struct ManifestReadingTests {
         }
         #expect(later.id == "notes" && later.version.text == "2.0.0")
         #expect(later.requires == ["slack": slackLater] && later.codeSha256 == nil)
-        #expect(later.requiredUnknown == ["calendar-read"])
-        #expect(later.first == .unknownKey("theme"))
+        expectEqual(later.requiredUnknown, ["calendar-read"])
+        expectEqual(later.first, .unknownKey("theme"))
     }
 
     // A list over its cap is walked to its end, so what bounds the work is the file's own cap. Each
@@ -73,7 +74,7 @@ struct ManifestReadingTests {
     @Test(.timeLimit(.minutes(1)), arguments: LongList.allCases)
     func theLargestManifestReadsInTime(_ list: LongList) throws {
         let data = list.manifest(bytes: ModuleFolder.manifestBytes)
-        #expect(data.count == ModuleFolder.manifestBytes)
+        expectEqual(data.count, ModuleFolder.manifestBytes)
         let clock = ContinuousClock()
         let start = clock.now
         let read = ModuleManifest.read(data)

@@ -59,37 +59,37 @@ struct RunPlanTests {
     }
 
     @Test func openAndCloseWindowChangeTheChatWindowAndRenameOpensTheDialog() {
-        #expect(plan(.open, owned) == .openChat)
-        #expect(plan(.closeWindow, owned) == .closeChat)
-        #expect(plan(.rename, owned) == .rename)
+        expectEqual(plan(.open, owned), .openChat)
+        expectEqual(plan(.closeWindow, owned), .closeChat)
+        expectEqual(plan(.rename, owned), .rename)
     }
 
     @Test func sendMessageFocusesTheSendBoxWithNoText() {
-        #expect(plan(.sendMessage, owned) == .focusSend(slash: false))
+        expectEqual(plan(.sendMessage, owned), .focusSend(slash: false))
     }
 
     @Test func runSlashCommandWithNoCommandFocusesTheSendBoxWithASlash() {
-        #expect(plan(.runSlash, owned) == .focusSend(slash: true))
-        #expect(plan(.runSlash, owned, arg: .otherSlash) == .focusSend(slash: true))
+        expectEqual(plan(.runSlash, owned), .focusSend(slash: true))
+        expectEqual(plan(.runSlash, owned, arg: .otherSlash), .focusSend(slash: true))
         // A text that is not a command, or a slash alone, sends nothing.
         for arg: MenuArg in [.slash("/"), .slash("compact"), .slash(""), .app(.finder)] {
-            #expect(plan(.runSlash, owned, arg: arg) == .focusSend(slash: true))
+            expectEqual(plan(.runSlash, owned, arg: arg), .focusSend(slash: true))
         }
     }
 
     @Test func runSlashCommandWithACommandSendsIt() {
-        #expect(plan(.runSlash, owned, arg: .slash("/compact")) == .send("/compact"))
-        #expect(plan(.runSlash, owned, arg: .slash("/review 12")) == .send("/review 12"))
+        expectEqual(plan(.runSlash, owned, arg: .slash("/compact")), .send("/compact"))
+        expectEqual(plan(.runSlash, owned, arg: .slash("/review 12")), .send("/review 12"))
     }
 
     // One click sends /compact, with no confirmation (user decision, 2026-11-10).
     @Test func compactSendsExactlySlashCompact() {
-        #expect(RunPlan.compactCommand == "/compact")
-        #expect(plan(.compact, owned) == .send("/compact"))
-        #expect(plan(.compact, owned, context(slashFavourites: [])) == .send("/compact"))
+        expectEqual(RunPlan.compactCommand, "/compact")
+        expectEqual(plan(.compact, owned), .send("/compact"))
+        expectEqual(plan(.compact, owned, context(slashFavourites: [])), .send("/compact"))
         // An argument from a menu does not change the text.
         for arg: MenuArg in [.slash("/clear"), .otherSlash, .priority(.p2)] {
-            #expect(plan(.compact, owned, arg: arg) == .send("/compact"))
+            expectEqual(plan(.compact, owned, arg: arg), .send("/compact"))
         }
     }
 
@@ -102,41 +102,41 @@ struct RunPlanTests {
 
     // Hand over runs its call with no confirmation, and only for a row that it is on for.
     @Test func handOverPlansItsCallWithNoConfirmation() {
-        #expect(plan(.handOver, owned) == .call(.handOver, confirm: nil, after: .none))
+        expectEqual(plan(.handOver, owned), .call(.handOver, confirm: nil, after: .none))
         for row in [working, external, parked] {
             #expect(plan(.handOver, row) == .none)
         }
     }
 
     @Test func stopOfAWorkingSessionAsksFirstAndStopOfAnIdleOneDoesNot() {
-        #expect(
-            plan(.stop, working)
-                == .call(
-                    .stop, confirm: Confirm.text(.stop, working), after: .closeWindow))
+        expectEqual(
+            plan(.stop, working),
+            .call(
+                .stop, confirm: Confirm.text(.stop, working), after: .closeWindow))
         guard case .call(_, let confirm?, _) = plan(.stop, working) else {
             Issue.record("Stop of a working session has no confirmation.")
             return
         }
         #expect(confirm.body.hasPrefix("fix-a is working right now."))
-        #expect(plan(.stop, owned) == .call(.stop, confirm: nil, after: .closeWindow))
+        expectEqual(plan(.stop, owned), .call(.stop, confirm: nil, after: .closeWindow))
     }
 
     // The runner opens the chat window with the loader before the call, and restarts the chat
     // after it, because an ended terminal attaches again only after a restart.
     @Test func takeControlAsksWithTheTerminalNameAndRestartsTheChat() {
         let confirm = Confirm.text(.takeControl, external)
-        #expect(
-            plan(.takeControl, external)
-                == .call(.takeControl, confirm: confirm, after: .restartChat))
-        #expect(confirm?.body == "This closes the session in Warp and moves it into Bifrost.")
+        expectEqual(
+            plan(.takeControl, external),
+            .call(.takeControl, confirm: confirm, after: .restartChat))
+        expectEqual(confirm?.body, "This closes the session in Warp and moves it into Bifrost.")
     }
 
     // The runner makes the final text after the check of the worktree.
     @Test func deleteAsksAndClosesTheChatWindowAfter() {
         let confirm = Confirm.text(.delete(.unchecked), owned)
-        #expect(plan(.delete, owned) == .call(.remove, confirm: confirm, after: .closeChat))
-        #expect(
-            confirm?.body == "Delete fix-a? This removes the session from Claude Code and Bifrost.")
+        expectEqual(plan(.delete, owned), .call(.remove, confirm: confirm, after: .closeChat))
+        expectEqual(
+            confirm?.body, "Removes the session from Claude Code and Bifrost.")
     }
 
     @Test func takeControlAndDeleteAlwaysAsk() {
@@ -150,13 +150,13 @@ struct RunPlanTests {
     }
 
     @Test func resumeRestartsTheAttachOfAnOpenChatWindowAndOpensIt() {
-        #expect(plan(.resume, parked) == .call(.resume, confirm: nil, after: .restartAndOpenChat))
+        expectEqual(plan(.resume, parked), .call(.resume, confirm: nil, after: .restartAndOpenChat))
     }
 
     @Test func showInfoOpensTheShowInfoPanelOfTheRow() {
         for var row in [owned, external, parked] {
             row.sessionId = infoId.text
-            #expect(plan(.showInfo, row) == .showInfo(infoId))
+            expectEqual(plan(.showInfo, row), .showInfo(infoId))
         }
         #expect(plan(.showInfo, nil) == .none)
         // A row ID that is not a session ID has no Show Info panel.
@@ -169,31 +169,31 @@ struct RunPlanTests {
     }
 
     @Test func theOtherActionsCallWithNoConfirmation() {
-        #expect(plan(.interrupt, working) == call(.interrupt))
-        #expect(plan(.openInTerminal, external) == call(.openInTerminal))
-        #expect(plan(.copyId, owned) == call(.copyId))
+        expectEqual(plan(.interrupt, working), call(.interrupt))
+        expectEqual(plan(.openInTerminal, external), call(.openInTerminal))
+        expectEqual(plan(.copyId, owned), call(.copyId))
     }
 
     @Test func setPriorityCallsWithTheChosenPriority() {
-        #expect(plan(.setPriority, owned, arg: .priority(.p2)) == call(.setPriority(.p2)))
-        #expect(plan(.setPriority, owned, arg: .priority(nil)) == call(.setPriority(nil)))
+        expectEqual(plan(.setPriority, owned, arg: .priority(.p2)), call(.setPriority(.p2)))
+        expectEqual(plan(.setPriority, owned, arg: .priority(nil)), call(.setPriority(nil)))
         // No priority choice gives no call.
         #expect(plan(.setPriority, owned) == .none)
         #expect(plan(.setPriority, owned, arg: .colour(.red)) == .none)
     }
 
     @Test func openProjectCallsOnlyWithAnInstalledApp() {
-        #expect(plan(.openProject, owned, arg: .app(.finder)) == call(.openProject(.finder)))
+        expectEqual(plan(.openProject, owned, arg: .app(.finder)), call(.openProject(.finder)))
         #expect(plan(.openProject, owned, arg: .app(.zed)) == .none)
         #expect(plan(.openProject, owned) == .none)
     }
 
     @Test func theWatchActionsCallWithTheColour() {
-        #expect(plan(.watchAdd, owned, arg: .colour(.lightBlue)) == call(.watchAdd(.lightBlue)))
-        #expect(
-            plan(.watchColour, watched(.red), arg: .colour(.darkBlue))
-                == call(.watchColour(.darkBlue)))
-        #expect(plan(.watchRemove, watched(.red)) == call(.watchRemove))
+        expectEqual(plan(.watchAdd, owned, arg: .colour(.lightBlue)), call(.watchAdd(.lightBlue)))
+        expectEqual(
+            plan(.watchColour, watched(.red), arg: .colour(.darkBlue)),
+            call(.watchColour(.darkBlue)))
+        expectEqual(plan(.watchRemove, watched(.red)), call(.watchRemove))
         #expect(plan(.watchAdd, watched(.red), arg: .colour(.lightBlue)) == .none)
         #expect(plan(.watchRemove, owned) == .none)
         // Change colour needs a colour.
@@ -202,8 +202,8 @@ struct RunPlanTests {
 
     // A button or a key gives no colour choice, so the session gets the default colour.
     @Test func addToWatchlistWithNoColourUsesLightBlue() {
-        #expect(RunPlan.defaultWatchColour == .lightBlue)
-        #expect(plan(.watchAdd, owned) == call(.watchAdd(.lightBlue)))
+        expectEqual(RunPlan.defaultWatchColour, .lightBlue)
+        expectEqual(plan(.watchAdd, owned), call(.watchAdd(.lightBlue)))
     }
 
     // Only no choice gets the default colour. A choice that is not a colour does not fit.
@@ -221,18 +221,18 @@ struct NotifiedOpenTests {
     private let rows = [SessionRow.test(sessionId: "S1"), SessionRow.test(sessionId: "S2")]
 
     @Test func aSessionWithItsRowOpens() {
-        #expect(RunPlan.notifiedOpenStep("S1", rows: rows, loaded: false) == .open)
-        #expect(RunPlan.notifiedOpenStep("S1", rows: rows, loaded: true) == .open)
+        expectEqual(RunPlan.notifiedOpenStep("S1", rows: rows, loaded: false), .open)
+        expectEqual(RunPlan.notifiedOpenStep("S1", rows: rows, loaded: true), .open)
     }
 
     @Test func theOpenWaitsForTheRowUntilTheListHasLoaded() {
-        #expect(RunPlan.notifiedOpenStep("S1", rows: [], loaded: false) == .wait)
-        #expect(RunPlan.notifiedOpenStep("S9", rows: rows, loaded: false) == .wait)
+        expectEqual(RunPlan.notifiedOpenStep("S1", rows: [], loaded: false), .wait)
+        expectEqual(RunPlan.notifiedOpenStep("S9", rows: rows, loaded: false), .wait)
     }
 
     @Test func theOpenStopsWhenTheListHasLoadedWithNoRow() {
-        #expect(RunPlan.notifiedOpenStep("S9", rows: rows, loaded: true) == .drop)
-        #expect(RunPlan.notifiedOpenStep("S1", rows: [], loaded: true) == .drop)
+        expectEqual(RunPlan.notifiedOpenStep("S9", rows: rows, loaded: true), .drop)
+        expectEqual(RunPlan.notifiedOpenStep("S1", rows: [], loaded: true), .drop)
     }
 }
 
@@ -241,8 +241,8 @@ struct FailedDeleteTests {
     // A deferred claude rm can fail after the registry forgot the row. Then the chat window
     // closes, as after a good Delete.
     @Test func theChatClosesWhenTheRowWentAndStaysWhenTheRowIsThere() {
-        #expect(RunPlan.afterFailedDelete("o", rows: [.test(sessionId: "p")]) == .closeChat)
-        #expect(RunPlan.afterFailedDelete("o", rows: []) == .closeChat)
+        expectEqual(RunPlan.afterFailedDelete("o", rows: [.test(sessionId: "p")]), .closeChat)
+        expectEqual(RunPlan.afterFailedDelete("o", rows: []), .closeChat)
         #expect(
             RunPlan.afterFailedDelete("o", rows: [.test(sessionId: "o"), .test(sessionId: "p")])
                 == .none)

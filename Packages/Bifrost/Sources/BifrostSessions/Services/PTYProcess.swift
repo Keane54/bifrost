@@ -313,9 +313,11 @@ package final class PTYProcess: PTYChild {
 
     // MARK: The start
 
-    // The exit code of the event: the code of an exit, or 0 when a signal ended the child.
+    // The exit code of the event: the code of an exit, or 128 plus the signal that ended the child,
+    // as a shell gives it.
     static func exitCode(_ status: Int32) -> Int32 {
-        status & 0x7f == 0 ? (status >> 8) & 0xff : 0
+        let signal = status & 0x7f
+        return signal == 0 ? (status >> 8) & 0xff : 128 + signal
     }
 
     private static func window(_ size: TerminalSize) -> winsize {

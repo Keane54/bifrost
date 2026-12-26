@@ -82,14 +82,17 @@ package enum GitCommand: Sendable, Equatable {
     case clone(URL)
     // One refspec from origin, with no tags.
     case fetch(refspec: String)
-    // A detached worktree at the commit.
+    // A detached worktree at the commit, with no files in it yet: checkout writes those. It has the
+    // lock that git gives a worktree it's still making, so a stop on the way shows
+    // (CopyFiles.isHalfMade).
     case worktreeAdd(URL, CommitID)
-    // Move the worktree to the commit. git refuses when that would write over a file somebody
-    // changed or made, one that git ignores too. An edit in a file that both commits have alike
-    // comes along without a word, so the worktree needs a look afterwards.
+    // Move the worktree to the commit, or write its files for the first time. git refuses when that
+    // would write over a file somebody changed or made, one that git ignores too. An edit in a file
+    // that both commits have alike comes along without a word, so the worktree needs a look
+    // afterwards.
     case checkout(CommitID)
     // HEAD and the index go to the commit, and the files of the work tree stay as they are: the
-    // files of a commit that did not reach GitHub become changes again (RepoStore.uncommit).
+    // files of a commit that did not reach GitHub become changes again (WorkingCopies.uncommit).
     case resetIndex(CommitID)
     // Put these paths of the worktree back as they are in the commit, index and files. A path is
     // a literal path, never a pattern, and each must be in the commit.
@@ -104,8 +107,13 @@ package enum GitCommand: Sendable, Equatable {
     // The same add for a held commit, so the paths follow the held rule of CommitFileRule: a
     // workflow or an action can go in, and nothing else that a fix refuses.
     case addHeld([String])
-    // Commit the index with the message, with the identity of the user. It never signs.
+    // Commit the index with the message, with the identity of the user. It never signs, and git
+    // never makes up a name or an address when the config has none (identity).
     case commit(message: String)
+    // The name and the address a commit gets, or an error when the config of the user has none.
+    case identity
+    // The version of git.
+    case version
     // The tree of a merge of ours and theirs, with no worktree and no hook.
     case mergeTree(base: CommitID, ours: CommitID, theirs: CommitID)
     // A merge of ours and theirs, with only the path of each file that has a conflict after the
@@ -137,6 +145,9 @@ package enum GitCommand: Sendable, Equatable {
     // Each address of origin that git fetches from, or pushes to with push, after the insteadOf
     // and pushInsteadOf rules of the config. git reads only the config: nothing reaches origin.
     case remoteURLs(push: Bool)
+    // git's own clean-up, for when a lot of loose objects or packs came together. It stays in the
+    // foreground, so Bifrost knows when it's done and a quit ends it.
+    case maintain
     // The mode, the object and the stage of each path in the index. An empty list gives each
     // entry of the index.
     case lsFilesStage([String])
@@ -241,18 +252,24 @@ package enum GitCommand: Sendable, Equatable {
     package var arguments: [String] {
         switch self {
         case .clone(let url):
-            // Only the default branch, as each fetch names what it wants. git stops by itself when
-            // nothing at all has come for a minute. A higher limit would also stop GitHub while
-            // it's still counting.
-            [
-                "-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60", "clone", "--progress",
-                "--no-checkout", "--single-branch", "--no-tags", "--filter=blob:none", "--origin",
-                "origin", "--template=", "--", url.absoluteString, ".",
+            // Only the default branch, as each fetch names what it wants.
+            Self.stallLimit + [
+                "clone", "--progress", "--no-checkout", "--single-branch", "--no-tags",
+                "--filter=blob:none", "--origin", "origin", "--template=", "--",
+                url.absoluteString, ".",
             ]
+        // The empty refmap leaves the branches of origin in the clone alone. Two fetches at once
+        // would both move the same one there, and the one that comes second fails.
         case .fetch(let refspec):
-            ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--", "origin", refspec]
+            [
+                "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--refmap=", "--",
+                "origin", refspec,
+            ]
         case .worktreeAdd(let folder, let commit):
-            ["worktree", "add", "--quiet", "--detach", "--", folder.plainPath, commit.hex]
+            [
+                "worktree", "add", "--quiet", "--no-checkout", "--lock", "--reason",
+                "initializing", "--detach", "--", folder.plainPath, commit.hex,
+            ]
         // "--" ends the revisions, so a file named as the commit never makes it ambiguous.
         case .checkout(let commit):
             [
@@ -271,9 +288,16 @@ package enum GitCommand: Sendable, Equatable {
         case .add(let paths), .addHeld(let paths):
             ["--literal-pathspecs", "add", "-A", "--"] + paths
         case .commit(let message):
-            [
+            Self.ownIdentity + [
                 "commit", "--quiet", "--no-gpg-sign", "--no-verify", "--cleanup=whitespace", "-m",
                 message,
+            ]
+        case .identity: Self.ownIdentity + ["var", "GIT_AUTHOR_IDENT"]
+        case .version: ["version"]
+        case .maintain:
+            [
+                "-c", "maintenance.autoDetach=false", "-c", "gc.autoDetach=false", "maintenance",
+                "run", "--auto", "--quiet",
             ]
         case .mergeTree(let base, let ours, let theirs):
             [
@@ -304,8 +328,8 @@ package enum GitCommand: Sendable, Equatable {
                 ]
         case .writeTree: ["write-tree"]
         case .commitTree(let tree, let parents, let message):
-            ["commit-tree", "--no-gpg-sign"] + parents.flatMap { ["-p", $0.hex] }
-                + ["-m", message, tree]
+            Self.ownIdentity + ["commit-tree", "--no-gpg-sign"]
+                + parents.flatMap { ["-p", $0.hex] } + ["-m", message, tree]
         case .revParse(let revision):
             ["rev-parse", "--verify", "--quiet", "--end-of-options", revision]
         case .catFile(let object): ["cat-file", "commit", "--end-of-options", object]
@@ -396,7 +420,7 @@ package enum GitCommand: Sendable, Equatable {
         case .onlyInClone:
             [
                 "rev-list", "--ignore-missing", "--max-count=1", "--branches", "refs/stash",
-                "--glob=refs/bifrost/saved/*", "--not",
+                "--glob=refs/bifrost/saved/*", "--glob=refs/bifrost/held/*", "--not",
             ] + Self.fromGitHub + ["--glob=refs/bifrost/placed/*", "--"]
         case .published(let commit, let number):
             [
@@ -442,7 +466,13 @@ package enum GitCommand: Sendable, Equatable {
     private static let fromGitHub = [
         "--remotes", "--glob=refs/bifrost/pr/*", "--glob=refs/bifrost/base/*",
         "--glob=refs/bifrost/remote/*", "--glob=refs/bifrost/target/*",
+        "--glob=refs/bifrost/approval/*",
     ]
+    // A download ends when nothing at all has come for a minute. A higher limit would also stop
+    // GitHub while it's still counting.
+    static let stallLimit = ["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60"]
+    // git else makes an address of the names of the user and the Mac.
+    private static let ownIdentity = ["-c", "user.useConfigOnly=true"]
 
     private static func savedRef(_ id: String, _ commit: CommitID) -> String {
         "refs/bifrost/saved/\(id)/\(commit.hex)"
@@ -487,6 +517,18 @@ package enum GitCommand: Sendable, Equatable {
     package var usesNetwork: Bool {
         switch self {
         case .clone, .fetch, .push: true
+        default: false
+        }
+    }
+
+    // True for the commands that can download a lot of files at once, besides a clone. They get as
+    // long as a slow line needs, and end when it's gone quiet (stallLimit). The patches of the
+    // review window aren't here, as one that takes too long is read in parts (CloneReader).
+    package var downloads: Bool {
+        switch self {
+        case .fetch, .checkout, .checkoutPaths, .refill, .diff, .pathDiff, .mergeDiff, .fileList,
+            .lineCounts, .mergeTree, .mergeTreeNames, .replay:
+            true
         default: false
         }
     }

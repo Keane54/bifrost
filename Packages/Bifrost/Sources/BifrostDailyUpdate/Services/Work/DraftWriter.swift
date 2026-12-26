@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 
 // Has the drafts written from the pieces of work, checks them and puts right what's wrong
@@ -44,15 +43,15 @@ struct DraftWriter {
                 let reply = try await run.run(
                     text, model: model, refused: refused, limit: WriterRun.fixLimit)
                 better = WriterAnswer.fixes(reply, input: again) ?? [:]
-            } catch .stopped {
-                throw .stopped
             } catch {
-                report(.fixFailed(error))
+                // The draft is there, so what doesn't pass gets a plain sentence. At the limit of
+                // the whole run too.
+                if error != .stopped { report(.fixFailed(error)) }
             }
             builder.apply(better, to: fixes)
         }
         let plain = builder.sentences.values.joined().count(where: \.needsCheck)
-        report(plain == 0 ? .sentencesPassed : .sentencesFailed(plain))
+        if !Task.isCancelled { report(plain == 0 ? .sentencesPassed : .sentencesFailed(plain)) }
         return Written(builder: builder, sent: sent)
     }
 

@@ -42,6 +42,8 @@ package struct DailyUpdateLinks {
     package var openPanel: @MainActor () -> Void
     // Let the user pick the folder of a repository, and check that it's one.
     package var pickRepository: @MainActor () async -> RepositoryPick
+    // True when the repository at the path is on GitHub, or nil when git can't read it.
+    package var isOnGitHub: @MainActor (String) async -> Bool?
     // What the agent makes of the user's examples. It saves nothing.
     package var suggestStyle: @MainActor () async -> StyleSuggestion
 
@@ -51,9 +53,11 @@ package struct DailyUpdateLinks {
         unavailable: @escaping @MainActor () -> String? = { nil },
         openPanel: @escaping @MainActor () -> Void = {},
         pickRepository: @escaping @MainActor () async -> RepositoryPick = { .cancelled },
+        isOnGitHub: @escaping @MainActor (String) async -> Bool? = { _ in nil },
         suggestStyle: @escaping @MainActor () async -> StyleSuggestion = { .failed("") }
     ) {
         self.pickRepository = pickRepository
+        self.isOnGitHub = isOnGitHub
         self.suggestStyle = suggestStyle
         self.readInventory = readInventory
         self.unavailable = unavailable
@@ -170,10 +174,25 @@ package struct DailyUpdateSection: View {
         state.readError = nil
         defer { state.reading = false }
         switch await links.readInventory() {
-        case .found(let inventory): state.inventory = inventory
+        case .found(let inventory):
+            state.inventory = inventory
+            proposeTools()
         case .noClaude: state.readError = DailyUpdateRows.noClaude
         case .failed: state.readError = DailyUpdateRows.readFailed
         }
+    }
+
+    // The proposal of a new source is only in memory. When it went before the user confirmed it,
+    // as at a restart, the source has no tools, so the next read of the servers proposes them
+    // again.
+    private func proposeTools() {
+        guard daily.source.tools.isEmpty, currentProposal == nil,
+            let server = state.inventory?.server(named: daily.source.server),
+            server.status == "connected"
+        else { return }
+        let tools = ToolProposal.proposed(server)
+        guard !tools.isEmpty else { return }
+        state.proposal = ToolProposalDraft(server: server.name, tools: tools)
     }
 
     // Choose the ticket source. A new server saves with no tools and no write tools for ticket
@@ -281,16 +300,48 @@ package struct DailyUpdateSection: View {
         guard list.indices.contains(index), state.exampleIDs.indices.contains(index) else {
             return nil
         }
+        let removed = RemovedItem<String>()
         let removal = commit(.examples) { settings in
             if settings.allExamples.indices.contains(index) {
-                settings.allExamples.remove(at: index)
+                removed.index = index
+                removed.item = settings.allExamples.remove(at: index)
             }
         }
         guard let removal else { return nil }
+        model.giveUp(id(.examples), state.exampleIDs[index].uuidString)
         var ids = state.exampleIDs
         ids.remove(at: index)
         list.remove(at: index)
-        return track(removal, ids: ids, examples: list)
+        let tracked = track(removal, ids: ids, examples: list)
+        return Task {
+            guard await tracked.value else { return false }
+            // An empty box has nothing to bring back.
+            if removed.item?.isEmpty == false { model.removedExample = removed }
+            return true
+        }
+    }
+
+    // Put the removed example back in its place, with a new box. When that's refused, since there
+    // are as many as there can be by now, the row says why and Undo stays.
+    @discardableResult
+    package func undoExample() -> Task<Bool, Never>? {
+        guard let removed = model.removedExample, let text = removed.item else { return nil }
+        state.syncExamples(daily.allExamples)
+        var list = state.pendingExamples ?? daily.allExamples
+        let saving = commit(.examples) { settings in
+            settings.allExamples.insert(text, at: min(removed.index, settings.allExamples.count))
+        }
+        guard let saving else { return nil }
+        let index = min(removed.index, list.count)
+        var ids = state.exampleIDs
+        ids.insert(UUID(), at: index)
+        list.insert(text, at: index)
+        let tracked = track(saving, ids: ids, examples: list)
+        return Task {
+            let ok = await tracked.value
+            if ok, model.removedExample === removed { model.removedExample = nil }
+            return ok
+        }
     }
 
     // Show the add or the remove at once, with the IDs that fit it, while its save runs. A failed
@@ -539,17 +590,23 @@ package struct DailyUpdateSection: View {
                 // Each box goes with its example, so a remove takes the box and its kept text.
                 ForEach(items) { item in
                     HStack(alignment: .top, spacing: style.points(8)) {
-                        DraftArea(model: model, row: id(.examples), saved: item.text, lines: 4) {
-                            saveExample($0, at: item.index)
-                        }
+                        DraftArea(
+                            model: model, row: id(.examples), saved: item.text, lines: 4,
+                            key: item.id
+                        ) { saveExample($0, at: item.index) }
                         Button(DailyUpdateRows.removeButton) { removeExample(at: item.index) }
                             .buttonStyle(SettingsLook.button(style))
                     }
                 }
+                if model.removedExample != nil {
+                    UndoLine(style: style, name: "the example") { undoExample() }
+                }
                 if showsStyle { StyleBox(section: self, style: style) }
             }
             .pageSides(style)
-            .padding(.bottom, items.isEmpty && !showsStyle ? 0 : style.points(8))
+            .padding(
+                .bottom,
+                items.isEmpty && !showsStyle && model.removedExample == nil ? 0 : style.points(8))
             .onChange(of: daily.allExamples, initial: true) { _, stored in
                 state.syncExamples(stored)
             }

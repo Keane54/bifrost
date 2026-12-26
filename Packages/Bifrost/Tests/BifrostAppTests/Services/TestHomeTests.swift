@@ -28,15 +28,15 @@ struct TestHomeLinkTests {
         try manager.createSymbolicLink(atPath: "\(dir)/link", withDestinationPath: home)
         try manager.createSymbolicLink(atPath: "\(dir)/up", withDestinationPath: dir)
         #expect(config("\(dir)/link", realHome: home) == nil)
-        #expect(
+        expectEqual(
             HomeLocator.refusedTestHome(
                 environment: [HomeLocator.testHomeKey: "\(dir)/link"], realHome: home,
-                check: .system) == "\(dir)/link")
+                check: .system), "\(dir)/link")
         #expect(config("\(dir)/up", realHome: home) == nil)
         // A real home that is a link gives the same result.
         #expect(config(home, realHome: "\(dir)/link") == nil)
         // A real folder beside the home is accepted, with the path as given.
-        #expect(config(other, realHome: home) == other)
+        expectEqual(config(other, realHome: home), other)
     }
 
     // A link into a shared folder of the real home, and a shared folder that is a link to
@@ -57,7 +57,7 @@ struct TestHomeLinkTests {
         #expect(config("\(dir)/into/t", realHome: home) == nil)
         #expect(config("\(elsewhere)/x", realHome: home) == nil)
         // A folder beside the shared folders is accepted.
-        #expect(config("\(home)/work", realHome: home) == "\(home)/work")
+        expectEqual(config("\(home)/work", realHome: home), "\(home)/work")
     }
 
     // The file systems of macOS ignore the case, so the check of the app ignores it too.

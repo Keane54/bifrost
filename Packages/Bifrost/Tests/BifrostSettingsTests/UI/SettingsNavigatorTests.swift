@@ -26,17 +26,17 @@ struct SettingsNavigatorTests {
         let navigator = SettingsNavigator(page: .appearance)
         navigator.entries = { SettingsEntries.all(Settings()) }
         navigator.search("zoom")
-        #expect(navigator.results?.isEmpty == false)
+        expectEqual(navigator.results?.isEmpty, false)
         let origin = Origin()
         navigator.open(pause, from: origin.origin)
         #expect(navigator.query.isEmpty)
         #expect(navigator.results == nil)
-        #expect(navigator.page == .pullRequests)
-        #expect(navigator.marked == pause)
-        #expect(navigator.arrivals == 1)
-        #expect(navigator.backTitle == "stock-sync #64")
+        expectEqual(navigator.page, .pullRequests)
+        expectEqual(navigator.marked, pause)
+        expectEqual(navigator.arrivals, 1)
+        expectEqual(navigator.backTitle, "stock-sync #64")
         navigator.back()
-        #expect(origin.returns == 1)
+        expectEqual(origin.returns, 1)
         #expect(navigator.backTitle == nil)
         #expect(navigator.marked == nil)
     }
@@ -46,7 +46,7 @@ struct SettingsNavigatorTests {
         let navigator = SettingsNavigator()
         navigator.open(pause)
         navigator.open(pause)
-        #expect(navigator.arrivals == 2)
+        expectEqual(navigator.arrivals, 2)
         #expect(navigator.backTitle == nil)
     }
 
@@ -54,11 +54,11 @@ struct SettingsNavigatorTests {
         let navigator = SettingsNavigator(page: .keyboard)
         navigator.search(" pause ")
         navigator.follow(pause)
-        #expect(navigator.page == .pullRequests)
-        #expect(navigator.backTitle == #""pause""#)
+        expectEqual(navigator.page, .pullRequests)
+        expectEqual(navigator.backTitle, #""pause""#)
         navigator.back()
-        #expect(navigator.page == .keyboard)
-        #expect(navigator.query == " pause ")
+        expectEqual(navigator.page, .keyboard)
+        expectEqual(navigator.query, " pause ")
         #expect(navigator.backTitle == nil)
     }
 
@@ -71,16 +71,16 @@ struct SettingsNavigatorTests {
         navigator.search("automation")
         let results = try #require(navigator.results)
         #expect(results.count > 2)
-        #expect(navigator.chosen(in: results) == results[0])
+        expectEqual(navigator.chosen(in: results), results[0])
         navigator.moveChoice(by: -1)
-        #expect(navigator.chosen(in: results) == results[0])
+        expectEqual(navigator.chosen(in: results), results[0])
         navigator.moveChoice(by: 1)
-        #expect(navigator.chosen(in: results) == results[1])
+        expectEqual(navigator.chosen(in: results), results[1])
         navigator.follow(pause)
         navigator.back()
-        #expect(navigator.chosen(in: results) == results[1])
+        expectEqual(navigator.chosen(in: results), results[1])
         navigator.search("automatio")
-        #expect(navigator.chosen(in: navigator.results ?? []) == navigator.results?.first)
+        expectEqual(navigator.chosen(in: navigator.results ?? []), navigator.results?.first)
     }
 
     // From outside, to a row, to what it needs: each Back is one step.
@@ -89,13 +89,13 @@ struct SettingsNavigatorTests {
         let origin = Origin()
         navigator.open(SettingsTarget(SettingsRow.reviews(.ticketEdits)), from: origin.origin)
         navigator.follow(SettingsTarget(SettingsRow.dailyUpdate(.source)))
-        #expect(navigator.page == .dailyUpdate)
-        #expect(navigator.backTitle == "Pull requests")
+        expectEqual(navigator.page, .dailyUpdate)
+        expectEqual(navigator.backTitle, "Pull requests")
         navigator.back()
-        #expect(navigator.page == .pullRequests)
-        #expect(origin.returns == 0)
+        expectEqual(navigator.page, .pullRequests)
+        expectEqual(origin.returns, 0)
         navigator.back()
-        #expect(origin.returns == 1)
+        expectEqual(origin.returns, 1)
     }
 
     // What a row needs is often on the same page, so Back has to go to the row itself.
@@ -103,17 +103,17 @@ struct SettingsNavigatorTests {
         let navigator = SettingsNavigator(page: .pullRequests)
         let watch = SettingsTarget(SettingsRow.reviews(.watch))
         navigator.follow(watch, from: pause)
-        #expect(navigator.marked == watch)
+        expectEqual(navigator.marked, watch)
         navigator.back()
-        #expect(navigator.page == .pullRequests)
-        #expect(navigator.marked == pause)
-        #expect(navigator.arrivals == 2)
+        expectEqual(navigator.page, .pullRequests)
+        expectEqual(navigator.marked, pause)
+        expectEqual(navigator.arrivals, 2)
         #expect(navigator.backTitle == nil)
         // From a result, Back is still the search.
         navigator.search("snooze")
         navigator.follow(watch, from: pause)
         navigator.back()
-        #expect(navigator.query == "snooze")
+        expectEqual(navigator.query, "snooze")
         #expect(navigator.marked == nil)
     }
 
@@ -132,7 +132,7 @@ struct SettingsNavigatorTests {
         let navigator = SettingsNavigator()
         navigator.open(pause, from: Origin().origin)
         navigator.pick(.alerts)
-        #expect(navigator.page == .alerts)
+        expectEqual(navigator.page, .alerts)
         #expect(navigator.marked == nil)
         #expect(navigator.backTitle == nil)
     }
@@ -142,7 +142,7 @@ struct SettingsNavigatorTests {
         navigator.open(pause, from: Origin().origin)
         navigator.search("zoom")
         navigator.closed()
-        #expect(navigator.page == .pullRequests)
+        expectEqual(navigator.page, .pullRequests)
         #expect(navigator.query.isEmpty)
         #expect(navigator.backTitle == nil)
     }
@@ -153,14 +153,14 @@ struct SettingsNavigatorTests {
         let name = "settings-navigator-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
-        #expect(RememberedPage.read(defaults) == .general)
+        expectEqual(RememberedPage.read(defaults), .general)
         let navigator = SettingsNavigator { RememberedPage.write($0, defaults) }
         navigator.pick(.sessions)
-        #expect(RememberedPage.read(defaults) == .sessions)
+        expectEqual(RememberedPage.read(defaults), .sessions)
         // A page that a later version had, or none to read, is General.
         defaults.set("a-later-page", forKey: RememberedPage.key)
-        #expect(RememberedPage.read(defaults) == .general)
-        #expect(RememberedPage.read(nil) == .general)
+        expectEqual(RememberedPage.read(defaults), .general)
+        expectEqual(RememberedPage.read(nil), .general)
     }
 
     // MARK: - The model
@@ -168,11 +168,11 @@ struct SettingsNavigatorTests {
     @Test func theSameLinkOpensTheWindowAtTheRow() async throws {
         let w = try await SettingsParts()
         w.model.open(pause, from: Origin().origin)
-        #expect(w.shows == 2)
-        #expect(w.model.navigator.marked == pause)
+        expectEqual(w.shows, 2)
+        expectEqual(w.model.navigator.marked, pause)
         w.model.open(SettingsTarget(SettingsPage.keyboard))
-        #expect(w.shows == 3)
-        #expect(w.model.navigator.page == .keyboard)
+        expectEqual(w.shows, 3)
+        expectEqual(w.model.navigator.page, .keyboard)
         #expect(w.model.navigator.backTitle == nil)
     }
 
@@ -181,16 +181,16 @@ struct SettingsNavigatorTests {
     @Test func whatIsFoldedOpensAndWhatIsElsewhereOpensThere() async throws {
         let w = try await SettingsParts()
         w.model.navigator.follow(SettingsTarget(.modules(.installed), item: "stand-in"))
-        #expect(w.model.modules.openRows == ["stand-in"])
+        expectEqual(w.model.modules.openRows, ["stand-in"])
         w.model.navigator.follow(SettingsTarget(.keys, item: "select-row.4:mod"))
-        #expect(w.model.openRuns == ["Select row"])
+        expectEqual(w.model.openRuns, ["Select row"])
         var opened: [PanelID] = []
         w.model.links.openPanel = { opened.append($0) }
         w.model.navigator.search("errors")
         let log = try #require(w.model.navigator.results?.first)
         w.model.follow(log)
-        #expect(opened == [.eventLog])
-        #expect(w.model.navigator.query == "errors")
+        expectEqual(opened, [.eventLog])
+        expectEqual(w.model.navigator.query, "errors")
     }
 
     // A page you leave keeps a refused text and its reason, and the close goes to it.
@@ -198,7 +198,7 @@ struct SettingsNavigatorTests {
         let w = try await SettingsParts()
         w.model.refuse(.general(.font), reason: "That's not a font.")
         w.model.navigator.pick(.keyboard)
-        #expect(w.model.error(of: .general(.font)) == "That's not a font.")
+        expectEqual(w.model.error(of: .general(.font)), "That's not a font.")
         w.model.editDraft(1, row: newSlashRow, text: "/compact", save: slashDraft(w.model))
         #expect(await !w.model.saveAndClose())
         #expect(w.isOpen)
@@ -206,7 +206,7 @@ struct SettingsNavigatorTests {
         #expect(w.model.navigator.marked?.row.flatMap(w.model.problem) != nil)
         // Closing the window keeps the text too.
         w.model.windowClosed()
-        #expect(w.model.draftText(1) == "/compact")
+        expectEqual(w.model.draftText(1), "/compact")
     }
 
     @Test func theWindowClosesWhenEverythingSaved() async throws {
@@ -221,13 +221,13 @@ struct SettingsNavigatorTests {
         let w = try await SettingsParts()
         let flash = SettingsRow.general(.rowFlash)
         #expect(await w.model.save(.general(.rowFlash)) { $0.rowFlash = false }.value)
-        #expect(w.model.change(of: flash)?.defaultText == "on")
+        expectEqual(w.model.change(of: flash)?.defaultText, "on")
         w.model.refuse(.general(.rowFlash), reason: "No.")
         w.model.reset(flash)
         #expect(await waitUntil { w.model.store.settings.rowFlash })
         #expect(await waitUntil { w.model.error(of: .general(.rowFlash)) == nil })
         #expect(w.model.change(of: flash) == nil)
-        #expect(w.model.resets[.general(.rowFlash)] == 1)
+        expectEqual(w.model.resets[.general(.rowFlash)], 1)
     }
 
     // The list has rows, lists and keys that aren't as they came, and leaves out what can't work
@@ -244,29 +244,30 @@ struct SettingsNavigatorTests {
         let navigator = w.model.navigator
         navigator.listChanges()
         let flash = SettingsTarget(SettingsRow.general(.rowFlash))
-        #expect(
-            navigator.results?.map(\.target) == [
+        expectEqual(
+            navigator.results?.map(\.target),
+            [
                 flash, SettingsTarget(.keys, item: "open:mod"), SettingsTarget(SettingsRow.slash),
             ])
         navigator.follow(flash)
         #expect(navigator.results == nil)
-        #expect(navigator.backTitle == "Changed")
+        expectEqual(navigator.backTitle, "Changed")
         navigator.back()
         #expect(navigator.listsChanges)
         navigator.search("zoom")
-        #expect(navigator.results?.first?.target?.row == .general(.scale))
+        expectEqual(navigator.results?.first?.target?.row, .general(.scale))
         navigator.search("")
-        #expect(navigator.results?.count == 3)
+        expectEqual(navigator.results?.count, 3)
         // A Reset leaves the row where it is, so nothing moves under the pointer. It's gone the
         // next time the list opens.
         w.model.reset(.general(.rowFlash))
         #expect(await waitUntil { w.model.changes().count == 2 })
-        #expect(navigator.results?.first?.target == flash)
-        #expect(navigator.results?.count == 3)
+        expectEqual(navigator.results?.first?.target, flash)
+        expectEqual(navigator.results?.count, 3)
         navigator.pick(.general)
         #expect(navigator.results == nil)
         navigator.listChanges()
-        #expect(navigator.results?.count == 2)
+        expectEqual(navigator.results?.count, 2)
     }
 
     // Reset asks nothing, so on Address comments it has to end at off.
@@ -276,7 +277,7 @@ struct SettingsNavigatorTests {
             $0.reviewsWatch = true
             $0.reviewsAutoFix = true
         }
-        #expect(w.model.change(of: .reviews(.autoFix))?.defaultText == "off")
+        expectEqual(w.model.change(of: .reviews(.autoFix))?.defaultText, "off")
         w.model.reset(.reviews(.autoFix))
         #expect(await waitUntil { !w.model.store.settings.reviewsAutoFix })
         #expect(w.model.change(of: .reviews(.autoFix)) == nil)

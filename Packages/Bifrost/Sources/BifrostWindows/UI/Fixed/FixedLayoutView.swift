@@ -1,7 +1,8 @@
-// The window's content in the Fixed layout (docs/specs/2026-11-20-fixed-layout.md): the sessions
-// column, the middle with its tabs, the chat header and either the picked chat or the front
-// panel under it, and the right column's Reviews, Usage and Service status boxes. The shell puts
-// it over the side bar and the suspended canvas, and calls update() on each change of the model.
+// The window's content in the Fixed layout (docs/behaviour/windows.md, "The fixed layout"): the
+// sessions column, the middle with its tabs, the chat header and either the picked chat or the
+// front panel under it, and the right column's Reviews, Usage and Service status boxes. The shell
+// puts it over the side bar and the suspended canvas, and calls update() on each change of the
+// model.
 //
 // It shows the same bodies the canvas does, from the one PanelBodies, so a panel never gets a
 // second body. The canvas moves no body while it's suspended, so the view simply takes the ones it
@@ -178,9 +179,11 @@ package final class FixedLayoutView: NSView {
     }
 
     // A body that leaves: the canvas gets it while a frame still holds its panel, else it's let
-    // go.
+    // go. A closed trust tab says no to its question, and so does Heimdall's. A frame of the hidden
+    // layout with the panel closes too, or the question would stay open where nobody can see it.
     private func letGo(_ panel: PanelID, _ view: NSView) {
         if view.isDescendant(of: self) { view.removeFromSuperview() }
+        if [.trust, .heimdall].contains(panel), !tornDown { windowLayout.apply(.close(panel)) }
         if windowLayout.layout.frame(of: panel) == nil {
             bodies.releaseBody(for: panel)
         } else {

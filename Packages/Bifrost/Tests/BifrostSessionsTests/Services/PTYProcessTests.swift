@@ -2,6 +2,7 @@
 // claude (never the real claude). Each test stops each process that it started, by its pid. The
 // suite runs one test at a time. Program starts are slow under load on a test host, so each wait
 // has a wide limit.
+import BifrostFoundation
 import BifrostTestSupport
 import Darwin
 import Foundation
@@ -83,9 +84,8 @@ private final class Harness {
         size: TerminalSize = TerminalSize(cols: 80, rows: 24),
         arguments: [String]? = nil
     ) async throws -> Int32 {
-        spawner.use(arguments: arguments)
-        let opened = try await manager.open(
-            .test(Self.view, shortId: "5a0e0001", directory: folder.path), size: size)
+        spawner.use(arguments: arguments, directory: folder.path)
+        let opened = try await manager.open(.test(Self.view, shortId: "5a0e0001"), size: size)
         let attach = try #require(opened, "A close came during the open.")
         self.attach = attach
         Task {
@@ -205,18 +205,18 @@ struct PTYProcessTests {
             let info = try #require(bsdInfo(pid), "No details of the child.")
             let device = await SystemProcessInspector().terminalDevice(of: pid)
             #expect(device != nil, "No controlling terminal.")
-            #expect(harness.lines(withPrefix: "tty:") == [device ?? "none"])
-            #expect(getsid(pid) == pid)
-            #expect(Int(info.pbi_pgid) == Int(pid))
-            #expect(Int(info.e_tpgid) == Int(pid))
+            expectEqual(harness.lines(withPrefix: "tty:"), [device ?? "none"])
+            expectEqual(getsid(pid), pid)
+            expectEqual(Int(info.pbi_pgid), Int(pid))
+            expectEqual(Int(info.e_tpgid), Int(pid))
             FileManager.default.createFile(atPath: go, contents: nil)
             #expect(await harness.wait { harness.exitCode != nil })
-            #expect(harness.exitCode == 0)
-            #expect(harness.lines(withPrefix: "size:") == ["33 101"])
+            expectEqual(harness.exitCode, 0)
+            expectEqual(harness.lines(withPrefix: "size:"), ["33 101"])
             let folder = try #require(realpath(harness.folder.path, nil))
             defer { free(folder) }
-            #expect(harness.lines(withPrefix: "dir:") == [String(cString: folder)])
-            #expect(harness.lines(withPrefix: "modes:") == [defaultModes])
+            expectEqual(harness.lines(withPrefix: "dir:"), [String(cString: folder)])
+            expectEqual(harness.lines(withPrefix: "modes:"), [defaultModes])
         }
     }
 
@@ -258,9 +258,9 @@ struct PTYProcessTests {
         try await harness.run { harness in
             _ = try await harness.open(arguments: ["-c", script])
             #expect(await harness.wait { harness.exitCode != nil })
-            #expect(harness.lines(withPrefix: "tty:") == ["yes"])
+            expectEqual(harness.lines(withPrefix: "tty:"), ["yes"])
             let descriptors = harness.lines(withPrefix: "f").filter { Int($0) != nil }
-            #expect(descriptors == ["0", "1", "2"])
+            expectEqual(descriptors, ["0", "1", "2"])
         }
     }
 
@@ -282,9 +282,10 @@ struct PTYProcessTests {
                 guard let equals = text.firstIndex(of: "=") else { continue }
                 env[String(text[..<equals])] = String(text[text.index(after: equals)...])
             }
-            #expect(env == ChildEnvironment.make(from: harness.claude.environment, pty: true))
-            #expect(
-                env == [
+            expectEqual(env, ChildEnvironment.make(from: harness.claude.environment, pty: true))
+            expectEqual(
+                env,
+                [
                     "PATH": "/usr/bin:/bin", "HOME": "/nonexistent-bifrost-home",
                     "LANG": "en_US.UTF-8", "KEEP": "a = b", "TERM": "xterm-256color",
                     "COLORTERM": "truecolor",
@@ -351,13 +352,23 @@ struct PTYProcessTests {
             #expect(await harness.wait { FileManager.default.fileExists(atPath: done) })
             #expect(await harness.wait { harness.spawner.children.allSatisfy(\.reaped) })
             let log = try String(contentsOfFile: harness.folder.appending("log"), encoding: .utf8)
-            #expect(log == "open\n")
+            expectEqual(log, "open\n")
             let sibling =
                 (try? String(contentsOfFile: harness.folder.appending("sibling"), encoding: .utf8))
                 ?? ""
             #expect(!sibling.split(separator: "\n").contains("open"), "The sibling got a SIGHUP.")
-            #expect(harness.spawner.log.kills == [.init(pid, SIGHUP)])
+            expectEqual(harness.spawner.log.kills, [.init(pid, SIGHUP)])
             #expect(standIn.alive, "The stand-in session ended.")
+        }
+    }
+
+    // A child that a signal ended gives 128 plus the signal, so nobody takes it for a normal end.
+    @Test func aKilledChildGivesTheSignalAsItsExitCode() async throws {
+        let harness = try Harness(script: "kill -9 $$")
+        try await harness.run { harness in
+            _ = try await harness.open()
+            #expect(await harness.wait { harness.exitCode != nil })
+            expectEqual(harness.exitCode, 137)
         }
     }
 
@@ -367,7 +378,7 @@ struct PTYProcessTests {
         try await harness.run { harness in
             _ = try await harness.open()
             #expect(await harness.wait { harness.exitCode != nil })
-            #expect(harness.exitCode == 3)
+            expectEqual(harness.exitCode, 3)
             #expect(harness.text.contains("bye"))
             let child = try #require(harness.spawner.children.first)
             #expect(child.reaped)
@@ -388,11 +399,11 @@ struct PTYProcessTests {
         try await harness.run { harness in
             _ = try await harness.open()
             #expect(await harness.wait { harness.exitCode != nil })
-            #expect(harness.exitCode == 7)
-            #expect(harness.events.last == .exit(7))
-            #expect(harness.events.filter { $0 != .data }.count == 1)
+            expectEqual(harness.exitCode, 7)
+            expectEqual(harness.events.last, .exit(7))
+            expectEqual(harness.events.filter { $0 != .data }.count, 1)
             let expected = (1...100_000).map { "line \($0)" } + ["last"]
-            #expect(harness.text.split(separator: "\n").map(String.init) == expected)
+            expectEqual(harness.text.split(separator: "\n").map(String.init), expected)
         }
     }
 
@@ -403,10 +414,12 @@ struct PTYProcessTests {
         try await harness.run { harness in
             _ = try await harness.open()
             #expect(await harness.wait { harness.exitCode != nil })
-            #expect(harness.exitCode == 0)
-            #expect(harness.text.split(separator: "\n").map(String.init) == (1...20_000).map {
-                "line \($0)"
-            })
+            expectEqual(harness.exitCode, 0)
+            expectEqual(
+                harness.text.split(separator: "\n").map(String.init),
+                (1...20_000).map {
+                    "line \($0)"
+                })
             #expect(harness.chunkSizes.allSatisfy { $0 <= PTYAttach.drainLimit })
         }
     }
@@ -426,10 +439,10 @@ struct PTYProcessTests {
             _ = try await harness.open()
             try #require(await harness.waitFor("ready"), "The script did not start.")
             let bytes = (0..<1_048_576).map { UInt8(0x21 + $0 % 94) }
-            #expect(harness.attach?.write(bytes) == true)
+            expectEqual(harness.attach?.write(bytes), true)
             #expect(await harness.waitFor("done"))
             let out = FileManager.default.contents(atPath: harness.folder.appending("out"))
-            #expect(out == Data(bytes))
+            expectEqual(out, Data(bytes))
         }
     }
 
@@ -442,17 +455,16 @@ struct PTYProcessTests {
             let script = harness.folder.appending("attach")
             let noFolder = PTYError(
                 message: "Cannot start \(script) in \(missing): No such file or directory.")
+            harness.spawner.use(arguments: nil, directory: missing)
             await #expect(throws: noFolder) {
                 try await harness.manager.open(
-                    .test(Harness.view, shortId: "5a0e0001", directory: missing), size: size)
+                    .test(Harness.view, shortId: "5a0e0001"), size: size)
             }
             let other = PTYManager(
                 claude: ClaudeRunner(path: missing, baseEnvironment: [:], runner: NoRunner()))
             let noProgram = PTYError(message: "Cannot start \(missing): No such file or directory.")
             await #expect(throws: noProgram) {
-                try await other.open(
-                    .test(Harness.view, shortId: "5a0e0001", directory: harness.folder.path),
-                    size: size)
+                try await other.open(.test(Harness.view, shortId: "5a0e0001"), size: size)
             }
             #expect(harness.manager.attach(Harness.view) == nil)
             #expect(other.attach(Harness.view) == nil)
@@ -477,20 +489,20 @@ struct PTYProcessTests {
             let child = pid
             var buffers = SystemProcessInspector.Buffers()
             let entry = SystemProcessInspector.entry(of: child, buffers: &buffers)
-            #expect(entry == ProcessEntry(ppid: getpid(), comm: "/bin/sh"))
+            expectEqual(entry, ProcessEntry(ppid: getpid(), comm: "/bin/sh"))
             let inspector = SystemProcessInspector()
             let me = getpid()
             let read = await inspector.terminalApps(of: [child, me])
-            #expect(Set(read.apps.keys).union(read.noApp) == [child, me])
-            #expect(read.apps[child] == read.apps[me])
+            expectEqual(Set(read.apps.keys).union(read.noApp), [child, me])
+            expectEqual(read.apps[child], read.apps[me])
             let device = try #require(await inspector.terminalDevice(of: child))
             #expect(device.hasPrefix("/dev/ttys"))
             let start = await inspector.terminalSize(ofDevice: device)
-            #expect(start == TerminalSize(cols: 77, rows: 21))
+            expectEqual(start, TerminalSize(cols: 77, rows: 21))
             let reader = SessionSizeReader(inspector: inspector)
-            #expect(await reader.read(pid: child) == TerminalSize(cols: 77, rows: 21))
+            await expectEqual(reader.read(pid: child), TerminalSize(cols: 77, rows: 21))
             harness.attach?.resize(TerminalSize(cols: 90, rows: 30))
-            #expect(await reader.read(pid: child) == TerminalSize(cols: 90, rows: 30))
+            await expectEqual(reader.read(pid: child), TerminalSize(cols: 90, rows: 30))
         }
     }
 
@@ -510,9 +522,9 @@ struct PTYProcessTests {
             let me = getpid()
             let clients = await inspector.attachClients(own: 0)
             let found = try #require(clients.first { $0.pid == child })
-            #expect(found.argument == .idStart("5a0e0001"))
-            #expect(found.started == (await inspector.identity(of: child))?.started)
-            #expect(found.app == (await inspector.terminalApps(of: [me])).apps[me])
+            expectEqual(found.argument, .idStart("5a0e0001"))
+            expectEqual(found.started, (await inspector.identity(of: child))?.started)
+            expectEqual(found.app, (await inspector.terminalApps(of: [me])).apps[me])
             let own = await inspector.attachClients(own: me)
             #expect(!own.contains { $0.pid == child })
         }
@@ -554,9 +566,9 @@ struct PTYFlowControlTests {
                 code = exit
             }
         }
-        #expect(code == 0)
-        #expect(received == size + 3)
-        #expect(last == Array("end".utf8))
+        expectEqual(code, 0)
+        expectEqual(received, size + 3)
+        expectEqual(last, Array("end".utf8))
         #expect(!process.isPaused)
     }
 }
@@ -568,10 +580,10 @@ struct ByteQueueTests {
         var queue = ByteQueue()
         for chunk in 0..<1_000 { queue.append([UInt8(truncatingIfNeeded: chunk)]) }
         queue.append([])
-        #expect(queue.count == 1_000)
+        expectEqual(queue.count, 1_000)
         var out: [UInt8] = []
         while !queue.isEmpty { out += queue.take(7) }
-        #expect(out == (0..<1_000).map { UInt8(truncatingIfNeeded: $0) })
+        expectEqual(out, (0..<1_000).map { UInt8(truncatingIfNeeded: $0) })
         #expect(queue.take(5).isEmpty)
     }
 
@@ -579,11 +591,11 @@ struct ByteQueueTests {
         var queue = ByteQueue()
         queue.append([1, 2, 3, 4, 5])
         queue.append([6, 7])
-        #expect(queue.take(2) == [1, 2])
-        #expect(queue.take(4) == [3, 4, 5, 6])
+        expectEqual(queue.take(2), [1, 2])
+        expectEqual(queue.take(4), [3, 4, 5, 6])
         queue.append([8])
-        #expect(queue.count == 2)
-        #expect(queue.take(10) == [7, 8])
+        expectEqual(queue.count, 2)
+        expectEqual(queue.take(10), [7, 8])
         #expect(queue.isEmpty)
         #expect(queue.take(0).isEmpty)
     }

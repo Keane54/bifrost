@@ -37,7 +37,8 @@
 // that's gone has: a file taken in with a build's start is one that build read. A missing path is
 // one the build looked for and didn't find, so being gone is no change for it, and it only counts
 // when a stand-in for it changed after the build began. The out folder is never looked into or
-// watched, so a publication never looks like an edit.
+// watched, so a publication never looks like an edit, and all a look asks of it is whether its
+// record is still there.
 //
 // A look costs an lstat a file on the main thread, and each file holds a kqueue descriptor.
 // Measured under --bench, 35 files take 1.4 ms a look and 2,000 files 12.7 ms, about 31 ms of CPU
@@ -61,6 +62,10 @@ export interface WatchSet {
   // ../shared/labels can be for labels.ts. One appearing, or a folder on the way to it, is a
   // change.
   readonly missing?: readonly string[]
+  // A file that's only a change when it goes, wherever it is: the record the out folder keeps of
+  // its publication, so a build follows when somebody deletes the folder. Nothing watches it, so
+  // it's found at the next look.
+  readonly kept?: string
 }
 
 export interface WatchOptions {
@@ -228,6 +233,8 @@ export function watchModule(
   const counts = { looks: 0, hints: 0 }
   let set: WatchSet = { files: [], folders: [], never: [] }
   let never = new Set<string>()
+  // Whether the kept file was there at the last look.
+  let wasKept = false
   // The last snapshot of every watched path, a missing one's as its stand-ins' signatures.
   const snapshot = new Map<string, string | null>()
   // Files and folders taken in since the last look, with the time a change has to come after to
@@ -441,6 +448,11 @@ export function watchModule(
       }
     }
     for (const path of snapshot.keys()) if (!now.has(path)) changed.push(path)
+    if (set.kept !== undefined) {
+      const isKept = lookAt(set.kept) !== null
+      if (wasKept && !isKept) changed.push(set.kept)
+      wasKept = isKept
+    }
     snapshot.clear()
     for (const [path, signed] of now) snapshot.set(path, signed)
     joining.clear()
@@ -461,6 +473,7 @@ export function watchModule(
       folders: [...next.folders],
       never: [...next.never],
       missing: [...missingOf(next)],
+      ...(next.kept === undefined ? {} : { kept: next.kept }),
     }
     never = new Set(next.never)
     for (const file of set.files) if (!files.has(file)) joining.set(file, since)

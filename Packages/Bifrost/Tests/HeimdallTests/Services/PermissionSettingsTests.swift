@@ -73,7 +73,7 @@ struct PermissionSettingsTests {
     // A core on heimdall.json as it's written here, as Bifrost's next launch would be.
     private func launch(_ rig: CoreRig, _ module: ModuleEntry) async -> HeimdallCore {
         let core = rig.anotherCore()
-        core.listed = { $0 == module.id ? module : nil }
+        core.lists.list(module)
         await core.waitForOpen()
         return core
     }
@@ -95,10 +95,10 @@ struct PermissionSettingsTests {
         var store = await open(folder.url)
         await ended(store.addDiscussSession("session"))
         let cap = #""llm-jobs":{"dailyCap":5,"model":null,"suggests":null}"#
-        #expect(
-            try written(folder.url)
-                == StoreText.json(
-                    record([], removed: ["slack-read"], settings(cap, noSlack))))
+        try expectEqual(
+            written(folder.url),
+            StoreText.json(
+                record([], removed: ["slack-read"], settings(cap, noSlack))))
         for _ in 0..<2 {
             let read = store.record("demo")
             #expect(read.grants.allowed.isEmpty && read.channels.isEmpty && read.hosts == nil)
@@ -123,9 +123,9 @@ struct PermissionSettingsTests {
         try StoreText.writeGrants(["demo": text], in: folder.url)
         let store = await open(folder.url)
         await ended(store.update("demo") { $0.jobsToday = 1 })
-        #expect(
-            try written(folder.url)
-                == StoreText.json(text).setting(["jobsToday"], to: 1))
+        try expectEqual(
+            written(folder.url),
+            StoreText.json(text).setting(["jobsToday"], to: 1))
         let read = store.record("demo")
         #expect(read.channels == ["C0123ABCD"] && read.hosts == ["example.com", "b.example"])
         #expect(read.dailyCap == 5 && read.model == .opus)
@@ -159,7 +159,7 @@ struct PermissionSettingsTests {
         let left = on
             ? record(["notify"], settings())
             : record(["notify"], removed: ["slack-read"], settings(slack))
-        #expect(try written(support) == StoreText.json(left))
+        try expectEqual(written(support), StoreText.json(left))
     }
 
     enum Lost: CaseIterable { case withdrawn, dropped }
@@ -243,17 +243,17 @@ struct PermissionSettingsTests {
         let store = await open(folder.url)
         let read = store.record("demo")
         #expect(!read.keepsChannels)
-        #expect(read.hosts == ["example.com", "b.example"])
+        expectEqual(read.hosts, ["example.com", "b.example"])
         #expect(read.dailyCap == 5 && read.model == .opus)
-        #expect(read.suggests == JobSuggestion(dailyCap: 20))
+        expectEqual(read.suggests, JobSuggestion(dailyCap: 20))
         await ended(store.addDiscussSession("session"))
-        #expect(try written(folder.url) == StoreText.json(text))
+        try expectEqual(written(folder.url), StoreText.json(text))
         await ended(store.update("demo") { $0.jobsToday = 1 })
-        #expect(
-            try written(folder.url)
-                == StoreText.json(record(everything, settings(jobs, links, noSlack)))
+        try expectEqual(
+            written(folder.url),
+            StoreText.json(record(everything, settings(jobs, links, noSlack)))
                 .setting(["jobsToday"], to: 1))
-        #expect(await open(folder.url).record("demo") == store.record("demo"))
+        await expectEqual(open(folder.url).record("demo"), store.record("demo"))
     }
 
     // An older Bifrost Dev build that opens the new shape can't see the settings, so it keeps them
@@ -277,8 +277,8 @@ struct PermissionSettingsTests {
         #expect(read.dailyCap == cap && read.model == .opus)
         await ended(store.update("demo") { $0.jobsToday = 1 })
         let saved = try #require(written(folder.url)?.object)
-        #expect(Set(saved.keys) == ["grants", "jobDay", "jobsToday", "settings"])
-        #expect(await open(folder.url).record("demo") == store.record("demo"))
+        expectEqual(Set(saved.keys), ["grants", "jobDay", "jobsToday", "settings"])
+        await expectEqual(open(folder.url).record("demo"), store.record("demo"))
     }
 
     // What the last build with loose settings really left after the user unticked a channel and set
@@ -292,12 +292,12 @@ struct PermissionSettingsTests {
             + #","channels":["C0123ABCD"],"dailyCap":3,"hosts":null,"model":null,"suggests":null"#
         try StoreText.writeGrants(["demo": record(everything, written)], in: folder.url)
         let read = await open(folder.url).record("demo")
-        #expect(read.grants.allowed == [.notify, .jobs, .slackRead, .openLinks])
+        expectEqual(read.grants.allowed, [.notify, .jobs, .slackRead, .openLinks])
         #expect(!read.keepsChannels && read.dailyCap == 3 && read.hosts == nil)
         let links = PermissionCase.entry("open-links", #","hosts":["example.com"]"#)
         let demo = try ModuleManifest.parse(moduleBytes(entries: [links]).manifest).get()
-        #expect(read.allowedHosts(in: demo) == [])
-        #expect(read.unapproved(in: demo, standardCap: 50) == [.openLinks])
+        expectEqual(read.allowedHosts(in: demo), [])
+        expectEqual(read.unapproved(in: demo, standardCap: 50), [.openLinks])
     }
 
     // Settings written by hand under a permission the user hasn't answered are nobody's, so they
@@ -314,8 +314,8 @@ struct PermissionSettingsTests {
         let store = await open(folder.url)
         #expect(store.record("demo").channels.isEmpty && store.record("demo").hosts == nil)
         #expect(store.record("demo").model == nil && store.record("demo").suggests == nil)
-        #expect(
-            store.record("both").channels == (fields == loose ? [] : ["C0123ABCD", "C0456EFGH"]))
+        expectEqual(
+            store.record("both").channels, (fields == loose ? [] : ["C0123ABCD", "C0456EFGH"]))
         #expect(!store.record("both").grants.allowed.contains(.slackRead))
         await ended(store.update("demo") { $0.jobsToday = 1 })
         let saved = try #require(written(folder.url)?.object?["settings"]?.object)
@@ -340,9 +340,9 @@ struct PermissionSettingsTests {
         defer { folder.remove() }
         try StoreText.writeGrants(["demo": record(everything, fields)], in: folder.url)
         let read = await open(folder.url).record("demo")
-        #expect(read.grants.allowed == [.notify, .jobs, .slackRead, .openLinks])
+        expectEqual(read.grants.allowed, [.notify, .jobs, .slackRead, .openLinks])
         #expect(!read.keepsChannels && read.hosts == [] && read.dailyCap == 1)
-        #expect(read.reach.settings[.jobs]?.cap == 1)
+        expectEqual(read.reach.settings[.jobs]?.cap, 1)
     }
 
     // MARK: A disk that refuses the write
@@ -420,7 +420,7 @@ struct PermissionSettingsTests {
             return
         }
         let fields = try #require(place as? any SettingFields)
-        #expect(Set(narrowed.keys) == fields.names)
+        expectEqual(Set(narrowed.keys), fields.names)
         for (name, changes) in narrowed {
             for change in changes {
                 let (before, after) = (
@@ -440,7 +440,7 @@ struct PermissionSettingsTests {
         async throws
     {
         let edit = Self.narrowing(permission)
-        #expect((edit == nil) == (permission.setting == nil))
+        expectEqual((edit == nil), (permission.setting == nil))
         guard let edit, permission != .slackRead || fields != loose else { return }
         let folder = try TemporaryFolder()
         defer { folder.remove() }
@@ -450,8 +450,8 @@ struct PermissionSettingsTests {
         let store = await open(folder.url, steps: saves.steps)
         store.update("demo", edit)
         #expect(await waitUntil { store.taken["demo"]?.state == .unsaved })
-        #expect(store.taken["demo"]?.permissions == [permission])
-        #expect(try written(folder.url) == StoreText.json(text))
+        expectEqual(store.taken["demo"]?.permissions, [permission])
+        try expectEqual(written(folder.url), StoreText.json(text))
 
         let next = await open(folder.url).record("demo")
         #expect(next.grants.allowed.isEmpty && !next.keepsChannels && next.hosts == nil)
@@ -459,7 +459,7 @@ struct PermissionSettingsTests {
 
         saves.letThrough()
         await store.retryNow()
-        #expect(await open(folder.url).record("demo") == store.record("demo"))
+        await expectEqual(open(folder.url).record("demo"), store.record("demo"))
     }
 
     // A channel left out just after slack-read went back on stays out when neither change reached

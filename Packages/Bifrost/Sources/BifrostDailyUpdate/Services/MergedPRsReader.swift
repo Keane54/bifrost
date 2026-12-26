@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 
 // Reads the merged PRs of the user (MergedPRs) through gh.

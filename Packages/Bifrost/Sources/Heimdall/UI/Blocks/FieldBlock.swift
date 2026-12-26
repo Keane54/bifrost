@@ -168,13 +168,20 @@ final class ModuleTextField: NSTextField, NSTextFieldDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    // Starts the field on a node, with the module's value or else its defaultValue, and takes
-    // that value and valueSeq as seen.
+    // Starts the field on a node, with what the person had typed when the module has no value or
+    // only one from before it, and otherwise with the module's value or its defaultValue. The
+    // value and valueSeq count as seen either way.
     func start(node: MirrorNode, value: String?, valueSeq: Int?) {
         self.node = node
         seen = ModuleValue(text: value, seq: valueSeq)
         held = nil
-        show(value ?? node.string("defaultValue") ?? "")
+        let isOlder = value == nil || valueSeq.map { $0 < node.typedSeq } == true
+        if let typed = node.typed, isOlder {
+            show(typed)
+        } else {
+            node.typed = nil
+            show(value ?? node.string("defaultValue") ?? "")
+        }
     }
 
     // A value and valueSeq from the module. Only a pair the field hasn't seen is a new value, and
@@ -208,6 +215,7 @@ final class ModuleTextField: NSTextField, NSTextFieldDelegate {
         switch decision {
         case .apply:
             held = nil
+            node.typed = nil
             show(text)
         case .hold:
             held = value
@@ -217,12 +225,14 @@ final class ModuleTextField: NSTextField, NSTextFieldDelegate {
     }
 
     // Puts a value in the field, cut to maxLength. While the field is editing it goes in through
-    // the editor, as a change the editor can undo, with the caret at the end.
+    // the editor, as a change the editor can undo, with the caret as far from the end as it was.
     private func show(_ text: String) {
         let fitted = FieldText.cut(text[...], to: maxLength)
         known = fitted
         if let editor = currentEditor() as? NSTextView {
-            if editor.string != fitted { replace(fitted, caret: fitted.utf16.count, in: editor) }
+            guard editor.string != fitted else { return }
+            let fromEnd = editor.string.utf16.count - NSMaxRange(editor.selectedRange())
+            replace(fitted, caret: FieldText.caret(in: fitted, fromEnd: fromEnd), in: editor)
         } else if stringValue != fitted {
             stringValue = fitted
         }
@@ -280,8 +290,10 @@ final class ModuleTextField: NSTextField, NSTextFieldDelegate {
         }
     }
 
-    // The next seq goes on the node, so it outlives this view if the list drops the row.
+    // The text and the next seq go on the node, so they outlive this view when the panel hides or
+    // the list drops the row.
     private func sendChange(_ text: String) {
+        node.typed = text
         guard let handler = node.handler("onChange") else { return }
         node.typedSeq += 1
         events.send(ModuleEvent(handler: handler, value: .string(text), seq: node.typedSeq))

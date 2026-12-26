@@ -1,5 +1,6 @@
-// CLAUDE.md's map of the module system, held to the repo, so a folder that's new, moved or gone
-// can't leave the map behind. It checks the names in the map only, never what it says about them.
+// The map of the module system in docs/module-framework.md, held to the repo, so a folder that's
+// new, moved or gone can't leave the map behind. It checks the names in the map only, never what it
+// says about them.
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -9,7 +10,7 @@ import { expect, test } from 'vitest'
 const repo = join(import.meta.dirname, '..', '..')
 
 const heading = '## The module system\n'
-const text = readFileSync(join(repo, 'CLAUDE.md'), 'utf8')
+const text = readFileSync(join(repo, 'docs/module-framework.md'), 'utf8')
 const map = text.slice(text.indexOf(heading)).slice(heading.length).split('\n## ')[0] ?? ''
 
 // Every name in backticks that's a path, such as modules/protocol, and not a command.

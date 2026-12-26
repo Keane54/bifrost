@@ -240,12 +240,12 @@ struct OverviewSettingsPanelTests {
         let s = try await shown(rows: rows)
         let p = s.parts
         let view = try s.view
-        expectEqual(view.filterGroups.map(\.title), ["States", "Kinds", "Boxes", "Watchlist"])
+        expectEqual(view.filterGroups.map(\.title), ["States", "Kinds", "Alerts", "Watchlist"])
         expectEqual(
             view.filterGroups.map { $0.items.map(\.label) },
             [
                 ["Working", "Alert", "Error", "Idle", "Parked"], ["Owned", "External"],
-                ["Only rows with a box"], ["Only watched sessions"],
+                ["Only alerts"], ["Only watched sessions"],
             ])
         expectEqual(
             view.filterGroups.map { $0.items.map(\.on) },

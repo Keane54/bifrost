@@ -31,6 +31,7 @@ import { maxMarksPerCharacter } from '../../framework/src/testing/call-args.ts'
 import { hiddenRanges } from '../../framework/src/text.ts'
 import {
   badNameText,
+  madeNameText,
   moduleManifest,
   nameRules,
   reservedNameText,
@@ -127,7 +128,8 @@ test('theIdComesFromTheFolderName', async t => {
 // as they are, its manifest under the module's own id and name, and what it does in the README,
 // without the front matter only inspect reads. Everything else is the same whichever it is.
 test('aStarterIsItsRecipeUnderTheModulesOwnName', async t => {
-  assert.deepEqual(starters, ['minimal', 'notes'])
+  assert.equal(starters[0], 'minimal')
+  assert.deepEqual([...starters].sort(), readdirSync(recipes).sort())
   const root = tempFolder(t)
   const files: string[][] = []
   for (const starter of starters) {
@@ -140,6 +142,8 @@ test('aStarterIsItsRecipeUnderTheModulesOwnName', async t => {
       assert.equal(copied, readFileSync(join(recipe, file), 'utf8'), `${starter}: ${file}`)
     }
     const theirs = readJSON(join(recipe, 'bifrost-module.json'))
+    // The panel gets the module's name, which two of them couldn't share.
+    assert.equal(theirs.panels.length, 1, starter)
     const manifest = readJSON(join(folder, 'bifrost-module.json'))
     const panels = [{ ...theirs.panels[0], title: 'My module' }]
     assert.deepEqual(manifest, { ...theirs, id: 'my-module', name: 'My module', panels })
@@ -150,12 +154,15 @@ test('aStarterIsItsRecipeUnderTheModulesOwnName', async t => {
     assert.ok(about !== '' && readme.startsWith(`# My module\n\n${about}`), readme)
     assert.doesNotMatch(readme, /\{\{|^summary:/m)
   }
-  assert.deepEqual(files[0], files[1])
+  for (const each of files) assert.deepEqual(each, files[0])
 
   const folder = join(root, 'other')
   await assert.rejects(
-    scaffold({ folder, framework: '1.4.0', starter: 'slack-reader' }),
-    refusal('There\'s no starter called "slack-reader", so pick minimal or notes.'),
+    scaffold({ folder, framework: '1.4.0', starter: 'calendar' }),
+    refusal(
+      'There\'s no starter called "calendar", so pick one of minimal, notes, monitor, ' +
+        'service-watch, slack-reader.',
+    ),
   )
   assert.equal(existsSync(folder), false)
 })
@@ -233,6 +240,55 @@ test('aFolderWithFilesIsRefused', async t => {
   const empty = join(root, 'empty-module')
   mkdirSync(empty)
   await scaffold({ folder: empty, framework: '1.4.0' })
+
+  // So is a repo that's just been cloned, which only looks empty.
+  const cloned = join(root, 'cloned-module')
+  mkdirSync(join(cloned, '.git'), { recursive: true })
+  for (const file of ['.DS_Store', '.git/HEAD']) writeFileSync(join(cloned, file), 'as it was')
+  await scaffold({ folder: cloned, framework: '1.4.0' })
+  assert.equal(readFileSync(join(cloned, '.git/HEAD'), 'utf8'), 'as it was')
+  assert.ok(existsSync(join(cloned, 'bifrost-module.json')))
+})
+
+// GitHub never runs the release workflow of a module inside another repo, and never says so.
+test('aModuleInsideAnotherRepoIsToldItNeedsItsOwn', t => {
+  const out = tempFolder(t)
+  mkdirSync(join(out, 'app', '.git'), { recursive: true })
+  mkdirSync(join(out, 'own', '.git'), { recursive: true })
+  const said = (folder: string) => {
+    const done = runMain([folder, '--framework', 'x'], out)
+    assert.equal(done.status, 0, done.stderr)
+    return done.stdout
+  }
+  const about = /is inside the Git repo at .*\/app, and GitHub only runs the workflows at the top/
+  assert.match(said('app/modules/hello-module'), about)
+  assert.doesNotMatch(said('own'), /Git repo/)
+})
+
+// An older Node has to get as far as the text about it, so nothing it hasn't got can be used as the
+// files load. This one is told it's older, and import.meta.dirname came in 20.11.
+test('anOldNodeIsToldWhichOneItNeeds', t => {
+  const out = tempFolder(t)
+  const before = join(out, 'before.mjs')
+  writeFileSync(
+    before,
+    `import { registerHooks } from 'node:module'
+Object.defineProperty(process, 'versions', { value: { ...process.versions, node: '20.10.0' } })
+registerHooks({
+  load(url, context, next) {
+    const loaded = next(url, context)
+    if (!url.startsWith('file:')) return loaded
+    // On a line of its own, after the one that names Node in a command.
+    const [, first, rest] = /^(#!.*\\n)?([^]*)$/.exec(String(loaded.source))
+    return { ...loaded, source: \`\${first ?? ''}delete import.meta.dirname\\n\${rest}\` }
+  },
+})
+`,
+  )
+  const args = ['--import', before, main, 'hello-module', '--framework', 'x']
+  const done = spawnSync(process.execPath, args, { cwd: out, encoding: 'utf8' })
+  assert.equal(done.stderr, 'create-module needs Node 26.13 or later, and this is 20.10.0.\n')
+  assert.equal(done.status, 1)
 })
 
 test('aFolderInsideABifrostCheckoutIsRefused', async t => {
@@ -347,7 +403,8 @@ test('aNameBifrostWouldRefuseIsRefusedFirst', async t => {
 })
 
 // A name Bifrost's side bar uses is refused with Bifrost's text naming the side bar's spelling,
-// whether it's passed with --name or made from the id, and nothing's written.
+// when it's passed with --name. Nobody typed one that's made from the id, so that text says where
+// it came from and how to give another. Nothing's written either way.
 test('aBuiltInPanelNameIsRefused', async t => {
   const root = tempFolder(t)
   const folder = join(root, 'hello-module')
@@ -362,8 +419,9 @@ test('aBuiltInPanelNameIsRefused', async t => {
   const fromID = join(root, 'event-log')
   await assert.rejects(
     scaffold({ folder: fromID, framework: '1.4.0' }),
-    refusal(reservedNameText('Event log')),
+    refusal(madeNameText('event-log', 'Event log')),
   )
+  assert.match(madeNameText('event-log', 'Event log'), /"event-log".*"Event log".*--name/)
   assert.equal(existsSync(fromID), false)
   assert.equal(reservedNameText('Settings'), new ManifestError('reservedName', 'Settings').message)
 
@@ -473,7 +531,7 @@ test('theScaffoldsRulesAgreeWithTheFramework', async t => {
     'Re\u{200C}views',
     'New\u{2800}session',
     'Settings sync',
-    'Daily update - Not sent yet',
+    'Daily update - not sent',
     'Reviews \u{2013} mine',
     'Launch\u{2212}pad',
     'Reviews 2 - mine',
@@ -499,7 +557,7 @@ test('theScaffoldsRulesAgreeWithTheFramework', async t => {
   // Some of each, so the two can't agree by both taking everything or nothing.
   assert.ok(taken.includes(true) && taken.includes(false))
   assert.equal(await scaffoldTakes('demo-module', 'Heimdall'), false)
-  assert.equal(await scaffoldTakes('demo-module', 'Daily update - Not sent yet'), false)
+  assert.equal(await scaffoldTakes('demo-module', 'Daily update - not sent'), false)
   assert.equal(await scaffoldTakes('demo-module', 'Settings-sync'), true)
   assert.equal(await scaffoldTakes('hello-module', 'Hello module'), true)
 })
@@ -558,6 +616,7 @@ test('theScaffoldPinsTheWorkspacesVersions', async t => {
   assert.deepEqual(made.engines, { node: '>=26.13' })
   assert.deepEqual(made.scripts, {
     build: 'bifrost-module build',
+    dev: 'bifrost-module dev',
     test: 'bifrost-module build && bifrost-module test',
     typecheck: 'tsc --noEmit',
     lint: 'biome check',
@@ -605,7 +664,9 @@ test('theCommandMakesTheModuleAndSaysWhatsNext', t => {
   assert.equal(
     done.stdout,
     'Made Hello module in hello-module. Next, cd into it and run pnpm install, pnpm test and ' +
-      'pnpm build, then load its dist folder in Bifrost Dev with Developer mode on.\n' +
+      'pnpm build, then load its dist folder in Bifrost with Developer mode on.\n' +
+      'After that, pnpm dev builds it again each time you save, and pnpm exec bifrost-module ' +
+      'inspect guide lists the guides.\n' +
       'Once pnpm install has run, commit pnpm-lock.yaml too, as the release workflow installs ' +
       'from it.\n',
   )
@@ -633,8 +694,8 @@ test('theCommandMakesTheModuleAndSaysWhatsNext', t => {
 test('theCommandPrintsItsUsageForAnythingElse', t => {
   const out = tempFolder(t)
   const usage =
-    'Usage: pnpm create @bifrost-modules/module <folder> [--starter minimal|notes] ' +
-    '[--id <id>] [--name <name>]\n'
+    'Usage: pnpm create @bifrost-modules/module <folder> ' +
+    '[--starter minimal|notes|monitor|service-watch|slack-reader] [--id <id>] [--name <name>]\n'
   for (const args of [[], ['one', 'two'], ['hello-module', '--force'], ['hello-module', '--id']]) {
     const done = runMain(args, out)
     assert.deepEqual([done.status, done.stderr, done.stdout], [2, usage, ''], args.join(' '))

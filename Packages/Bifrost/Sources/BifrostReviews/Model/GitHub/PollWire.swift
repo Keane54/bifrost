@@ -203,14 +203,17 @@ struct CheckWire: Decodable {
                 slug = try decoder.container(keyedBy: AnyKey.self).lenient("slug")
             }
         }
+        struct Workflow: Decodable { var name: String? }
         struct Run: Decodable {
             var databaseId: Int?
             var createdAt: String?
+            var workflow: Workflow?
 
             init(from decoder: any Decoder) throws {
                 let fields = try decoder.container(keyedBy: AnyKey.self)
                 databaseId = fields.lenient("databaseId")
                 createdAt = fields.lenient("createdAt")
+                workflow = fields.lenient("workflow")
             }
         }
         var app: App?
@@ -315,6 +318,7 @@ struct PullRequestWire: Decodable {
         var squashMergeAllowed: Bool?
         var mergeCommitAllowed: Bool?
         var rebaseMergeAllowed: Bool?
+        var viewerPermission: String?
 
         init(from decoder: any Decoder) throws {
             let fields = try decoder.container(keyedBy: AnyKey.self)
@@ -322,12 +326,14 @@ struct PullRequestWire: Decodable {
             squashMergeAllowed = fields.lenient("squashMergeAllowed")
             mergeCommitAllowed = fields.lenient("mergeCommitAllowed")
             rebaseMergeAllowed = fields.lenient("rebaseMergeAllowed")
+            viewerPermission = fields.lenient("viewerPermission")
         }
     }
     struct Commits: Decodable {
         struct Node: Decodable { var commit: HeadCommitWire? }
         var nodes: [Lenient<Node>]?
     }
+    var id: String?
     var number: Int?
     var title: String?
     var isDraft: Bool?
@@ -500,7 +506,9 @@ extension PullRequestWire {
             truncatedThreads: threadCut,
             truncatedReviews: reviews.mayLack(asked: mine) || latestOpinionatedReviews.mayLack(),
             truncatedComments: comments.mayLack(asked: mine), truncatedChecks: headChecks.cut,
-            mergeStatus: merge?.status, mergeSettings: merge?.settings)
+            mergeStatus: merge?.status, mergeSettings: merge?.settings,
+            canWrite: Self.writers.contains(baseRepository?.viewerPermission ?? ""),
+            hasMoreThreads: reviewThreads.mayLack(asked: mine), id: id.flatMap(NodeID.init))
     }
 
     // What the Merge button reads of a PR of the user: GitHub's merge status and the merge
@@ -648,6 +656,8 @@ extension PullRequestWire {
     }
 
     private static let failedStates: Set<String> = ["FAILURE", "ERROR"]
+    // The permissions that let somebody merge.
+    private static let writers: Set<String> = ["ADMIN", "MAINTAIN", "WRITE"]
     // The time that a missing or bad time gives.
     static let never = Date(timeIntervalSince1970: 0)
 
@@ -694,7 +704,7 @@ extension CheckWire {
                 url: Self.address(detailsUrl),
                 began: PullRequestWire.date(
                     checkSuite?.workflowRun?.createdAt ?? startedAt ?? checkSuite?.createdAt),
-                passedAs: passedAs)
+                passedAs: passedAs, workflow: checkSuite?.workflowRun?.workflow?.name)
         case "StatusContext":
             if context == nil { faults.add(.statusContext) }
             return HeadCheck(

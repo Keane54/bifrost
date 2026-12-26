@@ -20,19 +20,19 @@ struct SkillExportWriterTests {
         let writer = SkillExportWriter(layout: layout)
         try await writer.write(boardSettings())
         let path = layout.exportFile.path(percentEncoded: false)
-        #expect(mode(of: path) == 0o600)
-        #expect(mode(of: layout.folder.path(percentEncoded: false)) == 0o700)
+        expectEqual(mode(of: path), 0o600)
+        expectEqual(mode(of: layout.folder.path(percentEncoded: false)), 0o700)
         let data = try Data(contentsOf: layout.exportFile)
         let fields = try #require(try JSONDecoder().decode(JSONValue.self, from: data).object)
-        #expect(Set(fields.keys) == ["version", "areas", "format", "mergedPrs", "source", "you"])
-        #expect(fields["source"]?.object?["server"] == "board")
+        expectEqual(Set(fields.keys), ["version", "areas", "format", "mergedPrs", "source", "you"])
+        expectEqual(fields["source"]?.object?["server"], "board")
         // A later write replaces the file.
         try await writer.write(.defaults)
         let again = try JSONDecoder().decode(
             JSONValue.self, from: Data(contentsOf: layout.exportFile))
-        #expect(again.object?["source"]?.object?["server"] == .null)
-        #expect(again.object?["areas"] == [])
-        #expect(mode(of: path) == 0o600)
+        expectEqual(again.object?["source"]?.object?["server"], .null)
+        expectEqual(again.object?["areas"], [])
+        expectEqual(mode(of: path), 0o600)
     }
 
     // A file at the place of the folder: the write fails with the folder in the error.

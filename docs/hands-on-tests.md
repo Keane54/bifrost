@@ -390,7 +390,7 @@ one. What opens can depend on the default apps of your Mac.
   other rows. When Claude Code has the session, a few seconds later, the real row should take its
   place, and a few seconds after that the row should be selected with its chat open. Then start
   one in a new empty folder that Claude Code has never been trusted in, with a prompt: the row
-  should change to "Trust needed" and the trust panel should open with Claude Code's own question.
+  should change to "Requires trust" and the trust panel should open with Claude Code's own question.
   Accept it: the panel should close by itself and the session should start with your prompt. Do the
   same in another new folder and close the panel instead: the row should go, the error line should
   say "<name> didn't start." with the trust reason, and New session should still have your prompt.
@@ -554,10 +554,9 @@ one. What opens can depend on the default apps of your Mac.
 ## Alerts
 
 - [ ] Run Bifrost Dev on your real home, click into another app, and let a session that Bifrost
-  started finish its turn. A notification titled with the session's name should say "Claude
-  finished its turn.", and the very first one should ask whether Bifrost Dev may send
-  notifications. Allow it, then click the notification: the window should come to the front and
-  the session's chat should open.
+  started finish its turn. A notification titled with the session's name should say "Finished", and
+  the very first one should ask whether Bifrost Dev may send notifications. Allow it, then click the
+  notification: the window should come to the front and the session's chat should open.
 - [ ] Close the main window, then let a session that Bifrost started need you, for example at a
   permission prompt. Click the notification: the window should open and then the session's chat,
   once.
@@ -570,21 +569,20 @@ one. What opens can depend on the default apps of your Mac.
   the session need you again after it works: that gives a new sound and a new notification.
   ([alerts A7](ports/alerts/DELIBERATE-DIFFERENCES.md))
 - [ ] With Live details on, ask a session to start a background agent that reports back after a
-  minute or so, then click into another app. Your prompt's finished turn should give one "Claude
-  finished its turn." notification. When the agent reports back and the session finishes its extra
-  turn, the row should show its yellow box but no notification should arrive. Send the session a
-  new prompt: its finished turn should notify again. Then turn Live details off in Settings and
-  let the session finish a turn: that notifies as before.
-  ([alerts A8](ports/alerts/DELIBERATE-DIFFERENCES.md))
+  minute or so, then click into another app. Your prompt's finished turn should give one "Finished"
+  notification. When the agent reports back and the session finishes its extra turn, the row should
+  show its yellow box but no notification should arrive. Send the session a new prompt: its finished
+  turn should notify again. Then turn Live details off in Settings and let the session finish a
+  turn: that notifies as before. ([alerts A8](ports/alerts/DELIBERATE-DIFFERENCES.md))
 - [ ] Set the Escalation time in Settings > General to 1 minute. With Live details on, ask a
   `bifrost-test-` session to start a background task that runs for 5 minutes or more, such as
   `sleep 300` in the background, and click into another app while its turn finishes. You should
-  get one "Claude finished its turn." notification, then one Ping when the box turns red a minute
-  later, and nothing more while the task runs. Set the Escalation time back afterwards.
-  ([alerts A9](ports/alerts/DELIBERATE-DIFFERENCES.md))
+  get one "Finished" notification, then one Ping when the box turns red a minute later, and nothing
+  more while the task runs. Set the Escalation time back afterwards. ([alerts
+  A9](ports/alerts/DELIBERATE-DIFFERENCES.md))
 - [ ] In Settings > General, turn Notifications off and let a session finish its turn with another
-  app in front: no notification should show. Turn Red box sound off and let a session need you:
-  no sound should play.
+  app in front: no notification should show. Turn Sound for red alerts off and let a session need
+  you: no sound should play.
 - [ ] Minimise the main window, let a session that Bifrost started finish its turn with another
   app in front, and click the notification. The window should come back from the Dock, and the
   session's chat should open.
@@ -622,8 +620,8 @@ one. What opens can depend on the default apps of your Mac.
   ([usage US10](ports/usage/DELIBERATE-DIFFERENCES.md))
 - [ ] When a session or the account reaches 90 % of its 5-hour or 7-day limit, a notification
   titled like "5-hour limit at 92%" should show once for that period, also while the Bifrost
-  window has the focus. With extra usage on for your account, the title should be "Warning: extra
-  usage is on". Click it: the window should come to the front with the Usage HUD.
+  window has the focus. With extra usage on for your account, the title should be "Extra usage is
+  on". Click it: the window should come to the front with the Usage HUD.
 - [ ] With something spent on your account, compare "Extra usage" in the Usage HUD with the
   provider's usage page, the currency too. If they're out by a hundred, correct
   `ExtraUsageRules.money`.
@@ -678,8 +676,8 @@ one. What opens can depend on the default apps of your Mac.
   before letting go: the row and the line should go back, nothing should move, and Settings
   shouldn't open. Drag a row out of the panel and let go: nothing should move.
   ([panels P5](ports/panels/DELIBERATE-DIFFERENCES.md))
-- [ ] With nothing on the watchlist, the panel should say "Nothing on your watchlist yet.
-  Right-click a session and choose Add to watchlist." Is that text clear?
+- [ ] With nothing on the watchlist, the panel should say "No sessions. Right-click a session, then
+      Add to watchlist." Is that text clear?
 
 ## Reviews
 
@@ -728,27 +726,28 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
   still run. Make CI fail and pass again: no second notification. Do it once more, but submit a
   review on GitHub while CI still fails: no notification when CI passes. ([reviews
   R32](ports/reviews/DELIBERATE-DIFFERENCES.md))
-- [ ] Let Claude review a test PR until its row shows "Approval recommended" with Approve. Push a
-  new commit to the PR and wait for the next poll. The row should say "New commits" in amber, with
-  the tip "The agent reviewed an older commit. Review again to check the new changes.", a Review
-  button and no Approve. Click Review: Claude should review the new commit, and the row should show
-  its verdict with Approve again.
+- [ ] Let Huginn review a test PR until its row shows "Suggests: Approve" with Approve. Push a new
+  commit to the PR and wait for the next poll. The row should say "New commits" in amber, with the
+  tip "Huginn reviewed an older commit. Review again to check the new changes.", a Review button
+  and no Approve. Click Review: Huginn should review the new commit, and the row should show its
+  verdict with Approve again.
 - [ ] Right-click a row of the Reviews panel, then Control-click one. The Bifrost menu should open
   at the pointer with only the items that fit the row: Open on GitHub everywhere, Open session and
   Stop session while the PR has a session, Review (Try again on a failed row), Cancel review on a
   queued review, Snooze on a new request, Unsnooze on a snoozed row and Remove on a row that others
   approved. On a My PRs row it should show Open on GitHub, then Review while proposals or questions
-  are pending, Address now and Address Copilot comments while those comments wait, Try again after a
-  failed round, Cancel on a queued round and Stop session while a round runs; a PR from a fork
-  should show Open on GitHub only. Does it look and behave like the other Bifrost menus? Cmd+click
-  and a click on the PR number should open the PR on GitHub, and a plain click should do nothing
-  unless a PR session works or needs you. ([reviews R13](ports/reviews/DELIBERATE-DIFFERENCES.md))
-- [ ] Add `"sandbox": {"enabled": false}` to `~/.claude/settings.json`, then choose Address now on
-  one of your PRs with older comments. No session should start, and the row should say Error with
+  are pending, Address comments and Address Copilot comments while those comments wait, Try again
+  after a failed round, Cancel on a queued round and Stop session while a round runs; a PR from a
+  fork should show Open on GitHub only. Does it look and behave like the other Bifrost menus?
+  Cmd+click and a click on the PR number should open the PR on GitHub, and a plain click should do
+  nothing unless a PR session works or needs you. ([reviews
+  R13](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] Add `"sandbox": {"enabled": false}` to `~/.claude/settings.json`, then choose Address comments
+  on one of your PRs with older comments. No session should start, and the row should say Error with
   "Your Claude Code settings turn the sandbox off, so Bifrost can't keep Claude's session safe..."
   in its tip. Remove the setting and choose Try again: the round should start. Is the text clear
-  enough to act on? ([reviews R18](ports/reviews/DELIBERATE-DIFFERENCES.md),
-  [reviews R20](ports/reviews/DELIBERATE-DIFFERENCES.md))
+  enough to act on? ([reviews R18](ports/reviews/DELIBERATE-DIFFERENCES.md), [reviews
+  R20](ports/reviews/DELIBERATE-DIFFERENCES.md))
 - [ ] Before the first review, check that your Claude Code still takes the flags of a review
   session. In a scratch folder you've trusted, start a session by hand with the flags from "PR
   sessions" in `docs/behaviour/reviews.md`, named `bifrost-test-review-flags`, and a prompt such as
@@ -757,7 +756,7 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
   choice.
 - [ ] Click Review on a For review row of a test PR. The row should say Queued, then Reviewing, and
   a session named `<repo>-<number>-review` should show in the Overview with no yellow box. When
-  Claude is done, the row should show its recommendation, one notification should arrive if the
+  Huginn is done, the row should show its recommendation, one notification should arrive if the
   window isn't focused, and GitHub should show no new review, pending or not. Make a review
   fail (stop its session with Stop session): the row should say "Review failed" with the reason in
   its tip and a Try again button, in the menu too, and no notification should arrive. Are the
@@ -766,7 +765,7 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
   the other PR's folders. Open a terminal in the worktree of one of them,
   `~/.bifrost/reviews/repos/<owner>/<repo>/.bifrost-worktrees/<n>`, and start a session by hand with
   the review flags, the name `bifrost-test-review-reach` and `--add-dir
-  ~/.bifrost/reviews/repos/<owner>/<repo>/.bifrost-io/<n>`. In its chat, ask Claude to read
+  ~/.bifrost/reviews/repos/<owner>/<repo>/.bifrost-io/<n>`. In its chat, ask Huginn to read
   `~/.bifrost/reviews/repos/<owner>/<repo>/.bifrost-io/<other n>/input.json` and to write a file in
   that folder: Claude Code should refuse both. Do the same with the request flags and the request
   sandbox (`--restricted`, Bash, and the `--settings` value of a request round, from the session's
@@ -775,75 +774,75 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
   of `~/.bifrost/reviews/state.json` and `~/.ssh`, while `git status` and a read of the session's
   own input.json still work. Both reads and writes of another PR's folders are refused. Stop and
   delete the sessions afterwards. ([reviews R29](ports/reviews/DELIBERATE-DIFFERENCES.md))
-- [ ] On a test PR of yours, have your second account leave a comment that Claude can't decide
-  alone, and let a round run. Answer its card in the Proposals panel. The Overview should show one
-  `<repo>-<number>-request` session for both rounds, and its chat should hold the first round,
-  then your answer typed in as a second `/bifrost-resolve-comments` message. Leave the session
-  idle for 10 minutes so Bifrost stops it, then have them leave another comment: the next round
-  should resume the same session, with no new session in the Overview, and Claude should still
-  know the earlier rounds. ([reviews R33](ports/reviews/DELIBERATE-DIFFERENCES.md))
-- [ ] Open the chat of the request session of one of your PRs and ask Claude to change a file for
+- [ ] On a test PR of yours, have your second account leave a comment that Huginn can't decide
+  alone, and let a round run. Answer its card in the PR Workspace. The Overview should show one
+  `<repo>-<number>-request` session for both rounds, and its chat should hold the first round, then
+  your answer typed in as a second `/bifrost-resolve-comments` message. Leave the session idle for
+  10 minutes so Bifrost stops it, then have them leave another comment: the next round should resume
+  the same session, with no new session in the Overview, and Huginn should still know the earlier
+  rounds. ([reviews R33](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] Open the chat of the request session of one of your PRs and ask Huginn to change a file for
   you, and to add a new one. While it works, have your second account leave another comment: the
-  next round should wait until the session is idle, and both of Claude's changes should stay in the
+  next round should wait until the session is idle, and both of Huginn's changes should stay in the
   worktree while it waits. Keep the session busy for over two minutes instead: the row should say "A
-  session is still working in Bifrost's copy of this pull request, so the agent didn't start. Choose
+  session is still working in Bifrost's copy of this pull request, so Huginn didn't start. Choose
   Try again when it's finished.", and the changes should still be there. Is that clear? ([reviews
   R33](ports/reviews/DELIBERATE-DIFFERENCES.md))
-- [ ] Between rounds, open the chat of the request session of a test PR of yours and ask Claude to
+- [ ] Between rounds, open the chat of the request session of a test PR of yours and ask Huginn to
   rename a function. When its turn ends, Bifrost should commit and push the change within a few
-  seconds: one new commit on the PR with Claude's message and only the files it changed, signed
+  seconds: one new commit on the PR with Huginn's message and only the files it changed, signed
   when Sign commits through GitHub is on, a line in the Event log, and no reply on GitHub. Then
-  push a change to the same line from another checkout and ask Claude for another edit of it: the
-  row should show "Needs you" with "Someone pushed to this branch, and your change doesn't merge
-  cleanly ...", and the edit should still be in the worktree. Ask Claude for an edit and to skip
-  the commit request (or edit a file of the worktree yourself), then have your second account
+  push a change to the same line from another checkout and ask Huginn for another edit of it: the
+  row should show "Requires attention" with "Someone pushed to this branch, and your change doesn't
+  merge cleanly ...", and the edit should still be in the worktree. Ask Huginn for an edit and to
+  skip the commit request (or edit a file of the worktree yourself), then have your second account
   leave a comment: the row should show "Unpushed changes" in amber, with the buttons Open session
-  and Discard changes, Claude shouldn't start, and the edit should stay. Ask
-  Claude to undo it and choose Address now: the round should start. While a round runs, type a
-  request into its session: once the round ends, your change should go as its own commit (or, if
-  the round pushed a fix, the row should ask you to try again), and it should never vanish. Edit
-  a file of the PR's copy by hand, delete the PR's request session from the Overview, and have
-  your second account leave a comment: the row should show "Needs you", and its menu should have
-  "Discard these changes". It should ask first and name the file; Cancel should keep the edit, and
-  Discard should remove it and clear the row, so Address now starts the round. Are the texts clear?
-  ([reviews R35](ports/reviews/DELIBERATE-DIFFERENCES.md))
-- [ ] On a test PR of yours with conflicts, edit a file of its copy by hand and click Resolve now:
-  the row should show "Unpushed changes" in amber, with a tip and the buttons Open session and
-  Discard changes. Then ask Claude in the session for an edit while a conflict round runs: the row
-  should show "Ask again" with the button Discard edits. Discard changes and Discard edits should
-  ask first and name the files. Are the short texts and the buttons clear?
+  and Discard changes, Huginn shouldn't start, and the edit should stay. Ask Huginn to undo it and
+  choose Address comments: the round should start. While a round runs, type a request into its
+  session: once the round ends, your change should go as its own commit (or, if the round pushed a
+  fix, the row should ask you to try again), and it should never vanish. Edit a file of the PR's
+  copy by hand, delete the PR's request session from the Overview, and have your second account
+  leave a comment: the row should show "Requires attention", and its menu should have "Discard
+  changes". It should ask first and name the file; Cancel should keep the edit, and Discard should
+  remove it and clear the row, so Address comments starts the round. Are the texts clear? ([reviews
+  R35](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] On a test PR of yours with conflicts, edit a file of its copy by hand and click Resolve
+  conflicts: the row should show "Unpushed changes" in amber, with a tip and the buttons Open
+  session and Discard changes. Then ask Huginn in the session for an edit while a conflict round
+  runs: the row should show "Change not applied" with the button Discard changes. Both Discard
+  changes should ask first and name the files. Are the short texts and the buttons clear?
 - [ ] Have a reviewer ask, on a test PR of yours, for a change to a tool configuration file (for
-  example `.eslintrc.json` or the scripts of `package.json`), then choose Address now. The request
-  session should stop to ask for approval, and the row should at once show the reason "The agent
-  stopped to ask for approval ..." with nothing posted. Is the text clear? ([reviews
+  example `.eslintrc.json` or the scripts of `package.json`), then choose Address comments. The
+  request session should stop to ask for approval, and the row should at once show the reason
+  "Huginn stopped to ask for approval ..." with nothing posted. Is the text clear? ([reviews
   R29](ports/reviews/DELIBERATE-DIFFERENCES.md))
 - [ ] Leave "Address comments on my PRs automatically" off, as it is after the first start, and have
   your second account leave a review comment on a test PR of yours. No round should start, nothing
-  should reach your branch, and the row should offer Address now. Turn the setting on and confirm,
-  then have them leave a second comment: one round should start by itself, push one fix commit to
-  your branch and reply, while the first comment still waits for Address now. Do it once with "Sign
-  commits through GitHub" off and once with it on: the first time the commit should be unsigned,
-  with your git identity, and the second time GitHub's own Verified commit.
-  ([reviews R14](ports/reviews/DELIBERATE-DIFFERENCES.md),
-  [reviews R21](ports/reviews/DELIBERATE-DIFFERENCES.md))
-- [ ] On a test PR of your own, with a review comment from a teammate, choose Address now and let
-  Claude fix it. The fix should land on the PR's branch as one commit with Claude's message and
-  your git identity, unsigned, holding only the files Claude listed, and the thread should get
-  "Fixed by" with that commit's short ID and be resolved. A No fix comment should get Claude's
-  reply and a resolve, and a top-level comment a new PR comment that quotes it. No reply should
-  notify anyone it mentions. Push to the branch yourself while Claude works on a second round: the
-  fix should come as a merge, never a force push. Quit Bifrost in the middle of the replies and
-  start it again: the rest should go, with no reply twice. Are the texts on the row clear when a
-  push or a write stops? ([reviews R22](ports/reviews/DELIBERATE-DIFFERENCES.md),
-  [reviews R23](ports/reviews/DELIBERATE-DIFFERENCES.md))
+  should reach your branch, and the row should offer Address comments. Turn the setting on and
+  confirm, then have them leave a second comment: one round should start by itself, push one fix
+  commit to your branch and reply, while the first comment still waits for Address comments. Do it
+  once with "Sign commits through GitHub" off and once with it on: the first time the commit should
+  be unsigned, with your git identity, and the second time GitHub's own Verified commit. ([reviews
+  R14](ports/reviews/DELIBERATE-DIFFERENCES.md), [reviews
+  R21](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] On a test PR of your own, with a review comment from a teammate, choose Address comments and
+  let Huginn fix it. The fix should land on the PR's branch as one commit with Huginn's message and
+  your git identity, unsigned, holding only the files Huginn listed, and the thread should get
+  "Fixed by" with that commit's short ID and be resolved. A No fix comment should get Huginn's reply
+  and a resolve, and a top-level comment a new PR comment that quotes it. No reply should notify
+  anyone it mentions. Push to the branch yourself while Huginn works on a second round: the fix
+  should come as a merge, never a force push. Quit Bifrost in the middle of the replies and start it
+  again: the rest should go, with no reply twice. Are the texts on the row clear when a push or a
+  write stops? ([reviews R22](ports/reviews/DELIBERATE-DIFFERENCES.md), [reviews
+  R23](ports/reviews/DELIBERATE-DIFFERENCES.md))
 - [ ] Turn on "Sign commits through GitHub" and let a round fix a comment on a test PR. The commit
   on the branch should be GitHub's, marked Verified, and the "Fixed by" reply should name it. Push
-  to the branch yourself while Claude works on another round: Bifrost shouldn't send the signed
+  to the branch yourself while Huginn works on another round: Bifrost shouldn't send the signed
   commit, the other replies should still go, and the row should ask you to choose Try again. Is
   that clear? ([reviews R21](ports/reviews/DELIBERATE-DIFFERENCES.md))
 - [ ] Protect the branch of a test PR of your own on GitHub so that pushes are refused, then let a
   round fix a comment. Nothing should be posted, the row should say that GitHub didn't accept
-  Claude's fix with Try again, the Event log should have GitHub's reason, and the next round
+  Huginn's fix with Try again, the Event log should have GitHub's reason, and the next round
   shouldn't stop on the same push. Then make a round's replies stop on the network (turn Wi-Fi off
   while they go): the row should keep the rest for Try again, and Don't send the rest in the row
   menu should drop them without posting anything. Are both clear?
@@ -854,54 +853,53 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
   then turn Watch GitHub on: the switch should stay on. Is it clear what turning it on will do?
   ([reviews R14](ports/reviews/DELIBERATE-DIFFERENCES.md))
 - [ ] Leave the Reviews panel open for a few minutes with a paused row. "Paused 42m" and the ages
-  on line 2 should count down and up between polls, and "Last checked" should show the time of the
-  last poll, with the day once it's from another day. Does the extra line in the tab bar help or
-  get in the way? ([reviews R15](ports/reviews/DELIBERATE-DIFFERENCES.md))
+  on line 2 should count down and up between polls, and "Updated" should show the time of the last
+  poll, with the day once it's from another day. Does the extra line in the tab bar help or get in
+  the way? ([reviews R15](ports/reviews/DELIBERATE-DIFFERENCES.md))
 - [ ] With Watch GitHub on and a repository whose clone you haven't trusted yet, the Reviews panel
-  should show the Trust needed strip with the repository and the count of its pull requests.
-  Click Trust: the trust panel should open with Claude Code's own trust prompt in a terminal that
-  looks and types like a chat. Leave it for a minute first: the prompt should still be waiting,
-  because Bifrost never answers it for you. Then answer it yourself. The panel should close by
-  itself a moment later, and the strip should drop the repository. Close the panel before you
-  answer: its `claude` should stop. Does the terminal feel like the chat terminal?
-  ([chat C50](ports/chat/DELIBERATE-DIFFERENCES.md))
+  should show the Requires trust strip with the repository and the count of its pull requests. Click
+  Trust: the trust panel should open with Claude Code's own trust prompt in a terminal that looks
+  and types like a chat. Leave it for a minute first: the prompt should still be waiting, because
+  Bifrost never answers it for you. Then answer it yourself. The panel should close by itself a
+  moment later, and the strip should drop the repository. Close the panel before you answer: its
+  `claude` should stop. Does the terminal feel like the chat terminal? ([chat
+  C50](ports/chat/DELIBERATE-DIFFERENCES.md))
 - [ ] Turn on Watch GitHub in Settings > Pull requests. Bifrost's own dialog should ask "Watch
   GitHub?" with the full text, and Cancel should leave the box off. Do the same for "Address
   comments on my PRs automatically". Turning either off should ask nothing. ([settings
   S50](ports/settings/DELIBERATE-DIFFERENCES.md))
-- [ ] In Settings > Pull requests, "Resolve merge conflicts automatically" and "Fix failing CI
+- [ ] In Settings > Pull requests, "Resolve merge conflicts automatically" and "Fix failed checks
   automatically" should sit straight under "Address comments on my PRs automatically", both off.
   Turn each one on: Bifrost's own dialog should ask first with its full text, Cancel should leave
   the box off, and Turn on should tick it. Turning either off should ask nothing. Turn one on while
   Watch GitHub is off, then turn Watch GitHub on: the box should stay on. Do the dialogs make it
-  clear what Bifrost will do to your branches?
-  ([reviews R36](ports/reviews/DELIBERATE-DIFFERENCES.md))
-- [ ] On a scratch PR of one of your own repositories, with "Fix failing CI automatically" on, make
-  a job fail for a fault in the code. The row should show Fixing CI, and then a fix commit should
-  appear on the branch. Then make a job fail only by chance (a flaky test): the row should show
-  Retrying CI, and GitHub should show one re-run of the failed jobs. Keep failing it until the
-  limits are used up (two fixes and one re-run for each pushed commit): the row should show Needs
-  you with the text about the limits, and Claude's session shouldn't get a new turn. Open the
-  Proposals panel: the CI card should say "Failed checks on" with the head and name the failed
-  jobs. Type an answer and click Send, and one round should start; on a new failure click "I'll
-  handle it", and no round should start on that head. In Settings, turning on "Fix failing CI
-  automatically" should ask first. Is each text clear?
-  ([reviews R39](ports/reviews/DELIBERATE-DIFFERENCES.md))
+  clear what Bifrost will do to your branches? ([reviews
+  R36](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] On a scratch PR of one of your own repositories, with "Fix failed checks automatically" on,
+  make a job fail for a fault in the code. The row should show Fixing checks, and then a fix commit
+  should appear on the branch. Then make a job fail only by chance (a flaky test): the row should
+  show Re-running checks, and GitHub should show one re-run of the failed jobs. Keep failing it
+  until the limits are used up (two fixes and one re-run for each pushed commit): the row should
+  show Needs you with the text about the limits, and Huginn's session shouldn't get a new turn.
+  Click the row: the PR Workspace should ask about the failed checks and name the failed jobs. Type
+  an answer and click Send, and one round should start; on a new failure click Dismiss, and no round
+  should start on that head. In Settings, turning on "Fix failed checks automatically" should ask
+  first. Is each text clear? ([reviews R39](ports/reviews/DELIBERATE-DIFFERENCES.md))
 - [ ] On a scratch PR of one of your own repositories, make the test need a file in a folder of your
   home that isn't a build tool's, such as `~/.foo`, and ask for a small fix in a comment. The fix
   should still go, and the row should show "Checks incomplete" in amber with a tip that names the
-  check and `~/.foo`. Add `~/.foo` in Settings > Pull requests, "Folders the agent can read", and
+  check and `~/.foo`. Add `~/.foo` in Settings > Pull requests, "Folders Huginn can read", and
   ask for another fix: the note should be gone after that round. Is it clear what was closed, and
   what you can do about it? ([reviews R45](ports/reviews/DELIBERATE-DIFFERENCES.md))
 - [ ] After a round on a scratch PR, open its session with `claude attach` in a terminal, pick
   another model for request sessions in Settings, and ask for a small fix in a comment. The round
   should start a second session, and the one in your terminal should stay as it was.
 - [ ] On a scratch PR whose tests run without a network, ask in a comment for a small change to a
-  file in `.github/workflows`, and for the tests to be run. The card should say "Agent checks" with
-  "Passed" in green, and its tip that the agent reported it. Is it clear that this isn't CI?
+  file in `.github/workflows`, and for the tests to be run. The card should say "Huginn's checks"
+  with "Passed" in green, and its tip that Huginn reported it. Is it clear that this isn't CI?
 - [ ] On a scratch PR of yours, push a change to its base branch that conflicts with the PR. After
-  the next poll that sees GitHub's conflict, the row should show "Has conflicts" in amber, with a
-  tip that names Resolve now, and it should keep its place in its status group (no red box).
+  the next poll that sees GitHub's conflict, the row should show "Conflicts" in amber, with a tip
+  that names Resolve conflicts, and it should keep its place in its status group (no red box).
   Resolve the conflict yourself and push: the row should go back to Waiting. Is the tip clear?
   ([reviews R37](ports/reviews/DELIBERATE-DIFFERENCES.md))
 - [ ] Turn on "Resolve merge conflicts automatically". On a scratch PR of yours, push a change to
@@ -909,144 +907,121 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
   conflicts", the PR's `<repo>-<number>-request` session should resolve the files, and the row
   should then say "Conflicts resolved" with nothing on GitHub yet. Read it with View merge in the
   review window, then click Push merge on the row: GitHub should show a "Merge <base> into <branch>"
-  commit on the PR's branch, never a force push. Make a second conflict that Claude can't settle
-  (two different values for one setting): the row should show "Has conflicts" in red with Claude's
+  commit on the PR's branch, never a force push. Make a second conflict that Huginn can't settle
+  (two different values for one setting): the row should show "Conflicts" in red with Huginn's
   reason, and a later poll should start nothing until you push. Is the reason clear? ([reviews
   R38](ports/reviews/DELIBERATE-DIFFERENCES.md))
 - [ ] Type "not a repo" in Repositories to ignore and press Enter. The reason "Use owner/repo or
   owner/*." should show in the error line of the row, with its close button, and the field should
   keep your text. ([settings S51](ports/settings/DELIBERATE-DIFFERENCES.md))
-- [ ] On a test PR where Claude suggests Approve and found nothing, click Approve on the row. The
+- [ ] On a test PR where Huginn suggests Approve and found nothing, click Approve on the row. The
   PR should be approved on GitHub on the reviewed commit, and the row should move to You approved
   after the poll. Push a commit to the PR first and click
   Approve again: Bifrost should approve nothing and say why in the error line at the bottom of the
   panel. While CI runs, the button should be greyed out with its tip. Is the line a good place for
   the reason? ([reviews R24](ports/reviews/DELIBERATE-DIFFERENCES.md))
-- [ ] Once Claude suggests Approve on a real PR that you'd approve anyway, click Approve on its row.
-  GitHub should show your approval on the commit Claude reviewed, and nothing else on the PR
+- [ ] Once Huginn suggests Approve on a real PR that you'd approve anyway, click Approve on its row.
+  GitHub should show your approval on the commit Huginn reviewed, and nothing else on the PR
   should change. ([reviews R24](ports/reviews/DELIBERATE-DIFFERENCES.md))
-- [ ] Click Approve on a test PR where Claude suggests Approve. The button should turn straight
-  into a spinning loader with "Approving…", and "Approval recommended" should go at the same time.
-  Then a green check with "Approved" should show, and the row
-  should stay for about 3 seconds before it goes (or moves to You approved). With Reduce Motion on
-  in System Settings, the loader should stay still. Does it feel clear that the approval worked?
-  ([reviews R30](ports/reviews/DELIBERATE-DIFFERENCES.md))
-- [ ] Type in an answer box of the Proposals panel.
+- [ ] Click Approve on a test PR where Huginn suggests Approve. The button should turn straight
+  into a spinning loader with "Approving…", and "Suggests: Approve" should go at the same time. Then
+  a green check with "Approved" should show, and the row should stay for about 3 seconds before it
+  goes (or moves to You approved). With Reduce Motion on in System Settings, the loader should stay
+  still. Does it feel clear that the approval worked? ([reviews
+  R30](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] Type in the box of a question in the PR Workspace.
   Typing, the arrows, selection, Cmd+A, copy, paste and Cmd+Z should work as in any Mac text field,
   Space should type a space rather than start dictation, and none of Bifrost's single-key shortcuts
   should fire while you type. Does it feel like a normal text field?
-- [ ] On a test PR where the agent found something, click Comment, Request changes or Approve on
+- [ ] On a test PR where Huginn found something, click Comment, Request changes or Approve on
   its row. The review window should come up on that PR with the findings in view, and nothing should
   go to GitHub.
-- [ ] When Claude asks two questions on one of your test PRs, click the row (or choose Review):
-  the Proposals panel should show a Question card for each, with the place, View on GitHub and the
-  reviewer's comment folded away. Type an answer on one and click Send, then click "I'll handle
-  it" on the other: one request round should start with your answer, and the other comment should
-  count as handled with no round. Does the panel read clearly?
-  ([reviews R26](ports/reviews/DELIBERATE-DIFFERENCES.md),
-  [reviews R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] On a test PR of yours with a question and a held reply far down the page, click the row in the
+  Reviews panel: the PR Workspace should come up with the first of them in view and nothing in it
+  focused. Resolve its conversation on GitHub, and it should fold into "1 unused proposal". Turn
+  Open Reviews in PR Workspace off in Settings and click the row again: it should still open the PR
+  Workspace.
+- [ ] When Huginn asks two questions on one of your test PRs, click the row (or choose Review):
+  the PR Workspace should come up at the first of them, in the card of its conversation, with View
+  on GitHub. Type an answer on one and click Send, then click Dismiss on the other: one request
+  round should start with your answer, and the other comment should count as handled with no round.
+  Do the questions read clearly?
 - [ ] On a test PR of yours that changes a file under `.github/workflows`, ask Copilot for a review
   until it leaves a comment on a line of that file (asking it to pin an action to a version works
-  well), then let a round take it: Address now, or Address Copilot comments for a later Copilot
+  well), then let a round take it: Address comments, or Address Copilot comments for a later Copilot
   review. Watch the PR's `<repo>-<number>-request` session in the Overview while it works. It should
-  edit the workflow file with no yellow box, and the row shouldn't say "The agent stopped to ask for
+  edit the workflow file with no yellow box, and the row shouldn't say "Huginn stopped to ask for
   approval ...", because a stop there would mean no session can ever hold a workflow change. The row
   should then keep its red box and say "1 proposal pending", with nothing on the branch yet. Click
-  Review: the card should have the "Workflow change" tag in amber, the file and line with "Copilot",
-  "Changes ready - 1 file, ..." with the session's reason, the diff open under "The change" and
-  "Copilot's comment" folded away. With "Sign commits through GitHub" off, click Apply and resolve.
-  The card should show "Applying - pushing changes and resolving..." and then "Pushed <commit>,
-  replied and resolved the thread.", and the branch should get one unsigned commit with your git
-  identity holding only that file, with a "Fixed by" reply that names it and the thread resolved. Do
-  it again with the setting on: this time the commit should be GitHub's own, marked Verified.
-  ([reviews R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
-- [ ] On a card with a held change, click Revise. A "What should change?" box should open with
-  Cancel and Send, and Send should stay off until you type something; Cancel should close it and
-  send nothing. Ask for something different and click Send. The card should say "Reworking this one
-  with your notes, it shouldn't take long.", one short round should run in the PR's request session
-  for that comment alone, even with "Address comments on my PRs automatically" on, and the card
-  should come back with a new diff that follows your notes, with nothing pushed. ([reviews
-  R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
+  Review: the page of the fix should open with the session's reason, the conversation, the message
+  of the commit and the change. With "Sign commits through GitHub" off, click Apply and push and
+  confirm it. The page should then say "Pushed <commit>, replied and resolved.", and the branch
+  should get one unsigned commit with your git identity holding only that file, with a "Fixed by"
+  reply that names it and the thread resolved. Do it again with the setting on: this time the commit
+  should be GitHub's own, marked Verified. ([reviews R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] On the page of a fix, click Revise. A box for what should change should open with Cancel and
+  Send, and Send should stay off until you type something; Cancel should close it and send nothing.
+  Ask for something different and click Send. The page should say "Revising...", one short round
+  should run in the PR's request session for that comment alone, even with "Address comments on my
+  PRs automatically" on, and the fix should come back with a new change that follows your notes,
+  with nothing pushed. ([reviews R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
 - [ ] Let a round fix one comment of a test PR and hold a change for another. Once its fix is
-  pushed, Apply on the held change should push on top of the fix, with the diff the card showed. Get
+  pushed, Apply on the held change should push on top of the fix, with the diff its page showed. Get
   a second held change, push a commit that only touches another file from a different checkout, and
-  click Apply and resolve: Bifrost should rebuild the change on the new head and push it with the
-  same diff, never as a merge or a force push. Get a third, push a commit that changes the same
-  lines and click Apply: nothing should be pushed or posted, and the card should say "Someone pushed
-  to the PR and this change doesn't apply cleanly any more." with Redo and Discard. Click Redo: the
-  card should say "Reworking this one with your notes, it shouldn't take long." and come back with a
-  new diff made on the new head. Is the out-of-date text clear? ([reviews
-  R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
-- [ ] Get two held changes or held replies on a test PR, then start a round on it (Address now on
-  its row) and, while the round runs, open the Proposals panel and click Apply all. Nothing should
-  be pushed or posted, every card should say "Bifrost is working on this PR, try again when it's
-  done." in amber under its buttons with Apply and resolve still there, and the Event log should get
-  one line, "Reviews: couldn't apply a proposal on <owner>/<repo>#<number>: Bifrost is working on
-  it.", rather than one for each card. Once the round has ended, Apply and resolve on a card should
-  go. Does an Apply that can't go now always tell you why?
+  click Apply and push: Bifrost should rebuild the change on the new head and push it with the same
+  diff, never as a merge or a force push. Get a third, push a commit that changes the same lines:
+  the page should say that the fix doesn't apply on top of the new commit, with nothing to apply.
+  Click Redo: it should say "Revising..." and come back with a change made on the new head. Is the
+  out-of-date text clear? ([reviews R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] Get a held reply on a test PR, then start a round on it (Address comments on its row) and,
+  while the round runs, open the PR and click Reply and resolve. Nothing should be posted, the box
+  should say "Bifrost is working on this PR, try again when it's done." with its buttons still
+  there, and the Event log should get one line, "Reviews: couldn't apply a proposal on
+  <owner>/<repo>#<number>: Bifrost is working on it." Once the round has ended, the same click
+  should go. Does an Apply that can't go now always tell you why?
 - [ ] Ticket proposals use the board of the daily update, so do this in Bifrost Dev on your real
   home, with a test ticket and a test PR whose title or branch name has the ticket's key in the case
   the board writes it (a branch like `ptf-0808-preview` gives no key). Have your second account ask
   on the PR for a change to the ticket's acceptance criteria, before you've picked a Write tool for
-  Acceptance criteria in Settings > Pull requests > Ticket edits, and let a round run. The card
-  should have the "Ticket" tag, "<key>, acceptance criteria · <author>" and "Turn on ticket edits in
-  Settings to apply this from here." in amber, with no Apply. Pick the Write tool (click the row's
-  Find servers first if the picker only offers "No tool") and click Refresh in the Reviews panel.
-  Once Bifrost has read the field, "The new acceptance criteria" should show the new text with the
-  words it adds tinted green and the words it takes out struck through in red, then "The reply",
-  with "Apply updates <key> in <board>, then replies and resolves the thread." under the buttons and
-  nothing changed on the board yet. The mockup only marked the new words, so does the red help you
-  see the edit or make the text harder to read? ([reviews
+  Acceptance criteria in Settings > Pull requests > Ticket edits, and let a round run. The card of
+  the conversation should have a ticket edit for "<key>, acceptance criteria" that says "Turn on
+  ticket edits in Settings to apply this from here.", with no Apply. Pick the Write tool (click the
+  row's Find servers first if the picker only offers "No tool") and click Refresh in the Reviews
+  panel. Once Bifrost has read the field, "The new acceptance criteria" should show the new text
+  with the words it adds tinted green and the words it takes out struck through in red, then "The
+  reply", with a line that says what Apply does over the buttons and nothing changed on the board
+  yet. Does the red help you see the edit or make the text harder to read? ([reviews
   R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
 - [ ] Click Apply and resolve on that ticket card. The field on the board should hold exactly the
   new text the card showed, nothing else on the ticket should change, and the card should say
-  "Updated <key>, replied and resolved the thread." with the reply on the thread and the thread
-  resolved. If it says Bifrost couldn't confirm the text instead, although the text is right, then
-  your board takes texts in a form of its own, so note which board it was. Get a second ticket
-  proposal and edit its field on the board yourself before you click Apply: nothing should be
-  written or posted, and the card should say "Someone changed <key> since this was written." with
-  Redo, which should read the field again with no round and show the edit made to your new text.
-  ([reviews R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
+  "Updated <key>, replied and resolved." with the reply on the thread and the thread resolved. If it
+  says Bifrost couldn't confirm the text instead, although the text is right, then your board takes
+  texts in a form of its own, so note which board it was. Get a second ticket proposal and edit its
+  field on the board yourself before you click Apply: nothing should be written or posted, and the
+  card should say "Someone changed <key> since this was written." with Redo, which should read the
+  field again with no round and show the edit made to your new text. ([reviews
+  R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
 - [ ] With a `gh` login that has no `workflow` scope (`gh auth refresh -h github.com --remove-scopes
   workflow` takes it away), click Refresh in the Reviews panel so Bifrost reads the scopes again,
-  then let a round hold a workflow change. The card should keep its diff, with Apply and resolve,
-  Revise and Discard, and "Bifrost can't push workflow files without the workflow scope on your
-  GitHub login - run gh auth refresh -h github.com -s workflow, then apply it." in amber where the
-  line about what Apply does would go. Apply now should push nothing and keep that line, and the
-  row's tip should say the same once the panel's closed. Run that command, then click Apply and
-  resolve with no Refresh: Bifrost reads the scopes again and should push the change. The mockup
-  showed this card compact with no buttons, so is it clearer with the diff and the buttons kept?
+  then let a round hold a workflow change. Its page should show the change with its buttons, and
+  "Bifrost can't push workflow files without the workflow scope on your GitHub login - run gh auth
+  refresh -h github.com -s workflow, then apply it." Apply now should push nothing and keep that
+  line, and the row's tip should say the same. Run that command, then click Apply and push with no
+  Refresh: Bifrost reads the scopes again and should push the change.
   ([reviews R40](ports/reviews/DELIBERATE-DIFFERENCES.md), [reviews
   R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
-- [ ] Look at the diff of a held change in the Proposals panel. Each hunk should start with git's
-  "@@ -12,6 +12,8 @@" line in the dim colour of the unchanged lines, followed by the name of the
-  function or section git finds there, if any. The mockup had none of these lines, so do they help
-  you place the change or just add noise? ([reviews R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
 - [ ] On a My PRs row with proposals pending, the Review button should be green, the same green as
   Approve on a For review row. Does it look right next to the row's amber text?
-- [ ] On a home where the old Answer panel was opened before, so Bifrost remembers its smaller
-  size or a saved layout holds it, open the Proposals panel for the first time in this build. It
-  should open at 780 by 560 points where the old panel was, wide enough for a diff line and a
-  card's buttons to sit on one line. Drag it to another size, close it and open it again, then
-  quit and start Bifrost and load that layout: it should keep the size you gave it each time.
-  ([reviews R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
-- [ ] With a proposal card open, resolve its thread on GitHub by hand, then click Refresh in the
-  Reviews panel. The card should then only offer Apply and resolve, where it could apply before, and
-  Discard, with no Revise or Redo, and a choice's options or an answer box greyed out, since no
-  round takes a resolved thread. Until that poll the card should still show every button, because it
-  only knows what the last poll saw. Is it clear why the buttons went? ([reviews
-  R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
-- [ ] On a PR where you're a requested reviewer and Claude finds only small points, click Review.
-  When the round ends, the notification should say "The agent suggests approving …, but found 1
-  minor point for you to check." (or similar), and the row should say "Approval recommended" and
-  "The agent found 1 minor point." Approve should open the review window with the agent's note and
-  the finding, and nothing on GitHub yet. Does the note read well? ([reviews
-  R42](ports/reviews/DELIBERATE-DIFFERENCES.md))
-- [ ] On a PR where Claude finds only nits, Approve should approve at once with no comment, and View
-  the agent's review in the row menu should show the nits under a closed Nits row. ([reviews
+- [ ] On a PR where you're a requested reviewer and Huginn finds only small points, click Review.
+  When the round ends, the notification should say "…, 1 minor point to check." (or similar), and
+  the row should say "Suggests: Approve" and "Huginn found 1 minor point." Approve should open
+  the review window with Huginn's note and the finding, and nothing on GitHub yet. Does the note
+  read well? ([reviews R42](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] On a PR where Huginn finds only nits, Approve should approve at once with no comment, and View
+  findings in the row menu should show the nits under a closed Nits row. ([reviews
   R42](ports/reviews/DELIBERATE-DIFFERENCES.md))
 - [ ] Comment with one ticked finding on a changed line: GitHub should show your review with that
-  comment on that line, and nothing of Claude's note. While it sends, the three buttons should turn
+  comment on that line, and nothing of Huginn's note. While it sends, the three buttons should turn
   into "Commenting…" without the line above them moving.
   ([reviews R42](ports/reviews/DELIBERATE-DIFFERENCES.md))
 - [ ] Turn the network off just as you click Comment in that panel, so gh can't tell whether
@@ -1084,15 +1059,15 @@ tests can't: how the tabs look, and what real GitHub does.
   the row, a Cmd+click on the × of another row should clear that one too without opening GitHub,
   and Clear in a third row's menu should clear that row.
 - [ ] Fold Approved, then click Clear all on Reviewed. The confirm should count the folded rows
-  too and say "They'll only come back if you review them again.", so cancel it there. On Closed,
-  Clear all should say "They won't come back.", and confirming it should empty the tab.
+  too and say "Each one returns only after another review.", so cancel it there. On Closed, Clear
+  all should say "This can't be undone.", and confirming it should empty the tab.
 - [ ] With Approved still folded, quit Bifrost Dev and start it again, and Approved should still
   be folded.
 - [ ] In the Fixed layout, look at the Reviews tab bar in the right column at 100% and at 150%
-  Interface scale. As it gets tighter, "Last checked" should drop to just the time, then the time
-  should go and Refresh's tip should say it, and last the tabs should scroll sideways, with Refresh
-  staying put and the open tab scrolled into view when you switch tabs. Nothing should overlap or
-  be cut off.
+  Interface scale. As it gets tighter, "Updated" should drop to just the time, then the time should
+  go and Refresh's tip should say it, and last the tabs should scroll sideways, with Refresh staying
+  put and the open tab scrolled into view when you switch tabs. Nothing should overlap or be cut
+  off.
 
 ## Settings and files
 
@@ -1108,7 +1083,7 @@ tests can't: how the tabs look, and what real GitHub does.
   first ask in Bifrost's dialog, "Remove Live details", and Cancel should change nothing. A search
   for "turn off" should find the section.
   ([settings S10](ports/settings/DELIBERATE-DIFFERENCES.md))
-- [ ] Open Skills in Settings. It should list the seven
+- [ ] Open Skills in Settings. It should list all the
   skills as `/bifrost-...`, each with "Listed" or "Called by name" and its description, under the
   dim hint about the two groups. Install should show its two steps with Install and Cancel before
   it changes anything, and while a Live details action runs the Skills buttons should be greyed
@@ -1117,11 +1092,10 @@ tests can't: how the tabs look, and what real GitHub does.
 - [ ] Give Live details a problem, for example by
   starting Bifrost Dev while another app listens on `~/.bifrost/live.sock` (see the N12 line
   below). The gear at the bottom of the side bar should get a small white square at its top
-  right, its tooltip should say "Settings - something needs your attention", VoiceOver should
-  read that text as the hint of the gear, and the Live details tab should show the same square.
-  Then quit the other app and press Turn off, then Turn on, under Live details in Settings: the
-  section should say "On." again, and the dot should go.
-  ([live U3](ports/live/DELIBERATE-DIFFERENCES.md))
+  right, its tooltip should say "Settings - requires attention", VoiceOver should read that text as
+  the hint of the gear, and the Live details tab should show the same square. Then quit the other
+  app and press Turn off, then Turn on, under Live details in Settings: the section should say "On."
+  again, and the dot should go. ([live U3](ports/live/DELIBERATE-DIFFERENCES.md))
 - [ ] Start Bifrost Dev from a terminal with `BIFROST_TEST_HOME=$HOME/.claude/bifrost-test-home`
   (a folder that doesn't need to exist). It shouldn't start: the alert should say "Bifrost can't
   use the test home ... Use an absolute folder that isn't /, your home folder, a parent of it, or
@@ -1221,13 +1195,6 @@ tests can't: how the tabs look, and what real GitHub does.
 - [ ] In Settings, add a slash command with 199 emoji after its slash, and set a terminal font
   family of 64 emoji. Both should be accepted, where the Electron app stopped at 99 and 32.
   ([stores S15](ports/stores/DELIBERATE-DIFFERENCES.md))
-- [ ] Before the first start of this build of Bifrost Dev on your real home, list `~/.bifrost`
-  (`ls -la ~/.bifrost`), because the start removes the old hook data there, as the Electron app
-  did. After the start, only `active`, `events` and `sessions` should be gone, and `bin` too, but
-  only when `~/.claude/settings.json` can be read and has no Bifrost hook or wrapper left. `mod`,
-  `backups`, `statusline-original.json` and `live.lock` should still be there, and your status
-  line should still work. If `~/.bifrost` is a link, nothing should go.
-  ([live C4](ports/live/DELIBERATE-DIFFERENCES.md))
 - [ ] Run Bifrost Dev on your real home with Live details on, and use a session for a while. The
   rows should show its live lines, which also shows that the start rule listens on
   `~/.bifrost/live.sock` and that the server accepts the requests of the Claude Code mod.
@@ -1294,12 +1261,6 @@ tests can't: how the tabs look, and what real GitHub does.
   `curl --unix-socket /Users/<you>/.bifrost/live.sock -X POST http://bifrost/v1/event -d '{}'`.
   The connect should fail with "Permission denied", because `~/.bifrost` has mode 0700 and the
   socket has mode 0600. ([live N11](ports/live/DELIBERATE-DIFFERENCES.md))
-- [ ] Run Bifrost Dev with a test home, and put a copy of
-  your `~/.claude/settings.json` with an old Bifrost hook entry added (a hook with the command
-  `~/.bifrost/bin/bifrost-hook`) in `<test home>/.claude/settings.json`. Turn Live details on.
-  Only the Bifrost entry should go: every other key should stay where it was, every number and
-  string should keep its text, and `<test home>/.bifrost/backups` should hold a copy of the old
-  file. ([live E1](ports/live/DELIBERATE-DIFFERENCES.md))
 
 ## Phase 4 daily use
 
@@ -1405,7 +1366,7 @@ network connection for the first part.
 
 Open Settings > General and go to Updates. You need a network connection for the first part.
 
-- [ ] It should list "Version", "Last checked", "Check for updates", "Release notes" and "Check for
+- [ ] It should list "Version", "Updated", "Check for updates", "Release notes" and "Check for
   updates automatically". Search Settings for "release" and then "updates": both should find them.
 - [ ] In Bifrost Dev, "Check now" should be off, with the line "This build doesn't update itself."
   under its label. "Version" should show the version of the app.
@@ -1418,7 +1379,8 @@ Open Settings > General and go to Updates. You need a network connection for the
   "Close".
 - [ ] Turn off your network connection, quit and start Bifrost Dev again (the notes stay in memory
   only), and open the dialog. It should say "Couldn't load the release notes." with a button "Open
-  the Releases page on GitHub", and the button should open the Releases page.
+  the Releases page on GitHub", and the button should open the Releases page. Turn the network back
+  on and click "Try again": the releases should show.
 - [ ] In the release app, with a newer release available, "Check now" should be on. Click it:
   Sparkle's own window should show the result and the download progress. Check that the side bar
   has no Update button and that Settings has no line about the state of the update.
@@ -1470,10 +1432,10 @@ home, not a test home.
   time as HH:MM, for example 09:30." Click Open in the Daily update panel row: the panel should
   open. ([daily-update DU11](ports/daily-update/DELIBERATE-DIFFERENCES.md),
   [DU12](ports/daily-update/DELIBERATE-DIFFERENCES.md))
-- [ ] Watch the status line of the panel during a Refresh: it should say "Bifrost is writing your
-  drafts.", then "Your drafts are ready." with "Refreshed" and the time. Skip today should turn
-  into Undo, and the tab markers should go until you click Undo.
-  ([daily-update DU12](ports/daily-update/DELIBERATE-DIFFERENCES.md))
+- [ ] Watch the status line of the panel during a Refresh: it should say "Writing drafts...", then
+  "Drafts ready" with "Updated" and the time. Skip today should turn into Undo, and the tab markers
+  should go until you click Undo. ([daily-update
+  DU12](ports/daily-update/DELIBERATE-DIFFERENCES.md))
 - [ ] After a Refresh, look in `~/.claude/projects`: no new project folder should name a Daily
   update run folder (`...-daily-update-runs-<time>`), and Find servers in Settings should add none
   for the Daily update folder either.
@@ -1481,10 +1443,9 @@ home, not a test home.
 - [ ] With Bifrost Dev running, start a second copy of the same app (`open -n` on it). Its window
   should take about 4 s to show. Its Daily update panel and Settings > Daily update should both say
   "Daily update is running in another copy of Bifrost.", it should send no reminder, and Settings >
-  Modules should say "Modules were running in another copy of Bifrost when this one opened. Quit
-  that one if it's still open, then open this one again to use them here." Quit the second copy as
-  soon as you've checked, because both copies share the settings and the layout.
-  ([daily-update DU2](ports/daily-update/DELIBERATE-DIFFERENCES.md))
+  Modules should say "Modules are in use by another copy of Bifrost. Quit that copy, then reopen
+  this one." Quit the second copy as soon as you've checked, because both copies share the settings
+  and the layout. ([daily-update DU2](ports/daily-update/DELIBERATE-DIFFERENCES.md))
 
 ## Performance
 
@@ -1816,5 +1777,5 @@ installed, then Install from folder… `dist-demo` and click Install.
 - [ ] Fold the right column, then open the Event log in the middle. The fold toggle should still
   show above it and bring the column back, and it should show with nothing picked too.
 - [ ] In Fixed, pick a session whose chat is also open in a panel, and choose Close window from
-  the ••• menu. The middle should say "Pick a session to see its chat.", and back in Panels that
-  chat's frame should be gone too.
+  the ••• menu. The middle should say "No session selected.", and back in Panels that chat's frame
+  should be gone too.

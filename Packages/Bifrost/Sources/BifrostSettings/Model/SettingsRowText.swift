@@ -10,36 +10,31 @@ extension SettingsRow {
         switch self {
         case .general(let row):
             switch row {
-            case .startAtLogin: "Bifrost opens by itself when you log in to this Mac."
-            case .snap: "How close a panel gets to an edge or another panel before it snaps to it."
             case .terminalApp: "Where \"Open in terminal\" opens a session."
             case .projectApp: "Where \"Open project\" opens the folder of a session."
-            case .scale: "The size of the text and the controls in Bifrost's main window."
+            case .scale: "Text and controls in the main window."
             case .font: "The text of your chats and terminals."
-            case .transparency: "How much of the background you see through a panel."
-            case .notifications:
-                "Tells you when a session needs you, even while you're in another app."
-            case .redBoxSound: "Plays a short sound when a box turns red."
-            case .rowFlash: "The row of a session that needs you flashes."
-            case .escalation: "How long a yellow box waits for you before it turns red."
-            case .poll: "How often Bifrost looks at your sessions for changes."
+            case .notifications, .rowFlash: "When a session requires attention."
+            case .escalation: "Time before a yellow alert turns red."
+            case .poll: "How often sessions are checked."
             case .introduction: "Takes you through the setup again. Your settings stay."
-            case .accountUsage, .animatedBackground, .displayMode, .layoutMode: nil
+            case .accountUsage, .animatedBackground, .displayMode, .layoutMode, .startAtLogin,
+                .snap, .transparency, .redBoxSound:
+                nil
             }
         case .reviews(let row):
             switch row {
             case .watch: "Checks your pull requests and review requests with your gh login."
             case .button: ReviewWindowText.settingHelp
             case .teamRequests: "Also shows a request that only names one of your teams."
-            case .maxSessions:
-                "How many pull requests the agent works on at once. The others wait their turn."
+            case .maxSessions: "Pull requests Huginn works on at once."
             case .pauseTime: "How long Snooze keeps a new review request quiet."
-            case .pollInterval: "How often Bifrost asks GitHub for changes."
+            case .pollInterval: "How often GitHub is checked."
             case .requestModel: "Works on your own pull requests."
             case .reviewModel: "Reviews other people's pull requests."
             case .ignore: "Pull requests from these repositories don't show in Bifrost."
             case .autoFix, .resolveConflicts, .pushMerges, .fixCI, .signedCommits, .aiCoAuthor,
-                .ticketEdits, .folders, .savedCopies, .removeClones:
+                .ticketEdits, .folders, .identity, .savedCopies, .removeClones:
                 nil
             }
         case .updates(.auto): "With this off, Bifrost doesn't check for updates or download any."
@@ -127,7 +122,7 @@ extension SettingsRow {
         case .skills:
             "bifrost plugin install grill humanise hand over hand-over review commands listed "
                 + "called by name"
-        case .explain: "share send code consent permission always ask"
+        case .explain: "agent claude share send code consent permission always ask"
         }
     }
 
@@ -138,7 +133,7 @@ extension SettingsRow {
         case .escalation: "turn red after yellow box red box waiting escalate alert reminder"
         case .rowFlash: "flash the row blink blinking pulse attention alert notification"
         case .notifications: "macos notifications banner alert tell me popup notify quiet"
-        case .redBoxSound: "sound ping noise audio mute quiet silent alert notification"
+        case .redBoxSound: "red box sound ping noise audio mute quiet silent alert notification"
         case .startAtLogin: "launch open boot startup automatically login item"
         case .accountUsage:
             "limit plan spend credits anthropic hud quota cost weekly tokens keychain"
@@ -166,6 +161,8 @@ extension SettingsRow {
         let alone =
             "by itself automatic automation permission permissions consent trust allow autopilot "
             + "without asking review "
+        // People look for the group by what they know.
+        let huginn = "huginn agent claude "
         return switch row {
         case .watch: "reviews enable start follow turn on pull requests gh"
         case .autoFix:
@@ -174,23 +171,25 @@ extension SettingsRow {
         case .resolveConflicts: alone + "conflict base branch rebase"
         case .pushMerges: alone + "conflicts merge push"
         case .fixCI:
-            alone + "build broken tests checks actions pipeline red failed fails failing fixing "
+            alone + "ci build broken tests checks actions pipeline red failed fails failing fixing "
                 + "rerun re-run"
         case .signedCommits: "sign commits signed verified gpg signature signing key"
         case .aiCoAuthor: "attribution credit co-authored-by coauthor trailer commits"
         case .button: "reviews button side bar sidebar toolbar review window panel click"
         case .teamRequests: "group team reviews hide queue noise"
         case .maxSessions:
-            "pull requests at a time parallel limit concurrent queue slow memory many"
+            huginn + "pull requests at a time parallel limit concurrent queue slow memory many"
         case .pauseTime: "pause for later hide remind quiet"
         case .pollInterval: "check every refresh rate often"
-        case .requestModel: "your pull requests opus sonnet haiku ai my prs"
-        case .reviewModel: "model for reviews opus sonnet haiku ai"
+        case .requestModel: huginn + "your pull requests fable opus sonnet haiku ai my prs"
+        case .reviewModel: huginn + "model for reviews fable opus sonnet haiku ai"
         case .ticketEdits:
-            "proposal proposals board write tool jira tickets apply permission acceptance criteria"
+            huginn + "proposal proposals board write tool jira tickets apply permission acceptance "
+                + "criteria"
         case .folders:
-            "rounds read access permission permissions path directory config sandbox"
+            huginn + "rounds read access permission permissions path directory config sandbox"
         case .ignore: "hide mute block exclude skip repo repository repos"
+        case .identity: "commit commits author name email address user.name user.email config"
         case .savedCopies:
             "unpushed lost work keep disk space storage worktree backup copies on this mac"
         case .removeClones: "clones delete clear disk space storage free cache clean up"
@@ -209,7 +208,7 @@ extension SettingsRow {
         case .draftTime: "time start morning remind schedule clock when"
         case .deadline: "time due send by reminder late clock"
         case .days: "weekday weekdays weekend monday friday schedule"
-        case .model: "opus sonnet haiku ai"
+        case .model: "fable opus sonnet haiku ai"
         case .examples:
             "example sample writing style voice tone sound like me template past personal wording "
                 + "standup how you write suggest"

@@ -44,18 +44,18 @@ struct LinkOpenerTests {
         let answered = links.click(file)
         await clock.waitForSleepers(1)
         await links.click(web).value
-        #expect(opened == [webAction])
+        expectEqual(opened, [webAction])
         gate.open()
         await answered.value
-        #expect(opened == [webAction])
-        #expect(clock.sleeperCount == 0)
+        expectEqual(opened, [webAction])
+        expectEqual(clock.sleeperCount, 0)
 
         let timedOut = links.click(file)
         await clock.waitForSleepers(1)
         await links.click(web).value
         clock.advance(by: LinkRules.openerTimeLimit)
         await timedOut.value
-        #expect(opened == [webAction, webAction])
+        expectEqual(opened, [webAction, webAction])
     }
 
     // With no newer click, the action of a click runs: the file opens in the app that the rules
@@ -76,12 +76,12 @@ struct LinkOpenerTests {
         await clock.waitForSleepers(1)
         gate.open()
         await answered.value
-        #expect(opened == [.openFile(real, app: GatedApps.editor.url)])
+        expectEqual(opened, [.openFile(real, app: GatedApps.editor.url)])
 
         let timedOut = links.click(file)
         await clock.waitForSleepers(1)
         clock.advance(by: LinkRules.openerTimeLimit)
         await timedOut.value
-        #expect(opened == [.openFile(real, app: GatedApps.editor.url), .showInFinder(real)])
+        expectEqual(opened, [.openFile(real, app: GatedApps.editor.url), .showInFinder(real)])
     }
 }

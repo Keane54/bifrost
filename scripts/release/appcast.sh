@@ -12,7 +12,8 @@
 # - sparkle:minimumSystemVersion: 26.0. Sparkle compares it with the macOS version.
 # - the release notes of semantic-release as Markdown in the description, so the update window of
 #   Sparkle shows what changed. The notes are in a CDATA section. Each "]]>" of the notes is
-#   split over two CDATA sections, so the notes cannot end the section.
+#   split over two CDATA sections, so the notes cannot end the section. Control characters, which
+#   XML doesn't allow and a pasted commit title can bring along, are left out.
 # - the enclosure: the address and the length of the update ZIP, and its EdDSA signature
 #   (sparkle-sign.sh).
 # The date is in the RFC 822 form. It is the time now when the argument is not there.
@@ -57,7 +58,10 @@ cat <<XML
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
 XML
 printf '%s' '      <description sparkle:format="markdown"><![CDATA['
-sed 's/]]>/]]]]><![CDATA[>/g' "$notes" || fail "Cannot read $notes."
+# Every control character but the tab and the ends of the lines. sed reads bytes in the C locale.
+control=$(printf '\001-\010\013\014\016-\037')
+LC_ALL=C sed -e "s/[$control]//g" -e 's/]]>/]]]]><![CDATA[>/g' "$notes" ||
+    fail "Cannot read $notes."
 cat <<XML
 ]]></description>
       <enclosure

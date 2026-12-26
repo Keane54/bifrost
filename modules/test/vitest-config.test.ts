@@ -135,7 +135,7 @@ test.each([
 // check rather than run.
 test('everyTestFileInATestFolderIsFound', async () => {
   const fixtures = ['test/fixtures/', 'test/module-compiler/']
-  const folders = ['.', 'capcheck', 'create-module', 'framework', 'host-check', 'protocol']
+  const folders = ['.', 'create-module', 'framework', 'host-check', 'protocol']
   const written = folders.flatMap(folder => {
     const tests = join(workspace, folder, 'test')
     return readdirSync(tests, { recursive: true })

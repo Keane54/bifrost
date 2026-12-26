@@ -134,7 +134,7 @@ export const manifestRules = Object.freeze({
   // Letters that draw as an empty space: the blank braille pattern and the Hangul fillers.
   blankLetters: ['\u{115F}', '\u{1160}', '\u{2800}', '\u{3164}', '\u{FFA0}'],
   // The hyphen the side bar puts between a button's name and what its dot says, as in "Daily
-  // update - Not sent yet", and the dashes and minus signs that look like it.
+  // update - not sent", and the dashes and minus signs that look like it.
   dashes: [
     '\u{2D}',
     '\u{2010}',
@@ -434,7 +434,7 @@ function isReserved(text: string): boolean {
 
 // The side bar name the text reads as, matched as isReserved matches, as Bifrost writes it. A
 // text that goes on from a side bar name with a space and then a dash reads as that button's dot
-// tooltip, such as "Daily update - Not sent yet", so it counts as the name too, while
+// tooltip, such as "Daily update - not sent", so it counts as the name too, while
 // "Settings-sync" has no space before its dash and is fine.
 function builtInName(text: string): string | undefined {
   const name = shown(text)

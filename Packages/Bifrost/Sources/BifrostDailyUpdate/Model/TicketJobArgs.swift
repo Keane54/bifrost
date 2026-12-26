@@ -1,13 +1,14 @@
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 
 // The arguments of the two locked claude -p jobs of a ticket edit (docs/behaviour/reviews.md,
 // "Ticket edits"). Both are like the daily update's run: no saved session, no hooks, no built-in
 // tool, only the named board tools allowed and every other MCP tool the probe found denied by its
-// full name, and a fixed prompt. The prepare job gets only the board's read tools. The apply job
-// gets those plus the one write tool of its field, so it can read the field again before writing,
-// and it prints its steps as well, which say what was really written (TicketRecord).
+// full name, and a fixed prompt, which goes in on stdin: it holds the ticket's text and somebody's
+// comment, and every program on the Mac can read the arguments of another. The prepare job gets
+// only the board's read tools. The apply job gets those plus the one write tool of its field, so
+// it can read the field again before writing, and it prints its steps as well, which say what was
+// really written (TicketRecord).
 package enum TicketJobArgs {
     // The time limit of a job, from the start of its probe to the end of its claude run.
     package static let limit = Duration.seconds(180)
@@ -15,13 +16,11 @@ package enum TicketJobArgs {
     // The prepare job: read the field and give its whole text now and after the change, with no
     // write tool at all.
     package static func prepare(
-        key: String, field: BoardField, change: String, settings: DailySettings,
-        inventory: MCPInventory
+        settings: DailySettings, inventory: MCPInventory
     ) -> [String] {
         args(
             output: ["json"], allowed: RunArgs.allowed(settings, inventory: inventory),
-            settings: settings, inventory: inventory,
-            prompt: preparePrompt(key: key, field: field, change: change))
+            settings: settings, inventory: inventory)
     }
 
     // The apply job: read the field again, and write the new text only when the field still
@@ -29,8 +28,7 @@ package enum TicketJobArgs {
     // inventory doesn't have that tool now, or the board has no read tool left: the write is
     // only safe after the re-read, so the job never runs with the write tool alone.
     package static func apply(
-        key: String, field: BoardField, expected: String, new: String, settings: DailySettings,
-        inventory: MCPInventory
+        field: BoardField, settings: DailySettings, inventory: MCPInventory
     ) -> [String]? {
         let reads = RunArgs.allowed(settings, inventory: inventory)
         guard !reads.isEmpty, let tool = writeTool(field, settings: settings, inventory: inventory)
@@ -38,8 +36,7 @@ package enum TicketJobArgs {
         return args(
             output: ["stream-json", "--verbose"],
             allowed: reads.contains(tool) ? reads : reads + [tool], settings: settings,
-            inventory: inventory,
-            prompt: applyPrompt(key: key, field: field, expected: expected, new: new))
+            inventory: inventory)
     }
 
     // The write tool of a ticked field, when the board in the inventory still has it. A tool that
@@ -122,13 +119,10 @@ package enum TicketJobArgs {
     private static let settingsJSON =
         #"{"disableAllHooks":true,"permissions":{"deny":["Read(//**)"]}}"#
 
-    // The flags of both jobs. The order matters: each flag with a list ends at the next flag, and
-    // the prompt comes last, after a flag with one value. With no allowed tool, the job has no
-    // allow list and the permission mode refuses every call. output: the format, with the flag that
-    // stream-json needs.
+    // The flags of both jobs. With no allowed tool, the job has no allow list and the permission
+    // mode refuses every call. output: the format, with the flag that stream-json needs.
     private static func args(
-        output: [String], allowed: [String], settings: DailySettings, inventory: MCPInventory,
-        prompt: String
+        output: [String], allowed: [String], settings: DailySettings, inventory: MCPInventory
     ) -> [String] {
         let deny = RunArgs.denied(settings, inventory: inventory, allowed: allowed)
         var args = ["-p", "--output-format"] + output
@@ -137,7 +131,6 @@ package enum TicketJobArgs {
         if !deny.isEmpty { args += ["--disallowedTools"] + deny }
         args += ["--settings", settingsJSON]
         if settings.model != .standard { args += ["--model", settings.model.rawValue] }
-        args.append(prompt)
         return args
     }
 }

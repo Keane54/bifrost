@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -31,12 +30,13 @@ private func values(of flag: String, in args: [String]) -> [String] {
 struct RunArgsTests {
     @Test func theRunHasNoWriteTool() {
         let run = args(boardSettings())
-        #expect(values(of: "--tools", in: run) == ["Read,Skill"])
-        #expect(values(of: "--permission-mode", in: run) == ["dontAsk"])
+        expectEqual(values(of: "--tools", in: run), ["Read,Skill"])
+        expectEqual(values(of: "--permission-mode", in: run), ["dontAsk"])
         let allowed = values(of: "--allowedTools", in: run)
         // The user chose the write tool update_item, but the run never gets it.
-        #expect(
-            allowed == [
+        expectEqual(
+            allowed,
+            [
                 "mcp__board__list_items", "mcp__board__get_item", "Skill",
                 "Read(//nonexistent/runs/20261118-093000/**)",
                 "Read(//nonexistent/bifrost-skills/**)",
@@ -67,7 +67,7 @@ struct RunArgsTests {
                 "--settings", #"{"disableAllHooks":true}"#, "--model", "sonnet",
                 "/bifrost-daily-update bifrost-input=/nonexistent/runs/20261118-093000/input.json",
             ]
-        #expect(args(settings) == expected)
+        expectEqual(args(settings), expected)
     }
 
     @Test func everyOtherServerIsDenied() {
@@ -86,7 +86,7 @@ struct RunArgsTests {
         none.source = DailySource()
         let all = values(of: "--disallowedTools", in: args(none))
         #expect(all.contains("mcp__board"))
-        #expect(values(of: "--allowedTools", in: args(none)).first == "Skill")
+        expectEqual(values(of: "--allowedTools", in: args(none)).first, "Skill")
     }
 
     @Test func aToolOfNoServerIsDenied() throws {
@@ -109,7 +109,7 @@ struct RunArgsTests {
             tools: boardTools + tools)
         let found = try #require(Inventory.parseInit(line))
         // The fixed prefix rule maps the first tool to the connector.
-        #expect(found.servers.last?.tools == [tools[0]])
+        expectEqual(found.servers.last?.tools, [tools[0]])
         let run = args(boardSettings(), inventory: found)
         let deny = values(of: "--disallowedTools", in: run)
         #expect(tools.allSatisfy(deny.contains))
@@ -124,14 +124,15 @@ struct RunArgsTests {
         settings.model = .haiku
         let run = args(settings)
         let model = run.firstIndex(of: "--model").map { run[$0 + 1] }
-        #expect(model == "haiku")
+        expectEqual(model, "haiku")
         // The prompt stays the last argument.
-        #expect(run.last?.hasPrefix("/bifrost-daily-update bifrost-input=") == true)
+        expectEqual(run.last?.hasPrefix("/bifrost-daily-update bifrost-input="), true)
     }
 
     @Test func theInventoryArgvIsTheProbeWithItsPromptModelAndMode() {
-        #expect(
-            RunArgs.inventory() == [
+        expectEqual(
+            RunArgs.inventory(),
+            [
                 "-p", "--output-format", "stream-json", "--no-session-persistence", "--verbose",
                 "--tools", "", "--model", "haiku", "--permission-mode", "dontAsk", "--settings",
                 #"{"disableAllHooks":true}"#, "Reply with OK only.",
@@ -143,16 +144,16 @@ struct RunArgsTests {
             path: "/nonexistent/claude", baseEnvironment: ["PATH": "/usr/bin:/bin"],
             runner: ProcessRunner())
         let command = InventoryReader(claude: claude).command(in: folder)
-        #expect(command.timeout == .seconds(30))
-        #expect(command.executable == "/nonexistent/claude")
-        #expect(command.arguments == RunArgs.inventory())
-        #expect(command.directory == folder.path(percentEncoded: false))
-        #expect(
-            command.environment
-                == ["PATH": "/usr/bin:/bin", "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1"])
+        expectEqual(command.timeout, .seconds(30))
+        expectEqual(command.executable, "/nonexistent/claude")
+        expectEqual(command.arguments, RunArgs.inventory())
+        expectEqual(command.directory, folder.path(percentEncoded: false))
+        expectEqual(
+            command.environment,
+            ["PATH": "/usr/bin:/bin", "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1"])
         // SIGTERM first, so claude can end its MCP servers, then SIGKILL after 2 s.
-        #expect(command.killSignal == .terminate)
-        #expect(command.terminateGrace == .seconds(2))
+        expectEqual(command.killSignal, .terminate)
+        expectEqual(command.terminateGrace, .seconds(2))
         #expect(command.input == nil)
     }
 }

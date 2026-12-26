@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -44,15 +45,17 @@ struct FileListTests {
             file("README.md"),
         ]
         let list = FileList(try comparison(files))
-        #expect(
-            list.shown(viewed: [:]).rows.map(\.path) == [
+        expectEqual(
+            list.shown(viewed: [:]).rows.map(\.path),
+            [
                 "src/item2.ts", "src/item10.ts", "src/deep/a.ts", "src/item2.test.ts",
                 "Tests/Fixture.swift", "README.md", "docs/guide.md", "package-lock.json",
                 "src/gone.ts",
             ])
         let byPath = FileList(try comparison(files), order: .path)
-        #expect(
-            byPath.shown(viewed: [:]).rows.map(\.path) == [
+        expectEqual(
+            byPath.shown(viewed: [:]).rows.map(\.path),
+            [
                 "README.md", "docs/guide.md", "src/item2.test.ts", "src/item2.ts", "src/item10.ts",
                 "src/deep/a.ts", "Tests/Fixture.swift", "package-lock.json", "src/gone.ts",
             ])
@@ -70,36 +73,36 @@ struct FileListTests {
             list.shown(viewed: viewed), list.shown(viewed: viewed, filter: "A SWIFT"),
             list.shown(viewed: viewed, hidesViewed: true),
         ] {
-            #expect(shown.total == 4)
-            #expect(shown.toView == .init(files: 1, generated: 1, total: 3))
-            #expect(shown.allToView == shown.toView)
+            expectEqual(shown.total, 4)
+            expectEqual(shown.toView, .init(files: 1, generated: 1, total: 3))
+            expectEqual(shown.allToView, shown.toView)
         }
-        #expect(list.shown(viewed: viewed, filter: "A SWIFT").rows.map(\.path) == ["a.swift"])
+        expectEqual(list.shown(viewed: viewed, filter: "A SWIFT").rows.map(\.path), ["a.swift"])
         #expect(!list.shown(viewed: viewed, hidesViewed: true).rows.contains { $0.viewed == .yes })
         let staying = list.shown(viewed: viewed, hidesViewed: true, staying: "a.swift")
-        #expect(staying.rows.first?.path == "a.swift")
+        expectEqual(staying.rows.first?.path, "a.swift")
     }
 
     @Test func aMarkHoldsForTheTwoVersionsItWasMadeOn() throws {
         func viewed(_ file: ChangedFile, _ mark: ViewedMark) throws -> FileList.Viewed? {
             FileList(try comparison([file])).shown(viewed: [file.path: mark]).rows.first?.viewed
         }
-        #expect(try viewed(file("a"), ViewedMark(old: "old", new: "new")) == .yes)
-        #expect(try viewed(file("a"), ViewedMark(old: "old", new: "before")) == .not(.changed))
-        #expect(try viewed(file("a"), ViewedMark(old: "before", new: "new")) == .not(.target))
-        #expect(
-            try viewed(
-                file("a", .fullDiff(.notSeparated)), ViewedMark(old: "old", new: "before"))
-                == .not(.mayHaveChanged))
+        try expectEqual(viewed(file("a"), ViewedMark(old: "old", new: "new")), .yes)
+        try expectEqual(viewed(file("a"), ViewedMark(old: "old", new: "before")), .not(.changed))
+        try expectEqual(viewed(file("a"), ViewedMark(old: "before", new: "new")), .not(.target))
+        try expectEqual(
+            viewed(
+                file("a", .fullDiff(.notSeparated)), ViewedMark(old: "old", new: "before")),
+            .not(.mayHaveChanged))
         // The contents are the same, and something else about the file isn't.
-        #expect(
-            try viewed(file("a"), ViewedMark(old: "old", new: "new", oldPath: "b"))
-                == .not(.moved))
-        #expect(
-            try viewed(file("a"), ViewedMark(old: "old", new: "new", newMode: "100755"))
-                == .not(.mode))
+        try expectEqual(
+            viewed(file("a"), ViewedMark(old: "old", new: "new", oldPath: "b")),
+            .not(.moved))
+        try expectEqual(
+            viewed(file("a"), ViewedMark(old: "old", new: "new", newMode: "100755")),
+            .not(.mode))
         // A deleted file has a mark too.
-        #expect(try viewed(file("a", new: nil), ViewedMark(old: "old", new: nil)) == .yes)
+        try expectEqual(viewed(file("a", new: nil), ViewedMark(old: "old", new: nil)), .yes)
     }
 
     @Test func sinceTheReviewTheUntouchedFilesAreOneNumber() throws {
@@ -118,8 +121,8 @@ struct FileListTests {
         #expect(later.rows[0].viewed == .not(.changed) && !later.rows[0].isAllNew)
         #expect(shown.unchanged == 2 && shown.unchangedNotViewed == 1)
         // One of the two untouched files is still to view in the whole pull request.
-        #expect(shown.toView == .init(files: 1, total: 1))
-        #expect(shown.allToView == .init(files: 2, total: 3))
+        expectEqual(shown.toView, .init(files: 1, total: 1))
+        expectEqual(shown.allToView, .init(files: 2, total: 3))
     }
 
     // Since your review it can be there under both names, and in the pull request it's one file.
@@ -160,14 +163,14 @@ struct FileListTests {
             unread: ["b"])
         let paths = ["a", "b", "c"]
         let here = LinePlace(path: "a", side: .right, line: 5)
-        #expect(
-            comparison.change(1, from: here, in: "a", of: paths)
-                == FindingPlace(path: "b", line: 1, side: .right))
+        expectEqual(
+            comparison.change(1, from: here, in: "a", of: paths),
+            FindingPlace(path: "b", line: 1, side: .right))
         let diff = FileDiff(
             old: ["x", "y"], new: ["x", "z"], changes: [LineChange(old: 2..<3, new: 2..<3)])
-        #expect(
-            comparison.change(1, from: here, in: "a", of: paths) { $0 == "b" ? diff : nil }
-                == FindingPlace(path: "b", line: 2, side: .right))
+        expectEqual(
+            comparison.change(1, from: here, in: "a", of: paths) { $0 == "b" ? diff : nil },
+            FindingPlace(path: "b", line: 2, side: .right))
     }
 
     @Test func theNextChangeGoesOnInTheNextFile() throws {

@@ -2,7 +2,7 @@
 // line for what went as it should, and a record for what didn't (LogRecord). Neither ever holds the
 // text of a commit, a pull request, a ticket or a draft. What the agent printed can be any of
 // those, so it's shown while Bifrost runs and isn't written to disk (said).
-import BifrostSessions
+import BifrostFoundation
 import Foundation
 
 // The parts of a run that can fail by themselves.
@@ -91,8 +91,8 @@ package enum DailyRunEvent: Sendable, Equatable {
         case .sentencesFailed(let count):
             return LogRecord(
                 DailyTask.check, .info, fault: .agent,
-                "The agent wrote something that can't be in a draft.",
-                why: "Bifrost put a plain sentence in its place and marked it.",
+                "A sentence of the draft broke the rules.",
+                why: "Replaced with a plain sentence and marked.",
                 next: "Read it in the Daily update before you copy.",
                 detail: count == 1 ? "1 sentence" : "\(count) sentences")
         case .rewriteFailed(let failure):
@@ -121,9 +121,9 @@ package enum DailyRunEvent: Sendable, Equatable {
         }
     }
 
+    // The records of the event. The caller adds its line first.
     @MainActor
-    package func write(to log: EventLogModel) {
-        if let line { log.line(line, from: .dailyUpdate) }
+    package func write(to log: LogWriter) {
         if let worked { log.worked(worked) }
         if let record { log.record(record) }
     }
@@ -143,7 +143,8 @@ extension RunFailure {
     fileprivate var fault: LogFault {
         switch self {
         case .nothingToRead, .reposMissing, .noUser, .toolDenied, .agentTooOld: .setting
-        case .notSealed, .sourceUnavailable, .timeout, .claudeFailed, .stopped: .outside
+        case .notSealed, .sourceUnavailable, .gitHubMissing, .timeout, .claudeFailed, .stopped:
+            .outside
         case .badResult: .agent
         }
     }
@@ -176,11 +177,15 @@ extension MergedPRsError {
 package struct DailyNotice: Sendable, Equatable, Codable {
     package enum Kind: String, Sendable, Codable {
         case boardMissing = "board-missing"
+        // detail is owner/name when it's only that one.
         case pullRequestsMissing = "pull-requests-missing"
         // A picked repository that's gone or that git can't read. detail is its folder's name.
         case repoMissing = "repo-missing"
         // GitHub had more pull requests than Bifrost reads.
         case listCut = "list-cut"
+
+        // The next draft reads it again. A list that's too long would only be cut again.
+        var isReadAgain: Bool { self != .listCut }
     }
 
     package var kind: Kind
@@ -195,9 +200,10 @@ package struct DailyNotice: Sendable, Equatable, Codable {
         switch kind {
         case .boardMissing: "Your board didn't answer, so the draft is written without it."
         case .pullRequestsMissing:
-            "GitHub didn't answer, so the draft doesn't say what's reviewed or merged."
+            detail.map { "GitHub didn't show \($0), so its reviews and merges are left out." }
+                ?? "GitHub didn't answer, so the draft doesn't say what's reviewed or merged."
         case .repoMissing: "Bifrost couldn't read \(detail ?? "a repository"), so it's left out."
-        case .listCut: "There were more than 50 pull requests, so some are left out."
+        case .listCut: "There were too many pull requests, so the oldest are left out."
         }
     }
 }

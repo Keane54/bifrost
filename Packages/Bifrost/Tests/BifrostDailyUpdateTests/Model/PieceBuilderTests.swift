@@ -89,11 +89,11 @@ struct PieceBuilderTests {
         let pull = pr(state: .merged, commits: ["a", "b"], merged: day(1, 16))
         let pieces = build([repo(commits)], hub: hub([pull])).pieces
         let piece = try #require(pieces.first)
-        #expect(pieces.count == 1)
-        #expect(piece.facts.merged == Fact(.yes, "PR #91", at: day(1, 16)))
-        #expect(piece.commits == ["Hold the basket", "Cover a second try"])
-        #expect(piece.what == "Keep the basket when a payment fails")
-        #expect(piece.news == [.newWork, .merged])
+        expectEqual(pieces.count, 1)
+        expectEqual(piece.facts.merged, Fact(.yes, "PR #91", at: day(1, 16)))
+        expectEqual(piece.commits, ["Hold the basket", "Cover a second try"])
+        expectEqual(piece.what, "Keep the basket when a payment fails")
+        expectEqual(piece.news, [.newWork, .merged])
     }
 
     @Test func aTicketAPullRequestAndThreeCommitsAreOnePiece() throws {
@@ -106,10 +106,10 @@ struct PieceBuilderTests {
         let pieces = build([repo(commits)], hub: hub(pulls), board: board).pieces
         let piece = try #require(pieces.first)
         #expect(pieces.count == 1 && piece.id == "ticket:SHOP-7")
-        #expect(piece.what == "Pay again without losing the basket")
+        expectEqual(piece.what, "Pay again without losing the basket")
         // One of its two pull requests is still open, so it isn't merged.
-        #expect(piece.facts.merged.state == .no)
-        #expect(piece.next == "try it with a real card")
+        expectEqual(piece.facts.merged.state, .no)
+        expectEqual(piece.next, "try it with a real card")
     }
 
     @Test func aRebaseIsNotNewWork() throws {
@@ -141,22 +141,22 @@ struct PieceBuilderTests {
         let good = try #require(
             build([repo()], hub: hub([pr(reviews: [new])])).pieces.first)
         #expect(good.facts.reviewed.state == .yes && !good.changedSinceApproval)
-        #expect(good.news == [.inReview, .reviewed])
+        expectEqual(good.news, [.inReview, .reviewed])
         // Somebody else asks for changes on the same version.
         let against = HubPR.Review(approves: false, commit: "head", at: day(1, 15))
-        #expect(pr(reviews: [new, against]).reviewed.state == .no)
+        expectEqual(pr(reviews: [new, against]).reviewed.state, .no)
         // GitHub no longer knows the commit, so nobody can tell.
         let gone = HubPR.Review(approves: true, commit: nil, at: day(1, 13))
-        #expect(pr(reviews: [gone]).reviewed.state == .unknown)
+        expectEqual(pr(reviews: [gone]).reviewed.state, .unknown)
     }
 
     // With GitHub away, a pushed branch could be anywhere between local and released.
     @Test func unknownNeverReadsAsNo() throws {
         let away = try #require(build([repo([commit("Hold the basket")])]).pieces.first)
         for name in [FactName.inReview, .reviewed, .merged, .released, .confirmed] {
-            #expect(away.facts[name].state == .unknown)
+            expectEqual(away.facts[name].state, .unknown)
         }
-        #expect(away.pushed == .yes)
+        expectEqual(away.pushed, .yes)
         // What was never pushed can't be merged.
         let local = try #require(
             build([repo([commit("Hold the basket", pushed: .no)])]).pieces.first)
@@ -164,10 +164,10 @@ struct PieceBuilderTests {
         // A repository with no releases at all may ship some other way.
         let merged = pr(state: .merged, merged: day(1, 16))
         let piece = try #require(build([repo()], hub: hub([merged])).pieces.first)
-        #expect(piece.facts.released.state == .unknown)
-        #expect(FactState.all([.yes, .unknown]) == .unknown)
-        #expect(FactState.all([.no, .unknown]) == .no)
-        #expect(FactState.all([]) == .unknown)
+        expectEqual(piece.facts.released.state, .unknown)
+        expectEqual(FactState.all([.yes, .unknown]), .unknown)
+        expectEqual(FactState.all([.no, .unknown]), .no)
+        expectEqual(FactState.all([]), .unknown)
     }
 
     @Test func aReleaseNextWeekIsNews() throws {
@@ -177,14 +177,14 @@ struct PieceBuilderTests {
                 settings: settings(), since: ["area-1": day(4, 9)], repos: [repo()],
                 hub: hub([merged], released: ["merge91": Fact(.no)])
             ).build().pieces.first)
-        #expect(told.facts.released.state == .no)
+        expectEqual(told.facts.released.state, .no)
         told.toldBefore = 1
         // Nothing else happened to it, and GitHub's list no longer has it.
         let shipped = hub([], released: ["merge91": Fact(.yes, "release 4.2", at: day(0, 8))])
         let piece = try #require(
             build([repo()], hub: shipped, covered: [sent(told)]).pieces.first)
         #expect(piece.news == [.released] && piece.toldBefore == 2)
-        #expect(piece.facts.merged.state == .yes)
+        expectEqual(piece.facts.merged.state, .yes)
         // And once it's told, it isn't news again.
         #expect(build([repo()], hub: shipped, covered: [sent(piece)]).pieces.isEmpty)
     }
@@ -201,16 +201,16 @@ struct PieceBuilderTests {
         // Done by itself proves nothing until the user says that it's one of their finished states.
         let merged = pr(91, "Keep the basket (SHOP-7)", state: .merged, merged: day(1, 12))
         let plain = try #require(build([repo()], hub: hub([merged]), board: board).pieces.first)
-        #expect(plain.facts.confirmed.state == .unknown)
+        expectEqual(plain.facts.confirmed.state, .unknown)
         let finished = try #require(
             build([repo()], hub: hub([merged]), board: board) { $0.doneStates = ["Done"] }
                 .pieces.first)
-        #expect(finished.facts.confirmed.state == .yes)
+        expectEqual(finished.facts.confirmed.state, .yes)
         #expect(finished.facts.released.state != .yes)
         // An open criterion is a clear no.
         let open = [ticket(criteria: WorkProgress(done: 2, total: 3, left: ["Try twice"]))]
         let more = try #require(build([repo()], hub: hub([merged]), board: open).pieces.first)
-        #expect(more.facts.confirmed.state == .no)
+        expectEqual(more.facts.confirmed.state, .no)
     }
 
     // Yesterday GitHub said merged. Today it's away, and that's still so.
@@ -224,7 +224,7 @@ struct PieceBuilderTests {
         let told = try #require(before.first)
         let piece = try #require(build([work], covered: [sent(told)]).pieces.first)
         #expect(piece.facts.merged.state == .yes && !piece.news.contains(.merged))
-        #expect(piece.facts.inReview.state == .unknown)
+        expectEqual(piece.facts.inReview.state, .unknown)
     }
 
     // The first pull request of a ticket is merged and out, and the second part has none yet. The
@@ -243,7 +243,7 @@ struct PieceBuilderTests {
         }
         let first = try built([], github)
         #expect(first.facts.merged.state == .yes && first.facts.released.state == .yes)
-        #expect(first.facts.confirmed.state == .yes)
+        expectEqual(first.facts.confirmed.state, .yes)
         let claims: [FactName] = [.implemented, .reviewed, .merged, .released, .confirmed]
         let local = commit("Try twice", branch: "shop-7-twice", pushed: .no)
         let pushed = commit("Try twice", branch: "shop-7-twice")
@@ -254,11 +254,11 @@ struct PieceBuilderTests {
             let today = try built([more], github)
             #expect(today.id == "ticket:SHOP-7" && today.pushed == more.pushed)
             #expect(claims.allSatisfy { today.facts[$0].state != .yes })
-            #expect(today.facts.merged.state == (more.pushed == .no ? .no : .unknown))
+            expectEqual(today.facts.merged.state, (more.pushed == .no ? .no : .unknown))
             let text = "It's merged."
             let sentence = DraftSentence(id: "1", heading: 0, text: text, work: [today.id])
             let now = AreaWork(pieces: [today], sentences: [sentence])
-            #expect(DraftNotes.notes(on: now, draft: text).count == 1)
+            expectEqual(DraftNotes.notes(on: now, draft: text).count, 1)
             // The next day GitHub's list no longer has the first one.
             let named = commit(
                 "Try twice", branch: "shop-7-twice", at: day(0, 8), pushed: more.pushed)
@@ -269,8 +269,8 @@ struct PieceBuilderTests {
             let quiet = build(
                 [repo()], hub: hub([]), board: [ticket(state: "Done")], covered: [sent(today)]
             ) { $0.doneStates = ["Done"] }
-            #expect(quiet.pieces.first?.news == [])
-            #expect(quiet.pieces.first?.facts.confirmed.state == .unknown)
+            expectEqual(quiet.pieces.first?.news, [])
+            expectEqual(quiet.pieces.first?.facts.confirmed.state, .unknown)
             // A release of the first one is no release of this.
             var told = today
             told.merges = [PieceMerge(repo: shop, commit: "merge91", at: day(1, 12))]
@@ -285,17 +285,17 @@ struct PieceBuilderTests {
             commit("Keep it (#91)", "merge91", branch: nil, patch: "p", main: true),
             commit("Keep it (#91)", branch: "release-4", patch: "p", at: day(1, 15)),
         ]
-        #expect(try built(copies, github).facts.released.state == .yes)
+        try expectEqual(built(copies, github).facts.released.state, .yes)
     }
 
     @Test func theAreaOfARepositoryWins() throws {
         let two = [areaOne, WorkArea(id: "area-2", name: "Beta")]
         let work = [commit("Hold the basket")]
-        #expect(build([repo(work, area: "area-2")], areas: two).pieces.first?.area == "area-2")
+        expectEqual(build([repo(work, area: "area-2")], areas: two).pieces.first?.area, "area-2")
         // With none, the writer goes by the descriptions. With one area, there's nothing to choose.
         #expect(build([repo(work)], areas: two).pieces.first?.area == nil)
         #expect(build([repo(work, area: "gone")], areas: two).pieces.first?.area == nil)
-        #expect(build([repo(work)]).pieces.first?.area == "area-1")
+        expectEqual(build([repo(work)]).pieces.first?.area, "area-1")
     }
 
     @Test func aCoAuthorMakesItShared() throws {
@@ -332,7 +332,7 @@ struct PieceBuilderTests {
         #expect(second.news.isEmpty && second.toldBefore == 1)
         let free = [ticket(state: "Blocked")]
         let third = try #require(build([], board: free, covered: [sent(second)]).pieces.first)
-        #expect(third.news == [.unblocked])
+        expectEqual(third.news, [.unblocked])
     }
 
     // A quiet day has what the user is still on, at most three of it, and only what was told.
@@ -353,11 +353,11 @@ struct PieceBuilderTests {
         let work = repo([
             commit("Read it as TEXT-8", branch: "one"), commit("Write it as TEXT-8", branch: "two"),
         ])
-        #expect(build([work], board: []).pieces.count == 2)
-        #expect(build([work]).pieces.count == 1)
-        #expect(TicketNames.find(in: "Read UTF-8 and SHA-256 for SHOP-12") == ["SHOP-12"])
-        #expect(TicketNames.find(inBranch: "me/shop-142-retry") == ["SHOP-142"])
-        #expect(TicketNames.find(inBranch: "fix-2-things") == [])
+        expectEqual(build([work], board: []).pieces.count, 2)
+        expectEqual(build([work]).pieces.count, 1)
+        expectEqual(TicketNames.find(in: "Read UTF-8 and SHA-256 for SHOP-12"), ["SHOP-12"])
+        expectEqual(TicketNames.find(inBranch: "me/shop-142-retry"), ["SHOP-142"])
+        expectEqual(TicketNames.find(inBranch: "fix-2-things"), [])
     }
 
     // "Start on the retry" isn't "I've added a retry". A commit and a draft pull request say that
@@ -373,27 +373,27 @@ struct PieceBuilderTests {
         }
         let started = try built([work])
         #expect(started.facts.implemented.state == .unknown && started.news == [.newWork])
-        #expect(PlainSentence.text(started) == "Start on the retry - in progress.")
-        #expect(try built([work], [pr(isDraft: true)]).facts.implemented.state == .unknown)
+        expectEqual(PlainSentence.text(started), "Start on the retry - in progress.")
+        try expectEqual(built([work], [pr(isDraft: true)]).facts.implemented.state, .unknown)
         // Two pull requests for one ticket, and one of them is a draft.
         let two = [
             pr(91, "Keep it (SHOP-7)", state: .merged, branch: "x", merged: day(1, 12)),
             pr(92, "Cover it (SHOP-7)", branch: "y", isDraft: true),
         ]
         let cover = commit("Cover it", branch: "y")
-        #expect(try built([cover], two).facts.implemented.state == .unknown)
+        try expectEqual(built([cover], two).facts.implemented.state, .unknown)
         let ready = try built([work], [pr()])
-        #expect(ready.facts.implemented.state == .yes)
+        expectEqual(ready.facts.implemented.state, .yes)
         let onMain = commit("Fix it", branch: nil, main: true)
-        #expect(try built([onMain]).facts.implemented.state == .yes)
+        try expectEqual(built([onMain]).facts.implemented.state, .yes)
         let ticked = [ticket(criteria: WorkProgress(done: 2, total: 2, left: []))]
         let named = commit("Try again", branch: "shop-7-retry")
         // Ticked criteria have no date, so they don't say it about a branch that isn't merged.
-        #expect(try built([named], [], ticked).facts.implemented.state == .unknown)
+        try expectEqual(built([named], [], ticked).facts.implemented.state, .unknown)
         // It was ready yesterday, and today there's more to do on it.
         let more = commit("Start on a second try", patch: "new")
-        #expect(
-            try built([work, more], covered: [sent(ready)]).facts.implemented.state == .unknown)
+        try expectEqual(
+            built([work, more], covered: [sent(ready)]).facts.implemented.state, .unknown)
     }
 
     // Every criterion is ticked, and then there's more work. A tick has no date, and the ticket's
@@ -417,7 +417,7 @@ struct PieceBuilderTests {
         }
         let done = pr(91, "Keep it (SHOP-7)", state: .merged, branch: "x", merged: day(1, 12))
         let finished = try built([], [done])
-        #expect(finished.facts.confirmed.state == .yes)
+        expectEqual(finished.facts.confirmed.state, .yes)
         let draft = pr(92, "Try twice (SHOP-7)", branch: "shop-7-twice", isDraft: true)
         // A draft with no work since the last update, and the last criterion ticked today. The
         // board says finished and its author says it isn't ready, so nobody knows.
@@ -427,7 +427,7 @@ struct PieceBuilderTests {
                 [repo([commit("Try twice", branch: "shop-7-twice")])], hub: hub([draft]),
                 board: half
             ).pieces.first)
-        #expect(started.facts.implemented.state == .unknown)
+        expectEqual(started.facts.implemented.state, .unknown)
         let onlyDraft = try built([], [draft], [sent(started)])
         #expect(isOpen(onlyDraft) && onlyDraft.news == [.criterion], "only a draft")
         for pushed in [FactState.yes, .no] {
@@ -461,10 +461,10 @@ struct PieceBuilderTests {
             ).facts
         }
         let done = pr(91, "Keep it (SHOP-7)", state: .merged, branch: "x", merged: day(1, 12))
-        #expect(try built([], [done]).confirmed.state == .yes)
-        #expect(try built([], [done]).implemented.state == .yes)
+        try expectEqual(built([], [done]).confirmed.state, .yes)
+        try expectEqual(built([], [done]).implemented.state, .yes)
         let onMain = commit("Keep it (SHOP-7)", branch: nil, main: true)
-        #expect(try built([onMain], []).confirmed.state == .yes)
+        try expectEqual(built([onMain], []).confirmed.state, .yes)
         // Ready for review is built, and not finished before it's merged.
         let ready = try built([], [pr(92, "Try twice (SHOP-7)")])
         #expect(ready.implemented.state == .yes && ready.confirmed.state == .unknown)
@@ -472,17 +472,17 @@ struct PieceBuilderTests {
         let open = [ticket(criteria: WorkProgress(done: 1, total: 2, left: ["Try twice"]))]
         let work = commit("Try twice", branch: "shop-7-twice")
         let told = try #require(build([repo([work])], hub: hub([]), board: open).pieces.first)
-        #expect(told.facts.confirmed.state == .no)
-        #expect(try built([], [], [sent(told)]).confirmed.state == .yes)
+        expectEqual(told.facts.confirmed.state, .no)
+        try expectEqual(built([], [], [sent(told)]).confirmed.state, .yes)
         // What was open at the last update has been merged since.
         let waiting = try #require(
             build([repo()], hub: hub([pr(91, "Keep it (SHOP-7)")]), board: ticked).pieces.first)
-        #expect(try built([], [done], [sent(waiting)]).confirmed.state == .yes)
+        try expectEqual(built([], [done], [sent(waiting)]).confirmed.state, .yes)
         // And something with no code at all.
         let written = [
             ticket(criteria: WorkProgress(done: 2, total: 2, left: []), changed: day(1, 12))
         ]
-        #expect(build([], board: written).pieces.first?.facts.confirmed.state == .yes)
+        expectEqual(build([], board: written).pieces.first?.facts.confirmed.state, .yes)
     }
 
     // The board finishes a ticket while its pull request waits. That doesn't touch the pull
@@ -500,9 +500,9 @@ struct PieceBuilderTests {
         }
         let half = ticket(criteria: WorkProgress(done: 1, total: 2, left: ["Try twice"]))
         let opened = try next(half, after: nil)
-        #expect(opened.facts.merged.state == .no)
+        expectEqual(opened.facts.merged.state, .no)
         let quiet = try next(half, after: opened)
-        #expect(quiet.facts.merged.state == .no)
+        expectEqual(quiet.facts.merged.state, .no)
         for told in [opened, quiet] {
             for board in [
                 ticket(criteria: WorkProgress(done: 2, total: 2, left: [])),
@@ -511,7 +511,7 @@ struct PieceBuilderTests {
                 let piece = try next(board, after: told)
                 #expect(piece.facts.confirmed.state == .unknown && piece.facts.merged.state == .no)
                 // Ready for review is built, and a draft isn't.
-                #expect(piece.facts.implemented.state == (isDraft ? .unknown : .yes))
+                expectEqual(piece.facts.implemented.state, (isDraft ? .unknown : .yes))
             }
         }
     }
@@ -529,10 +529,10 @@ struct PieceBuilderTests {
         var before = work
         before.facts.confirmed = Fact(.yes, "your board", at: day(2, 9))
         let again = build([repo()], hub: github, board: [board], covered: [sent(before)])
-        #expect(again.pieces.first?.facts.confirmed.state == .unknown)
-        #expect(
-            PlainSentence.text(work)
-                == "Dock not letting go of the bike - merged, still being tested.")
+        expectEqual(again.pieces.first?.facts.confirmed.state, .unknown)
+        expectEqual(
+            PlainSentence.text(work),
+            "Dock not letting go of the bike - merged, still being tested.")
     }
 
     // The board and a milestone don't know which repository they're about, so the names go here.
@@ -577,6 +577,6 @@ struct PieceBuilderTests {
             settings: settings(), since: ["area-1": day(1, 9)],
             repos: [repo([commit("Hold it", branch: "shop-7-basket")])], hub: nil, board: nil,
             covered: [sent(ended), sent(open)])
-        #expect(builder.tickets() == ["SHOP-7", "SHOP-2"])
+        expectEqual(builder.tickets(), ["SHOP-7", "SHOP-2"])
     }
 }

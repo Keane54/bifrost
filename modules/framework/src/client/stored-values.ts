@@ -2,11 +2,13 @@
 // saves through, so they never disagree. A key's value is loaded when the first component shows it
 // and let go once the last has gone, so the next one loads it afresh, which also picks up a set the
 // module made with bifrost.storage itself in between. A load Bifrost turned away is asked for
-// again, as until one is answered nobody knows what a save would replace.
+// again, as until one is answered nobody knows what a save would replace. So is the newest save, as
+// going back to an older value would take away what somebody's typing.
 import type { BifrostCallError, Json } from './calls.ts'
 import { bifrost } from './calls.ts'
-import { retryWait, wasUnasked } from './refusals.ts'
+import { retryWait, saveRetries, saveWait, wasUnasked } from './refusals.ts'
 import { onSignal } from './signals.ts'
+import { inTurn } from './turns.ts'
 
 export interface StoredValue {
   // undefined when there's nothing stored, or nothing yet, where each caller has its own initial.
@@ -16,6 +18,10 @@ export interface StoredValue {
 }
 
 const nothingYet: StoredValue = { value: undefined, loading: true, error: null }
+
+// A panel with a key for each day loads them all at once. Sixteen at a time leave half of what the
+// host takes for the module's other calls.
+const readInTurn = inTurn(16)
 
 class StoredKey {
   now: StoredValue = nothingYet
@@ -31,8 +37,9 @@ class StoredKey {
   private newestSave = 0
   private taken: Json | undefined
   private takenBy = 0
-  // The saves Bifrost hasn't answered, oldest first, by their numbers.
-  private readonly saving = new Map<number, Json>()
+  // The saves Bifrost hasn't answered, oldest first, by their numbers. The one that's waiting to go
+  // again has Infinity, as it's newer than anything Bifrost can say until then.
+  private readonly saving = new Map<number, Json | undefined>()
   private readonly listeners = new Set<() => void>()
   private readonly key: string
 
@@ -60,7 +67,7 @@ class StoredKey {
     this.loaded = true
     const mine = ++this.latest
     if (!this.now.loading) this.show({ loading: true, error: null })
-    bifrost.storage.get(this.key).then(
+    readInTurn(() => bifrost.storage.get(this.key)).then(
       found => {
         this.take(mine, found ?? undefined)
         this.show({ loading: false })
@@ -84,27 +91,41 @@ class StoredKey {
 
   // Shows the value at once, and says whether Bifrost took this save, whatever a newer one has done
   // since. Only the newest save's refusal goes in error, as an older one's has been saved over
-  // anyway.
+  // anyway. When Bifrost turns the newest away for coming too fast, its value goes on showing and
+  // it goes again in a moment, unless a newer one has come by then. null removes the key, so it
+  // shows as nothing stored straight away, as it will the next time.
   async save(value: Json): Promise<boolean> {
-    const mine = ++this.latest
-    this.newestSave = mine
-    this.saving.set(mine, value)
-    this.show({ error: null })
-    let took = true
-    try {
-      await bifrost.storage.set(this.key, value)
-      this.saving.delete(mine)
-      this.take(mine, value)
-      this.stop()
-      this.loaded = true
-      this.show({ loading: false })
-    } catch (error) {
-      took = false
-      this.saving.delete(mine)
-      this.show(mine === this.newestSave ? { error: error as BifrostCallError } : {})
+    const shown = value ?? undefined
+    for (let left = saveRetries; ; left -= 1) {
+      const mine = ++this.latest
+      this.newestSave = mine
+      this.saving.delete(Infinity)
+      this.saving.set(mine, shown)
+      this.show({ error: null })
+      try {
+        await bifrost.storage.set(this.key, value)
+        this.saving.delete(mine)
+        this.take(mine, shown)
+        this.stop()
+        this.loaded = true
+        this.show({ loading: false })
+        forget(this.key, this)
+        return true
+      } catch (refused) {
+        const error = refused as BifrostCallError
+        const newest = mine === this.newestSave
+        this.saving.delete(mine)
+        if (newest && left > 0 && wasUnasked(error)) {
+          this.saving.set(Infinity, shown)
+          await new Promise<void>(resolve => setTimeout(resolve, saveWait))
+          if (mine === this.newestSave) continue
+          return false
+        }
+        this.show(newest ? { error } : {})
+        forget(this.key, this)
+        return false
+      }
     }
-    forget(this.key, this)
-    return took
   }
 
   private take(mine: number, value: Json | undefined) {

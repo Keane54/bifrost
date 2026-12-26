@@ -1,6 +1,5 @@
 import BifrostFoundation
 import BifrostModuleHostCore
-import BifrostSessions
 import Foundation
 import Synchronization
 
@@ -638,7 +637,9 @@ package actor ModuleRuntime {
                 _ = s.payOwed()
                 if let usage { s.usage = usage }
             }
-            for action in watchdog.tick(at: elapsed(), footprint: usage?.footprint) {
+            let actions = watchdog.tick(
+                at: elapsed(), footprint: usage?.footprint, cpuTime: usage?.cpuTime)
+            for action in actions {
                 switch action {
                 case .ping(let id):
                     if let line = try? HostMessage.ping(id).encoded() {
@@ -649,6 +650,9 @@ package actor ModuleRuntime {
                     return
                 case .killHung:
                     finish(.hung)
+                    return
+                case .killBusy:
+                    finish(.busy)
                     return
                 }
             }

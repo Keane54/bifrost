@@ -108,16 +108,16 @@ struct ModuleInstallerTests {
         let steps = Recorder<ReleaseStep>()
         let prepared = try await installer(host)
             .fromRelease(try releaseRepo(), progress: { steps.record($0) }).get()
-        #expect(prepared.files.manifestBytes == bytes.manifest)
-        #expect(prepared.files.code == bytes.code)
-        #expect(prepared.files.codeSha256 == ModuleCode.sha256(of: bytes.code))
-        #expect(prepared.files.manifest.version == ModuleVersion.parse("1.2.0"))
-        #expect(prepared.files.manifest.permissions.map(\.permission) == [.notify])
-        #expect(prepared.source == .github(try releaseRepo()))
-        #expect(prepared.tag == "v1.2.0")
+        expectEqual(prepared.files.manifestBytes, bytes.manifest)
+        expectEqual(prepared.files.code, bytes.code)
+        expectEqual(prepared.files.codeSha256, ModuleCode.sha256(of: bytes.code))
+        expectEqual(prepared.files.manifest.version, ModuleVersion.parse("1.2.0"))
+        expectEqual(prepared.files.manifest.permissions.map(\.permission), [.notify])
+        expectEqual(prepared.source, .github(try releaseRepo()))
+        expectEqual(prepared.tag, "v1.2.0")
         #expect(prepared.commit == releaseCommit && prepared.repoID == releaseRepoID)
-        #expect(prepared.notes == "Fixes the due date.")
-        #expect(steps.values == [.lookingForRelease, .downloading])
+        expectEqual(prepared.notes, "Fixes the due date.")
+        expectEqual(steps.values, [.lookingForRelease, .downloading])
     }
 
     // RF1: the installer holds each download to its digest itself, so bytes that don't match
@@ -132,7 +132,7 @@ struct ModuleInstallerTests {
             let host = FakeCodeHost()
             try scriptRelease(host, files: bytes, served: served)
             let result = await installer(host).fromRelease(try releaseRepo())
-            #expect(refusal(result) == .release(.checksumMismatch), "\(name)")
+            expectEqual(refusal(result), .release(.checksumMismatch), "\(name)")
             #expect(!askedForACommit(host), "\(name)")
         }
     }
@@ -145,20 +145,20 @@ struct ModuleInstallerTests {
         var limits = InstallLimits.standard
         limits.codeBytes = bytes.code.count - 1
         let result = await installer(host, limits: limits).fromRelease(try releaseRepo())
-        #expect(refusal(result) == .release(.tooLarge))
+        expectEqual(refusal(result), .release(.tooLarge))
     }
 
     @Test func aManifestWithoutACodeHashIsRefused() async throws {
         let host = FakeCodeHost()
         let bytes = moduleBytes(hash: .missing)
         try scriptRelease(host, files: bytes)
-        #expect(refusal(await installer(host).fromRelease(try releaseRepo())) == .needsCodeHash)
+        expectEqual(refusal(await installer(host).fromRelease(try releaseRepo())), .needsCodeHash)
         #expect(!askedForACommit(host))
 
         let parent = try TemporaryFolder()
         defer { parent.remove() }
         let folder = try installFolder("demo", in: parent, bytes: bytes)
-        #expect(refusal(await installer(host).fromFolder(folder)) == .needsCodeHash)
+        expectEqual(refusal(await installer(host).fromFolder(folder)), .needsCodeHash)
     }
 
     @Test func aCodeThatDoesntMatchTheManifestIsRefused() async throws {
@@ -166,22 +166,22 @@ struct ModuleInstallerTests {
         let bytes = moduleBytes(hash: .wrong)
         try scriptRelease(host, files: bytes)
         let result = await installer(host).fromRelease(try releaseRepo())
-        #expect(refusal(result) == .load(.codeHashMismatch))
+        expectEqual(refusal(result), .load(.codeHashMismatch))
 
         let parent = try TemporaryFolder()
         defer { parent.remove() }
         let folder = try installFolder("demo", in: parent, bytes: bytes)
-        #expect(refusal(await installer(host).fromFolder(folder)) == .load(.codeHashMismatch))
+        expectEqual(refusal(await installer(host).fromFolder(folder)), .load(.codeHashMismatch))
     }
 
     @Test func aTagThatIsntTheVersionIsRefused() async throws {
         let host = FakeCodeHost()
         try scriptRelease(host, tag: "v1.2.0", files: moduleBytes("1.3.0"))
         let result = await installer(host).fromRelease(try releaseRepo())
-        #expect(refusal(result) == .tagNotVersion(tag: "v1.2.0", version: "1.3.0"))
-        #expect(
-            refusal(result)?.text
-                == "The release tag v1.2.0 doesn't match the module's version, 1.3.0.")
+        expectEqual(refusal(result), .tagNotVersion(tag: "v1.2.0", version: "1.3.0"))
+        expectEqual(
+            refusal(result)?.text,
+            "The release tag v1.2.0 doesn't match the module's version, 1.3.0.")
         #expect(!askedForACommit(host))
     }
 
@@ -207,12 +207,12 @@ struct ModuleInstallerTests {
             let host = FakeCodeHost()
             try scriptRelease(host, tag: tag, files: bytes)
             let result = await installer(host).fromRelease(try releaseRepo())
-            #expect(refusal(result) == expected, "\(label)")
+            expectEqual(refusal(result), expected, "\(label)")
             #expect(!askedForACommit(host), "\(label)")
         }
         let noHash = try installFolder(
             "no-hash", in: parent, bytes: moduleBytes(hash: .missing, requires: laterRequires))
-        #expect(refusal(await installer(FakeCodeHost()).fromFolder(noHash)) == .needsCodeHash)
+        expectEqual(refusal(await installer(FakeCodeHost()).fromFolder(noHash)), .needsCodeHash)
 
         let bytes = moduleBytes(requires: laterRequires)
         let host = FakeCodeHost()
@@ -222,10 +222,10 @@ struct ModuleInstallerTests {
             Issue.record("Not refused for its requires: \(String(describing: fromRelease))")
             return
         }
-        #expect(incompatibility.version.text == "1.2.0")
+        expectEqual(incompatibility.version.text, "1.2.0")
         #expect(!askedForACommit(host))
         let folder = try installFolder("later", in: parent, bytes: bytes)
-        #expect(refusal(await installer(host).fromFolder(folder)) == fromRelease)
+        expectEqual(refusal(await installer(host).fromFolder(folder)), fromRelease)
     }
 
     // The commit is only asked for once both files have passed, and for the release's own tag,
@@ -234,10 +234,11 @@ struct ModuleInstallerTests {
         let host = FakeCodeHost()
         let repo = try releaseRepo()
         try scriptRelease(host, files: moduleBytes())
-        #expect(await installer(host).fromRelease(repo).map(\.commit) == .success(releaseCommit))
+        await expectEqual(installer(host).fromRelease(repo).map(\.commit), .success(releaseCommit))
         let limits = InstallLimits.standard
-        #expect(
-            host.calls == [
+        expectEqual(
+            host.calls,
+            [
                 .latestRelease(repo), .repoID(repo),
                 .download(assetID: 1, repo: repo, limit: limits.manifestBytes),
                 .download(assetID: 2, repo: repo, limit: limits.codeBytes),
@@ -245,7 +246,7 @@ struct ModuleInstallerTests {
             ])
 
         host.answer(commit: .failure(.rateLimited), for: "v1.2.0")
-        #expect(refusal(await installer(host).fromRelease(repo)) == .release(.rateLimited))
+        expectEqual(refusal(await installer(host).fromRelease(repo)), .release(.rateLimited))
     }
 
     // A folder install reads the folder itself, keeps its path as the source, and has no tag,
@@ -257,10 +258,10 @@ struct ModuleInstallerTests {
         let folder = try installFolder("tasks-module", in: parent, bytes: bytes)
         let host = FakeCodeHost()
         let prepared = try await installer(host).fromFolder(folder).get()
-        #expect(prepared.files.manifestBytes == bytes.manifest)
-        #expect(prepared.files.code == bytes.code)
-        #expect(prepared.files.manifest.id == "tasks")
-        #expect(prepared.source == .folder(path: parent.appending("tasks-module")))
+        expectEqual(prepared.files.manifestBytes, bytes.manifest)
+        expectEqual(prepared.files.code, bytes.code)
+        expectEqual(prepared.files.manifest.id, "tasks")
+        expectEqual(prepared.source, .folder(path: parent.appending("tasks-module")))
         #expect(prepared.tag == nil && prepared.commit == nil && prepared.notes == "")
         #expect(prepared.repoID == nil && host.calls == [])
     }
@@ -279,7 +280,7 @@ struct ModuleInstallerTests {
                 atPath: file,
                 withDestinationPath: outside.appending(path: name).path(percentEncoded: false))
             let result = await installer(FakeCodeHost()).fromFolder(folder)
-            #expect(refusal(result) == .load(.linked), "\(name)")
+            expectEqual(refusal(result), .load(.linked), "\(name)")
         }
     }
 
@@ -322,7 +323,7 @@ struct ModuleInstallerTests {
             (.load(.cancelled), nil),
         ]
         for (refusal, text) in rows {
-            #expect(refusal.text == text, "\(refusal)")
+            expectEqual(refusal.text, text, "\(refusal)")
         }
     }
 }

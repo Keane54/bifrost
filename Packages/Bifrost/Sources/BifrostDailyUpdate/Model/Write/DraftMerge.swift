@@ -14,11 +14,7 @@ enum DraftMerge {
         var text = DraftText(draft, template)
         // What rests only on something the user typed in has the user's own words, so it stays as
         // it is. A new sentence about that and other work is only about the other work.
-        let said = Set(old.pieces.filter { $0.kind == .said }.map(\.id))
-        func isOwn(_ sentence: DraftSentence) -> Bool {
-            !sentence.work.isEmpty && said.isSuperset(of: sentence.work)
-        }
-        let notes = Set(old.sentences.filter(isOwn).flatMap(\.work))
+        let notes = Set(old.sentences.filter(old.isNote).flatMap(\.work))
         // A new sentence can't have the name of one that stays.
         var fresh = new.sentences.compactMap { sentence -> DraftSentence? in
             var sentence = sentence
@@ -26,7 +22,7 @@ enum DraftMerge {
             guard !notes.isDisjoint(with: sentence.work) else { return sentence }
             sentence.work.removeAll(where: notes.contains)
             let rest = new.pieces(of: sentence)
-            sentence.text = DraftBuilder.plain(rest, under: template.headings[sentence.heading])
+            sentence.text = DraftBuilder.plain(rest, under: template.heading(sentence.heading))
             return rest.isEmpty ? nil : sentence
         }
         var kept: [DraftSentence] = []
@@ -37,7 +33,7 @@ enum DraftMerge {
         let edited = Set(
             template.headings.indices.filter { !text.ownWords($0, besides: untouched).isEmpty })
         for sentence in old.sentences {
-            if isOwn(sentence) {
+            if old.isNote(sentence) {
                 kept.append(sentence)
                 continue
             }

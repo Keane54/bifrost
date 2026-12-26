@@ -11,6 +11,8 @@
 //   the close (BifrostWindow.makeFirstResponder), also when a save or the checks of a start turn
 //   the fields off. Then a view in the overlay holds it (DialogLayerView.focusHolder). At the
 //   close, the old first responder of the window gets the focus back.
+// - A confirmation that comes up late, such as Delete's after its check, leaves the keyboard with
+//   somebody who types (KeyboardHold). It takes it at the first click on the dialog.
 // - Esc cancels the dialog. A click on the backdrop closes Rename and New session, and does
 //   nothing for a confirmation. While a save runs, Rename stays open, and while the checks of a
 //   start run, New session stays open.
@@ -65,8 +67,8 @@ package final class DialogHost {
     @ObservationIgnored package var openURL: @MainActor (URL) -> Void = {
         _ = NSWorkspace.shared.open($0)
     }
-    // The first responder of the window before the dialog opened.
-    @ObservationIgnored private weak var oldResponder: NSResponder?
+    // What had the keyboard before the dialog took it.
+    @ObservationIgnored private var before: KeyboardBefore?
     // The overlay. The app gives it to the canvas (CanvasView.dialogLayer).
     @ObservationIgnored package private(set) lazy var view = DialogLayerView(host: self)
 
@@ -85,28 +87,43 @@ package final class DialogHost {
     // Ask with the texts. True only after a click on the confirm button. False when the user
     // cancelled, or at once when another dialog shows (then onBusy runs). openFolder is the action
     // of the Open worktree button, which shows only when the texts have a folder. The dialog stays
-    // open after it.
+    // open after it. A cancel of the task that asks closes the dialog and gives false. With
+    // takesKeyboard false the dialog shows, but waits for a click before it takes the keyboard.
     package func confirm(
-        _ text: ConfirmText, openFolder: (() -> Void)?, onBusy: () -> Void
+        _ text: ConfirmText, takesKeyboard: Bool = true, openFolder: (() -> Void)?,
+        onBusy: () -> Void
     ) async -> Bool {
         guard dialog == nil else {
             onBusy()
             return false
         }
-        return await withCheckedContinuation { continuation in
-            let model = ConfirmDialogModel(
-                text: text, openFolder: openFolder, clock: clock
-            ) { [weak self] model, confirmed in
-                self?.close(model)
-                continuation.resume(returning: confirmed)
+        guard !Task.isCancelled else { return false }
+        let asked = AskedDialog()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let model = ConfirmDialogModel(
+                    text: text, openFolder: openFolder, clock: clock
+                ) { [weak self] model, confirmed in
+                    self?.close(model)
+                    continuation.resume(returning: confirmed)
+                }
+                asked.model = model
+                open(.confirm(model), takesKeyboard: takesKeyboard)
             }
-            open(.confirm(model))
+        } onCancel: {
+            Task { @MainActor in asked.model?.cancel() }
         }
+    }
+
+    // The dialog that a cancel of its task closes.
+    @MainActor
+    private final class AskedDialog {
+        weak var model: ConfirmDialogModel?
     }
 
     // Open the Rename dialog of the row. The dialog reads the row by its ID at each step.
     package func rename(_ row: SessionRow, runner: ActionRunner) {
-        guard dialog == nil else { return runner.dialogBusy() }
+        guard dialog == nil else { return runner.messages.dialogBusy() }
         let model = RenameDialogModel(
             sessionId: row.sessionId, name: row.name, runner: runner,
             holdFocus: { [weak self] in self?.holdFocus() },
@@ -116,7 +133,7 @@ package final class DialogHost {
 
     // Open the New session dialog with new values.
     package func newSession(runner: ActionRunner) {
-        guard dialog == nil else { return runner.dialogBusy() }
+        guard dialog == nil else { return runner.messages.dialogBusy() }
         let model = NewSessionDialogModel(
             runner: runner, clock: clock,
             pickFolder: { [weak self] start in
@@ -201,17 +218,28 @@ package final class DialogHost {
 
     // A Bifrost menu of the window closes first, so it does not stay over the dialog. Its close
     // gives the focus back to its old first responder before the dialog reads the first responder
-    // of the window.
-    private func open(_ next: Dialog) {
+    // of the window. A dialog that leaves the keyboard alone leaves the menu alone too.
+    private func open(_ next: Dialog, takesKeyboard: Bool = true) {
         let window = view.window
-        (window as? BifrostWindow)?.openMenu?.close()
+        if takesKeyboard { (window as? BifrostWindow)?.openMenu?.close() }
         dialog = next
         view.isHidden = false
         view.cursorRectsChanged()
         guard let window else { return }
-        oldResponder = window.firstResponder
-        (window as? BifrostWindow)?.openDialog = view
+        guard takesKeyboard else {
+            (window as? BifrostWindow)?.waitingDialog = view
+            return
+        }
+        takeKeyboard()
         window.makeFirstResponder(view)
+    }
+
+    // From now on the keyboard is the dialog's, and its close gives it back.
+    func takeKeyboard() {
+        guard let window = view.window else { return }
+        before = KeyboardBefore(window.firstResponder)
+        (window as? BifrostWindow)?.waitingDialog = nil
+        (window as? BifrostWindow)?.openDialog = view
     }
 
     // Close the dialog of the model, when it still shows. The old first responder gets the key
@@ -222,18 +250,15 @@ package final class DialogHost {
         let window = view.window
         let focusInLayer = window.map { view.holdsFocus(of: $0) } ?? false
         (window as? BifrostWindow)?.openDialog = nil
+        (window as? BifrostWindow)?.waitingDialog = nil
         view.isHidden = true
         view.cursorRectsChanged()
-        let old = oldResponder
-        oldResponder = nil
+        let before = before
+        self.before = nil
         guard let window else { return }
         let windowHasFocus = window.firstResponder === window || window.firstResponder == nil
         guard focusInLayer || windowHasFocus else { return }
-        if let old = old as? NSView, old.window === window, !old.isHiddenOrHasHiddenAncestor {
-            window.makeFirstResponder(old)
-        } else {
-            window.makeFirstResponder(nil)
-        }
+        if before?.restore(in: window) != true { window.makeFirstResponder(nil) }
     }
 
     // The system panel that chooses a folder, on the window. It shows the folder of the form
@@ -251,6 +276,37 @@ package final class DialogHost {
         let response =
             if let window { await panel.beginSheetModal(for: window) } else { panel.runModal() }
         return response == .OK ? panel.url?.path : nil
+    }
+}
+
+// What had the keyboard before a dialog. The text fields of a window share one text editor, which
+// goes on to the next field, so for a field this keeps the field and its selection.
+@MainActor
+private struct KeyboardBefore {
+    private weak var view: NSView?
+    private let selection: NSRange?
+
+    init(_ responder: NSResponder?) {
+        if let editor = responder as? NSText, editor.isFieldEditor {
+            view = editor.delegate as? NSView
+            selection = editor.selectedRange
+        } else {
+            view = responder as? NSView
+            selection = nil
+        }
+    }
+
+    // False when it's gone or hidden.
+    func restore(in window: NSWindow) -> Bool {
+        guard let view, view.window === window, !view.isHiddenOrHasHiddenAncestor else {
+            return false
+        }
+        window.makeFirstResponder(view)
+        // A field that gets the keyboard selects all its text, and the next key would replace it.
+        if let selection, let editor = window.firstResponder as? NSText, editor.isFieldEditor {
+            editor.selectedRange = selection
+        }
+        return true
     }
 }
 
@@ -374,7 +430,7 @@ package final class DialogLayerView: NSHostingView<DialogLayer> {
         return before === self ? self : focusHolder
     }
 
-    private func holds(_ view: NSView) -> Bool {
+    func holds(_ view: NSView) -> Bool {
         if view === self || view.isDescendant(of: self) { return true }
         let field = (view as? NSText)?.delegate as? NSView
         return field?.isDescendant(of: self) ?? false

@@ -25,12 +25,13 @@ package struct RoundFiles: Sendable, Equatable {
     // checks, puts in the input folder of a PR: each name with its own ending and all 12 digits of
     // a round. Any other file there can be one that you asked for, such as input-2.json.
     package static func isOwn(_ name: String) -> Bool {
-        if let match = name.wholeMatch(of: /([a-z]+|log-[0-9]+)-[0-9a-f]{12}\.([a-z]+)/) {
+        if let match = name.wholeMatch(of: /([a-z]+|(?:log|job)-[0-9]+)-[0-9a-f]{12}\.([a-z]+)/) {
             return switch match.2 {
             case "json": ["input", "result", "access"].contains(match.1)
             case "md": ["mode", "rules"].contains(match.1)
             case "diff": ["full", "ours", "theirs"].contains(match.1)
-            case "txt": match.1 == "output" || match.1.hasPrefix("log-")
+            case "txt":
+                match.1 == "output" || match.1.hasPrefix("log-") || match.1.hasPrefix("job-")
             default: false
             }
         }

@@ -26,42 +26,42 @@ private func ms(_ duration: Duration) -> Int { Int(duration / .milliseconds(1)) 
 struct ChatDictationTests {
     // The times of docs/behaviour/dictation.md: the key wait, the close wait and the notice.
     @Test func theTimesAreTheTimesOfTheBehaviourList() {
-        #expect(ChatDictation.keyWait == .seconds(2))
-        #expect(ChatDictation.closeWait == .seconds(3))
-        #expect(ChatDictation.noticeTime == .seconds(6))
+        expectEqual(ChatDictation.keyWait, .seconds(2))
+        expectEqual(ChatDictation.closeWait, .seconds(3))
+        expectEqual(ChatDictation.noticeTime, .seconds(6))
     }
 
     @Test func aHoldTypesTheLiveTextAndTheFinalTextAtTheRelease() async {
         let t = DictationRig()
         t.dictation.start()
         // The vim mode read runs first.
-        #expect(t.starts == 0)
+        expectEqual(t.starts, 0)
         await t.settled()
-        #expect(t.starts == 1)
-        #expect(t.phase == .starting)
+        expectEqual(t.starts, 1)
+        expectEqual(t.phase, .starting)
         // The ready of the service opens no microphone. The first level shows that it is open.
         t.dictation.event(ready)
-        #expect(t.phase == .starting)
+        expectEqual(t.phase, .starting)
         t.dictation.event(.level(0.5))
-        #expect(t.phase == .listening)
+        expectEqual(t.phase, .listening)
         t.dictation.event(text("Hello", " wor"))
-        #expect(t.prompt.exact == "Hello wor".exact)
+        expectEqual(t.prompt.exact, "Hello wor".exact)
         t.dictation.stop()
-        #expect(t.stops == 1)
-        #expect(t.phase == .stopping)
+        expectEqual(t.stops, 1)
+        expectEqual(t.phase, .stopping)
         t.dictation.event(end("Hello world."))
         await t.advance(1000)
-        #expect(t.prompt.exact == "Hello world.".exact)
-        #expect(t.phase == .off)
+        expectEqual(t.prompt.exact, "Hello world.".exact)
+        expectEqual(t.phase, .off)
     }
 
     @Test func vimModeKeepsDictationOffAndGivesTheKeyBack() async {
         let t = DictationRig(vim: true)
         await t.holdKey()
-        #expect(t.starts == 0)
-        #expect(t.prompt.exact == " ".exact)
-        #expect(t.phase == .off)
-        #expect(t.line?.text == "Dictation doesn't work with Claude's vim mode yet.")
+        expectEqual(t.starts, 0)
+        expectEqual(t.prompt.exact, " ".exact)
+        expectEqual(t.phase, .off)
+        expectEqual(t.line?.text, "Dictation doesn't work with Claude's vim mode yet.")
         await t.advance(ms(ChatDictation.noticeTime) - 1)
         #expect(t.line != nil)
         await t.advance(1)
@@ -73,9 +73,9 @@ struct ChatDictationTests {
         t.dictation.start()
         t.dictation.stop()
         await t.answerVim(false)
-        #expect(t.starts == 0)
-        #expect(t.stops == 0)
-        #expect(t.phase == .off)
+        expectEqual(t.starts, 0)
+        expectEqual(t.stops, 0)
+        expectEqual(t.phase, .off)
     }
 
     @Test func theAnswerOfAnOlderVimModeReadDoesNothing() async {
@@ -85,47 +85,47 @@ struct ChatDictationTests {
         t.dictation.cancel()
         t.dictation.start()
         await t.answerVim(false)
-        #expect(t.starts == 0)
+        expectEqual(t.starts, 0)
         #expect(!t.dictation.heard)
         await t.answerVim(false)
-        #expect(t.starts == 1)
-        #expect(t.phase == .starting)
+        expectEqual(t.starts, 1)
+        expectEqual(t.phase, .starting)
     }
 
     @Test func aStartWithNoPTYOrNoServiceGivesTheKeyBackWithItsNotice() async {
         let t = DictationRig()
         t.chat.hasPTY = false
         await t.holdKey()
-        #expect(t.starts == 0)
-        #expect(t.prompt.exact == " ".exact)
-        #expect(t.phase == .off)
-        #expect(
-            t.line?.text
-                == "This chat window isn't connected to its session, so dictation can't start.")
+        expectEqual(t.starts, 0)
+        expectEqual(t.prompt.exact, " ".exact)
+        expectEqual(t.phase, .off)
+        expectEqual(
+            t.line?.text,
+            "This chat window isn't connected to its session, so dictation can't start.")
         await t.advance(ms(ChatDictation.noticeTime))
         #expect(t.line == nil)
         let none = DictationRig(service: false)
         await none.holdKey()
-        #expect(none.prompt.exact == " ".exact)
-        #expect(none.phase == .off)
-        #expect(
-            none.line
-                == NoticeLine(
-                    text: "Dictation isn't available in this build of Bifrost.",
-                    opensSettings: false))
+        expectEqual(none.prompt.exact, " ".exact)
+        expectEqual(none.phase, .off)
+        expectEqual(
+            none.line,
+            NoticeLine(
+                text: "Dictation isn't available in this build of Bifrost.",
+                opensSettings: false))
     }
 
     @Test func anErrorInPlaceOfTheStartGivesTheKeyBackAndLaterEventsDoNothing() async {
         let t = DictationRig()
         await t.holdKey()
         t.dictation.event(.error(.micDenied))
-        #expect(t.prompt.exact == " ".exact)
-        #expect(t.phase == .off)
-        #expect(t.dictation.view.notice == .error(.micDenied))
+        expectEqual(t.prompt.exact, " ".exact)
+        expectEqual(t.phase, .off)
+        expectEqual(t.dictation.view.notice, .error(.micDenied))
         t.dictation.event(text("late"))
         t.dictation.event(end("late"))
         await t.advance(1000)
-        #expect(t.prompt.exact == " ".exact)
+        expectEqual(t.prompt.exact, " ".exact)
     }
 
     @Test func anErrorDuringDictationKeepsTheTypedText() async {
@@ -137,7 +137,7 @@ struct ChatDictationTests {
         t.dictation.stop()
         t.dictation.event(end("Hello there"))
         await t.advance(1000)
-        #expect(t.prompt.exact == "Hello".exact)
+        expectEqual(t.prompt.exact, "Hello".exact)
     }
 
     // A hold before the good start gives no green look: a release types nothing, and an error
@@ -151,16 +151,16 @@ struct ChatDictationTests {
         // The key (the slow space) goes at once: it waits for no text of this dictation.
         #expect(!released.dictation.waits)
         released.dictation.input(" ")
-        #expect(released.prompt.exact == " ".exact)
+        expectEqual(released.prompt.exact, " ".exact)
         released.dictation.event(end("late words"))
         await released.advance(1000)
         released.dictation.input("x")
-        #expect(released.prompt.exact == " x".exact)
+        expectEqual(released.prompt.exact, " x".exact)
         let failed = DictationRig()
         await failed.holdKey()
         failed.dictation.event(ready)
         failed.dictation.event(.error(.micDenied))
-        #expect(failed.prompt.exact == " ".exact)
+        expectEqual(failed.prompt.exact, " ".exact)
         #expect(!failed.chat.views.contains { $0.phase == .listening })
     }
 
@@ -170,7 +170,7 @@ struct ChatDictationTests {
         t.dictation.start()
         #expect(!t.dictation.heard)
         await t.answerVim(false)
-        #expect(t.phase == .starting)
+        expectEqual(t.phase, .starting)
         #expect(!t.dictation.heard)
         t.dictation.event(ready)
         #expect(!t.dictation.heard)
@@ -181,8 +181,8 @@ struct ChatDictationTests {
         await textFirst.hold()
         textFirst.dictation.event(ready)
         textFirst.dictation.event(text("Hi"))
-        #expect(textFirst.phase == .listening)
-        #expect(textFirst.prompt.exact == "Hi".exact)
+        expectEqual(textFirst.phase, .listening)
+        expectEqual(textFirst.prompt.exact, "Hi".exact)
         // A download, and a blocking choice, make the hold heard: the release types nothing.
         let download = DictationRig()
         await download.hold()
@@ -199,7 +199,7 @@ struct ChatDictationTests {
         await t.hold()
         t.dictation.event(.downloading(progress: 0))
         t.dictation.event(.downloading(progress: 0.4))
-        #expect(t.dictation.view.phase == .downloading(progress: 0.4))
+        expectEqual(t.dictation.view.phase, .downloading(progress: 0.4))
         t.dictation.stop()
         t.dictation.event(end("words"))
         await t.advance(1000)
@@ -207,15 +207,15 @@ struct ChatDictationTests {
         #expect(!t.chat.views.contains { $0.phase == .listening })
         // A new hold after the download opens the microphone.
         await t.listen()
-        #expect(t.phase == .listening)
+        expectEqual(t.phase, .listening)
         // A ready after the progress listens at the first text.
         let after = DictationRig()
         await after.hold()
         after.dictation.event(.downloading(progress: 0.9))
         after.dictation.event(ready)
         after.dictation.event(text("Hi"))
-        #expect(after.phase == .listening)
-        #expect(after.prompt.exact == "Hi".exact)
+        expectEqual(after.phase, .listening)
+        expectEqual(after.prompt.exact, "Hi".exact)
     }
 
     @Test func anEventWithNoDictationDoesNothing() async {
@@ -225,7 +225,7 @@ struct ChatDictationTests {
         t.dictation.event(end("stray"))
         await t.advance(1000)
         #expect(t.prompt.isEmpty)
-        #expect(t.phase == .off)
+        expectEqual(t.phase, .off)
     }
 }
 
@@ -237,12 +237,12 @@ struct EarlyStopTests {
         await t.listen()
         t.dictation.event(text("Hello", " wor"))
         t.dictation.cancel()
-        #expect(t.stops == 1)
-        #expect(t.phase == .off)
+        expectEqual(t.stops, 1)
+        expectEqual(t.phase, .off)
         t.dictation.event(text("Hello world"))
         t.dictation.event(end("Hello world."))
         await t.advance(1000)
-        #expect(t.prompt.exact == "Hello wor".exact)
+        expectEqual(t.prompt.exact, "Hello wor".exact)
     }
 
     @Test func anInterruptAfterTheReleaseKeepsTheFinalText() async {
@@ -254,7 +254,7 @@ struct EarlyStopTests {
         t.dictation.input("!")
         t.dictation.event(end("Hello there."))
         await t.advance(1000)
-        #expect(t.prompt.exact == "Hello there.!".exact)
+        expectEqual(t.prompt.exact, "Hello there.!".exact)
     }
 
     @Test func aBlockStopsTheTyperAtOnce() async {
@@ -262,26 +262,50 @@ struct EarlyStopTests {
         await t.listen()
         t.dictation.stop()
         t.dictation.event(end(String(repeating: "Pick 1. ", count: 40)))
-        #expect(t.chat.writes.count == 1)
+        expectEqual(t.chat.writes.count, 1)
         t.dictation.block()
         await t.advance(1000)
-        #expect(t.chat.writes.count == 1)
+        expectEqual(t.chat.writes.count, 1)
     }
 
-    // An end that answers no release of this chat, for example at the 2-minute limit, types
-    // nothing. A stop closes the microphone, in case the end was a late end of an older
-    // dictation.
+    // At the 2-minute limit the key is still down. The final text types as after a release, and
+    // the notice says why the green went. The release that follows does nothing.
+    @Test func theTimeLimitTypesTheFinalTextAndShowsItsNotice() async {
+        let t = DictationRig()
+        await t.listen()
+        t.dictation.event(text("Hello", " wor"))
+        t.dictation.event(.timeLimit)
+        expectEqual(t.phase, .stopping)
+        #expect(t.line != nil)
+        t.dictation.event(end("Hello world."))
+        await t.advance(1000)
+        expectEqual(t.prompt.exact, "Hello world.".exact)
+        expectEqual(t.phase, .off)
+        expectEqual(t.dictation.view.notice, .timeLimit)
+        t.dictation.stop()
+        expectEqual(t.stops, 0)
+        // The next dictation removes the notice.
+        await t.listen()
+        #expect(t.line == nil)
+        // A limit that comes just after the release changes nothing.
+        t.dictation.stop()
+        t.dictation.event(.timeLimit)
+        #expect(t.line == nil)
+    }
+
+    // An end that answers no release of this chat types nothing. A stop closes the microphone, in
+    // case the end was a late end of an older dictation.
     @Test func anEndWithNoReleaseTypesNothingAndStopsTheService() async {
         let t = DictationRig()
         await t.listen()
         t.dictation.event(text("Hello", " wor"))
         t.dictation.event(end("Hello world."))
         await t.advance(1000)
-        #expect(t.prompt.exact == "Hello wor".exact)
-        #expect(t.phase == .off)
-        #expect(t.stops == 1)
+        expectEqual(t.prompt.exact, "Hello wor".exact)
+        expectEqual(t.phase, .off)
+        expectEqual(t.stops, 1)
         t.dictation.stop()
-        #expect(t.stops == 1)
+        expectEqual(t.stops, 1)
     }
 
     // The chat closes during a hold: the service gets the stop, the look goes, the typed text
@@ -292,15 +316,15 @@ struct EarlyStopTests {
         t.dictation.event(text("Hello"))
         let views = t.chat.views.count
         t.dictation.dispose()
-        #expect(t.stops == 1)
-        #expect(t.chat.looks.last == .some(nil))
+        expectEqual(t.stops, 1)
+        expectEqual(t.chat.looks.last, .some(nil))
         t.dictation.event(text("Hello there"))
         t.dictation.event(end("Hello there"))
         t.dictation.start()
         await t.advance(1000)
-        #expect(t.prompt.exact == "Hello".exact)
-        #expect(t.starts == 1)
-        #expect(t.chat.views.count == views)
+        expectEqual(t.prompt.exact, "Hello".exact)
+        expectEqual(t.starts, 1)
+        expectEqual(t.chat.views.count, views)
         // After the release, the final text and the keys that wait stop too.
         let released = DictationRig()
         await released.finishing(long)
@@ -308,14 +332,14 @@ struct EarlyStopTests {
         // The gap timer of the typer sleeps. The dispose stops it.
         await released.clock.waitForSleepers(1)
         released.dictation.dispose()
-        #expect(released.clock.sleeperCount == 0)
+        expectEqual(released.clock.sleeperCount, 0)
         let writes = released.chat.writes.count
         released.dictation.stop()
         released.dictation.interrupt()
         released.dictation.block()
         released.dictation.input("y")
         await released.advance(3000)
-        #expect(released.chat.writes.count == writes)
+        expectEqual(released.chat.writes.count, writes)
         #expect(!released.dictation.waits)
     }
 }
@@ -332,7 +356,7 @@ struct KeysDuringAFinalTextTests {
         t.dictation.input("y")
         #expect(!t.prompt.hasSuffix("x"))
         await t.advance(1500)
-        #expect(t.prompt.exact == "\(long)x y".exact)
+        expectEqual(t.prompt.exact, "\(long)x y".exact)
         #expect(!t.dictation.waits)
     }
 
@@ -346,7 +370,7 @@ struct KeysDuringAFinalTextTests {
         await t.advance(500)
         t.dictation.event(end("Hello world"))
         await t.advance(500)
-        #expect(t.prompt.exact == "Hello world.".exact)
+        expectEqual(t.prompt.exact, "Hello world.".exact)
     }
 
     @Test func theKeysGoAfterTheKeyWaitAndALateEndTypesNothing() async {
@@ -356,12 +380,12 @@ struct KeysDuringAFinalTextTests {
         t.dictation.stop()
         t.dictation.input("x")
         await t.advance(ms(ChatDictation.keyWait) - 1)
-        #expect(t.prompt.exact == "Hi".exact)
+        expectEqual(t.prompt.exact, "Hi".exact)
         await t.advance(1)
-        #expect(t.prompt.exact == "Hix".exact)
+        expectEqual(t.prompt.exact, "Hix".exact)
         t.dictation.event(end("Hi there"))
         await t.advance(1000)
-        #expect(t.prompt.exact == "Hix".exact)
+        expectEqual(t.prompt.exact, "Hix".exact)
         // A key that comes after the key wait goes at once.
         let late = DictationRig()
         await late.listen()
@@ -369,7 +393,7 @@ struct KeysDuringAFinalTextTests {
         late.dictation.stop()
         await late.advance(ms(ChatDictation.keyWait))
         late.dictation.input("x")
-        #expect(late.prompt.exact == "Hix".exact)
+        expectEqual(late.prompt.exact, "Hix".exact)
         // With no key that waits, an end after the key wait still types.
         let slow = DictationRig()
         await slow.listen()
@@ -378,7 +402,7 @@ struct KeysDuringAFinalTextTests {
         await slow.advance(ms(ChatDictation.keyWait) + 500)
         slow.dictation.event(end("Hi there"))
         await slow.advance(100)
-        #expect(slow.prompt.exact == "Hi there".exact)
+        expectEqual(slow.prompt.exact, "Hi there".exact)
     }
 
     @Test func theFinalTextTypesBeforeTheKeys() async {
@@ -389,7 +413,7 @@ struct KeysDuringAFinalTextTests {
         t.dictation.input("\r")
         t.dictation.event(end("yes"))
         await t.advance(500)
-        #expect(t.prompt.exact == "yesx\r".exact)
+        expectEqual(t.prompt.exact, "yesx\r".exact)
         // Also when the final text waits for the typer of an older dictation.
         let older = DictationRig()
         await older.finishing(long)
@@ -400,7 +424,7 @@ struct KeysDuringAFinalTextTests {
         older.dictation.input("\r")
         older.dictation.event(end("Hi there"))
         await older.advance(3000)
-        #expect(older.prompt.exact == "\(long) Hi therex\r".exact)
+        expectEqual(older.prompt.exact, "\(long) Hi therex\r".exact)
     }
 
     @Test func aLongFinalTextThatComesLateTypesFirst() async {
@@ -414,7 +438,7 @@ struct KeysDuringAFinalTextTests {
         let final = String(repeating: "abcd ", count: 400).dropLast().description
         t.dictation.event(end(final))
         await t.advance(2000)
-        #expect(t.prompt.exact == "\(final)\r".exact)
+        expectEqual(t.prompt.exact, "\(final)\r".exact)
     }
 
     // A final text that waits for the gap of a stopped typer holds the keys of its dictation.
@@ -429,7 +453,7 @@ struct KeysDuringAFinalTextTests {
         t.dictation.input("x")
         t.dictation.event(end("yes"))
         await t.advance(100)
-        #expect(t.prompt.exact == "abc yesx".exact)
+        expectEqual(t.prompt.exact, "abc yesx".exact)
     }
 
     // Escape and Ctrl+C stop each typer at once and drop the keys that wait. The
@@ -443,9 +467,9 @@ struct KeysDuringAFinalTextTests {
         let before = t.prompt
         #expect(before.count < long.count)
         t.press(key, data, ctrl: ctrl)
-        #expect(t.prompt.exact == "\(before)\(data)".exact)
+        expectEqual(t.prompt.exact, "\(before)\(data)".exact)
         await t.advance(1500)
-        #expect(t.prompt.exact == "\(before)\(data)".exact)
+        expectEqual(t.prompt.exact, "\(before)\(data)".exact)
     }
 
     @Test func escapeDuringANewHoldStopsItAndTheOlderTyper() async {
@@ -455,11 +479,11 @@ struct KeysDuringAFinalTextTests {
         await t.listen()
         let before = t.prompt
         t.press("Escape", "\u{1B}")
-        #expect(t.phase == .off)
-        #expect(t.stops == 2)
-        #expect(t.prompt.exact == "\(before)\u{1B}".exact)
+        expectEqual(t.phase, .off)
+        expectEqual(t.stops, 2)
+        expectEqual(t.prompt.exact, "\(before)\u{1B}".exact)
         await t.advance(1500)
-        #expect(t.prompt.exact == "\(before)\u{1B}".exact)
+        expectEqual(t.prompt.exact, "\(before)\u{1B}".exact)
     }
 
     // A key or a click during a new hold stops only that hold. The older final text still
@@ -472,22 +496,22 @@ struct KeysDuringAFinalTextTests {
         t.press("Enter", "\r")
         t.dictation.event(end(long))
         await t.listen()
-        #expect(t.phase == .listening)
+        expectEqual(t.phase, .listening)
         t.press("x", "x")
-        #expect(t.phase == .off)
+        expectEqual(t.phase, .off)
         #expect(!t.prompt.unicodeScalars.contains("\r"))
         await t.advance(1500)
-        #expect(t.prompt.exact == "\(long)\rx".exact)
+        expectEqual(t.prompt.exact, "\(long)\rx".exact)
         let click = DictationRig()
         await click.finishing(long)
         click.press("Enter", "\r")
         await click.listen()
         click.dictation.event(text("Next"))
         click.other()
-        #expect(click.phase == .off)
+        expectEqual(click.phase, .off)
         #expect(!click.prompt.unicodeScalars.contains("\r"))
         await click.advance(1500)
-        #expect(click.prompt.exact == "\(long)\r".exact)
+        expectEqual(click.prompt.exact, "\(long)\r".exact)
     }
 
     @Test func aCursorKeyOfAMouseWheelStopsALiveDictationBeforeItGoes() async {
@@ -495,13 +519,13 @@ struct KeysDuringAFinalTextTests {
         await t.listen()
         t.dictation.event(text("Hello", " wor"))
         t.data("\u{1B}[A")
-        #expect(t.phase == .off)
-        #expect(t.prompt.exact == "Hello wor\u{1B}[A".exact)
+        expectEqual(t.phase, .off)
+        expectEqual(t.prompt.exact, "Hello wor\u{1B}[A".exact)
         // The next text of the service types nothing, so no DEL can remove other text.
         t.dictation.event(text("Hello world"))
         t.dictation.event(end("Hello world."))
         await t.advance(1000)
-        #expect(t.prompt.exact == "Hello wor\u{1B}[A".exact)
+        expectEqual(t.prompt.exact, "Hello wor\u{1B}[A".exact)
     }
 
     @Test func aClickAndItsPasteWaitForTheFinalText() async {
@@ -511,7 +535,7 @@ struct KeysDuringAFinalTextTests {
         t.dictation.input("pasted")
         #expect(!t.prompt.contains("pasted"))
         await t.advance(1500)
-        #expect(t.prompt.exact == "\(long)pasted".exact)
+        expectEqual(t.prompt.exact, "\(long)pasted".exact)
         // A click before the end of the release.
         let beforeEnd = DictationRig()
         await beforeEnd.listen()
@@ -521,19 +545,19 @@ struct KeysDuringAFinalTextTests {
         beforeEnd.dictation.input("/tmp/a.png")
         beforeEnd.dictation.event(end("Hello there."))
         await beforeEnd.advance(1000)
-        #expect(beforeEnd.prompt.exact == "Hello there./tmp/a.png".exact)
+        expectEqual(beforeEnd.prompt.exact, "Hello there./tmp/a.png".exact)
         // A click during a new hold before its good start stops that hold.
         let early = DictationRig()
         await early.finishing(long)
         await early.hold()
-        #expect(early.phase == .starting)
+        expectEqual(early.phase, .starting)
         #expect(!early.dictation.waits)
         early.other()
-        #expect(early.phase == .off)
-        #expect(early.stops == 2)
+        expectEqual(early.phase, .off)
+        expectEqual(early.stops, 2)
         early.dictation.input("x")
         await early.advance(1500)
-        #expect(early.prompt.exact == "\(long)x".exact)
+        expectEqual(early.prompt.exact, "\(long)x".exact)
     }
 
     @Test func aBlockDropsTheKeysThatWait() async {
@@ -543,14 +567,14 @@ struct KeysDuringAFinalTextTests {
         let before = t.prompt
         t.dictation.block()
         await t.advance(1500)
-        #expect(t.prompt.exact == before.exact)
+        expectEqual(t.prompt.exact, before.exact)
     }
 
     @Test func nothingWaitsWithNoFinalTextOrDuringAHold() async {
         let t = DictationRig()
         #expect(!t.dictation.waits)
         t.dictation.input("a")
-        #expect(t.prompt.exact == "a".exact)
+        expectEqual(t.prompt.exact, "a".exact)
         await t.listen()
         #expect(!t.dictation.waits)
     }
@@ -562,7 +586,7 @@ struct KeysDuringAFinalTextTests {
         await t.listen()
         t.dictation.event(text("Next"))
         await t.advance(2000)
-        #expect(t.prompt.exact == "\(long)x Next".exact)
+        expectEqual(t.prompt.exact, "\(long)x Next".exact)
     }
 }
 
@@ -575,15 +599,15 @@ struct OneDictationAtATimeTests {
         t.dictation.event(text("One"))
         t.dictation.cancel()
         await t.hold()
-        #expect(t.starts == 1)
+        expectEqual(t.starts, 1)
         // The late end of the first dictation types nothing.
         t.dictation.event(end("One two"))
         await t.settled()
-        #expect(t.starts == 2)
+        expectEqual(t.starts, 2)
         t.dictation.event(ready)
         t.dictation.event(text("Three"))
         await t.advance(1000)
-        #expect(t.prompt.exact == "One Three".exact)
+        expectEqual(t.prompt.exact, "One Three".exact)
     }
 
     @Test func aHoldAfterAReleaseWaitsForTheEndAndTypesItFirst() async {
@@ -592,14 +616,14 @@ struct OneDictationAtATimeTests {
         t.dictation.event(text("One"))
         t.dictation.stop()
         await t.hold()
-        #expect(t.starts == 1)
+        expectEqual(t.starts, 1)
         t.dictation.event(end("One."))
         await t.settled()
-        #expect(t.starts == 2)
+        expectEqual(t.starts, 2)
         t.dictation.event(ready)
         t.dictation.event(text("Two"))
         await t.advance(1000)
-        #expect(t.prompt.exact == "One. Two".exact)
+        expectEqual(t.prompt.exact, "One. Two".exact)
     }
 
     @Test func theWaitForAnEndStopsAfterTheCloseWait() async {
@@ -608,9 +632,9 @@ struct OneDictationAtATimeTests {
         t.dictation.cancel()
         await t.hold()
         await t.advance(ms(ChatDictation.closeWait) - 1)
-        #expect(t.starts == 1)
+        expectEqual(t.starts, 1)
         await t.advance(1)
-        #expect(t.starts == 2)
+        expectEqual(t.starts, 2)
     }
 
     @Test func aReleaseDropsAHoldThatWaits() async {
@@ -621,7 +645,7 @@ struct OneDictationAtATimeTests {
         t.dictation.stop()
         t.dictation.event(end(""))
         await t.settled()
-        #expect(t.starts == 1)
+        expectEqual(t.starts, 1)
         // Also while the hold waits for the turn of a final text.
         let waiting = DictationRig()
         await waiting.listen()
@@ -633,7 +657,7 @@ struct OneDictationAtATimeTests {
         waiting.dictation.event(end("Hello"))
         waiting.dictation.stop()
         await waiting.advance(1000)
-        #expect(waiting.starts == 2)
+        expectEqual(waiting.starts, 2)
         #expect(waiting.prompt.hasSuffix(" Hello"))
     }
 
@@ -645,11 +669,11 @@ struct OneDictationAtATimeTests {
         // 500 units: five writes.
         let long = String(repeating: "abcd ", count: 100).dropLast().description
         t.dictation.event(end(long))
-        #expect(t.chat.writes.count == 1)
+        expectEqual(t.chat.writes.count, 1)
         await t.listen()
         t.dictation.event(text("Next"))
         await t.advance(1000)
-        #expect(t.prompt.exact == "\(long) Next".exact)
+        expectEqual(t.prompt.exact, "\(long) Next".exact)
         let times = t.chat.writes.map(\.at)
         for (a, b) in zip(times, times.dropFirst()) {
             #expect(b - a >= TypingRules.writeGap)
@@ -670,13 +694,13 @@ struct OneDictationAtATimeTests {
         await t.hold()
         t.dictation.event(end("Hello"))
         await t.settled()
-        #expect(t.starts == 2)
+        expectEqual(t.starts, 2)
         await t.advance(1000)
-        #expect(t.starts == 3)
+        expectEqual(t.starts, 3)
         t.dictation.event(ready)
         t.dictation.event(text("World"))
         await t.advance(1000)
-        #expect(t.prompt.exact == "\(long) Hello World".exact)
+        expectEqual(t.prompt.exact, "\(long) Hello World".exact)
     }
 
     @Test func aNewHoldLetsTheOlderFinalTextTypeToItsEnd() async {
@@ -684,10 +708,10 @@ struct OneDictationAtATimeTests {
         await t.finishing(long)
         #expect(t.prompt.exact != long.exact)
         await t.hold()
-        #expect(t.phase == .starting)
-        #expect(t.starts == 2)
+        expectEqual(t.phase, .starting)
+        expectEqual(t.starts, 2)
         await t.advance(1500)
-        #expect(t.prompt.exact == long.exact)
+        expectEqual(t.prompt.exact, long.exact)
     }
 }
 
@@ -701,15 +725,15 @@ struct NoticeOfAChatTests {
         await t.hold()
         t.dictation.event(ready)
         t.dictation.event(.error(.micDenied))
-        #expect(t.line == NoticeLine(text: micDenied, opensSettings: true))
-        #expect(t.phase == .off)
+        expectEqual(t.line, NoticeLine(text: micDenied, opensSettings: true))
+        expectEqual(t.phase, .off)
         #expect(!t.chat.views.contains { $0.phase == .listening })
         await t.advance(ms(ChatDictation.serviceNoticeTime) * 5)
-        #expect(t.line == NoticeLine(text: micDenied, opensSettings: true))
+        expectEqual(t.line, NoticeLine(text: micDenied, opensSettings: true))
         t.dictation.stop()
         await t.hold()
         t.dictation.event(ready)
-        #expect(t.line?.text == micDenied)
+        expectEqual(t.line?.text, micDenied)
         t.dictation.event(level)
         #expect(t.line == nil)
     }
@@ -729,7 +753,7 @@ struct NoticeOfAChatTests {
         await again.hold()
         again.dictation.event(ready)
         again.dictation.event(.error(.micDenied))
-        #expect(again.line == NoticeLine(text: micDenied, opensSettings: true))
+        expectEqual(again.line, NoticeLine(text: micDenied, opensSettings: true))
     }
 
     @Test(arguments: [DictationErrorCode.failed, .noModel, .micAsked, .unavailable])
@@ -738,8 +762,8 @@ struct NoticeOfAChatTests {
         await t.hold()
         t.dictation.event(ready)
         t.dictation.event(.error(code))
-        #expect(t.line?.opensSettings == false)
-        #expect(ChatDictation.serviceNoticeTime == .seconds(12))
+        expectEqual(t.line?.opensSettings, false)
+        expectEqual(ChatDictation.serviceNoticeTime, .seconds(12))
         await t.advance(ms(ChatDictation.serviceNoticeTime) - 1)
         #expect(t.line != nil)
         await t.advance(1)
@@ -752,8 +776,8 @@ struct NoticeOfAChatTests {
         t.dictation.event(languageReady)
         #expect(t.line == nil)
         t.dictation.event(level)
-        #expect(
-            t.line?.text == "Your language has no on-device speech model, so Bifrost uses English.")
+        expectEqual(
+            t.line?.text, "Your language has no on-device speech model, so Bifrost uses English.")
         t.dictation.event(level)
         await t.advance(ms(ChatDictation.serviceNoticeTime) - 1)
         #expect(t.line != nil)
@@ -783,21 +807,21 @@ struct NoticeOfAChatTests {
         let t = DictationRig()
         await t.hold()
         t.dictation.event(.downloading(progress: 0))
-        #expect(t.line?.text == "Getting the speech model ready… 0%")
+        expectEqual(t.line?.text, "Getting the speech model ready… 0%")
         t.dictation.event(.downloading(progress: 0.37))
-        #expect(t.line?.text == "Getting the speech model ready… 37%")
+        expectEqual(t.line?.text, "Getting the speech model ready… 37%")
         t.dictation.event(.modelReady)
-        #expect(
-            t.line
-                == NoticeLine(
-                    text: "The speech model is ready. Hold the key to dictate.",
-                    opensSettings: false))
+        expectEqual(
+            t.line,
+            NoticeLine(
+                text: "The speech model is ready. Hold the key to dictate.",
+                opensSettings: false))
         #expect(t.phase != .listening)
         // The microphone stays closed. The release types nothing, and the service gets one stop.
         t.dictation.stop()
-        #expect(t.stops == 1)
+        expectEqual(t.stops, 1)
         t.dictation.event(end(""))
-        #expect(t.phase == .off)
+        expectEqual(t.phase, .off)
         #expect(t.prompt.isEmpty)
         await t.advance(ms(ChatDictation.noticeTime))
         #expect(t.line == nil)
@@ -820,10 +844,10 @@ struct NoticeOfAChatTests {
         t.dictation.event(.downloading(progress: 0.9))
         t.dictation.event(.modelReady)
         t.dictation.event(ready)
-        #expect(t.phase == .downloaded)
-        #expect(t.line?.text == "The speech model is ready. Hold the key to dictate.")
+        expectEqual(t.phase, .downloaded)
+        expectEqual(t.line?.text, "The speech model is ready. Hold the key to dictate.")
         t.dictation.event(level)
-        #expect(t.phase == .listening)
+        expectEqual(t.phase, .listening)
         #expect(t.line == nil)
     }
 }
@@ -839,19 +863,19 @@ struct WritesAndLookTests {
         t.dictation.event(text("", "a"))
         t.dictation.event(text("", "ab"))
         t.dictation.event(text("", "abc"))
-        #expect(t.chat.writes.map(\.data) == ["a"])
+        expectEqual(t.chat.writes.map(\.data), ["a"])
         await t.advance(ms(TypingRules.writeGap) - 1)
-        #expect(t.chat.writes.map(\.data) == ["a"])
+        expectEqual(t.chat.writes.map(\.data), ["a"])
         await t.advance(1)
-        #expect(t.chat.writes.map(\.data) == ["a", "bc"])
+        expectEqual(t.chat.writes.map(\.data), ["a", "bc"])
         t.dictation.event(text("", "abx"))
         await t.advance(ms(TypingRules.writeGap))
         t.dictation.event(text("", "abx now"))
         // The write of 1 DEL waits 1 ms more.
         await t.advance(ms(TypingRules.writeGap))
-        #expect(t.chat.writes.count == 3)
+        expectEqual(t.chat.writes.count, 3)
         await t.advance(1)
-        #expect(t.chat.writes.map(\.data).exact == ["a", "bc", "\u{7F}x", " now"].exact)
+        expectEqual(t.chat.writes.map(\.data).exact, ["a", "bc", "\u{7F}x", " now"].exact)
     }
 
     @Test func aLongDELRunWaitsForItsDELs() async {
@@ -863,12 +887,12 @@ struct WritesAndLookTests {
         t.dictation.stop()
         t.dictation.event(end("b"))
         let before = t.chat.writes.count
-        #expect(parts(t.chat.writes[before - 1].data).deletes == 1000)
+        expectEqual(parts(t.chat.writes[before - 1].data).deletes, 1000)
         await t.advance(ms(TypingRules.gap(afterDeletes: 1000)) - 1)
-        #expect(t.chat.writes.count == before)
+        expectEqual(t.chat.writes.count, before)
         await t.advance(1)
-        #expect(t.chat.writes.count == before + 1)
-        #expect(t.prompt.exact == "Keep b".exact)
+        expectEqual(t.chat.writes.count, before + 1)
+        expectEqual(t.prompt.exact, "Keep b".exact)
     }
 
     // The leading space of a dictation reads the end of the text that the chat sent to the PTY.
@@ -878,21 +902,21 @@ struct WritesAndLookTests {
         t.dictation.input("Fix")
         await t.listen()
         t.dictation.event(text("", "it"))
-        #expect(t.prompt.exact == "Fix it".exact)
+        expectEqual(t.prompt.exact, "Fix it".exact)
         t.dictation.stop()
         t.dictation.event(end("it"))
         t.dictation.clearTypedText()
         await t.advance(100)
         await t.listen()
         t.dictation.event(text("", "now"))
-        #expect(t.prompt.exact == "Fix itnow".exact)
+        expectEqual(t.prompt.exact, "Fix itnow".exact)
         let blocked = DictationRig()
         blocked.chat.takesInput = false
         blocked.dictation.input("Fix")
         blocked.chat.takesInput = true
         await blocked.listen()
         blocked.dictation.event(text("", "it"))
-        #expect(blocked.prompt.exact == "it".exact)
+        expectEqual(blocked.prompt.exact, "it".exact)
     }
 
     // The look shows the voice level only while the chat listens. The level of an older
@@ -904,7 +928,7 @@ struct WritesAndLookTests {
         #expect(t.dictation.look == nil)
         t.dictation.event(.level(0.3))
         t.dictation.event(.level(0.6))
-        #expect(t.chat.looks == [0.3, 0.6])
+        expectEqual(t.chat.looks, [0.3, 0.6])
         t.dictation.stop()
         t.dictation.event(.level(0.9))
         #expect(t.dictation.look == nil)
@@ -912,9 +936,9 @@ struct WritesAndLookTests {
         await t.hold()
         t.dictation.event(ready)
         t.dictation.event(text("Hi"))
-        #expect(t.dictation.look == 0)
+        expectEqual(t.dictation.look, 0)
         t.dictation.dispose()
-        #expect(t.chat.looks == [0.3, 0.6, nil, 0, nil])
+        expectEqual(t.chat.looks, [0.3, 0.6, nil, 0, nil])
     }
 
     // Seeded random recognizer texts through the whole dictation: no write of the typer has
@@ -983,9 +1007,9 @@ struct ChatDictationEngineTests {
         #expect(t.engine.microphoneOpen)
         t.dictation.stop()
         await waitUntil { t.dictation.view.phase == .off && t.closed }
-        #expect(t.chat.prompt.exact == final.exact)
-        #expect(t.engine.microphoneOpens == 1)
-        #expect(t.engine.overlaps == 0)
+        expectEqual(t.chat.prompt.exact, final.exact)
+        expectEqual(t.engine.microphoneOpens, 1)
+        expectEqual(t.engine.overlaps, 0)
     }
 
     @Test func aKeyAfterTheReleaseGoesAfterTheFinalTextOfTheEngine() async {
@@ -1007,9 +1031,9 @@ struct ChatDictationEngineTests {
         await waitUntil { t.chat.prompt == final }
         t.engine.failSession(.failed)
         await waitUntil { t.dictation.view.notice == .error(.failed) }
-        #expect(t.dictation.view.phase == .off)
+        expectEqual(t.dictation.view.phase, .off)
         #expect(t.closed)
-        #expect(t.chat.prompt.exact == final.exact)
+        expectEqual(t.chat.prompt.exact, final.exact)
     }
 
     @Test func aStartWithNoPTYOpensNoMicrophone() async {
@@ -1018,6 +1042,6 @@ struct ChatDictationEngineTests {
         let space = KeyEvent(keyCode: KeyCode(.space), characters: " ")
         #expect(t.dictation.chatInput.key(space, dictationKey: KeyCode(.space)))
         await waitUntil { t.chat.prompt == " " }
-        #expect(t.engine.microphoneOpens == 0)
+        expectEqual(t.engine.microphoneOpens, 0)
     }
 }

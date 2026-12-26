@@ -38,11 +38,11 @@ struct ProgramLookupTests {
         func find(_ path: String) -> String? {
             ProgramLookup.find("claude", path: path, isRunnable: runnable.contains)
         }
-        #expect(find("/a:/b") == "/b/claude")
-        #expect(find("/a:/c:/b") == "/c/claude")
-        #expect(find("/d/") == "/d/claude")
+        expectEqual(find("/a:/b"), "/b/claude")
+        expectEqual(find("/a:/c:/b"), "/c/claude")
+        expectEqual(find("/d/"), "/d/claude")
         // A relative folder and an empty part are skipped.
-        #expect(find("rel::/b") == "/b/claude")
+        expectEqual(find("rel::/b"), "/b/claude")
         #expect(find("rel") == nil)
         #expect(find("/a:/e") == nil)
         #expect(find("") == nil)
@@ -57,9 +57,9 @@ struct ProgramLookupTests {
         try FileManager.default.createDirectory(
             at: decoy.appendingPathComponent("bifrost-probe"), withIntermediateDirectories: true)
         let path = "\(decoy.path):\(folder.path)"
-        #expect(
-            ProgramLookup.find("bifrost-probe", path: path)
-                == folder.appendingPathComponent("bifrost-probe").path)
+        expectEqual(
+            ProgramLookup.find("bifrost-probe", path: path),
+            folder.appendingPathComponent("bifrost-probe").path)
         #expect(ProgramLookup.find("bifrost-plain", path: path) == nil)
         #expect(!ProgramLookup.isRunnable(decoy.appendingPathComponent("bifrost-probe").path))
     }
@@ -82,9 +82,9 @@ struct ProgramLookupTests {
         for name in ["to-plain", "to-folder", "dangling"] {
             #expect(ProgramLookup.find(name, path: links.path) == nil, "\(name)")
         }
-        #expect(
-            ProgramLookup.find("to-program", path: links.path)
-                == links.appendingPathComponent("to-program").path)
+        expectEqual(
+            ProgramLookup.find("to-program", path: links.path),
+            links.appendingPathComponent("to-program").path)
     }
 
     // The relative folder names a folder that holds the program, but the lookup and the runner
@@ -98,9 +98,9 @@ struct ProgramLookupTests {
         #expect(ProgramLookup.find("bifrost-probe", path: relative) == nil)
         let result = await ProcessRunner().run(
             Command("bifrost-probe", environment: ["PATH": "\(relative):/nowhere"]))
-        #expect(result.end == .notStarted)
+        expectEqual(result.end, .notStarted)
         let found = await ProcessRunner().run(
             Command("bifrost-probe", environment: ["PATH": "\(relative):\(folder.path)"]))
-        #expect(found == ExecResult(.exited(0), stdout: "found\n"))
+        expectEqual(found, ExecResult(.exited(0), stdout: "found\n"))
     }
 }

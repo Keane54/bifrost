@@ -1,4 +1,5 @@
 import BifrostFoundation
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -14,8 +15,9 @@ struct PRQueueTests {
         _ answer: PollAnswer, _ state: ReviewsState = Rows.turnedOn()
     ) -> PRQueue {
         PRQueue.make(
-            toReview: R.toReview(answer, state), mine: R.mine(answer, state), reviewed: [],
-            closed: [], answer: answer, state: state)
+            PRQueueFacts(
+                toReview: R.toReview(answer, state), mine: R.mine(answer, state), reviewed: [],
+                closed: [], answer: answer, state: state))
     }
 
     private func line(_ row: PRQueueRow) -> String { row.reason.line(now: R.now, zone: .gmt) }
@@ -24,7 +26,7 @@ struct PRQueueTests {
         let pr = try R.pull("o/r#1")
         let row = try #require(queue(R.answer(toReview: [pr])).rows.first)
         #expect(row.group == .forReview && !row.isYours && row.author == "user-a")
-        #expect(line(row) == "Review requested \u{00b7} 1h ago")
+        expectEqual(line(row), "Review requested \u{00b7} 1h ago")
         // The step says that already.
         #expect(row.step == .review && row.said.isEmpty)
     }
@@ -50,15 +52,15 @@ struct PRQueueTests {
         state.prs[pr.key]?.round = round
         let asks = try #require(queue(R.answer(toReview: [pr]), state).rows.first)
         #expect(asks.group == .forReview && asks.step == .review && !asks.isWorking)
-        #expect(asks.said.map(\.text) == ["Needs you"])
+        expectEqual(asks.said.map(\.text), ["Question"])
     }
 
     @Test func aRequestSaysWhatIsBrokenFirst() throws {
         let pr = try R.pull("o/r#1", direct: false, ci: .failing)
         let row = try #require(queue(R.answer(toReview: [pr])).rows.first)
         #expect(row.group == .forReview && row.step == .review)
-        #expect(row.said.map(\.text) == ["Checks failed", "For team-a"])
-        #expect(row.said.map(\.isBad) == [true, false])
+        expectEqual(row.said.map(\.text), ["Checks failed", "For team-a"])
+        expectEqual(row.said.map(\.isBad), [true, false])
     }
 
     // The conflict comes first, as nothing else helps before it's gone, and the tooltip has the
@@ -70,10 +72,10 @@ struct PRQueueTests {
             mergeable: .conflicting)
         let row = try #require(queue(R.answer(mine: [pr])).rows.first)
         #expect(row.group == .needsAttention && row.isYours && row.mark == .failed)
-        #expect(row.reason.text == "Conflicts with main")
-        #expect(row.others.map(\.text) == ["Changes requested", "Checks failed"])
-        #expect(row.step == .resolve)
-        #expect(row.said.map(\.isBad) == [true, true, false])
+        expectEqual(row.reason.text, "Conflicts with main")
+        expectEqual(row.others.map(\.text), ["Changes requested", "Checks failed"])
+        expectEqual(row.step, .resolve)
+        expectEqual(row.said.map(\.isBad), [true, true, false])
     }
 
     // Each kind has its own words, and only a change is a fix.
@@ -91,8 +93,8 @@ struct PRQueueTests {
         }
         let edit = Ask.ticket(
             TicketEdit(key: "A-1", field: .title, change: "say more", reply: "Done."))
-        #expect(try reasons([.reply("No.")]).first == "Reply ready")
-        #expect(try reasons([edit]).first == "Ticket edit ready")
+        try expectEqual(reasons([.reply("No.")]).first, "Reply ready")
+        try expectEqual(reasons([edit]).first, "Ticket edit ready")
         let choice = Choice(label: "One", suggested: true)
         let change = HeldChange(
             owner: try R.node("T0"), commit: try R.commit("d"), base: try R.commit("c"),
@@ -100,9 +102,10 @@ struct PRQueueTests {
         let all: [Ask] = [
             .change(change), .reply("No."), .reply("No."), edit, .choices([choice, choice]),
         ]
-        #expect(
-            try reasons(all).prefix(4) == [
-                "Fix ready to review", "2 replies ready", "Ticket edit ready", "1 question for you",
+        try expectEqual(
+            reasons(all).prefix(4),
+            [
+                "Fix ready", "2 replies ready", "Ticket edit ready", "1 question",
             ])
     }
 
@@ -116,8 +119,8 @@ struct PRQueueTests {
             kept: KeptMerge(commit: try R.commit("f")))
         state.prs[pr.key] = prState
         let row = try #require(queue(R.answer(mine: [pr]), state).rows.first)
-        #expect(row.group == .needsAttention)
-        #expect(row.reason.text == "Conflicts resolved, not pushed" && row.step == .push)
+        expectEqual(row.group, .needsAttention)
+        #expect(row.reason.text == "Conflicts resolved" && row.step == .push)
     }
 
     @Test func aCommentNeedsYouUntilYouveLookedOrAnswered() throws {
@@ -128,12 +131,39 @@ struct PRQueueTests {
         #expect(line(row) == "user-b commented \u{00b7} 50m ago" && row.isNew)
         #expect(row.step == .reply && row.reason.isNew)
         state.noteOpened(try R.key("o/r#2"), now: R.at(-10))
-        #expect(queue(R.answer(mine: [pr]), state).rows.first?.group == .waiting)
+        expectEqual(queue(R.answer(mine: [pr]), state).rows.first?.group, .waiting)
         // An open conversation asks for an answer, however often you've looked at it.
         let thread = try R.thread("t1", by: R.person("user-b"), at: R.at(-50))
         let open = try R.pull("o/r#2", author: R.viewer, direct: false, threads: [thread])
         let asking = try #require(queue(R.answer(mine: [open]), state).rows.first)
         #expect(asking.group == .needsAttention && !asking.isNew)
+    }
+
+    // Somebody can ask in the text of a review as well.
+    @Test func theTextOfAReviewNeedsYouAsACommentDoes() throws {
+        var state = R.turnedOn()
+        func group(_ state: ReviewsState, _ review: ReviewState, _ body: String) throws -> PRGroup?
+        {
+            let theirs = try R.review(
+                "r1", by: R.person("user-b"), review, at: R.at(-50), body: body)
+            let pr = try R.pull("o/r#2", author: R.viewer, direct: false, reviews: [theirs])
+            return queue(R.answer(mine: [pr]), state).rows.first?.group
+        }
+        try expectEqual(group(state, .commented, "Why not the other one?"), .needsAttention)
+        // Its comments on lines are conversations, and an approval asks for nothing.
+        try expectEqual(group(state, .commented, " "), .waiting)
+        try expectEqual(group(state, .approved, "Nice."), .waiting)
+        state.noteOpened(try R.key("o/r#2"), now: R.at(-10))
+        try expectEqual(group(state, .commented, "Why not the other one?"), .waiting)
+    }
+
+    @Test func aBotNeverAnswersForYou() throws {
+        let thread = try R.thread(
+            "t1", by: R.person("user-b"), at: R.at(-50),
+            replies: [try R.comment("c2", by: R.copilot, at: R.at(-40))])
+        let pr = try R.pull("o/r#2", author: R.viewer, direct: false, threads: [thread])
+        let row = try #require(queue(R.answer(mine: [pr])).rows.first)
+        #expect(row.group == .needsAttention && row.reason.text == "user-b commented")
     }
 
     @Test func aDraftOfYoursWaits() throws {
@@ -155,13 +185,13 @@ struct PRQueueTests {
         var state = R.turnedOn()
         var row = try #require(queue(R.answer(toReview: [pr])).rows.first)
         #expect(row.group == .drafts && row.isDraft && row.step == nil && !row.isNew)
-        #expect(row.said.map(\.text) == ["Not ready for review yet"])
+        expectEqual(row.said.map(\.text), ["Not ready for review yet"])
         let asked = try #require(row.others.first)
-        #expect(asked.line(now: R.now, zone: .gmt) == "Review requested \u{00b7} 1h ago")
+        expectEqual(asked.line(now: R.now, zone: .gmt), "Review requested \u{00b7} 1h ago")
         #expect(PRQueue([row]).first == nil)
         // One you've put off stays where you put it.
         state.pauses[pr.key] = R.at(60)
-        #expect(queue(R.answer(toReview: [pr]), state).rows.first?.group == .snoozed)
+        expectEqual(queue(R.answer(toReview: [pr]), state).rows.first?.group, .snoozed)
         let ready = try R.pull("o/r#1")
         row = try #require(queue(R.answer(toReview: [ready])).rows.first)
         #expect(row.group == .forReview && row.isNew)
@@ -171,14 +201,46 @@ struct PRQueueTests {
     @Test func askingAgainAnswersTheRequestedChanges() throws {
         let change = try R.review("r1", by: R.person("user-b"), .changesRequested)
         var pr = try R.pull("o/r#2", author: R.viewer, direct: false, decisions: [change])
-        #expect(queue(R.answer(mine: [pr])).rows.first?.group == .needsAttention)
+        expectEqual(queue(R.answer(mine: [pr])).rows.first?.group, .needsAttention)
         (pr.requestedUsers, pr.requestedTeams) = (["User-B"], [])
         let row = try #require(queue(R.answer(mine: [pr])).rows.first)
         #expect(row.group == .waiting && row.reason.text == "Waiting for User-B")
         #expect(row.wait == .review && row.waitsFor == "User-B")
         pr.requestedUsers.append("user-c")
         pr.requestedTeams = ["team-a"]
-        #expect(queue(R.answer(mine: [pr])).rows.first?.waitsFor == "User-B and 2 more")
+        expectEqual(queue(R.answer(mine: [pr])).rows.first?.waitsFor, "User-B and 2 more")
+    }
+
+    // The Reviews panel and this list can both be on the screen, so they agree on whose move it is:
+    // each says that changes are requested exactly when somebody still waits for them.
+    @Test func bothListsAgreeOnWhoWantsChanges() throws {
+        let (b, c) = (R.person("user-b"), R.person("user-c"))
+        let changes = try R.review("r1", by: b, .changesRequested, at: R.at(-150))
+        let cases: [(String, [PRReview], [String], Bool)] = [
+            ("nobody asked again", [changes], [], true),
+            ("asked again", [changes], ["User-B"], false),
+            ("somebody else asked", [changes], ["user-c"], true),
+            (
+                "one of two asked again",
+                [changes, try R.review("r2", by: c, .changesRequested)], ["user-b"], true
+            ),
+            ("approved since", [changes, try R.review("r3", by: b, .approved)], [], false),
+            ("dismissed since", [changes, try R.review("r4", by: b, .dismissed)], [], false),
+            ("yours", [try R.review("r5", by: R.person("Viewer-A"), .changesRequested)], [], false),
+        ]
+        for (name, decisions, asked, wants) in cases {
+            let pr = try R.pull(
+                "o/r#2", author: R.viewer, direct: false, reviewers: asked, decisions: decisions)
+            let answer = R.answer(mine: [pr])
+            let panel = try #require(R.mine(answer, R.turnedOn()).first)
+            expectEqual(panel.mineState?.status == .changesRequested, wants, "the panel: \(name)")
+            if !asked.isEmpty, !wants {
+                #expect(!panel.reviewers.contains { $0.tone == .red }, "the panel: \(name)")
+            }
+            let row = try #require(queue(answer).rows.first)
+            let says = ([row.reason] + row.others).contains { $0.text == "Changes requested" }
+            expectEqual(says, wants, "the list: \(name)")
+        }
     }
 
     // You asked for changes, and there's something new to look at since.
@@ -190,9 +252,11 @@ struct PRQueueTests {
                 title: "A", author: "user-a", verdict: verdict, reviewedAt: R.at(-60),
                 updatedAt: R.at(-10), since: since)
             let made = PRQueue.make(
-                toReview: [], mine: [],
-                reviewed: ReviewRows.reviewed(state, ReviewsConfig(), excluding: [], now: R.now),
-                closed: [], answer: nil, state: state)
+                PRQueueFacts(
+                    toReview: [], mine: [],
+                    reviewed: ReviewRows.reviewed(
+                        state, ReviewsConfig(), excluding: [], now: R.now),
+                    closed: [], answer: nil, state: state))
             return try #require(made.rows.first)
         }
         let asked = try row(.requestChanges)
@@ -203,7 +267,7 @@ struct PRQueueTests {
             #expect(asked.group == .forReview && asked.step == .reReview && asked.isNew)
             #expect(asked.said.map(\.short) == ["New commits"] && asked.wait == nil)
             state.noteOpened(asked.id, now: R.at(-5))
-            #expect(try row(.requestChanges).isNew == false)
+            try expectEqual(row(.requestChanges).isNew, false)
         }
         #expect(try row(.approve).group == .reviewed && row(.comment).group == .reviewed)
     }
@@ -217,10 +281,10 @@ struct PRQueueTests {
                 checks: outcomes.map { HeadCheck(name: "a", outcome: $0, source: .status) },
                 cut: cut, onHead: true)
             let row = try #require(queue(R.answer(mine: [pr])).rows.first)
-            #expect(row.wait == .checks)
+            expectEqual(row.wait, .checks)
             return row.waitsFor
         }
-        #expect(try waitsFor([.running, .passed, .running]) == "2 of 3 running")
+        try expectEqual(waitsFor([.running, .passed, .running]), "2 of 3 running")
         #expect(try waitsFor([.running, .passed], cut: true) == nil)
         #expect(try waitsFor([]) == nil)
     }
@@ -247,22 +311,42 @@ struct PRQueueTests {
         }
         let ready = try row(pr)
         #expect(ready.group == .readyToMerge && ready.step == .merge)
-        #expect(ready.reason.text == "Approved by user-b")
+        expectEqual(ready.reason.text, "Approved by user-b")
         pr.mergeStatus = .blocked
-        #expect(try row(pr).group == .waiting)
+        try expectEqual(row(pr).group, .waiting)
         pr.mergeStatus = .clean
         pr.isDraft = true
-        #expect(try row(pr).group == .drafts)
+        try expectEqual(row(pr).group, .drafts)
         pr.isDraft = false
         pr.decisions = []
         pr.requestedUsers = ["user-c"]
-        #expect(try row(pr).group == .readyToMerge)
-        #expect(try row(pr).reason.text == "Waiting for user-c")
+        try expectEqual(row(pr).group, .readyToMerge)
+        try expectEqual(row(pr).reason.text, "Waiting for user-c")
         pr.requestedUsers = []
+        try expectEqual(row(pr).reason.text, "Waiting for team-a")
+        pr.requestedTeams = []
         #expect(try row(pr).said.isEmpty)
+        // An older conversation that the poll didn't read can still be open.
+        pr.hasMoreThreads = true
+        try expectEqual(row(pr).said.map(\.text), ["More conversations"])
         // Something somebody said comes before a merge.
         pr.threads = [try R.thread("t1", by: R.person("user-b"), at: R.at(-50))]
-        #expect(try row(pr).group == .needsAttention)
+        try expectEqual(row(pr).group, .needsAttention)
+    }
+
+    // GitHub's word decides for one from a fork, as the agent never works on it. Without write
+    // access to the repository somebody else merges it.
+    @Test func aForkIsReadyWhenYouCanMergeIt() throws {
+        let approval = try R.review("r1", by: R.person("user-b"), .approved)
+        var pr = try R.pull(
+            "o/r#2", author: R.viewer, direct: false, decisions: [approval], fork: true,
+            mergeStatus: .clean,
+            mergeSettings: MergeSettings(allowed: [.squash], viewerDefault: .squash))
+        pr.canWrite = true
+        let ready = try #require(queue(R.answer(mine: [pr])).rows.first)
+        #expect(ready.group == .readyToMerge && ready.reason.text == "Approved by user-b")
+        pr.canWrite = false
+        expectEqual(queue(R.answer(mine: [pr])).rows.first?.group, .waiting)
     }
 
     // An approved one that's behind waits for nobody but you. While anything else is still waited
@@ -271,28 +355,31 @@ struct PRQueueTests {
         let approval = try R.review("r1", by: R.person("user-b"), .approved)
         func row(
             decision: ReviewDecision? = .approved, ci: CIState? = .passed,
-            reviewers: [String] = [], draft: Bool = false, _ status: MergeStatus = .behind
+            reviewers: [String] = [], teams: [String] = [], draft: Bool = false,
+            _ status: MergeStatus = .behind
         ) throws -> PRQueueRow {
-            let pr = try R.pull(
+            var pr = try R.pull(
                 "o/r#2", author: R.viewer, direct: false, decision: decision, ci: ci,
                 reviewers: reviewers, decisions: decision == .approved ? [approval] : [],
                 draft: draft, mergeStatus: status)
+            pr.requestedTeams = teams
             return try #require(queue(R.answer(mine: [pr])).rows.first)
         }
         let behind = try row()
         #expect(behind.group == .needsAttention && behind.step == .update)
-        #expect(behind.said.map(\.text) == ["Behind main", "Approved by user-b"])
-        #expect(try row(decision: nil).group == .needsAttention)
-        #expect(try row(ci: .running).reason.text == "Checks running")
-        #expect(try row(decision: .reviewRequired).reason.text == "Waiting for review")
-        #expect(try row(decision: nil, reviewers: ["user-c"]).reason.text == "Waiting for user-c")
-        #expect(try row(draft: true).group == .drafts)
-        #expect(try row(ci: .running, draft: true).group == .drafts)
-        #expect(try row(ci: .failing, draft: true).group == .needsAttention)
+        expectEqual(behind.said.map(\.text), ["Behind main", "Approved by user-b"])
+        try expectEqual(row(decision: nil).group, .needsAttention)
+        try expectEqual(row(ci: .running).reason.text, "Checks running")
+        try expectEqual(row(decision: .reviewRequired).reason.text, "Awaiting review")
+        try expectEqual(row(decision: nil, reviewers: ["user-c"]).reason.text, "Waiting for user-c")
+        try expectEqual(row(decision: nil, teams: ["team-a"]).reason.text, "Waiting for team-a")
+        try expectEqual(row(draft: true).group, .drafts)
+        try expectEqual(row(ci: .running, draft: true).group, .drafts)
+        try expectEqual(row(ci: .failing, draft: true).group, .needsAttention)
         // GitHub hasn't said yet whether it conflicts.
-        #expect(try row(.unknown).reason.text == "Checking for conflicts")
+        try expectEqual(row(.unknown).reason.text, "Checking for conflicts")
         #expect(try row(.unknown).wait == .conflicts && row(.blocked).wait == .blocked)
-        #expect(try row(.unknown).group == .waiting)
+        try expectEqual(row(.unknown).group, .waiting)
         let blocked = try row(.blocked)
         #expect(blocked.group == .waiting && blocked.reason.text == "Blocked on GitHub")
     }
@@ -307,7 +394,7 @@ struct PRQueueTests {
                 try R.pull("o/r#4", requestedAt: R.at(-999), decision: .approved, approvals: 1),
                 try R.pull("o/r#5", direct: false, requestedAt: R.at(-60)),
             ]))
-        #expect(made.groups[0].rows.map(\.id.number) == [3, 2, 1, 5, 4])
+        expectEqual(made.groups[0].rows.map(\.id.number), [3, 2, 1, 5, 4])
         let approved = try #require(made.groups[0].rows.last)
         #expect(approved.step == .review && approved.said.map(\.text) == ["Approved by others"])
     }
@@ -319,7 +406,7 @@ struct PRQueueTests {
             approvals: 1)
         var state = R.turnedOn()
         state.noteOpened(pr.key, now: R.at(-60))
-        #expect(queue(R.answer(toReview: [pr]), state).rows.first?.isNew == false)
+        expectEqual(queue(R.answer(toReview: [pr]), state).rows.first?.isNew, false)
     }
 
     // The longest wait first where it's your move, and the newest first elsewhere. A row nobody
@@ -331,8 +418,8 @@ struct PRQueueTests {
                 reason: PRReason("Why", at: minutes.map { R.at($0) }))
         }
         let isYourMove = [.forReview, .needsAttention, .readyToMerge].contains(group)
-        #expect(
-            PRQueue(rows).rows.map(\.id.number) == (isYourMove ? [3, 1, 4, 2] : [4, 1, 3, 2]))
+        expectEqual(
+            PRQueue(rows).rows.map(\.id.number), (isYourMove ? [3, 1, 4, 2] : [4, 1, 3, 2]))
     }
 
     // The one that's open stays, or it would go the moment you've looked at it.
@@ -345,20 +432,20 @@ struct PRQueueTests {
         let queue = PRQueue([
             try row("o/b#1", isNew: true), try row("o/b#2"), try row("p/a#3"), try row("o/a#4"),
         ])
-        #expect(queue.repos.map(\.title) == ["o/a", "p/a", "b"])
-        #expect(queue.repos.map(\.count) == [1, 1, 2])
+        expectEqual(queue.repos.map(\.title), ["o/a", "p/a", "b"])
+        expectEqual(queue.repos.map(\.count), [1, 1, 2])
         let b = try R.key("o/b#1").repo
-        #expect(queue.only(repo: b, isNew: false).rows.map(\.id.number) == [1, 2])
-        #expect(queue.only(repo: nil, isNew: true).rows.map(\.id.number) == [1])
+        expectEqual(queue.only(repo: b, isNew: false).rows.map(\.id.number), [1, 2])
+        expectEqual(queue.only(repo: nil, isNew: true).rows.map(\.id.number), [1])
         let open = queue.only(repo: b, isNew: true, keeping: try R.key("o/b#2"))
-        #expect(open.rows.map(\.id.number) == [1, 2])
+        expectEqual(open.rows.map(\.id.number), [1, 2])
     }
 
     @Test func anAgeIsAsShortAsItCanBe() {
         let ages = [0, -40, -180, -4320, -60 * 24 * 30].map {
             ShortTime.age(R.at($0), now: R.at(0), zone: .gmt)
         }
-        #expect(ages.prefix(4) == ["now", "40m", "3h", "3d"])
+        expectEqual(ages.prefix(4), ["now", "40m", "3h", "3d"])
         #expect(ages[4].contains(" ") && !ages[4].contains("ago"))
     }
 
@@ -373,7 +460,7 @@ struct PRQueueTests {
 
     @Test func passedChecksAreNotUnknown() throws {
         let passed = try R.pull("o/r#1", ci: .passed)
-        #expect(queue(R.answer(toReview: [passed])).rows.first?.mark == .passed)
+        expectEqual(queue(R.answer(toReview: [passed])).rows.first?.mark, .passed)
         let none = try R.pull("o/r#1", ci: nil)
         #expect(queue(R.answer(toReview: [none])).rows.first?.mark == nil)
     }
@@ -384,9 +471,10 @@ struct PRQueueTests {
             title: "A", author: "user-a", verdict: .comment, reviewedAt: R.at(-60),
             updatedAt: R.at(-60), isDismissed: true)
         let made = PRQueue.make(
-            toReview: [], mine: [],
-            reviewed: ReviewRows.reviewed(state, ReviewsConfig(), excluding: [], now: R.now),
-            closed: [], answer: nil, state: state)
+            PRQueueFacts(
+                toReview: [], mine: [],
+                reviewed: ReviewRows.reviewed(state, ReviewsConfig(), excluding: [], now: R.now),
+                closed: [], answer: nil, state: state))
         let row = try #require(made.rows.first)
         #expect(line(row) == "Your dismissed review \u{00b7} 1h ago" && row.group == .reviewed)
     }
@@ -396,16 +484,17 @@ struct PRQueueTests {
         let pr = try R.pull("o/r#1")
         let rows = R.toReview(R.answer(toReview: [pr]), R.turnedOn())
         let made = PRQueue.make(
-            toReview: rows, mine: [], reviewed: rows, closed: rows, answer: nil,
-            state: R.turnedOn())
-        #expect(made.rows.count == 1)
+            PRQueueFacts(
+                toReview: rows, mine: [], reviewed: rows, closed: rows, answer: nil,
+                state: R.turnedOn()))
+        expectEqual(made.rows.count, 1)
     }
 
     @Test func aPartOfTheListCountsAtLeast() throws {
         let pr = try R.pull("o/r#1")
         func count(_ queue: PRQueue) -> String { queue.count(queue.groups[0]) }
-        #expect(count(queue(R.answer(toReview: [pr]))) == "1")
-        #expect(count(queue(R.answer(toReview: [pr], cut: true))) == "1+")
+        expectEqual(count(queue(R.answer(toReview: [pr]))), "1")
+        expectEqual(count(queue(R.answer(toReview: [pr], cut: true))), "1+")
         let failed = queue(R.answer(toReview: [pr], errors: ["no"]))
         #expect(count(failed) == "1+" && failed.count(failed.groups[7]) == "0")
     }
@@ -421,16 +510,16 @@ struct PRQueueTests {
             return row
         }
         let queue = PRQueue(rows, isPart: true)
-        #expect(queue.rows.map(\.id.number) == [5, 2, 4, 3, 6, 1])
+        expectEqual(queue.rows.map(\.id.number), [5, 2, 4, 3, 6, 1])
         #expect(queue.count(.review) == "2+" && PRQueue(rows).count(.changes) == "1")
-        #expect(PRQueue().count(.review) == "0")
+        expectEqual(PRQueue().count(.review), "0")
         // A held row stays under its heading, and the count is the one of now.
         var moved = rows
         moved[1].wait = .blocked
         let held = PRQueue(moved).holding(PRQueue(rows))
-        #expect(held.rows.map(\.wait) == PRQueue(rows).rows.map(\.wait))
+        expectEqual(held.rows.map(\.wait), PRQueue(rows).rows.map(\.wait))
         #expect(held.count(.review) == "1" && held.count(.blocked) == "2")
-        #expect(queue.matching("awaiting review").rows.count == 2)
+        expectEqual(queue.matching("awaiting review").rows.count, 2)
     }
 
     private func row(_ number: Int, _ group: PRGroup, _ title: String = "A") throws -> PRQueueRow {
@@ -445,14 +534,14 @@ struct PRQueueTests {
             try row(3, .needsAttention), try row(1, .reviewed, "B"), try row(2, .needsAttention),
         ])
         let held = now.holding(shown)
-        #expect(held.groups[1].rows.map(\.id.number) == [1])
-        #expect(held.groups[3].rows.map(\.id.number) == [2])
+        expectEqual(held.groups[1].rows.map(\.id.number), [1])
+        expectEqual(held.groups[3].rows.map(\.id.number), [2])
         // The words are the new ones, and the counts are the ones of now all the same.
-        #expect(held.groups[1].rows[0].title == "B")
-        #expect(held.groups.map(\.count) == [0, 2, 0, 0, 0, 1, 0, 0])
+        expectEqual(held.groups[1].rows[0].title, "B")
+        expectEqual(held.groups.map(\.count), [0, 2, 0, 0, 0, 1, 0, 0])
         // One that's gone keeps its place until you've moved on.
         let fewer = PRQueue([try row(2, .waiting)])
-        #expect(fewer.holding(shown).rows.map(\.id.number) == [1, 2])
+        expectEqual(fewer.holding(shown).rows.map(\.id.number), [1, 2])
         #expect(fewer.holding(shown).groups[1].count == 0 && fewer.holding(PRQueue()) == fewer)
     }
 
@@ -460,10 +549,10 @@ struct PRQueueTests {
         let queue = PRQueue([
             try row(12, .waiting, "Faster start"), try row(7, .reviewed, "Fix the start"),
         ])
-        #expect(queue.matching("start fix").rows.map(\.id.number) == [7])
-        #expect(queue.matching("USER-A #12").rows.map(\.id.number) == [12])
-        #expect(queue.matching("  ") == queue)
-        #expect(queue.matching("why 7").rows.map(\.id.number) == [7])
+        expectEqual(queue.matching("start fix").rows.map(\.id.number), [7])
+        expectEqual(queue.matching("USER-A #12").rows.map(\.id.number), [12])
+        expectEqual(queue.matching("  "), queue)
+        expectEqual(queue.matching("why 7").rows.map(\.id.number), [7])
         #expect(queue.matching("nothing").rows.isEmpty)
     }
 
@@ -473,7 +562,7 @@ struct PRQueueTests {
             (3 * 1440, "3d ago"), (10 * 1440, "31 October"), (400 * 1440, "6 October 2025"),
         ]
         for age in ages {
-            #expect(ShortTime.text(R.at(-age.minutes), now: R.now, zone: .gmt) == age.text)
+            expectEqual(ShortTime.text(R.at(-age.minutes), now: R.now, zone: .gmt), age.text)
         }
     }
 
@@ -485,10 +574,10 @@ struct PRQueueTests {
         for number in 1...(ReviewsState.maxOpened + 1) {
             state.noteOpened(try R.key("o/r#\(number)"), now: R.at(Double(number)))
         }
-        #expect(state.opened.count == ReviewsState.maxOpened)
+        expectEqual(state.opened.count, ReviewsState.maxOpened)
         #expect(try state.opened[R.key("o/r#1")] == nil)
         var dropped = DroppedFields()
-        #expect(ReviewsState(stored: state.stored, dropped: &dropped).opened == state.opened)
+        expectEqual(ReviewsState(stored: state.stored, dropped: &dropped).opened, state.opened)
     }
 
     // MARK: - What an approval needs
@@ -506,7 +595,7 @@ struct PRQueueTests {
                         base: ReviewedBase(branch: "main", mergeBases: bases)),
                     files: [], says: .all, target: target))
         }
-        #expect(shown(.all, .unknown, bases: [tip])?.bases.head == head)
+        expectEqual(shown(.all, .unknown, bases: [tip])?.bases.head, head)
         #expect(shown(.sinceReview, .same, bases: [tip]) != nil)
         #expect(shown(.sinceReview, .rewritten, bases: [tip]) == nil)
         #expect(shown(.all, .same, bases: [tip, head]) == nil)

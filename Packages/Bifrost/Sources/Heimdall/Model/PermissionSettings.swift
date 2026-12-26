@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 
 // What a permission may reach besides being on or off, such as slack-read's channels, which
 // heimdall.json keeps under the permission's id. Which permission has which is for

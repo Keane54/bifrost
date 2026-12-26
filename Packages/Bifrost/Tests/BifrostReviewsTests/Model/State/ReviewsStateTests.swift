@@ -67,29 +67,29 @@ struct ReviewsStateTests {
         for form in forms {
             let data = try FixtureFiles.data(form)
             let read = try stored(data)
-            #expect(read.dropped == [], "\(form)")
+            expectEqual(read.dropped, [], "\(form)")
             #expect(holds(try saved(read.state), try json(data)), "\(form)")
-            #expect(try stored(JSONFile.encode(read.state)).state == read.state, "\(form)")
+            try expectEqual(stored(JSONFile.encode(read.state)).state, read.state, "\(form)")
         }
 
         let first = try stored(FixtureFiles.data("state-first-release")).state
-        #expect(first.turnedOnAt == time(1_794_000_000_000))
-        #expect(try first.baseline == [node("PR_kwDOexample1"), node("PRRT_kwDOexample2")])
-        #expect(
-            try first.requests[key("owner-a/repo-a#1")]
-                == RequestMark(firstSeen: time(1_794_000_000_000), baseline: true))
-        #expect(try first.pauses[key("owner-a/repo-b#2")] == time(1_794_004_200_000))
+        expectEqual(first.turnedOnAt, time(1_794_000_000_000))
+        try expectEqual(first.baseline, [node("PR_kwDOexample1"), node("PRRT_kwDOexample2")])
+        try expectEqual(
+            first.requests[key("owner-a/repo-a#1")],
+            RequestMark(firstSeen: time(1_794_000_000_000), baseline: true))
+        try expectEqual(first.pauses[key("owner-a/repo-b#2")], time(1_794_004_200_000))
         let early = try #require(first.prs[key("owner-b/repo-c#3")])
-        #expect(
-            try early.handled[node("PRRT_kwDOexample3")]
-                == Handled(at: time(1_794_000_900_000), lastReplyAt: nil))
-        #expect(try early.firstCopilotReview == node("PRR_kwDOexample5"))
-        #expect(early.requestSession?.name == "repo-c-3-request")
-        #expect(early.requestSession?.shortID?.text == "0b6f3c2a")
+        try expectEqual(
+            early.handled[node("PRRT_kwDOexample3")],
+            Handled(at: time(1_794_000_900_000), lastReplyAt: nil))
+        try expectEqual(early.firstCopilotReview, node("PRR_kwDOexample5"))
+        expectEqual(early.requestSession?.name, "repo-c-3-request")
+        expectEqual(early.requestSession?.shortID?.text, "0b6f3c2a")
         #expect(early.handleCopilot && !early.handleOlder)
         #expect(early.round == nil && early.outbox == nil && early.held.isEmpty)
-        #expect(first.posted.map(\.body) == ["Fixed by aaaaaaa"])
-        #expect(first.voicePairs.map(\.final) == ["Final text"])
+        expectEqual(first.posted.map(\.body), ["Fixed by aaaaaaa"])
+        expectEqual(first.voicePairs.map(\.final), ["Final text"])
         #expect(first.queue.isEmpty && first.fixFrom == nil && first.autoFixConsent == nil)
 
         let review = try stored(FixtureFiles.data("state-review-round")).state
@@ -97,51 +97,51 @@ struct ReviewsStateTests {
         let round = try #require(reviewing.round)
         #expect(round.phase == .running && round.kind == .review)
         #expect(try round.headSHA == commit("b") && round.baseSHA == commit("a"))
-        #expect(round.sessionID?.text == "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f")
-        #expect(reviewing.actedAt == time(1_794_001_900_000))
+        expectEqual(round.sessionID?.text, "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f")
+        expectEqual(reviewing.actedAt, time(1_794_001_900_000))
         let mark = try #require(review.prs[key("owner-a/repo-a#4")]?.recommendation)
         #expect(try mark.value == .requestChanges && mark.reviewID == node("PRR_kwDOexample7"))
         let deleted = try #require(review.prs[key("owner-a/repo-a#6")]?.recommendation)
         #expect(deleted.deleted && deleted.reviewID == nil)
-        #expect(review.drafts.map(\.line) == [12])
-        #expect(try review.queue.map(\.pr) == [key("owner-a/repo-a#5"), key("owner-a/repo-a#8")])
+        expectEqual(review.drafts.map(\.line), [12])
+        try expectEqual(review.queue.map(\.pr), [key("owner-a/repo-a#5"), key("owner-a/repo-a#8")])
         #expect(review.queue.allSatisfy { $0.kind == .review })
         let repo = try #require(RepoName("owner-a/repo-a"))
-        #expect(review.repos[repo] == RepoMark(trustNotifiedAt: time(1_794_000_300_000)))
-        #expect(review.setUpAt == time(1_794_000_200_000))
+        expectEqual(review.repos[repo], RepoMark(trustNotifiedAt: time(1_794_000_300_000)))
+        expectEqual(review.setUpAt, time(1_794_000_200_000))
 
         let request = try stored(FixtureFiles.data("state-request-round")).state
         let fixing = try #require(request.prs[key("owner-a/repo-b#7")])
         let outbox = try #require(fixing.outbox)
-        #expect(outbox.posts.count == 8)
-        #expect(try outbox.posts[1].write == .push(commit: commit("1"), signed: false))
-        #expect(outbox.posts[4].state == .sending)
-        #expect(
-            try outbox.posts[2].write
-                == .reply(
-                    item: node("PRRT_kwDOexample12"), text: nil, by: commit("1"),
-                    comment: node("PRRC_kwDOexample15")))
-        #expect(outbox.posts[7].write == .rerequest(logins: ["reviewer-a"]))
+        expectEqual(outbox.posts.count, 8)
+        try expectEqual(outbox.posts[1].write, .push(commit: commit("1"), signed: false))
+        expectEqual(outbox.posts[4].state, .sending)
+        try expectEqual(
+            outbox.posts[2].write,
+            .reply(
+                item: node("PRRT_kwDOexample12"), text: nil, by: commit("1"),
+                comment: node("PRRC_kwDOexample15")))
+        expectEqual(outbox.posts[7].write, .rerequest(logins: ["reviewer-a"]))
         #expect(try fixing.round?.kind == .request && fixing.round?.fixSHA == commit("1"))
-        #expect(fixing.round?.items.count == 3)
+        expectEqual(fixing.round?.items.count, 3)
         let question = try #require(fixing.questions[node("PRRT_kwDOexample16")])
         #expect(question.kind == .thread && question.place == "src/limit.ts line 4")
-        #expect(
-            question.url?.absoluteString
-                == "https://github.com/owner-a/repo-b/pull/7#discussion_r1")
+        expectEqual(
+            question.url?.absoluteString,
+            "https://github.com/owner-a/repo-b/pull/7#discussion_r1")
         #expect(question.answer == nil)
         // The Electron question has only its text, so it reads as a plain question.
         #expect(question.ask == .question(.asked) && question.line == nil && !question.outOfDate)
-        #expect(try fixing.held == [node("PRRT_kwDOexample17")])
-        #expect(try fixing.askedReviewers == ["reviewer-a": commit("e")])
-        #expect(fixing.checkedAt == time(1_794_002_950_000))
+        try expectEqual(fixing.held, [node("PRRT_kwDOexample17")])
+        try expectEqual(fixing.askedReviewers, ["reviewer-a": commit("e")])
+        expectEqual(fixing.checkedAt, time(1_794_002_950_000))
         let signed = try #require(request.prs[key("owner-a/repo-a#11")]?.outbox)
-        #expect(signed.posts.first?.write == .push(commit: nil, signed: true))
+        expectEqual(signed.posts.first?.write, .push(commit: nil, signed: true))
         #expect(request.fixFrom == time(1_794_000_000_000) && request.autoFixConsent == true)
 
         let hidden = try stored(FixtureFiles.data("state-hidden-rows")).state
-        #expect(hidden.hidden.count == 2)
-        #expect(try hidden.hidden[key("owner-b/repo-d#21")] == time(1_794_006_000_000))
+        expectEqual(hidden.hidden.count, 2)
+        try expectEqual(hidden.hidden[key("owner-b/repo-d#21")], time(1_794_006_000_000))
         #expect(hidden.autoFixConsent == nil && hidden.setUpAt == nil)
     }
 
@@ -151,13 +151,14 @@ struct ReviewsStateTests {
         let at = time(1_794_000_000_000)
         let plain = RequestMark(firstSeen: at, baseline: false)
         let waits = RequestMark(firstSeen: at, baseline: false, noticeWaitsForCI: true)
-        #expect(plain.stored == ["firstSeen": .time(at), "baseline": false])
-        #expect(
-            waits.stored == ["firstSeen": .time(at), "baseline": false, "noticeWaitsForCI": true])
+        expectEqual(plain.stored, ["firstSeen": .time(at), "baseline": false])
+        expectEqual(
+            waits.stored, ["firstSeen": .time(at), "baseline": false, "noticeWaitsForCI": true])
         var now = plain
         now.wait()
-        #expect(
-            now.stored == [
+        expectEqual(
+            now.stored,
+            [
                 "firstSeen": .time(at), "baseline": false, "noticeWaitsForCI": true,
                 "knowsOptional": true,
             ])
@@ -191,8 +192,9 @@ struct ReviewsStateTests {
             root["prs"] = prs
         }
         let read = try stored(data)
-        #expect(
-            read.dropped == [
+        expectEqual(
+            read.dropped,
+            [
                 "prs.firstCopilotReview", "prs.handled", "queue", "requests", "setUpAt",
                 "turnedOnAt",
             ])
@@ -202,8 +204,8 @@ struct ReviewsStateTests {
         #expect(state.baseline.count == 2 && state.posted.count == 1)
         let pr = try #require(state.prs[key("owner-b/repo-c#3")])
         #expect(pr.firstCopilotReview == nil)
-        #expect(pr.handled.count == 2)
-        #expect(pr.requestSession?.name == "repo-c-3-request")
+        expectEqual(pr.handled.count, 2)
+        expectEqual(pr.requestSession?.name, "repo-c-3-request")
 
         let damaged = try FixtureFiles.edited("state-request-round") { root in
             var prs = root["prs"] as? [String: Any] ?? [:]
@@ -217,7 +219,7 @@ struct ReviewsStateTests {
             root["prs"] = prs
         }
         let kept = try stored(damaged)
-        #expect(kept.dropped == ["prs.outbox"])
+        expectEqual(kept.dropped, ["prs.outbox"])
         let fixing = try #require(kept.state.prs[key("owner-a/repo-b#7")])
         #expect(fixing.outbox == nil)
         #expect(fixing.round != nil && fixing.questions.count == 1 && fixing.held.count == 1)
@@ -230,11 +232,11 @@ struct ReviewsStateTests {
             root["laterField"] = ["mode": "later", "items": [1, "two", NSNull()]]
         }
         let read = try stored(data)
-        #expect(read.dropped == [])
-        #expect(read.state.unknown.values == ["laterField": later])
+        expectEqual(read.dropped, [])
+        expectEqual(read.state.unknown.values, ["laterField": later])
         let fields = try #require(try saved(read.state).object)
-        #expect(fields["laterField"] == later)
-        #expect(fields["version"] == 1)
+        expectEqual(fields["laterField"], later)
+        expectEqual(fields["version"], 1)
     }
 
     // Two keys that differ only in case name one PR: the first in sorted order wins, the other
@@ -251,14 +253,14 @@ struct ReviewsStateTests {
             }
             """
         let read = try stored(Data(text.utf8))
-        #expect(read.dropped == ["pauses", "prs"])
+        expectEqual(read.dropped, ["pauses", "prs"])
         let lower = try key("owner-a/repo-b#12")
-        #expect(read.state.prs.count == 1)
-        #expect(read.state.prs[lower]?.lastError == "upper")
-        #expect(read.state.pauses == [lower: time(1000)])
+        expectEqual(read.state.prs.count, 1)
+        expectEqual(read.state.prs[lower]?.lastError, "upper")
+        expectEqual(read.state.pauses, [lower: time(1000)])
         let fields = try #require(try saved(read.state).object)
-        #expect(fields["prs"]?.object?.keys.sorted() == ["Owner-A/Repo-B#12"])
-        #expect(fields["pauses"] == ["Owner-A/Repo-B#12": 1000])
+        expectEqual(fields["prs"]?.object?.keys.sorted(), ["Owner-A/Repo-B#12"])
+        expectEqual(fields["pauses"], ["Owner-A/Repo-B#12": 1000])
     }
 
     // A file of another version reads as the empty state with its unknown fields, and its
@@ -271,14 +273,14 @@ struct ReviewsStateTests {
         let read = try stored(data)
         var empty = ReviewsState()
         empty.unknown = UnknownFields(["laterField": true])
-        #expect(read.state == empty)
+        expectEqual(read.state, empty)
         #expect(read.dropped.contains("hidden") && read.dropped.contains("version"))
-        #expect(read.version == .later)
-        #expect(try stored(Data(#"{"version": 0.5}"#.utf8)).version == .unknown)
-        #expect(try stored(Data(#"{"version": "1"}"#.utf8)).version == .unknown)
-        #expect(try stored(Data("{}".utf8)).version == .unknown)
-        #expect(try stored(Data(#"{"version": 1.0}"#.utf8)).version == .current)
-        #expect(StoredReviewsState().version == .current)
+        expectEqual(read.version, .later)
+        try expectEqual(stored(Data(#"{"version": 0.5}"#.utf8)).version, .unknown)
+        try expectEqual(stored(Data(#"{"version": "1"}"#.utf8)).version, .unknown)
+        try expectEqual(stored(Data("{}".utf8)).version, .unknown)
+        try expectEqual(stored(Data(#"{"version": 1.0}"#.utf8)).version, .current)
+        expectEqual(StoredReviewsState().version, .current)
     }
 
     // The session of a PR keeps the profile of its start flags and the count of its rounds. A
@@ -289,9 +291,9 @@ struct ReviewsStateTests {
             sessionID: id, name: "repo-b-7-request", shortID: ShortID("1c2d3e4f"),
             profile: String(repeating: "ab", count: 32), rounds: 3)
         var dropped = DroppedFields()
-        #expect(SessionRef(stored: ref.stored, dropped: &dropped) == ref)
-        #expect(ref.stored.object?["rounds"] == 3)
-        #expect(ref.stored.object?["profile"] == .string(String(repeating: "ab", count: 32)))
+        expectEqual(SessionRef(stored: ref.stored, dropped: &dropped), ref)
+        expectEqual(ref.stored.object?["rounds"], 3)
+        expectEqual(ref.stored.object?["profile"], .string(String(repeating: "ab", count: 32)))
         #expect(dropped.sorted.isEmpty)
 
         let old: JSONValue = [
@@ -308,7 +310,7 @@ struct ReviewsStateTests {
         ]
         let kept = try #require(SessionRef(stored: bad, dropped: &dropped))
         #expect(kept.rounds == 0 && kept.profile == nil)
-        #expect(dropped.sorted == ["prs.session.profile", "prs.session.rounds"])
+        expectEqual(dropped.sorted, ["prs.session.profile", "prs.session.rounds"])
     }
 
     // The reason keeps the count of the files and only the first five names, so a big folder
@@ -317,15 +319,15 @@ struct ReviewsStateTests {
         let paths = (0..<5000).map { "big/file-\($0).txt" }
         var prState = PRState()
         prState.waiting = WaitsForYou(reason: "Your change is still here.", files: paths)
-        #expect(prState.waiting?.files == Array(paths.prefix(5)))
-        #expect(prState.waiting?.fileCount == 5000)
-        #expect(prState.stored.object?["waitsForYouFiles"]?.array?.count == 5)
+        expectEqual(prState.waiting?.files, Array(paths.prefix(5)))
+        expectEqual(prState.waiting?.fileCount, 5000)
+        expectEqual(prState.stored.object?["waitsForYouFiles"]?.array?.count, 5)
         var dropped = DroppedFields()
         let read = PRState(stored: prState.stored, dropped: &dropped)
         #expect(read == prState && read.waiting?.fileCount == 5000 && dropped.sorted.isEmpty)
         // A short list stores no count of its own.
         prState.waiting?.files = ["a.txt", "b.txt"]
-        #expect(prState.waiting?.fileCount == 2)
+        expectEqual(prState.waiting?.fileCount, 2)
         #expect(prState.stored.object?["waitsForYouFileCount"] == nil)
     }
 
@@ -349,8 +351,8 @@ struct ReviewsStateTests {
         var dropped = DroppedFields()
         let read = PRState(stored: prState.stored, dropped: &dropped)
         #expect(read == prState && dropped.sorted.isEmpty)
-        #expect(prState.stored.object?["outbox"]?.object?["own"] == true)
-        #expect(prState.stored.object?["waitsForYouFiles"] == ["a.txt"])
+        expectEqual(prState.stored.object?["outbox"]?.object?["own"], true)
+        expectEqual(prState.stored.object?["waitsForYouFiles"], ["a.txt"])
 
         var older = prState
         older.outbox?.own = false
@@ -358,7 +360,7 @@ struct ReviewsStateTests {
         #expect(older.stored.object?["outbox"]?.object?["own"] == nil)
         #expect(older.stored.object?["waitsForYou"] == nil)
         #expect(older.stored.object?["waitsForYouFiles"] == nil)
-        #expect(PRState(stored: older.stored, dropped: &dropped) == older)
+        expectEqual(PRState(stored: older.stored, dropped: &dropped), older)
 
         guard case .object(var fields) = prState.stored,
             case .object(var outbox)? = fields["outbox"]
@@ -381,23 +383,23 @@ struct ReviewsStateTests {
                 head: try commit("a"), base: try commit("b"),
                 at: Date(timeIntervalSince1970: 1_794_000_000), outcome: outcome, kept: kept)
             var dropped = DroppedFields()
-            #expect(ConflictMark(stored: mark.stored, dropped: &dropped) == mark)
+            expectEqual(ConflictMark(stored: mark.stored, dropped: &dropped), mark)
             #expect(dropped.sorted.isEmpty)
             let fields = try #require(mark.stored.object)
-            #expect(fields["kept"] == .string(kept.commit.hex))
+            expectEqual(fields["kept"], .string(kept.commit.hex))
             #expect(fields["head"] != nil && fields["base"] != nil && fields["at"] != nil)
         }
         let gone = ConflictMark(
             head: try commit("a"), base: try commit("b"),
             at: Date(timeIntervalSince1970: 1_794_000_000), outcome: .discarded)
         var dropped = DroppedFields()
-        #expect(ConflictMark(stored: gone.stored, dropped: &dropped) == gone)
+        expectEqual(ConflictMark(stored: gone.stored, dropped: &dropped), gone)
         var lost = try #require(
             ConflictMark(
                 head: gone.head, base: gone.base, at: gone.at, outcome: .resolved(""), kept: kept
             ).stored.object)
         lost["kept"] = nil
-        #expect(ConflictMark(stored: .object(lost), dropped: &dropped)?.outcome == .failed(""))
+        expectEqual(ConflictMark(stored: .object(lost), dropped: &dropped)?.outcome, .failed(""))
     }
 
     // Pushing merges by itself needs its own yes. Somebody who let Bifrost resolve them before is
@@ -410,10 +412,10 @@ struct ReviewsStateTests {
         #expect(try saved(old).object?["mergePushConsent"] == nil)
         old.mergePushConsent = false
         #expect(!old.asksAboutPushes(resolves: true) && !old.allowsMergePush(true))
-        #expect(try stored(JSONFile.encode(old)).state == old)
+        try expectEqual(stored(JSONFile.encode(old)).state, old)
         old.consentToMergePush()
         #expect(old.allowsMergePush(true) && !old.allowsMergePush(false))
-        #expect(try stored(JSONFile.encode(old)).state == old)
+        try expectEqual(stored(JSONFile.encode(old)).state, old)
         old.consentToConflictFix()
         #expect(old.allowsMergePush(true))
 
@@ -447,11 +449,11 @@ struct ReviewsStateTests {
         #expect(!state.allowsConflictFix(true) && !state.allowsCIFix(true))
         let other = try #require(try saved(state).object)
         #expect(other["conflictConsent"] == false && other["ciConsent"] == .null)
-        #expect(try stored(JSONFile.encode(state)).state == state)
+        try expectEqual(stored(JSONFile.encode(state)).state, state)
 
         let text = #"{"version": 1, "conflictConsent": "yes", "ciConsent": true}"#
         let bad = try stored(Data(text.utf8))
-        #expect(bad.dropped == ["conflictConsent"])
+        expectEqual(bad.dropped, ["conflictConsent"])
         #expect(bad.state.conflictConsent == nil && bad.state.ciConsent == true)
     }
 
@@ -469,10 +471,10 @@ struct ReviewsStateTests {
         #expect(state.ciConsent(true) != nil && state.ciConsent(false) == nil)
     }
 
-    // The conflict mark, the CI mark with its question, a Resolve now click and the merge start
-    // of a round save under their names and read back. A save writes only the fields that have a
-    // value, so the file of an older release reads with no mark and no click. A round and a queue
-    // entry of each kind read back, and a round of an unknown kind goes.
+    // The conflict mark, the CI mark with its question, a Resolve conflicts click and the merge
+    // start of a round save under their names and read back. A save writes only the fields that
+    // have a value, so the file of an older release reads with no mark and no click. A round and a
+    // queue entry of each kind read back, and a round of an unknown kind goes.
     @Test func theMarksRoundTripAndAnUnknownKindDropsItsRound() throws {
         let at = time(1_794_000_000_000)
         let reason = "The agent couldn't resolve these conflicts: the two sides disagree."
@@ -493,38 +495,42 @@ struct ReviewsStateTests {
             phase: .running, startedAt: at, at: at, headSHA: try commit("a"),
             baseSHA: try commit("b"), kind: .conflict, token: "t1", startSHA: try commit("f"),
             target: "main")
+        prState.round?.branch = "feat"
         var dropped = DroppedFields()
-        #expect(PRState(stored: prState.stored, dropped: &dropped) == prState)
+        expectEqual(PRState(stored: prState.stored, dropped: &dropped), prState)
         #expect(dropped.sorted.isEmpty)
         // The note belongs to the session, so it goes with the copy, and the marks stay.
         var left = prState
         left.clearCopy()
         #expect(left.checksNote == nil && left.ci == prState.ci && left.conflict != nil)
         let fields = try #require(prState.stored.object)
-        #expect(fields["resolveNow"] == true)
-        #expect(
-            fields["conflict"]
-                == [
-                    "head": .string(try commit("a").hex), "base": .string(try commit("b").hex),
-                    "at": 1_794_000_000_000, "outcome": "failed", "reason": .string(reason),
-                ])
+        expectEqual(fields["resolveNow"], true)
+        expectEqual(
+            fields["conflict"],
+            [
+                "head": .string(try commit("a").hex), "base": .string(try commit("b").hex),
+                "at": 1_794_000_000_000, "outcome": "failed", "reason": .string(reason),
+            ])
         let ci = try #require(fields["ci"]?.object)
-        #expect(
-            ci.keys.sorted() == [
+        expectEqual(
+            ci.keys.sorted(),
+            [
                 "chain", "fixes", "handled", "handledHead", "question", "retries", "retrying",
                 "userHandles",
             ])
         #expect(ci["handled"] == [101, 135_562_930_272] && ci["fixes"] == 2)
-        #expect(
-            ci["question"]?.object?.keys.sorted() == [
+        expectEqual(
+            ci["question"]?.object?.keys.sorted(),
+            [
                 "answer", "at", "byClaude", "head", "jobs", "text",
             ])
-        #expect(fields["round"]?.object?["kind"] == "conflict")
-        #expect(fields["round"]?.object?["startSha"] == .string(try commit("f").hex))
+        expectEqual(fields["round"]?.object?["kind"], "conflict")
+        expectEqual(fields["round"]?.object?["startSha"], .string(try commit("f").hex))
 
         for outcome in [ConflictOutcome.working, .pushed(try commit("9"))] {
             prState.conflict?.outcome = outcome
-            #expect(PRState(stored: prState.stored, dropped: &dropped).conflict?.outcome == outcome)
+            expectEqual(
+                PRState(stored: prState.stored, dropped: &dropped).conflict?.outcome, outcome)
         }
         let merge = prState.stored.object?["conflict"]?.object
         let mergeHex = try commit("9").hex
@@ -534,10 +540,10 @@ struct ReviewsStateTests {
         // The empty values write nothing.
         let empty = try #require(PRState().stored.object)
         #expect(empty["conflict"] == nil && empty["ci"] == nil && empty["resolveNow"] == nil)
-        #expect(CIMark(chain: []).stored == [:])
+        expectEqual(CIMark(chain: []).stored, [:])
         let bare = CIQuestion(
             text: "Why?", head: try commit("c"), jobs: [], at: at, byClaude: false)
-        #expect(bare.stored.object?.keys.sorted() == ["at", "head", "text"])
+        expectEqual(bare.stored.object?.keys.sorted(), ["at", "head", "text"])
         let plain = ActiveRound(phase: .running, startedAt: at, at: at, kind: .ci)
         #expect(plain.stored.object?["startSha"] == nil)
         let older = try stored(FixtureFiles.data("state-request-round")).state
@@ -548,23 +554,23 @@ struct ReviewsStateTests {
         // The chain keeps its newest commits, and a question its first names of jobs.
         let commits = try "0123456789".map { try commit($0) }
         var chain = CIMark(chain: commits)
-        #expect(chain.chain == Array(commits.suffix(8)))
+        expectEqual(chain.chain, Array(commits.suffix(8)))
         chain.chain.append(try commit("a"))
-        #expect(chain.chain == Array(commits.suffix(7)) + [try commit("a")])
+        expectEqual(chain.chain, Array(commits.suffix(7)) + [try commit("a")])
         var names = CIQuestion(
             text: "Why?", head: try commit("c"), jobs: (1...7).map { "job \($0)" }, at: at,
             byClaude: false)
-        #expect(names.jobs == (1...5).map { "job \($0)" })
+        expectEqual(names.jobs, (1...5).map { "job \($0)" })
         names.jobs.append("job 8")
-        #expect(names.jobs.count == 5)
+        expectEqual(names.jobs.count, 5)
 
         // Each kind reads back, also in the queue, and an unknown kind drops its round.
-        #expect(PRSessionKind.allCases.filter(\.isMine) == [.request, .conflict, .ci])
+        expectEqual(PRSessionKind.allCases.filter(\.isMine), [.request, .conflict, .ci])
         for kind in PRSessionKind.allCases {
             let round = ActiveRound(phase: .preparing, startedAt: at, at: at, kind: kind)
-            #expect(ActiveRound(stored: round.stored, dropped: &dropped) == round)
+            expectEqual(ActiveRound(stored: round.stored, dropped: &dropped), round)
             let entry = QueueEntry(pr: try key("owner-a/repo-b#7"), kind: kind, at: at)
-            #expect(QueueEntry(stored: entry.stored, dropped: &dropped) == entry)
+            expectEqual(QueueEntry(stored: entry.stored, dropped: &dropped), entry)
         }
         #expect(dropped.sorted.isEmpty)
         guard case .object(var unknown) = prState.stored,
@@ -577,18 +583,18 @@ struct ReviewsStateTests {
         unknown["round"] = .object(round)
         let read = PRState(stored: .object(unknown), dropped: &dropped)
         #expect(read.round == nil && read.conflict == prState.conflict && read.ci == prState.ci)
-        #expect(dropped.sorted == ["prs.round"])
+        expectEqual(dropped.sorted, ["prs.round"])
     }
 
-    // An Ask for changes or Redo it click waits in the file as reworkOnly, only while it's set, so
+    // A Revise or Redo click waits in the file as reworkOnly, only while it's set, so
     // a record with no click keeps the form an older release wrote and reads back the same.
     @Test func reworkOnlyIsSavedOnlyWhileItIsSet() throws {
         var dropped = DroppedFields()
         var prState = PRState()
         #expect(prState.stored.object?["reworkOnly"] == nil)
         prState.reworkOnly = true
-        #expect(prState.stored.object?["reworkOnly"] == true)
-        #expect(PRState(stored: prState.stored, dropped: &dropped) == prState)
+        expectEqual(prState.stored.object?["reworkOnly"], true)
+        expectEqual(PRState(stored: prState.stored, dropped: &dropped), prState)
         prState.reworkOnly = false
         #expect(prState.stored.object?["reworkOnly"] == nil)
         #expect(!PRState(stored: prState.stored, dropped: &dropped).reworkOnly)
@@ -620,7 +626,7 @@ struct ReviewsStateTests {
     @Test func theNextStepStaysWithItsReason() throws {
         var prState = PRState()
         prState.fail(.readFailed(.notLoggedIn), .request)
-        #expect(prState.next == .afterChange)
+        expectEqual(prState.next, .afterChange)
         var dropped = DroppedFields()
         var read = PRState(stored: prState.stored, dropped: &dropped)
         #expect(read == prState && read.next == .afterChange && dropped.sorted.isEmpty)
@@ -628,23 +634,23 @@ struct ReviewsStateTests {
         #expect(read.next == .again && read.stored.object?["lastErrorStep"] == nil)
         var fields = try #require(prState.stored.object)
         fields["lastErrorStep"] = "something-new"
-        #expect(PRState(stored: .object(fields), dropped: &dropped).next == .again)
+        expectEqual(PRState(stored: .object(fields), dropped: &dropped).next, .again)
         #expect(dropped.sorted.isEmpty)
         prState.lastError = ProposalTexts.noWorkflowScope
-        #expect(prState.next == .afterChange)
+        expectEqual(prState.next, .afterChange)
 
         let question = CIQuestion(
             text: "Why?", head: try commit("c"), jobs: [], at: time(1_000), byClaude: false,
             step: .later)
-        #expect(CIQuestion(stored: question.stored, dropped: &dropped) == question)
+        expectEqual(CIQuestion(stored: question.stored, dropped: &dropped), question)
         // The answer that a failed round took reads back, and an odd one costs nothing else.
         var kept = question
         kept.answered = CIQuestion.Answered(text: "Flaky?", byClaude: true, answer: "Yes.")
-        #expect(CIQuestion(stored: kept.stored, dropped: &dropped) == kept)
+        expectEqual(CIQuestion(stored: kept.stored, dropped: &dropped), kept)
         #expect(kept.triedAgain?.answer == "Yes." && question.triedAgain == nil)
         guard case .object(var odd) = kept.stored else { return }
         odd["answered"] = ["text": "Flaky?"]
-        #expect(CIQuestion(stored: .object(odd), dropped: &dropped) == question)
+        expectEqual(CIQuestion(stored: .object(odd), dropped: &dropped), question)
         #expect(dropped.sorted.isEmpty)
     }
 
@@ -661,13 +667,29 @@ struct ReviewsStateTests {
             text: "Make it read-only.", ask: .change(held), place: "ci.yml", at: time(1_000),
             seenUntil: time(500))
         prState.dropStaleScopeReason()
-        #expect(prState.lastError == ProposalTexts.noWorkflowScope)
+        expectEqual(prState.lastError, ProposalTexts.noWorkflowScope)
         prState.questions[try node("PRRT_1")]?.outOfDate = true
         prState.dropStaleScopeReason()
         #expect(prState.lastError == nil)
         prState.lastError = "The push failed."
         prState.dropStaleScopeReason()
-        #expect(prState.lastError == "The push failed.")
+        expectEqual(prState.lastError, "The push failed.")
+    }
+
+    // The state file keeps this sentence, and Bifrost knows the reason by it: for what can help
+    // here, for when it's over, in Apply and in the menu. A new wording has to go on knowing this
+    // one, or a saved one stays on the row for good.
+    @Test func aSavedScopeReasonIsStillKnown() {
+        var dropped = DroppedFields()
+        let sentence =
+            "Bifrost can't push workflow files without the workflow scope on your GitHub login - "
+            + "run gh auth refresh -h github.com -s workflow, then apply it."
+        var prState = PRState(stored: ["lastError": .string(sentence)], dropped: &dropped)
+        expectEqual(prState.lastError, sentence)
+        expectEqual(prState.next, .afterChange)
+        prState.dropStaleScopeReason()
+        #expect(prState.lastError == nil)
+        expectEqual(ProposalTexts.noWorkflowScope, sentence)
     }
 
     // The sentFrom mark of an item with no question waits in the file only while there's one. A
@@ -679,19 +701,19 @@ struct ReviewsStateTests {
         let (held, recent, old) = (try node("PRRT_1"), try node("PRRT_2"), try node("PRRT_3"))
         let (from, day) = (time(1_794_000_000_000), KeptSentFrom.limit)
         prState.keptSentFrom[held] = KeptSentFrom(from: from, at: from)
-        #expect(
-            prState.stored.object?["keptSentFrom"]
-                == ["PRRT_1": ["from": 1_794_000_000_000, "at": 1_794_000_000_000]])
-        #expect(PRState(stored: prState.stored, dropped: &dropped) == prState)
+        expectEqual(
+            prState.stored.object?["keptSentFrom"],
+            ["PRRT_1": ["from": 1_794_000_000_000, "at": 1_794_000_000_000]])
+        expectEqual(PRState(stored: prState.stored, dropped: &dropped), prState)
         #expect(dropped.sorted.isEmpty)
         let now = from.addingTimeInterval(2 * day)
         prState.held = [held]
         prState.keptSentFrom[recent] = KeptSentFrom(from: from, at: now.addingTimeInterval(-60))
         prState.keptSentFrom[old] = KeptSentFrom(from: from, at: now.addingTimeInterval(-day))
         prState.hold([try node("PRRT_4")])
-        #expect(prState.keptSentFrom.count == 3)
+        expectEqual(prState.keptSentFrom.count, 3)
         prState.pruneSentFrom(now: now)
-        #expect(Set(prState.keptSentFrom.keys) == [held, recent])
+        expectEqual(Set(prState.keptSentFrom.keys), [held, recent])
     }
 
     // A record of a PR that drops a field, or that is not an object, puts its conflict mark in
@@ -712,8 +734,8 @@ struct ReviewsStateTests {
         fields["conflict"] = ["base": .string(try commit("b").hex), "outcome": "working"]
         let lost = PRState(stored: .object(fields), dropped: &dropped)
         #expect(lost.markInDoubt && lost.conflict == nil && lost.lastError == "A reason.")
-        #expect(dropped.sorted == ["prs.conflict"])
-        #expect(lost.stored.object?["markInDoubt"] == true)
+        expectEqual(dropped.sorted, ["prs.conflict"])
+        expectEqual(lost.stored.object?["markInDoubt"], true)
         #expect(PRState(stored: "not a record", dropped: &dropped).markInDoubt)
 
         let text = #"{"version": 1, "prs": {"owner-a/repo-b#12": {"lastError": "A"}, "no": {}}}"#
@@ -722,7 +744,7 @@ struct ReviewsStateTests {
         #expect(state.marksInDoubt && state.prs[record]?.markInDoubt == false)
         #expect(try stored(Data(#"{"version": 1, "prs": 5}"#.utf8)).state.marksInDoubt)
         #expect(try !stored(Data(#"{"version": 1, "prs": {}}"#.utf8)).state.marksInDoubt)
-        #expect(try saved(state).object?["marksInDoubt"] == true)
+        try expectEqual(saved(state).object?["marksInDoubt"], true)
         #expect(try saved(stored(Data(#"{"version": 1, "prs": {}}"#.utf8)).state)
             .object?["marksInDoubt"] == nil)
     }
@@ -765,23 +787,23 @@ struct ReviewsStateTests {
             value: .approve, why: "only small points", headSHA: try commit("a"), reviewID: nil,
             at: at, note: "Line one.\nLine two.", findings: findings)
         var dropped = DroppedFields()
-        #expect(RecommendationMark(stored: mark.stored, dropped: &dropped) == mark)
+        expectEqual(RecommendationMark(stored: mark.stored, dropped: &dropped), mark)
         #expect(dropped.sorted.isEmpty)
         let fields = try #require(mark.stored.object)
-        #expect(fields["note"] == "Line one.\nLine two.")
-        #expect(
-            fields["findings"]
-                == [
-                    [
-                        "kind": "bug", "path": "src/a.swift", "line": 11, "side": "RIGHT",
-                        "body": "Use `<` here.", "onDiff": true,
-                    ],
-                    [
-                        "kind": "minor", "path": "src/b.swift", "line": 12, "side": "LEFT",
-                        "startLine": 10, "body": "A range.", "onDiff": false,
-                    ],
-                    ["kind": "nit", "body": "On the whole PR.", "onDiff": false],
-                ])
+        expectEqual(fields["note"], "Line one.\nLine two.")
+        expectEqual(
+            fields["findings"],
+            [
+                [
+                    "kind": "bug", "path": "src/a.swift", "line": 11, "side": "RIGHT",
+                    "body": "Use `<` here.", "onDiff": true,
+                ],
+                [
+                    "kind": "minor", "path": "src/b.swift", "line": 12, "side": "LEFT",
+                    "startLine": 10, "body": "A range.", "onDiff": false,
+                ],
+                ["kind": "nit", "body": "On the whole PR.", "onDiff": false],
+            ])
         // The whole file keeps them too.
         let pr = try key("owner-a/repo-a#4")
         var prState = PRState()
@@ -789,8 +811,8 @@ struct ReviewsStateTests {
         var state = ReviewsState()
         state.prs[pr] = prState
         let read = try stored(JSONFile.encode(state))
-        #expect(read.state.prs[pr]?.recommendation == mark)
-        #expect(read.dropped == [])
+        expectEqual(read.state.prs[pr]?.recommendation, mark)
+        expectEqual(read.dropped, [])
 
         let plain = RecommendationMark(
             value: .requestChanges, why: "a bug", headSHA: try commit("a"),
@@ -812,17 +834,17 @@ struct ReviewsStateTests {
                 value: value, why: "a bug", headSHA: head, reviewID: review,
                 at: time(1_794_000_000_000), deleted: deleted)
             var dropped = DroppedFields()
-            #expect(RecommendationMark(stored: mark.stored, dropped: &dropped) == mark)
+            expectEqual(RecommendationMark(stored: mark.stored, dropped: &dropped), mark)
             #expect(dropped.sorted.isEmpty)
             return mark.stored.object?["value"]?.string
         }
         for local in [Recommendation.comment, .requestChanges] {
             let saved = try #require(try value(local))
             #expect(saved == "local-" + local.rawValue && Recommendation(rawValue: saved) == nil)
-            #expect(try value(local, review: draft) == local.rawValue)
-            #expect(try value(local, deleted: true) == local.rawValue)
+            try expectEqual(value(local, review: draft), local.rawValue)
+            try expectEqual(value(local, deleted: true), local.rawValue)
         }
-        #expect(try value(.approve) == "approve")
+        try expectEqual(value(.approve), "approve")
     }
 
     // A mark that an earlier build saved has no note and no findings. It reads with an empty
@@ -837,10 +859,10 @@ struct ReviewsStateTests {
         #expect(mark.note == "" && mark.findings == [] && mark.target == nil)
         #expect(mark.value == .approve && mark.reviewID == nil && mark.why == "Looks good.")
         #expect(dropped.sorted.isEmpty)
-        #expect(mark.stored == old)
+        expectEqual(mark.stored, old)
         var targeted = mark
-        targeted.target = "main"
-        #expect(RecommendationMark(stored: targeted.stored, dropped: &dropped) == targeted)
+        (targeted.target, targeted.approvesWithText) = ("main", true)
+        expectEqual(RecommendationMark(stored: targeted.stored, dropped: &dropped), targeted)
     }
 
     // A mark whose findings do not read in full goes as a whole, so a damaged file never makes a
@@ -880,7 +902,7 @@ struct ReviewsStateTests {
         let kept = try read {
             $0["findings"] = [good, ["kind": "nit", "body": "A point.", "extra": 1]]
         }
-        #expect(kept.recommendation?.findings.map(\.kind) == [.minor, .nit])
+        expectEqual(kept.recommendation?.findings.map(\.kind), [.minor, .nit])
         #expect(kept.recommendation?.findings.last?.onDiff == false && !kept.markInDoubt)
         let noNote = try read { $0["note"] = 5 }
         #expect(noNote.recommendation?.note == "" && noNote.recommendation?.value == .approve)
@@ -929,14 +951,15 @@ struct ReviewsStateTests {
             broken[key] = value
             let (mark, names) = read(.object(broken))
             #expect(mark?.fixes == CIRule.maxFixes && mark?.retries == CIRule.maxRetries, "\(key)")
-            #expect(names == [name], "\(key)")
-            #expect(mark?.userHandles == (key == "userHandles" ? nil : good.userHandles), "\(key)")
+            expectEqual(names, [name], "\(key)")
+            expectEqual(
+                mark?.userHandles, (key == "userHandles" ? nil : good.userHandles), "\(key)")
         }
         var partial = fields
         partial["handled"] = [101, "two"]
-        #expect(read(.object(partial)).mark?.handled == [try job(101)])
+        expectEqual(read(.object(partial)).mark?.handled, [try job(101)])
         partial["chain"] = [.string(try commit("c").hex), "bad"]
-        #expect(read(.object(partial)).mark?.chain == [])
+        expectEqual(read(.object(partial)).mark?.chain, [])
 
         var questions = fields
         var answered = try #require(fields["question"]?.object)
@@ -945,18 +968,18 @@ struct ReviewsStateTests {
             questions["question"] = .object(answered)
             let (mark, names) = read(.object(questions))
             #expect(mark?.question == nil && mark?.fixes == CIRule.maxFixes)
-            #expect(names == ["prs.ci.question"])
+            expectEqual(names, ["prs.ci.question"])
         }
         answered["text"] = .string(String(repeating: "x", count: Question.maxText))
         answered["answer"] = .string(String(repeating: "y", count: Question.maxAnswer))
         questions["question"] = .object(answered)
-        #expect(read(.object(questions)).mark?.question?.answer?.count == Question.maxAnswer)
+        expectEqual(read(.object(questions)).mark?.question?.answer?.count, Question.maxAnswer)
         #expect(read(.object(questions)).dropped.isEmpty)
 
         for value: JSONValue in [5, "ci", [1]] {
             let (mark, names) = read(value)
-            #expect(mark == CIMark(chain: [], fixes: CIRule.maxFixes, retries: CIRule.maxRetries))
-            #expect(names == ["prs.ci"])
+            expectEqual(mark, CIMark(chain: [], fixes: CIRule.maxFixes, retries: CIRule.maxRetries))
+            expectEqual(names, ["prs.ci"])
         }
         var broken = fields
         broken["fixes"] = -1
@@ -980,11 +1003,11 @@ struct ReviewsStateTests {
         ]
         for value in damaged {
             let (mark, names) = read(value)
-            #expect(mark?.chain == [], "\(value)")
+            expectEqual(mark?.chain, [], "\(value)")
             #expect(mark?.fixes == CIRule.maxFixes && mark?.retries == CIRule.maxRetries)
-            #expect(names == ["prs.ci.chain"], "\(value)")
+            expectEqual(names, ["prs.ci.chain"], "\(value)")
         }
-        #expect(read(["fixes": 1, "handled": [101]]).mark?.handled == [try job(101)])
+        expectEqual(read(["fixes": 1, "handled": [101]]).mark?.handled, [try job(101)])
         for value: JSONValue in [[:], ["chain": .null, "fixes": .null]] {
             let (mark, names) = read(value)
             #expect(mark == CIMark(chain: []) && names.isEmpty, "\(value)")
@@ -1027,8 +1050,8 @@ struct ReviewsStateTests {
         for (name, change) in outcomes {
             let (mark, dropped) = read(change)
             #expect(mark?.head == head && mark?.base == base, "\(name)")
-            #expect(mark?.outcome == .failed(""), "\(name)")
-            #expect(dropped == ["prs.conflict.outcome"], "\(name)")
+            expectEqual(mark?.outcome, .failed(""), "\(name)")
+            expectEqual(dropped, ["prs.conflict.outcome"], "\(name)")
         }
         let times: [(inout [String: JSONValue]) -> Void] = [
             { $0["at"] = "soon" }, { $0["at"] = nil },
@@ -1036,21 +1059,21 @@ struct ReviewsStateTests {
         for change in times {
             let (mark, dropped) = read(change)
             #expect(mark?.at == .distantPast && mark?.outcome == .failed("It failed."))
-            #expect(dropped == ["prs.conflict.at"])
+            expectEqual(dropped, ["prs.conflict.at"])
         }
         #expect(read { $0["head"] = "bad" }.0 == nil)
         #expect(read { $0["base"] = nil }.0 == nil)
         let (waiting, lost) = read { $0["kept"] = .string(head.hex) }
         #expect(waiting?.kept == KeptMerge(commit: head) && lost.isEmpty)
         var none = DroppedFields()
-        #expect(waiting.flatMap { ConflictMark(stored: $0.stored, dropped: &none) } == waiting)
+        expectEqual(waiting.flatMap { ConflictMark(stored: $0.stored, dropped: &none) }, waiting)
         let (unread, bad) = read { $0["kept"] = "abc" }
         #expect(unread?.outcome == .failed("It failed.") && unread?.kept == nil)
-        #expect(bad == ["prs.conflict.kept"])
+        expectEqual(bad, ["prs.conflict.kept"])
         let (kept, _) = read { $0["outcome"] = "rebased" }
         let mark = try #require(kept)
         var dropped = DroppedFields()
-        #expect(ConflictMark(stored: mark.stored, dropped: &dropped) == mark)
+        expectEqual(ConflictMark(stored: mark.stored, dropped: &dropped), mark)
         #expect(dropped.sorted.isEmpty)
         let state = PRState(stored: ["conflict": ["head": "bad"]], dropped: &dropped)
         #expect(state.conflict == nil && dropped.sorted == ["prs.conflict"])
@@ -1064,14 +1087,14 @@ struct ReviewsStateTests {
         var question = CIQuestion(
             text: text, head: try commit("c"), jobs: [], at: at, byClaude: false,
             answer: String(repeating: "y", count: Question.maxAnswer + 5))
-        #expect(question.text == String(repeating: "x", count: Question.maxText - 1))
-        #expect(question.answer?.utf16.count == Question.maxAnswer)
+        expectEqual(question.text, String(repeating: "x", count: Question.maxText - 1))
+        expectEqual(question.answer?.utf16.count, Question.maxAnswer)
         question.text = String(repeating: "z", count: Question.maxText + 9)
         question.answer = String(repeating: "w", count: Question.maxAnswer + 1)
-        #expect(question.text.utf16.count == Question.maxText)
-        #expect(question.answer?.utf16.count == Question.maxAnswer)
+        expectEqual(question.text.utf16.count, Question.maxText)
+        expectEqual(question.answer?.utf16.count, Question.maxAnswer)
         var dropped = DroppedFields()
-        #expect(CIQuestion(stored: question.stored, dropped: &dropped) == question)
+        expectEqual(CIQuestion(stored: question.stored, dropped: &dropped), question)
         #expect(dropped.sorted.isEmpty)
     }
 

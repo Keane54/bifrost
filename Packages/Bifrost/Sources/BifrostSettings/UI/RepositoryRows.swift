@@ -52,6 +52,15 @@ extension DailyUpdateSection {
         }
     }
 
+    // The paths of the repositories that aren't on GitHub. One that git can't read isn't in it.
+    func reposNotOnGitHub() async -> Set<String> {
+        var found: Set<String> = []
+        for repo in daily.repos where !Task.isCancelled {
+            if await links.isOnGitHub(repo.path) == false { found.insert(repo.path) }
+        }
+        return found
+    }
+
     // The repository stays where it is. Only the update stops reading it.
     @discardableResult
     package func removeRepo(_ path: String) -> Task<Bool, Never>? {
@@ -91,9 +100,13 @@ extension DailyUpdateSection {
         !state.suggesting && daily.allExamples.contains { !$0.isEmpty }
     }
 
-    // Ask the agent what the examples have in common. The answer is shown and not saved.
+    static let styleKey = "style"
+
+    // Ask the agent what the examples have in common. The answer is shown and not saved. It takes
+    // the place of the box, so the edit there ends first, and the box is off until it comes.
     package func suggestStyle() async {
         guard canSuggestStyle else { return }
+        model.endEditing()
         state.suggesting = true
         state.styleError = nil
         defer { state.suggesting = false }
@@ -110,7 +123,10 @@ extension DailyUpdateSection {
         let state = state
         return Task {
             let ok = await saving.value
-            if ok { state.suggestion = nil }
+            if ok {
+                state.suggestion = nil
+                model.giveUp(id(.examples), Self.styleKey)
+            }
             return ok
         }
     }
@@ -120,8 +136,15 @@ extension DailyUpdateSection {
 }
 
 struct RepositoryRows: View {
+    // The repositories are read once for each of these, and not when the rows are drawn again.
+    private struct Listed: Equatable {
+        let opens: Int
+        let paths: [String]
+    }
+
     let section: DailyUpdateSection
     let style: PanelStyle
+    @State private var notOnGitHub: Set<String> = []
 
     private var model: SettingsModel { section.model }
 
@@ -139,9 +162,14 @@ struct RepositoryRows: View {
             VStack(alignment: .leading, spacing: style.points(6)) {
                 ForEach(repos) { repo in
                     HStack(spacing: style.points(8)) {
-                        Text(repo.name)
-                            .lineLimit(1)
-                            .background(TipAnchor(text: repo.path, side: .top))
+                        VStack(alignment: .leading, spacing: style.points(2)) {
+                            Text(repo.name)
+                                .lineLimit(1)
+                                .background(TipAnchor(text: repo.path, side: .top))
+                            if notOnGitHub.contains(repo.path) {
+                                Text(DailyUpdateRows.notOnGitHub).noteText(style)
+                            }
+                        }
                         Spacer(minLength: 0)
                         areaPicker(repo)
                         Button(DailyUpdateRows.removeButton) { section.removeRepo(repo.path) }
@@ -155,6 +183,10 @@ struct RepositoryRows: View {
             }
             .pageSides(style)
             .padding(.bottom, repos.isEmpty ? 0 : style.points(8))
+        }
+        .task(id: Listed(opens: model.opens, paths: repos.map(\.path))) {
+            let found = await section.reposNotOnGitHub()
+            if !Task.isCancelled { notOnGitHub = found }
         }
         SettingRow(
             model: model, row: section.id(.emails), label: DailyUpdateRow.emails.rawValue,
@@ -216,6 +248,7 @@ struct StyleBox: View {
             } else {
                 DraftArea(
                     model: model, row: section.id(.examples), saved: section.daily.style, lines: 4,
+                    key: DailyUpdateSection.styleKey, enabled: !state.suggesting,
                     save: section.saveStyle)
                 HStack(spacing: style.points(8)) {
                     Button(DailyUpdateRows.suggestButton) {

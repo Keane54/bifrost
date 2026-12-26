@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -42,16 +41,17 @@ struct DailyRunnerTests {
         let runner = home.runner()
         try home.write("fake-daily-result.json", output(goodResult))
         let result = try await runner.run(boardOnly(), state: .empty, now: now)
-        #expect(result.areas.map(\.id) == ["area-1"])
-        #expect(result.areas.first?.items.first?.id == "T-1")
-        #expect(home.events == [.started, .boardRead, .finished])
+        expectEqual(result.areas.map(\.id), ["area-1"])
+        expectEqual(result.areas.first?.items.first?.id, "T-1")
+        expectEqual(home.events, [.started, .boardRead, .finished])
 
         try home.write("fake-daily-result.json", output(#"{"version":1,"failure":"no-user"}"#))
         await #expect(throws: RunFailure.noUser) {
             try await runner.run(boardOnly(), state: .empty, now: now)
         }
-        #expect(
-            home.events == [
+        expectEqual(
+            home.events,
+            [
                 .started, .boardRead, .finished, .started, .boardRead, .failed(.noUser),
             ])
     }
@@ -64,7 +64,7 @@ struct DailyRunnerTests {
         await #expect(throws: RunFailure.nothingToRead) {
             try await home.runner().run(settings, state: .empty, now: now)
         }
-        #expect(home.events == [.started, .failed(.nothingToRead)])
+        expectEqual(home.events, [.started, .failed(.nothingToRead)])
         #expect(home.calls.isEmpty)
         #expect(home.gh.commands.isEmpty)
     }
@@ -80,11 +80,11 @@ struct DailyRunnerTests {
         try #require(await home.clock.waitForSleepers(1))
         home.clock.advance(by: .seconds(299))
         // One second before the limit the run still goes.
-        #expect(home.clock.sleeperCount == 1)
+        expectEqual(home.clock.sleeperCount, 1)
         #expect(!isGone(pid))
         home.clock.advance(by: .seconds(1))
-        #expect(await outcome(run) == .timeout)
-        #expect(home.events == [.started, .boardRead, .failed(.timeout)])
+        await expectEqual(outcome(run), .timeout)
+        expectEqual(home.events, [.started, .boardRead, .failed(.timeout)])
         // The run ends only after the program of claude ended.
         #expect(isGone(pid))
     }
@@ -99,8 +99,8 @@ struct DailyRunnerTests {
         try #require(await waitUntil { home.hangingPid != nil })
         let pid = try #require(home.hangingPid)
         run.cancel()
-        #expect(await outcome(run) == .stopped)
-        #expect(home.events == [.started, .boardRead])
+        await expectEqual(outcome(run), .stopped)
+        expectEqual(home.events, [.started, .boardRead])
         #expect(isGone(pid))
     }
 
@@ -109,29 +109,29 @@ struct DailyRunnerTests {
         defer { home.finish() }
         try home.write("fake-daily-result.json", output(goodResult))
         _ = try await home.runner().run(boardOnly(), state: .empty, now: now)
-        #expect(home.runFolders == ["20261118-093000"])
+        expectEqual(home.runFolders, ["20261118-093000"])
         let runs = home.layout.runsFolder.path(percentEncoded: false)
         let folder = try #require(RealPath.of("\(runs)/20261118-093000"))
-        #expect(mode(of: home.layout.folder.path(percentEncoded: false)) == 0o700)
-        #expect(mode(of: runs) == 0o700)
-        #expect(mode(of: folder) == 0o700)
-        #expect(mode(of: "\(folder)/input.json") == 0o600)
+        expectEqual(mode(of: home.layout.folder.path(percentEncoded: false)), 0o700)
+        expectEqual(mode(of: runs), 0o700)
+        expectEqual(mode(of: folder), 0o700)
+        expectEqual(mode(of: "\(folder)/input.json"), 0o600)
         let input = try JSONDecoder().decode(
             JSONValue.self, from: Data(contentsOf: URL(filePath: "\(folder)/input.json")))
         // The input names only the read tools that the run may call.
-        #expect(
-            input.object?["source"]
-                == ["server": "board", "tools": ["mcp__board__list_items", "mcp__board__get_item"]])
+        expectEqual(
+            input.object?["source"],
+            ["server": "board", "tools": ["mcp__board__list_items", "mcp__board__get_item"]])
         // The probe, then the run with the real paths.
         let skills = try #require(RealPath.of(home.skills.path(percentEncoded: false)))
-        #expect(home.calls.first == RunArgs.inventory().joined(separator: " "))
-        #expect(home.printRuns == ["stream-json 1", "json 1"])
+        expectEqual(home.calls.first, RunArgs.inventory().joined(separator: " "))
+        expectEqual(home.printRuns, ["stream-json 1", "json 1"])
         let run = try #require(home.runCalls.first)
         #expect(run.contains("--plugin-dir \(skills) "))
         #expect(run.hasSuffix("/bifrost-daily-update bifrost-input=\(folder)/input.json"))
         // A second run in the same second gets its own folder.
         _ = try await home.runner().run(boardOnly(), state: .empty, now: now)
-        #expect(home.runFolders == ["20261118-093000", "20261118-093000-2"])
+        expectEqual(home.runFolders, ["20261118-093000", "20261118-093000-2"])
     }
 
     @Test func theOldestRunFoldersGo() async throws {
@@ -146,7 +146,7 @@ struct DailyRunnerTests {
         try home.write("fake-daily-result.json", output(goodResult))
         _ = try await home.runner().run(boardOnly(), state: .empty, now: now)
         // The 9 newest old runs stay with the new one. A folder of another name stays.
-        #expect(home.runFolders == Array(old.suffix(9)) + ["20261118-093000", "notes"])
+        expectEqual(home.runFolders, Array(old.suffix(9)) + ["20261118-093000", "notes"])
     }
 
     @Test func aSourceThatIsNotConnectedFailsBeforeTheRun() async throws {
@@ -160,9 +160,9 @@ struct DailyRunnerTests {
             try await home.runner().run(settings, state: .empty, now: now)
         }
         #expect(home.runCalls.isEmpty)
-        #expect(
-            failure.message
-                == "Bifrost couldn't reach claude.ai Claude Docs (needs-auth). Check it in Claude "
+        expectEqual(
+            failure.message,
+            "Bifrost couldn't reach claude.ai Claude Docs (needs-auth). Check it in Claude "
                 + "Code with /mcp.")
     }
 
@@ -194,27 +194,42 @@ struct DailyRunnerTests {
         defer { home.finish() }
         try home.write("fake-daily-result.json", output(goodResult, denials: 2))
         _ = try await home.runner().run(boardSettings(), state: .empty, now: now)
-        #expect(
-            home.events == [
+        expectEqual(
+            home.events,
+            [
                 .started, .pullRequestsRead, .boardRead, .callsDenied(2), .finished,
             ])
         // The search starts at the start of the last due day: Tuesday.
         let since = moment(2026, 11, 17, 0, 0, in: calendar())
-        #expect(home.gh.commands.first?.arguments == MergedPRs.args(since: since))
+        expectEqual(home.gh.commands.first?.arguments, MergedPRs.args(since: since))
         let folder = try #require(home.runFolders.first)
         let file = home.layout.runsFolder.appending(path: "\(folder)/input.json")
         let input = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: file))
-        #expect(input.object?["prs"]?.array?.first?.object?["title"] == "Add refunds (T-1)")
+        expectEqual(input.object?["prs"]?.array?.first?.object?["title"], "Add refunds (T-1)")
 
         let failing = try RunHome(ghResult: ExecResult(.exited(1), stderr: "gh: not logged in"))
         defer { failing.finish() }
         try failing.write("fake-daily-result.json", output(goodResult))
-        _ = try await failing.runner().run(boardSettings(), state: .empty, now: now)
-        #expect(
-            failing.events == [
+        let result = try await failing.runner().run(boardSettings(), state: .empty, now: now)
+        expectEqual(result.notices, [DailyNotice(.pullRequestsMissing)])
+        expectEqual(
+            failing.events,
+            [
                 .started, .pullRequestsMissing(.failed("gh: not logged in")), .boardRead,
                 .finished,
             ])
+    }
+
+    // An update out of nothing would say that nothing moved, and the merges would never be told.
+    @Test func withNoBoardAFailureOfGitHubFailsTheRun() async throws {
+        let home = try RunHome(ghResult: ExecResult(.exited(1), stderr: "gh: not logged in"))
+        defer { home.finish() }
+        let failure = RunFailure.gitHubMissing(.failed("gh: not logged in"))
+        await #expect(throws: failure) {
+            try await home.runner().run(settings(), state: .empty, now: now)
+        }
+        expectEqual(home.events, [.started, .failed(failure)])
+        #expect(home.calls.isEmpty)
     }
 
     // With merged PRs to write from, a board that isn't connected costs the drafts nothing else.
@@ -232,10 +247,11 @@ struct DailyRunnerTests {
         var settings = boardSettings()
         settings.source = DailySource(server: "claude.ai Claude Docs", tools: docsTools)
         let result = try await home.runner().run(settings, state: .empty, now: now)
-        #expect(result.areas.map(\.id) == ["area-1"])
-        #expect(result.notices == [DailyNotice(.boardMissing)])
-        #expect(
-            home.events == [
+        expectEqual(result.areas.map(\.id), ["area-1"])
+        expectEqual(result.notices, [DailyNotice(.boardMissing)])
+        expectEqual(
+            home.events,
+            [
                 .started, .pullRequestsRead,
                 .boardMissing(
                     .sourceUnavailable(server: "claude.ai Claude Docs", status: "needs-auth")),
@@ -245,24 +261,24 @@ struct DailyRunnerTests {
         let folder = try #require(home.runFolders.first)
         let file = home.layout.runsFolder.appending(path: "\(folder)/input.json")
         let input = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: file))
-        #expect(input.object?["source"] == ["server": .null, "tools": []])
+        expectEqual(input.object?["source"], ["server": .null, "tools": []])
         let run = try #require(home.runCalls.first)
         #expect(run.contains("--disallowedTools") && run.contains("mcp__claude_ai_Claude_Docs"))
     }
 
     // A record goes to disk, so it says what happened and never what anybody wrote.
     @Test func whatTheEventLogGets() throws {
-        #expect(DailyRunEvent.started.line == "Daily update: Bifrost is writing the drafts.")
-        #expect(DailyRunEvent.finished.line == "Daily update: the drafts are ready.")
-        #expect(DailyRunEvent.finished.worked == DailyTask.drafts)
+        expectEqual(DailyRunEvent.started.line, "Daily update: Bifrost is writing the drafts.")
+        expectEqual(DailyRunEvent.finished.line, "Daily update: the drafts are ready.")
+        expectEqual(DailyRunEvent.finished.worked, DailyTask.drafts)
         let late = try #require(DailyRunEvent.failed(.timeout).record)
         #expect(late.task == DailyTask.drafts && late.severity == .error)
-        #expect(late.why == FailureCode.timeout.text())
+        expectEqual(late.why, FailureCode.timeout.text())
         #expect(DailyRunEvent.failed(.stopped).record == nil)
-        #expect(DailyRunEvent.callsDenied(1).record?.detail == "1 call")
+        expectEqual(DailyRunEvent.callsDenied(1).record?.detail, "1 call")
         // The line of gh is a detail, so another line is still the same row of the log.
         let gh = try #require(DailyRunEvent.pullRequestsMissing(.failed("HTTP 502")).record)
         #expect(gh.why == "GitHub CLI (gh) stopped with an error." && gh.detail == "HTTP 502")
-        #expect(gh.severity == .warning)
+        expectEqual(gh.severity, .warning)
     }
 }

@@ -1,6 +1,7 @@
 // What one click sends to GitHub, for as long as Bifrost can't be sure how it went, as it's saved
-// in the PR's file (SavedReview). A click in the Review panel sends the review of a run, and
-// ReviewWrites settles that. One on your draft sends a list (SubmissionList).
+// in the PR's file (SavedReview): a list, which Submitter sends (SubmissionList). An older build
+// could also leave the review of one run by itself. Nothing sends or settles one of those any more,
+// and while it's open nothing goes for the PR.
 import BifrostFoundation
 import Foundation
 
@@ -229,8 +230,8 @@ package struct Submission: Sendable, Equatable {
         return ReviewedBase(branch: target, mergeBases: mergeBases)
     }
 
-    // The one review of a run, or nil for a list and for what this Bifrost doesn't know. All of
-    // this below is about that one, as ReviewWrites sends and settles it.
+    // The one review of a run that an older build left, or nil for a list and for what this Bifrost
+    // doesn't know. All of this below is about that one.
     private var operation: Operation? {
         guard operations.count == 1, let only = operations.first, only.kind == Operation.review,
             only.review?.run != nil, only.sentAt != nil
@@ -242,8 +243,6 @@ package struct Submission: Sendable, Equatable {
     }
 
     package var review: SentReview? { operation?.review }
-    package var sentAt: Date? { operation?.sentAt }
-    package var before: [String] { operation?.before ?? [] }
 
     // The ID GitHub gave the review, or nil while Bifrost doesn't know whether it's there.
     package var githubID: String? { operation?.githubID }
@@ -258,28 +257,6 @@ package struct Submission: Sendable, Equatable {
     // True when no answer came, and GitHub has a new review of yours that isn't what was sent. It
     // can be this one, changed since, so only you can end the wait.
     package var isUnclear: Bool { isOpen && differs }
-
-    // True while a read can still settle it.
-    package var isUnsettled: Bool { operation != nil && (githubID == nil || !differs) }
-
-    // No answer came for the review.
-    package mutating func unanswered() { change { $0.state = .unsure } }
-
-    // GitHub answered with the ID.
-    package mutating func answered(_ id: String) { change { $0.githubID = id } }
-
-    // GitHub has the review with the ID, but not as it was sent. With no ID, GitHub has one that
-    // may be it.
-    package mutating func differs(_ id: String?) {
-        change {
-            $0.githubID = id
-            $0.state = .differs
-        }
-    }
-
-    private mutating func change(_ change: (inout Operation) -> Void) {
-        if operation != nil { change(&operations[0]) }
-    }
 }
 
 // MARK: - The JSON of each part

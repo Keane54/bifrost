@@ -4,13 +4,13 @@
 import Foundation
 
 package enum ProposalRules {
-    // The answer Redo it sends for a proposal that went out of date. Only the session reads it,
+    // The answer Redo sends for a proposal that went out of date. Only the session reads it,
     // since the card just says it's reworking.
     package static let redoAnswer =
         "Someone pushed to the PR and the earlier change doesn't apply any more. Make it again on "
         + "the new head."
 
-    // The items whose question is a proposal the user answered, with notes, Redo it, a pick or
+    // The items whose question is a proposal the user answered, with notes, Redo, a pick or
     // their own option. The user still applies what comes back, so the round's result must keep
     // each of them a needs-you item (RequestResult).
     package static func mustPropose(
@@ -22,7 +22,7 @@ package enum ProposalRules {
             })
     }
 
-    // True when the item's card can go back to the session now (Ask for changes, Redo it, a
+    // True when the item's card can go back to the session now (Revise, Redo, a
     // pick, Something else or an answer), which ReviewRounds and the panel both ask. It can't
     // while an Apply covers it (applying: the items of an Apply that runs), while an applying
     // outbox holds it, running or kept after a stop, since the next round would send that outbox
@@ -99,9 +99,7 @@ package enum ProposalRules {
         -> [NodeID]
     {
         var commits: Set<CommitID> = []
-        let ready = open(prState).filter {
-            $0.question.thread == nil && $0.question.mayHold == nil
-        }
+        let ready = open(prState).filter { goesWithOthers($0.question) }
         return ready.compactMap { id, question -> NodeID? in
             switch question.ask {
             case .change(let change):
@@ -115,9 +113,26 @@ package enum ProposalRules {
         }
     }
 
+    private static func goesWithOthers(_ question: Question) -> Bool {
+        question.thread == nil && question.mayHold == nil
+    }
+
+    // Each of those with everything its Apply covers, itself first: a shared change goes for every
+    // card that holds it. When one of them has to be looked at by itself, none of them is here.
+    package static func applicableGroups(_ prState: PRState, canEdit: (TicketField) -> Bool)
+        -> [[NodeID]]
+    {
+        applicable(prState, canEdit: canEdit).compactMap { item in
+            guard case .change(let held)? = prState.questions[item]?.ask else { return [item] }
+            let others = sharing(held.commit, in: prState).filter { $0 != item }
+            let isFree = others.allSatisfy { prState.questions[$0].map(goesWithOthers) == true }
+            return isFree ? [item] + others : nil
+        }
+    }
+
     // How many unanswered proposals and plain questions the PR has, for its row, and how many quiet
     // ones (Question.isQuiet) are kept beside them, answered or not. Ask.isProposal decides which
-    // is which, and an out-of-date proposal still counts since it waits for Redo it. A held CI fix
+    // is which, and an out-of-date proposal still counts since it waits for Redo. A held CI fix
     // that's out of date waits for nothing, so it doesn't (CIHold.hasUnused). The CI question isn't
     // stored here, so MyPRRules adds it to the questions.
     package static func openCounts(_ prState: PRState)
@@ -150,7 +165,7 @@ package enum ProposalRules {
     }
 
     // The item and every other card that holds the same held change, unanswered, out of date ones
-    // included: the cards one Ask for changes or Redo it answers together (ReviewRounds.rework),
+    // included: the cards one Revise or Redo answers together (ReviewRounds.rework),
     // which the panel marks as reworking too. A card of another kind is on its own.
     package static func sharers(of item: NodeID, in prState: PRState) -> [NodeID] {
         guard case .change(let held)? = prState.questions[item]?.ask else { return [item] }

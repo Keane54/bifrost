@@ -105,6 +105,7 @@ struct CIFixRuleTests {
         "__fixtures__/user.json", "src/test/java/com/acme/LimitTest.java",
         "app/src/test/kotlin/LimitTest.kt", "src/test/resources/fixtures/user.json",
         "App/BifrostTests/LayoutTests.swift", "App/BifrostUITests/LaunchTest.swift",
+        "tests/fixtures/data.json", "test/testdata/values.yaml",
     ])
     func aTestPathCounts(_ path: String) {
         #expect(CIFixRule.isTest(path))
@@ -139,6 +140,18 @@ struct CIFixRuleTests {
         "config/app.test.json", "docs/limit.spec.md", "src/a.test.ts.bak",
     ])
     func appCodeAndOtherSpecsAreNotTests(_ path: String) {
+        #expect(!CIFixRule.isTest(path))
+    }
+
+    // The settings of an environment called test go out with a deployment, so they aren't tests.
+    // Neither is any other file of data that isn't in a folder for fixtures.
+    @Test(arguments: [
+        "terraform/environments/test/main.tf", "terraform/environments/test/test.tfvars",
+        "live/test/terragrunt.hcl", "k8s/test/deployment.yaml", "k8s/test/resources/service.yml",
+        "config/test/values.yaml", "environments/test/app.json", "environments/test/app.env",
+        "fixtures/test/app.json", "tests/fixtures/main.tf",
+    ])
+    func theSettingsOfATestEnvironmentAreNotTests(_ path: String) {
         #expect(!CIFixRule.isTest(path))
     }
 
@@ -182,78 +195,78 @@ struct CIFixRuleTests {
                     "+    assert limit() == 20",
                 ])
         let paths = ["tests/limit.test.ts", "tests/new.test.ts", "tests/test_limit.py"]
-        #expect(CIFixRule.route(paths: paths, patch: patch, changesBehaviour: false) == .push)
+        expectEqual(CIFixRule.route(paths: paths, patch: patch, changesBehaviour: false), .push)
     }
 
     // A snapshot or any file git calls binary waits, naming that file, as a file that isn't a
     // test does: updating one accepts whatever the app does now.
     @Test func snapshotsAndBinaryFilesWait() {
         let snap = "src/__snapshots__/a.test.ts.snap"
-        #expect(
+        expectEqual(
             CIFixRule.route(
                 paths: ["tests/limit.test.ts", snap],
                 patch: changed("tests/limit.test.ts")
                     + file(snap, [" exports[`a 1`] = `", "-10", "+20", " `;"]),
-                changesBehaviour: false) == .hold(.notTestsOnly(first: snap, others: 1)))
+                changesBehaviour: false), .hold(.notTestsOnly(first: snap, others: 1)))
         let binary = file(
             "tests/fixtures/data.bin", [],
             header: [
                 "new file mode 100644", "index 0000000..3333333",
                 "Binary files /dev/null and b/tests/fixtures/data.bin differ",
             ])
-        #expect(
+        expectEqual(
             CIFixRule.route(
                 paths: ["tests/fixtures/data.bin", "tests/limit.test.ts"],
-                patch: binary + changed("tests/limit.test.ts"), changesBehaviour: false)
-                == .hold(.notTestsOnly(first: "tests/fixtures/data.bin", others: 1)))
+                patch: binary + changed("tests/limit.test.ts"), changesBehaviour: false),
+            .hold(.notTestsOnly(first: "tests/fixtures/data.bin", others: 1)))
     }
 
     // A fix that touches anything but tests waits, naming the first file that isn't a test and
     // how many other files the fix changes. It doesn't need the patch for that.
     @Test func anythingButTestsWaits() {
         let paths = ["src/limit.ts", "tests/limit.test.ts", "tsconfig.json"]
-        #expect(
-            CIFixRule.route(paths: paths, patch: nil, changesBehaviour: false)
-                == .hold(.notTestsOnly(first: "src/limit.ts", others: 2)))
-        #expect(
-            CIFixRule.route(paths: ["package.json"], patch: nil, changesBehaviour: false)
-                == .hold(.notTestsOnly(first: "package.json", others: 0)))
-        #expect(
+        expectEqual(
+            CIFixRule.route(paths: paths, patch: nil, changesBehaviour: false),
+            .hold(.notTestsOnly(first: "src/limit.ts", others: 2)))
+        expectEqual(
+            CIFixRule.route(paths: ["package.json"], patch: nil, changesBehaviour: false),
+            .hold(.notTestsOnly(first: "package.json", others: 0)))
+        expectEqual(
             CIFixRule.route(
                 paths: ["tests/a.test.ts", "tests/package.json"], patch: nil,
-                changesBehaviour: false)
-                == .hold(.notTestsOnly(first: "tests/package.json", others: 1)))
+                changesBehaviour: false),
+            .hold(.notTestsOnly(first: "tests/package.json", others: 1)))
     }
 
     // The session can only make the rule stricter: its flag holds a test-only fix, and with no
     // flag a fix of app code still waits.
     @Test func theSessionsFlagHoldsATestOnlyFix() {
         let patch = changed("tests/limit.test.ts")
-        #expect(
-            CIFixRule.route(paths: ["tests/limit.test.ts"], patch: patch, changesBehaviour: true)
-                == .hold(.changesBehaviour))
-        #expect(
-            CIFixRule.route(paths: ["src/limit.ts"], patch: patch, changesBehaviour: false)
-                == .hold(.notTestsOnly(first: "src/limit.ts", others: 0)))
+        expectEqual(
+            CIFixRule.route(paths: ["tests/limit.test.ts"], patch: patch, changesBehaviour: true),
+            .hold(.changesBehaviour))
+        expectEqual(
+            CIFixRule.route(paths: ["src/limit.ts"], patch: patch, changesBehaviour: false),
+            .hold(.notTestsOnly(first: "src/limit.ts", others: 0)))
     }
 
     // A test-only fix whose patch Bifrost can't read, or has none of, waits, and so does one with
     // no paths at all.
     @Test func aPatchBifrostCantReadWaits() {
         let paths = ["tests/limit.test.ts"]
-        #expect(
-            CIFixRule.route(paths: paths, patch: nil, changesBehaviour: false)
-                == .hold(.unchecked))
-        #expect(
-            CIFixRule.route(paths: paths, patch: "not a diff\n", changesBehaviour: false)
-                == .hold(.unchecked))
-        #expect(
+        expectEqual(
+            CIFixRule.route(paths: paths, patch: nil, changesBehaviour: false),
+            .hold(.unchecked))
+        expectEqual(
+            CIFixRule.route(paths: paths, patch: "not a diff\n", changesBehaviour: false),
+            .hold(.unchecked))
+        expectEqual(
             CIFixRule.route(
                 paths: paths, patch: changed("tests/limit.test.ts") + "\u{FFFD}\n",
-                changesBehaviour: false) == .hold(.unchecked))
-        #expect(
-            CIFixRule.route(paths: [], patch: changed("tests/a.test.ts"), changesBehaviour: false)
-                == .hold(.unchecked))
+                changesBehaviour: false), .hold(.unchecked))
+        expectEqual(
+            CIFixRule.route(paths: [], patch: changed("tests/a.test.ts"), changesBehaviour: false),
+            .hold(.unchecked))
     }
 
     // A deleted test file weakens the tests, with or without lines.
@@ -268,13 +281,13 @@ struct CIFixRuleTests {
             "tests/empty.test.ts", [],
             header: ["deleted file mode 100644", "index e69de29..0000000"])
         let paths = ["tests/limit.test.ts", "tests/old.test.ts"]
-        #expect(
+        expectEqual(
             CIFixRule.route(
                 paths: paths, patch: changed("tests/limit.test.ts") + deleted,
-                changesBehaviour: false) == .hold(.weakensTests("tests/old.test.ts")))
-        #expect(
-            CIFixRule.route(paths: ["tests/empty.test.ts"], patch: empty, changesBehaviour: false)
-                == .hold(.weakensTests("tests/empty.test.ts")))
+                changesBehaviour: false), .hold(.weakensTests("tests/old.test.ts")))
+        expectEqual(
+            CIFixRule.route(paths: ["tests/empty.test.ts"], patch: empty, changesBehaviour: false),
+            .hold(.weakensTests("tests/empty.test.ts")))
     }
 
     // A test file whose change only takes lines out weakens the tests, even beside a file that
@@ -282,15 +295,15 @@ struct CIFixRuleTests {
     @Test func aTestFileThatOnlyLosesLinesWaits() {
         let cut = file(
             "tests/limit.test.ts", [" it('limits', () => {", "-  expect(limit).toBe(10)", " })"])
-        #expect(
+        expectEqual(
             CIFixRule.route(
-                paths: ["tests/limit.test.ts"], patch: cut, changesBehaviour: false)
-                == .hold(.weakensTests("tests/limit.test.ts")))
+                paths: ["tests/limit.test.ts"], patch: cut, changesBehaviour: false),
+            .hold(.weakensTests("tests/limit.test.ts")))
         let both = changed("tests/a.test.ts") + cut
-        #expect(
+        expectEqual(
             CIFixRule.route(
                 paths: ["tests/a.test.ts", "tests/limit.test.ts"], patch: both,
-                changesBehaviour: false) == .hold(.weakensTests("tests/limit.test.ts")))
+                changesBehaviour: false), .hold(.weakensTests("tests/limit.test.ts")))
     }
 
     // A test file that moves can fall out of its runner's pattern, so a rename or a copy waits,
@@ -317,10 +330,10 @@ struct CIFixRuleTests {
             (moved, "tests/a.test.ts.skip"), (edited, "tests/b.test.ts"),
             (copied, "tests/c.test.ts"),
         ] {
-            #expect(
+            expectEqual(
                 CIFixRule.route(
-                    paths: ["tests/a.test.ts", path], patch: patch, changesBehaviour: false)
-                    == .hold(.weakensTests(path)))
+                    paths: ["tests/a.test.ts", path], patch: patch, changesBehaviour: false),
+                .hold(.weakensTests(path)))
         }
     }
 
@@ -329,16 +342,16 @@ struct CIFixRuleTests {
     // log, and a test renamed so its runner skips it, in XCTest, Go and pytest.
     @Test(arguments: fewerTests)
     func fewerTestsOrAssertionsWait(_ path: String, _ lines: [String]) {
-        #expect(
-            CIFixRule.route(paths: [path], patch: file(path, lines), changesBehaviour: false)
-                == .hold(.weakensTests(path)))
+        expectEqual(
+            CIFixRule.route(paths: [path], patch: file(path, lines), changesBehaviour: false),
+            .hold(.weakensTests(path)))
     }
 
     @Test(arguments: sameAssertions)
     func aFixThatKeepsItsAssertionsGoesAtOnce(_ path: String, _ lines: [String]) {
-        #expect(
-            CIFixRule.route(paths: [path], patch: file(path, lines), changesBehaviour: false)
-                == .push)
+        expectEqual(
+            CIFixRule.route(paths: [path], patch: file(path, lines), changesBehaviour: false),
+            .push)
     }
 
     // A test or a line of code commented out weakens the tests, and so does a line that opens a
@@ -346,18 +359,18 @@ struct CIFixRuleTests {
     // Python's string block and Ruby's =begin.
     @Test(arguments: commentedOut)
     func commentingTestsOutWaits(_ path: String, _ lines: [String]) {
-        #expect(
-            CIFixRule.route(paths: [path], patch: file(path, lines), changesBehaviour: false)
-                == .hold(.weakensTests(path)))
+        expectEqual(
+            CIFixRule.route(paths: [path], patch: file(path, lines), changesBehaviour: false),
+            .hold(.weakensTests(path)))
     }
 
     // A line that leaves the file, or part of it, out of the build weakens the tests, comment or
     // not: Go's build constraints, Rust's cfg attributes, a preprocessor #if and Ruby's __END__.
     @Test(arguments: leftOut)
     func leavingTestsOutOfTheBuildWaits(_ path: String, _ lines: [String]) {
-        #expect(
-            CIFixRule.route(paths: [path], patch: file(path, lines), changesBehaviour: false)
-                == .hold(.weakensTests(path)))
+        expectEqual(
+            CIFixRule.route(paths: [path], patch: file(path, lines), changesBehaviour: false),
+            .hold(.weakensTests(path)))
     }
 
     // A comment mark inside a string stays code, so a changed URL or a # in a Python string
@@ -369,7 +382,8 @@ struct CIFixRuleTests {
         let hash = file(
             "tests/test_limit.py", ["-    assert name == 'a#1'", "+    assert name == 'b#1'"])
         for (path, patch) in [("tests/limit.test.ts", url), ("tests/test_limit.py", hash)] {
-            #expect(CIFixRule.route(paths: [path], patch: patch, changesBehaviour: false) == .push)
+            expectEqual(
+                CIFixRule.route(paths: [path], patch: patch, changesBehaviour: false), .push)
         }
     }
 
@@ -378,9 +392,9 @@ struct CIFixRuleTests {
     @Test func aLineThatStartsWithACombiningMarkCounts() {
         let patch = file(
             "tests/limit.test.ts", ["-  old();", "+  old();", "+\u{301}test.skip('caps')"])
-        #expect(
-            CIFixRule.route(paths: ["tests/limit.test.ts"], patch: patch, changesBehaviour: false)
-                == .hold(.weakensTests("tests/limit.test.ts")))
+        expectEqual(
+            CIFixRule.route(paths: ["tests/limit.test.ts"], patch: patch, changesBehaviour: false),
+            .hold(.weakensTests("tests/limit.test.ts")))
     }
 
     // A long run of spaces after expect doesn't make the check slow: the pattern never tries
@@ -389,10 +403,10 @@ struct CIFixRuleTests {
         let line = "+  expect" + String(repeating: " ", count: 50_000) + "x"
         let patch = file("tests/limit.test.ts", ["-  expect(a).toBe(1)", line])
         let time = threadTime {
-            #expect(
+            expectEqual(
                 CIFixRule.route(
-                    paths: ["tests/limit.test.ts"], patch: patch, changesBehaviour: false)
-                    == .hold(.weakensTests("tests/limit.test.ts")))
+                    paths: ["tests/limit.test.ts"], patch: patch, changesBehaviour: false),
+                .hold(.weakensTests("tests/limit.test.ts")))
         }
         #expect(time < .seconds(3))
     }
@@ -405,10 +419,10 @@ struct CIFixRuleTests {
                 #"diff --git a/tests/a.test.ts "b/tests/a\tb.test.ts""#, "similarity index 100%",
                 "rename from tests/a.test.ts", #"rename to "tests/a\tb.test.ts""#,
             ].joined(separator: "\n") + "\n"
-        #expect(
+        expectEqual(
             CIFixRule.route(
                 paths: ["tests/a.test.ts", "tests/a\tb.test.ts"], patch: renamed,
-                changesBehaviour: false) == .hold(.weakensTests("tests/a\tb.test.ts")))
+                changesBehaviour: false), .hold(.weakensTests("tests/a\tb.test.ts")))
         let quoted =
             [
                 #"diff --git "a/tests/a\"b.test.ts" "b/tests/a\"b.test.ts""#,
@@ -416,9 +430,9 @@ struct CIFixRuleTests {
                 #"+++ "b/tests/a\"b.test.ts""#, "@@ -1,1 +1,1 @@", "-  const total = sum(a, b)",
                 "+  // const total = sum(a, b)",
             ].joined(separator: "\n") + "\n"
-        #expect(
-            CIFixRule.route(paths: ["tests/a\"b.test.ts"], patch: quoted, changesBehaviour: false)
-                == .hold(.weakensTests("tests/a\"b.test.ts")))
+        expectEqual(
+            CIFixRule.route(paths: ["tests/a\"b.test.ts"], patch: quoted, changesBehaviour: false),
+            .hold(.weakensTests("tests/a\"b.test.ts")))
     }
 
     // An added line that skips, focuses or excuses a test weakens the tests, in the forms of the
@@ -439,9 +453,9 @@ struct CIFixRuleTests {
     ])
     func anAddedSkipWaits(_ line: String) {
         let patch = file("tests/limit.test.ts", ["-  " + "old();", "+  " + line])
-        #expect(
-            CIFixRule.route(paths: ["tests/limit.test.ts"], patch: patch, changesBehaviour: false)
-                == .hold(.weakensTests("tests/limit.test.ts")))
+        expectEqual(
+            CIFixRule.route(paths: ["tests/limit.test.ts"], patch: patch, changesBehaviour: false),
+            .hold(.weakensTests("tests/limit.test.ts")))
     }
 
     // A line that already had a marker can change, and a marker can go: neither adds one. A
@@ -462,10 +476,10 @@ struct CIFixRuleTests {
             ])
         let trailing = file("tests/limit.test.ts", ["-  old()", "+  old() // it.skip( later"])
         for patch in [renamed, removed, near, note, trailing] {
-            #expect(
+            expectEqual(
                 CIFixRule.route(
-                    paths: ["tests/limit.test.ts"], patch: patch, changesBehaviour: false)
-                    == .push)
+                    paths: ["tests/limit.test.ts"], patch: patch, changesBehaviour: false),
+                .push)
         }
     }
 
@@ -473,11 +487,11 @@ struct CIFixRuleTests {
     // flag, a patch Bifrost can't read, then a weakened test.
     @Test func theFirstReasonWins() {
         let cut = file("tests/a.test.ts", ["-  expect(limit).toBe(10)"])
-        #expect(
-            CIFixRule.route(paths: ["src/a.ts"], patch: cut, changesBehaviour: true)
-                == .hold(.notTestsOnly(first: "src/a.ts", others: 0)))
-        #expect(
-            CIFixRule.route(paths: ["tests/a.test.ts"], patch: cut, changesBehaviour: true)
-                == .hold(.changesBehaviour))
+        expectEqual(
+            CIFixRule.route(paths: ["src/a.ts"], patch: cut, changesBehaviour: true),
+            .hold(.notTestsOnly(first: "src/a.ts", others: 0)))
+        expectEqual(
+            CIFixRule.route(paths: ["tests/a.test.ts"], patch: cut, changesBehaviour: true),
+            .hold(.changesBehaviour))
     }
 }

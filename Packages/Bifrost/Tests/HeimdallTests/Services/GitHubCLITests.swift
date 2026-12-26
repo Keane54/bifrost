@@ -152,20 +152,21 @@ struct GitHubCLITests {
         try gh.answer(download, out: bytes)
         try gh.answer(["auth", "status", "--hostname", "github.com"], code: 0)
         let host = cli(gh)
-        #expect(try await host.latestRelease(repo).get().tag == "v1.2.0")
-        #expect(await host.commit(of: "v1.2.0", in: repo) == .success(commitSha))
-        #expect(await host.download(asset(bytes), in: repo, limit: 100) == .success(bytes))
-        #expect(await host.login() == .signedIn)
-        #expect(
-            gh.calls == [
+        try await expectEqual(host.latestRelease(repo).get().tag, "v1.2.0")
+        await expectEqual(host.commit(of: "v1.2.0", in: repo), .success(commitSha))
+        await expectEqual(host.download(asset(bytes), in: repo, limit: 100), .success(bytes))
+        await expectEqual(host.login(), .signedIn)
+        expectEqual(
+            gh.calls,
+            [
                 pinned + ["\(api)/releases/latest"],
                 pinned + ["\(api)/git/ref/tags/v1.2.0"],
                 pinned + ["\(api)/git/tags/\(tagSha)"],
                 download,
                 ["auth", "status", "--hostname", "github.com"],
             ])
-        #expect(gh.homes == Array(repeating: gh.home, count: 5))
-        #expect(gh.dirs == Array(repeating: folder.realPath + "/work", count: 5))
+        expectEqual(gh.homes, Array(repeating: gh.home, count: 5))
+        expectEqual(gh.dirs, Array(repeating: folder.realPath + "/work", count: 5))
     }
 
     // M4: through gh the repo's id comes from gh api on the repo's own path, pinned to
@@ -176,12 +177,12 @@ struct GitHubCLITests {
         let gh = try FakeGH(in: folder)
         let repo = try #require(demoRepo)
         try gh.json(api, #"{"id":1296269,"private":true,"owner":{"id":42}}"#)
-        #expect(await cli(gh).repoID(repo) == .success(1_296_269))
-        #expect(gh.calls == [pinned + [api]])
+        await expectEqual(cli(gh).repoID(repo), .success(1_296_269))
+        expectEqual(gh.calls, [pinned + [api]])
         try gh.json(api, #"{"private":true}"#)
-        #expect(await cli(gh).repoID(repo) == .failure(.badAnswer))
+        await expectEqual(cli(gh).repoID(repo), .failure(.badAnswer))
         try gh.notFound(pinned + [api])
-        #expect(await cli(gh).repoID(repo) == .failure(.notFoundWithGh))
+        await expectEqual(cli(gh).repoID(repo), .failure(.notFoundWithGh))
     }
 
     // A download comes back exactly as gh wrote it, even where it isn't valid UTF-8.
@@ -198,7 +199,7 @@ struct GitHubCLITests {
                 "\(api)/releases/assets/12",
             ],
             out: bytes)
-        #expect(await cli(gh).download(asset(bytes), in: repo, limit: 100) == .success(bytes))
+        await expectEqual(cli(gh).download(asset(bytes), in: repo, limit: 100), .success(bytes))
     }
 
     // Through gh a 404 means the user's own login can't see it, for the repo, a tag and a file.
@@ -219,9 +220,9 @@ struct GitHubCLITests {
         }
         let host = cli(gh)
         let code = asset(Data("x".utf8))
-        #expect(await host.latestRelease(repo) == .failure(.notFoundWithGh))
-        #expect(await host.commit(of: "v1.2.0", in: repo) == .failure(.notFoundWithGh))
-        #expect(await host.download(code, in: repo, limit: 100) == .failure(.notFoundWithGh))
+        await expectEqual(host.latestRelease(repo), .failure(.notFoundWithGh))
+        await expectEqual(host.commit(of: "v1.2.0", in: repo), .failure(.notFoundWithGh))
+        await expectEqual(host.download(code, in: repo, limit: 100), .failure(.notFoundWithGh))
     }
 
     // R14: a private repo the login can see, with nothing released yet, says so.
@@ -232,8 +233,8 @@ struct GitHubCLITests {
         let repo = try #require(demoRepo)
         try gh.notFound(pinned + ["\(api)/releases/latest"])
         try gh.json(api, #"{"private":true}"#)
-        #expect(await cli(gh).latestRelease(repo) == .failure(.noRelease))
-        #expect(gh.calls == [pinned + ["\(api)/releases/latest"], pinned + [api]])
+        await expectEqual(cli(gh).latestRelease(repo), .failure(.noRelease))
+        expectEqual(gh.calls, [pinned + ["\(api)/releases/latest"], pinned + [api]])
     }
 
     // gh that hangs past the time limit is offline, and any other failure is a bad answer, with
@@ -247,12 +248,12 @@ struct GitHubCLITests {
         limits.requestTimeout = .milliseconds(500)
         let host = cli(gh, limits: limits)
         try gh.answer(pinned + ["\(api)/releases/latest"], sleeps: true)
-        #expect(await host.latestRelease(repo) == .failure(.offline))
+        await expectEqual(host.latestRelease(repo), .failure(.offline))
         // The failure that isn't a timeout runs with the standard timeout, as only starting the
         // fake gh can take longer than the short one on a busy Mac, which would read as offline.
         try gh.answer(
             pinned + ["\(api)/releases/latest"], err: "gh: Server Error (HTTP 500)\n", code: 1)
-        #expect(await cli(gh).latestRelease(repo) == .failure(.badAnswer))
+        await expectEqual(cli(gh).latestRelease(repo), .failure(.badAnswer))
     }
 
     // A 429, or a 403 that says rate limit in any case, is a rate limit. A bare 403, as an
@@ -272,7 +273,7 @@ struct GitHubCLITests {
         ]
         for (err, refusal) in cases {
             try gh.answer(call, err: err, code: 1)
-            #expect(await host.latestRelease(repo) == .failure(refusal))
+            await expectEqual(host.latestRelease(repo), .failure(refusal))
         }
     }
 
@@ -291,12 +292,12 @@ struct GitHubCLITests {
         limits.requestTimeout = .milliseconds(500)
         try gh.answer(download, out: bytes, delay: 1)
         let slow = await cli(gh, limits: limits).download(asset(bytes), in: repo, limit: 100)
-        #expect(slow == .success(bytes))
+        expectEqual(slow, .success(bytes))
         limits = .standard
         limits.fileTimeout = .milliseconds(500)
         try gh.answer(download, sleeps: true)
         let hung = await cli(gh, limits: limits).download(asset(bytes), in: repo, limit: 100)
-        #expect(hung == .failure(.offline))
+        expectEqual(hung, .failure(.offline))
     }
 
     // A JSON read is held to requestTimeout, whatever fileTimeout is: one slower than a cut-short
@@ -309,11 +310,11 @@ struct GitHubCLITests {
         var limits = InstallLimits.standard
         limits.fileTimeout = .milliseconds(500)
         try gh.answer(pinned + [api], out: Data(#"{"id":1296269}"#.utf8), delay: 1)
-        #expect(await cli(gh, limits: limits).repoID(repo) == .success(1_296_269))
+        await expectEqual(cli(gh, limits: limits).repoID(repo), .success(1_296_269))
         limits = .standard
         limits.requestTimeout = .milliseconds(500)
         try gh.answer(pinned + [api], sleeps: true)
-        #expect(await cli(gh, limits: limits).repoID(repo) == .failure(.offline))
+        await expectEqual(cli(gh, limits: limits).repoID(repo), .failure(.offline))
     }
 
     // A download that is over its limit is too large, as it is over HTTPS.
@@ -327,7 +328,7 @@ struct GitHubCLITests {
             pinned + ["-H", "Accept:application/octet-stream", "\(api)/releases/assets/12"]
         try gh.answer(download, out: bytes)
         let result = await cli(gh).download(asset(bytes), in: repo, limit: bytes.count - 1)
-        #expect(result == .failure(.tooLarge))
+        expectEqual(result, .failure(.tooLarge))
     }
 
     @Test func theLoginReadsAuthStatus() async throws {
@@ -336,12 +337,12 @@ struct GitHubCLITests {
         let gh = try FakeGH(in: folder)
         let status = ["auth", "status", "--hostname", "github.com"]
         try gh.answer(status, code: 0)
-        #expect(await cli(gh).login() == .signedIn)
+        await expectEqual(cli(gh).login(), .signedIn)
         try gh.answer(status, err: "You are not logged into any GitHub hosts.\n", code: 1)
-        #expect(await cli(gh).login() == .signedOut)
+        await expectEqual(cli(gh).login(), .signedOut)
         let absent = gh.command(at: folder.appending("no-gh"))
-        #expect(await GitHubCLI(gh: { absent }, limits: .standard).login() == .missing)
+        await expectEqual(GitHubCLI(gh: { absent }, limits: .standard).login(), .missing)
         // Before the app has found gh at all.
-        #expect(await GitHubCLI(gh: { nil }, limits: .standard).login() == .missing)
+        await expectEqual(GitHubCLI(gh: { nil }, limits: .standard).login(), .missing)
     }
 }

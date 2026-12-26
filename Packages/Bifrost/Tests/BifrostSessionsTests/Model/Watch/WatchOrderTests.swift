@@ -22,34 +22,34 @@ struct WatchOrderTests {
         let rows = [
             SessionRow.test(sessionId: "x"), watched("p", .red, 1), watched("q", .darkBlue, 0),
         ]
-        #expect(WatchOrder.watched(rows).map(\.sessionId) == ["q", "p"])
+        expectEqual(WatchOrder.watched(rows).map(\.sessionId), ["q", "p"])
         #expect(WatchOrder.watched([SessionRow.test(sessionId: "x")]).isEmpty)
     }
 
     // The upper half of a row puts the dragged row before it, and the lower half after it.
     @Test func aDropBelowMovesTheRowDown() {
-        #expect(WatchOrder.dropTarget(order, dragged: "a", over: 2, upperHalf: true) == "c")
-        #expect(WatchOrder.dropTarget(order, dragged: "a", over: 1, upperHalf: false) == "c")
+        expectEqual(WatchOrder.dropTarget(order, dragged: "a", over: 2, upperHalf: true), "c")
+        expectEqual(WatchOrder.dropTarget(order, dragged: "a", over: 1, upperHalf: false), "c")
     }
 
     @Test func aDropAboveMovesTheRowUp() {
-        #expect(WatchOrder.dropTarget(order, dragged: "d", over: 1, upperHalf: true) == "b")
-        #expect(WatchOrder.dropTarget(order, dragged: "c", over: 0, upperHalf: true) == "a")
-        #expect(WatchOrder.dropTarget(order, dragged: "d", over: 0, upperHalf: false) == "b")
+        expectEqual(WatchOrder.dropTarget(order, dragged: "d", over: 1, upperHalf: true), "b")
+        expectEqual(WatchOrder.dropTarget(order, dragged: "c", over: 0, upperHalf: true), "a")
+        expectEqual(WatchOrder.dropTarget(order, dragged: "d", over: 0, upperHalf: false), "b")
     }
 
     // The place of a row is before the row that follows it, so a drop on the row itself gives
     // that row.
     @Test func aDropOnTheRowItselfKeepsItsPlace() {
-        #expect(WatchOrder.dropTarget(order, dragged: "b", over: 1, upperHalf: true) == "c")
-        #expect(WatchOrder.dropTarget(order, dragged: "b", over: 1, upperHalf: false) == "c")
+        expectEqual(WatchOrder.dropTarget(order, dragged: "b", over: 1, upperHalf: true), "c")
+        expectEqual(WatchOrder.dropTarget(order, dragged: "b", over: 1, upperHalf: false), "c")
         #expect(WatchOrder.dropTarget(order, dragged: "d", over: 3, upperHalf: true) == nil)
     }
 
     @Test func aDropAtTheEndOrTheTopGoesThere() {
         #expect(WatchOrder.dropTarget(order, dragged: "a", over: 3, upperHalf: false) == nil)
         #expect(WatchOrder.dropTarget(order, dragged: "a", over: 9, upperHalf: false) == nil)
-        #expect(WatchOrder.dropTarget(order, dragged: "c", over: -4, upperHalf: true) == "a")
+        expectEqual(WatchOrder.dropTarget(order, dragged: "c", over: -4, upperHalf: true), "a")
         #expect(WatchOrder.dropTarget([], dragged: "a", over: 0, upperHalf: true) == nil)
     }
 
@@ -75,9 +75,8 @@ struct WatchOrderTests {
     }
 
     @Test func theEmptyTextNamesTheMenuItem() {
-        #expect(
-            WatchOrder.emptyText
-                == "Nothing on your watchlist yet. Right-click a session and choose Add to "
-                + "watchlist.")
+        expectEqual(
+            WatchOrder.emptyText,
+            "No sessions. Right-click a session, then Add to watchlist.")
     }
 }

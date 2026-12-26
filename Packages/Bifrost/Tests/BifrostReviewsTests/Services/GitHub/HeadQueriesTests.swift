@@ -75,13 +75,13 @@ struct HeadQueriesTests {
         let github = FakeGitHub(answers: [HeadQueries.name: .success(try answer())])
         let pr = try #require(PRKey(text: "owner-a/repo-a#55"))
         let fresh = try await HeadQueries.read(pr, client: GitHubClient(access: github))
-        #expect(github.calls == [.read("pr-head")])
+        expectEqual(github.calls, [.read("pr-head")])
         #expect(fresh.state == .open && fresh.author == "viewer-a" && !fresh.isFork)
         #expect(fresh.headRef == "move-parser" && fresh.head.hex == head)
         #expect(fresh.baseRef == "release" && fresh.base?.hex == base)
         #expect(fresh.defaultBranch == "main" && fresh.mergeable == .conflicting)
-        #expect(fresh.checks.verdict == .failing(fresh.checks.failedJobs))
-        #expect(fresh.checks.jobKey == [try #require(JobID(101))])
+        expectEqual(fresh.checks.verdict, .failing(fresh.checks.failedJobs))
+        expectEqual(fresh.checks.jobKey, [try #require(JobID(101))])
         #expect(fresh.checks.others.isEmpty && fresh.checks.checks.count == 2)
 
         // The push target comes from the fresh read.
@@ -92,14 +92,15 @@ struct HeadQueriesTests {
         // A read with each value in a variable, and the check fields and limit of My PRs.
         let query = HeadQueries.query(pr)
         #expect(query.isRead && query.name == "pr-head")
-        #expect(
-            query.variables == [
+        expectEqual(
+            query.variables,
+            [
                 "owner": .string("owner-a"), "repo": .string("repo-a"), "number": .int(55),
             ])
         #expect(!query.text.contains("owner-a") && !query.text.contains("55"))
         for part in [
-            "contexts(first: 50)", "name status conclusion databaseId detailsUrl",
-            "createdAt app { slug } workflowRun { databaseId createdAt }",
+            "contexts(first: 100)", "name status conclusion databaseId detailsUrl",
+            "createdAt app { slug }", "workflowRun { databaseId createdAt workflow { name } }",
             "... on StatusContext { context state targetUrl createdAt }", "mergeable", "baseRefOid",
             "defaultBranchRef { name }", "headRefOid", "isCrossRepository",
         ] {
@@ -141,11 +142,24 @@ struct HeadQueriesTests {
         let data = try answer(pull, errors: [["message": "Something went wrong."]])
         let fresh = try await read(data)
         #expect(fresh.head.hex == head && fresh.mergeable == nil && fresh.base == nil)
-        #expect(fresh.checks.jobKey.count == 1)
+        expectEqual(fresh.checks.jobKey.count, 1)
 
         let decoded = try HeadAnswer.decode(data).get()
-        #expect(decoded.errors == ["Something went wrong."])
-        #expect(decoded.faults == [.baseRefOid, .mergeable])
+        expectEqual(decoded.errors, ["Something went wrong."])
+        expectEqual(decoded.faults, [.baseRefOid, .mergeable])
+    }
+
+    // With no error next to it, null means that the commit has no checks.
+    @Test func checksThatGitHubCouldntGetArentNoChecks() async throws {
+        var pull = pullRequest()
+        var items = (pull["commits"] as? [String: Any])?["nodes"] as? [[String: Any]] ?? []
+        var commit = items[0]["commit"] as? [String: Any] ?? [:]
+        commit["statusCheckRollup"] = NSNull()
+        items[0]["commit"] = commit
+        pull["commits"] = ["nodes": items]
+        try await expectEqual(read(answer(pull)).checks.verdict, .noChecks)
+        let part = try answer(pull, errors: [["message": "Something went wrong."]])
+        try await expectEqual(read(part).checks.verdict, .unread)
     }
 
     @Test func aChecksListWithNoNodesNextToAnErrorKeepsTheReadUnsettled() async throws {
@@ -164,11 +178,11 @@ struct HeadQueriesTests {
         let client = GitHubClient(access: github)
         let fresh = try await HeadQueries.read(
             try #require(PRKey(text: "owner-a/repo-a#55")), client: client)
-        #expect(fresh.head.hex == head)
+        expectEqual(fresh.head.hex, head)
         #expect(fresh.checks.cut && fresh.checks.verdict == .unread)
         #expect(fresh.checks.failedJobs.isEmpty)
         // The head read sends its faults to the log of the client.
-        #expect(client.loggedFaults == [.contextsNodes])
+        expectEqual(client.loggedFaults, [.contextsNodes])
     }
 
     // The read tells a head with no checks from a result it can't read, and neither is a pass.
@@ -183,16 +197,16 @@ struct HeadQueriesTests {
         func rollup(_ state: Any) -> [String: Any] {
             ["state": state, "contexts": ["nodes": [Any](), "pageInfo": ["hasNextPage": false]]]
         }
-        #expect(try await verdict(rollup("SUCCESS")) == .passed)
-        #expect(try await verdict(rollup("PENDING")) == .running)
-        #expect(try await verdict(rollup("FAILURE")) == .failing([]))
-        #expect(try await verdict(NSNull()) == .noChecks)
+        try await expectEqual(verdict(rollup("SUCCESS")), .passed)
+        try await expectEqual(verdict(rollup("PENDING")), .running)
+        try await expectEqual(verdict(rollup("FAILURE")), .failing([]))
+        try await expectEqual(verdict(NSNull()), .noChecks)
         for unread in [rollup("NEWWORD"), rollup(NSNull()), rollup(5), "FAILURE", nil] as [Any?] {
-            #expect(try await verdict(unread) == .unread)
+            try await expectEqual(verdict(unread), .unread)
         }
         let full = try await read(answer())
-        #expect(full.checks.verdict == .failing(full.checks.failedJobs))
-        #expect(full.checks.failedJobs.count == 1)
+        expectEqual(full.checks.verdict, .failing(full.checks.failedJobs))
+        expectEqual(full.checks.failedJobs.count, 1)
     }
 
     @Test func aHeadReadWithNoBranchNamesLogsThem() async throws {
@@ -202,6 +216,6 @@ struct HeadQueriesTests {
         pull["repository"] = ["defaultBranchRef": NSNull()]
         let decoded = try HeadAnswer.decode(answer(pull)).get()
         #expect(decoded.read.headRef == "" && PushTarget(decoded.read) == nil)
-        #expect(decoded.faults == [.baseRefName, .headRefName, .defaultBranch])
+        expectEqual(decoded.faults, [.baseRefName, .headRefName, .defaultBranch])
     }
 }

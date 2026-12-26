@@ -1,3 +1,4 @@
+import BifrostFoundation
 import BifrostSessions
 import Foundation
 
@@ -23,6 +24,8 @@ package struct HeimdallLinks: Sendable {
         ) async -> Result<String, ActionRefusal>
     // The CLI that module jobs run, or nil when Bifrost can't find it.
     package var claude: @MainActor @Sendable () -> ClaudeRunner?
+    // Waits until Bifrost has looked for that CLI, as the modules start before it has.
+    package var claudeSearch: @MainActor @Sendable () async -> Void
     // Bifrost's own secrets, which the filter masks wherever they show up.
     package var secrets: @Sendable () -> [String]
     // Shows and hides Heimdall's panel.
@@ -44,6 +47,7 @@ package struct HeimdallLinks: Sendable {
             NewSessionSpec, _ launched: @escaping @MainActor (String) -> Void
         ) async -> Result<String, ActionRefusal>,
         claude: @escaping @MainActor @Sendable () -> ClaudeRunner?,
+        claudeSearch: @escaping @MainActor @Sendable () async -> Void = {},
         secrets: @escaping @Sendable () -> [String],
         openHeimdall: @escaping @MainActor @Sendable () -> Void,
         closeHeimdall: @escaping @MainActor @Sendable () -> Void,
@@ -57,6 +61,7 @@ package struct HeimdallLinks: Sendable {
         self.serviceStatus = serviceStatus
         self.startSession = startSession
         self.claude = claude
+        self.claudeSearch = claudeSearch
         self.secrets = secrets
         self.openHeimdall = openHeimdall
         self.closeHeimdall = closeHeimdall

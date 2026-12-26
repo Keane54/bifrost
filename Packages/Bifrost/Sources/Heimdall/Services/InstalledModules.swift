@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 import Observation
 
@@ -24,22 +23,15 @@ package enum InstalledChange: Sendable, Equatable {
 @MainActor
 @Observable
 package final class InstalledModules {
-    package private(set) var modules: [InstalledModule] = []
+    // Which modules exist, whose installed half this keeps.
+    private let lists: ModuleLists
+    package var modules: [InstalledModule] { lists.installed }
     // The entries of installed.json this build can't use, which nothing runs. Each keeps its id,
     // its folder, its data and what the user allowed until a Remove.
-    package private(set) var held: [HeldModule] = []
+    package var held: [HeldModule] { lists.heldInstalled }
     // Where each module stands with its updates, by id, for its row in Settings.
     package private(set) var updates: [String: UpdateState] = [:]
 
-    // True when a dev module with the id is saved, whether Developer mode is on or off, which the
-    // hub sets, so an install never takes a dev module's id.
-    @ObservationIgnored package var isDevListed: @MainActor (String) -> Bool = { _ in false }
-    // Waits until the dev modules' list has opened, which the hub sets, as isDevListed has nothing
-    // to read before then. An install waits for it before it checks the id.
-    @ObservationIgnored package var waitForDevList: @MainActor () async -> Void = {}
-    // What the dev modules' list opened as, which the hub sets, so an install never takes an id
-    // the list could have held.
-    @ObservationIgnored var devListState: @MainActor () -> ModuleListState = { .whole }
     // Hears each module that's been added, replaced or removed, once the record's saved.
     @ObservationIgnored package var changed: @MainActor (InstalledChange) -> Void = { _ in }
 
@@ -51,21 +43,9 @@ package final class InstalledModules {
     private let clock: any Clock<Duration>
     private let log: @Sendable (String) -> Void
     private let opening: Task<InstalledModuleStore, Never>
-    @ObservationIgnored private var store: InstalledModuleStore?
-    // The ids with an install, update or going back under way, so a second one of the same
-    // module waits for nothing and is called off.
-    @ObservationIgnored private var busy: Set<String> = []
-    // The ids whose new record is still saving. The store's list already holds it, so a Remove
-    // meanwhile would save a list that could stand in for this one when the two saves merge,
-    // and the install or update would think the file held a record it never did.
-    @ObservationIgnored private var saving: Set<String> = []
     // Each Remove still under way, which an install of the same id waits for, so the Remove's
     // folder delete can't take the new version's folder.
     @ObservationIgnored private var removing: [String: Task<Void, Never>] = [:]
-    // How many Removes of each id haven't finished, from the save of the record to Heimdall's
-    // forget, so claims keeps the id until the last of them has. Each Remove's own task lowers
-    // it as it ends, where removing is only cleared by a task after that.
-    @ObservationIgnored private var removals: [String: Int] = [:]
     // The newest save of the record, which waitForWrites waits for.
     @ObservationIgnored private var lastSave: Task<Void, Never>?
     // Each new record still saving, by id, together with what follows once the file holds it,
@@ -90,6 +70,9 @@ package final class InstalledModules {
     // Remove the module while the read runs.
     @ObservationIgnored var folderRead: @Sendable (URL) async -> Result<ModuleFiles, LoadRefusal> =
         { await ModuleFolder.read($0, limits: .standard, inventory: nil) }
+    // Runs once an install's files are copied in and before the id is checked again. A test can
+    // take the id then.
+    @ObservationIgnored var filesStaged: @MainActor () -> Void = {}
     // Runs once a record save has landed and before what follows it, such as the grants. A test
     // can hold it, to quit in that gap.
     @ObservationIgnored var recordSaved: @MainActor () async -> Void = {}
@@ -114,6 +97,7 @@ package final class InstalledModules {
         self.support = support
         self.installer = installer
         self.core = core
+        lists = core.lists
         self.limits = limits
         self.clock = clock
         self.log = log
@@ -123,7 +107,7 @@ package final class InstalledModules {
                 folder: support, inventory: inventory, log: storeLog, steps: steps)
         }
         self.opening = opening
-        Task { [weak self] in
+        lists.installedOpening = Task { [weak self] in
             let store = await opening.value
             self?.opened(store)
         }
@@ -133,31 +117,6 @@ package final class InstalledModules {
     package func waitForOpen() async {
         _ = await openedStore()
     }
-
-    // The installed modules as the hub and Heimdall's core run them, each from its current
-    // version's folder.
-    package var entries: [ModuleEntry] {
-        modules.map { $0.entry(support: support) }
-    }
-
-    // The installed module of the id as the hub runs it, or nil.
-    package func entry(_ id: String) -> ModuleEntry? {
-        modules.first { $0.id == id }?.entry(support: support)
-    }
-
-    // True while the id is installed or held, or an install, update or going back of it is under
-    // way, even one whose record is still saving, which modules doesn't show yet, so a dev Load
-    // never takes the id. A Remove that hasn't finished forgetting the module claims it too, as its
-    // forget would take whatever a Load had been given, and a save that fails puts the module
-    // back. It's false for everything until installed.json has opened, so wait for that first.
-    package func claims(_ id: String) -> Bool {
-        busy.contains(id) || saving.contains(id) || removals[id] != nil
-            || store?.modules.contains { $0.id == id } == true
-            || store?.held.contains { $0.id == id } == true
-    }
-
-    // What installed.json opened as. Unless it's whole, claims can't be relied on.
-    var listState: ModuleListState { store?.state ?? .whole }
 
     // Reads the latest release of the repo the user typed and checks its files, ready for
     // install. progress hears each step as it starts, for the install dialog to show.
@@ -203,14 +162,14 @@ package final class InstalledModules {
         let manifest = prepared.files.manifest
         let id = manifest.id
         // The slot comes first, so a second install's forget can't cancel this one's approval.
-        guard busy.insert(id).inserted else { return .busy }
-        defer { busy.remove(id) }
+        guard lists.busy.insert(id).inserted else { return .busy }
+        defer { lists.busy.remove(id) }
         let store = await openedStore()
         guard store.state != .closed else { return .couldntSave }
-        await waitForDevList()
+        await lists.devOpening?.value
         await removing[id]?.value
         if let refusal = taken(prepared, in: store) { return refusal }
-        await core.forget(id, keepingStorage: store.state == .lost || devListState() == .lost)
+        await core.forget(id, keepingStorage: lists.isLost)
         // The entry an install asks with has no folder yet, and never starts.
         let entry = ModuleEntry(
             manifest: manifest, folder: "", codeSha256: prepared.files.codeSha256,
@@ -228,6 +187,7 @@ package final class InstalledModules {
         case .failure(let refusal): return refusal
         case .success(let name): folder = name
         }
+        filesStaged()
         if let refusal = taken(prepared, in: store) {
             // No record names the version folder that's just gone in, so it goes again.
             if !store.modules.contains(where: { $0.id == id }) {
@@ -246,7 +206,7 @@ package final class InstalledModules {
         // list only shows it, and the module only gets what the user allowed, once the file
         // names it.
         let saved = await saveRecord(store.modules + [module], for: id, in: store) { [self] in
-            modules = store.modules
+            lists.installed = store.modules
             core.allow(entry, choice: choice)
         }
         guard saved else {
@@ -256,7 +216,7 @@ package final class InstalledModules {
             if store.modules.contains(where: { $0.id == id }) {
                 save(store.modules.filter { $0.id != id }, in: store)
             }
-            modules = store.modules
+            lists.installed = store.modules
             return .couldntSave
         }
         log("\(id): Installed \(manifest.version.text) from \(prepared.source.shown).")
@@ -274,18 +234,20 @@ package final class InstalledModules {
     // reads its manifest. True when the Remove went ahead.
     @discardableResult
     package func remove(_ id: String) -> Bool {
-        if let store, !saving.contains(id), store.held.contains(where: { $0.id == id }) {
+        if let store = lists.installedStore, !lists.saving.contains(id),
+            store.held.contains(where: { $0.id == id })
+        {
             let written = tracked(store.removeHeld(id))
-            held = store.held
-            forget(id, after: written) { [self] in held = store.held }
+            lists.heldInstalled = store.held
+            forget(id, after: written) { [self] in lists.heldInstalled = store.held }
             return true
         }
-        guard let store, !saving.contains(id),
+        guard let store = lists.installedStore, !lists.saving.contains(id),
             let module = modules.first(where: { $0.id == id }),
             let index = store.modules.firstIndex(where: { $0.id == id })
         else { return false }
         let written = save(store.modules.filter { $0.id != id }, in: store)
-        modules = store.modules
+        lists.installed = store.modules
         updates[id] = nil
         heldIncompatible[id] = nil
         forget(id, after: written) { [self] in putBack(module, at: index, in: store) }
@@ -297,12 +259,12 @@ package final class InstalledModules {
     private func forget(
         _ id: String, after written: Task<Bool, Never>, undo: @escaping @MainActor () -> Void
     ) {
-        removals[id, default: 0] += 1
+        lists.removals[id, default: 0] += 1
         let previous = removing[id]
         let work = Task {
             defer {
-                removals[id, default: 1] -= 1
-                if removals[id] == 0 { removals[id] = nil }
+                lists.removals[id, default: 1] -= 1
+                if lists.removals[id] == 0 { lists.removals[id] = nil }
             }
             await previous?.value
             guard await written.value else {
@@ -374,11 +336,11 @@ package final class InstalledModules {
     package func update(_ id: String) async -> InstallRefusal? {
         // Another operation on the module is running, which the row says rather than doing
         // nothing.
-        guard busy.insert(id).inserted else {
+        guard lists.busy.insert(id).inserted else {
             guard let module = installed(id) else { return .busy }
             return failed(.busy, module)
         }
-        defer { busy.remove(id) }
+        defer { lists.busy.remove(id) }
         let store = await openedStore()
         guard let module = installed(id) else { return .cancelled }
         let old = module.current.version
@@ -507,8 +469,8 @@ package final class InstalledModules {
     // version before. Both folders stay, so Update can go forward again, and the row offers the
     // version it left.
     package func goBack(_ id: String) async -> InstallRefusal? {
-        guard busy.insert(id).inserted else { return .busy }
-        defer { busy.remove(id) }
+        guard lists.busy.insert(id).inserted else { return .busy }
+        defer { lists.busy.remove(id) }
         let store = await openedStore()
         guard let module = installed(id), let previous = module.olderVersion else {
             return .cancelled
@@ -666,7 +628,7 @@ package final class InstalledModules {
                         LogRecord(
                             .moduleUpdates, .warning, fault: .outside,
                             "Bifrost couldn't look for updates of your modules.", why: reason,
-                            next: "Bifrost tries again by itself."))
+                            next: LogRecord.retrying))
                 }
             }
             updates[id] = state
@@ -709,8 +671,10 @@ package final class InstalledModules {
     // check to try again.
     private func pin(_ module: InstalledModule, to repoID: Int) async {
         let id = module.id
-        guard let store, installed(id) == module, busy.insert(id).inserted else { return }
-        defer { busy.remove(id) }
+        guard let store = lists.installedStore, installed(id) == module,
+            lists.busy.insert(id).inserted
+        else { return }
+        defer { lists.busy.remove(id) }
         var pinned = module
         pinned.repoID = repoID
         _ = await swapRecord(module, for: pinned, in: store)
@@ -878,7 +842,7 @@ package final class InstalledModules {
     ) async -> Bool {
         let list = store.modules.map { $0.id == old.id ? new : $0 }
         let saved = await saveRecord(list, for: old.id, in: store) { [self] in
-            modules = modules.map { $0.id == old.id ? new : $0 }
+            lists.installed = lists.installed.map { $0.id == old.id ? new : $0 }
             if let allowing { core.allow(allowing.entry, choice: allowing.choice) }
         }
         guard saved else {
@@ -888,7 +852,7 @@ package final class InstalledModules {
                 save(store.modules.map { $0.id == old.id ? old : $0 }, in: store)
             }
             // Another operation may have copied the unsaved form while the save ran.
-            modules = modules.map { $0.id == old.id ? old : $0 }
+            lists.installed = lists.installed.map { $0.id == old.id ? old : $0 }
             return false
         }
         return true
@@ -933,8 +897,8 @@ package final class InstalledModules {
             store.modules.first { $0.id == id }
             ?? store.modules.first { Self.sameRepo($0.source, prepared.source) }
         if let installed { return .alreadyInstalled(installed.id) }
-        if isDevListed(id) { return .load(.duplicate(id)) }
-        return devListState() == .closed ? .load(.loadedListUnreadable) : nil
+        if lists.isDevSaved(id) { return .load(.duplicate(id)) }
+        return lists.devState == .closed ? .load(.loadedListUnreadable) : nil
     }
 
     private static func sameRepo(_ one: InstallSource, _ other: InstallSource) -> Bool {
@@ -990,8 +954,8 @@ package final class InstalledModules {
         landed: @escaping @MainActor () -> Void = {}
     ) async -> Bool {
         guard !stopped else { return false }
-        saving.insert(id)
-        defer { saving.remove(id) }
+        lists.saving.insert(id)
+        defer { lists.saving.remove(id) }
         let written = save(list, in: store)
         let work = Task {
             guard await written.value else { return false }
@@ -1012,23 +976,23 @@ package final class InstalledModules {
         var list = store.modules
         list.insert(module, at: min(index, list.count))
         save(list, in: store)
-        modules = store.modules
+        lists.installed = store.modules
     }
 
     private func opened(_ store: InstalledModuleStore) {
-        guard self.store == nil else { return }
-        self.store = store
-        modules = store.modules
-        held = store.held
+        guard lists.installedStore == nil else { return }
+        lists.installedStore = store
+        lists.installed = store.modules
+        lists.heldInstalled = store.held
         for case .incompatible(let incompatibility) in held.map(\.why) {
             note(incompatibility, isUpdate: false)
         }
     }
 
     private func openedStore() async -> InstalledModuleStore {
-        if let store { return store }
+        if let store = lists.installedStore { return store }
         let store = await opening.value
         opened(store)
-        return self.store ?? store
+        return lists.installedStore ?? store
     }
 }

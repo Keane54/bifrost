@@ -55,8 +55,7 @@ struct ChatTerminalsTests {
         await waitUntil { seen.waiting }
         registry.start()
         _ = try await found.value
-        #expect(seen.checked?.view == view)
-        #expect(seen.checked?.directory == "/tmp")
+        expectEqual(seen.checked?.view, view)
     }
 
     // A stack, a tab change and a tear-back keep the terminal, its PTY and its one attach.
@@ -68,7 +67,7 @@ struct ChatTerminalsTests {
         let terminal = try chat.terminal()
         let pid = try #require(chat.ptys.list().first?.pid)
         chat.model.apply(.stack(frame, onto: other))
-        #expect(chat.model.layout.frames.count == 1)
+        expectEqual(chat.model.layout.frames.count, 1)
         chat.model.apply(.activate(panel("watchlist")))
         #expect(!terminal.state.metal)
         chat.model.apply(.activate(chat.panel()))
@@ -76,8 +75,8 @@ struct ChatTerminalsTests {
         #expect(terminal.view.window === chat.window)
         // A new attach closes the old one first, in the same turn: no close went.
         #expect(chat.spawner.log.signals.isEmpty)
-        #expect(chat.ptys.list().map(\.pid) == [pid])
-        #expect(chat.attachLines == ["FAKE ATTACH 5a0e0001"])
+        expectEqual(chat.ptys.list().map(\.pid), [pid])
+        expectEqual(chat.attachLines, ["FAKE ATTACH 5a0e0001"])
         #expect(terminal.state.attached)
         await chat.close()
     }
@@ -92,7 +91,7 @@ struct ChatTerminalsTests {
         chat.open()
         try #require(await chat.waitForAttach())
         let first = try chat.terminal()
-        #expect(attached.sessions == [FakeSession.first])
+        expectEqual(attached.sessions, [FakeSession.first])
         let child = try #require(chat.ptys.list().first?.pid)
         chat.model.apply(.close(chat.panel()))
         #expect(chat.chats.terminal(FakeSession.first) == nil)
@@ -151,7 +150,7 @@ struct ChatTerminalsTests {
         // The reattach closed the old attach before its spawn. The window still shows the
         // session, so the attached chats keep it until the close.
         let old = try #require(chat.spawner.log.pids.first)
-        #expect(chat.spawner.log.signals.map(\.pid) == [old])
+        expectEqual(chat.spawner.log.signals.map(\.pid), [old])
         #expect(chat.chats.attachedChats.contains(FakeSession.first))
         chat.model.apply(.close(chat.panel()))
         #expect(chat.chats.terminal(FakeSession.first) == nil)
@@ -159,8 +158,8 @@ struct ChatTerminalsTests {
         reattach.open()
         await waitUntil { chat.spawner.log.signals.count == 2 }
         let log = chat.spawner.log
-        #expect(log.pids.count == 2)
-        #expect(log.signals.map(\.pid) == log.pids)
+        expectEqual(log.pids.count, 2)
+        expectEqual(log.signals.map(\.pid), log.pids)
         #expect(log.signals.allSatisfy { $0.signal == .hangup })
         #expect(chat.ptys.list().isEmpty)
         await waitUntil { log.pids.allSatisfy { kill($0, 0) != 0 } }
@@ -190,7 +189,7 @@ struct ChatTerminalsTests {
         chat.sync(loaded: false)
         let newer = try chat.terminal()
         #expect(!newer.state.attached)
-        #expect(newer.state.note == AttachRefusal.waitingForList.message)
+        expectEqual(newer.state.note, AttachRefusal.waitingForList.message)
         reattach.open()
         await waitUntil { chat.spawner.log.signals.count == 2 }
         #expect(chat.ptys.list().isEmpty)
@@ -199,11 +198,11 @@ struct ChatTerminalsTests {
         chat.sync()
         await waitUntil { newer.state.attached }
         let log = chat.spawner.log
-        #expect(log.pids.count == 3)
-        #expect(chat.ptys.list().map(\.pid) == [log.pids[2]])
-        #expect(log.signals.map(\.pid) == closed)
+        expectEqual(log.pids.count, 3)
+        expectEqual(chat.ptys.list().map(\.pid), [log.pids[2]])
+        expectEqual(log.signals.map(\.pid), closed)
         await waitUntil { closed.allSatisfy { kill($0, 0) != 0 } }
-        #expect(kill(log.pids[2], 0) == 0)
+        expectEqual(kill(log.pids[2], 0), 0)
         await chat.close()
     }
 
@@ -225,8 +224,8 @@ struct ChatTerminalsTests {
         await waitUntil { chat.spawner.log.signals.count == 1 }
         let log = chat.spawner.log
         try #require(log.pids.count == 1)
-        #expect(log.signals.map(\.pid) == log.pids)
-        #expect(log.signals.first?.signal == .hangup)
+        expectEqual(log.signals.map(\.pid), log.pids)
+        expectEqual(log.signals.first?.signal, .hangup)
         #expect(chat.ptys.list().isEmpty)
         #expect(await waitUntil { kill(log.pids[0], 0) != 0 }, "The new child did not end.")
         #expect(!terminal.state.attached)
@@ -274,10 +273,10 @@ struct ChatTerminalsTests {
         let log = chat.spawner.log
         try #require(log.pids.count == 2)
         let old = try #require(log.pids.first { $0 != kept })
-        #expect(log.signals.map(\.pid) == [old])
-        #expect(chat.ptys.list().map(\.pid) == [kept])
+        expectEqual(log.signals.map(\.pid), [old])
+        expectEqual(chat.ptys.list().map(\.pid), [kept])
         #expect(await waitUntil { kill(old, 0) != 0 }, "The old child did not end.")
-        #expect(kill(kept, 0) == 0)
+        expectEqual(kill(kept, 0), 0)
         #expect(newer.state.attached)
         #expect(!newer.state.ended)
         await waitUntil { chat.window.firstResponder === newer.view }
@@ -303,7 +302,7 @@ struct ChatTerminalsTests {
         await waitUntil {
                 first.state.note == ChatTerminal.giveUpText
             }
-        #expect(chat.attachLines.count == 4)
+        expectEqual(chat.attachLines.count, 4)
         chat.model.apply(.close(chat.panel()))
         chat.open()
         let second = try chat.terminal()
@@ -311,7 +310,7 @@ struct ChatTerminalsTests {
         await waitUntil {
                 second.state.note == ChatTerminal.giveUpText
             }
-        #expect(chat.attachLines.count == 5)
+        expectEqual(chat.attachLines.count, 5)
         #expect(second.state.blocked)
         await chat.close()
     }
@@ -330,9 +329,9 @@ struct ChatTerminalsTests {
         try #require(await chat.waitForAttach())
         try #require(await chat.waitForAttach(FakeSession.second))
         let children = chat.ptys.list().map(\.pid)
-        #expect(children.count == 2)
+        expectEqual(children.count, 2)
         let bodies = try [chat.terminal().body, chat.terminal(FakeSession.second).body]
-        #expect(chat.chats.attachedChats.sessions == [FakeSession.first, FakeSession.second])
+        expectEqual(chat.chats.attachedChats.sessions, [FakeSession.first, FakeSession.second])
         chat.chats.detachAll()
         #expect(chat.chats.terminal(FakeSession.first) == nil)
         #expect(chat.chats.terminal(FakeSession.second) == nil)
@@ -342,10 +341,12 @@ struct ChatTerminalsTests {
         // The reopen.
         chat.sync()
         await waitUntil { chat.attachLines.count == 4 }
-        #expect(chat.attachLines.sorted() == [
-            "FAKE ATTACH 5a0e0001", "FAKE ATTACH 5a0e0001", "FAKE ATTACH 5a0e0002",
-            "FAKE ATTACH 5a0e0002",
-        ])
+        expectEqual(
+            chat.attachLines.sorted(),
+            [
+                "FAKE ATTACH 5a0e0001", "FAKE ATTACH 5a0e0001", "FAKE ATTACH 5a0e0002",
+                "FAKE ATTACH 5a0e0002",
+            ])
         let again = try [chat.terminal(), chat.terminal(FakeSession.second)]
         #expect(again[0].body === bodies[0])
         #expect(again[1].body === bodies[1])
@@ -367,7 +368,7 @@ struct ChatTerminalsTests {
         #expect(chat.chats.focusedSession == nil)
         chat.open()
         chat.open(FakeSession.second, at: rect(650, 0, 400, 300))
-        #expect(chat.chats.sessionIds == [FakeSession.first, FakeSession.second])
+        expectEqual(chat.chats.sessionIds, [FakeSession.first, FakeSession.second])
         await waitUntil { chat.chats.focusedSession == FakeSession.second }
         _ = chat.window.makeFirstResponder(nil)
         #expect(chat.chats.focusedSession == nil)
@@ -386,12 +387,12 @@ struct ChatTerminalsTests {
         let b: SessionID = "5a0e0002-0000-4000-8000-000000000002"
         let shown = ChatView(visible: true, focused: true)
         chats.sync(open: [a], views: [a.text: shown], loaded: true)
-        #expect(chats.sessionIds == [a.text])
+        expectEqual(chats.sessionIds, [a.text])
         let first = try #require(chats.terminal(a.text))
         chats.sync(open: [a], views: [a.text: shown], loaded: true)
         #expect(chats.terminal(a.text) === first)
         chats.sync(open: [b], views: [b.text: shown], loaded: true)
-        #expect(chats.sessionIds == [b.text])
+        expectEqual(chats.sessionIds, [b.text])
         #expect(chats.terminal(a.text) == nil)
     }
 }

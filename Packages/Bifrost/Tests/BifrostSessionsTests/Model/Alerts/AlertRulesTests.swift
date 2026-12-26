@@ -14,8 +14,8 @@ private func box(_ alert: SessionAlert, _ state: SessionState) -> NewBox {
 @Suite("alert rules")
 struct AlertRulesTests {
     @Test func theLimitsAre3NotificationsAnd2Seconds() {
-        #expect(AlertRules.maxNotifications == 3)
-        #expect(AlertRules.soundGap == .seconds(2))
+        expectEqual(AlertRules.maxNotifications, 3)
+        expectEqual(AlertRules.soundGap, .seconds(2))
     }
 
     // The first update after the start has no tracks before it, so it only records them. A red
@@ -25,8 +25,8 @@ struct AlertRulesTests {
             nil, [alertRow(a, .red(.prompt, since: 5)), alertRow("x2", .none)])
         #expect(found.added.isEmpty)
         #expect(!found.soundDue)
-        #expect(found.tracks[a] == AlertTrack(needsYou: true, soundSpent: true, causeSpent: true))
-        #expect(found.tracks["x2"] == AlertTrack())
+        expectEqual(found.tracks[a], AlertTrack(needsYou: true, soundSpent: true, causeSpent: true))
+        expectEqual(found.tracks["x2"], AlertTrack())
     }
 
     @Test func aSessionThatGoesAwayLosesItsTrack() {
@@ -36,15 +36,38 @@ struct AlertRulesTests {
         #expect(next.added.isEmpty)
     }
 
+    // Fifteen agents wake their session one by one. The first end tells, as the answer may ask
+    // something, the ones between stay quiet, and the one after the last agent tells again.
+    @Test func aTurnThatEndsWhileAgentsWorkLeavesThePromptForTheRealEnd() {
+        var tracks: [String: AlertTrack] = AlertRules.newBoxes(nil, [alertRow(a, .none)]).tracks
+        func ends(_ state: SessionActivity.State, at: Int, prompt: Int) -> Int {
+            tracks = AlertRules.newBoxes(tracks, [alertRow(a, .none, state: .working)]).tracks
+            var row = alertRow(a, .yellow(since: at))
+            row.personPrompt = prompt
+            row.activity.state = state
+            let found = AlertRules.newBoxes(tracks, [row])
+            tracks = found.tracks
+            return found.added.count
+        }
+        expectEqual(ends(.waitingForAgents, at: 10, prompt: 5), 1)
+        for turn in 1...14 { expectEqual(ends(.waitingForAgents, at: 10 + turn, prompt: 5), 0) }
+        expectEqual(ends(.finished, at: 30, prompt: 5), 1)
+        expectEqual(ends(.finished, at: 31, prompt: 5), 0)
+        expectEqual(ends(.waitingForAgents, at: 32, prompt: 5), 0)
+        // A prompt while the agents work counts by itself.
+        expectEqual(ends(.waitingForAgents, at: 41, prompt: 40), 1)
+        expectEqual(ends(.finished, at: 42, prompt: 40), 1)
+    }
+
     // A change of the time, of the colour or of the cause is not a new box in one requirement.
     @Test func aChangeOfTheBoxIsNotANewBoxUntilTheSessionWorks() {
         let previous = AlertRules.newBoxes(nil, [alertRow(a, .yellow(since: 1000))]).tracks
         func added(_ rows: [SessionRow]) -> Int { AlertRules.newBoxes(previous, rows).added.count }
-        #expect(added([alertRow(a, .yellow(since: 2000))]) == 0)
-        #expect(added([alertRow(a, .red(.escalated, since: 1000))]) == 0)
-        #expect(added([alertRow(a, .none)]) == 0)
-        #expect(added([alertRow(a, .yellow(since: 2000), state: .working)]) == 1)
-        #expect(added([alertRow(a, .yellow(since: 2000), busyAt: 50)]) == 1)
+        expectEqual(added([alertRow(a, .yellow(since: 2000))]), 0)
+        expectEqual(added([alertRow(a, .red(.escalated, since: 1000))]), 0)
+        expectEqual(added([alertRow(a, .none)]), 0)
+        expectEqual(added([alertRow(a, .yellow(since: 2000), state: .working)]), 1)
+        expectEqual(added([alertRow(a, .yellow(since: 2000), busyAt: 50)]), 1)
     }
 
     // The session list keeps a live session busy while its background agents or tasks run, long
@@ -64,10 +87,10 @@ struct AlertRulesTests {
             func added(_ next: SessionRow) -> Int {
                 AlertRules.newBoxes(previous, [next]).added.count
             }
-            #expect(added(row(live: live, state: .working)) == 1)
-            #expect(added(row(live: live, busy: true)) == (live ? 0 : 1))
-            #expect(added(row(live: live, busyAt: 50)) == (live ? 0 : 1))
-            #expect(added(row(live: live)) == 0)
+            expectEqual(added(row(live: live, state: .working)), 1)
+            expectEqual(added(row(live: live, busy: true)), (live ? 0 : 1))
+            expectEqual(added(row(live: live, busyAt: 50)), (live ? 0 : 1))
+            expectEqual(added(row(live: live)), 0)
         }
         let busy = AlertRules.newBoxes(nil, [row(live: false, busy: true)]).tracks
         let again = AlertRules.newBoxes(busy, [row(live: false, busy: true, busyAt: 50)])
@@ -90,7 +113,7 @@ struct AlertRulesTests {
         let worked = AlertRules.newBoxes(quiet.tracks, [row(.none, prompt: 1, state: .working)])
         let prompted = AlertRules.newBoxes(
             worked.tracks, [row(.red(.escalated, since: 20), prompt: 1)])
-        #expect(prompted.added.map(\.alert) == [.red(.escalated, since: 20)])
+        expectEqual(prompted.added.map(\.alert), [.red(.escalated, since: 20)])
         #expect(prompted.soundDue)
     }
 
@@ -100,13 +123,13 @@ struct AlertRulesTests {
     @Test func aPromptOrAnErrorAlertsOnceInARequirementAfterAYellowBox() {
         let first = AlertRules.newBoxes(nil, [alertRow(a, .none)])
         let yellow = AlertRules.newBoxes(first.tracks, [alertRow(a, .yellow(since: 1))])
-        #expect(yellow.added.count == 1)
+        expectEqual(yellow.added.count, 1)
         #expect(!yellow.soundDue)
         let red = AlertRules.newBoxes(yellow.tracks, [alertRow(a, .red(.escalated, since: 9))])
         #expect(red.added.isEmpty)
         #expect(red.soundDue)
         let prompt = AlertRules.newBoxes(red.tracks, [alertRow(a, .red(.prompt, since: 10))])
-        #expect(prompt.added.map(\.alert) == [.red(.prompt, since: 10)])
+        expectEqual(prompt.added.map(\.alert), [.red(.prompt, since: 10)])
         #expect(prompt.soundDue)
         let error = AlertRules.newBoxes(
             prompt.tracks, [alertRow(a, .red(.error, since: 11), state: .error)])
@@ -129,7 +152,7 @@ struct AlertRulesTests {
         #expect(escalated.added.isEmpty)
         #expect(!escalated.soundDue)
         let error = AlertRules.newBoxes(escalated.tracks, [row(.red(.error, since: 10))])
-        #expect(error.added.map(\.alert) == [.red(.error, since: 10)])
+        expectEqual(error.added.map(\.alert), [.red(.error, since: 10)])
         #expect(error.soundDue)
     }
 
@@ -138,7 +161,7 @@ struct AlertRulesTests {
     @Test func aPromptBoxThatClearsAndComesBackGivesOneAlert() {
         let first = AlertRules.newBoxes(nil, [alertRow(a, .none)])
         let prompt = AlertRules.newBoxes(first.tracks, [alertRow(a, .red(.prompt, since: 1))])
-        #expect(prompt.added.count == 1)
+        expectEqual(prompt.added.count, 1)
         #expect(prompt.soundDue)
         let cleared = AlertRules.newBoxes(prompt.tracks, [alertRow(a, .none)])
         let back = AlertRules.newBoxes(cleared.tracks, [alertRow(a, .red(.prompt, since: 5))])
@@ -154,28 +177,43 @@ struct AlertRulesTests {
             alertRow($0, .red(.prompt, since: 7), name: "n\($0.suffix(1))")
         }
         let found = AlertRules.newBoxes(previous, rows)
-        #expect(found.added.map(\.sessionId) == ids.reversed())
-        #expect(
-            found.added.first
-                == NewBox(
-                    sessionId: ids[2], name: "n2", alert: .red(.prompt, since: 7),
-                    state: .needsYou))
+        expectEqual(found.added.map(\.sessionId), ids.reversed())
+        expectEqual(
+            found.added.first,
+            NewBox(
+                sessionId: ids[2], name: "n2", alert: .red(.prompt, since: 7),
+                state: .needsYou))
     }
 
     @Test func theTextsOfAYellowBoxARedBoxAndAnError() {
         let yellow = AlertRules.text(box(.yellow(since: 1), .idle))
-        #expect(yellow.title == "bifrost-test-a")
-        #expect(yellow.body == "Claude finished its turn.")
+        expectEqual(yellow.title, "bifrost-test-a")
+        expectEqual(yellow.body, "Finished")
         let red = AlertRules.text(box(.red(.prompt, since: 1), .needsYou))
-        #expect(red.body == "Claude needs you.")
-        #expect(
-            AlertRules.text(box(.red(.error, since: 1), .error)).body
-                == "The session stopped with an error.")
+        expectEqual(red.body, "Requires attention")
+        expectEqual(
+            AlertRules.text(box(.red(.error, since: 1), .error)).body,
+            "Error")
+    }
+
+    // The words are those of the row, and never what the session asks.
+    @Test func theTextOfAPromptSaysWhatItIs() {
+        func body(_ state: SessionActivity.State) -> String? {
+            var row = alertRow(a, .none)
+            let previous = AlertRules.newBoxes(nil, [row]).tracks
+            row.alert = .red(state == .finished ? .escalated : .prompt, since: 1)
+            row.activity = SessionActivity(
+                state: state, request: .questions([SessionQuestion("Ship it now?")]))
+            return AlertRules.newBoxes(previous, [row]).added.first.map(AlertRules.text)?.body
+        }
+        expectEqual(body(.question), "Question")
+        expectEqual(body(.approval), "Requires approval")
+        expectEqual(body(.finished), "Requires attention")
     }
 
     @Test func theSummaryNamesTheNumberOfSessions() {
         let summary = AlertRules.summary(count: 8)
-        #expect(summary.title == "Bifrost")
-        #expect(summary.body == "8 sessions need you.")
+        expectEqual(summary.title, "Bifrost")
+        expectEqual(summary.body, "8 sessions require attention")
     }
 }

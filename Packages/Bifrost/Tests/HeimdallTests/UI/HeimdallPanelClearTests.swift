@@ -68,13 +68,13 @@ extension HeimdallPanelTests {
     // The offer shows the approved texts word for word, with the module's id and where it came
     // from under the heading, and the folder as the panel shows it.
     @Test func theClearOfferShowsItsTexts() async throws {
-        #expect(ClearDataView.heading("Ideas") == "Clear Ideas's stored data?")
-        #expect(
-            ClearDataView.intro("Ideas")
-                == "Ideas may have saved messages from Slack. Clearing deletes everything it "
+        expectEqual(ClearDataView.heading("Ideas"), "Clear Ideas's stored data?")
+        expectEqual(
+            ClearDataView.intro("Ideas"),
+            "Ideas may have saved messages from Slack. Clearing deletes everything it "
                 + "stored, settings included.")
-        #expect(ClearDataView.keep == "Keep")
-        #expect(ClearDataView.clear == "Clear data")
+        expectEqual(ClearDataView.keep, "Keep")
+        expectEqual(ClearDataView.clear, "Clear data")
         let rig = ClearPanel()
         defer { rig.end() }
         let shown = ShownBlocks([])
@@ -105,11 +105,11 @@ extension HeimdallPanelTests {
             shown.element(ClearDataView.keep) != nil && rig.panels.seenItem == first
         }
         #expect(try #require(shown.element(ClearDataView.clear)).press())
-        #expect(rig.desk.current?.id == first)
+        expectEqual(rig.desk.current?.id, first)
         rig.clock.advance(by: HeimdallPanels.settle)
         _ = shown.window.performKeyEquivalent(with: try returnKey(in: shown.window))
         await shown.render { true }
-        #expect(rig.desk.current?.id == first)
+        expectEqual(rig.desk.current?.id, first)
         #expect(try #require(shown.element(ClearDataView.keep)).press())
         #expect(rig.desk.current == nil)
         #expect(!(await ended(kept)))

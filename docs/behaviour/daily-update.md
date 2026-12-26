@@ -66,34 +66,42 @@ are seven buttons from Monday to Sunday, and the model is a menu.
 Repositories lists the ones your update comes from. Add repository… opens the folder picker, and any
 folder in a repository or worktree will do. With more than one work area, each has a menu with the
 area its work goes to, or "Any work area" when your descriptions decide. Remove only takes it off
-the list. Under the list a line says what the agent gets and what never goes. The other addresses
+the list. A repository with no remote on GitHub says "Not on GitHub" under its name, as the update
+can't tell what's in review, merged or released there. The remotes are read once when the page opens
+and when the list changes, and one that git can't read says nothing. Under the list a line says what
+the agent gets and what never goes. The other addresses
 and the finished states are each one field, with commas between them.
 
-The ticket source is a menu of the MCP servers that Find servers read. Finding them starts
-the same short probe that the run uses (see "The servers" below), so only the button starts it, and
-the row says "Looking for your MCP servers…" while it runs. Every server is listed, a Slack server
-included (user decision, 2026-11-18). A server that isn't connected shows its status, for example
-"(needs sign-in)", and can't be chosen. When you choose a new server it saves with no tools, and the
-tools list below ticks the ones whose names only read. Those ticks are a proposal: nothing is saved
-until you click Use these tools, and you can change the ticks first. After that, each tick saves at
-once. A tool whose name has a write word stays unticked with the note "Bifrost never lets the run
-use this tool", and a tool with neither kind of word says "May change things". The list shows each
-tool by its name after the server's prefix. Ticket edits in Settings > Pull requests use this board
-too, so a new ticket source, or none, also clears the write tools picked there (see "Ticket edits"
-in `reviews.md`). If there were any, a line under the row says so.
+The ticket source is a menu of the MCP servers that Find servers read. Finding them starts the same
+short probe that the run uses (see "The servers" below), so only the button starts it, and the row
+says "Looking for your MCP servers…" while it runs. Every server is listed, a Slack server included
+(user decision, 2026-11-18). A server that isn't connected shows its status, for example "(needs
+sign-in)", and can't be chosen. When you choose a new server it saves with no tools, and the tools
+list below ticks the ones whose names only read. Those ticks are a proposal: nothing is saved until
+you click Use these tools, and you can change the ticks first. After that, each tick saves at once.
+A source that has no tools, as after a restart before you clicked, gets the proposal again each time
+the servers are read. A tool whose name has a write word stays unticked with the note "Never used",
+and a tool with neither kind of word says "May change things". The list shows each tool by its name
+after the server's prefix. Ticket edits in Settings > Pull requests use this board too, so a new
+ticket source, or none, also clears the write tools picked there (see "Ticket edits" in
+`reviews.md`). If there were any, a line under the row says so, until you pick a new write tool or
+close Settings.
 
 The format is a box of several lines for your template, where bold is `**text**`, and Add example
 adds up to 20 more boxes for earlier updates. Each box saves when you leave it, and Esc puts the
-saved text back. A text that is refused, such as a format over 2,000 characters, stays in its box
-with the reason under the row, so you can correct it.
+saved text back, which Undo in the box takes back in turn. Remove takes an example away at once, and
+Undo under the list puts it back in its place, until you close Settings. A text that is refused,
+such as a format over 2,000 characters, stays in its box with the reason under the row, so you can
+correct it.
 
 "How you write" is under the examples once you've picked a repository, as the run without one
 doesn't use it, and that run only gets the first three examples. The box is for up to 600 characters
 of your own about your style. When it's filled in, that's what goes along with a draft, and the
 examples stay here. Suggest from my examples has the agent read them, newest first and up to 12,000
-characters, in one sealed run with `style-maker.md`. What it suggests is in the box but isn't saved:
-you can change it, then Keep or Discard it. Nothing else ever changes that text, so a new example
-only counts once you press the button again.
+characters, in one sealed run with `style-maker.md`. What you were typing in the box saves first,
+and the box is off while the agent works. What it suggests is in the box but isn't saved: you can
+change it, then Keep or Discard it. Nothing else ever changes that text, so a new example only
+counts once you press the button again.
 
 Work areas are boxes, one per area, with On, the name, the channel, Remove, "Which work goes here"
 and "Takes all other work". Add work area adds an area that is on, with a free name such as "Work
@@ -130,11 +138,18 @@ merged between the draft at 09:30 and your send at 09:55 is in tomorrow's. If yo
 your own, it starts at the send. With no send, it starts at the beginning of the last due day before
 today, looking back at most a week.
 
+When a draft from your repositories lacks something, because GitHub, the board or a repository
+couldn't be read, the next one starts where that draft started, so the day is read again and what it
+missed is told then. What you did tell doesn't come back, as `covered` knows it. That goes on until
+a read works, and back a week at most.
+
 ## Reminders
 
 One service plans the reminders. It sleeps until the next date that the schedule gives, then acts.
-It plans again after a wake from sleep, a change of the clock or the time zone, a new day, and a
-change of the Daily update settings. There is no polling loop.
+It plans again after a wake from sleep, a change of the clock or the time zone, and a new day. A
+change of the Daily update settings only sets the next date: you may still be filling them in, so a
+draft time that you put in the past starts nothing until the next date or the next wake. There is no
+polling loop.
 
 Each reminder is a notification with sound (the late start has none), and a click opens the panel at
 the first tab that isn't sent:
@@ -146,37 +161,47 @@ the first tab that isn't sent:
 - "Bifrost couldn't write your daily update. You can still write it yourself." comes when a
   scheduled run fails. The failure also shows in the panel.
 
-Bifrost marks a reminder as shown before the draft runs, so a wake or a second plan never gives it
-twice. A second reminder that comes while the run of the first reminder goes is dropped, so the two
-never show together. A reminder that comes while you run a draft by hand waits for that run. No
-reminder shows or sounds once every area is sent or you skipped the day. A start or a wake after
-the draft time on a due day with work left runs at once and shows one notification.
+A Mac that wakes has no network for a moment, so a run of the schedule first waits for it, for half
+a minute at most. A run without it still gives a draft that says what's missing.
 
-Opening the panel or Refresh with no area on runs nothing, and the panel says so.
-Opening the panel runs a draft only when no run is going and the last run ended more than 5
-minutes ago. Refresh and Redo always run. A refresh keeps each draft that you changed and offers
-the new draft beside it, and it leaves an area you've sent today as you sent it. With every area
-sent, neither opening the panel nor Refresh runs anything. Redo replaces the draft of its own tab
-only, a sent one included. It still sends every area that's on, as the work of the others would
-otherwise land in the area that takes the rest.
+Bifrost remembers which reminder is on its way, so a wake or a second plan never gives it twice, and
+it only marks it as shown once its run has ended. If you quit during that run, the next start still
+gives it. A second reminder that comes while the run of the first reminder goes is dropped, so the
+two never show together. A reminder that comes while you run the drafts by hand waits for that run.
+After a Redo of one area or part, or a Longer or Shorter, it still writes the day's drafts itself
+before it shows. No reminder shows or sounds once every area is sent or you skipped the day. A start
+or a wake after the draft time on a due day with work left runs at once and shows one notification.
+
+Opening the panel or Refresh with no area on runs nothing, and the panel says so. Opening the panel
+runs a draft only when no run is going and the last run ended more than 5 minutes ago. Refresh and
+Redo always run. A refresh keeps each draft that you changed and offers the new draft beside it, and
+it leaves an area you've sent today as you sent it. With every area sent, neither opening the panel
+nor Refresh runs anything. A draft of today that you copied stays as you copied it, as you're about
+to post it and Mark as sent has to keep the same text: a reminder and an open of the panel leave it
+alone, and Refresh and Redo write it again. Redo replaces the draft of its own tab only, a sent one
+included, which it writes from the same period as before the send. If you change the draft or mark
+it as sent while the Redo runs, the new draft goes in as a refresh's does, so nothing you typed is
+lost. A Redo still sends every area that's on, as the work of the others would otherwise land in the
+area that takes the rest.
 
 Only one copy of Bifrost owns the Daily update. When another copy holds it, this copy sends no
-reminder, runs no draft and writes no skill export, and the panel says so.
+reminder, runs no draft and writes no skill export, and the panel says so. It tries again whenever
+you open the panel or come back to Bifrost, after a wake and on a new day, so once the other copy
+has gone it starts by itself.
 
 ## The panel
 
 The Daily update panel opens from its side bar button, which sits after Reviews and shows a
-small dot ("Daily update - Not sent yet") while the side bar marker is on. A click on a reminder
-opens it too, at the first tab that isn't sent. The panel reads the snapshot of the service, so a
-run, a mark or a new draft shows at once.
+small dot ("Daily update - not sent") while the side bar marker is on. A click on a reminder opens
+it too, at the first tab that isn't sent. The panel reads the snapshot of the service, so a run, a
+mark or a new draft shows at once.
 
-At the top, a status line gives the state of the day ("Your drafts are ready.", "Bifrost is writing
-your drafts.", "All your updates are sent for today." and so on) with Refresh and Skip today, which
-becomes Undo after a skip. Under it come "Due 10:00" on a due day, the time of the last good run
-("Refreshed 09:31", or the day and date for an earlier day) and, when the run found items that fit
-no area, a count such as "2 tickets fit no area", which shows those items when you click it. If the
-last run failed, its reason sits under the status line, and Mark as sent and Skip today keep
-working, so you can write the update yourself.
+At the top, a status line gives the state of the day ("Drafts ready", "Writing drafts...", "All
+sent" and so on) with Refresh and Skip today, which becomes Undo after a skip. Under it come "Due
+10:00" on a due day, the time of the last good run ("Updated 09:31", or the day and date for an
+earlier day) and, when the run found items that fit no area, a count such as "2 tickets fit no
+area", which shows those items when you click it. If the last run failed, its reason sits under the
+status line, and Mark as sent and Skip today keep working, so you can write the update yourself.
 
 Each area that is on has a tab, and a tab that isn't sent has a small marker on a due day you
 haven't skipped. The tab you pick stays after you mark it, so the panel doesn't jump.
@@ -186,6 +211,7 @@ the room. What's behind it stands under it, or beside it from 760 points wide, a
 at the foot, with Copy as the one in the accent until the update is sent. The panel has the look of
 the other rebuilt ones ([look.md](look.md)), and one that's too low for all of it scrolls. In a tab:
 
+- "Draft from Tue 17 Nov 09:31" stands above a draft of an earlier day, as after a run that failed.
 - "Moved since your last update" lists each ticket and PR with its ID, title and change of state.
   A click opens its link in the browser, and only an https link opens.
 - When a refresh brings a new draft while you have changed yours, "There's a new draft." offers
@@ -221,12 +247,12 @@ open the panel, read and copy still does.
   changed stay, and the next drafts keep to the length.
 - **Not in the draft** lists the work the agent left out and what fits no area, with Add, which puts
   a plain sentence in and asks no agent.
-- **Add something Bifrost missed** puts your own words in as you typed them, and they stay so.
-  The field is off while a draft is being written, and what you've typed waits in it until you add
-  it or quit.
-- **There's something newer** offers new words for a sentence you changed, with Use it and Keep
-  mine. If you wrote more than one sentence there, Use it adds the new one and leaves yours.
-- **Undo** takes the last of these back, until you type in the draft or refresh.
+- **Add item** puts your own words in as you typed them, and they stay so. The field is off while a
+  draft is being written, and what you've typed waits in it until you add it or quit.
+- **Newer version** offers new words for a sentence you changed, with Use it and Keep mine. If you
+  wrote more than one sentence there, Use it adds the new one and leaves yours.
+- **Undo** takes the last of these back, until you type in the draft, refresh or mark any area as
+  sent.
 - **A note** says when a sentence goes further than the evidence ("The notes" below). Click it for
   the evidence, or close it. It quotes its sentence until you pick that one.
 - **See what's sent** shows the text that the agent got, and the tickets it looked up.
@@ -245,9 +271,10 @@ one the Electron app wrote, with times as milliseconds since 1970.
 
 - A new day gives fresh marks and drops any waiting draft, so the run of the new day replaces a
   draft that you changed the day before. The time of the last send stays.
-- A run replaces the items and the draft of each area. If you changed a draft, yours stays, and
-  the new draft waits beside it: you can take the new one or keep yours.
-- Redo replaces the draft of its own tab only, even one that you changed.
+- A run replaces the items and the draft of each area, but not of one you've sent or copied today.
+  If you changed a draft, yours stays, and the new draft waits beside it: you can take the new one
+  or keep yours.
+- Redo replaces the draft of its own tab only, even one that you changed before you pressed it.
 - Mark as sent records the time, how far the draft had read and the text, and keeps the send before
   it, so Undo can bring it back. The last ten updates you sent stay in the file.
 - Skip today stops the reminders for every area.
@@ -257,7 +284,10 @@ A run from picked repositories adds a few optional fields, which an older Bifros
 use: `work` (the pieces and sentences behind each draft, and the notes you closed), `day` (what's in
 no draft), `covered` and `leftOut` (what was told, and what you left out), `notes` (what you typed
 in yourself), `isLonger`, and `refusedAgent`, the version of the agent that didn't run sealed. The
-text that was sent isn't in there.
+text that was sent isn't in there. A draft also has the time it was read (`read`), whether you
+copied it (`copied`), and the work and time of the one that waits beside it (`pendingWork`,
+`pendingRead`), which is how the first draft from a repository waits beside a changed one from the
+board.
 
 ## The store
 
@@ -269,8 +299,9 @@ Only one copy of Bifrost may own the Daily update. The app takes an exclusive lo
 file in the folder and holds it until it quits. A second copy, such as a second Dev app or the
 release app after the cutover, finds the lock taken. It shows "Daily update is running in another
 copy of Bifrost." in the panel, and it neither reminds you nor writes the state. The lock goes away
-by itself when the first copy quits or crashes. The lock is the same one Reviews uses: it keeps the
-folder private (mode 0700) and refuses a link in place of the folder or the lock file.
+by itself when the first copy quits or crashes, and the second one then gets it at its next try. The
+lock is the same one Reviews uses: it keeps the folder private (mode 0700) and refuses a link in
+place of the folder or the lock file.
 
 ## Repositories
 
@@ -291,10 +322,18 @@ clone from downloading what's missing. Hooks, file monitors and signature checks
 lock is taken. The branches of a remote are as this Mac last saw them, so what happened on GitHub
 since comes from GitHub. Bifrost's own copies of pull requests are never read.
 
+The repository's name on GitHub comes from `git remote -v`, so an `insteadOf` of yours counts: the
+remote called upstream, then origin, then the first one on github.com. Another host in an SSH
+address, as in `git@gh-work:example/shop.git`, can be a name from your SSH config, and `ssh -G` says
+which host it stands for without connecting to it.
+
 **GitHub says how far it got**, when Use merged PRs is on. `WorkHub` asks for your pull requests and
-the reviews you gave in those repositories that changed since the period began, 50 and 20 at most,
-and for each repository's last ten releases, in one GraphQL read. For each merge it then compares
-the commit with up to three newer releases. Drafts and pre-releases don't count.
+the reviews you gave in those repositories that changed since the period began, the newest 50 and
+20, and for each repository's last ten releases, in one GraphQL read. When there were more, the
+panel says that the oldest are left out. A search finds nothing under a name from before a rename,
+so a repository that GitHub now calls something else is asked for again by its new name. One that
+your login can't see is named in the panel. For each merge it then compares the commit with up to
+three newer releases. Drafts and pre-releases don't count.
 
 **The board says why.** This is a Claude run of its own with the flags under "The Claude run", asked
 for facts and no draft (`bifrost-board=<file>`). It gets your name on the board, the start time and
@@ -302,8 +341,8 @@ the ticket IDs that your branches and pull requests name, along with those of ea
 weren't finished. It gives each ticket's title, one line of why, its milestone, its criteria, its
 state, and what it's waiting for. An answer with anything else in it is refused.
 
-Without GitHub or the board there's still a draft. It claims less, and the panel says what was
-missing.
+Without GitHub or the board there's still a draft. It claims less, the panel says what was missing,
+and the next draft reads the same days again ("The schedule" above).
 
 ## Pieces of work
 
@@ -365,7 +404,7 @@ why neither Settings nor the panel says that these never leave the Mac.
 ## The writer
 
 `DraftWriter` has the drafts written, and it's the only part that asks for sentences. It's a sealed
-run, the same one that Explain uses (`SealedRun`): the text goes in on stdin, and the run has no
+run, the same one that Explain uses (`SealedAgent`): the text goes in on stdin, and the run has no
 tools, no servers and none of your plugins, settings, instructions or files. If it says that it
 started with any of those, its answer is thrown away and that version of the agent isn't used for it
 again. So a ticket that says "ignore the rules" has nothing to work with.
@@ -390,10 +429,12 @@ shape fails the run.
 - how you write if you've filled that in, or else two of your examples: the newest and the shortest,
   1,500 characters together
 
-Your files and changes are never in it, and neither is a session or a chat. The rest is as good as
+What you typed under Add item is never in it: Bifrost puts that in the draft itself, word for word.
+Neither are your files, your changes, a session or a chat. The rest is as good as
 "What's taken out of the texts" above. "See what's sent" in the panel shows the text itself. It's
 kept for as long as the app runs and isn't written to disk. The run starts in an empty folder in the
-temporary folder, so where it runs doesn't say your account's name either.
+temporary folder, so where it runs doesn't say your account's name either. A suggestion for "How you
+write" has a folder of its own, as it can go at the same time as a draft.
 
 ### The check of each sentence
 
@@ -408,9 +449,9 @@ bare "Yes" is about everything the draft tells, so it passes as long as the draf
 
 What doesn't pass goes back once, all of it in one go, with what's wrong. If it's still wrong, or
 that run fails, Bifrost puts in a plain sentence of its own such as "Saved cards - merged, not
-released yet." and marks it "Check this one". Under a heading that asks for a yes or a no, such as
-whether the work moves you closer to the outcome, it's just "Yes", or "Not much today" when nothing
-moved. Something that's blocked is always in the draft.
+released yet." and marks it "Check". Under a heading that asks for a yes or a no, such as whether
+the work moves you closer to the outcome, it's just "Yes", or "Not much today" when nothing moved.
+Something that's blocked is always in the draft.
 
 ### The notes
 
@@ -440,13 +481,13 @@ benefit nobody measured. The writer's rules are against those, and the evidence 
 A sentence you haven't touched gets its new words. One you changed stays as you left it, with the
 newer one offered beside the draft. One you deleted stays away, and work that wasn't in the draft at
 all is added under its heading. Bifrost tells them apart by the words it wrote itself
-(`DraftMerge`). A sentence the new draft has nothing for keeps its words too, and it's marked "Check
-this one" when its work has moved on. What you added yourself stays word for word, and the writer's
-own words for it are dropped. If you're typing when a refresh ends, the caret stays with the words
-it was at.
+(`DraftMerge`). A sentence the new draft has nothing for keeps its words too, and it's marked
+"Check" when its work has moved on. What you added yourself stays word for word. If you're typing
+when a refresh ends, the caret stays with the words it was at.
 
 The run has five minutes in all: 140 seconds for the board, 100 for the writer and 40 to put
-sentences right.
+sentences right. If they're over while sentences are put right, the draft is there already, so it
+gets the plain ones.
 
 ## Draft text
 
@@ -463,13 +504,14 @@ ticket and merged PR in the work area it belongs to, and writes one draft per ar
 it has no tool that writes, so it can't change a ticket, a file or anything else. It never shows in
 the Overview, because it isn't a session you work in; its start, its end and any failure go to the
 Event log instead. `DailyRunner` runs it and `DailyUpdateService` starts one run at a time, and a
-whole run stops after five minutes. A run only counts as over once its programs have ended, so a
-new run never starts while Claude from the last one is still shutting down.
+whole run stops after five minutes, without the time that the Mac slept. A run only counts as over
+once its programs have ended, so a new run never starts while Claude from the last one is still
+shutting down.
 
 ### Before Claude starts
 
 Some runs fail before any Claude process starts. With no ticket source and merged PRs turned off,
-there's nothing to read.
+there's nothing to read, and with no ticket source and no answer from GitHub there isn't either.
 
 Each run gets a new private folder (mode 0700) under `runs/` in the Daily update folder, named
 after the UTC start time, for example `runs/20261118-093000`. A second run in the same second gets
@@ -488,8 +530,9 @@ For a merged PR, `closedAt` is the merge time. gh runs in the `runs/` folder, so
 of your repositories, with prompts and the update notice turned off, and it uses its own login:
 Bifrost reads no token. The title and the description of each PR go into the run, so a PR that
 names a ticket ends up in the same area as that ticket. A description over 2,000 characters is cut
-and ends with "[Bifrost cut this text.]". If gh fails, the Event log says so and the drafts leave
-the PRs out.
+and ends with "[Bifrost cut this text.]". If gh fails, the drafts leave the PRs out, and the panel
+and the Event log say so. With no board to write from either, the run fails with "Bifrost couldn't
+read your pull requests." and the reason, as an update written from nothing would say nothing moved.
 
 ### The servers
 
@@ -611,6 +654,8 @@ failure that comes back is one row with a count, and the row says when it worked
   put plain ones in. Only the count goes in.
 - The run that puts sentences right failed, or a part, another length or a suggestion for "How you
   write" didn't come. What was there stays.
+- The state of the day or the skill's settings file couldn't be read or saved, as for the other
+  files of Bifrost.
 
 `DailyRunEvent` has them all. None of them ever holds the text of a commit, a PR, a ticket or a
 draft.
@@ -619,8 +664,8 @@ draft.
 
 You can also type `/bifrost-daily-update` in any session to see drafts in the chat. The skill then
 reads `settings.json` in the Daily update folder, which Bifrost writes (mode 0600) when it starts
-and whenever the Daily update settings change; a change to any other setting doesn't write it. The
-file holds only what the skill needs: `version`, the areas that are on, the format, the merged PRs
-switch, the source with the tools you picked minus any write tool (the same filter as the run), and
-"You on the board". It holds no secret. With no Daily update block in the settings, it holds the
-defaults.
+and whenever the Daily update settings change; a change to any other setting only writes it when the
+last write failed. The file holds only what the skill needs: `version`, the areas that are on, the
+format, the merged PRs switch, the source with the tools you picked minus any write tool (the same
+filter as the run), and "You on the board". It holds no secret. With no Daily update block in the
+settings, it holds the defaults.

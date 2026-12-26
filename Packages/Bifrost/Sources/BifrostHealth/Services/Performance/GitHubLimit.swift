@@ -43,13 +43,13 @@ package struct GitHubLimit: Sendable {
 
     // command gives the gh command at each read. The app knows the env of gh (the env of the
     // claude runs) only after it found claude, so it gives nil before that and with no claude.
-    // A read with no command gives noGH.
+    // A read with no command gives nil, as that says nothing about gh.
     package init(command: @escaping @Sendable () async -> GHCommand?) {
         self.command = command
     }
 
-    @concurrent package func read() async -> Result<GitHubPoints, GitHubLimitError> {
-        guard let gh = await command() else { return .failure(.noGH) }
+    @concurrent package func read() async -> Result<GitHubPoints, GitHubLimitError>? {
+        guard let gh = await command() else { return nil }
         let result = await gh.run(Self.arguments)
         switch result.end {
         case .exited(0):

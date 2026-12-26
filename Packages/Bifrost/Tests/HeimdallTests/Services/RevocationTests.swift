@@ -78,12 +78,12 @@ struct RevocationTests {
         try FileManager.default.createDirectory(
             at: stampFolder.appending(path: "nested"), withIntermediateDirectories: false)
         let store = await reopened(support)
-        #expect(store.record("stamped").grants.allowed == [.notify, .readUsage])
+        expectEqual(store.record("stamped").grants.allowed, [.notify, .readUsage])
         for id in ids where id != "stamped" {
             let record = store.record(id)
             #expect(record.grants.allowed.isEmpty, "\(id)")
-            #expect(
-                record.grants.removed == [.discuss, .jobs, .slackRead, .openLinks], "\(id)")
+            expectEqual(
+                record.grants.removed, [.discuss, .jobs, .slackRead, .openLinks], "\(id)")
             #expect(record.channels.isEmpty && record.hosts == nil, "\(id)")
             #expect(record.dailyCap == 50 && record.model == nil, "\(id)")
         }
@@ -103,7 +103,7 @@ struct RevocationTests {
         let store = await reopened(folder.url)
         await ended(store.update("demo") { $0.grants.set(.notify, on: false) })
         await ended(store.update("demo") { $0.grants.set(.readUsage, on: false) })
-        #expect(stamps(folder.url) == ["demo"])
+        expectEqual(stamps(folder.url), ["demo"])
         let record = await reopened(folder.url).record("demo")
         #expect(record == store.record("demo") && record.channels == ["C0123ABCD"])
         #expect(record.dailyCap == 50 && record.model == .opus)
@@ -120,7 +120,7 @@ struct RevocationTests {
         #expect(store.record("demo").grants.allowed.isEmpty)
         await ended(store.update("demo") { $0.grants.allowed = [.notify] })
         #expect(stamps(folder.url) == ["demo"] && store.taken.isEmpty)
-        #expect(await reopened(folder.url).record("demo").grants.allowed == [.notify])
+        await expectEqual(reopened(folder.url).record("demo").grants.allowed, [.notify])
     }
 
     // An Allow is on disk before its stamp is, so a stamp never vouches for a file that hasn't
@@ -136,8 +136,8 @@ struct RevocationTests {
         #expect(stamps(folder.url).isEmpty && store.taken.isEmpty)
         gate.open()
         await ended(saved)
-        #expect(stamps(folder.url) == ["demo"])
-        #expect(await reopened(folder.url).record("demo").grants.allowed == [.notify])
+        expectEqual(stamps(folder.url), ["demo"])
+        await expectEqual(reopened(folder.url).record("demo").grants.allowed, [.notify])
     }
 
     // Whatever's taken away, the services hear of it first, then the stamp goes, and only then
@@ -159,18 +159,18 @@ struct RevocationTests {
             var heard: [String]?
             let saved = store.update(
                 "demo", told: { heard = stamps(folder.url) }, edit)
-            #expect(heard == ["demo"], "\(name)")
+            expectEqual(heard, ["demo"], "\(name)")
             #expect(stamps(folder.url).isEmpty, "\(name)")
-            #expect(store.taken["demo"]?.state == .saving, "\(name)")
-            #expect(
-                try StoreText.record("demo", in: folder.url) == StoreText.json(Self.allowing),
+            expectEqual(store.taken["demo"]?.state, .saving, "\(name)")
+            try expectEqual(
+                StoreText.record("demo", in: folder.url), StoreText.json(Self.allowing),
                 "\(name)")
             #expect(
                 await reopened(folder.url).record("demo").grants.allowed.isEmpty, "\(name)")
             gate.open()
             await ended(saved)
             #expect(stamps(folder.url) == ["demo"] && store.taken.isEmpty, "\(name)")
-            #expect(await reopened(folder.url).record("demo") == store.record("demo"), "\(name)")
+            await expectEqual(reopened(folder.url).record("demo"), store.record("demo"), "\(name)")
         }
     }
 
@@ -195,12 +195,12 @@ struct RevocationTests {
             try StoreText.writeGrants(["demo": record], in: folder.url)
             let store = await HeimdallStore.open(folder: folder.url, steps: gate.steps)
             let saved = store.update("demo", edit)
-            #expect(stamps(folder.url) == (lost == nil ? ["demo"] : []), "\(name)")
-            #expect(store.taken["demo"]?.permissions == lost, "\(name)")
+            expectEqual(stamps(folder.url), (lost == nil ? ["demo"] : []), "\(name)")
+            expectEqual(store.taken["demo"]?.permissions, lost, "\(name)")
             gate.open()
             await ended(saved)
             #expect(stamps(folder.url) == ["demo"] && store.taken.isEmpty, "\(name)")
-            #expect(await reopened(folder.url).record("demo") == store.record("demo"), "\(name)")
+            await expectEqual(reopened(folder.url).record("demo"), store.record("demo"), "\(name)")
         }
     }
 
@@ -234,16 +234,16 @@ struct RevocationTests {
         gate.open()
         #expect(await waitUntil { gate.writes == 1 })
         await gate.waitUntilWriting()
-        #expect(
-            try StoreText.record("demo", in: folder.url)?.object?["grants"]?.object?["allowed"]
-                == ["notify", "read-usage"])
+        try expectEqual(
+            StoreText.record("demo", in: folder.url)?.object?["grants"]?.object?["allowed"],
+            ["notify", "read-usage"])
         #expect(stamps(folder.url).isEmpty)
-        #expect(store.taken["demo"] == .init(state: .saving, permissions: [.notify]))
+        expectEqual(store.taken["demo"], .init(state: .saving, permissions: [.notify]))
         #expect(await reopened(folder.url).record("demo").grants.allowed.isEmpty)
         gate.open()
         await ended(saved)
         #expect(stamps(folder.url) == ["demo"] && store.taken.isEmpty)
-        #expect(await reopened(folder.url).record("demo").grants.allowed == [.readUsage])
+        await expectEqual(reopened(folder.url).record("demo").grants.allowed, [.readUsage])
     }
 
     // A quit lands the write that ended and never the newest change, so a switch turned off between
@@ -278,9 +278,9 @@ struct RevocationTests {
         await gate.waitUntilWriting()
         gate.open()
         await ended(quit)
-        #expect(order.values == ["off", "quit"])
+        expectEqual(order.values, ["off", "quit"])
         #expect(stamps(folder.url).isEmpty)
-        #expect(store.taken["demo"] == .init(state: .saving, permissions: [.notify]))
+        expectEqual(store.taken["demo"], .init(state: .saving, permissions: [.notify]))
         gate.openAll()
         #expect(await waitUntil { store.taken["demo"]?.state == .unsaved })
         #expect(await reopened(folder.url).record("demo").grants.allowed.isEmpty)
@@ -299,14 +299,14 @@ struct RevocationTests {
             folder: folder.url, clock: ManualClock(), log: Recorder<StoreEvent>(),
             steps: saves.steps)
         await ended(store.update("demo") { $0.grants.set(.notify, on: false) })
-        #expect(store.taken["demo"] == .init(state: .unsaved, permissions: [.notify]))
-        #expect(store.record("demo").grants.allowed == [.readUsage])
-        #expect(try StoreText.record("demo", in: folder.url) == StoreText.json(Self.allowing))
+        expectEqual(store.taken["demo"], .init(state: .unsaved, permissions: [.notify]))
+        expectEqual(store.record("demo").grants.allowed, [.readUsage])
+        try expectEqual(StoreText.record("demo", in: folder.url), StoreText.json(Self.allowing))
         let next = await reopened(folder.url)
         #expect(next.record("demo").grants.allowed.isEmpty)
         let entries = [PermissionCase.entry("notify"), PermissionCase.entry("discuss")]
         let manifest = try ModuleManifest.parse(moduleBytes(entries: entries).manifest).get()
-        #expect(next.record("demo").grants.unapproved(in: manifest) == [.notify])
+        expectEqual(next.record("demo").grants.unapproved(in: manifest), [.notify])
     }
 
     // Stamps that couldn't be read at the open are all still there, so an answer about a module
@@ -331,12 +331,12 @@ struct RevocationTests {
         let entries = [PermissionCase.entry("notify"), PermissionCase.entry("read-usage")]
         let manifest = try ModuleManifest.parse(moduleBytes(entries: entries).manifest).get()
         await ended(store.update("demo") { $0.grants.refuse(manifest) })
-        #expect(
-            store.taken["demo"]
-                == .init(
-                    state: deletable ? .unsaved : .stuck,
-                    permissions: [.notify, .readUsage, .slackRead, .openLinks]))
-        #expect(stamps(folder.url) == (deletable ? ["notes"] : ["demo", "notes"]))
+        expectEqual(
+            store.taken["demo"],
+            .init(
+                state: deletable ? .unsaved : .stuck,
+                permissions: [.notify, .readUsage, .slackRead, .openLinks]))
+        expectEqual(stamps(folder.url), (deletable ? ["notes"] : ["demo", "notes"]))
         if deletable {
             #expect(await reopened(folder.url).record("demo").grants.allowed.isEmpty)
         }
@@ -368,12 +368,12 @@ struct RevocationTests {
             steps: saves.steps)
         try setMode(lockedMode, stampFolder)
         await ended(store.update("demo") { $0.grants.allowed = [.notify] })
-        #expect(store.taken["demo"] == .init(state: .stuck, permissions: [.notify, .discuss]))
+        expectEqual(store.taken["demo"], .init(state: .stuck, permissions: [.notify, .discuss]))
         try setMode(openMode, stampFolder)
         saves.letThrough()
         await store.retryNow()
         #expect(store.taken.isEmpty && stamps(folder.url) == ["demo"])
-        #expect(await reopened(folder.url).record("demo").grants.allowed == [.notify])
+        await expectEqual(reopened(folder.url).record("demo").grants.allowed, [.notify])
     }
 
     @Test func otherModulesKeepTheirGrants() async throws {
@@ -386,9 +386,9 @@ struct RevocationTests {
             folder: folder.url, clock: ManualClock(), log: Recorder<StoreEvent>(),
             steps: saves.steps)
         await ended(store.update("demo") { $0.grants.set(.notify, on: false) })
-        #expect(stamps(folder.url) == ["notes"])
+        expectEqual(stamps(folder.url), ["notes"])
         let next = await reopened(folder.url)
-        #expect(next.record("notes").grants.allowed == [.notify, .readUsage])
+        expectEqual(next.record("notes").grants.allowed, [.notify, .readUsage])
         #expect(next.record("demo").grants.allowed.isEmpty)
     }
 
@@ -407,9 +407,9 @@ struct RevocationTests {
         try setMode(lockedMode, stampFolder)
         defer { try? setMode(openMode, stampFolder) }
         await ended(store.update("demo") { $0.grants.set(.notify, on: false) })
-        #expect(store.taken["demo"]?.state == .stuck)
-        #expect(store.record("demo").grants.allowed == [.readUsage])
-        #expect(log.values.count == 2)
+        expectEqual(store.taken["demo"]?.state, .stuck)
+        expectEqual(store.record("demo").grants.allowed, [.readUsage])
+        expectEqual(log.values.count, 2)
 
         try setMode(openMode, stampFolder)
         await clock.waitForSleepers(1)
@@ -421,7 +421,7 @@ struct RevocationTests {
         await store.retryNow()
         #expect(await waitUntil { records.problems.isEmpty })
         #expect(store.taken.isEmpty && stamps(folder.url) == ["demo"])
-        #expect(await reopened(folder.url).record("demo").grants.allowed == [.readUsage])
+        await expectEqual(reopened(folder.url).record("demo").grants.allowed, [.readUsage])
     }
 
     // A stamp that can't be made leaves the module asking after a restart, and the next save
@@ -437,12 +437,12 @@ struct RevocationTests {
         try FileManager.default.moveItem(at: stampFolder, to: aside)
         try Data().write(to: stampFolder)
         await ended(store.update("demo") { $0.grants.allowed = [.notify] })
-        #expect(log.values.count == 1)
+        expectEqual(log.values.count, 1)
         #expect(await reopened(folder.url).record("demo").grants.allowed.isEmpty)
         try FileManager.default.removeItem(at: stampFolder)
         try FileManager.default.moveItem(at: aside, to: stampFolder)
         await ended(store.addDiscussSession("session"))
-        #expect(stamps(folder.url) == ["demo", "notes"])
+        expectEqual(stamps(folder.url), ["demo", "notes"])
     }
 
     // MARK: The core
@@ -475,23 +475,24 @@ struct RevocationTests {
         core.setPermission(.notify, on: false, module: "demo")
         #expect(await waitUntil { core.taken("demo")?.state == .unsaved })
         await clock.waitForSleepers(1)
-        #expect(clock.nextDeadline == .init(offset: .seconds(5)))
+        expectEqual(clock.nextDeadline, .init(offset: .seconds(5)))
         clock.advance(by: .seconds(5))
         await clock.waitForSleepers(1)
-        #expect(clock.nextDeadline == .init(offset: .seconds(35)))
-        #expect(core.taken("demo") == .init(state: .unsaved, permissions: [.notify]))
-        #expect(core.record("demo").grants.allowed == [.readUsage])
+        expectEqual(clock.nextDeadline, .init(offset: .seconds(35)))
+        expectEqual(core.taken("demo"), .init(state: .unsaved, permissions: [.notify]))
+        expectEqual(core.record("demo").grants.allowed, [.readUsage])
         saves.letThrough()
         clock.advance(by: .seconds(30))
         #expect(await waitUntil { core.taken("demo") == nil })
-        #expect(clock.sleeperCount == 0)
-        #expect(
-            log.values == [
+        expectEqual(clock.sleeperCount, 0)
+        expectEqual(
+            log.values,
+            [
                 "Bifrost couldn't save a permission that was taken away. It stays off, and "
                     + "Bifrost is trying again.",
                 "demo: The permission that was taken away is saved now.",
             ])
-        #expect(await reopened(folder.url).record("demo").grants.allowed == [.readUsage])
+        await expectEqual(reopened(folder.url).record("demo").grants.allowed, [.readUsage])
     }
 
     // A lowered cap that can't be saved holds, tries again and says so, and the module asks again
@@ -513,14 +514,15 @@ struct RevocationTests {
             await waitUntil {
                 core.taken("demo") == .init(state: .unsaved, permissions: [.jobs])
             })
-        #expect(core.record("demo").dailyCap == 10)
+        expectEqual(core.record("demo").dailyCap, 10)
         #expect(await reopened(folder.url).record("demo").grants.allowed.isEmpty)
         saves.letThrough()
         await clock.waitForSleepers(1)
         clock.advance(by: .seconds(5))
         #expect(await waitUntil { core.taken("demo") == nil })
-        #expect(
-            log.values == [
+        expectEqual(
+            log.values,
+            [
                 "Bifrost couldn't save a change to what this module may do. It still "
                     + "applies, and Bifrost is trying again.",
                 "demo: The change to what this module may do is saved now.",
@@ -561,7 +563,7 @@ struct RevocationTests {
         await clock.waitForSleepers(1)
         clock.advance(by: .seconds(60))
         #expect(await waitUntil { !core.capInAllUnsaved() })
-        #expect(await reopened(folder.url).dailyCapInAll == 3)
+        await expectEqual(reopened(folder.url).dailyCapInAll, 3)
         saves.failAgain()
         core.setDailyCap(6, module: "demo")
         await core.waitForWrites()
@@ -592,18 +594,18 @@ struct RevocationTests {
             return DevModule(manifest: manifest, folder: "/tmp/\(id)", sha256: "").entry
         }
         let unticked = try entry("unticked", [.notify, .slackRead])
-        core.listed = { $0 == "unticked" ? unticked : nil }
+        core.lists.list(unticked)
         await core.waitForOpen()
         core.setChannels(["C0123ABCD"], module: "unticked")
-        #expect(stamps(folder.url) == ["dropped", "forgotten"])
+        expectEqual(stamps(folder.url), ["dropped", "forgotten"])
         core.allow(try entry("dropped", [.slackRead]))
-        #expect(stamps(folder.url) == ["forgotten"])
-        #expect(hearing.heard == ["revoked notify dropped"])
+        expectEqual(stamps(folder.url), ["forgotten"])
+        expectEqual(hearing.heard, ["revoked notify dropped"])
         await ended(core.startForget("forgotten"))
         #expect(stamps(folder.url).isEmpty)
-        #expect(core.taken("unticked")?.permissions == [.slackRead])
-        #expect(core.taken("dropped")?.permissions == [.notify])
-        #expect(core.taken("forgotten")?.state == .unsaved)
+        expectEqual(core.taken("unticked")?.permissions, [.slackRead])
+        expectEqual(core.taken("dropped")?.permissions, [.notify])
+        expectEqual(core.taken("forgotten")?.state, .unsaved)
         let next = await reopened(folder.url)
         for id in ids { #expect(next.record(id).grants.allowed.isEmpty, "\(id)") }
     }
@@ -621,17 +623,18 @@ struct RevocationTests {
         // Another switch turned off meanwhile is its own save, and what's logged as saved at the
         // end is both of them.
         core.setPermission(.readUsage, on: false, module: "demo")
-        #expect(core.taken("demo")?.permissions == [.notify, .readUsage])
-        #expect(core.taken("demo")?.state == .saving)
+        expectEqual(core.taken("demo")?.permissions, [.notify, .readUsage])
+        expectEqual(core.taken("demo")?.state, .saving)
         saves.letThrough()
         core.stopAll()
         await core.waitForWrites()
         #expect(core.taken("demo") == nil)
-        #expect(log.values.last == "demo: The permission that was taken away is saved now.")
+        expectEqual(log.values.last, "demo: The permission that was taken away is saved now.")
         let grants = await reopened(folder.url).record("demo").grants
         #expect(grants.allowed.isEmpty)
-        #expect(
-            grants.removed == [
+        expectEqual(
+            grants.removed,
+            [
                 .notify, .readUsage, .discuss, .jobs, .slackRead, .openLinks,
             ])
     }
@@ -668,7 +671,7 @@ struct RevocationTests {
             in: support)
         hub.setDeveloperMode(true)
         await hub.waitForOpen()
-        #expect(installed.held.count == 1 && hub.heldDevModules.count == 1)
+        #expect(installed.held.count == 1 && hub.lists.heldDev.count == 1)
         try setMode(lockedMode, modules)
         defer { try? setMode(openMode, modules) }
 
@@ -686,8 +689,9 @@ struct RevocationTests {
             if case .saveFailed(let what) = event { heard.insert(what) }
             if heard.count == 4 { break }
         }
-        #expect(
-            heard == [
+        expectEqual(
+            heard,
+            [
                 "the module records", "the dev modules", "the installed modules",
                 "the storage of maps",
             ])

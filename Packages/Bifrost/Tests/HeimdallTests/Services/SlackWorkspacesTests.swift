@@ -63,7 +63,7 @@ private final class Bed {
         demo = rig.module("demo", asks: [.slackRead])
         router = core.router(for: demo, isOn: { true })
         (self.rig, self.web, self.account, self.lines) = (rig, web, account, lines)
-        core.listed = { [demo] in $0 == "demo" ? demo : nil }
+        core.lists.list(demo)
         await core.waitForOpen()
     }
 
@@ -131,23 +131,23 @@ struct SlackWorkspacesTests {
 
         try await bed.change(to: away)
         #expect(bed.core.channels(of: "demo").isEmpty)
-        #expect(await bed.read(channel) == notChosen)
-        #expect(await bed.rig.call(bed.router, "slack.channels") == .value(.array([])))
+        await expectEqual(bed.read(channel), notChosen)
+        await expectEqual(bed.rig.call(bed.router, "slack.channels"), .value(.array([])))
         let ts = SlackFixtures.ts(1)
         #expect(bed.core.slackLink(channel: channel, ts: ts, thread: nil, module: bed.demo) == nil)
-        #expect(bed.web.calls(.conversationsHistory).count == 1)
+        expectEqual(bed.web.calls(.conversationsHistory).count, 1)
 
         bed.core.setChannels([channel], in: away, module: "demo")
         #expect(await bed.canRead(channel))
-        #expect(await bed.read(other) == notChosen)
+        await expectEqual(bed.read(other), notChosen)
 
         try await bed.change(to: home)
-        #expect(bed.core.channels(of: "demo") == [channel, other])
+        expectEqual(bed.core.channels(of: "demo"), [channel, other])
         #expect(await bed.canRead(other))
         bed.core.setChannels([], in: home, module: "demo")
-        #expect(await bed.read(channel) == notChosen)
+        await expectEqual(bed.read(channel), notChosen)
         try await bed.change(to: away)
-        #expect(bed.core.channels(of: "demo") == [channel])
+        expectEqual(bed.core.channels(of: "demo"), [channel])
     }
 
     // While Slack isn't connected a channel chosen in any workspace is slack-not-connected and one
@@ -159,8 +159,8 @@ struct SlackWorkspacesTests {
         bed.allow([channel], in: home)
         await bed.account.disconnect()
         #expect(bed.core.slackService.workspace == nil)
-        #expect(await bed.read(channel) == notConnected)
-        #expect(await bed.read(other) == notChosen)
+        await expectEqual(bed.read(channel), notConnected)
+        await expectEqual(bed.read(other), notChosen)
         #expect(bed.core.channels(of: "demo").isEmpty)
     }
 
@@ -178,9 +178,9 @@ struct SlackWorkspacesTests {
             if team == away { try await bed.change(to: away) }
             let next = bed.rig.slackCore(try #require(bed.core.slackService.parts))
             defer { next.stopAll() }
-            next.listed = { [demo = bed.demo] in $0 == "demo" ? demo : nil }
+            next.lists.list(bed.demo)
             await next.waitForOpen()
-            #expect(next.channels(of: "demo") == (team == home ? [channel] : []))
+            expectEqual(next.channels(of: "demo"), (team == home ? [channel] : []))
             #expect(next.granted(.slackRead, to: bed.demo) && next.desk.current == nil)
         }
     }
@@ -202,9 +202,9 @@ struct SlackWorkspacesTests {
         bed.core.desk.answerPick(
             PickedChannels(workspace: choices.workspace.id, channels: [channel]), item: item)
         await ended(choosing)
-        #expect(bed.core.record("demo").channels(in: home) == [channel])
+        expectEqual(bed.core.record("demo").channels(in: home), [channel])
         #expect(bed.core.channels(of: "demo").isEmpty && told.values.isEmpty)
-        #expect(await bed.read(channel) == notChosen)
+        await expectEqual(bed.read(channel), notChosen)
         let after = try await bed.core.channelChoices(for: "demo").get()
         #expect(after.workspace.id == away && after.chosen.isEmpty)
     }
@@ -216,7 +216,7 @@ struct SlackWorkspacesTests {
         defer { bed.rig.remove() }
         try await bed.connect(home)
         let first = try await bed.core.channelChoices(for: "demo").get()
-        #expect(first.workspace == SlackWorkspace(id: home, name: "example-team"))
+        expectEqual(first.workspace, SlackWorkspace(id: home, name: "example-team"))
         bed.rig.clock.advance(by: .seconds(600))
         let gate = TestGate()
         defer { gate.openAll() }
@@ -225,12 +225,12 @@ struct SlackWorkspacesTests {
         #expect(await gate.waitUntilHolding(1))
         try await bed.change(to: away)
         gate.openAll()
-        #expect(await ended(late) == .failure(.notConnected))
+        await expectEqual(ended(late), .failure(.notConnected))
         let reader = try #require(bed.core.slackService.parts?.reader)
         #expect(await readerSettles(reader))
         let second = try await bed.core.channelChoices(for: "demo").get()
-        #expect(second.workspace == SlackWorkspace(id: away, name: "other-team"))
-        #expect(bed.web.calls(.conversationsList).count == 3)
+        expectEqual(second.workspace, SlackWorkspace(id: away, name: "other-team"))
+        expectEqual(bed.web.calls(.conversationsList).count, 3)
     }
 
     // A read and the picker's list that are still with Slack when the workspace changes are
@@ -250,14 +250,14 @@ struct SlackWorkspacesTests {
         #expect(await gate.waitUntilHolding(2))
         try await bed.change(to: away)
         gate.openAll()
-        #expect(await ended(reading) == notConnected)
-        #expect(await ended(listing) == .failure(.notConnected))
+        await expectEqual(ended(reading), notConnected)
+        await expectEqual(ended(listing), .failure(.notConnected))
         let reader = try #require(bed.core.slackService.parts?.reader)
         #expect(await readerSettles(reader))
-        #expect(await reader.cachedCount(channel) == 0)
+        await expectEqual(reader.cachedCount(channel), 0)
         #expect(bed.core.channelName(channel) == nil)
         #expect(await bed.canRead(channel))
-        #expect(bed.web.calls(.conversationsHistory).count == 2)
+        expectEqual(bed.web.calls(.conversationsHistory).count, 2)
     }
 
     // An answer that's ready just as Slack goes is refused, even when Slack is connected again
@@ -276,11 +276,11 @@ struct SlackWorkspacesTests {
         let going = Task { await bed.account.onDisconnect() }
         #expect(await leaving.waitUntilHolding(1))
         bed.account.onConnect()
-        #expect(bed.core.slackService.workspace == home)
+        expectEqual(bed.core.slackService.workspace, home)
         slack.openAll()
-        #expect(await ended(reading) == notConnected)
+        await expectEqual(ended(reading), notConnected)
         let reader = try #require(bed.core.slackService.parts?.reader)
-        #expect(await reader.cachedCount(channel) == 1)
+        await expectEqual(reader.cachedCount(channel), 1)
         leaving.openAll()
         await ended(going)
     }
@@ -303,25 +303,25 @@ struct SlackWorkspacesTests {
         let asked = try #require(bed.times(.conversationsHistory).first)
 
         try await bed.change(to: away)
-        #expect(await ended(reading) == notConnected)
-        #expect(await ended(listing) == .failure(.notConnected))
+        await expectEqual(ended(reading), notConnected)
+        await expectEqual(ended(listing), .failure(.notConnected))
         let read = Task { await bed.canRead(channel) }
         let list = Task { await bed.core.channelChoices(for: "demo") }
         // Stops here rather than waiting for good on a clock nobody moves when they don't go out.
         try #require(await waitUntil { bed.web.calls(.conversationsHistory).count == 2 })
         try #require(await waitUntil { bed.web.calls(.conversationsList).count == 2 })
         #expect(await ended(read))
-        #expect(try await ended(list).get().workspace.id == away)
+        try await expectEqual(ended(list).get().workspace.id, away)
 
         try await bed.change(to: home)
         #expect(await !bed.canRead(channel))
         // 10 s have gone on the two sign-ins.
         bed.rig.clock.advance(by: .seconds(889))
         #expect(await !bed.canRead(channel))
-        #expect(bed.web.calls(.conversationsHistory).count == 2)
+        expectEqual(bed.web.calls(.conversationsHistory).count, 2)
         bed.rig.clock.advance(by: .seconds(1))
         #expect(await waitUntil { bed.web.calls(.conversationsHistory).count == 3 })
-        #expect(bed.times(.conversationsHistory).last == asked + .seconds(900))
+        expectEqual(bed.times(.conversationsHistory).last, asked + .seconds(900))
     }
 
     // The ordinary spacing is Bifrost's own, and holds across a change of workspace: the next list
@@ -337,9 +337,9 @@ struct SlackWorkspacesTests {
         // The list's queue sleeps out its 3 s, and the picker its 30.
         #expect(await bed.rig.clock.waitForSleepers(exactly: 2))
         bed.rig.clock.advance(by: .milliseconds(2_900))
-        #expect(bed.web.calls(.conversationsList).count == 1)
+        expectEqual(bed.web.calls(.conversationsList).count, 1)
         bed.rig.clock.advance(by: .milliseconds(100))
-        #expect(try await ended(listing).get().workspace.id == away)
+        try await expectEqual(ended(listing).get().workspace.id, away)
         let times = bed.times(.conversationsList)
         #expect(times.count == 2 && times.last == times.first.map { $0 + .seconds(3) })
     }
@@ -363,18 +363,18 @@ struct SlackWorkspacesTests {
             log: { _ in })
         bed.rig.others.record(next)
         defer { next.stopAll() }
-        next.listed = { [demo = bed.demo] in $0 == "demo" ? demo : nil }
+        next.lists.list(bed.demo)
         await next.waitForOpen()
         #expect(next.granted(.slackRead, to: bed.demo) && !next.record("demo").keepsChannels)
         let router = next.router(for: bed.demo, isOn: { true })
-        #expect(
-            await bed.rig.call(router, "slack.history", ["channel": .string(channel)])
-                == notChosen)
+        await expectEqual(
+            bed.rig.call(router, "slack.history", ["channel": .string(channel)]),
+            notChosen)
         next.setChannels([channel], in: home, module: "demo")
         await next.waitForWrites()
         let settings = try StoreText.record("demo", in: support)?.object?["settings"]?.object
         let kept = try #require(settings?["slack-read"]?.object)
-        #expect(Set(kept.keys) == ["workspaces"])
+        expectEqual(Set(kept.keys), ["workspaces"])
     }
 
     // An untick in one workspace that the disk won't take isn't hidden by the same id being ticked
@@ -397,7 +397,7 @@ struct SlackWorkspacesTests {
         let store = await open(FailingSaves().steps)
         store.update("demo") { $0.choose([], in: home) }
         #expect(await waitUntil { store.taken["demo"]?.state == .unsaved })
-        #expect(store.taken["demo"]?.permissions == [.slackRead])
+        expectEqual(store.taken["demo"]?.permissions, [.slackRead])
         let next = await open(.system).record("demo")
         #expect(next.grants.allowed.isEmpty && !next.keepsChannels)
     }
@@ -417,14 +417,14 @@ struct SlackWorkspacesTests {
             Issue.record("Nothing was asked.")
             return
         }
-        #expect(approval.slackConnected == true)
+        expectEqual(approval.slackConnected, true)
         bed.core.desk.answer(true, item: item.id)
         await ended(on)
         guard case .channels? = bed.core.desk.current?.kind else {
             Issue.record("No picker followed the Allow.")
             return
         }
-        #expect(bed.core.record("demo").channels(in: home) == [channel])
+        expectEqual(bed.core.record("demo").channels(in: home), [channel])
         #expect(bed.core.channels(of: "demo").isEmpty)
     }
 }

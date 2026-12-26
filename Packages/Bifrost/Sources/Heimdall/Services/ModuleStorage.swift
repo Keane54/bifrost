@@ -80,6 +80,7 @@ package actor ModuleStorage {
     private let log: any StoreLog
     private let steps: WriteSteps
 
+    // True once the file has been read. One that couldn't be is tried again at the next call.
     private var isOpen = false
     private var values: [String: WireValue] = [:]
     // The bytes each entry takes in the compact JSON of the values ("key":value), and their sum.
@@ -186,13 +187,15 @@ package actor ModuleStorage {
 
     // The user's Clear data: closes the storage for good, as a forget does, so a set that was
     // already on its way is refused rather than written back, then deletes the folder and
-    // everything in it. The service makes a fresh storage for the module's next call.
-    package func clear() async {
+    // everything in it. The service makes a fresh storage for the module's next call. False when
+    // the folder couldn't be deleted.
+    @discardableResult
+    package func clear() async -> Bool {
         await close()
         values = [:]
         sizes = [:]
         entryBytes = 0
-        await Self.remove(folder: folder, log: log)
+        return await Self.remove(folder: folder, log: log)
     }
 
     // True when storage.json in the folder holds a value, read straight from the disk for a
@@ -207,18 +210,20 @@ package actor ModuleStorage {
         return !stored.values.isEmpty
     }
 
-    // Deletes a module's storage folder. The core closes the storage first.
-    @concurrent package static func remove(
-        folder: URL, log: any StoreLog = SystemStoreLog()
-    ) async {
+    // Deletes a module's storage folder, and says whether it's gone. The core closes the storage
+    // first.
+    @discardableResult
+    @concurrent package static func remove(folder: URL, log: any StoreLog) async -> Bool {
         let path = folder.path(percentEncoded: false)
         var info = stat()
-        guard lstat(path, &info) == 0 else { return }
+        guard lstat(path, &info) == 0 else { return true }
         do {
             try FileManager.default.removeItem(at: folder)
+            return true
         } catch {
             let failure = FileError(error, call: .remove, path: path)
             log.record(.saveFailed(what: what(folder), error: failure))
+            return false
         }
     }
 
@@ -227,7 +232,6 @@ package actor ModuleStorage {
     // writes in its folder, so none of them belongs to a write that runs.
     private func open() {
         guard !isOpen else { return }
-        isOpen = true
         let file = Self.file(in: folder)
         Self.removeLeftovers(of: file)
         let opened = ModuleStoreFiles.open(
@@ -236,6 +240,7 @@ package actor ModuleStorage {
         values = opened.value.values
         unknown = opened.value.unknown
         saver = opened.saver
+        isOpen = saver != nil
         for (key, value) in values {
             let size = Self.entrySize(key, value) ?? 0
             sizes[key] = size
@@ -243,11 +248,12 @@ package actor ModuleStorage {
         }
     }
 
-    // Starts the wait for the size of the values now, less what this round has already waited.
-    private func startTimer(waited: Duration = .zero) {
+    // Starts the wait for the size of the values now, less what this round has already waited, or
+    // the wait it's given.
+    private func startTimer(waited: Duration = .zero, for wait: Duration? = nil) {
         timerToken += 1
         let token = timerToken
-        timer = Task { [clock, wait = writeWait - waited] in
+        timer = Task { [clock, wait = wait ?? writeWait - waited] in
             do {
                 try await clock.sleep(for: wait)
             } catch {
@@ -297,9 +303,12 @@ package actor ModuleStorage {
         let saved = await Self.save(stored, saver: saver, folder: folder, log: log)
         if saved, !savesWell { log.worked(.saved(what: Self.what(folder))) }
         savesWell = saved
-        // A failed write leaves the change waiting, so the next set or a flush tries again.
-        if !saved, !closed { changed = true }
         writer = nil
+        guard !saved, !closed else { return }
+        // A failed write leaves the change waiting and is tried again after the longest wait, so
+        // a disk that was full for a moment doesn't leave it in memory only.
+        changed = true
+        if timer == nil { startTimer(for: limits.storageWriteMost) }
     }
 
     // Makes the folder private, then writes the file. A folder that can't be made private is

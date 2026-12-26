@@ -25,7 +25,7 @@ struct ProcessInspectorTests {
             (arguments(argc: 1, "/bin/sleep\0with space\0"), "with space"),
         ]
         for item in cases {
-            #expect(SystemProcessInspector.firstArgument(inArguments: item.data) == item.command)
+            expectEqual(SystemProcessInspector.firstArgument(inArguments: item.data), item.command)
         }
     }
 
@@ -33,7 +33,7 @@ struct ProcessInspectorTests {
     // next argument.
     @Test func anEmptyArgvZeroGivesTheNextArgumentAsInPs() {
         let data = arguments(argc: 2, "/bin/sleep\0\0\0\0" + "30\0")
-        #expect(SystemProcessInspector.firstArgument(inArguments: data) == "30")
+        expectEqual(SystemProcessInspector.firstArgument(inArguments: data), "30")
     }
 
     // Data with no complete first argument gives nil, so the read uses the path of the
@@ -60,9 +60,9 @@ struct ProcessInspectorTests {
         let attach = arguments(
             argc: 3, "/Users/x/.local/share/claude/versions/2.1.327\0\0\0"
                 + "/Users/x/.local/bin/claude\0attach\0b72dc96f\0HOME=/x\0")
-        #expect(
-            SystemProcessInspector.arguments(inArguments: attach, limit: 8)
-                == ["/Users/x/.local/bin/claude", "attach", "b72dc96f"])
+        expectEqual(
+            SystemProcessInspector.arguments(inArguments: attach, limit: 8),
+            ["/Users/x/.local/bin/claude", "attach", "b72dc96f"])
         #expect(SystemProcessInspector.arguments(inArguments: attach, limit: 2) == nil)
         let cut = arguments(argc: 3, "/bin/claude\0\0claude\0attach\0b72d")
         #expect(SystemProcessInspector.arguments(inArguments: cut, limit: 8) == nil)

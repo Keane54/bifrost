@@ -2,6 +2,7 @@
 // lets go of a body. Each test has its own window, which is never ordered front, with a suspended
 // canvas under the view as the shell has it, both on the same FakeBodies.
 import AppKit
+import BifrostChatTestSupport
 import BifrostFoundation
 import BifrostLayout
 import BifrostLook
@@ -101,11 +102,11 @@ struct FixedLayoutViewTests {
             view.update()
         }
 
-        // Back to the panels as the shell does it (Shell.leaveFixed): the model stops routing,
-        // each tab no frame holds opens as a panel, the front one last so it ends up on top, the
-        // middle empties, the view lets go of every body and leaves, and the canvas shows the
-        // layout again. The shell shows none of the model's changes once it has stopped routing,
-        // so nor does this.
+        // Back to the panels as the shell does it (LayoutSwitch.leaveFixed): the model stops
+        // routing, each tab no frame holds opens as a panel, the front one last so it ends up on
+        // top, the middle empties, the view lets go of every body and leaves, and the canvas shows
+        // the layout again. The shell shows none of the model's changes once it has stopped
+        // routing, so nor does this.
         func leave() {
             let front = model.topPanel
             let tabs = model.opened.filter { $0 != front } + (front.map { [$0] } ?? [])
@@ -415,6 +416,32 @@ struct FixedLayoutViewTests {
         f.view.removeFromSuperview()
         f.canvas.isSuspended = false
         #expect(f.bodies.released.contains(one))
+    }
+
+    // Closing the tab of the trust panel or of Heimdall says no to its question, also when a frame
+    // of the hidden layout has the panel. Going back to Panels isn't a no.
+    @Test(arguments: [PanelID.trust, .heimdall])
+    func aClosedQuestionClosesItsHiddenFrame(panel: PanelID) async throws {
+        let f = try await Fixture()
+        defer { f.close() }
+        f.view.handBack = { [canvas = f.canvas] in canvas.adopt($0, body: $1) }
+        f.canvas.isSuspended = true
+        f.layout.apply(.open(panel))
+        f.enter()
+        f.layout.apply(.open(panel))
+        expectEqual(f.model.topPanel, panel)
+        f.model.close(panel)
+        #expect(f.layout.layout.frame(of: panel) == nil)
+        #expect(f.bodies.released.contains(panel))
+
+        let kept = try await Fixture()
+        defer { kept.close() }
+        kept.view.handBack = { [canvas = kept.canvas] in canvas.adopt($0, body: $1) }
+        kept.enter()
+        kept.layout.apply(.open(panel))
+        kept.leave()
+        #expect(kept.layout.layout.frame(of: panel) != nil)
+        #expect(!kept.bodies.released.contains(panel))
     }
 
     // After tearDown, while the view is still in the window on its way out, a late update() asks

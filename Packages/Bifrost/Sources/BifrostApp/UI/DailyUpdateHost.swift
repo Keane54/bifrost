@@ -1,21 +1,24 @@
 import AppKit
 import BifrostDailyUpdate
 import BifrostFoundation
+import BifrostHealth
 import BifrostSessions
 import BifrostSettings
 import BifrostWindows
 import Foundation
-import OSLog
 import Observation
 
 // What the Daily update takes from the app services.
 struct DailyEnvironment {
-    let health: HealthReporter
+    // Where the store of the drafts and the skill export say what they couldn't save.
+    let storeLog: any StoreLog
     let eventLog: EventLogModel
     let notifier: any Notifier
     // The skills folder of the app.
     let skills: URL
     let clock: any Clock<Duration>
+    // The clock of the runs' time limit, without the time that the Mac sleeps.
+    let awakeClock: any Clock<Duration>
     let now: @Sendable () -> Date
     // True when a reminder bounces the Dock icon: not in a test home.
     let bouncesDock: Bool
@@ -28,15 +31,22 @@ struct DailyEnvironment {
     let skipRoots: [String]
     // The empty folder that the writer runs in, in the temporary folder.
     let writerFolder: URL
+    // Ends when a run of the schedule can start.
+    let networkReady: @MainActor () async -> Void
+
+    // The longest wait for the network. A run without it still gives a draft, which says what it
+    // couldn't read.
+    static let networkWait = Duration.seconds(30)
 
     @MainActor
     init(_ app: AppServices, writerFolder: URL) {
         self.writerFolder = writerFolder
-        health = app.health
+        storeLog = app.storeLog
         eventLog = app.eventLog
         notifier = app.notifier
         skills = app.skillsSource
         clock = app.clock
+        awakeClock = app.awakeClock
         now = app.now
         bouncesDock = app.bouncesDock
         refused = { [weak app] in app?.notificationRefused() }
@@ -44,25 +54,44 @@ struct DailyEnvironment {
         claudeMissing = { sessions.status == .claudeNotFound }
         runner = app.runner
         skipRoots = app.skipRoots
+        networkReady = { [clock] in
+            await Self.networkIsUp(NetworkState().paths(), clock: clock)
+        }
+    }
+
+    // After a wake, the network takes a moment to come back.
+    static func networkIsUp(
+        _ paths: AsyncStream<NetworkPath>, clock: any Clock<Duration>
+    ) async {
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { for await path in paths where path.online { return } }
+            group.addTask { try? await clock.sleep(for: networkWait) }
+            await group.next()
+            group.cancelAll()
+        }
     }
 
     init(
-        health: HealthReporter, eventLog: EventLogModel, notifier: any Notifier, skills: URL,
+        storeLog: any StoreLog = SystemStoreLog(), eventLog: EventLogModel,
+        notifier: any Notifier, skills: URL,
         clock: any Clock<Duration>, now: @escaping @Sendable () -> Date, bouncesDock: Bool,
         writerFolder: URL, refused: @escaping @MainActor () -> Void = {},
         claudeMissing: @escaping @MainActor () -> Bool = { false },
-        runner: any CommandRunner = ProcessRunner(), skipRoots: [String] = []
+        runner: any CommandRunner = ProcessRunner(), skipRoots: [String] = [],
+        networkReady: @escaping @MainActor () async -> Void = {}
     ) {
+        self.networkReady = networkReady
         self.runner = runner
         self.skipRoots = skipRoots
         self.writerFolder = writerFolder
         self.refused = refused
         self.claudeMissing = claudeMissing
-        self.health = health
+        self.storeLog = storeLog
         self.eventLog = eventLog
         self.notifier = notifier
         self.skills = skills
         self.clock = clock
+        awakeClock = clock
         self.now = now
         self.bouncesDock = bouncesDock
     }
@@ -71,7 +100,9 @@ struct DailyEnvironment {
 // The Daily update in the window (docs/behaviour/daily-update.md): its panel, the open of its
 // store, its service and the follows that feed the service. The shell holds one.
 // - start() opens the store. With another copy of Bifrost on the folder, or a folder that cannot
-//   be used, nothing runs and nothing is written, and the panel and Settings say why.
+//   be used, nothing runs and nothing is written, and the panel and Settings say why. The open
+//   goes again when the panel or Bifrost comes to the front, after a wake and on a new day, as the
+//   other copy may have gone.
 // - With the store open, one follow of the Daily update settings writes the skill export and
 //   tells the service to plan again. The service starts when claude is found too
 //   (claudeFound), in either order.
@@ -85,13 +116,13 @@ package final class DailyUpdateHost {
     private enum Phase {
         // start() did not come yet.
         case idle
-        // The store opens.
-        case opening(Task<Void, Never>)
+        // The store opens. was: why it didn't the last time, which shows until this one ends.
+        case opening(Task<Void, Never>, was: String?)
         // The store is open, and the service waits for claude. The follow of the settings writes
         // the skill export.
         case waitingForClaude(DailyStateStore, settingsFollow: Task<Void, Never>)
-        // The service runs, with the follow of the settings and the follows of the system time.
-        case running(DailyUpdateService, DailyStateStore, follows: [Task<Void, Never>])
+        // The service runs, with the follow of the settings.
+        case running(DailyUpdateService, DailyStateStore, settingsFollow: Task<Void, Never>)
         // No service: the text says why (another copy holds the lock, or the folder cannot be
         // used).
         case unavailable(String)
@@ -115,7 +146,8 @@ package final class DailyUpdateHost {
     // claude with gh when the services found claude.
     @ObservationIgnored private var inputs: Inputs?
     @ObservationIgnored private var tools: (claude: ClaudeRunner, gh: GHCommand)?
-    private static let logger = Logger(bifrost: "daily-update")
+    // The follows of the system, from start() to the stop.
+    @ObservationIgnored private var follows: [Task<Void, Never>] = []
 
     // links gives the panel the confirm dialog, the open of its settings, the browser, the
     // clipboard and the look.
@@ -129,6 +161,7 @@ package final class DailyUpdateHost {
         weak var host: DailyUpdateHost?
         var links = links
         links.keepExample = { await host?.keepExample($0) }
+        links.startAgain = { host?.openAgain() }
         panels = DailyUpdatePanels(
             model: DailyUpdatePanelModel(
                 service: { host?.service }, unavailable: { host?.unavailable }, links: links,
@@ -137,11 +170,12 @@ package final class DailyUpdateHost {
     }
 
     isolated deinit {
+        for follow in follows { follow.cancel() }
         switch phase {
         case .waitingForClaude(_, let follow):
             follow.cancel()
-        case .running(let service, _, let follows):
-            for follow in follows { follow.cancel() }
+        case .running(let service, _, let follow):
+            follow.cancel()
             service.stop()
         case .idle, .opening, .unavailable, .stopped:
             break
@@ -158,7 +192,11 @@ package final class DailyUpdateHost {
     // Why the store did not open: another copy of Bifrost holds the Daily update, or its folder
     // cannot be used. nil in each other phase.
     var notice: String? {
-        if case .unavailable(let text) = phase { text } else { nil }
+        switch phase {
+        case .unavailable(let text): text
+        case .opening(_, let was): was
+        default: nil
+        }
     }
 
     // Why the Daily update does not run, for the panel and for Settings: the notice, or no
@@ -184,19 +222,28 @@ package final class DailyUpdateHost {
     ) {
         guard case .idle = phase else { return }
         inputs = Inputs(settings: settings, environment: environment, showPanel: showPanel)
-        let (layout, health) = (layout, environment.health)
-        phase = .opening(
-            Task { [weak self] in
-                let result: Result<DailyStateStore, DailyStoreError>
-                do throws(DailyStoreError) {
-                    result = .success(
-                        try await DailyStateStore.open(
-                            layout: layout, log: HealthStoreLog(health: health)))
-                } catch {
-                    result = .failure(error)
-                }
-                self?.opened(result)
-            })
+        open(environment.storeLog)
+        followSystem()
+    }
+
+    // Another go, as whatever was in the way may have gone.
+    func openAgain() {
+        guard case .unavailable(let reason) = phase, let inputs else { return }
+        open(inputs.environment.storeLog, was: reason)
+    }
+
+    private func open(_ log: any StoreLog, was: String? = nil) {
+        let layout = layout
+        let task = Task { [weak self] in
+            let result: Result<DailyStateStore, DailyStoreError>
+            do throws(DailyStoreError) {
+                result = .success(try await DailyStateStore.open(layout: layout, log: log))
+            } catch {
+                result = .failure(error)
+            }
+            self?.opened(result)
+        }
+        phase = .opening(task, was: was)
     }
 
     // The services found claude: the service can run drafts. gh runs in the runs folder.
@@ -209,7 +256,10 @@ package final class DailyUpdateHost {
         switch (phase, result) {
         case (.opening, .success(let store)):
             guard let inputs else { return }
-            phase = .waitingForClaude(store, settingsFollow: followSettings(inputs.settings))
+            phase = .waitingForClaude(
+                store,
+                settingsFollow: followSettings(
+                    inputs.settings, log: inputs.environment.storeLog))
             startService()
         case (.opening, .failure(let error)):
             phase = .unavailable(error.message)
@@ -231,7 +281,10 @@ package final class DailyUpdateHost {
         let runner = DailyRunner(
             claude: tools.claude, gh: tools.gh,
             git: git, layout: layout, writerFolder: app.writerFolder, skills: app.skills,
-            report: { $0.write(to: eventLog) }, clock: app.clock)
+            report: { event in
+                if let line = event.line { eventLog.line(line, from: .dailyUpdate) }
+                event.write(to: eventLog.writer)
+            }, clock: app.awakeClock)
         let bounces = app.bouncesDock
         let showPanel = inputs.showPanel
         let service = DailyUpdateService(
@@ -243,9 +296,8 @@ package final class DailyUpdateHost {
                 showPanel()
             },
             clock: app.clock, now: app.now, calendar: { .autoupdatingCurrent },
-            refused: app.refused)
-        phase = .running(
-            service, store, follows: [settingsFollow] + Self.followSystemTime(of: service))
+            refused: app.refused, networkReady: app.networkReady)
+        phase = .running(service, store, settingsFollow: settingsFollow)
         service.start()
     }
 
@@ -255,8 +307,10 @@ package final class DailyUpdateHost {
     // run"). The service plans again, and the skill export follows the settings: with no
     // dailyUpdate block, the export has the defaults, and a change of another setting writes
     // nothing. The writes run one at a time in this task, so an older export never writes over a
-    // newer one. A failed write goes to the log, and the next change writes again.
-    private func followSettings(_ settings: SettingsStore) -> Task<Void, Never> {
+    // newer one. A failed write goes to the log, and the next change of any setting writes again.
+    private func followSettings(
+        _ settings: SettingsStore, log: any StoreLog
+    ) -> Task<Void, Never> {
         let writer = SkillExportWriter(layout: layout)
         let values = Observations { settings.settings.dailyUpdate ?? .defaults }
         return Task { [weak self] in
@@ -267,30 +321,41 @@ package final class DailyUpdateHost {
                 do throws(FileError) {
                     try await writer.write(value)
                     written = value
+                    log.worked(.saved(what: Self.exportName))
                 } catch {
-                    let reason = error.message
-                    Self.logger.error(
-                        "Bifrost cannot write the skill export: \(reason, privacy: .private)")
+                    log.record(.saveFailed(what: Self.exportName, error: error))
                 }
             }
         }
     }
 
-    // A wake, a change of the clock or of the time zone, and a new day: the service plans again.
-    private static func followSystemTime(of service: DailyUpdateService) -> [Task<Void, Never>] {
+    // The skill export, for the Event log.
+    static let exportName = "the settings of the daily update skill"
+
+    // A wake, a change of the clock or of the time zone, and a new day: the service plans again, or
+    // the store that didn't open tries again. That one goes when Bifrost comes to the front too.
+    private func followSystem() {
         let center = NotificationCenter.default
         let workspace = NSWorkspace.shared.notificationCenter
-        let streams = [
+        let times = [
             workspace.notifications(named: NSWorkspace.didWakeNotification),
             center.notifications(named: .NSSystemClockDidChange),
             center.notifications(named: .NSSystemTimeZoneDidChange),
             center.notifications(named: .NSCalendarDayChanged),
         ]
-        return streams.map { stream in
-            Task { [weak service] in
-                for await _ in stream { service?.timeChanged() }
+        follows = times.map { stream in
+            Task { [weak self] in
+                for await _ in stream {
+                    self?.service?.timeChanged()
+                    self?.openAgain()
+                }
             }
         }
+        let fronts = center.notifications(named: NSApplication.didBecomeActiveNotification)
+        follows.append(
+            Task { [weak self] in
+                for await _ in fronts { self?.openAgain() }
+            })
     }
 
     // MARK: - Settings
@@ -315,6 +380,8 @@ package final class DailyUpdateHost {
         }
         return .found(root)
     }
+
+    func isOnGitHub(_ path: String) async -> Bool? { await git?.isOnGitHub(path) }
 
     // Keep a sent update as an example, at the end of the list, as it's the newest.
     private func keepExample(_ text: String) async -> String? {
@@ -359,16 +426,18 @@ package final class DailyUpdateHost {
     // The stop of the app: the service ends its timer and its runs, and the follows end. It
     // never reminds again.
     func stop() {
+        for follow in follows { follow.cancel() }
+        follows = []
         switch phase {
         case .idle, .unavailable:
             phase = .stopped(nil, opening: nil)
-        case .opening(let task):
+        case .opening(let task, _):
             phase = .stopped(nil, opening: task)
         case .waitingForClaude(let store, let follow):
             follow.cancel()
             phase = .stopped(store, opening: nil)
-        case .running(let service, let store, let follows):
-            for follow in follows { follow.cancel() }
+        case .running(let service, let store, let follow):
+            follow.cancel()
             service.stop()
             phase = .stopped(store, opening: nil)
         case .stopped:

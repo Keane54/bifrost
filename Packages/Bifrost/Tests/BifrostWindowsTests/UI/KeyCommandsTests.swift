@@ -1,6 +1,6 @@
 import AppKit
+import BifrostChatTestSupport
 import BifrostFoundation
-import BifrostSessions
 import BifrostSettings
 import BifrostTestSupport
 import Foundation
@@ -9,6 +9,7 @@ import Testing
 @testable import BifrostDictation
 @testable import BifrostKeyboard
 @testable import BifrostLayout
+@testable import BifrostSessions
 @testable import BifrostWindows
 
 // The key commands of the window and of the rows. They change the layout and the selection, so
@@ -308,6 +309,82 @@ struct KeyCommandsTests {
         #expect(p.menu.isEmpty)
     }
 
+    // MARK: - The next alert from anywhere
+
+    private static func finished(
+        _ id: String, since: Int, kind: SessionKind = .owned, app: String? = nil
+    ) -> SessionRow {
+        var row = SessionRow.test(sessionId: id, kind: kind, state: .needsYou)
+        row.activity = SessionActivity(state: .finished, since: since)
+        row.alert = .yellow(since: since)
+        row.terminalApp = app
+        return row
+    }
+
+    // From the chat of a session with an open question, round once and back. The pull requests
+    // aren't on the way.
+    @Test func theNextAlertOpensOneChatAfterTheOther() async throws {
+        let p = try await Parts()
+        var asking = SessionRow.test(sessionId: Self.s1, state: .needsYou)
+        asking.activity = SessionActivity(state: .question, since: 9)
+        asking.alert = .red(.prompt, since: 9)
+        p.rows.apply(
+            rows: [asking, Self.finished(Self.s2, since: 8), Self.finished(Self.s3, since: 7)],
+            error: nil)
+        p.overviews.model.pulls = PullsWaiting(toReview: 1, failedChecks: 0)
+        p.selection.selectedId = Self.s1
+        for _ in 0..<3 { p.run("next-alert:mod") }
+        expectEqual(p.opened, [Self.s3, Self.s2, Self.s1])
+        expectEqual(p.selection.selectedId, Self.s1)
+        // N only selects.
+        p.run("next-alert:key")
+        expectEqual(p.overviews.model.spot, .pulls)
+        expectEqual(p.opened.count, 3)
+    }
+
+    // A start that waits for trust has no chat yet, so its panel comes up. The next press goes on
+    // to the session that asks.
+    @Test func theNextAlertOpensTheTrustPanel() async throws {
+        let p = try await Parts()
+        var asking = SessionRow.test(sessionId: Self.s1, state: .needsYou)
+        asking.activity = SessionActivity(state: .question, since: 9)
+        p.rows.apply(rows: [asking], error: nil)
+        let start = StartingSession(
+            id: 1, name: "new", cwd: "/work/demo/web",
+            refused: RefusedFolder(path: "/work/demo/web"))
+        p.overviews.model.starting = { [start] }
+        p.selection.selectedId = nil
+        p.run("next-alert:mod")
+        expectEqual(p.model.layout.topFrame?.active, .trust)
+        #expect(p.opened.isEmpty)
+        p.run("next-alert:mod")
+        expectEqual(p.opened, [Self.s1])
+    }
+
+    // One in a terminal is selected before the terminal comes to the front, as the next press goes
+    // on from there. A terminal that Bifrost doesn't know can't be opened, so it's left out.
+    @Test func theNextAlertGoesToATerminalThatBifrostKnows() async throws {
+        let p = try await Parts()
+        p.rows.apply(
+            rows: [
+                Self.finished(Self.s1, since: 1, kind: .external),
+                Self.finished(Self.s2, since: 2, kind: .external, app: "Ghostty"),
+                Self.finished(Self.s3, since: 3),
+            ], error: nil)
+        p.selection.selectedId = nil
+        var terminals: [String?] = []
+        p.overviews.model.openTerminal = { [selection = p.selection] in
+            terminals += [$0, selection.selectedId]
+        }
+        for _ in 0..<3 { p.run("next-alert:mod") }
+        expectEqual(terminals, [Self.s2, Self.s2, Self.s2, Self.s2])
+        expectEqual(p.opened, [Self.s3])
+        p.rows.apply(rows: [Self.finished(Self.s1, since: 1, kind: .external)], error: nil)
+        p.run("next-alert:mod")
+        expectEqual(p.opened, [Self.s3])
+        expectEqual(p.overviews.model.noticeText, "No alerts.")
+    }
+
     // MARK: - The Overview keys
 
     // The rows S1, S2 and S3 with the names alpha, beta and gamma.
@@ -450,6 +527,33 @@ struct KeyCommandsTests {
         c.run("select-next:key")
         c.run("select-prev:key")
         expectEqual(c.selection.selectedId, Self.s2)
+    }
+
+    // With the keyboard in an Overview, the session keys leave a session alone that its tab
+    // doesn't show, and the line at the bottom offers none of them. Without it, as in a chat, they
+    // act on the selection all the same.
+    @Test func theSessionKeysNeedTheirRowInTheFocusedOverview() async throws {
+        let c = try await OverviewCanvas(rows: Self.named)
+        defer { c.close() }
+        c.open("overview:1")
+        let one = PanelID.overview(1)
+        let rows = try #require(c.rows(1))
+        rows.focus()
+        let chat = panel("chat:\(Self.s1)")
+        c.selection.selectedId = Self.s1
+        c.run("open:key")
+        #expect(c.layout.layout.frame(of: chat) != nil)
+        c.layout.apply(.close(chat))
+        // The Alerts tab shows only the rows with a box, and these rows have none.
+        c.run("next-overview-tab:key")
+        #expect(c.model.viewRows(one).isEmpty)
+        #expect(c.window.firstResponder === rows)
+        c.run("open:key")
+        #expect(c.layout.layout.frame(of: chat) == nil)
+        #expect(!c.model.showsSelection(one))
+        _ = c.window.makeFirstResponder(nil)
+        c.run("open:key")
+        #expect(c.layout.layout.frame(of: chat) != nil)
     }
 
     // A click on a tab or on Add tab of an Overview gives its rows the focus, so the Tab key and
@@ -759,7 +863,7 @@ struct SessionKeyTests {
         let rename = try h.renameDialog()
         rename.cancel()
         #expect(!h.dialogs.isOpen)
-        #expect(h.runner.error == nil)
+        #expect(h.runner.messages.error == nil)
     }
 
     // A session key with no selection, or with a selected ID that is not in the rows, runs
@@ -812,7 +916,7 @@ struct SessionKeyTests {
         h.opener.failure = .unknownApp
         k.run("open-project:key")
         await h.settle()
-        expectEqual(h.runner.error, ActionRefusal.unknownApp.message)
+        expectEqual(h.runner.messages.error, ActionRefusal.unknownApp.message)
     }
 
     // Each Interrupt key goes through the runner: Cmd+., X and the X hold each start a run, and
@@ -834,7 +938,7 @@ struct SessionKeyTests {
         }
         expectEqual(runs.count, 3)
         expectEqual(h.typed.filter { $0 == "\u{1B}" }.count, 3)
-        #expect(h.runner.error == nil)
+        #expect(h.runner.messages.error == nil)
     }
 
     // Cmd+. in a chat window: the focus in the chat selects the row of its session, and the key
@@ -873,7 +977,7 @@ struct SessionKeyTests {
         let run = try #require(h.runner.lastTask)
         await h.drive(run)
         expectEqual(h.typed, "\u{1B}")
-        #expect(h.runner.error == nil)
+        #expect(h.runner.messages.error == nil)
         expectEqual(filter.isHolding, false)
     }
 
@@ -888,7 +992,9 @@ struct SessionKeyTests {
             k.run(id)
             let model = try await h.confirmation()
             let task = h.runner.lastTask
-            for other in [id, "set-priority.2:key", "copy-id:key", "new-session:mod"] {
+            for other in [
+                id, "set-priority.2:key", "copy-id:key", "new-session:mod", "next-alert:mod",
+            ] {
                 k.run(other)
             }
             guard case .confirm(let shown) = h.dialogs.dialog else {
@@ -904,7 +1010,7 @@ struct SessionKeyTests {
         #expect(h.row(s1)?.priority == nil)
         #expect(h.clipboard.texts.isEmpty)
         #expect(h.calls.claudeRuns.isEmpty)
-        #expect(h.runner.notice == nil)
+        #expect(h.runner.messages.notice == nil)
     }
 
     // A hold click runs the hold action on the clicked row, and the click does not select it.
@@ -925,7 +1031,7 @@ struct SessionKeyTests {
         // A row that is not in the list gets nothing.
         k.hold("set-priority.1:hold", row: s3)
         #expect(h.row(s3) == nil)
-        #expect(h.runner.error == nil)
+        #expect(h.runner.messages.error == nil)
     }
 
     // New session and Resume all need no row. New session opens its dialog, and Resume all

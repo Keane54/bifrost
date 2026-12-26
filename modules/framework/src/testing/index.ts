@@ -1,8 +1,9 @@
 // The harness for testing a module without Bifrost. runModule runs a module's bundle as Bifrost's
 // module host does, in a node:vm context with only the host's globals, and checks every batch it
 // sends the way Heimdall does, so a test sees what Bifrost would show and hears about anything
-// Bifrost would refuse. sampleAnswers answers its calls from its sample data, replay plays raw
-// batches into a tree, and BatchChecker checks raw ops against Heimdall's rules.
+// Bifrost would refuse. openModule does that for the module in a folder in one line. sampleAnswers
+// answers its calls from its sample data, replay plays raw batches into a tree, and BatchChecker
+// checks raw ops against Heimdall's rules.
 //
 // A few things differ from Bifrost. The clock's local time is the test process's own, as one Node
 // process has one time zone, so timeZone only reaches __bifrostEnvironment. A promise the module
@@ -64,10 +65,12 @@ export type { Op } from '../renderer/tree.ts'
 export { BatchChecker } from './check-batch.ts'
 export type { AnswerHost } from './inventory.ts'
 export { inventoryAt } from './inventory.ts'
+export type { CallAnswer, OpenOptions } from './open-module.ts'
+export { openModule } from './open-module.ts'
 export type { Shown, ShownNode } from './replay.ts'
 export { replay } from './replay.ts'
 export type { Answer, AnswerContext } from './sample.ts'
-export { refusalTexts, sampleAnswers } from './sample.ts'
+export { refusalTexts, refuse, sampleAnswers } from './sample.ts'
 
 // The code of each refusal the host makes before a call goes to Bifrost, as its prelude has it.
 const hostCodes = new Map(
@@ -259,6 +262,7 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
  * `const run = runModule(await bundle({ root }), { manifest, answer: sampleAnswers(sample) })`,
  * then `await run.settle()`, `expect(run.errors).toEqual([])`, `run.press(run.find('Button',
  * 'Save'))` and `expect(run.refusals).toEqual([])`. `bundle` comes from the framework's `/build`.
+ * For the module in the folder the tests run in, `openModule` does all of that in one line.
  *
  * Every permission the manifest asks for is allowed unless `denied` names it. To see what the
  * module does with a refusal, give an `answer` of your own that throws one. Use `run.advance(ms)`

@@ -13,6 +13,7 @@ struct DiffRepo {
     let folder: TemporaryFolder
     let work: String
     let name: RepoName
+    let key: PRKey
     let git: RepoGit
     let env: [String: String]
     private let clone: URL
@@ -23,6 +24,7 @@ struct DiffRepo {
         let root = folder.realPath
         work = root + "/work"
         name = try #require(RepoName("owner-a/repo-a"))
+        key = try #require(PRKey(repo: name, number: 7))
         let global = root + "/gitconfig"
         try "[include]\n    path = \(testGitConfig)\n\(config)".write(
             toFile: global, atomically: false, encoding: .utf8)
@@ -100,9 +102,7 @@ struct DiffRepo {
     }
 
     func pr(_ head: CommitID, _ tip: CommitID, merged: PRNow.Merged = .no) throws -> PRNow {
-        PRNow(
-            key: try #require(PRKey(text: "owner-a/repo-a#7")), head: head, target: "main",
-            tip: tip, merged: merged)
+        PRNow(key: key, head: head, target: "main", tip: tip, merged: merged)
     }
 
     func all(_ head: CommitID, _ tip: CommitID) async throws -> Comparison {

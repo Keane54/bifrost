@@ -1,8 +1,9 @@
 // The rules of the outbox of a request round (docs/behaviour/reviews.md, "The push and the
 // writes") over its stored form (Outbox): the plan of the writes of a checked outcome or of an
 // Apply, the next unsent write, the text of each reply, the drop of the writes of a fix that did
-// not go, the search for a reply that GitHub has already, the reviewers to ask again and the end
-// of the outbox in the PR state. RoundWrites runs the writes in the order of the plan.
+// not go, the search for a reply that GitHub has already and the end of the outbox in the PR
+// state. RoundWrites runs the writes in the order of the plan. ApplyNeed says whether they may
+// still go, and ReviewerRules who is asked for another review.
 import BifrostFoundation
 import Foundation
 
@@ -123,88 +124,6 @@ package enum OutboxRules {
                     item: item, quote: ReplyText.quoted(request.comment.body), text: text, by: by,
                     comment: nil))
         ]
-    }
-
-    // Why the writes for the items must not go, by a fresh read (MayGo): GitHub doesn't say how one
-    // of their conversations is, every one of them is resolved or gone, or one that isn't has a new
-    // comment. nil: they may. One the user brought back counts as open (ThreadMark), also a change
-    // whose comment is gone, but not a reply, which has nowhere to go. A comment outside a
-    // conversation only has an edit that can be new. isNeeded: another conversation, which isn't
-    // among the items, still waits for them.
-    package static func refusal(
-        _ items: some Collection<NodeID>, full: FullPR, questions: [NodeID: Question],
-        seen: [NodeID: Date], known: [NodeID: Date], viewer: String, isNeeded: Bool = false
-    ) -> RoundFailure? {
-        var isNeeded = isNeeded || items.isEmpty
-        var isGone = true
-        var new: RoundFailure?
-        for item in items {
-            let isBroughtBack = questions[item]?.thread == .broughtBack
-            guard let thread = full.prThreads.first(where: { $0.id == item }) else {
-                let request = full.request(of: item)?.comment
-                if request != nil || item == CIHold.item {
-                    isNeeded = true
-                } else if isBroughtBack, case .change? = questions[item]?.ask {
-                    isNeeded = true
-                }
-                if let request, request.editedAt != nil,
-                    MayGo.isNew(request, seen: seen[item], known: known)
-                {
-                    new = new
-                        ?? newComment(request, seen: seen[item], known: known, viewer: viewer)
-                }
-                continue
-            }
-            isGone = false
-            switch MayGo.of(
-                thread, seen: seen[item], known: known, isBroughtBack: isBroughtBack)
-            {
-            case .notKnown, .newComment(nil): return .notChecked
-            case .resolved: break
-            case .newComment(let comment?):
-                new = new ?? newComment(comment, seen: seen[item], known: known, viewer: viewer)
-                isNeeded = true
-            case .yes: isNeeded = true
-            }
-        }
-        if let new { return new }
-        return isNeeded ? nil : isGone ? .commentGone : .alreadyResolved
-    }
-
-    // The stop that shows a new comment. One that was there before, by when it was made or because
-    // the user was shown it, can only be new by an edit.
-    package static func newComment(
-        _ comment: PRComment, seen: Date?, known: [NodeID: Date], viewer: String
-    ) -> RoundFailure {
-        .newComment(
-            comment, isYours: comment.author.login.lowercased() == viewer.lowercased(),
-            isEdit: known[comment.id] != nil || comment.createdAt <= seen ?? .distantPast)
-    }
-
-    // Whether nobody waits for a round's fix any more, by a fresh read: every item it's for is
-    // resolved or deleted, or the user had the last word there since the round read it. Such a fix
-    // goes on a card and never by itself. nil: GitHub doesn't say for one of them.
-    package static func isOver(
-        _ items: [NodeID], full: FullPR, viewer: String, posted: Set<NodeID>, seen: [NodeID: Date]
-    ) -> Bool? {
-        var isOver = !items.isEmpty
-        for item in items {
-            guard let thread = full.prThreads.first(where: { $0.id == item }) else {
-                if full.request(of: item) != nil {
-                    isOver = false
-                } else if full.truncated {
-                    return nil
-                }
-                continue
-            }
-            switch ThreadNeed.of(thread, viewer: viewer, posted: posted, since: seen[item]) {
-            case .unknown: return nil
-            case .open where thread.commentsCut: return nil
-            case .open: isOver = false
-            case .resolved, .answered: break
-            }
-        }
-        return isOver
     }
 
     // The items of an applying outbox that ended whose conversations stay open after their reply,
@@ -363,7 +282,7 @@ package enum OutboxRules {
         } else {
             return nil
         }
-        return ReplyText.comment(quote: quote, reply: ReplyText.breakMentions(sent))
+        return ReplyText.comment(quote: quote, reply: ReplyText.breakMentions(inReply: sent))
     }
 
     // The fix has no commit and stays in the copy (RoundWrites.leaveFix): the commit, the
@@ -403,118 +322,6 @@ package enum OutboxRules {
             $0.author.login.lowercased() == viewer.lowercased() && $0.createdAt >= from
                 && ReplyText.isSame($0.body, as: body)
         }
-    }
-
-    // The reviewers to ask for a new review: each person whose latest review requests changes,
-    // with a user ID, who is not the viewer and not a bot (so never Copilot), whom GitHub does
-    // not list as requested, who has no open item (open holds lower-case logins), whose threads
-    // are all resolved, and whom Bifrost did not ask on this head commit.
-    package static func reviewersToAsk(
-        _ full: FullPR, viewer: String, open: Set<String>, asked: [String: CommitID]
-    ) -> [FullPR.Decision] {
-        let requested = Set(full.requested.map { $0.lowercased() })
-        return full.decisions.filter { decision in
-            let login = decision.login.lowercased()
-            let threads = full.threads.filter {
-                $0.thread.comments.first?.author.login.lowercased() == login
-            }
-            return decision.state == .changesRequested && !decision.isBot
-                && decision.userID != nil && login != viewer.lowercased()
-                && !requested.contains(login) && !open.contains(login)
-                && threads.allSatisfy(\.thread.isResolved)
-                && asked[decision.login] != full.headSHA
-        }
-    }
-
-    // The lower-case logins of the reviewers with an open item: work, an older item, a question
-    // or a later Copilot thread of the PR, or an item of the outbox with a write that is not
-    // done (for example a fix that a conflict dropped). first: the read before the writes.
-    package static func openLogins(
-        _ full: FullPR, _ first: FullPR, _ outbox: Outbox, of pr: PRKey, viewer: String,
-        in state: ReviewsState
-    ) -> Set<String> {
-        let items = OpenItems(
-            threads: full.prThreads, reviews: full.reviews, comments: full.comments,
-            viewer: viewer, state: state.prs[pr] ?? PRState(), baseline: Set(state.baseline),
-            since: state.fixFrom ?? state.turnedOnAt, posted: Set(state.posted.map(\.id)))
-        let ids =
-            (items.work + items.older + items.questions + items.laterCopilot).map(\.id)
-            + openItems(outbox)
-        return Set(
-            ids.compactMap {
-                (full.request(of: $0) ?? first.request(of: $0))?.comment.author.login.lowercased()
-            })
-    }
-
-    // Who an Apply of the change asks for a new review when all of it goes, for the question
-    // before it. It's the plan of that Apply with every write done, put to the rules that choose
-    // them then. They were never asked for a commit that isn't there yet, and a cut read asks
-    // nobody (RoundWrites).
-    package static func reviewersToAsk(
-        after change: HeldChange, _ full: FullPR, of pr: PRKey, viewer: String,
-        in state: ReviewsState
-    ) -> [FullPR.Decision] {
-        let outbox = planApply(
-            items: ProposalRules.sharing(change.commit, in: state.prs[pr] ?? PRState()),
-            change: change, reply: nil, full: full, seen: [:], startedAt: .distantPast,
-            signed: false)
-        return reviewersToAsk(after: outbox, full, of: pr, viewer: viewer, in: state, asked: [:])
-    }
-
-    // The same for an Apply that posts a reply to the item and pushes nothing, so whoever was
-    // asked for this commit already isn't asked again.
-    package static func reviewersToAsk(
-        afterReplyTo item: NodeID, _ full: FullPR, of pr: PRKey, viewer: String,
-        in state: ReviewsState
-    ) -> [FullPR.Decision] {
-        let outbox = planApply(
-            items: [item], change: nil, reply: "", full: full, seen: [:],
-            startedAt: .distantPast, signed: false)
-        return reviewersToAsk(
-            after: outbox, full, of: pr, viewer: viewer, in: state,
-            asked: state.prs[pr]?.askedReviewers ?? [:])
-    }
-
-    private static func reviewersToAsk(
-        after outbox: Outbox, _ full: FullPR, of pr: PRKey, viewer: String,
-        in state: ReviewsState, asked: [String: CommitID]
-    ) -> [FullPR.Decision] {
-        if full.truncated { return [] }
-        var (state, after, outbox) = (state, full, outbox)
-        guard outbox.posts.contains(where: { $0.id == rerequestID }) else { return [] }
-        for index in outbox.posts.indices {
-            outbox.posts[index].state = .done
-            guard case .resolve(let item) = outbox.posts[index].write else { continue }
-            for thread in after.threads.indices where after.threads[thread].thread.id == item {
-                after.threads[thread].thread.resolved = true
-            }
-        }
-        state.prs[pr, default: PRState()].outbox = outbox
-        return reviewersToAsk(
-            after, viewer: viewer,
-            open: openLogins(after, full, outbox, of: pr, viewer: viewer, in: state),
-            asked: asked)
-    }
-
-    // The people the sheet of a submission offers to ask again, on your own PR: whoever's latest
-    // decision asks for changes or was dismissed, without you, bots and whoever GitHub has as
-    // asked. GitHub doesn't say what a dismissed one was. Nobody when the read was cut, as then
-    // somebody can be missing.
-    package static func reviewersToOffer(_ full: FullPR, viewer: String) -> [AskedReviewer] {
-        if full.truncated { return [] }
-        let left = Set((full.requested + [viewer]).map { $0.lowercased() })
-        return full.decisions.compactMap { decision in
-            guard canLookAgain(decision.state), !decision.isBot, let id = decision.userID,
-                !left.contains(decision.login.lowercased())
-            else { return nil }
-            return AskedReviewer(login: decision.login, id: id)
-        }
-    }
-
-    // Whether somebody with that as their latest decision can be asked, for the sheet and right
-    // before the request goes (SubmissionQueries.asked).
-    package static func canLookAgain(_ decision: ReviewState) -> Bool {
-        decision == .changesRequested || decision == .dismissed
     }
 
     // The writes to GitHub that are done, and all of them, with no commit and no dropped write.

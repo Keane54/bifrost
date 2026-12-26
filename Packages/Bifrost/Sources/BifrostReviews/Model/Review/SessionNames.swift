@@ -5,6 +5,7 @@
 // home puts bifrost-test- first, so a test can only send input, a signal, a stop or an attach to a
 // session of its own. The repository part is cut so that the name has at most
 // NewSessionSpec.maxName characters.
+import BifrostFoundation
 import BifrostSessions
 
 package enum SessionNames {

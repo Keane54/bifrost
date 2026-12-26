@@ -42,8 +42,8 @@ struct KeyTableView: View {
     }
 
     nonisolated static let intro =
-        "Click a key to change it. A single key works when you're not in a chat window or a text "
-        + "box, and a key you hold works on the row you click."
+        "Click a key to change it. Single keys don't work in a chat window or text box. Hold keys "
+        + "apply to the row you click."
 
     private func columns(_ style: PanelStyle) -> some View {
         KeyColumns(style: style, alignment: .bottom) {

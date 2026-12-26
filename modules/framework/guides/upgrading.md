@@ -85,7 +85,7 @@ Three things reach a released module from Bifrost itself:
       case 'working':
         return 'Working'
       case 'needs-you':
-        return 'Needs you'
+        return 'Requires attention'
       default:
         return state
     }
@@ -115,7 +115,8 @@ Once it's built with the newer framework:
   you. Import it as `./notes.txt?raw`, and declare `*.txt?raw` where you declared `*.txt`.
 - **`useStorage`** shares a key's value between every component that uses it. A read that's refused
   goes again, by itself when it was only too fast and on Refresh otherwise. The set function says
-  whether Bifrost took the save, `true` or `false`.
+  whether Bifrost took the save, `true` or `false`, and saving `null` shows the initial value at
+  once, where it used to do that only the next time.
 - **`Panels`** draws nothing until Bifrost has said which panels are open, where it used to draw
   them all first, so a closed panel's effects no longer run.
 - **`limits`** holds the caps of the Bifrost the module is running on, not the ones it was built

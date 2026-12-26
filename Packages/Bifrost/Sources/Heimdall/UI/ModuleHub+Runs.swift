@@ -1,6 +1,5 @@
 import BifrostFoundation
 import BifrostLayout
-import BifrostSessions
 import Foundation
 import Observation
 
@@ -13,11 +12,14 @@ final class ModuleSession {
     let id: String
     let mirror = MirrorTree()
     var notice: ModuleNotice?
-    @ObservationIgnored var open: Set<PanelID> = []
+    // Observed, as the notice of a stopped module depends on how many there are.
+    var open: Set<PanelID> = []
     @ObservationIgnored var shown: Set<PanelID> = []
     // The latest run's runtime. It stays after the run ends, as its shadow tree still holds the
     // last good screen, which a panel that shows again draws from.
     @ObservationIgnored var runtime: ModuleRuntime?
+    // The locale and time zone the latest runtime handed its module.
+    @ObservationIgnored var environment: HostEnvironment?
     // The start, from the code read to the end of the run, while it's going on.
     @ObservationIgnored var run: Task<Void, Never>?
     @ObservationIgnored var ticket = 0
@@ -46,7 +48,7 @@ extension ModuleHub {
     // module needs Developer mode on as well, as the app last set it and as the settings have it.
     func canStart(_ module: ModuleEntry) -> Bool {
         guard !stopped, isAvailable else { return false }
-        return !module.isDev || (developerOn == true && developerMode())
+        return !module.isDev || (lists.developerOn == true && developerMode())
     }
 
     // True while the run the ticket names is the module's current one and may still act: the
@@ -79,8 +81,8 @@ extension ModuleHub {
             let hostPath = config.hostPath, let module = entry(session.id), canStart(module)
         else { return }
         if let incompatibility = config.inventory.incompatibility(of: module.manifest) {
-            let refusal = logged(.needsNewerBifrost(incompatibility))
-            setProblem(session.id, refusal)
+            let refusal = LoadRefusal.needsNewerBifrost(incompatibility).logged(to: core)
+            problems.set(session.id, refusal)
             session.notice = .of(refusal)
             return
         }
@@ -89,7 +91,7 @@ extension ModuleHub {
         let ticket = session.ticket
         let (limits, callLimits, codeRead) = (config.limits, self.callLimits, self.codeRead)
         let inventory = config.inventory
-        let kept = module.isDev ? self.kept[module.id] : nil
+        let kept = module.isDev ? dev.kept[module.id] : nil
         session.run = Task { [weak self] in
             let read: StartRead
             if module.isDev {
@@ -137,7 +139,7 @@ extension ModuleHub {
             switch read {
             case .changed:
                 // As the runtime's own check of the code says, with nothing on the row.
-                setProblem(session.id, nil)
+                problems.set(session.id, nil)
                 session.notice = .codeChanged
                 session.run = nil
                 return
@@ -150,20 +152,20 @@ extension ModuleHub {
                     data = try (sample ?? .failure(.sampleData(.missing))).get()
                 }
                 if let keep, let listed = entry(session.id), keep.isBuild(of: listed) {
-                    kept[session.id] = keep
+                    dev.kept[session.id] = keep
                 }
                 code = given
                 standing = refusal
             }
         } catch {
-            setProblem(session.id, logged(error))
+            problems.set(session.id, error.logged(to: core))
             session.notice = .of(error)
             session.run = nil
             return
         }
         // A kept build that runs in place of a whole build Bifrost refused leaves that refusal on
         // the row, as it's what the author has to put right.
-        setProblem(session.id, standing)
+        problems.set(session.id, standing)
         let runtime = makeRuntime(
             session, ticket: ticket, module: module, code: code, sample: data, hostPath: hostPath)
         let end = await runtime.run()
@@ -174,14 +176,16 @@ extension ModuleHub {
         session.notice = notice(after: end, of: session)
     }
 
-    // A host the watchdog killed for its memory or a hang goes to the health log as well, with
-    // the CPU time it had used by the watchdog's last read, so the kill outlives a Clear of the
-    // Event log. It's reported even when a newer run has taken over, as the kill was real.
+    // A host the watchdog killed for its memory, a hang or its processor time goes to the health
+    // log as well, with the CPU time it had used by the watchdog's last read, so the kill outlives
+    // a Clear of the Event log. It's reported even when a newer run has taken over, as the kill was
+    // real.
     private func reportKill(_ end: RuntimeEnd, of id: String, usage: HostUsage?) {
         let why: ModuleKill
         switch end {
         case .overMemory(let footprint): why = .memory(footprint)
         case .hung: why = .hang
+        case .busy: why = .busy
         default: return
         }
         config.health(.moduleStopped(module: id, why: why, cpuTime: usage?.cpuTime))
@@ -226,9 +230,11 @@ extension ModuleHub {
         } else {
             router = core?.router(for: module, isOn: isOn) ?? UnavailableCalls()
         }
+        let environment = config.environment()
+        session.environment = environment
         let runtime = ModuleRuntime(
             manifest: module.manifest, code: code, hostPath: hostPath,
-            environment: config.environment(), inventory: config.inventory,
+            environment: environment, inventory: config.inventory,
             limits: config.limits, relay: relay, router: router, clock: clock,
             log: { log("\(id): \($0)") }, records: core?.links.records ?? .none)
         runtime.setPanels(openPanelIDs(of: session, in: module.manifest))
@@ -295,6 +301,30 @@ extension ModuleHub {
         end(session)
         for panel in dropped.sorted() { self.close(panel) }
         start(session)
+    }
+
+    // The time zone or the region has changed. A host gets both once, with its code, so each module
+    // that runs on the old ones starts afresh, as a Reload starts it.
+    func environmentChanged() {
+        let now = config.environment()
+        for session in sessions.values.sorted(by: { $0.id < $1.id }) where session.run != nil {
+            guard let given = session.environment, given != now, let module = entry(session.id)
+            else { continue }
+            startAgain(session, as: module)
+        }
+    }
+
+    // Hears of each change for as long as Bifrost runs.
+    func followEnvironment() -> [Task<Void, Never>] {
+        let changes: [Notification.Name] = [
+            .NSSystemTimeZoneDidChange, NSLocale.currentLocaleDidChangeNotification,
+        ]
+        return changes.map { name in
+            let changed = NotificationCenter.default.notifications(named: name)
+            return Task { [weak self] in
+                for await _ in changed { self?.environmentChanged() }
+            }
+        }
     }
 
     // Stops the session and closes its panels. The canvas may close each one at once, which

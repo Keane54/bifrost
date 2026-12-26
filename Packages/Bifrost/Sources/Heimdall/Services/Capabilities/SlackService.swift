@@ -431,7 +431,7 @@ package final class SlackService: SlackCalls {
         case .notSeen: .badInput
         case .channelLeft: .channelNotChosen
         case .moduleStopped: .moduleOff
-        case .offline, .rateLimited, .slack, .badAnswer, .keychain: .callFailed
+        case .offline, .rateLimited, .slack, .badAnswer, .noRotation, .keychain: .callFailed
         }
     }
 

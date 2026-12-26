@@ -221,7 +221,7 @@ struct RuntimeContractRealHostTests {
         await waitUntil { Self.parts(in: log.values) != nil || ended.sent }
         await runtime.stop()
         await ended.wait(for: "the end of the probe's run")
-        #expect(ends.values == [.stopped])
+        expectEqual(ends.values, [.stopped])
         guard let chunks = Self.parts(in: log.values) else {
             Issue.record("No whole report came back. The log ended with \(log.values.suffix(5))")
             return
@@ -238,8 +238,8 @@ struct RuntimeContractRealHostTests {
         let (expectedKeys, foundKeys) = (Set(expected), Set(found))
         let missing = expected.filter { !foundKeys.contains($0) }
         let extra = found.filter { !expectedKeys.contains($0) }
-        #expect(
-            found == expected,
+        expectEqual(
+            found, expected,
             Comment(
                 rawValue: missing.isEmpty && extra.isEmpty
                     ? "The probe checked contract.json's rows in another order"
@@ -314,7 +314,7 @@ struct RuntimeContractVerdictTests {
             }
             #expect(problem.contains("the host never gives it to a module"))
         }
-        #expect(judge(row, found(row, present: false), on: [27, 2, 0]) == .holds)
+        expectEqual(judge(row, found(row, present: false), on: [27, 2, 0]), .holds)
     }
 
     // What JavaScriptCore keeps behind a flag fails on any release of macOS 26, as a point release
@@ -339,7 +339,7 @@ struct RuntimeContractVerdictTests {
         #expect(news.contains("is there on macOS 27.2.0") && news.contains("27.2.0 or earlier"))
         #expect(news.contains("update the guide's compatibility reference"))
         #expect(news.contains("node test/runtime-contract.ts"))
-        #expect(judge(row, found(row, present: false), on: [27, 2, 0]) == .holds)
+        expectEqual(judge(row, found(row, present: false), on: [27, 2, 0]), .holds)
         #expect(judge(excluded("Temporal", nil), there, on: [27, 2, 0]) != .holds)
     }
 
@@ -347,8 +347,8 @@ struct RuntimeContractVerdictTests {
     // can't read fails rather than reading as an early one.
     @Test func aFloorLimitedApiFollowsTheRunningMacOS() {
         let row = RuntimeContract.Row(kind: .floorLimited, name: "Math.sumPrecise", macOS: "26.2")
-        #expect(judge(row, found(row, present: false), on: [26, 0, 0]) == .holds)
-        #expect(judge(row, found(row, present: true, behaves: true), on: [26, 2, 0]) == .holds)
+        expectEqual(judge(row, found(row, present: false), on: [26, 0, 0]), .holds)
+        expectEqual(judge(row, found(row, present: true, behaves: true), on: [26, 2, 0]), .holds)
         #expect(judge(row, found(row, present: true, behaves: true), on: [26, 0, 0]) != .holds)
         #expect(judge(row, found(row, present: false), on: [26, 10, 0]) != .holds)
         #expect(judge(row, found(row, present: true, behaves: false), on: [26, 6, 2]) != .holds)

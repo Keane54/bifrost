@@ -300,7 +300,8 @@ final class PublicationWatch {
         rig.clock.advance(by: .milliseconds(300))
         let hub = rig.hub
         let settled = await waitUntil(sourceLocation: sourceLocation) {
-            guard hub.reloadTimers["ideas"]?.isPending != true, hub.reloadingAfterChange.isEmpty
+            guard hub.dev.reloadTimers["ideas"]?.isPending != true,
+                hub.dev.reloadingAfterChange.isEmpty
             else { return false }
             let runs = 1 + reloads + restarts
             return rig.runs == runs && publishedAnswers(rig).count == runs
@@ -358,7 +359,7 @@ func publishedRig(sampleMode: Bool, first: PublishedBuild = publishedA) async th
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
     try RecordPublish(folder: folder, watcher: watcher).publish(first)
     #expect(try await rig.loadAllowing(folder) == nil)
-    if sampleMode { rig.hub.setSampleData(true, for: "ideas") }
+    if sampleMode { rig.hub.dev.setSampleData(true, for: "ideas") }
     rig.hub.panelOpened(mainPanel)
     return (rig, watcher, folder)
 }
@@ -393,14 +394,14 @@ struct PublicationStopTests {
                         && ModuleCode.sha256(of: Data($0.code.utf8)) == loaded.codeSha256
                 }
                 #expect(await watch.restart(), "a start at the stop runs")
-                #expect(watch.lastCode == running.map { FakeModuleHost.codeLine($0.code) })
+                expectEqual(watch.lastCode, running.map { FakeModuleHost.codeLine($0.code) })
             }
         }
         try writer.publish(newBuild)
         await watch.settle()
 
         #expect(writer.holds(newBuild))
-        #expect(watch.outcome == row.target, "\(watch.outcome)")
+        expectEqual(watch.outcome, row.target, "\(watch.outcome)")
     }
 }
 

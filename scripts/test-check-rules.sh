@@ -174,6 +174,55 @@ put bad/long-line.txt App/Bifrost/Resources/other/notes.md
 expect_finding "another folder of the app resources" App/Bifrost/Resources/other/notes.md 2 \
     long-line
 
+# A rule in Model that names a type of Services or UI, also inside a text. A comment, a member with
+# the same name, a type that Model has too and a target that isn't listed are fine.
+reviews=Packages/Bifrost/Sources/BifrostReviews
+for layer in Services UI; do
+    new_repo
+    put bad/upward-model.swift $reviews/Model/Rule.swift
+    expect_pass "a name that nothing above Model declares"
+    put bad/upward-service.swift $reviews/$layer/Pusher.swift
+    expect_finding "a type of $layer" $reviews/Model/Rule.swift 5 model-upward
+    expect_finding "a type of $layer in a text" $reviews/Model/Rule.swift 6 model-upward
+    [ "$(printf '%s\n' "$out" | grep -c ': model-upward: ')" -eq 2 ] ||
+        fail "more than the two of $layer: $out"
+    # What to do about it is there once, below the first.
+    [ "$(printf '%s\n' "$out" | grep -c '^    Move the type to Model')" -eq 1 ] ||
+        fail "not one line on what to do: $out"
+done
+new_repo
+put bad/upward-model.swift Packages/Bifrost/Sources/BifrostOther/Model/Rule.swift
+put bad/upward-service.swift Packages/Bifrost/Sources/BifrostOther/Services/Pusher.swift
+expect_pass "another target"
+
+# With --files, only those count, also in a folder that isn't a repo. A type of Services that a rule
+# names is found from either of the two files, and not when neither is on the list.
+check_files() {
+    out=$(python3 -I "$here/check_rules.py" "$repo" --files "$@" 2>&1)
+    code=$?
+}
+new_repo
+rm -rf "$repo/.git"
+put bad/long-line.txt notes.txt
+put bad/release-id.txt other.txt
+put bad/upward-model.swift $reviews/Model/Rule.swift
+put bad/upward-service.swift $reviews/Services/Pusher.swift
+check_files other.txt
+[ "$code" -eq 1 ] || fail "--files: expected exit 1, got $code: $out"
+printf '%s\n' "$out" | grep -q "^other.txt:2: release-id: " || fail "--files: no finding: $out"
+printf '%s\n' "$out" | grep -q "notes.txt\|model-upward" && fail "--files: another file: $out"
+for file in $reviews/Model/Rule.swift $reviews/Services/Pusher.swift; do
+    check_files "$file"
+    [ "$(printf '%s\n' "$out" | grep -c ': model-upward: ')" -eq 2 ] ||
+        fail "--files $file: not the two findings: $out"
+done
+check_files Config/Base.xcconfig
+[ "$code" -eq 0 ] || fail "--files with nothing wrong: expected exit 0, got $code: $out"
+check_files missing.txt
+[ "$code" -eq 2 ] || fail "--files with a missing file: expected exit 2, got $code: $out"
+check_files
+[ "$code" -eq 2 ] || fail "--files with none: expected exit 2, got $code: $out"
+
 # The check does not read an ignored file, a file with a NUL byte or a file that is not UTF-8.
 new_repo
 printf 'ignored/\n' >"$repo/.gitignore"

@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -108,7 +107,7 @@ struct TicketJobRunnerTests {
                 { settings }, key: "PTF-0808", field: .criteria, expected: current, new: new)
         }
         #expect(home.runCalls.isEmpty)
-        #expect(home.calls.filter { $0 == probe }.count == 2)
+        expectEqual(home.calls.filter { $0 == probe }.count, 2)
         // With no board, or no tool for the field, nothing runs, not even the probe.
         var none = ticketSettings()
         none.source = DailySource()
@@ -121,7 +120,7 @@ struct TicketJobRunnerTests {
             try await runner.apply(
                 ticketSettings, key: "PTF-0808", field: .title, expected: current, new: new)
         }
-        #expect(home.calls.filter { $0 == probe }.count == 2)
+        expectEqual(home.calls.filter { $0 == probe }.count, 2)
     }
 
     @Test func eachJobRunsInAPrivateFolderOfItsOwn() async throws {
@@ -137,29 +136,26 @@ struct TicketJobRunnerTests {
         let runner = home.ticketRunner()
         let texts = try await runner.prepare(
             ticketSettings, key: "PTF-0808", field: .criteria, change: change)
-        #expect(texts == BoardTexts(current: current, new: new))
+        expectEqual(texts, BoardTexts(current: current, new: new))
         _ = try await runner.prepare(
             ticketSettings, key: "PTF-0808", field: .criteria, change: change)
         // The two new folders and the 8 newest old ones stay. The runs folder isn't touched.
         let folders = home.jobFolders
-        #expect(folders.count == 10)
-        #expect(Array(folders.prefix(8)) == Array(old.suffix(8)))
+        expectEqual(folders.count, 10)
+        expectEqual(Array(folders.prefix(8)), Array(old.suffix(8)))
         let fresh = folders.suffix(2)
         #expect(Set(fresh).count == 2 && fresh.allSatisfy { !old.contains($0) })
         #expect(home.runFolders.isEmpty)
         let path = jobs.path(percentEncoded: false)
-        #expect(mode(of: home.layout.folder.path(percentEncoded: false)) == 0o700)
-        #expect(mode(of: path) == 0o700)
+        expectEqual(mode(of: home.layout.folder.path(percentEncoded: false)), 0o700)
+        expectEqual(mode(of: path), 0o700)
         #expect(fresh.allSatisfy { mode(of: "\(path)/\($0)") == 0o700 })
         // The version check in the job's own folder, the probe, then the job with the arguments of
         // the tools that the probe found.
-        let args = TicketJobArgs.prepare(
-            key: "PTF-0808", field: .criteria, change: change, settings: ticketSettings(),
-            inventory: inventory)
-        #expect(Array(home.calls.prefix(2)) == ["--version", probe])
-        #expect(Set(home.versionFolders.map { ($0 as NSString).lastPathComponent }) == Set(fresh))
-        let run = try #require(home.runCalls.first)
-        #expect(run.hasPrefix(args.dropLast().joined(separator: " ") + " "))
+        let args = TicketJobArgs.prepare(settings: ticketSettings(), inventory: inventory)
+        expectEqual(Array(home.calls.prefix(2)), ["--version", probe])
+        expectEqual(Set(home.versionFolders.map { ($0 as NSString).lastPathComponent }), Set(fresh))
+        expectEqual(home.runCalls.first, args.joined(separator: " "))
     }
 
     @Test func aChangedFieldGivesChanged() async throws {
@@ -169,17 +165,15 @@ struct TicketJobRunnerTests {
         try home.write("fake-daily-result.json", ticketOutput(#"{"outcome":"changed"}"#))
         let write = try await runner.apply(
             ticketSettings, key: "PTF-0808", field: .criteria, expected: current, new: new)
-        #expect(write == .changed)
+        expectEqual(write, .changed)
         try home.write("fake-daily-result.json", writtenRun(new))
         let written = try await runner.apply(
             ticketSettings, key: "PTF-0808", field: .criteria, expected: current, new: new)
-        #expect(written == .written)
+        expectEqual(written, .written)
         let args = try #require(
             TicketJobArgs.apply(
-                key: "PTF-0808", field: .criteria, expected: current, new: new,
-                settings: ticketSettings(), inventory: inventory))
-        let run = try #require(home.runCalls.last)
-        #expect(run.hasPrefix(args.dropLast().joined(separator: " ") + " "))
+                field: .criteria, settings: ticketSettings(), inventory: inventory))
+        expectEqual(home.runCalls.last, args.joined(separator: " "))
         #expect(args.contains("mcp__board__update_item"))
         // A tool that the board no longer lists gives no job, after the probe.
         var gone = ticketSettings()
@@ -188,7 +182,7 @@ struct TicketJobRunnerTests {
             try await runner.apply(
                 { gone }, key: "PTF-0808", field: .criteria, expected: current, new: new)
         }
-        #expect(home.runCalls.count == 2)
+        expectEqual(home.runCalls.count, 2)
         // A failed claude gives its reason, and an answer of the wrong shape is bad.
         try home.write("fake-daily-result.json", reply("API Error: overloaded", isError: true))
         await #expect(
@@ -220,8 +214,10 @@ struct TicketJobRunnerTests {
         _ = try await runner.apply(
             ticketSettings, key: "PTF-0808", field: .criteria, expected: "First\n\(named)",
             new: "\(named) too")
-        #expect(home.printRuns == ["stream-json 1", "json 1", "stream-json 1", "stream-json 1"])
-        let lines = home.calls.filter { $0.hasPrefix("{") }
+        expectEqual(home.printRuns, ["stream-json 1", "json 1", "stream-json 1", "stream-json 1"])
+        // Every program on the Mac can read the arguments, so the words go in on stdin only.
+        #expect(!home.calls.contains { $0.contains("@/some/file") })
+        let lines = home.inputs.filter { $0.hasPrefix("{") }
         try #require(lines.count == 2)
         #expect(lines[0].contains(#""change":"\#(named)""#))
         #expect(lines[1].contains(#""expected":"First\n\#(named)""#))
@@ -250,19 +246,19 @@ struct TicketJobRunnerTests {
                     ticketSettings, key: "PTF-0808", field: .criteria, expected: current, new: new)
             }
         }
-        #expect(home.calls == Array(repeating: "--version", count: 4))
+        expectEqual(home.calls, Array(repeating: "--version", count: 4))
         #expect(home.jobFolders.isEmpty)
         try home.write("fake-version", "2.1.299 (Claude Code)\n")
         let texts = try await runner.prepare(
             ticketSettings, key: "PTF-0808", field: .criteria, change: change)
-        #expect(texts == BoardTexts(current: current, new: new))
-        #expect(
-            TicketJobFailure.claudeTooOld("2.1.298").message
-                == "Ticket edits need Claude Code 2.1.299 or later, and this Mac has 2.1.298. "
+        expectEqual(texts, BoardTexts(current: current, new: new))
+        expectEqual(
+            TicketJobFailure.claudeTooOld("2.1.298").message,
+            "Ticket edits need Claude Code 2.1.299 or later, and this Mac has 2.1.298. "
                 + "Update Claude Code.")
-        #expect(
-            TicketJobFailure.claudeTooOld(nil).message
-                == "Bifrost couldn't check the Claude Code version, and ticket edits need 2.1.299 "
+        expectEqual(
+            TicketJobFailure.claudeTooOld(nil).message,
+            "Bifrost couldn't check the Claude Code version, and ticket edits need 2.1.299 "
                 + "or later.")
     }
 
@@ -278,7 +274,7 @@ struct TicketJobRunnerTests {
             try await runner.prepare(
                 ticketSettings, key: "PTF-0808", field: .criteria, change: change)
         }
-        #expect(runner.refused?.version == "2.1.298")
+        expectEqual(runner.refused?.version, "2.1.298")
         try home.write("fake-version", "2.1.299 (Claude Code)\n")
         try home.write("fake-daily-hang", "")
         let job = Task {
@@ -288,7 +284,7 @@ struct TicketJobRunnerTests {
         try #require(await waitUntil { home.hangingPid != nil })
         #expect(runner.refused == nil)
         job.cancel()
-        #expect(await outcome(job) == .stopped)
+        await expectEqual(outcome(job), .stopped)
     }
 
     // Apply re-reads the field before it writes, so with no read tool it never runs, also when
@@ -303,7 +299,7 @@ struct TicketJobRunnerTests {
             try await home.ticketRunner().apply(
                 { settings }, key: "PTF-0808", field: .criteria, expected: current, new: new)
         }
-        #expect(home.calls.filter { $0 == probe }.count == 1)
+        expectEqual(home.calls.filter { $0 == probe }.count, 1)
         #expect(home.runCalls.isEmpty)
     }
 
@@ -326,7 +322,7 @@ struct TicketJobRunnerTests {
     // end hands its turn straight to the oldest job still waiting. A stop while a job waits takes
     // it out of the line, and the limit of a job only starts with its turn.
     @Test func atMostThreeJobsRunAtOnceAndTheRestTakeTurns() async throws {
-        #expect(TicketJobRunner.maxRunning == 3)
+        expectEqual(TicketJobRunner.maxRunning, 3)
         #expect(TicketJobRunner.keptJobs > TicketJobRunner.maxRunning)
         let home = try RunHome()
         defer { home.finish() }
@@ -348,9 +344,9 @@ struct TicketJobRunnerTests {
             try #require(await waitUntil { runner.waiting == index + 1 })
         }
         #expect(home.clock.sleeperCount == 3 && home.jobFolders.count == 3)
-        #expect(home.calls.filter { $0 == probe }.count == 3)
+        expectEqual(home.calls.filter { $0 == probe }.count, 3)
         waiters[1].cancel()
-        #expect(await outcome(waiters[1]) == .stopped)
+        await expectEqual(outcome(waiters[1]), .stopped)
         #expect(runner.waiting == 3 && runner.runningJobs == 3)
         // The three time out, and A, C and D each get a turn with three running. Those turns go
         // out at about the same moment and each job then carries on as its own task, so the order
@@ -358,13 +354,13 @@ struct TicketJobRunnerTests {
         try FileManager.default.removeItem(at: home.folder.url.appending(path: "fake-daily-hang"))
         try home.write("fake-daily-result.json", ticketOutput(prepared))
         home.clock.advance(by: .seconds(180))
-        for job in running { #expect(await outcome(job) == .timeout) }
+        for job in running { await expectEqual(outcome(job), .timeout) }
         for index in [0, 2, 3] {
-            #expect(try await waiters[index].value == BoardTexts(current: current, new: new))
+            try await expectEqual(waiters[index].value, BoardTexts(current: current, new: new))
         }
-        #expect(turns.values.sorted() == ["A 3", "C 3", "D 3"])
+        expectEqual(turns.values.sorted(), ["A 3", "C 3", "D 3"])
         #expect(runner.waiting == 0 && runner.runningJobs == 0)
-        #expect(home.jobFolders.count == 6)
+        expectEqual(home.jobFolders.count, 6)
     }
 
     // An apply job takes the next free turn ahead of the prepare jobs that wait, since the user
@@ -401,11 +397,11 @@ struct TicketJobRunnerTests {
         try FileManager.default.removeItem(at: home.folder.url.appending(path: "fake-daily-hang"))
         try home.write("fake-daily-result.json", writtenRun(new))
         home.clock.advance(by: .seconds(180))
-        for job in running { #expect(await outcome(job) == .timeout) }
-        for job in applies { #expect(try await job.value == .written) }
-        for job in prepares { #expect(await outcome(job) == .badResult) }
-        #expect(turns.values.dropLast().sorted() == ["A", "C", "D"])
-        #expect(turns.values.last == "B")
+        for job in running { await expectEqual(outcome(job), .timeout) }
+        for job in applies { try await expectEqual(job.value, .written) }
+        for job in prepares { await expectEqual(outcome(job), .badResult) }
+        expectEqual(turns.values.dropLast().sorted(), ["A", "C", "D"])
+        expectEqual(turns.values.last, "B")
         #expect(runner.waiting == 0 && runner.runningJobs == 0)
     }
 
@@ -435,16 +431,16 @@ struct TicketJobRunnerTests {
         }
         for (index, name) in ["C", "D", "A"].enumerated() {
             running[index].cancel()
-            #expect(await outcome(running[index]) == .stopped)
+            await expectEqual(outcome(running[index]), .stopped)
             try #require(await waitUntil { turns.values.count == index + 1 })
-            #expect(turns.values.last == name)
+            expectEqual(turns.values.last, name)
         }
         #expect(runner.waiting == 0 && runner.runningJobs == 3)
         for job in applies { job.cancel() }
         prepare.cancel()
-        for job in applies { #expect(await outcome(job) == .stopped) }
-        #expect(await outcome(prepare) == .stopped)
-        #expect(runner.runningJobs == 0)
+        for job in applies { await expectEqual(outcome(job), .stopped) }
+        await expectEqual(outcome(prepare), .stopped)
+        expectEqual(runner.runningJobs, 0)
     }
 
     // A job reads the settings when its turn comes, not when it's asked for, so a field the user
@@ -466,11 +462,11 @@ struct TicketJobRunnerTests {
         try #require(await waitUntil { runner.waiting == 2 })
         box.value.ticketEdits.tools = [:]
         home.clock.advance(by: .seconds(180))
-        for job in running { #expect(await outcome(job) == .timeout) }
-        #expect(await outcome(apply) == .noTool)
-        #expect(await outcome(prepare) == .noTool)
+        for job in running { await expectEqual(outcome(job), .timeout) }
+        await expectEqual(outcome(apply), .noTool)
+        await expectEqual(outcome(prepare), .noTool)
         #expect(home.calls.filter { $0 == probe }.count == 3 && home.jobFolders.count == 3)
-        #expect(runner.runningJobs == 0)
+        expectEqual(runner.runningJobs, 0)
     }
 
     // The job's word isn't enough. It says written each time here, but once the text isn't the one
@@ -487,12 +483,12 @@ struct TicketJobRunnerTests {
         ]
         for (output, write) in cases {
             try home.write("fake-daily-result.json", output)
-            #expect(
-                try await runner.apply(
-                    ticketSettings, key: "PTF-0808", field: .criteria, expected: old, new: new)
-                    == write)
+            try await expectEqual(
+                runner.apply(
+                    ticketSettings, key: "PTF-0808", field: .criteria, expected: old, new: new),
+                write)
         }
-        #expect(home.runCalls.count == 3)
+        expectEqual(home.runCalls.count, 3)
     }
 
     // A job that's cut off after its write, at its limit or at a stop, isn't one that failed with
@@ -515,8 +511,8 @@ struct TicketJobRunnerTests {
         try #require(await waitUntil { !cutOff.jobs.values.isEmpty })
         try #require(await home.clock.waitForSleepers(1))
         if isStopped { job.cancel() } else { home.clock.advance(by: .seconds(180)) }
-        #expect(try await job.value == .unchecked)
-        #expect(runner.runningJobs == 0)
+        try await expectEqual(job.value, .unchecked)
+        expectEqual(runner.runningJobs, 0)
     }
 
     // The same for a job whose board refused the edit in words: it ends with no result.
@@ -528,10 +524,10 @@ struct TicketJobRunnerTests {
             answer: "Error: you can't edit this ticket")
         try home.write(
             "fake-daily-result.json", ticketRun([call], reply: reply("The board said no.")))
-        #expect(
-            try await home.ticketRunner().apply(
-                ticketSettings, key: "PTF-0808", field: .criteria, expected: current, new: new)
-                == .unchecked)
+        try await expectEqual(
+            home.ticketRunner().apply(
+                ticketSettings, key: "PTF-0808", field: .criteria, expected: current, new: new),
+            .unchecked)
     }
 
     // A reason never holds a step, since those have the ticket's text.
@@ -568,7 +564,7 @@ struct TicketJobRunnerTests {
         let now = Date(timeIntervalSince1970: 1_794_312_000)
         _ = try await RunFolders.prepare(
             in: jobs, of: home.layout, at: now, keep: 3, busy: [old[0]])
-        #expect(home.jobFolders == [old[0]] + old.suffix(2) + [RunFolders.name(at: now)])
+        expectEqual(home.jobFolders, [old[0]] + old.suffix(2) + [RunFolders.name(at: now)])
     }
 
     @Test func aJobStopsAtItsLimit() async throws {
@@ -585,14 +581,14 @@ struct TicketJobRunnerTests {
         try #require(await home.clock.waitForSleepers(1))
         home.clock.advance(by: .seconds(179))
         // One second before the limit the job still goes.
-        #expect(home.clock.sleeperCount == 1)
+        expectEqual(home.clock.sleeperCount, 1)
         #expect(!isGone(pid))
         home.clock.advance(by: .seconds(1))
-        #expect(await outcome(job) == .timeout)
+        await expectEqual(outcome(job), .timeout)
         // The job ends only after the program of claude ended.
         #expect(isGone(pid))
-        #expect(
-            TicketJobFailure.timeout.message
-                == "Bifrost stopped the ticket job because it exceeded the time limit (3 minutes).")
+        expectEqual(
+            TicketJobFailure.timeout.message,
+            "Bifrost stopped the ticket job because it exceeded the time limit (3 minutes).")
     }
 }

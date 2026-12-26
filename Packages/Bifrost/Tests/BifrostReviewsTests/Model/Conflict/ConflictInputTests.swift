@@ -37,34 +37,35 @@ struct ConflictInputTests {
     @Test func theInputCarriesTheTokenTheCommitsAndTheConflicts() throws {
         let input = try ConflictData.input()
         let json = try #require(input.json.object)
-        #expect(Set(json.keys) == ["version", "round", "pr", "viewer", "conflicts", "files"])
+        expectEqual(Set(json.keys), ["version", "round", "pr", "viewer", "conflicts", "files"])
         #expect(json["version"] == 1 && json["round"] == .string(ConflictData.token))
-        #expect(json["viewer"] == "Viewer-A")
-        #expect(json["conflicts"] == ["README.md", "src/a b.swift"])
+        expectEqual(json["viewer"], "Viewer-A")
+        expectEqual(json["conflicts"], ["README.md", "src/a b.swift"])
         let pr = try #require(json["pr"]?.object)
-        #expect(
-            pr == [
+        expectEqual(
+            pr,
+            [
                 "key": "Owner-A/Repo-A#7", "url": "https://github.com/Owner-A/Repo-A/pull/7",
                 "title": "Add the cache", "baseRef": "main", "headRef": "feat/cache",
                 "headSha": .string(D.headHex), "baseSha": .string(D.baseHex),
                 "mergeBase": .string(D.oldHex),
             ])
         let folder = "/r/my repos/.bifrost-io/7/"
-        #expect(
-            json["files"]
-                == [
-                    "result": .string(folder + "result-7c1e0f8a2b5d.json"),
-                    "mode": .string(folder + "mode-7c1e0f8a2b5d.md"),
-                    "oursDiff": .string(folder + "ours-7c1e0f8a2b5d.diff"),
-                    "theirsDiff": .string(folder + "theirs-7c1e0f8a2b5d.diff"),
-                    "ownRequest": .string(folder + "own-request.json"),
-                ])
-        #expect(
-            input.files.input.path(percentEncoded: false) == folder + "input-7c1e0f8a2b5d.json")
+        expectEqual(
+            json["files"],
+            [
+                "result": .string(folder + "result-7c1e0f8a2b5d.json"),
+                "mode": .string(folder + "mode-7c1e0f8a2b5d.md"),
+                "oursDiff": .string(folder + "ours-7c1e0f8a2b5d.diff"),
+                "theirsDiff": .string(folder + "theirs-7c1e0f8a2b5d.diff"),
+                "ownRequest": .string(folder + "own-request.json"),
+            ])
+        expectEqual(
+            input.files.input.path(percentEncoded: false), folder + "input-7c1e0f8a2b5d.json")
         // The bytes of the file are the same JSON, with a line break at the end.
         let data = input.fileData
-        #expect(data.last == UInt8(ascii: "\n"))
-        #expect(try JSONDecoder().decode(JSONValue.self, from: data) == input.json)
+        expectEqual(data.last, UInt8(ascii: "\n"))
+        try expectEqual(JSONDecoder().decode(JSONValue.self, from: data), input.json)
         #expect(String(decoding: data, as: UTF8.self).contains("\"/r/my repos/"))
     }
 
@@ -74,8 +75,8 @@ struct ConflictInputTests {
         let input = try ConflictData.input(oursDiff: false)
         #expect(input.files.oursDiff == nil && input.files.theirsDiff != nil)
         let files = try #require(input.json.object?["files"]?.object)
-        #expect(files["oursDiff"] == .null)
-        #expect(files["theirsDiff"]?.string?.hasSuffix("theirs-7c1e0f8a2b5d.diff") == true)
+        expectEqual(files["oursDiff"], .null)
+        expectEqual(files["theirsDiff"]?.string?.hasSuffix("theirs-7c1e0f8a2b5d.diff"), true)
     }
 
     // A list of more than MergeStart.maxFiles (50) conflicts never reaches Claude, and an
@@ -89,7 +90,7 @@ struct ConflictInputTests {
                 baseSHA: good.baseSHA, mergeBase: good.mergeBase, viewer: good.viewer,
                 conflicts: (0..<count).map { "src/f\($0).swift" }, files: good.files)
         }
-        #expect(try input(50).conflicts.count == 50)
+        try expectEqual(input(50).conflicts.count, 50)
         #expect(throws: ConflictFailure.tooMany) { try input(51) }
         #expect(throws: ConflictFailure.noConflict) { try input(0) }
     }
@@ -102,11 +103,11 @@ struct ConflictInputTests {
             token: ConflictData.token)
         let conflict = ConflictInput.Files(rounds, oursDiff: true, theirsDiff: true)
         let request = RequestInput.Files(rounds, fullDiff: true)
-        #expect(conflict.ownRequest == request.ownRequest)
+        expectEqual(conflict.ownRequest, request.ownRequest)
         let other = ConflictInput.Files(
             RoundFiles(folder: rounds.folder, token: "0f8a2c1e-5b7d-4c3a-9e21-6d4b8f0a1c2e"),
             oursDiff: false, theirsDiff: false)
-        #expect(other.ownRequest == conflict.ownRequest)
+        expectEqual(other.ownRequest, conflict.ownRequest)
         #expect(other.result != conflict.result)
     }
 
@@ -125,7 +126,7 @@ struct ConflictInputTests {
         input.headSHA = head
         input.baseSHA = try D.commit(String(repeating: "b", count: 40))
         input.conflicts = ["README.md", "src/limit.ts"]
-        #expect(ConflictResult.check(examples[0], input: input) == .success(.resolved))
+        expectEqual(ConflictResult.check(examples[0], input: input), .success(.resolved))
         guard case .success(.needsYou(let reason)) = ConflictResult.check(examples[1], input: input)
         else {
             Issue.record("the needs-you example is not a good result")
@@ -134,7 +135,7 @@ struct ConflictInputTests {
         #expect(reason.hasPrefix("Both sides"))
         let own = OwnRequestFile.check(
             examples[2], pr: pr, head: head, changed: ["src/cache.ts", "src/cache.test.ts"])
-        #expect(own.map(\.paths) == .success(["src/cache.ts", "src/cache.test.ts"]))
+        expectEqual(own.map(\.paths), .success(["src/cache.ts", "src/cache.test.ts"]))
         // The section of the own request is the one that the request mode has.
         #expect(mode.contains("## A request from the user between rounds"))
     }

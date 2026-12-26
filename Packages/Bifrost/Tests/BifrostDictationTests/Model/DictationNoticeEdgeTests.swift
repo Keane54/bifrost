@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Testing
 
 @testable import BifrostDictation
@@ -20,8 +21,8 @@ struct DictationNoticeEdgeTests {
             (.infinity, "100%"), (-.infinity, "0%"),
         ])
     func percentRounding(progress: Double, expected: String) {
-        #expect(
-            DictationNoticeText.download(progress) == "Getting the speech model ready… \(expected)")
+        expectEqual(
+            DictationNoticeText.download(progress), "Getting the speech model ready… \(expected)")
     }
 
     private static let notices: [DictationNotice?] = [
@@ -36,9 +37,9 @@ struct DictationNoticeEdgeTests {
     func otherPhases(phase: DictationPhase) {
         for notice in Self.notices {
             let line = DictationNoticeText.line(DictationView(phase: phase, notice: notice))
-            #expect(
-                line?.text == DictationNoticeText.text(notice), "\(String(describing: notice))")
-            #expect(line?.opensSettings ?? false == (notice == .error(.micDenied)))
+            expectEqual(
+                line?.text, DictationNoticeText.text(notice), "\(String(describing: notice))")
+            expectEqual(line?.opensSettings ?? false, (notice == .error(.micDenied)))
         }
     }
 
@@ -47,19 +48,19 @@ struct DictationNoticeEdgeTests {
         for notice in Self.notices {
             let line = DictationNoticeText.line(
                 DictationView(phase: .downloading(progress: 0.25), notice: notice))
-            #expect(line == NoticeLine(text: percent(25), opensSettings: false))
+            expectEqual(line, NoticeLine(text: percent(25), opensSettings: false))
         }
     }
 
     @Test("the fixed texts are as designed")
     func texts() {
-        #expect(DictationNoticeText.openSettings == "Open System Settings")
-        #expect(
-            DictationRefusal.noTerminal.message
-                == "This chat window isn't connected to its session, so dictation can't start.")
+        expectEqual(DictationNoticeText.openSettings, "Open System Settings")
+        expectEqual(
+            DictationRefusal.noTerminal.message,
+            "This chat window isn't connected to its session, so dictation can't start.")
         #expect(DictationNoticeText.text(nil) == nil)
-        #expect(DictationNoticeText.text(.language("de-DE")) == DictationNoticeText.language)
-        #expect(
-            DictationNoticeText.text(.refused(.noTerminal)) == DictationRefusal.noTerminal.message)
+        expectEqual(DictationNoticeText.text(.language("de-DE")), DictationNoticeText.language)
+        expectEqual(
+            DictationNoticeText.text(.refused(.noTerminal)), DictationRefusal.noTerminal.message)
     }
 }

@@ -41,7 +41,7 @@ struct SkillsListTests {
     @Test func givesTheNameTheDescriptionAndTheGroupSortedByName() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
-        #expect(try await SkillsList.list(try source(in: folder)) == twoSkills)
+        try await expectEqual(SkillsList.list(try source(in: folder)), twoSkills)
     }
 
     @Test func leavesOutAFolderWithNoSkillFileOrAFrontmatterThatDoesNotParse() async throws {
@@ -52,7 +52,7 @@ struct SkillsListTests {
         try put(source, "skills/bifrost-d/SKILL.md", "no frontmatter")
         try put(source, "skills/bifrost-e/SKILL.md", skill("bifrost-e", nil))
         try put(source, "skills/notes.md", "a file, not a folder")
-        #expect(try await SkillsList.list(source) == twoSkills)
+        try await expectEqual(SkillsList.list(source), twoSkills)
     }
 
     @Test func aMissingOrEmptyNameGivesTheFolderNameAndAMissingDescriptionGivesNoText()
@@ -65,8 +65,9 @@ struct SkillsListTests {
         try put(
             source, "skills/bifrost-y/SKILL.md",
             "---\nname:\ndescription: Why.\ndisable-model-invocation: false\n---\n")
-        #expect(
-            try await SkillsList.list(source) == [
+        try await expectEqual(
+            SkillsList.list(source),
+            [
                 SkillInfo(name: "bifrost-x", description: "", group: .calledByName),
                 SkillInfo(name: "bifrost-y", description: "Why.", group: .listed),
             ])
@@ -87,7 +88,7 @@ struct SkillsListTests {
         try FileManager.default.createSymbolicLink(
             at: source.appending(path: "skills/bifrost-w/SKILL.md"),
             withDestinationURL: outside.appending(path: "bifrost-w.md"))
-        #expect(try await SkillsList.list(source) == twoSkills)
+        try await expectEqual(SkillsList.list(source), twoSkills)
     }
 
     @Test func throwsWhenTheSkillsFolderIsMissing() async throws {

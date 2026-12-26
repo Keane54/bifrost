@@ -188,11 +188,11 @@ struct UIStateStoreTests {
         let dir = folder.url
         let file = dir.appending(path: "ui-state.json")
         let store = await openStore(file)
-        #expect(store.state == UIState())
+        expectEqual(store.state, UIState())
         store.change { $0.current = snapshot() }
         await store.saveNow()
-        #expect(
-            try readSaved(file) == ["current": snapshotJSON, "layouts": [], "version": 1])
+        try expectEqual(
+            readSaved(file), ["current": snapshotJSON, "layouts": [], "version": 1])
     }
 
     @Test("bad JSON gives the empty state and a working save")
@@ -203,11 +203,11 @@ struct UIStateStoreTests {
         let file = dir.appending(path: "ui-state.json")
         try write("{ no", file)
         let store = await openStore(file)
-        #expect(store.state == UIState())
+        expectEqual(store.state, UIState())
         store.change { $0.current = snapshot() }
         await store.saveNow()
-        #expect(
-            try readSaved(file) == ["current": snapshotJSON, "layouts": [], "version": 1])
+        try expectEqual(
+            readSaved(file), ["current": snapshotJSON, "layouts": [], "version": 1])
     }
 
     @Test("a good file gives its data")
@@ -218,7 +218,7 @@ struct UIStateStoreTests {
         let file = dir.appending(path: "ui-state.json")
         try write(#"{"version":1,"x":2,"layouts":[{"name":"A","snapshot":{}}]}"#, file)
         let store = await openStore(file)
-        #expect(store.state.layouts.map(\.name) == ["A"])
+        expectEqual(store.state.layouts.map(\.name), ["A"])
         #expect(store.state.current == nil)
     }
 
@@ -231,9 +231,9 @@ struct UIStateStoreTests {
         let dir = folder.url
         let log = Recorder<StoreEvent>()
         let store = await openStore(dir, log)
-        #expect(store.state == UIState())
+        expectEqual(store.state, UIState())
         let error = FileError.system(.read, path: path(dir), code: EISDIR)
-        #expect(log.values == [.readFailed(file: path(dir), what: "the UI state", error: error)])
+        expectEqual(log.values, [.readFailed(file: path(dir), what: "the UI state", error: error)])
         store.change { $0.current = snapshot() }
         await store.saveNow()
         #expect(try names(dir) == [] && isFolder(dir))
@@ -252,9 +252,9 @@ struct UIStateStoreTests {
             $0.performance = ["big": .string(String(repeating: "x", count: UIState.maxBytes))]
         }
         await store.saveNow()
-        #expect(
-            log.values == [.tooLarge(file: path(file), what: "the UI state", limit: 1_000_000)])
-        #expect(try names(dir) == [])
+        expectEqual(
+            log.values, [.tooLarge(file: path(file), what: "the UI state", limit: 1_000_000)])
+        try expectEqual(names(dir), [])
     }
 
     @Test("saving counts bytes, not characters")
@@ -268,7 +268,7 @@ struct UIStateStoreTests {
         let euros = String(repeating: "\u{20ac}", count: 400_000)
         store.change { $0.performance = ["big": .string(euros)] }
         await store.saveNow()
-        #expect(try names(dir) == [])
+        try expectEqual(names(dir), [])
     }
 
     @Test
@@ -281,8 +281,8 @@ struct UIStateStoreTests {
         let store = await openStore(file)
         store.change { $0.performance = "B" }
         await store.saveNow()
-        #expect(store.state.performance == "B")
-        #expect(await openStore(file).state.performance == "B")
+        expectEqual(store.state.performance, "B")
+        await expectEqual(openStore(file).state.performance, "B")
     }
 
     // Saves before the save task starts give one write, of the newest state.
@@ -300,9 +300,9 @@ struct UIStateStoreTests {
             saves.append(store.startSave())
         }
         for save in saves { await save?.value }
-        #expect(field(try readSaved(file), "performance") == 3)
-        #expect(store.state.performance == 3)
-        #expect(counter.writes == 1)
+        expectEqual(field(try readSaved(file), "performance"), 3)
+        expectEqual(store.state.performance, 3)
+        expectEqual(counter.writes, 1)
     }
 
     // One write runs at a time. A save during a write waits, and a newer save takes the place
@@ -323,21 +323,21 @@ struct UIStateStoreTests {
         store.change { $0.performance = 3 }
         let third = store.startSave()
         // The three saves share one save task.
-        #expect(second == first)
-        #expect(third == first)
+        expectEqual(second, first)
+        expectEqual(third, first)
         gate.open()
         gate.open()
         await first.value
-        #expect(gate.writes == 2)
-        #expect(field(try readSaved(file), "performance") == 3)
+        expectEqual(gate.writes, 2)
+        expectEqual(field(try readSaved(file), "performance"), 3)
         // A save after the task ended starts a new task.
         store.change { $0.performance = 4 }
         let next = try #require(store.startSave())
         gate.open()
         await next.value
         #expect(next != first)
-        #expect(gate.writes == 3)
-        #expect(field(try readSaved(file), "performance") == 4)
+        expectEqual(gate.writes, 3)
+        expectEqual(field(try readSaved(file), "performance"), 4)
     }
 
     // A failed write logs its error, and the next save writes. A refused save logs its size.
@@ -360,13 +360,37 @@ struct UIStateStoreTests {
         }
         await store.saveNow()
         let error = FileError.system(.save, path: path(file), code: EISDIR)
-        #expect(
-            log.values == [
+        expectEqual(
+            log.values,
+            [
                 .saveFailed(what: "the UI state", error: error),
                 .savedAgain(what: "the UI state"),
                 .tooLarge(file: path(file), what: "the UI state", limit: UIState.maxBytes),
             ])
-        #expect(field(try readSaved(file), "performance") == 2)
+        expectEqual(field(try readSaved(file), "performance"), 2)
+    }
+
+    // A save that failed is tried again by itself, and once more at a quit.
+    @Test func aFailedSaveIsTriedAgain() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let file = folder.url.appending(path: "ui-state.json")
+        let clock = ManualClock()
+        let store = await openStore(file, clock: clock)
+        func failToSave(_ value: JSONValue) async throws {
+            try? FileManager.default.removeItem(at: file)
+            try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+            store.change { $0.performance = value }
+            await store.saveNow()
+            try FileManager.default.removeItem(at: file)
+        }
+        try await failToSave(1)
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(5))
+        await waitUntil { (try? field(readSaved(file), "performance")) == 1 }
+        try await failToSave(2)
+        await store.saveNow()
+        expectEqual(field(try readSaved(file), "performance"), 2)
     }
 
     // MARK: - New tests
@@ -385,11 +409,11 @@ struct UIStateStoreTests {
         store.change { _ = $0.saveLayout("Work", snapshot()) }
         await store.saveNow()
         let saved = try readSaved(file)
-        #expect(field(saved, "future") == ["deep": [1, ["x": .null]]])
-        #expect(field(saved, "zoom") == 2)
-        #expect(field(saved, "current") == snapshotJSON)
-        #expect(field(saved, "version") == 1)
-        #expect(field(saved, "layouts") == [["name": "Work", "snapshot": snapshotJSON]])
+        expectEqual(field(saved, "future"), ["deep": [1, ["x": .null]]])
+        expectEqual(field(saved, "zoom"), 2)
+        expectEqual(field(saved, "current"), snapshotJSON)
+        expectEqual(field(saved, "version"), 1)
+        expectEqual(field(saved, "layouts"), [["name": "Work", "snapshot": snapshotJSON]])
     }
 
     // The store keeps the Overview configs, the dialog history and the Performance state raw
@@ -416,15 +440,15 @@ struct UIStateStoreTests {
         let kept: [PanelID: JSONValue] = [
             panel("overview:1"): config, panel("overview:2"): ["tabs": []],
         ]
-        #expect(store.state.overviews == kept)
-        #expect(store.state.history == history)
-        #expect(store.state.performance == performance)
+        expectEqual(store.state.overviews, kept)
+        expectEqual(store.state.history, history)
+        expectEqual(store.state.performance, performance)
         store.change { $0.current = snapshot() }
         await store.saveNow()
         let saved = try readSaved(file)
-        #expect(field(saved, "overviews") == ["overview:1": config, "overview:2": ["tabs": []]])
-        #expect(field(saved, "history") == history)
-        #expect(field(saved, "performance") == performance)
+        expectEqual(field(saved, "overviews"), ["overview:1": config, "overview:2": ["tabs": []]])
+        expectEqual(field(saved, "history"), history)
+        expectEqual(field(saved, "performance"), performance)
     }
 
     // A file that does not parse at all is copied one time before the first save
@@ -440,7 +464,7 @@ struct UIStateStoreTests {
         let store = await openStore(file)
         store.change { $0.current = snapshot() }
         await store.saveNow()
-        #expect(try text(dir.appending(path: "ui-state.json.unreadable")) == stored)
+        try expectEqual(text(dir.appending(path: "ui-state.json.unreadable")), stored)
     }
 
     // An Overview config with no JSON form makes the file a file that does not parse, also under
@@ -456,10 +480,10 @@ struct UIStateStoreTests {
         let stored = #"{"overviews":{"\#(key)":[1e400]},"version":1}"#
         try write(stored, file)
         let store = await openStore(file)
-        #expect(store.state == UIState())
+        expectEqual(store.state, UIState())
         store.change { $0.current = snapshot() }
         await store.saveNow()
-        #expect(try text(dir.appending(path: "ui-state.json.unreadable")) == stored)
+        try expectEqual(text(dir.appending(path: "ui-state.json.unreadable")), stored)
         #expect(field(try readSaved(file), "overviews") == nil)
     }
 
@@ -473,19 +497,19 @@ struct UIStateStoreTests {
         let log = Recorder<StoreEvent>()
         let store = await openStore(file, log)
         // The open itself writes nothing.
-        #expect(try names(dir) == ["ui-state.json"])
+        try expectEqual(names(dir), ["ui-state.json"])
         store.change { $0.current = snapshot() }
         await store.saveNow()
         let copy = dir.appending(path: "ui-state.json.unreadable")
-        #expect(try text(copy) == "{ no")
-        #expect(field(try readSaved(file), "current") == snapshotJSON)
-        #expect(log.values == [.keptUnreadableCopy(file: path(file), copy: path(copy))])
+        try expectEqual(text(copy), "{ no")
+        expectEqual(field(try readSaved(file), "current"), snapshotJSON)
+        expectEqual(log.values, [.keptUnreadableCopy(file: path(file), copy: path(copy))])
         // The second save does not copy again.
         try FileManager.default.removeItem(at: copy)
         store.change { $0.current = nil }
         await store.saveNow()
-        #expect(try names(dir) == ["ui-state.json"])
-        #expect(log.values.count == 1)
+        try expectEqual(names(dir), ["ui-state.json"])
+        expectEqual(log.values.count, 1)
     }
 
     // A drag holds the saves. The end of the drag starts the timer again, and one save follows.
@@ -503,22 +527,22 @@ struct UIStateStoreTests {
         store.change { _ = $0.saveLayout("Drag", snapshot()) }
         #expect(store.timerTask == nil)
         clock.advance(by: .seconds(5))
-        #expect(try names(dir) == [])
+        try expectEqual(names(dir), [])
         store.holdSaves(false)
         let timer = try #require(store.timerTask)
         await clock.waitForSleepers(1)
         clock.advance(by: UIStateStore.saveDelay)
         await timer.value
         let saved = try readSaved(file)
-        #expect(field(saved, "current") == snapshotJSON)
-        #expect(field(saved, "layouts") == [["name": "Drag", "snapshot": snapshotJSON]])
+        expectEqual(field(saved, "current"), snapshotJSON)
+        expectEqual(field(saved, "layouts"), [["name": "Drag", "snapshot": snapshotJSON]])
         // One save only: no timer waits, and a later time writes nothing.
         try FileManager.default.removeItem(at: file)
         #expect(store.timerTask == nil)
-        #expect(clock.sleeperCount == 0)
+        expectEqual(clock.sleeperCount, 0)
         clock.advance(by: .seconds(5))
         await store.saveNow()
-        #expect(try names(dir) == [])
+        try expectEqual(names(dir), [])
     }
 
     // A change starts the timer again, so the save comes 500 ms after the last change.
@@ -543,11 +567,11 @@ struct UIStateStoreTests {
         // task runs on the main actor too, so the count of the sleepers is the proof, not the
         // folder.
         clock.advance(by: .milliseconds(499))
-        #expect(clock.sleeperCount == 1)
-        #expect(try names(dir) == [])
+        expectEqual(clock.sleeperCount, 1)
+        try expectEqual(names(dir), [])
         clock.advance(by: .milliseconds(1))
         await timer.value
-        #expect(field(try readSaved(file), "performance") == 2)
+        expectEqual(field(try readSaved(file), "performance"), 2)
         // A change that changes nothing starts no timer.
         store.change { $0.performance = 2 }
         #expect(store.timerTask == nil)
@@ -583,8 +607,8 @@ struct UIStateStoreTests {
         order.record("opened")
         gate.open()
         await quit.value
-        #expect(order.values == ["opened", "saved"])
-        #expect(field(try readSaved(file), "current") == snapshotJSON)
+        expectEqual(order.values, ["opened", "saved"])
+        expectEqual(field(try readSaved(file), "current"), snapshotJSON)
         await timer.value
     }
 
@@ -598,11 +622,11 @@ struct UIStateStoreTests {
         try write(fileOfTheOldCode, file)
         let store = await openStore(file)
         let loaded = store.state
-        #expect(loaded == stateOfTheOldFile())
+        expectEqual(loaded, stateOfTheOldFile())
         store.change { $0.current = nil }
         store.change { $0 = loaded }
         await store.saveNow()
-        #expect(try text(file) == fileOfTheOldCode)
+        try expectEqual(text(file), fileOfTheOldCode)
     }
 
     // The state is observable: a reader of the state gets the change of any writer, and a change
@@ -618,7 +642,7 @@ struct UIStateStoreTests {
             changes.withLock { $0 += 1 }
         }
         store.change { $0.current = snapshot() }
-        #expect(changes.withLock { $0 } == 1)
+        expectEqual(changes.withLock { $0 }, 1)
         let unchanged = Mutex(0)
         withObservationTracking {
             _ = store.state.current
@@ -626,6 +650,6 @@ struct UIStateStoreTests {
             unchanged.withLock { $0 += 1 }
         }
         store.change { $0.current = snapshot() }
-        #expect(unchanged.withLock { $0 } == 0)
+        expectEqual(unchanged.withLock { $0 }, 0)
     }
 }

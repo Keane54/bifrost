@@ -36,6 +36,8 @@ package enum DictationNotice: Sendable, Equatable {
     case language(String)
     // The speech model download ended during the hold. A new hold opens the microphone.
     case modelReady
+    // The dictation reached its time limit.
+    case timeLimit
 }
 
 package struct DictationView: Sendable, Equatable {
@@ -66,6 +68,8 @@ package enum DictationNoticeText {
     package static let language =
         "Your language has no on-device speech model, so Bifrost uses English."
     package static let modelReady = "The speech model is ready. Hold the key to dictate."
+    package static let timeLimit =
+        "Dictation stopped after 2 minutes. Hold the key to continue."
     package static let openSettings = "Open System Settings"
 
     // The text of an error code.
@@ -99,6 +103,7 @@ package enum DictationNoticeText {
         case .error(let code): error(code)
         case .language: language
         case .modelReady: modelReady
+        case .timeLimit: timeLimit
         case nil: nil
         }
     }

@@ -87,8 +87,8 @@ enum AttachState {
 @MainActor
 @Observable
 public final class ChatTerminal {
-    package static let giveUpText =
-        "The agent view opened 3 times in 60 seconds. Close this window and open it again."
+    package static let giveUpText = "The agent view opened 3 times in 60 seconds."
+    package static let sendingText = "Waiting for a send to finish."
 
     package let sessionId: String
     package let body: ChatPanelBody
@@ -112,8 +112,11 @@ public final class ChatTerminal {
     // The block of the input and the note, as the session input and the body got them.
     private var blocked = false
     private var note: String?
-    // The line of an end that nobody asked for, until the Event log has it (logEnd).
-    @ObservationIgnored private var unloggedEnd: String?
+    // The line of an end that nobody asked for, until the Event log has it (logEnd), with the
+    // number of the session lists that had started by then.
+    @ObservationIgnored private var unloggedEnd: (line: String, lists: Int)?
+    // True while the open waits for a send of the session input, which can take 20 seconds.
+    @ObservationIgnored private var waitsForSend = false
 
     // The owner gives the attach check, the PTY manager, the session input, the attach history,
     // the session size and the look of the frame. The parts that the chats share and that never
@@ -139,6 +142,13 @@ public final class ChatTerminal {
     // The next agent view check, and the time of the first chunk after the last check.
     @ObservationIgnored private let agentCheck: Debouncer
     @ObservationIgnored private var uncheckedSince: ContinuousClock.Instant?
+    // True while the title of Claude Code is the one of the agent view.
+    @ObservationIgnored private var titleShowsAgentView = false
+    // The writes after a left arrow key that can have opened the agent view, until a check has
+    // passed. nil: each write goes at once.
+    @ObservationIgnored private var held: [[UInt8]]?
+    // The name of the row of the session.
+    @ObservationIgnored private var name: String?
     // The dictation of the chat, with the chat input (the hold key, Shift+Enter).
     @ObservationIgnored private lazy var dictation = ChatDictation(
         session: session, chat: self, service: dictationParts?.service, clock: clock,
@@ -171,7 +181,8 @@ public final class ChatTerminal {
         agentCheck = Debouncer(clock: owner.clock)
         ptyView = .chat(session)
         view = ChatTerminalView(sessionId: sessionId, font: font)
-        metal = TerminalMetal(view: view, renderer: renderer, clock: owner.clock)
+        metal = TerminalMetal(
+            view: view, renderer: renderer, clock: owner.clock, now: owner.now)
         view.chat = self
         body.adopt(self)
         body.dictationNotice.openSettings = { [weak self] in self?.openMicrophoneSettings() }
@@ -205,6 +216,7 @@ public final class ChatTerminal {
         guard !isClosed else { return }
         // A choice that typed text can answer stops a dictation at once.
         rowBlocks = row?.alert.blocksPrompt ?? false
+        name = row?.name
         dictation.chatInput.row(blocks: rowBlocks)
         target = AttachRules.target(row, loaded: loaded)
         attachIfReady()
@@ -257,6 +269,14 @@ public final class ChatTerminal {
         end("[process ended: code \(code)]", logs: code != 0)
     }
 
+    // Claude Code set the title of its window. It does that before it draws the agent view, so
+    // the input stops without a wait for the picture. A session can have that very name.
+    func titleChanged(_ title: String) {
+        guard isAttached else { return }
+        titleShowsAgentView = AgentView.isTitle(title) && title != name
+        if titleShowsAgentView { checkAgentView() }
+    }
+
     // Use a new font. The cells change, so the fit and the screen size change. The frame goes to
     // zero first, so SwiftTerm does not resize the grid itself (its resize also resets modes of
     // the terminal). Then the frame of the size of SizeSync comes back with the new cells.
@@ -271,14 +291,25 @@ public final class ChatTerminal {
     // Attach again after the end of the window. A window that did not end does nothing, so a
     // second press of Reconnect gives no second attach. The attach waits for a row that can attach
     // and for the end of a Take control. The agent view guard starts again, so the next agent view
-    // stops the input again. The attach history of the session stays. The Reconnect button calls
-    // it, and the action runner after Resume, Resume all and Take control.
+    // stops the input again. The attach history of the session stays. The action runner calls it
+    // after Resume, Resume all and Take control.
     package func restart() {
         guard case .ended = attachState else { return }
         unloggedEnd = nil
         move(to: .waiting)
         resetTerminal()
         attachIfReady()
+    }
+
+    // The Reconnect button: the same, and also after the agent view guard gave up. The user asked
+    // for this attach, so the ones before it don't count any more.
+    func reconnect() {
+        owner?.attachHistory[sessionId] = nil
+        if case .attached(_, .gaveUp) = attachState, case .ready(let shortId) = target {
+            reattach(shortId: shortId)
+        } else {
+            restart()
+        }
     }
 
     // Take control of the session ended (ChatTerminals.holdsAttach). A window that waits attaches
@@ -327,6 +358,11 @@ public final class ChatTerminal {
         metal.windowChanged()
     }
 
+    // The window of the terminal got covered, or it shows again.
+    func occlusionChanged() {
+        metal.occlusionChanged()
+    }
+
     // SwiftTerm changed its grid: the frame of the size, the scroll bar, or a new cell size on a
     // screen with another backing scale (SwiftTerm measures the cells again and resizes its own
     // grid). The grid must have the size of SizeSync, and only SizeSync resizes the PTY. So a grid
@@ -357,7 +393,16 @@ public final class ChatTerminal {
     // A mouse down or a paste: input with no key down.
     func otherInput() {
         guard !isClosed else { return }
+        used()
         dictation.chatInput.other()
+    }
+
+    // Somebody uses this window: a key, a press, or its app window is in front again. When another
+    // client gave the session its own size in the meantime, the window takes the size back.
+    func used() {
+        guard !isClosed else { return }
+        sizing.used(attached: isAttached, now: now())
+        runSize()
     }
 
     // A Cmd+click on a link (LinkOpener.click).
@@ -377,6 +422,7 @@ public final class ChatTerminal {
     // A key of the chat, from its terminal view (ChatKeyTarget). True when the chat takes it.
     func chatKey(_ event: KeyEvent, dictationKey: KeyCode?) -> Bool {
         guard !isClosed else { return false }
+        if event.isDown { used() }
         // A repeat and the key up of a dropped key go nowhere too, so a kitty repeat or release
         // never comes without its press. A new key down of the code starts again.
         let follows = droppedKeys.contains(event.keyCode) && (!event.isDown || event.isRepeat)
@@ -405,6 +451,7 @@ public final class ChatTerminal {
     // The terminal view got the key focus or lost it (ChatKeyTarget).
     func chatFocus(_ focused: Bool, dictationKey: KeyCode?) {
         guard !isClosed else { return }
+        if focused { used() }
         dictation.chatInput.focus(focused, dictationKey: dictationKey)
     }
 
@@ -449,7 +496,7 @@ public final class ChatTerminal {
 
     // A window that waits attaches when its row can attach.
     private func attachIfReady() {
-        guard case .waiting = attachState, case .ready(let shortId, _) = target else { return }
+        guard case .waiting = attachState, case .ready(let shortId) = target else { return }
         // While Take control of the session runs, the row can already show the new process, but
         // the move is not done. The window attaches when Take control ends (takeControlEnded).
         guard owner?.holdsAttach(sessionId) != true else { return }
@@ -489,16 +536,16 @@ public final class ChatTerminal {
         runSize()
     }
 
-    // Open the PTY of "claude attach <short id>" in the folder of the row. The size must be good,
-    // and the rows of now must allow the attach of this chat view. The spawn runs off the main
-    // actor. The close of the window cancels this task (C6): a window that closed before the open
-    // started does not open, and the manager closes a new child at once (SIGHUP to its pid only).
+    // Open the PTY of "claude attach <short id>". The size must be good, and the rows of now must
+    // allow the attach of this chat view. The spawn runs off the main actor. The close of the
+    // window cancels this task (C6): a window that closed before the open started does not open,
+    // and the manager closes a new child at once (SIGHUP to its pid only).
     //
     // One attach serves each session (D1). So the open first waits until the jobs of the session
     // input ended, and the session input marks the open in the same turn: a job of the session
-    // then waits until the open ends. The rows can change during the wait, so the open checks
-    // them again after it. Each end of the open with no attach clears the mark. A reattach closes
-    // the old attach after the wait, just before the spawn.
+    // then waits until the open ends. While it waits, the note says so. The rows can change during
+    // the wait, so the open checks them again after it. Each end of the open with no attach clears
+    // the mark. A reattach closes the old attach after the wait, just before the spawn.
     private func open(shortId: ShortID, size: TerminalSize) async {
         guard size.isValid else { return openFailed(AttachRefusal.badSize.message) }
         guard let ptys = owner?.ptys else {
@@ -511,7 +558,11 @@ public final class ChatTerminal {
         }
         guard !Task.isCancelled else { return }
         let input = owner?.input
+        waitsForSend = input?.hasJob(chat: session) == true
+        publish()
         await input?.chatOpening(chat: session)
+        waitsForSend = false
+        publish()
         var told = false
         defer { if !told { input?.chatOpenFailed(chat: session) } }
         guard !Task.isCancelled else { return }
@@ -548,6 +599,7 @@ public final class ChatTerminal {
         move(to: .attached(textShown: false, agentView: .watching))
         if let attach {
             pty = attach
+            titleShowsAgentView = false
             read(attach)
             owner?.log.worked(logTask)
             // The typed text of an older attach is not in the prompt of this attach, so the
@@ -610,22 +662,48 @@ public final class ChatTerminal {
     // came.
     private func write(_ bytes: [UInt8]) {
         guard case .attached(_, .watching) = attachState else { return }
+        guard held == nil else {
+            held?.append(bytes)
+            return
+        }
         // The left arrow key can open the agent view. A send to this view then waits.
-        if SessionInput.hasLeftKey(bytes) { owner?.input?.leftKey(chat: session) }
+        if SessionInput.hasLeftKey(bytes) {
+            owner?.input?.leftKey(chat: session)
+            if owner?.input?.isPromptEmpty(chat: session) != false { holdWrites() }
+        }
+        owner?.input?.typed(chat: session, bytes)
         if pty?.write(bytes) != true { end("[input failed: the attach ended]") }
+    }
+
+    // Hold what comes after a left arrow key on an empty prompt: in the agent view, a key would go
+    // to the list of sessions. The first check after some output lets go of it, or stops the input.
+    // With text in the prompt the key only moves the cursor, so typing goes on at once.
+    private func holdWrites() {
+        held = []
+        uncheckedSince = nil
+        agentCheck.schedule(after: AgentView.maxWait) { [weak self] in self?.checkAgentView() }
+    }
+
+    // The check found no agent view. A left arrow key among the writes holds the ones after it.
+    private func releaseWrites() {
+        guard let writes = held else { return }
+        held = nil
+        for bytes in writes { write(bytes) }
     }
 
     private var logTask: LogTask {
         LogTask(.sessions, "Showing a session's chat", about: .session(sessionId))
     }
 
-    // Write the end of the attach to the Event log once the session list shows that the session
-    // still runs. A session that you stopped ends its attach too, and that's no failure.
+    // Write the end of the attach to the Event log once a session list that started after it shows
+    // that the session still runs. A session that you stopped ends its attach too, and that's no
+    // failure.
     private func logEnd() {
-        guard let line = unloggedEnd, isEnded else { return }
+        guard let (line, lists) = unloggedEnd, isEnded, let owner, owner.lists().applied > lists
+        else { return }
         unloggedEnd = nil
-        guard target.isReady, owner?.isActing(sessionId) != true else { return }
-        owner?.log.record(
+        guard target.isReady, !owner.isActing(sessionId) else { return }
+        owner.log.record(
             LogRecord(
                 logTask, fault: .outside, "A chat lost the connection to its session.",
                 next: "Press Reconnect in the chat. The session itself goes on.",
@@ -637,7 +715,7 @@ public final class ChatTerminal {
     private func end(_ line: String, logs: Bool = true) {
         let gaveUp = if case .attached(_, .gaveUp) = attachState { true } else { false }
         stopTimers()
-        unloggedEnd = logs ? line : nil
+        unloggedEnd = logs ? (line, owner?.lists().started ?? 0) : nil
         move(to: .ended(line: line, gaveUp: gaveUp))
         closePTY()
         // The PTY ended: a dictation stops, and types nothing more.
@@ -690,13 +768,14 @@ public final class ChatTerminal {
         }
         let time = now()
         let history = owner?.attachHistory[sessionId] ?? []
+        let shows =
+            titleShowsAgentView || AgentView.isAgentView(AgentView.joinWrapped(screenRows()))
         let step = AgentView.step(
-            watch, agentView: AgentView.isAgentView(AgentView.joinWrapped(screenRows())),
-            targetReady: target.isReady, history: history, now: time)
+            watch, agentView: shows, targetReady: target.isReady, history: history, now: time)
         let recent = AgentView.recentAttaches(history, now: time)
         switch step {
         case .none:
-            return
+            releaseWrites()
         case .free:
             // The agent view closed while the reattach waited for the row. The input starts
             // again.
@@ -710,7 +789,7 @@ public final class ChatTerminal {
             owner?.attachHistory[sessionId] = recent
             move(to: .attached(textShown: textShown, agentView: .waiting))
         case .reattach:
-            guard case .ready(let shortId, _) = target else { return }
+            guard case .ready(let shortId) = target else { return }
             owner?.attachHistory[sessionId] = recent + [time]
             reattach(shortId: shortId)
         }
@@ -722,6 +801,7 @@ public final class ChatTerminal {
     // dictation and the body what changed.
     private func move(to next: AttachState) {
         attachState = next
+        if case .attached(_, .watching) = next {} else { held = nil }
         owner?.attachedChats.set(sessionId, attached: next.showsSession)
         guard !isClosed else { return }
         let nextBlocked =
@@ -741,17 +821,19 @@ public final class ChatTerminal {
         publish()
     }
 
-    // Show the note: the give-up text, or the reason of a target that is refused while the
-    // window waits. The window that ended also waits.
+    // Show the note: the give-up text, the wait for a send, or the reason of a target that is
+    // refused while the window waits. The window that ended also waits.
     private func publish() {
         let next: String? =
             switch attachState {
             case .waiting, .ended(_, false), .attached(_, .waiting): target.reason
             case .ended(_, true), .attached(_, .gaveUp): Self.giveUpText
-            case .readingSize, .opening, .reattaching, .attached(_, .watching), .closed: nil
+            case .opening, .reattaching: waitsForSend ? Self.sendingText : nil
+            case .readingSize, .attached(_, .watching), .closed: nil
             }
+        let gaveUp = if case .attached(_, .gaveUp) = attachState { true } else { false }
         // A session that can't be attached to has its reason in the note instead.
-        body.showReconnect(isEnded && target.isReady)
+        body.showReconnect((isEnded || gaveUp) && target.isReady)
         guard next != note, !isClosed else { return }
         note = next
         body.showNote(next)

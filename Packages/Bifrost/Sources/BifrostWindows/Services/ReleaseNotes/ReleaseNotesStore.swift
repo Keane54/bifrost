@@ -60,18 +60,30 @@ package final class ReleaseNotesStore {
     }
 
     // The What's new of this start, from the rule (WhatsNewRule). Only the first call of the
-    // process decides: each later call gives nil. The store writes the current version first and
-    // waits for the write. So the dialog opens once for a version, also when its load fails. A
-    // failed write keeps the new state in memory and logs the error.
+    // process decides: each later call gives nil. A version with no news is stored here, and one
+    // with news once the dialog shows it (markShown).
     package func takeWhatsNew(current: String, setupDone: Bool) async -> WhatsNewRange? {
         guard !taken else { return nil }
         taken = true
         let decision = WhatsNewRule.decide(
             current: current, lastSeen: state.lastSeenVersion, setupDone: setupDone)
-        if decision.store {
-            state.lastSeenVersion = current
-            await queue?.save(state).value
+        switch decision {
+        case .nothing: return nil
+        case .store:
+            await save(current)
+            return nil
+        case .open(let range): return range
         }
-        return decision.open
+    }
+
+    // The dialog shows the range, so its version doesn't open it again.
+    package func markShown(_ range: WhatsNewRange) async {
+        await save(range.version.description)
+    }
+
+    // Waits for the write. A failed one keeps the new state in memory and logs the error.
+    private func save(_ version: String) async {
+        state.lastSeenVersion = version
+        await queue?.save(state).value
     }
 }

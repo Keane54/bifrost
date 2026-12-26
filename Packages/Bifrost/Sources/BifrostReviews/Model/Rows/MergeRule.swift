@@ -1,15 +1,14 @@
-// The Merge button of a My PRs row (docs/behaviour/reviews.md, "Merging"): when it shows, the
-// method it merges with, the methods of its arrow's menu, the fresh read of the PR after the
-// confirm, the write that read allows, and the texts. The button only shows when GitHub says the
-// PR can merge now, every click asks first, and the write goes only when GitHub still says so
-// just before it, with the head the row showed as the expected head.
+// The merge of a My PRs row (docs/behaviour/reviews.md, "Merging"): when its button shows, the
+// method and the methods that the sheet of the review window starts from, the fresh read of the PR
+// after the click there, the write that read allows, and the texts. The button only shows when
+// GitHub says the PR can merge now, and the write goes only when GitHub still says so just before
+// it, with the head the row showed as the expected head.
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 
-// The Merge button of a row: the head the row shows, which the merge expects, the base branch the
-// confirm names, the method of the button, and every method the repository allows, in GitHub's
-// order, for the menu of its arrow.
+// What a row offers to merge: the head the row shows, which the merge expects, the base branch, the
+// method GitHub would give the viewer, and every method the repository allows, in GitHub's order.
+// The rules of the target branch can leave fewer, and only the sheet has read those.
 package struct MergeOffer: Sendable, Equatable {
     package var head: CommitID
     package var base: String
@@ -23,20 +22,17 @@ package struct MergeOffer: Sendable, Equatable {
         self.methods = methods
     }
 
-    // True when the arrow shows: the repository allows more than one method.
-    package var hasChoice: Bool { methods.count > 1 }
-
     // True when this offer, the row of now, still merges what the user confirmed: the same head
     // into the same base, with a method the repository still allows. A poll can come in while the
-    // dialog is open, and the write has no input for the base, so this is where a retarget stops.
+    // sheet is open, and the write has no input for the base, so this is where a retarget stops.
     package func matches(_ shown: MergeOffer, method: MergeMethod) -> Bool {
         head == shown.head && base == shown.base && methods.contains(method)
     }
 }
 
 // The PR as GitHub gives it just before a merge (MergeQueries.fresh): its node ID, its state,
-// whether it's a draft, its head and base, what GitHub says about merging it now, and the methods
-// its repository allows, in GitHub's order.
+// whether it's a draft, its head and base, what GitHub says about merging it now, whether the base
+// has a merge queue, and the methods its repository allows, in GitHub's order.
 package struct FreshMerge: Sendable, Equatable {
     package var id: NodeID
     package var state: PRLifecycle
@@ -45,11 +41,13 @@ package struct FreshMerge: Sendable, Equatable {
     package var base: String
     // nil for a status Bifrost doesn't know, which never merges.
     package var status: MergeStatus?
+    // A merge would go into the queue then, and that's GitHub's to do. nil: GitHub didn't say.
+    package var hasQueue: Bool?
     package var allowed: [MergeMethod]
 
     package init(
         id: NodeID, state: PRLifecycle, isDraft: Bool, head: CommitID, base: String,
-        status: MergeStatus?, allowed: [MergeMethod]
+        status: MergeStatus?, hasQueue: Bool?, allowed: [MergeMethod]
     ) {
         self.id = id
         self.state = state
@@ -57,6 +55,7 @@ package struct FreshMerge: Sendable, Equatable {
         self.head = head
         self.base = base
         self.status = status
+        self.hasQueue = hasQueue
         self.allowed = allowed
     }
 
@@ -73,6 +72,8 @@ package struct FreshMerge: Sendable, Equatable {
                 let head = node["headRefOid"]?.string.flatMap(CommitID.init),
                 let base = node["baseRefName"]?.string
             else { return .failure(.badAnswer) }
+            let hasQueue: Bool? =
+                if case .bool(let value)? = node["isMergeQueueEnabled"] { value } else { nil }
             var allowed: [MergeMethod] = []
             for (method, field) in Self.flags {
                 guard case .bool(let flag)? = repository[field] else { return .failure(.badAnswer) }
@@ -82,7 +83,7 @@ package struct FreshMerge: Sendable, Equatable {
                 FreshMerge(
                     id: id, state: state, isDraft: isDraft, head: head, base: base,
                     status: node["mergeStateStatus"]?.string.flatMap(MergeStatus.init(rawValue:)),
-                    allowed: allowed))
+                    hasQueue: hasQueue, allowed: allowed))
         }
     }
 
@@ -111,19 +112,32 @@ package enum MergeRule {
         return MergeOffer(head: head, base: pr.baseRef, method: method, methods: settings.allowed)
     }
 
-    // The merge the user confirmed, or nil when GitHub's answer just now doesn't still show it:
-    // the PR open, not a draft and CLEAN, on the head and base the dialog named, with the method
-    // the row offered and the repository still allows. The poll can be minutes old, and a viewer
-    // who may bypass the branch rules would otherwise merge a PR that a reviewer blocked since. The
-    // write takes the ID GitHub just gave and the head the row showed.
-    package static func write(
-        _ fresh: FreshMerge, confirmed offer: MergeOffer, method: MergeMethod, click: UserClick
-    ) -> GitHubWrite? {
+    // Why GitHub's answer just now doesn't still show the merge the user confirmed, or nil when it
+    // does: the PR open, not a draft and CLEAN, on the head and base the sheet named, with the
+    // method the row offered and the repository still allows, and a base that surely has no merge
+    // queue. The poll can be minutes old, and a viewer who may bypass the branch rules would
+    // otherwise merge a PR that a reviewer blocked since.
+    package static func refusal(
+        _ fresh: FreshMerge, confirmed offer: MergeOffer, method: MergeMethod
+    ) -> MergeRefusal? {
         guard fresh.state == .open, !fresh.isDraft, fresh.status == .clean,
             fresh.head == offer.head, fresh.base == offer.base, offer.methods.contains(method),
             fresh.allowed.contains(method)
-        else { return nil }
-        return .mergePR(pr: fresh.id, head: offer.head, method: method, click: click)
+        else { return .notReady }
+        guard let hasQueue = fresh.hasQueue else { return .queueUnknown }
+        return hasQueue ? .queue(fresh.base) : nil
+    }
+
+    // The merge the user confirmed, or nil when refusal says why not. The write takes the ID GitHub
+    // just gave and the head the row showed. A rebase makes no commit, so it takes no message.
+    package static func write(
+        _ fresh: FreshMerge, confirmed offer: MergeOffer, method: MergeMethod,
+        message: MergeMessage = MergeMessage(), click: UserClick
+    ) -> GitHubWrite? {
+        guard refusal(fresh, confirmed: offer, method: method) == nil else { return nil }
+        return .mergePR(
+            pr: fresh.id, head: offer.head, method: method,
+            message: method == .rebase ? MergeMessage() : message, click: click)
     }
 
     // True when the state holds work of Bifrost's own on the PR: a round, a queued round, or
@@ -138,15 +152,19 @@ package enum MergeRule {
     }
 }
 
-// Why Bifrost didn't merge, for the error line of the panel.
+// Why Bifrost didn't merge, for the sheet.
 package enum MergeRefusal: Error, Sendable, Equatable {
-    // The row doesn't offer this merge any more (a poll during the dialog showed a new head, a new
-    // base or another state), GitHub's fresh read doesn't show it either, Bifrost works on the PR,
-    // the method isn't allowed, a merge of the PR runs or waits for its poll, or Reviews doesn't
-    // run. Nothing was sent.
+    // The row doesn't offer this merge any more (a poll with the sheet open showed a new head, a
+    // new base or another state), GitHub's fresh read doesn't show it either, Bifrost works on the
+    // PR, the method isn't allowed, a merge of the PR runs or waits for its poll, or Reviews
+    // doesn't run. Nothing was sent.
     case notReady
     // An update of the branch goes, or may still land. Nothing was sent.
     case updating
+    // The base has a merge queue, or GitHub didn't say whether it has one, so this one is merged
+    // on GitHub. Nothing was sent.
+    case queue(String)
+    case queueUnknown
     // The fresh read or the write failed. A write that GitHub may have made asked for a poll, and
     // Bifrost never sends it again by itself.
     case failed(GitHubError)
@@ -156,48 +174,46 @@ package enum MergeRefusal: Error, Sendable, Equatable {
         switch self {
         case .notReady: MergeTexts.notReady
         case .updating: MergeTexts.updating
+        case .queue(let base): MergeTexts.queue(base)
+        case .queueUnknown: MergeTexts.queueUnknown
         case .failed(let error): error.message
+        }
+    }
+
+    // The next step is on GitHub.
+    package var isForGitHub: Bool {
+        switch self {
+        case .queue, .queueUnknown: true
+        case .notReady, .updating, .failed: false
         }
     }
 }
 
-// Every in-app text of the Merge button, in one place. They name no provider, so they fit any.
+// The texts of a merge that didn't go and of one that did. They name no provider.
 package enum MergeTexts {
-    package static let button = "Merge"
-
-    // The item of the arrow's menu for the method.
-    package static func label(_ method: MergeMethod) -> String {
-        switch method {
-        case .merge: "Create a merge commit"
-        case .squash: "Squash and merge"
-        case .rebase: "Rebase and merge"
-        }
-    }
-
-    // The confirm of a merge: the method, the PR as the app's other texts name it
-    // ("Owner/Repo#n") and the base branch with no hidden character, so a branch named to look
-    // like another can't pass for it. note: what the row says about its checks
-    // (ReviewRow.checksNote). The dialog adds its own Cancel.
-    package static func confirm(
-        _ method: MergeMethod, pr: PRKey, base: String, note: String? = nil
-    ) -> ConfirmText {
-        let verb =
-            switch method {
-            case .merge: "Merge commit"
-            case .squash: "Squash and merge"
-            case .rebase: "Rebase and merge"
-            }
-        return ConfirmText(
-            title: "\(verb) \(pr.text) into \(withoutHiddenCharacters(base))?",
-            body: note ?? "", confirm: button)
-    }
-
     // The Event log line of a merge GitHub took.
     package static func mergedEvent(_ pr: PRKey, base: String) -> String {
         "Reviews: Merged \(pr.text) into \(withoutHiddenCharacters(base))."
     }
 
-    package static let notReady = "This pull request isn't ready to merge any more."
+    // The line of one that GitHub never confirmed and that's there on a later look. Nobody knows
+    // who merged it.
+    package static func foundMergedEvent(_ pr: PRKey, base: String) -> String {
+        "Reviews: \(pr.text) is merged into \(withoutHiddenCharacters(base))."
+    }
+
+    // The same for one that you wanted and that didn't go.
+    static func refusedEvent(_ pr: PRKey, _ refusal: MergeRefusal) -> String {
+        "Reviews: Didn't merge \(pr.text). \(refusal.message)"
+    }
+
+    package static let notReady = "This pull request is no longer ready to merge."
     package static let updating =
         "This branch is being updated. Refresh to see if it's done, then merge again."
+
+    package static func queue(_ base: String) -> String {
+        "\(withoutHiddenCharacters(base)) has a merge queue. Merge on GitHub."
+    }
+    package static let queueUnknown =
+        "Merge queue status unavailable. Merge on GitHub."
 }

@@ -22,12 +22,13 @@ struct HealthLogTests {
         let log = HealthLog(folder: folder)
         await log.write("poll failed: sessions (3 in a row)", at: time)
         await log.write("live details did not start: line one\nline two", at: time)
-        #expect(
-            try text(folder.appending(path: "health.log")) == """
-                2026-11-18T11:06:40.250Z poll failed: sessions (3 in a row)
-                2026-11-18T11:06:40.250Z live details did not start: line one line two
+        try expectEqual(
+            text(folder.appending(path: "health.log")),
+            """
+            2026-11-18T11:06:40.250Z poll failed: sessions (3 in a row)
+            2026-11-18T11:06:40.250Z live details did not start: line one line two
 
-                """)
+            """)
     }
 
     @Test func theLogMovesAt1MB() async throws {
@@ -43,7 +44,7 @@ struct HealthLogTests {
         await log.write("cleared by the user", at: time)
         // At 1 MB, the file moves to health.old.log and a new file starts.
         #expect(try Data(contentsOf: old).count > 1_000_000)
-        #expect(try text(file) == "2026-11-18T11:06:40.250Z cleared by the user\n")
+        try expectEqual(text(file), "2026-11-18T11:06:40.250Z cleared by the user\n")
     }
 
     @Test func aWriteErrorIsIgnored() async throws {
@@ -54,6 +55,6 @@ struct HealthLogTests {
         try Data("x".utf8).write(to: blocked)
         let log = HealthLog(folder: blocked)
         await log.write("cleared by the user", at: time)
-        #expect(try text(blocked) == "x")
+        try expectEqual(text(blocked), "x")
     }
 }

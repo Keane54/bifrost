@@ -1,5 +1,5 @@
+import BifrostFoundation
 import BifrostModuleHostCore
-import BifrostSessions
 
 // ModulePermission's cases, tiers and titles come from the specs, in Capabilities.generated.swift.
 // An enum with raw values gets no Comparable of its own, so it sorts in the order of its cases,

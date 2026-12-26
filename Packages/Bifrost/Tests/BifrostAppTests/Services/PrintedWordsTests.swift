@@ -13,6 +13,7 @@ import Testing
 // What the agent or its CLI printed can hold a prompt, code or somebody's words, so it's in the
 // Event log for as long as Bifrost runs and never on disk. Each part that passes such words on
 // fails here once. A new one joins the test, and gives its record the words as said (LogRecord).
+// theTestKnowsEachPartThatPassesThemOn notices one that's missing here.
 @MainActor
 @Suite("printed words in the Event log", .testTimeLimit, .tags(.realProcess))
 struct PrintedWordsTests {
@@ -55,7 +56,7 @@ struct PrintedWordsTests {
         await waitUntil { records.values.count == 18 }
         var kept = EventLog()
         for record in records.values {
-            #expect(record.detail?.contains(words) == true, "\(record.task.doing)")
+            expectEqual(record.detail?.contains(words), true, "\(record.task.doing)")
             #expect(record.keepsDetailInMemory, "\(record.task.doing)")
             _ = kept.record(record, at: 1)
         }
@@ -65,6 +66,26 @@ struct PrintedWordsTests {
         #expect(!text.contains("secret-plan"))
     }
 
+    // The files that give a record words as said, read from the sources. Each needs its failure in
+    // noneOfThemReachTheDisk before it goes on this list.
+    @Test func theTestKnowsEachPartThatPassesThemOn() throws {
+        let known: Set = [
+            "BoardTickets.swift", "DailyRunEvent.swift", "ExplainRun.swift", "JobRun.swift",
+            "LiveLog.swift", "RoundRecords.swift", "StoreRecords.swift",
+        ]
+        let package = URL(filePath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let sources = package.appending(path: "Sources").path(percentEncoded: false)
+        let paths = try FileManager.default.subpathsOfDirectory(atPath: sources)
+        var found: Set<String> = []
+        for path in paths where path.hasSuffix(".swift") {
+            let text = try String(contentsOfFile: sources + "/" + path, encoding: .utf8)
+            guard text.contains("LogRecord("), text.contains(/[,(]\s*said:/) else { continue }
+            found.insert((path as NSString).lastPathComponent)
+        }
+        expectEqual(found, known)
+    }
+
     // A CLI that starts well, says the words as its error and fails. Asked for plain JSON it prints
     // the result alone, as the real one does.
     private func cli(_ name: String, in folder: TemporaryFolder, tools: [String] = []) throws
@@ -72,14 +93,14 @@ struct PrintedWordsTests {
     {
         let list = tools.map { "\"\($0)\"" }.joined(separator: ",")
         let servers = tools.isEmpty ? "" : #"{"name":"board","status":"connected"}"#
+        let start = SealedEvents.start(tools: "[\(list)]", servers: "[\(servers)]")
         let path = folder.appending(name)
         let script = """
             #!/bin/sh
             if [ "$*" = "--version" ]; then echo "2.1.318 (Claude Code)"; exit 0; fi
             case "$*" in
             *"--output-format json"*) ;;
-            *) echo '{"type":"system","subtype":"init","tools":[\(list)],\
-            "mcp_servers":[\(servers)],"plugins":[]}' ;;
+            *) echo '\(start)' ;;
             esac
             echo '{"type":"result","is_error":true,"result":"\(words)"}'
             exit 1
@@ -102,7 +123,7 @@ struct PrintedWordsTests {
             settings: { settings }, log: log)
         let pr = try #require(PRKey(text: "owner-a/repo-a#7"))
         let read = await board.prepare(pr, key: "PTF-1", field: .criteria, change: "More")
-        #expect(read == .failed)
+        expectEqual(read, .failed)
         let write = await board.apply(
             pr, key: "PTF-1", field: .criteria, expected: "a", new: "b")
         #expect(write == nil)
@@ -127,7 +148,7 @@ struct PrintedWordsTests {
         let answer = await job.run(
             JobRequest(prompt: "Go.", input: "", json: false), module: "demo", model: .standard,
             secrets: [])
-        #expect(answer == .failure(.jobFailed))
+        expectEqual(answer, .failure(.jobFailed))
     }
 }
 

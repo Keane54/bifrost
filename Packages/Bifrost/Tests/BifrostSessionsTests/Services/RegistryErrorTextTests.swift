@@ -26,9 +26,9 @@ struct RegistryErrorTextTests {
         let log = Recorder<StoreEvent>()
         _ = StoreFile.open(path: file, log: log)
         let text = FileError.system(.read, path: file, code: EISDIR)
-        #expect(text.message == "Cannot read \(file): Is a directory.")
-        #expect(
-            log.values == [.readFailed(file: file, what: "the registry store", error: text)])
+        expectEqual(text.message, "Cannot read \(file): Is a directory.")
+        expectEqual(
+            log.values, [.readFailed(file: file, what: "the registry store", error: text)])
     }
 
     // A folder with the name of the copy makes the copy fail: the rename of the safe write gives
@@ -45,9 +45,10 @@ struct RegistryErrorTextTests {
         let opened = StoreFile.open(path: file, log: log)
         try opened.saver.save(RegistryStore(names: ["s1": "alpha"]))
         let text = FileError.system(.copy(to: copy), path: file, code: EISDIR)
-        #expect(text.message == "Cannot copy \(file) to \(copy): Is a directory.")
-        #expect(
-            log.values == [
+        expectEqual(text.message, "Cannot copy \(file) to \(copy): Is a directory.")
+        expectEqual(
+            log.values,
+            [
                 .copyFailed(file: file, copy: copy, what: "the registry store", error: text)
             ])
     }
@@ -63,17 +64,17 @@ struct RegistryErrorTextTests {
         let file = path(dir.appending(path: "registry.json"))
         try "{}".write(toFile: file, atomically: false, encoding: .utf8)
         let opened = StoreFile.open(path: file, log: Recorder<StoreEvent>())
-        #expect(chmod(path(dir), 0o500) == 0)
+        expectEqual(chmod(path(dir), 0o500), 0)
         let error = #expect(throws: RegistryFailure.self) {
             try opened.saver.save(RegistryStore(names: ["s1": "alpha"]))
         }
-        #expect(error == RegistryFailure("Cannot save \(file): Permission denied."))
-        #expect(error.map { hasDebugText($0.message) } == false)
+        expectEqual(error, RegistryFailure("Cannot save \(file): Permission denied."))
+        expectEqual(error.map { hasDebugText($0.message) }, false)
     }
 
     @Test func aRegistryFailureGivesItsMessage() {
         let failure = RegistryFailure("claude not found")
-        #expect(ErrorText.of(failure) == "claude not found")
-        #expect(ErrorText.of(failure, call: .save, path: "/tmp/a") == "claude not found")
+        expectEqual(ErrorText.of(failure), "claude not found")
+        expectEqual(ErrorText.of(failure, call: .save, path: "/tmp/a"), "claude not found")
     }
 }

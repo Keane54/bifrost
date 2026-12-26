@@ -33,70 +33,68 @@ struct SetupDialogTests {
         #expect(!s.host.isOpen)
         await s.live.attach()
         let model = try await s.shown()
-        #expect(model.mode == .first)
-        #expect(SetupRow.allCases.map(model.control) == [.install, .install, .toggle(on: false)])
+        expectEqual(model.mode, .first)
+        expectEqual(SetupRow.allCases.map(model.control), [.install, .install, .toggle(on: false)])
         for row in SetupRow.allCases {
             #expect(!model.isOff(row))
-            #expect(model.notes(row) == [])
+            expectEqual(model.notes(row), [])
         }
         #expect(!model.needsReload)
-        #expect(s.live.livePlugins.writes == [])
-        #expect(s.live.skillsPlugins.writes == [])
+        expectEqual(s.live.livePlugins.writes, [])
+        expectEqual(s.live.skillsPlugins.writes, [])
         #expect(!s.settings.store.settings.setupDone)
     }
 
     @Test func eachRowHasItsTexts() async throws {
-        #expect(SetupMode.first.title == "Welcome to Bifrost")
-        #expect(SetupMode.again.title == "Get started with Bifrost")
-        #expect(
-            SetupRow.intro
-                == "Make the most of Bifrost with these optional features. You can change them at "
-                + "any time in Settings.")
-        #expect(
-            SetupRow.allCases.map(\.name) == ["Live details", "Bifrost skills", "Account usage"])
-        #expect(
-            SetupRow.allCases.map(\.about) == [
-                "See when Claude finishes or needs your attention, alongside live model, context "
-                    + "usage and cost information.",
-                "Give Claude additional skills for reviewing pull requests, resolving comments, "
-                    + "refining plans and handing over sessions.",
-                "Track your Claude plan usage across all your devices, even when you have no "
-                    + "active sessions.",
+        expectEqual(SetupMode.first.title, "Welcome to Bifrost")
+        expectEqual(SetupMode.again.title, "Get started with Bifrost")
+        expectEqual(
+            SetupRow.intro,
+            "Optional features. Can be changed in Settings at any time.")
+        expectEqual(
+            SetupRow.allCases.map(\.name), ["Live details", "Bifrost skills", "Account usage"])
+        expectEqual(
+            SetupRow.allCases.map(\.about),
+            [
+                "Alerts as they happen, with model, context and cost.",
+                "Skills for reviews, comments, plans and handing over sessions.",
+                "Plan usage from all your devices, even with no active sessions.",
             ])
-        #expect(
-            SetupRow.allCases.map(\.secondary) == [
+        expectEqual(
+            SetupRow.allCases.map(\.secondary),
+            [
                 nil, nil,
                 "Uses your existing Claude Code credentials from Keychain. macOS may ask for "
                     + "permission.",
             ])
-        #expect(
-            SetupRow.allCases.map(\.moreTitle) == [
+        expectEqual(
+            SetupRow.allCases.map(\.moreTitle),
+            [
                 "What this changes", "What this changes", "How this works",
             ])
         let s = try await SetupParts()
         defer { s.finish() }
         await s.live.attach()
         let model = try await s.shown()
-        #expect(
-            model.details(.live) == [
+        expectEqual(
+            model.details(.live),
+            [
                 "Copy the Live details plugin files to the folder ~/.bifrost/mod.",
                 #"Add that folder as the plugin marketplace "bifrost-local", then install the "#
                     + #"plugin "bifrost-live" for your user with claude plugin."#,
             ])
-        #expect(model.details(.skills) == SkillsNotice.steps)
-        #expect(
-            model.details(.usage) == [
-                "Bifrost uses your Claude Code access token to request usage information directly "
-                    + "from Anthropic approximately every five minutes, and when you open the "
-                    + "Usage HUD. Your credentials are never saved or logged by Bifrost.",
-                "Bifrost reads the login with Apple's security tool, so that's the name macOS "
-                    + "shows if it asks. Allow covers one read, so macOS can ask again at the "
-                    + "next. Always Allow stops the question by giving that tool lasting access, "
-                    + "which isn't limited to Bifrost.",
-                "Claude Code renews this token, so updates may pause if you haven't used it for a "
-                    + "while.",
-                "When disabled, Bifrost uses the usage information reported by your sessions "
-                    + "through Live details.",
+        expectEqual(model.details(.skills), SkillsNotice.steps)
+        expectEqual(
+            model.details(.usage),
+            [
+                "Asks Anthropic for your usage about every five minutes, and when the Usage HUD "
+                    + "opens, with your Claude Code access token. The token is never saved or "
+                    + "logged.",
+                "macOS shows the name of Apple's security tool when it asks. Allow covers one "
+                    + "read. Always Allow gives that tool lasting access, which isn't limited to "
+                    + "Bifrost.",
+                "Updates pause while the token is expired. Claude Code renews it.",
+                "When off, usage comes from your sessions through Live details.",
             ])
     }
 
@@ -112,11 +110,11 @@ struct SetupDialogTests {
             defer { s.finish() }
             if setupDone {
                 try await s.settings.store.edit { $0.setupDone = true }
-                #expect(await s.seen.claim() == .first)
+                await expectEqual(s.seen.claim(), .first)
             }
             await s.live.attach()
             s.settings.model.showIntroduction()
-            #expect(try await s.shown().mode == .again)
+            try await expectEqual(s.shown().mode, .again)
         }
     }
 
@@ -133,19 +131,19 @@ struct SetupDialogTests {
             ? (s.live.livePlugins, s.live.skillsPlugins)
             : (s.live.skillsPlugins, s.live.livePlugins)
         await model.press(.install, row)
-        #expect(model.control(row) == .toggle(on: true))
-        #expect(model.notes(row) == [])
+        expectEqual(model.control(row), .toggle(on: true))
+        expectEqual(model.notes(row), [])
         #expect(model.needsReload)
         await model.press(.toggle(on: true), row)
-        #expect(model.control(row) == .toggle(on: false))
+        expectEqual(model.control(row), .toggle(on: false))
         await model.press(.toggle(on: false), row)
-        #expect(model.control(row) == .toggle(on: true))
+        expectEqual(model.control(row), .toggle(on: true))
         let id = row == .live ? "bifrost-live@bifrost-local" : "bifrost@bifrost-skills"
         #expect(plugins.writes.contains("install \(id)"))
         #expect(plugins.writes.contains("disable \(id)"))
         #expect(plugins.writes.contains("enable \(id)"))
         #expect(!plugins.writes.contains { $0.hasPrefix("uninstall") })
-        #expect(other.writes == [])
+        expectEqual(other.writes, [])
         #expect(!s.settings.store.settings.accountUsage)
     }
 
@@ -157,10 +155,10 @@ struct SetupDialogTests {
         let model = try await s.shown()
         await model.press(.toggle(on: false), .usage)
         #expect(s.settings.store.settings.accountUsage)
-        #expect(model.control(.usage) == .toggle(on: true))
+        expectEqual(model.control(.usage), .toggle(on: true))
         await model.press(.toggle(on: true), .usage)
         #expect(!s.settings.store.settings.accountUsage)
-        #expect(model.control(.usage) == .toggle(on: false))
+        expectEqual(model.control(.usage), .toggle(on: false))
         #expect(!model.needsReload)
     }
 
@@ -179,9 +177,9 @@ struct SetupDialogTests {
         #expect(!s.settings.store.settings.accountUsage)
         // A closed dialog does nothing.
         await model.press(.install, .live)
-        #expect(s.live.livePlugins.writes == [])
+        expectEqual(s.live.livePlugins.writes, [])
         s.settings.model.showIntroduction()
-        #expect(try await s.shown().mode == .again)
+        try await expectEqual(s.shown().mode, .again)
     }
 
     // People who already use Bifrost get the panel one time, as "Get started with Bifrost". It
@@ -199,10 +197,10 @@ struct SetupDialogTests {
         let before = s.settings.store.settings
         await s.live.attach()
         let model = try await s.shown()
-        #expect(model.mode == .again)
-        #expect(model.control(.skills) == .toggle(on: false))
-        #expect(model.control(.usage) == .toggle(on: false))
-        #expect(s.settings.store.settings == before)
+        expectEqual(model.mode, .again)
+        expectEqual(model.control(.skills), .toggle(on: false))
+        expectEqual(model.control(.usage), .toggle(on: false))
+        expectEqual(s.settings.store.settings, before)
         #expect(s.live.livePlugins.writes == [] && s.live.skillsPlugins.writes == [])
 
         // The next start, with no Done in this one.
@@ -214,7 +212,7 @@ struct SetupDialogTests {
         #expect(!next.host.isOpen)
         // Show introduction still opens it.
         next.settings.model.showIntroduction()
-        #expect(try await next.shown().mode == .again)
+        try await expectEqual(next.shown().mode, .again)
     }
 
     // Somebody new installs Live details in the panel and quits with no Done. The next start
@@ -226,7 +224,7 @@ struct SetupDialogTests {
         let s = try await SetupParts(seen: seen)
         defer { s.finish() }
         await s.live.attach()
-        #expect(try await s.shown().mode == .first)
+        try await expectEqual(s.shown().mode, .first)
         await s.setup.noting?.value
         let next = try await SetupParts(
             live: FakePlugins(.live, installed: true, enabled: true), seen: seen)
@@ -252,7 +250,7 @@ struct SetupDialogTests {
             try await s.settings.store.edit { $0.setupDone = true }
             await s.live.attach()
             await waitUntil { s.setup.startHandled }
-            #expect(s.host.isOpen == (start == 3))
+            expectEqual(s.host.isOpen, (start == 3))
         }
     }
 
@@ -280,23 +278,23 @@ struct SetupDialogTests {
             live: FakePlugins(.live, installed: true, enabled: false),
             skills: FakePlugins(.skills, installed: true, enabled: true))
         defer { s.finish() }
-        #expect(await s.seen.claim() == .first)
+        await expectEqual(s.seen.claim(), .first)
         await s.live.attach()
         await waitUntil { s.settings.store.settings.setupDone && s.setup.startHandled }
         #expect(!s.host.isOpen)
         // The Introduction row asks for the introduction.
         s.settings.model.showIntroduction()
         let model = try await s.shown()
-        #expect(model.mode == .again)
-        #expect(model.control(.live) == .toggle(on: false))
+        expectEqual(model.mode, .again)
+        expectEqual(model.control(.live), .toggle(on: false))
         guard case .toggle = model.control(.skills) else {
             Issue.record("The installed skills have no switch.")
             return
         }
-        #expect(model.control(.usage) == .toggle(on: false))
+        expectEqual(model.control(.usage), .toggle(on: false))
         model.done()
         #expect(!s.host.isOpen)
-        #expect(s.live.livePlugins.writes == [])
+        expectEqual(s.live.livePlugins.writes, [])
         // A second request opens a new dialog.
         s.settings.model.showIntroduction()
         #expect(try await s.shown() !== model)
@@ -352,17 +350,17 @@ struct SetupDialogTests {
         await s.live.attach()
         let model = try await s.shown()
         await model.press(.install, .live)
-        #expect(SetupRow.allCases.map(model.notes) == [["boom"], [], []])
-        #expect(model.control(.live) == .install)
+        expectEqual(SetupRow.allCases.map(model.notes), [["boom"], [], []])
+        expectEqual(model.control(.live), .install)
         #expect(!model.needsReload)
         #expect(LiveSection(model: s.settings.model).content.error == nil)
         await model.press(.install, .skills)
-        #expect(SetupRow.allCases.map(model.notes) == [["boom"], ["boom"], []])
+        expectEqual(SetupRow.allCases.map(model.notes), [["boom"], ["boom"], []])
         #expect(SkillsSection(model: s.settings.model).content.error == nil)
         plugins.change { $0.failing = nil }
         await model.press(.install, .live)
-        #expect(SetupRow.allCases.map(model.notes) == [[], ["boom"], []])
-        #expect(model.control(.live) == .toggle(on: true))
+        expectEqual(SetupRow.allCases.map(model.notes), [[], ["boom"], []])
+        expectEqual(model.control(.live), .toggle(on: true))
     }
 
     // Done works while an install runs. A failure that comes after it shows in the section of
@@ -387,7 +385,7 @@ struct SetupDialogTests {
             LiveSection(model: settings).content.error,
             SkillsSection(model: settings).content.error,
         ]
-        #expect(errors == (row == .live ? ["boom", nil] : [nil, "boom"]))
+        expectEqual(errors, (row == .live ? ["boom", nil] : [nil, "boom"]))
     }
 
     // Why account usage gets no updates shows under its own row only, and goes with the problem.
@@ -398,9 +396,9 @@ struct SetupDialogTests {
         await s.live.attach()
         let model = try await s.shown()
         s.usage.problem = problem
-        #expect(SetupRow.allCases.map(model.notes) == [[], [], [problem.message]])
+        expectEqual(SetupRow.allCases.map(model.notes), [[], [], [problem.message]])
         s.usage.problem = nil
-        #expect(SetupRow.allCases.map(model.notes) == [[], [], []])
+        expectEqual(SetupRow.allCases.map(model.notes), [[], [], []])
     }
 
     // In the smallest window the rows no longer fit once a row has a line under it, so they
@@ -415,9 +413,10 @@ struct SetupDialogTests {
         defer { window.close() }
         await s.live.attach()
         let model = try await s.shown()
+        model.opened = [.skills]
         await model.press(.install, .live)
         await waitUntil { s.hiddenBelow() > 8 }
-        #expect(s.hiddenAbove() == 0)
+        expectEqual(s.hiddenAbove(), 0)
         s.usage.problem = .notAllowed
         await waitUntil { s.hiddenAbove() > 0 && s.hiddenBelow() <= 8 }
         model.done()
@@ -434,13 +433,13 @@ struct SetupDialogTests {
         defer { s.finish() }
         await s.live.attach()
         let model = try await s.shown()
-        #expect(model.control(.live) == .retry)
-        #expect(model.notes(.live).first?.contains("the list failed") == true)
-        #expect(model.control(.skills) == .install)
+        expectEqual(model.control(.live), .retry)
+        expectEqual(model.notes(.live).first?.contains("the list failed"), true)
+        expectEqual(model.control(.skills), .install)
         plugins.change { $0.listFails = false }
         await model.press(.retry, .live)
-        #expect(model.control(.live) == .install)
-        #expect(model.notes(.live) == [])
+        expectEqual(model.control(.live), .install)
+        expectEqual(model.notes(.live), [])
     }
 
     // A Claude Code that is too old for Live details gives the note under that row only.
@@ -450,7 +449,7 @@ struct SetupDialogTests {
         s.live.liveVersion = "2.1.281"
         await s.live.attach()
         let model = try await s.shown()
-        #expect(SetupRow.allCases.map(model.notes) == [[LiveTexts.liveVersionNote], [], []])
+        expectEqual(SetupRow.allCases.map(model.notes), [[LiveTexts.liveVersionNote], [], []])
     }
 
     // At the first start, a dialog that shows keeps the Setup dialog back until it closes.
@@ -469,8 +468,8 @@ struct SetupDialogTests {
             return
         }
         other.cancel()
-        #expect(await asked.value == false)
-        #expect(try await s.shown().mode == .first)
+        await expectEqual(asked.value, false)
+        try await expectEqual(s.shown().mode, .first)
         #expect(!s.setup.waitsForDialog)
     }
 
@@ -486,19 +485,19 @@ struct SetupDialogTests {
         plugins.hold(true)
         let first = Task { await model.press(.install, .live) }
         #expect(await plugins.gate.waitUntilHolding())
-        #expect(model.control(.live) == .progress)
-        #expect(model.control(.skills) == .install)
+        expectEqual(model.control(.live), .progress)
+        expectEqual(model.control(.skills), .install)
         #expect(model.isOff(.live) && model.isOff(.skills) && !model.isOff(.usage))
         await model.press(.install, .skills)
-        #expect(s.live.skillsPlugins.writes == [])
+        expectEqual(s.live.skillsPlugins.writes, [])
         await model.press(.toggle(on: false), .usage)
         #expect(s.settings.store.settings.accountUsage)
         plugins.hold(false)
         await first.value
         let writes = plugins.writes
         await model.press(.install, .live)
-        #expect(plugins.writes == writes)
-        #expect(model.control(.live) == .toggle(on: true))
+        expectEqual(plugins.writes, writes)
+        expectEqual(model.control(.live), .toggle(on: true))
 
         let skills = s.live.skillsPlugins
         skills.hold(true)
@@ -509,7 +508,7 @@ struct SetupDialogTests {
         #expect(!s.host.isOpen)
         skills.hold(false)
         await second.value
-        #expect(s.live.model.skillsStatus?.plugin == .enabled)
+        expectEqual(s.live.model.skillsStatus?.plugin, .enabled)
     }
 
     // A dialog that opens before the first reads shows the progress of the two plugins.
@@ -518,12 +517,12 @@ struct SetupDialogTests {
         defer { s.finish() }
         s.settings.model.showIntroduction()
         let model = try await s.shown()
-        #expect(
-            SetupRow.allCases.map(model.control) == [.progress, .progress, .toggle(on: false)])
+        expectEqual(
+            SetupRow.allCases.map(model.control), [.progress, .progress, .toggle(on: false)])
         await model.press(.install, .live)
-        #expect(s.live.livePlugins.writes == [])
+        expectEqual(s.live.livePlugins.writes, [])
         await s.live.attach()
-        #expect(SetupRow.allCases.map(model.control) == [.install, .install, .toggle(on: false)])
+        expectEqual(SetupRow.allCases.map(model.control), [.install, .install, .toggle(on: false)])
     }
 
     // With no claude there is no control: both plugin rows say so with Try again, account usage
@@ -533,10 +532,10 @@ struct SetupDialogTests {
         defer { s.finish() }
         s.live.model.attach(nil)
         let model = try await s.shown()
-        #expect(model.mode == .first)
+        expectEqual(model.mode, .first)
         for row in [SetupRow.live, .skills] {
-            #expect(model.control(row) == .retry)
-            #expect(model.notes(row).first == "claude was not found.")
+            expectEqual(model.control(row), .retry)
+            expectEqual(model.notes(row).first, "claude was not found.")
         }
         #expect(!model.isOff(.usage))
         model.done()
@@ -562,25 +561,25 @@ struct SetupDialogTests {
             if found { claude.sources = s.live.sources }
             let press = Task { await model.press(.retry, row) }
             #expect(await gate.waitUntilHolding())
-            #expect(model.control(row) == .progress)
+            expectEqual(model.control(row), .progress)
             #expect(model.isOff(.live) && model.isOff(.skills) && !model.isOff(.usage))
             gate.open()
             await press.value
             for each in [SetupRow.live, .skills] {
-                #expect(model.control(each) == (found ? .install : .retry))
+                expectEqual(model.control(each), (found ? .install : .retry))
                 #expect(!model.isOff(each))
                 if found {
-                    #expect(model.notes(each) == [])
+                    expectEqual(model.notes(each), [])
                 } else {
-                    #expect(
-                        model.notes(each).first
-                            == "Bifrost looked again, but claude still wasn't found.")
+                    expectEqual(
+                        model.notes(each).first,
+                        "Bifrost looked again, but claude still wasn't found.")
                 }
             }
         }
-        #expect(s.live.versionChecks == 1)
+        expectEqual(s.live.versionChecks, 1)
         await model.press(.install, .live)
-        #expect(model.control(.live) == .toggle(on: true))
+        expectEqual(model.control(.live), .toggle(on: true))
     }
 
     // Done and a quit during the search: the late answer changes nothing.
@@ -598,8 +597,8 @@ struct SetupDialogTests {
         s.live.model.stop()
         gate.open()
         await press.value
-        #expect(s.live.model.status?.error == "claude was not found.")
-        #expect(s.live.versionChecks == 0)
+        expectEqual(s.live.model.status?.error, "claude was not found.")
+        expectEqual(s.live.versionChecks, 0)
     }
 
     // The box fits the smallest window with everything closed, at the height that the dialog
@@ -619,7 +618,7 @@ struct SetupDialogTests {
         // The reload note shows beside Done and moves nothing.
         await model.press(.install, .skills)
         #expect(model.needsReload)
-        #expect(s.boxHeight() == resting)
+        expectEqual(s.boxHeight(), resting)
         await model.press(.install, .live)
         #expect(s.boxHeight() > resting)
     }

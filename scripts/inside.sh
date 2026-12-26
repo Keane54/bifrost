@@ -67,12 +67,13 @@ show_pr() {
 }
 
 build_app() {
+    # An open app goes on running the build it started with, and open only brings that to the front.
+    is_running && fail "$name is still running. Quit it first."
     pr=
     if [ "$kind" = trial ]; then
         [ $# = 2 ] && is_one_pr "$1" "$2" ||
             fail "Which pull request? Run scripts/inside.sh trial build OWNER/REPO NUMBER."
         # One for another pull request mustn't be left if this one doesn't build.
-        is_running && fail "$name is still running. Quit it first."
         take_away "$app" "$name.app"
         show_pr "$1" "$2" || fail "I couldn't read that pull request, so I haven't built anything."
         pr="$1#$2"

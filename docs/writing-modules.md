@@ -40,7 +40,7 @@ they work offline. In a module's folder, `pnpm exec bifrost-module inspect guide
 | [Running on an older Bifrost](../modules/framework/guides/older-bifrosts.md) | Using something new without leaving everyone else behind |
 | [What the build checks](../modules/framework/guides/build.md) | What stops a build, and what each code means |
 | [Testing a module](../modules/framework/guides/testing.md) | Playing the user and Bifrost in a test |
-| [Releasing and keeping up to date](../modules/framework/guides/releasing.md) | Getting a module to other people, and moving to a newer framework |
+| [Releasing and keeping up to date](../modules/framework/guides/releasing.md) | Using your own module every day, getting it to other people, and moving to a newer framework |
 | [Moving a module on from 1.7.0](../modules/framework/guides/upgrading.md) | What to change in a module made with 1.7.0 or earlier |
 
 ## Looking things up

@@ -24,7 +24,7 @@ struct SharedCurrentEdgeTests {
         let r = registry(
             RegistryStore(
                 current: current, names: Dictionary(uniqueKeysWithValues: rows.map { ($0, $0) })))
-        #expect(r.rowIdOf(u1) == owner)
+        expectEqual(r.rowIdOf(u1), owner)
     }
 
     @Test("only the owner row of a current ID is live")
@@ -39,10 +39,10 @@ struct SharedCurrentEdgeTests {
             ], sampledAt: 100)
         r.applyUsage(u1, LiveUsage(model: "claude-opus-5-5"), at: 150)
         r.applyEvents([ev(.userPromptSubmit, u1, 160)], now: 160)
-        #expect(r.rows().map(\.sessionId).sorted() == ["ra", "rb"])
-        #expect(r.row("ra")?.live == true)
-        #expect(r.row("rb")?.live == false)
-        #expect(r.row("ra")?.state == .working)
+        expectEqual(r.rows().map(\.sessionId).sorted(), ["ra", "rb"])
+        expectEqual(r.row("ra")?.live, true)
+        expectEqual(r.row("rb")?.live, false)
+        expectEqual(r.row("ra")?.state, .working)
         #expect(r.row("rb")?.state != .working)
     }
 
@@ -53,12 +53,12 @@ struct SharedCurrentEdgeTests {
         // A /clear: the same process shows a new session ID.
         r.applyAgents([bg(id: nil, background: false, pid: 5, sessionId: u1)], sampledAt: 200)
         r.applyAgents([bg(id: nil, background: false, pid: 5, sessionId: u1)], sampledAt: 300)
-        #expect(r.rows().count == 1)
-        #expect(r.store().current == ["s1": u1])
+        expectEqual(r.rows().count, 1)
+        expectEqual(r.store().current, ["s1": u1])
         // The old conversation shows again with the same process.
         r.applyAgents([bg(id: nil, background: false, pid: 5, sessionId: "s1")], sampledAt: 400)
-        #expect(r.rows().count == 1)
-        #expect(r.store().current == [:])
+        expectEqual(r.rows().count, 1)
+        expectEqual(r.store().current, [:])
     }
 }
 
@@ -69,8 +69,8 @@ struct ShortIdEdgeTests {
         var r = registry()
         let list = AgentList(output: #"[{"sessionId":"s1","kind":"background","id":"","pid":5}]"#)
         r.applyAgents(list.entries, sampledAt: 100)
-        #expect(r.rows().count == 1)
-        #expect(r.store().jobs == [:])
+        expectEqual(r.rows().count, 1)
+        expectEqual(r.store().jobs, [:])
         #expect(r.row("s1")?.shortId == nil)
     }
 
@@ -80,9 +80,9 @@ struct ShortIdEdgeTests {
         r.applyAllAgents(
             [bg(id: nil, name: "x", pid: nil, sessionId: "s7", status: .unknown)], complete: true)
         let row = r.row("s7")
-        #expect(row?.state == .parked)
+        expectEqual(row?.state, .parked)
         #expect(row?.shortId == nil)
-        #expect(row?.resumeId == "s7")
+        expectEqual(row?.resumeId, "s7")
     }
 
     @Test
@@ -92,8 +92,8 @@ struct ShortIdEdgeTests {
         r.applyAgents([], sampledAt: 200)
         r.applyAllAgents(
             [bg(id: "2f493bf0", pid: nil, sessionId: u1, status: .unknown)], complete: true)
-        #expect(r.row(u1)?.resumeId == u1)
-        #expect(r.row(u1)?.shortId == "2f493bf0")
+        expectEqual(r.row(u1)?.resumeId, u1)
+        expectEqual(r.row(u1)?.shortId, "2f493bf0")
     }
 }
 
@@ -108,7 +108,7 @@ struct CommandEdgeTests {
         let before = r.store()
         let carried = r.carryOver(from: "s1", to: "s1")
         #expect(carried)
-        #expect(r.store() == before)
+        expectEqual(r.store(), before)
     }
 
     @Test(
@@ -120,7 +120,7 @@ struct CommandEdgeTests {
         _ = r.setPriority("s1", .p2)
         let carried = r.carryOver(from: from, to: to)
         #expect(!carried)
-        #expect(r.store().priorities == ["s1": .p2])
+        expectEqual(r.store().priorities, ["s1": .p2])
     }
 
     @Test(arguments: [
@@ -130,7 +130,7 @@ struct CommandEdgeTests {
         var r = registry()
         r.applyAgents([bg()], sampledAt: 100)
         r.defer(DeferredDelete(sessionId: "s1", shortId: "aaaaaaaa", worktree: path), at: 150)
-        #expect(r.store().deferred == [])
+        expectEqual(r.store().deferred, [])
         #expect(r.row("s1") != nil)
     }
 
@@ -139,7 +139,7 @@ struct CommandEdgeTests {
         var r = registry()
         r.applyAgents([bg()], sampledAt: 100)
         r.defer(DeferredDelete(sessionId: "s1", shortId: "aaaaaaaa", worktree: worktree), at: 150)
-        #expect(r.store().deferred.map(\.sessionId) == ["s1"])
+        expectEqual(r.store().deferred.map(\.sessionId), ["s1"])
         #expect(r.row("s1") == nil)
     }
 
@@ -152,8 +152,8 @@ struct CommandEdgeTests {
             r.rememberWorktree("nope", worktree), r.rememberWorktree("s1", worktree),
             r.rememberWorktree("s1", worktree),
         ]
-        #expect(results == [false, false, false, true, true])
-        #expect(r.store().worktrees == ["s1": worktree])
+        expectEqual(results, [false, false, false, true, true])
+        expectEqual(r.store().worktrees, ["s1": worktree])
     }
 
     @Test
@@ -162,7 +162,7 @@ struct CommandEdgeTests {
         r.applyEvents([ev(.stop, "s1", 10)], now: 10)
         r.forget("s1")
         r.applyAgents([bg()], sampledAt: 20)
-        #expect(r.row("s1")?.alert.colour == AlertColour.none)
+        expectEqual(r.row("s1")?.alert.colour, AlertColour.none)
     }
 }
 
@@ -174,11 +174,11 @@ struct TerminalRowEdgeTests {
     func external() {
         var r = registry()
         r.applyAgents([bg(id: nil, background: false, pid: 5)], sampledAt: 100)
-        #expect(r.pidsWithoutTerminal() == [5])
+        expectEqual(r.pidsWithoutTerminal(), [5])
         r.applyTerminals(TerminalApps(apps: [5: warp]))
-        #expect(r.terminalOf("s1") == warp)
-        #expect(r.pidsWithoutTerminal() == [])
-        #expect(r.row("s1")?.terminalApp == "Warp")
+        expectEqual(r.terminalOf("s1"), warp)
+        expectEqual(r.pidsWithoutTerminal(), [])
+        expectEqual(r.row("s1")?.terminalApp, "Warp")
     }
 
     @Test(
@@ -197,11 +197,11 @@ struct TerminalRowEdgeTests {
         #expect(r.terminalOf("e2") == nil)
         #expect(r.terminalOf("nope") == nil)
         // A PID with no external row is dropped.
-        #expect(r.pidsWithoutTerminal() == [])
+        expectEqual(r.pidsWithoutTerminal(), [])
         // A PID that the table does not name gives nil too, and the registry asks for it.
         r.applyAgents([bg(id: nil, background: false, pid: 8, sessionId: "e3")], sampledAt: 200)
         #expect(r.terminalOf("e3") == nil)
-        #expect(r.pidsWithoutTerminal() == [8])
+        expectEqual(r.pidsWithoutTerminal(), [8])
     }
 }
 
@@ -216,8 +216,8 @@ struct ClearLinkEdgeTests {
         var r = registry()
         r.applyAgents([external("s1"), external("s2")], sampledAt: 100)
         r.applyAgents([external("s3")], sampledAt: 2100)
-        #expect(r.ids == ["s3"])
-        #expect(r.store().current == [:])
+        expectEqual(r.ids, ["s3"])
+        expectEqual(r.store().current, [:])
     }
 
     @Test
@@ -225,7 +225,7 @@ struct ClearLinkEdgeTests {
         var r = registry()
         r.applyAgents([external("s1", pid: 5)], sampledAt: 100)
         r.applyAgents([external("s1", pid: 5), external("s1", pid: 6)], sampledAt: 2100)
-        #expect(r.ids == ["s1"])
+        expectEqual(r.ids, ["s1"])
     }
 
     @Test
@@ -234,8 +234,8 @@ struct ClearLinkEdgeTests {
         r.applyAgents([external("s1", pid: 5)], sampledAt: 100)
         r.applyAgents(
             [external("s1", pid: 5), bg(id: "cccccccc", pid: 6, sessionId: "s1")], sampledAt: 2100)
-        #expect(r.rows().count == 2)
-        #expect(r.row("s1")?.kind == .external)
+        expectEqual(r.rows().count, 2)
+        expectEqual(r.row("s1")?.kind, .external)
     }
 }
 
@@ -243,9 +243,9 @@ struct ClearLinkEdgeTests {
 struct AliasReasonEdgeTests {
     @Test("each refusal has a text for the user")
     func reasons() {
-        #expect(AliasRefusal.control.reason == "A name can't hold control or hidden characters.")
-        #expect(
-            AliasRefusal.tooLong.reason == "The name is too long. The maximum is 64 characters.")
+        expectEqual(AliasRefusal.control.reason, "A name can't hold control or hidden characters.")
+        expectEqual(
+            AliasRefusal.tooLong.reason, "The name is too long. The maximum is 64 characters.")
     }
 
     @Test
@@ -258,7 +258,7 @@ struct AliasReasonEdgeTests {
         #expect(ok)
         #expect(!hidden)
         #expect(!long)
-        #expect(r.store().aliases == ["s1": "Work"])
+        expectEqual(r.store().aliases, ["s1": "Work"])
     }
 }
 
@@ -284,32 +284,31 @@ struct StoredValueEdgeTests {
     func jobFindsStoredRow(store: RegistryStore, rowId: String) {
         var r = registry(store)
         r.applyAgents([bg(id: "aaaaaaaa", sessionId: jobNextId)], sampledAt: 100)
-        #expect(r.ids == [rowId])
+        expectEqual(r.ids, [rowId])
     }
 
-    // A lastActive value goes after its grace time. The PR flag goes with the other values of
-    // its row.
-    @Test("the counted lists do not forget a session that has only lastActive or the PR flag")
-    func notCounted() {
+    // What Resume all offers has no grace time, so the counted lists end it. The PR flag goes with
+    // the other values of its row.
+    @Test("the counted lists forget what Resume all offers, not a row with only the PR flag")
+    func countedByValue() {
         var r = registry(RegistryStore(lastActive: ["s1"], prSessions: ["s3"]))
         let job = bg(id: "bbbbbbbb", pid: nil, sessionId: "s2", status: .unknown)
         r.applyAgents([], sampledAt: 1000)
-        for _ in 0...SessionRegistry.goneLists {
-            #expect(r.applyAllAgents([job], complete: true).isEmpty)
-        }
-        #expect(r.store().lastActive == ["s1"])
-        #expect(r.store().prSessions == ["s3"])
+        #expect(r.applyAllAgents([job], complete: true).isEmpty)
         r.tick(now: 1000 + 60_000)
-        #expect(r.store().lastActive == [])
-        #expect(r.store().prSessions == ["s3"])
+        expectEqual(r.store().lastActive, ["s1"])
+        expectEqual(r.applyAllAgents([job], complete: true), ["s1"])
+        #expect(r.applyAllAgents([job], complete: true).isEmpty)
+        expectEqual(r.store().lastActive, [])
+        expectEqual(r.store().prSessions, ["s3"])
     }
 
     @Test("a stored current ID equal to its row ID is no current ID")
     func ownCurrent() {
         var r = registry(RegistryStore(current: ["s1": "s1"], names: ["s1": "alpha"]))
-        #expect(r.store() == RegistryStore(names: ["s1": "alpha"]))
+        expectEqual(r.store(), RegistryStore(names: ["s1": "alpha"]))
         r.applyAgents([bg()], sampledAt: 100)
         r.applyEvents([ev(.stop, "s1", 200)], now: 200)
-        #expect(r.row("s1")?.state == .needsYou)
+        expectEqual(r.row("s1")?.state, .needsYou)
     }
 }

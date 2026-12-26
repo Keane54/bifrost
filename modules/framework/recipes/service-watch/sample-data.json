@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "storage": {
+    "muted": ["docs"]
+  },
+  "calls": {
+    "serviceStatus.get": [
+      {
+        "id": "api",
+        "name": "Example API",
+        "level": "major",
+        "since": 1782121500000,
+        "checkedAt": 1782123300000,
+        "incidents": [
+          {
+            "name": "Requests are timing out",
+            "impact": "major",
+            "status": "investigating",
+            "startedAt": 1782121500000
+          }
+        ]
+      },
+      {
+        "id": "builds",
+        "name": "Example Builds",
+        "level": "none",
+        "since": null,
+        "checkedAt": 1782123300000,
+        "incidents": []
+      },
+      {
+        "id": "docs",
+        "name": "Example Docs",
+        "level": "maintenance",
+        "since": 1782118800000,
+        "checkedAt": 1782123300000,
+        "incidents": []
+      }
+    ]
+  }
+}

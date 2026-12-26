@@ -239,8 +239,9 @@ struct HeimdallPanelTests {
         }
         #expect(shown.element(ModulePermission.discuss.title) == nil)
         #expect(shown.element("What a module can never do") != nil)
-        #expect(
-            ApprovalView.never == [
+        expectEqual(
+            ApprovalView.never,
+            [
                 "Access secrets: tokens, logins, keys, .env files, session transcripts, terminal "
                     + "output or the clipboard.",
                 "Access the network or local files directly.",
@@ -250,11 +251,11 @@ struct HeimdallPanelTests {
             ])
         for line in ApprovalView.never { #expect(shown.element(line) != nil) }
         #expect(shown.element("New") == nil)
-        #expect(
-            ApprovalView.rows(approval).map(\.title)
-                == approval.permissions.map(\.permission.title))
+        expectEqual(
+            ApprovalView.rows(approval).map(\.title),
+            approval.permissions.map(\.permission.title))
         rig.desk.answer(false, item: try #require(rig.desk.current?.id))
-        #expect(await ended(asked) == false)
+        await expectEqual(ended(asked), false)
     }
 
     // A permission the module works without is marked Optional, and one this Bifrost doesn't know
@@ -269,9 +270,9 @@ struct HeimdallPanelTests {
             module: "demo", name: "Demo", source: "/Users/test/code/demo", tier: manifest.tier,
             permissions: manifest.permissions, new: [.notify, .readUsage], kind: .load)
         let rows = ApprovalView.rows(approval)
-        #expect(rows.map(\.title) == [ModulePermission.notify, .readUsage].map(\.title))
-        #expect(rows.map(\.optional) == [true, false])
-        #expect(ApprovalView.optionalMark == "Optional")
+        expectEqual(rows.map(\.title), [ModulePermission.notify, .readUsage].map(\.title))
+        expectEqual(rows.map(\.optional), [true, false])
+        expectEqual(ApprovalView.optionalMark, "Optional")
     }
 
     // A Reload lists everything the new version asks for, with the new permissions first and
@@ -280,46 +281,46 @@ struct HeimdallPanelTests {
     @Test func aReloadMarksOnlyTheNewPermissions() async throws {
         let reload = ideas(
             .reload, asks: [.notify, .readSessions, .jobs, .discuss], new: [.discuss])
-        #expect(
-            ApprovalView.rows(reload).map(\.title)
-                == [ModulePermission.discuss, .notify, .readSessions, .jobs].map(\.title))
-        #expect(ApprovalView.rows(reload).map(\.new) == [true, false, false, false])
-        #expect(
-            ApprovalView.intro(reload)
-                == "Ideas now asks for more. The new permissions are marked.")
+        expectEqual(
+            ApprovalView.rows(reload).map(\.title),
+            [ModulePermission.discuss, .notify, .readSessions, .jobs].map(\.title))
+        expectEqual(ApprovalView.rows(reload).map(\.new), [true, false, false, false])
+        expectEqual(
+            ApprovalView.intro(reload),
+            "Ideas now asks for more. The new permissions are marked.")
         let shown = ShownBlocks([])
         defer { shown.close() }
         shown.show(ApprovalDetails(approval: reload, source: "~/code/ideas", style: panelStyle()))
         await shown.render { shown.element("New") != nil }
-        #expect(shown.count("New") == 1)
+        expectEqual(shown.count("New"), 1)
         #expect(shown.element(ApprovalView.intro(reload)) != nil)
         #expect(shown.element("\"\(reasons[.discuss] ?? "")\"") != nil)
 
         let switched = ideas(.switchedOn, new: [.readSessions])
-        #expect(ApprovalView.rows(switched).map(\.new) == [true, false, false])
-        #expect(ApprovalView.rows(switched).first?.title == ModulePermission.readSessions.title)
-        #expect(ApprovalView.intro(switched) == ApprovalView.switchedOnIntro)
-        #expect(ApprovalView.intro(ideas()) == ApprovalView.loadIntro)
+        expectEqual(ApprovalView.rows(switched).map(\.new), [true, false, false])
+        expectEqual(ApprovalView.rows(switched).first?.title, ModulePermission.readSessions.title)
+        expectEqual(ApprovalView.intro(switched), ApprovalView.switchedOnIntro)
+        expectEqual(ApprovalView.intro(ideas()), ApprovalView.loadIntro)
         #expect(ApprovalView.intro(switched) != ApprovalView.intro(reload))
 
         // An install names its version and its source as the heading shows it, and says when
         // it asks for nothing, and an update names the version it replaces.
         var install = ideas(.install)
         install.version = "1.2.0"
-        #expect(
-            ApprovalView.intro(install, source: "~/code/ideas")
-                == "Version 1.2.0 from ~/code/ideas. It asks for these permissions, and you can "
+        expectEqual(
+            ApprovalView.intro(install, source: "~/code/ideas"),
+            "Version 1.2.0 from ~/code/ideas. It asks for these permissions, and you can "
                 + "remove any of them later in Settings > Modules.")
         var bare = ideas(.install, asks: [])
         bare.version = "0.4.0"
-        #expect(
-            ApprovalView.intro(bare)
-                == "Version 0.4.0 from /Users/test/code/ideas-module/dist/. It asks for no "
+        expectEqual(
+            ApprovalView.intro(bare),
+            "Version 0.4.0 from /Users/test/code/ideas-module/dist/. It asks for no "
                 + "permissions.")
         var update = ideas(.update, new: [])
         update.fromVersion = "1.2.0"
-        #expect(
-            ApprovalView.intro(update) == "You're on 1.2.0. Here's what the release says is new:")
+        expectEqual(
+            ApprovalView.intro(update), "You're on 1.2.0. Here's what the release says is new:")
     }
 
     // An install asks to install the module by its name, with the module's id and repo under the
@@ -330,7 +331,7 @@ struct HeimdallPanelTests {
         let rig = PanelRig()
         defer { rig.end() }
         let approval = installing()
-        #expect(approval.new == [.notify, .readSessions, .jobs])
+        expectEqual(approval.new, [.notify, .readSessions, .jobs])
         let asked = await rig.ask(approval)
         let shown = ShownBlocks([])
         defer { shown.close() }
@@ -353,17 +354,17 @@ struct HeimdallPanelTests {
         #expect(shown.element(ApprovalView.neverHeading) != nil)
         #expect(shown.element("New") == nil)
         #expect(ApprovalView.rows(approval).allSatisfy { !$0.new })
-        #expect(
-            ApprovalView.rows(approval).map(\.title)
-                == [ModulePermission.notify, .readSessions, .jobs].map(\.title))
+        expectEqual(
+            ApprovalView.rows(approval).map(\.title),
+            [ModulePermission.notify, .readSessions, .jobs].map(\.title))
 
         let folder = installing(source: "/Users/test/code/ideas-module/")
-        #expect(
-            ApprovalView.intro(folder, source: rig.panels.shown(folder: folder.source))
-                == "Version 1.2.0 from ~/code/ideas-module. It asks for these permissions, and "
+        expectEqual(
+            ApprovalView.intro(folder, source: rig.panels.shown(folder: folder.source)),
+            "Version 1.2.0 from ~/code/ideas-module. It asks for these permissions, and "
                 + "you can remove any of them later in Settings > Modules.")
         rig.desk.answer(false, item: try #require(rig.desk.current?.id))
-        #expect(await ended(asked) == false)
+        await expectEqual(ended(asked), false)
     }
 
     // slack-read says what comes after the Allow, which depends on whether Slack's connected,
@@ -439,7 +440,7 @@ struct HeimdallPanelTests {
             #expect(shown.element(permission.title) == nil)
         }
         rig.desk.answer(false, item: try #require(rig.desk.current?.id))
-        #expect(await ended(asked) == false)
+        await expectEqual(ended(asked), false)
     }
 
     // An update names the version it puts in and the one the user's on, shows the release's
@@ -462,23 +463,23 @@ struct HeimdallPanelTests {
         await shown.render { shown.element("Update Ideas to 2.1.0?") != nil }
         #expect(shown.element("ideas \u{00B7} github.com/example-owner/ideas-module") != nil)
         #expect(shown.element("You're on 2.0.1. Here's what the release says is new:") != nil)
-        #expect(ApprovalView.notes(approval) == notes)
+        expectEqual(ApprovalView.notes(approval), notes)
         #expect(shown.view(NSScrollView.self) != nil)
         #expect(shown.element(ApprovalView.noNotes) == nil)
         #expect(
             shown.element("Ideas now asks for more. The new permissions are marked.") != nil)
         #expect(shown.element(ApprovalView.nothingNew) == nil)
-        #expect(shown.count("New") == 1)
-        #expect(
-            ApprovalView.rows(approval).map(\.title)
-                == [ModulePermission.discuss, .notify, .readSessions].map(\.title))
-        #expect(ApprovalView.rows(approval).map(\.new) == [true, false, false])
+        expectEqual(shown.count("New"), 1)
+        expectEqual(
+            ApprovalView.rows(approval).map(\.title),
+            [ModulePermission.discuss, .notify, .readSessions].map(\.title))
+        expectEqual(ApprovalView.rows(approval).map(\.new), [true, false, false])
         for permission in [ModulePermission.notify, .readSessions, .discuss] {
             #expect(shown.element(permission.title) != nil)
         }
         #expect(shown.element(ApprovalView.neverHeading) != nil)
         rig.desk.answer(false, item: try #require(rig.desk.current?.id))
-        #expect(await ended(asked) == false)
+        await expectEqual(ended(asked), false)
     }
 
     // Every update asks, even one that asks for nothing new, and shows its notes and says it
@@ -498,7 +499,7 @@ struct HeimdallPanelTests {
         await shown.render { shown.element(ApprovalView.nothingNew) != nil }
         #expect(shown.element("Update Ideas to 1.3.0?") != nil)
         #expect(shown.element("You're on 1.2.0. Here's what the release says is new:") != nil)
-        #expect(ApprovalView.notes(approval) == releaseNotes)
+        expectEqual(ApprovalView.notes(approval), releaseNotes)
         #expect(shown.view(NSScrollView.self) != nil)
         #expect(shown.element(ApprovalView.noNotes) == nil)
         #expect(shown.element(ApprovalView.more("Ideas")) == nil)
@@ -509,7 +510,7 @@ struct HeimdallPanelTests {
             #expect(shown.element(permission.title) == nil)
         }
         rig.desk.answer(false, item: try #require(rig.desk.current?.id))
-        #expect(await ended(asked) == false)
+        await expectEqual(ended(asked), false)
 
         for notes in ["", " \n\t\n"] {
             let bare = updating(notes: notes)
@@ -530,7 +531,7 @@ struct HeimdallPanelTests {
     @Test func notesArePlainAndClipped() async throws {
         let style = panelStyle()
         let link = "See [the docs](https://e.example) for more."
-        #expect(ApprovalView.notes(updating(notes: link)) == link)
+        expectEqual(ApprovalView.notes(updating(notes: link)), link)
         let text = ShownBlocks([])
         defer { text.close() }
         text.show(ReleaseNotesText(notes: link, style: style))
@@ -546,7 +547,7 @@ struct HeimdallPanelTests {
             of: ReleaseNotesText(notes: marks, style: style)
                 .modifier(ReleaseNotesFrame(style: style)).font(style.font))
         #expect(boxed.inside > 0)
-        #expect(boxed.below == 0)
+        expectEqual(boxed.below, 0)
 
         let long = (1...30).map { "Line \($0) of the notes." }.joined(separator: "\n")
         for (notes, scrolls) in [(long, true), ("One line.", false)] {
@@ -559,8 +560,8 @@ struct HeimdallPanelTests {
             await box.render { (box.view(NSScrollView.self)?.documentView?.frame.height ?? 0) > 0 }
             let scroll = try #require(box.view(NSScrollView.self))
             let document = try #require(scroll.documentView)
-            #expect(scroll.frame.height == style.points(ReleaseNotesBox.height))
-            #expect((document.frame.height > scroll.frame.height) == scrolls, "\(scrolls)")
+            expectEqual(scroll.frame.height, style.points(ReleaseNotesBox.height))
+            expectEqual((document.frame.height > scroll.frame.height), scrolls, "\(scrolls)")
         }
     }
 
@@ -592,7 +593,7 @@ struct HeimdallPanelTests {
             for label in others { #expect(shown.element(label) == nil, "\(label)") }
             rig.clock.advance(by: HeimdallPanels.settle)
             #expect(try #require(shown.element(press)).press())
-            #expect(await ended(asked) == (press == buttons[1]), "\(press)")
+            await expectEqual(ended(asked), (press == buttons[1]), "\(press)")
             #expect(rig.desk.current == nil)
         }
     }
@@ -612,7 +613,7 @@ struct HeimdallPanelTests {
         }
         rig.clock.advance(by: HeimdallPanels.settle)
         #expect(try #require(shown.element(ApprovalView.dontAllow)).press())
-        #expect(await ended(refused) == false)
+        await expectEqual(ended(refused), false)
         await shown.render { shown.element(HeimdallPanelView.empty) != nil }
 
         let first = await rig.ask(ideas())
@@ -628,11 +629,11 @@ struct HeimdallPanelTests {
         #expect(secondItem != firstItem)
         rig.clock.advance(by: HeimdallPanels.settle)
         rig.panels.answer(true, item: firstItem)
-        #expect(rig.desk.current?.id == secondItem)
+        expectEqual(rig.desk.current?.id, secondItem)
         await shown.render { rig.panels.seenItem == secondItem }
         rig.clock.advance(by: HeimdallPanels.settle)
         rig.panels.answer(false, item: secondItem)
-        #expect(await ended(second) == false)
+        await expectEqual(ended(second), false)
         #expect(rig.desk.current == nil)
     }
 
@@ -652,17 +653,17 @@ struct HeimdallPanelTests {
         }
         // A press as it first shows does nothing.
         #expect(try #require(shown.element(ApprovalView.allow)).press())
-        #expect(rig.desk.current?.id == firstItem)
+        expectEqual(rig.desk.current?.id, firstItem)
         rig.clock.advance(by: .milliseconds(499))
         rig.panels.answer(true, item: firstItem)
-        #expect(rig.desk.current?.id == firstItem)
+        expectEqual(rig.desk.current?.id, firstItem)
         rig.clock.advance(by: .milliseconds(1))
         #expect(try #require(shown.element(ApprovalView.allow)).press())
         #expect(await ended(first))
         let secondItem = try #require(rig.desk.current?.id)
         await shown.render { rig.panels.seenItem == secondItem }
         #expect(try #require(shown.element(ApprovalView.allow)).press())
-        #expect(rig.desk.current?.id == secondItem)
+        expectEqual(rig.desk.current?.id, secondItem)
         rig.clock.advance(by: HeimdallPanels.settle)
         #expect(try #require(shown.element(ApprovalView.allow)).press())
         #expect(await ended(second))
@@ -688,8 +689,8 @@ struct HeimdallPanelTests {
         ] {
             #expect(shown.element(text) != nil, "\(text)")
         }
-        #expect(shown.count("Copy") == 2)
-        #expect(ask.request.cards.map(\.text) == [ideaText, notesText])
+        expectEqual(shown.count("Copy"), 2)
+        expectEqual(ask.request.cards.map(\.text), [ideaText, notesText])
     }
 
     // Copy puts the card's text on the pasteboard exactly as the module gave it, LF and tab
@@ -707,10 +708,10 @@ struct HeimdallPanelTests {
         #expect(try #require(shown.element("Copy")).press())
         await shown.render { shown.element("Copied") != nil }
         let copied = try #require(rig.panels.form(for: item).copied)
-        #expect(rig.pasteboard.string(forType: .string) == [ideaText, notesText][copied])
+        expectEqual(rig.pasteboard.string(forType: .string), [ideaText, notesText][copied])
         rig.panels.copy(card: 1, item: item)
-        #expect(rig.pasteboard.string(forType: .string) == notesText)
-        #expect(rig.panels.form(for: item).copied == 1)
+        expectEqual(rig.pasteboard.string(forType: .string), notesText)
+        expectEqual(rig.panels.form(for: item).copied, 1)
         await shown.render { shown.count("Copy") == 1 && shown.count("Copied") == 1 }
         // A copy for an item that's gone puts nothing there.
         rig.pasteboard.clearContents()
@@ -726,14 +727,14 @@ struct HeimdallPanelTests {
         rig.panels.setPrompt("Find out why", item: first)
         await rig.panels.choose(item: first)
         rig.panels.copy(card: 0, item: first)
-        #expect(rig.panels.form(for: first).prompt == "Find out why")
+        expectEqual(rig.panels.form(for: first).prompt, "Find out why")
         #expect(rig.panels.form(for: first).folder != nil)
         rig.panels.cancel(item: first)
         #expect(rig.desk.current == nil)
 
         let second = try rig.discuss("notes", name: "Notes")
         #expect(second != first)
-        #expect(rig.panels.form(for: second) == DiscussForm(item: second))
+        expectEqual(rig.panels.form(for: second), DiscussForm(item: second))
         // A late edit for the first request doesn't reach the second.
         rig.panels.setPrompt("Old words", item: first)
         #expect(rig.panels.form(for: second).prompt.isEmpty)
@@ -780,7 +781,7 @@ struct HeimdallPanelTests {
         defer { shown.close() }
         shown.show(HeimdallPanelView(panels: rig.panels, style: { panelStyle() }))
         await shown.render { shown.element(DiscussView.start) != nil }
-        #expect(shown.enabled(DiscussView.start) == false)
+        expectEqual(shown.enabled(DiscussView.start), false)
         #expect(!rig.panels.canStart(item: item))
 
         rig.panels.setPrompt(" \n\u{200B}", item: item)
@@ -796,12 +797,12 @@ struct HeimdallPanelTests {
 
         #expect(try #require(shown.element(DiscussView.start)).press())
         await shown.render { rig.desk.current == nil }
-        #expect(rig.specs.count == 1)
+        expectEqual(rig.specs.count, 1)
         let spec = try #require(rig.specs.first)
-        #expect(spec.prompt == "Find out why the login tests time out")
-        #expect(spec.cwd == "/Users/test/work")
-        #expect(spec.name == "Ideas: Find out why the login tests time out")
-        #expect(rig.recorded == ["abcd1234"])
+        expectEqual(spec.prompt, "Find out why the login tests time out")
+        expectEqual(spec.cwd, "/Users/test/work")
+        expectEqual(spec.name, "Ideas: Find out why the login tests time out")
+        expectEqual(rig.recorded, ["abcd1234"])
     }
 
     // A folder that holds module data puts the refusal under the folder and starts nothing, and
@@ -822,8 +823,8 @@ struct HeimdallPanelTests {
         await rig.panels.choose(item: item)
         await rig.panels.start(item: item)
         #expect(rig.specs.isEmpty)
-        #expect(rig.desk.current?.id == item)
-        #expect(rig.panels.form(for: item).problem == DiscussRules.folderRefusal)
+        expectEqual(rig.desk.current?.id, item)
+        expectEqual(rig.panels.form(for: item).problem, DiscussRules.folderRefusal)
         await shown.render { shown.element(DiscussRules.folderRefusal) != nil }
         #expect(
             shown.element("~/Library/Application Support/Bifrost Dev/Modules/data/ideas") != nil)
@@ -837,9 +838,9 @@ struct HeimdallPanelTests {
         rig.launch = nil
         rig.result = .failure(.dirMissing)
         await rig.panels.start(item: item)
-        #expect(rig.desk.current?.id == item)
-        #expect(rig.panels.form(for: item).problem == ActionRefusal.dirMissing.message)
-        #expect(rig.panels.form(for: item).prompt == "Find out why")
+        expectEqual(rig.desk.current?.id, item)
+        expectEqual(rig.panels.form(for: item).problem, ActionRefusal.dirMissing.message)
+        expectEqual(rig.panels.form(for: item).prompt, "Find out why")
         await shown.render { shown.element(ActionRefusal.dirMissing.message) != nil }
     }
 
@@ -868,16 +869,16 @@ struct HeimdallPanelTests {
         }
         rig.panels.setPrompt("Something else", item: item)
         rig.panels.cancel(item: item)
-        #expect(rig.desk.current?.id == item)
-        #expect(rig.panels.form(for: item).prompt == "Find out why")
+        expectEqual(rig.desk.current?.id, item)
+        expectEqual(rig.panels.form(for: item).prompt, "Find out why")
 
         _ = rig.panels.body(for: .heimdall)
         rig.panels.releaseBody(for: .heimdall)
         #expect(rig.desk.current == nil)
         gate.open()
         await ended(start)
-        #expect(rig.specs.count == 1)
-        #expect(rig.recorded == ["abcd1234"])
+        expectEqual(rig.specs.count, 1)
+        expectEqual(rig.recorded, ["abcd1234"])
     }
 
     // With nothing on the desk the panel says so. Its body is made once until it's released, and
@@ -885,7 +886,7 @@ struct HeimdallPanelTests {
     @Test func theEmptyPanelSaysSo() async throws {
         let rig = PanelRig()
         defer { rig.end() }
-        #expect(HeimdallPanelView.empty == "Nothing's waiting for you here.")
+        expectEqual(HeimdallPanelView.empty, "Nothing's waiting for you here.")
         #expect(rig.panels.body(for: .settings) == nil)
         let body = try #require(rig.panels.body(for: .heimdall))
         #expect(rig.panels.body(for: .heimdall) === body)
@@ -898,7 +899,7 @@ struct HeimdallPanelTests {
         let asked = await rig.ask(ideas())
         await shown.render { shown.element(HeimdallPanelView.empty) == nil }
         rig.panels.releaseBody(for: .heimdall)
-        #expect(await ended(asked) == false)
+        await expectEqual(ended(asked), false)
         #expect(rig.desk.current == nil)
         await shown.render { shown.element(HeimdallPanelView.empty) != nil }
         #expect(rig.panels.body(for: .heimdall) !== body)
@@ -919,7 +920,7 @@ struct HeimdallPanelTests {
             title: ModulePermission.notify.title, reason: "\"\(marks)\"", new: false)
         let line = try ink(of: PermissionLine(row: row, style: style).font(style.font))
         #expect(line.inside > 0)
-        #expect(line.below == 0)
+        expectEqual(line.below, 0)
 
         // One letter with 39 marks under it, a name of 40 units.
         let name = "a" + String(repeating: "\u{0316}", count: 39)
@@ -928,11 +929,11 @@ struct HeimdallPanelTests {
         #expect(looseIntro.below > 0)
         let intro = try ink(of: ApprovalIntro(approval: reload).font(style.font))
         #expect(intro.inside > 0)
-        #expect(intro.below == 0)
+        expectEqual(intro.below, 0)
         // An update that asks for more says so in a line holding the name, clipped the same way.
         let more = try ink(of: ModuleLine(text: ApprovalView.more(name)).font(style.font))
         #expect(more.inside > 0)
-        #expect(more.below == 0)
+        expectEqual(more.below, 0)
     }
 
     // Allow isn't the default button, so Return answers nothing, even once the approval has shown
@@ -951,9 +952,9 @@ struct HeimdallPanelTests {
         rig.clock.advance(by: HeimdallPanels.settle)
         _ = shown.window.performKeyEquivalent(with: try returnKey(in: shown.window))
         await shown.render { true }
-        #expect(rig.desk.current?.id == item)
+        expectEqual(rig.desk.current?.id, item)
         rig.desk.answer(false, item: item)
-        #expect(await ended(asked) == false)
+        await expectEqual(ended(asked), false)
     }
 
     // Install and Update aren't the default button either, so Return installs and updates
@@ -973,9 +974,9 @@ struct HeimdallPanelTests {
             rig.clock.advance(by: HeimdallPanels.settle)
             _ = shown.window.performKeyEquivalent(with: try returnKey(in: shown.window))
             await shown.render { true }
-            #expect(rig.desk.current?.id == item, "\(yes)")
+            expectEqual(rig.desk.current?.id, item, "\(yes)")
             rig.desk.answer(false, item: item)
-            #expect(await ended(asked) == false)
+            await expectEqual(ended(asked), false)
         }
     }
 
@@ -985,9 +986,9 @@ struct HeimdallPanelTests {
         let rig = PanelRig()
         defer { rig.end() }
         let tricky = "/Users/test/code/evil\u{202E}txt.app\u{200B}/"
-        #expect(rig.panels.shown(folder: tricky) == "~/code/eviltxt.app")
-        #expect(rig.panels.shown(folder: "/Users/test") == "~")
-        #expect(rig.panels.shown(folder: "/Users/tester/code") == "/Users/tester/code")
+        expectEqual(rig.panels.shown(folder: tricky), "~/code/eviltxt.app")
+        expectEqual(rig.panels.shown(folder: "/Users/test"), "~")
+        expectEqual(rig.panels.shown(folder: "/Users/tester/code"), "/Users/tester/code")
         let approval = ApprovalRequest(
             module: "ideas", name: "Ideas", source: tricky, tier: .standard,
             permissions: [PermissionRequest(permission: .notify, reason: "To say it's done.")],
@@ -1026,10 +1027,10 @@ struct HeimdallPanelTests {
         rig.chosen = folder("/Users/test/other")
         pick.open()
         await ended(choosing)
-        #expect(rig.panels.form(for: item).folder == folder("/Users/test/work"))
+        expectEqual(rig.panels.form(for: item).folder, folder("/Users/test/work"))
         gate.open()
         await ended(start)
-        #expect(rig.specs.map(\.cwd) == ["/Users/test/work"])
+        expectEqual(rig.specs.map(\.cwd), ["/Users/test/work"])
     }
 
     // MARK: Links
@@ -1091,7 +1092,7 @@ struct HeimdallPanelTests {
                     + "Mac.") != nil)
         #expect(details.element("Ideas") != nil)
         #expect(try #require(shown.element(LinkRefusedView.ok)).press())
-        #expect(rig.desk.current?.id == item)
+        expectEqual(rig.desk.current?.id, item)
         rig.clock.advance(by: HeimdallPanels.settle)
         #expect(try #require(shown.element(LinkRefusedView.ok)).press())
         #expect(rig.desk.current == nil)
@@ -1115,11 +1116,11 @@ struct HeimdallPanelTests {
             shown.element(LinkConfirmView.cancel) != nil && rig.panels.seenItem == first
         }
         #expect(try #require(shown.element(LinkConfirmView.open)).press())
-        #expect(rig.desk.current?.id == first)
+        expectEqual(rig.desk.current?.id, first)
         rig.clock.advance(by: HeimdallPanels.settle)
         _ = shown.window.performKeyEquivalent(with: try returnKey(in: shown.window))
         await shown.render { true }
-        #expect(rig.desk.current?.id == first)
+        expectEqual(rig.desk.current?.id, first)
         #expect(try #require(shown.element(LinkConfirmView.cancel)).press())
         #expect(rig.desk.current == nil)
         #expect(opened.values.isEmpty)
@@ -1131,7 +1132,7 @@ struct HeimdallPanelTests {
         }
         rig.clock.advance(by: HeimdallPanels.settle)
         #expect(try #require(shown.element(LinkConfirmView.open)).press())
-        #expect(opened.values == [link])
+        expectEqual(opened.values, [link])
         #expect(rig.desk.current == nil)
     }
 }

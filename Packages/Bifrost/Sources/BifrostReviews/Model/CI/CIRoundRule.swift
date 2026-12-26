@@ -27,18 +27,21 @@ enum CIRoundRule {
         case turn(CIMark, allowed: Set<CIAction>, answered: Bool)
     }
 
-    // allowed: the setting is on and the user agreed to it. A PR with conflicts waits for its
-    // conflict round.
+    // allowed: the setting is on and the user agreed to it, or Fix with Huginn was pressed on this
+    // head. A PR with conflicts waits for its conflict round.
     static func opening(
         _ read: HeadRead, mark: CIMark?, viewer: String, allowed: Bool
     ) -> Opening {
         guard read.state == .open, isYours(read, viewer), read.mergeable != .conflicting,
-            case .failing(let failed) = read.checks.verdict, !failed.isEmpty, allowed
+            case .failing(let failed) = read.checks.verdict, !failed.isEmpty,
+            allowed || mark?.asked == read.head
         else { return .quiet }
         let mark = CIRule.chainMark(mark, head: read.head)
         let answered = isAnswered(mark, head: read.head)
         if !answered, CIRule.takenOff(mark, head: read.head) { return .takenOff(mark) }
-        return switch CIRule.step(mark, answered: answered) {
+        return switch CIRule.step(
+            mark, answered: answered, asked: mark.asked == read.head)
+        {
         case .limits: .limits(mark)
         case .round(let actions): .turn(mark, allowed: actions, answered: answered)
         }
@@ -159,11 +162,12 @@ enum CIRoundRule {
     }
 
     // A branch with a newer commit keeps the fix as out of date. When nobody knows how the push
-    // ended, only an unsigned one knows the commit that it sent.
+    // ended, only an unsigned one knows the commit that it sent. A signed one keeps its fix, so the
+    // next poll can find it in the commit that GitHub made of it (CIHold.polled).
     static func refused(_ refusal: PushRefusal, signed: Bool) -> Refused {
         switch refusal {
         case .moved, .rewritten: .keep(.unused(.moved))
-        case .unknown: .fail(mayBeThere: !signed)
+        case .unknown: signed ? .keep(.maybePushed(question: nil)) : .fail(mayBeThere: true)
         default: .fail(mayBeThere: false)
         }
     }

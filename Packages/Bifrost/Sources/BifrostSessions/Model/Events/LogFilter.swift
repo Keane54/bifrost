@@ -1,6 +1,7 @@
 // What the Event log panel shows (docs/behaviour/panels.md, The Event log panel): how bad, where
 // from, one session or pull request, and a search. They all have to fit, so "Errors" with "GitHub
 // and pull requests" shows only the errors of GitHub.
+import BifrostFoundation
 import Foundation
 
 package struct LogFilter: Equatable, Sendable {
@@ -86,7 +87,7 @@ extension LogSource {
         case .sessions: "Sessions and agents"
         case .modules: "Modules and Heimdall"
         case .dailyUpdate: "Daily update"
-        case .bifrost: "Bifrost itself"
+        case .bifrost: "Bifrost"
         }
     }
 }

@@ -46,14 +46,14 @@ struct LaterModulesTests {
         let expected = Incompatibility(
             id: "demo", version: try #require(ModuleVersion.parse("1.2.0")), unmet: [],
             permissions: [laterPermission])
-        #expect(
-            await rig.installed.installFromFolder(folder) == .load(.needsNewerBifrost(expected)))
+        await expectEqual(
+            rig.installed.installFromFolder(folder), .load(.needsNewerBifrost(expected)))
         try scriptRelease(rig.host, files: bytes)
         let release = await rig.installed.prepareFromRelease("example-owner/demo-module")
-        #expect(release == .failure(.load(.needsNewerBifrost(expected))))
+        expectEqual(release, .failure(.load(.needsNewerBifrost(expected))))
         #expect(rig.core.desk.current == nil && rig.installedFolders.isEmpty)
         let line = "demo 1.2.0 incompatible. \(laterLine)"
-        #expect(rig.log.values == [line, line])
+        expectEqual(rig.log.values, [line, line])
     }
 
     // F1: an update this build can't run, for a permission it doesn't know or for a new key with
@@ -72,17 +72,17 @@ struct LaterModulesTests {
             : moduleBytes("1.3.0", requires: laterRequires, fields: #""theme":"dark""#)
         try scriptRelease(rig.host, tag: "v1.3.0", files: bytes)
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .available(version: "1.3.0"))
+        expectEqual(rig.installed.updates["demo"], .available(version: "1.3.0"))
         let refusal = try #require(await rig.unasked(rig.updating()))
-        #expect(refusal.text == "1.3.0 is incompatible. Keeping 1.2.0.")
+        expectEqual(refusal.text, "1.3.0 is incompatible. Keeping 1.2.0.")
         let downloads = rig.downloads
-        #expect(downloads == 2)
+        expectEqual(downloads, 2)
         for _ in 1...3 { await rig.installed.checkForUpdates() }
-        #expect(rig.downloads == downloads)
-        #expect(rig.installed.updates["demo"] == .refused(refusal))
-        #expect(rig.log.values.filter { $0.hasPrefix("demo 1.3.0 incompatible.") }.count == 1)
+        expectEqual(rig.downloads, downloads)
+        expectEqual(rig.installed.updates["demo"], .refused(refusal))
+        expectEqual(rig.log.values.filter { $0.hasPrefix("demo 1.3.0 incompatible.") }.count, 1)
         #expect(rig.demo == before && rig.versionFolders() == folders)
-        #expect(rig.core.record("demo").grants.allowed == [.notify])
+        expectEqual(rig.core.record("demo").grants.allowed, [.notify])
     }
 
     // Files that aren't the ones the release or its manifest names are refused for that, before
@@ -96,18 +96,18 @@ struct LaterModulesTests {
                 entries: [laterEntry()], requires: laterRequires, fields: fields)
             let changed = Data("globalThis.version = \"9.9.9\";\n".utf8)
             try scriptRelease(host, files: bytes, served: (bytes.manifest, changed))
-            #expect(await installer.fromRelease(repo) == .failure(.release(.checksumMismatch)))
+            await expectEqual(installer.fromRelease(repo), .failure(.release(.checksumMismatch)))
             // The release's own digest is right, but the manifest names other code.
             try scriptRelease(host, files: (bytes.manifest, changed))
-            #expect(await installer.fromRelease(repo) == .failure(.load(.codeHashMismatch)))
+            await expectEqual(installer.fromRelease(repo), .failure(.load(.codeHashMismatch)))
             let unhashed = moduleBytes(
                 entries: [laterEntry()], hash: .missing, requires: laterRequires, fields: fields)
             try scriptRelease(host, files: unhashed)
-            #expect(await installer.fromRelease(repo) == .failure(.needsCodeHash))
+            await expectEqual(installer.fromRelease(repo), .failure(.needsCodeHash))
             try scriptRelease(host, tag: "v1.4.0", files: bytes)
-            #expect(
-                await installer.fromRelease(repo)
-                    == .failure(.tagNotVersion(tag: "v1.4.0", version: "1.2.0")))
+            await expectEqual(
+                installer.fromRelease(repo),
+                .failure(.tagNotVersion(tag: "v1.4.0", version: "1.2.0")))
         }
     }
 
@@ -121,17 +121,17 @@ struct LaterModulesTests {
         let files = try await rig.installed.prepareFromRelease("example-owner/demo-module").get()
         let install = rig.installing(files)
         let approval = try #require(await rig.approval())
-        #expect(approval.permissions.map(\.permission) == [.notify])
+        expectEqual(approval.permissions.map(\.permission), [.notify])
         #expect(rig.answer(true))
         #expect(await ended(install) == nil)
-        #expect(rig.log.values.filter { $0 == laterOptionalLine }.count == 1)
-        #expect(rig.core.record("demo").grants.allowed == [.notify])
+        expectEqual(rig.log.values.filter { $0 == laterOptionalLine }.count, 1)
+        expectEqual(rig.core.record("demo").grants.allowed, [.notify])
         let next = moduleBytes("1.3.0", asks: [.notify], entries: [laterEntry(optional: true)])
         try scriptRelease(rig.host, tag: "v1.3.0", files: next)
         #expect(await rig.answering(rig.updating()) == nil)
-        #expect(rig.demo?.current.version.text == "1.3.0")
-        #expect(rig.log.values.filter { $0 == laterOptionalLine }.count == 1)
-        #expect(await rig.saved() == ["demo"])
+        expectEqual(rig.demo?.current.version.text, "1.3.0")
+        expectEqual(rig.log.values.filter { $0 == laterOptionalLine }.count, 1)
+        await expectEqual(rig.saved(), ["demo"])
     }
 
     // A version a later Bifrost installed stays kept and can't be gone back to here, for a
@@ -149,15 +149,15 @@ struct LaterModulesTests {
             Issue.record("Not refused as incompatible: \(String(describing: refusal))")
             return
         }
-        #expect(found.permissions == [laterPermission])
-        #expect(rig.demo == updated)
-        #expect(rig.log.values.last == "demo 1.2.0 incompatible. \(laterLine)")
+        expectEqual(found.permissions, [laterPermission])
+        expectEqual(rig.demo, updated)
+        expectEqual(rig.log.values.last, "demo 1.2.0 incompatible. \(laterLine)")
 
         let later = moduleBytes("1.2.0", requires: laterRequires, fields: #""theme":"dark""#)
         rig.installed.folderRead = { _ in
             ModuleFolder.check(
                 manifest: later.manifest, code: later.code, limits: .standard, inventory: nil)
         }
-        #expect(await rig.unasked(rig.goingBack()) == .olderCopyDamaged)
+        await expectEqual(rig.unasked(rig.goingBack()), .olderCopyDamaged)
     }
 }

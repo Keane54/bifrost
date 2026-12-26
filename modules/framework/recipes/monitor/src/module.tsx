@@ -85,15 +85,22 @@ function Meter({
 }: UsageWindow & { name: string; level: number }) {
   const notify = useNotify()
   const last = useRef(usedPercent)
+  const told = useRef<{ level: number; resetsAt: number | null } | null>(null)
 
   // Only a new reading that reaches the level counts, not opening the panel or picking a lower one.
+  // Bifrost can fall back to an older reading for a while, so the usage can go down and come back
+  // up with nothing new to say. It's only a new window when it ends a good deal later, as two
+  // readings of the same one can be a few minutes apart.
   useEffect(() => {
     const before = last.current
     last.current = usedPercent
     if (before >= level || usedPercent < level) return
+    const until = told.current?.level === level ? told.current.resetsAt : null
+    if (until !== null && resetsAt !== null && resetsAt <= until + 15 * minute) return
+    told.current = { level, resetsAt }
     // The badge says it too, so nothing's lost when the user doesn't allow notifications.
     notify(`${name} is at ${usedPercent}%`, `You asked to know at ${level}%.`).catch(() => {})
-  }, [name, usedPercent, level, notify])
+  }, [name, usedPercent, resetsAt, level, notify])
 
   return (
     <Card>

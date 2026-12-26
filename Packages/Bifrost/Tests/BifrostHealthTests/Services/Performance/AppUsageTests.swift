@@ -46,13 +46,13 @@ struct AppUsageTests {
             ])
         let rows = [row("alpha", pid: 100), row("beta", pid: 200), row("gamma", pid: nil)]
         let sessions = AppUsage.sessions(rows, in: read, since: earlier, own: [])
-        #expect(sessions.top.map(\.row.name) == ["alpha", "beta"])
+        expectEqual(sessions.top.map(\.row.name), ["alpha", "beta"])
         let alpha = try #require(sessions.top.first)
-        #expect(alpha.use.memory == mb(380))
+        expectEqual(alpha.use.memory, mb(380))
         // 2 s of CPU time in 10 s.
         #expect(abs(alpha.use.cpu - 20) < 0.000_001)
-        #expect(sessions.total.memory == mb(480))
-        #expect(sessions.more == SessionGroup(count: 0, use: .zero))
+        expectEqual(sessions.total.memory, mb(480))
+        expectEqual(sessions.more(than: sessions.top), SessionGroup(count: 0, use: .zero))
     }
 
     @Test func aSessionInsideAnotherKeepsItsOwnProcesses() {
@@ -65,9 +65,9 @@ struct AppUsageTests {
             ])
         let rows = [row("outer", pid: 100), row("inner", pid: 110)]
         let sessions = AppUsage.sessions(rows, in: read, since: nil, own: [])
-        #expect(sessions.top.map(\.row.name) == ["outer", "inner"])
-        #expect(sessions.top.map(\.use.memory) == [mb(300), mb(250)])
-        #expect(sessions.total.memory == mb(550))
+        expectEqual(sessions.top.map(\.row.name), ["outer", "inner"])
+        expectEqual(sessions.top.map(\.use.memory), [mb(300), mb(250)])
+        expectEqual(sessions.total.memory, mb(550))
     }
 
     @Test func bifrostsProcessesCountForNoSession() {
@@ -83,7 +83,7 @@ struct AppUsageTests {
         let sessions = AppUsage.sessions(
             rows, in: read, since: nil, own: [appPID, terminalPID])
         #expect(sessions.top.isEmpty)
-        #expect(sessions.total == .zero)
+        expectEqual(sessions.total, .zero)
     }
 
     @Test func theFourthSessionGoesToMore() {
@@ -92,9 +92,11 @@ struct AppUsageTests {
             (1...5).map { process(pid_t(100 + $0), parent: 1, memory: Double($0) * 100) })
         let rows = (1...5).map { row("s\($0)", pid: pid_t(100 + $0)) }
         let sessions = AppUsage.sessions(rows, in: read, since: nil, own: [])
-        #expect(sessions.top.map(\.row.name) == ["s5", "s4", "s3"])
-        #expect(sessions.more == SessionGroup(count: 2, use: Use(memory: mb(300), cpu: 0)))
-        #expect(sessions.total.memory == mb(1500))
+        expectEqual(sessions.top.map(\.row.name), ["s5", "s4", "s3"])
+        expectEqual(
+            sessions.more(than: sessions.top),
+            SessionGroup(count: 2, use: Use(memory: mb(300), cpu: 0)))
+        expectEqual(sessions.total.memory, mb(1500))
     }
 
     @Test func aTerminalWithNoChatWindowIsAnOrphanAfter60s() {
@@ -102,18 +104,18 @@ struct AppUsageTests {
         let chat = TerminalProcess(view: .chat(chatSession), pid: 40)
         let input = TerminalProcess(view: .input("row-1"), pid: 41)
         // The chat has its window: it is never an orphan.
-        #expect(watch.count([chat], chatPanels: [chatSession], at: .zero) == 0)
-        #expect(watch.count([chat], chatPanels: [chatSession], at: .seconds(120)) == 0)
+        expectEqual(watch.count([chat], chatPanels: [chatSession], at: .zero), 0)
+        expectEqual(watch.count([chat], chatPanels: [chatSession], at: .seconds(120)), 0)
         // The window closed, and the terminal stays.
-        #expect(watch.count([chat, input], chatPanels: [], at: .seconds(130)) == 0)
-        #expect(watch.count([chat, input], chatPanels: [], at: .seconds(190)) == 0)
-        #expect(watch.count([chat, input], chatPanels: [], at: .seconds(191)) == 2)
+        expectEqual(watch.count([chat, input], chatPanels: [], at: .seconds(130)), 0)
+        expectEqual(watch.count([chat, input], chatPanels: [], at: .seconds(190)), 0)
+        expectEqual(watch.count([chat, input], chatPanels: [], at: .seconds(191)), 2)
         // The window opened again: only the hidden attach of the input is left.
-        #expect(watch.count([chat, input], chatPanels: [chatSession], at: .seconds(200)) == 1)
+        expectEqual(watch.count([chat, input], chatPanels: [chatSession], at: .seconds(200)), 1)
         // A terminal that went counts no more, and a new one counts from its start.
         let next = TerminalProcess(view: .input("row-1"), pid: 42)
-        #expect(watch.count([next], chatPanels: [], at: .seconds(210)) == 0)
-        #expect(watch.count([next], chatPanels: [], at: .seconds(271)) == 1)
+        expectEqual(watch.count([next], chatPanels: [], at: .seconds(210)), 0)
+        expectEqual(watch.count([next], chatPanels: [], at: .seconds(271)), 1)
     }
 
     @MainActor
@@ -130,18 +132,18 @@ struct AppUsageTests {
             rows: { rows }, chatPanels: { [chatSession] })
         let earlier = TableRead(at: .seconds(5), [process(100, parent: 1, memory: 0, cpu: 12)])
         let reading = await usage.read(at: .seconds(15), since: earlier)
-        #expect(reading.table.at == .seconds(15))
-        #expect(reading.table.processes.count == 3)
-        #expect(reading.terminals == terminals)
-        #expect(reading.chatPanels == [chatSession])
+        expectEqual(reading.table.at, .seconds(15))
+        expectEqual(reading.table.processes.count, 3)
+        expectEqual(reading.terminals, terminals)
+        expectEqual(reading.chatPanels, [chatSession])
         // The read gives the sessions too: a chat terminal of the app is never a session.
         let sessions = try #require(reading.sessions)
-        #expect(sessions.top.map(\.row.name) == ["alpha"])
+        expectEqual(sessions.top.map(\.row.name), ["alpha"])
         let alpha = try #require(sessions.top.first)
-        #expect(alpha.use.memory == mb(300))
+        expectEqual(alpha.use.memory, mb(300))
         // 1 s of CPU time in 10 s.
         #expect(abs(alpha.use.cpu - 10) < 0.000_001)
-        #expect(usage.app == appPID)
+        expectEqual(usage.app, appPID)
     }
 
     @MainActor

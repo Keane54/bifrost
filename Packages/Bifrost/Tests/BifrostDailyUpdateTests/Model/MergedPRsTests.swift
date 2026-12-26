@@ -1,4 +1,5 @@
 import BifrostFoundation
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -25,8 +26,9 @@ private func ghItem(
 struct MergedPRsTests {
     @Test func theSearchIsForTheMergesSinceTheTime() {
         let since = Date(timeIntervalSince1970: 1_794_873_600.75)  // 2026-11-17T00:00:00.75Z
-        #expect(
-            MergedPRs.args(since: since) == [
+        expectEqual(
+            MergedPRs.args(since: since),
+            [
                 "search", "prs", "--author=@me", "--merged-at=>=2026-11-17T00:00:00Z", "--limit",
                 "100", "--json", "number,title,url,repository,closedAt,body",
             ])
@@ -40,14 +42,14 @@ struct MergedPRsTests {
         let answer = "[\(ghItem(title: "Add refunds (PAY-101)", body: "Closes PAY-101")),"
             + "\(ghItem(number: 13, body: longBody))]"
         let prs = try MergedPRs.parse(answer).get()
-        #expect(prs.count == 2)
+        expectEqual(prs.count, 2)
         let first = try #require(prs.first)
-        #expect(first.title == "Add refunds (PAY-101)")
-        #expect(first.body == "Closes PAY-101")
-        #expect(first.repo == "example/pay")
-        #expect(first.mergedAt == Date(timeIntervalSince1970: 1_794_931_509))
+        expectEqual(first.title, "Add refunds (PAY-101)")
+        expectEqual(first.body, "Closes PAY-101")
+        expectEqual(first.repo, "example/pay")
+        expectEqual(first.mergedAt, Date(timeIntervalSince1970: 1_794_931_509))
         // A long description is cut, and its end says so.
-        #expect(prs[1].body.count == 2000 + MergedPRs.cutMark.count)
+        expectEqual(prs[1].body.count, 2000 + MergedPRs.cutMark.count)
         #expect(prs[1].body.hasSuffix("\n[Bifrost cut this text.]"))
         // The input of the run holds the PR with the fields that the skill reads.
         let input = RunInput(
@@ -55,9 +57,9 @@ struct MergedPRsTests {
             prs: [first], tools: [])
         let json = try JSONDecoder().decode(JSONValue.self, from: JSONFile.encode(input))
         let pr = try #require(json.object?["prs"]?.array?.first?.object)
-        #expect(Set(pr.keys) == ["repo", "number", "title", "url", "mergedAt", "body"])
-        #expect(pr["title"] == "Add refunds (PAY-101)")
-        #expect(pr["mergedAt"] == "2026-11-17T16:05:09.000Z")
+        expectEqual(Set(pr.keys), ["repo", "number", "title", "url", "mergedAt", "body"])
+        expectEqual(pr["title"], "Add refunds (PAY-101)")
+        expectEqual(pr["mergedAt"], "2026-11-17T16:05:09.000Z")
     }
 
     @Test func aBadItemIsDropped() throws {
@@ -65,12 +67,12 @@ struct MergedPRsTests {
             + "\(ghItem(number: 14, closedAt: "yesterday"))]"
         let prs = try MergedPRs.parse(answer).get()
         // A PR with no description has an empty body.
-        #expect(prs.map(\.number) == [12])
-        #expect(prs.first?.body == "")
+        expectEqual(prs.map(\.number), [12])
+        expectEqual(prs.first?.body, "")
     }
 
     @Test func anAnswerThatIsNotAListFails() {
-        #expect(MergedPRs.parse("{}") == .failure(.badAnswer))
-        #expect(MergedPRs.parse("not JSON") == .failure(.badAnswer))
+        expectEqual(MergedPRs.parse("{}"), .failure(.badAnswer))
+        expectEqual(MergedPRs.parse("not JSON"), .failure(.badAnswer))
     }
 }

@@ -23,6 +23,24 @@ package protocol SessionRowSource: AnyObject, Observable {
     var error: AgentListError? { get }
     // True when the first active poll ended.
     var loaded: Bool { get }
+    // The time of the last list that had no error, in milliseconds since 1970.
+    var updatedAt: Int? { get }
+    // What happened while the user was away, or nil when there's nothing to show.
+    var recent: RecentActivity? { get }
+    // Take one session out of the recent activity, or all of it with nil.
+    func dismissRecent(_ sessionId: String?)
+    // The user has seen that a session ended unexpectedly.
+    func dismissEnded(_ sessionId: String)
+    // The user has looked at a session, so a finished turn asks for nothing any more. It has no
+    // default, as a source without it would leave every box flashing and nobody would know why.
+    func markSeen(_ sessionId: String)
+}
+
+extension SessionRowSource {
+    package var updatedAt: Int? { nil }
+    package var recent: RecentActivity? { nil }
+    package func dismissRecent(_ sessionId: String?) {}
+    package func dismissEnded(_ sessionId: String) {}
 }
 
 extension RegistryService: SessionRowSource {}
@@ -56,6 +74,24 @@ public final class SessionListModel {
         return source.error.map(SessionListStatus.failed) ?? .ready
     }
 
+    // The time of the last list that had no error, for the line under the list when one fails.
+    package var updatedAt: Int? { source?.updatedAt }
+
+    // What happened while the user was away, or nil when there's nothing to show.
+    package var recent: RecentActivity? {
+        guard !claudeNotFound, let source, source.loaded else { return nil }
+        return source.recent
+    }
+
+    // Take one session out of the recent activity (its row ID), or all of it with nil.
+    package func dismissRecent(_ sessionId: String? = nil) { source?.dismissRecent(sessionId) }
+
+    // Take the error off a session that ended unexpectedly. It's a parked one from then on.
+    package func dismissEnded(_ sessionId: String) { source?.dismissEnded(sessionId) }
+
+    // Take the box of a finished turn away, as the user has looked at the session.
+    package func markSeen(_ sessionId: String) { source?.markSeen(sessionId) }
+
     // True from the first active poll of the registry. Until then a chat shows "Waiting for the
     // session list.". With no claude, the list never loads.
     public var loaded: Bool {
@@ -64,6 +100,10 @@ public final class SessionListModel {
         case .starting, .claudeNotFound: false
         }
     }
+
+    // True once a list came without an error. The first poll can fail, and then nobody knows yet
+    // which sessions there are.
+    package var hasList: Bool { loaded && updatedAt != nil }
 
     // Read the rows and the error from the source from now on. The start gives it when it has
     // claude, also when an earlier search found none.

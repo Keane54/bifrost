@@ -2,7 +2,7 @@ import BifrostFoundation
 import Foundation
 
 // Asks GitHub, through gh, how far the user's work in the picked repositories got
-// (docs/behaviour/daily-update.md, "GitHub"). It only reads.
+// (docs/behaviour/daily-update.md, "Repositories"). It only reads.
 package struct WorkHub: Sendable {
     // The newest releases after a merge that are looked into, and the calls of one draft in all.
     static let releasesPerMerge = 3
@@ -20,9 +20,10 @@ package struct WorkHub: Sendable {
     @concurrent package func read(
         repos: [String], since: Date, now: Date, merges: [PieceMerge]
     ) async -> Result<HubWork, MergedPRsError> {
-        let result = await gh.run(
-            ["api", "graphql", "--input", "-"], input: HubQuery.body(repos: repos, since: since),
-            outputLimit: 8 * 1_048_576)
+        var result = await ask(for: repos, since: since)
+        if let names = HubQuery.newNames(result.stdout, repos: repos) {
+            result = await ask(for: names, since: since)
+        }
         guard var work = HubQuery.parse(result.stdout, repos: repos) else {
             return .failure(MergedPRsReader.error(of: result))
         }
@@ -61,6 +62,12 @@ package struct WorkHub: Sendable {
             work.released[merge.commit] = answer
         }
         return .success(work)
+    }
+
+    private func ask(for repos: [String], since: Date) async -> ExecResult {
+        await gh.run(
+            ["api", "graphql", "--input", "-"], input: HubQuery.body(repos: repos, since: since),
+            outputLimit: 8 * 1_048_576)
     }
 
     // Whether the release has the merge in its history. nil when GitHub doesn't say.

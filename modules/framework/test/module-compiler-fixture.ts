@@ -119,7 +119,7 @@ export interface ProjectChanges {
 }
 
 // A new copy of the fixture project, with its real path, as the compiler reports real paths. It
-// goes when t's onTestFinished runs, which a Vitest test's context and capcheck's bench both have.
+// goes when t's test finishes.
 export function project(
   t: { onTestFinished(cleanup: () => void): void },
   changes: ProjectChanges = {},

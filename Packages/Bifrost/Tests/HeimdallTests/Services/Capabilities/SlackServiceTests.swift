@@ -220,7 +220,7 @@ struct SlackServiceTests {
                 manifest: manifest, folder: "", codeSha256: "", manifestSha256: nil, origin: .dev)
         }
         let (reads, quiet) = (module("reads", asks: .slackRead), module("quiet", asks: .notify))
-        core.listed = { id in [reads, quiet].first { $0.id == id } }
+        core.lists.list([reads, quiet])
         await core.waitForOpen()
         core.setChannels([channel], module: "reads")
         core.allow(reads)
@@ -228,7 +228,7 @@ struct SlackServiceTests {
         #expect(core.granted(.slackRead, to: reads))
 
         await account.onDisconnect()
-        #expect(hearing.heard == ["revoked slack-read reads"])
+        expectEqual(hearing.heard, ["revoked slack-read reads"])
         #expect(!core.isSlackConnected)
         await reader.stop()
     }
@@ -241,11 +241,11 @@ struct SlackServiceTests {
         rig.given.holders = ["alpha", "demo"]
         await rig.account.onDisconnect()
         let update = "connection \(SlackFixtures.teamID)"
-        #expect(rig.given.events == ["forgetAll", update, "lost slack-read alpha,demo"])
+        expectEqual(rig.given.events, ["forgetAll", update, "lost slack-read alpha,demo"])
         #expect(!rig.service.isConnected)
         rig.account.onConnect()
         #expect(rig.service.isConnected)
-        #expect(rig.given.events == ["forgetAll", update, "lost slack-read alpha,demo", update])
+        expectEqual(rig.given.events, ["forgetAll", update, "lost slack-read alpha,demo", update])
         await rig.stop()
     }
 
@@ -258,21 +258,21 @@ struct SlackServiceTests {
         let reader = rig.reader
         for ended in 0..<3 {
             let read = await rig.service.history(channel: channel, limit: 30, for: demo())
-            #expect(read.map { $0.messages.map(\.ts) } == .success([SlackFixtures.ts(1)]))
+            expectEqual(read.map { $0.messages.map(\.ts) }, .success([SlackFixtures.ts(1)]))
             let before = ReaderMark(stops: 0, leaves: 0, connections: ended)
-            #expect(await reader.names([], for: "demo", seen: before) == .success([]))
+            await expectEqual(reader.names([], for: "demo", seen: before), .success([]))
             await rig.account.onDisconnect()
-            #expect(await reader.cachedCount(channel) == 0)
-            #expect(
-                await reader.names([], for: "demo", seen: before) == .failure(.notConnected))
+            await expectEqual(reader.cachedCount(channel), 0)
+            await expectEqual(
+                reader.names([], for: "demo", seen: before), .failure(.notConnected))
             let after = ReaderMark(stops: 0, leaves: 0, connections: ended + 1)
-            #expect(await reader.names([], for: "demo", seen: after) == .success([]))
+            await expectEqual(reader.names([], for: "demo", seen: after), .success([]))
             let refused = await rig.service.history(channel: channel, limit: 30, for: demo())
-            #expect(refused == .failure(.slackNotConnected))
+            expectEqual(refused, .failure(.slackNotConnected))
             rig.account.onConnect()
             rig.clock.advance(by: .seconds(61))
         }
-        #expect(rig.web.calls(.conversationsHistory).count == 3)
+        expectEqual(rig.web.calls(.conversationsHistory).count, 3)
         await rig.stop()
     }
 
@@ -286,15 +286,15 @@ struct SlackServiceTests {
             let module = demo()
             // This read spends the minute's history budget, so the next one waits for it.
             let first = await rig.service.history(channel: channel, limit: 30, for: module)
-            #expect(first.map { $0.messages.map(\.ts) } == .success([SlackFixtures.ts(1)]))
+            expectEqual(first.map { $0.messages.map(\.ts) }, .success([SlackFixtures.ts(1)]))
             let waiting = await rig.service.history(channel: other, limit: 30, for: module)
-            #expect(waiting.map(\.pending) == .success(true))
+            expectEqual(waiting.map(\.pending), .success(true))
             rig.service.revoked(permission, module: "demo")
             await rig.service.waitForReader()
             rig.clock.advance(by: .seconds(61))
             #expect(await readerSettles(rig.reader))
             let fetches = permission == .slackRead ? 1 : 2
-            #expect(rig.web.calls(.conversationsHistory).count == fetches, "\(permission)")
+            expectEqual(rig.web.calls(.conversationsHistory).count, fetches, "\(permission)")
             await rig.stop()
         }
     }
@@ -323,30 +323,30 @@ struct SlackServiceTests {
         rig.service.runStarted("demo")
         _ = await rig.service.history(channel: channel, limit: 30, for: module)
         let waiting = await rig.service.history(channel: other, limit: 30, for: module)
-        #expect(waiting.map(\.pending) == .success(true))
+        expectEqual(waiting.map(\.pending), .success(true))
         rig.service.runEnded(module: "demo")
         await rig.service.waitForReader()
-        #expect(await stops() == 1)
+        await expectEqual(stops(), 1)
 
         let again = await rig.service.history(channel: other, limit: 30, for: module)
-        #expect(again.map(\.pending) == .success(true))
+        expectEqual(again.map(\.pending), .success(true))
         rig.service.runEnded(module: "demo")
         rig.service.runEnded(module: "never-ran")
         await rig.service.waitForReader()
-        #expect(await stops() == 1)
-        #expect(await stops("never-ran") == 0)
+        await expectEqual(stops(), 1)
+        await expectEqual(stops("never-ran"), 0)
         rig.clock.advance(by: .seconds(61))
         #expect(await readerSettles(rig.reader))
         let fetches = rig.web.calls(.conversationsHistory)
-        #expect(fetches.map { $0.args["channel"] } == [channel, other])
+        expectEqual(fetches.map { $0.args["channel"] }, [channel, other])
 
         // Two stops in a row leave nothing behind, so the next read is answered as ever.
         rig.service.moduleStopped("demo")
         rig.service.moduleStopped("demo")
         await rig.service.waitForReader()
-        #expect(await stops() == 3)
+        await expectEqual(stops(), 3)
         let read = await rig.service.history(channel: other, limit: 30, for: module)
-        #expect(read.map { $0.messages.map(\.ts) } == .success([SlackFixtures.ts(1)]))
+        expectEqual(read.map { $0.messages.map(\.ts) }, .success([SlackFixtures.ts(1)]))
         await rig.stop()
     }
 
@@ -382,12 +382,12 @@ struct SlackServiceTests {
                 }
                 let answer = await call.serve(with: service, for: demo(switches))
                 await turnOff.value
-                #expect(answer == .failure(change.refusal), "\(call)")
+                expectEqual(answer, .failure(change.refusal), "\(call)")
             }
         }
         #expect(await readerSettles(rig.reader))
-        #expect(rig.web.calls.count == heard)
-        #expect(rig.given.permissive.count == lines)
+        expectEqual(rig.web.calls.count, heard)
+        expectEqual(rig.given.permissive.count, lines)
         await rig.stop()
     }
 
@@ -419,11 +419,11 @@ struct SlackServiceTests {
             }
             let answer = await call.serve(with: service, for: demo())
             await untick.value
-            #expect(answer == .failure(.channelNotChosen), "\(call)")
+            expectEqual(answer, .failure(.channelNotChosen), "\(call)")
         }
         #expect(await readerSettles(rig.reader))
-        #expect(rig.web.calls.count == heard)
-        #expect(rig.given.permissive.count == lines)
+        expectEqual(rig.web.calls.count, heard)
+        expectEqual(rig.given.permissive.count, lines)
         await rig.stop()
     }
 
@@ -463,8 +463,8 @@ struct SlackServiceTests {
             #expect(await gate.waitUntilHolding(1))
             if untick { rig.given.chosen["demo"] = [other] } else { switches.slackRead = false }
             gate.openAll()
-            #expect(await ended(reading).map(\.pending) == .failure(refusal), "\(thread)")
-            #expect(rig.given.permissive.count == lines, "\(thread)")
+            await expectEqual(ended(reading).map(\.pending), .failure(refusal), "\(thread)")
+            expectEqual(rig.given.permissive.count, lines, "\(thread)")
             await rig.stop()
         }
     }
@@ -516,23 +516,23 @@ struct SlackServiceTests {
             let refusal: CallRefusal = leaving ? .channelNotChosen : .moduleOff
             for call in calls[0...1] {
                 let answer = await call.serve(with: rig.service, for: module)
-                #expect(answer == .failure(refusal), "\(call)")
+                expectEqual(answer, .failure(refusal), "\(call)")
             }
             let names = await calls[2].serve(with: rig.service, for: module)
             let user = await calls[3].serve(with: rig.service, for: module)
             if leaving {
                 let list = [SlackChannel(id: channel, name: "general").wire]
-                #expect(names == .success(.array(list)))
-                #expect(user == .success(.null))
+                expectEqual(names, .success(.array(list)))
+                expectEqual(user, .success(.null))
             } else {
-                #expect(names == .failure(.moduleOff))
-                #expect(user == .failure(.moduleOff))
+                expectEqual(names, .failure(.moduleOff))
+                expectEqual(user, .failure(.moduleOff))
             }
             #expect(await readerSettles(rig.reader))
-            #expect(reads() == read, "\(leaving)")
+            expectEqual(reads(), read, "\(leaving)")
             if !leaving {
-                #expect(rig.web.calls.count == heard)
-                #expect(rig.given.permissive.count == lines)
+                expectEqual(rig.web.calls.count, heard)
+                expectEqual(rig.given.permissive.count, lines)
             }
             await rig.stop()
         }
@@ -542,13 +542,13 @@ struct SlackServiceTests {
         counted.service.moduleStopped("demo")
         counted.service.moduleLeft("demo", channels: [other])
         let history = await calls[0].serve(with: counted.service, for: module)
-        #expect(stamps(history) == [SlackFixtures.ts(3)])
+        expectEqual(stamps(history), [SlackFixtures.ts(3)])
         let thread = await calls[1].serve(with: counted.service, for: module)
-        #expect(stamps(thread) == [SlackFixtures.ts(3), SlackFixtures.ts(4)])
+        expectEqual(stamps(thread), [SlackFixtures.ts(3), SlackFixtures.ts(4)])
         let names = await calls[2].serve(with: counted.service, for: module)
-        #expect(names == .success(.array([SlackChannel(id: channel, name: "general").wire])))
+        expectEqual(names, .success(.array([SlackChannel(id: channel, name: "general").wire])))
         let user = await calls[3].serve(with: counted.service, for: module)
-        #expect(user == .success(SlackUser(id: SlackFixtures.author, name: "user-a").wire))
+        expectEqual(user, .success(SlackUser(id: SlackFixtures.author, name: "user-a").wire))
         await counted.stop()
 
         // The stop comes after the check and reaches the reader while the ask waits there.
@@ -562,9 +562,9 @@ struct SlackServiceTests {
         late.service.moduleStopped("demo")
         await late.service.waitForReader()
         gate.openAll()
-        #expect(await ended(asking).map(\.pending) == .failure(.moduleOff))
+        await expectEqual(ended(asking).map(\.pending), .failure(.moduleOff))
         #expect(await readerSettles(late.reader))
-        #expect(late.web.calls(.conversationsHistory).count == 1)
+        expectEqual(late.web.calls(.conversationsHistory).count, 1)
         await late.stop()
     }
 
@@ -577,10 +577,10 @@ struct SlackServiceTests {
         await rig.holdThread(for: module)
         await rig.reader.moduleLeft("demo", channels: [other])
         let names = await SlackCall.channels.serve(with: rig.service, for: module)
-        #expect(names == .success(.array([SlackChannel(id: channel, name: "general").wire])))
+        expectEqual(names, .success(.array([SlackChannel(id: channel, name: "general").wire])))
         let user = await SlackCall.user(id: SlackFixtures.author)
             .serve(with: rig.service, for: module)
-        #expect(user == .success(SlackUser(id: SlackFixtures.author, name: "user-a").wire))
+        expectEqual(user, .success(SlackUser(id: SlackFixtures.author, name: "user-a").wire))
         await rig.stop()
     }
 
@@ -615,9 +615,9 @@ struct SlackServiceTests {
 
         for answer in [fromSlack, fromFile] {
             let kept = stamps(answer)
-            #expect(kept.first == SlackFixtures.ts(1))
+            expectEqual(kept.first, SlackFixtures.ts(1))
             #expect(kept.count > 2 && kept.count < 41)
-            #expect(kept.dropFirst() == ArraySlice((43 - kept.count...41).map(SlackFixtures.ts)))
+            expectEqual(kept.dropFirst(), ArraySlice((43 - kept.count...41).map(SlackFixtures.ts)))
             guard case .success(let value) = answer else { continue }
             #expect(try JSONFile.encode(value, form: .compact).count <= SlackPage.answerBytes)
         }
@@ -647,7 +647,7 @@ struct SlackServiceTests {
             return
         }
         #expect(thread.messages.count > 2 && thread.messages.count < 41)
-        #expect(await CapabilityFit.thread(thread) == thread.wire)
+        await expectEqual(CapabilityFit.thread(thread), thread.wire)
 
         let long = SlackPage(
             messages: (1...50).map { n in
@@ -657,10 +657,10 @@ struct SlackServiceTests {
             }, fetchedAt: 1_800_000_000_000, pending: true)
         let cut = long.cut(thread: false)
         #expect(cut.messages.count < 50)
-        #expect(await CapabilityFit.history(cut) == cut.wire)
+        await expectEqual(CapabilityFit.history(cut), cut.wire)
         let empty = SlackPage(messages: [], fetchedAt: nil, pending: false)
-        #expect(await CapabilityFit.history(empty) == empty.wire)
-        #expect(await CapabilityFit.thread(empty) == empty.wire)
+        await expectEqual(CapabilityFit.history(empty), empty.wire)
+        await expectEqual(CapabilityFit.thread(empty), empty.wire)
         await rig.stop()
     }
 
@@ -688,18 +688,18 @@ struct SlackServiceTests {
             case .failure(let refusal): refusal == .noSampleData ? .some(nil) : nil
             }
         }
-        #expect(await answer(.channels, from: samples) == .array([general.wire]))
-        #expect(
-            await answer(.history(channel: channel, limit: 2), from: samples)
-                == page(Array(messages.prefix(2))))
-        #expect(await answer(.history(channel: other, limit: 2), from: samples) == .some(nil))
-        #expect(
-            await answer(.thread(channel: channel, ts: SlackFixtures.ts(3)), from: samples)
-                == page([messages[0]]))
-        #expect(
-            await answer(.user(id: SlackFixtures.author), from: samples)
-                == SlackUser(id: SlackFixtures.author, name: "user-a").wire)
-        #expect(await answer(.user(id: SlackFixtures.userID), from: samples) == .null)
+        await expectEqual(answer(.channels, from: samples), .array([general.wire]))
+        await expectEqual(
+            answer(.history(channel: channel, limit: 2), from: samples),
+            page(Array(messages.prefix(2))))
+        await expectEqual(answer(.history(channel: other, limit: 2), from: samples), .some(nil))
+        await expectEqual(
+            answer(.thread(channel: channel, ts: SlackFixtures.ts(3)), from: samples),
+            page([messages[0]]))
+        await expectEqual(
+            answer(.user(id: SlackFixtures.author), from: samples),
+            SlackUser(id: SlackFixtures.author, name: "user-a").wire)
+        await expectEqual(answer(.user(id: SlackFixtures.userID), from: samples), .null)
 
         let empty = SlackSamples(channels: nil, history: nil, threads: nil, users: nil)
         let calls: [SlackCall] = [
@@ -708,7 +708,7 @@ struct SlackServiceTests {
             .user(id: SlackFixtures.author),
         ]
         for call in calls {
-            #expect(await answer(call, from: empty) == .some(nil), "\(call)")
+            await expectEqual(answer(call, from: empty), .some(nil), "\(call)")
         }
     }
 
@@ -717,14 +717,14 @@ struct SlackServiceTests {
     @Test func theSpecsCutsAreTheReadersOwn() {
         let long = String(repeating: "a", count: SlackChannel.nameUnits + 5)
         let named = SlackChannel(wire: .object(["id": .string(channel), "name": .string(long)]))
-        #expect(named?.name == String(repeating: "a", count: SlackChannel.nameUnits))
+        expectEqual(named?.name, String(repeating: "a", count: SlackChannel.nameUnits))
         let text = "\u{200B}" + String(repeating: "b", count: SlackMessage.textUnits + 1)
         let wire = WireValue.object([
             "ts": .string(SlackFixtures.ts(1)), "user": .null, "text": .string(text),
             "threadTs": .null, "replies": .number(0), "edited": .bool(false),
         ])
-        #expect(SlackMessage(wire: wire)?.text == SlackMessage.clean(text))
-        #expect(SlackMessage.clean(text).utf16.count == SlackMessage.textUnits)
+        expectEqual(SlackMessage(wire: wire)?.text, SlackMessage.clean(text))
+        expectEqual(SlackMessage.clean(text).utf16.count, SlackMessage.textUnits)
     }
 
     // R8: a Slack id is matched by its UTF-8 bytes, so a Kelvin sign for a K is never an id,
@@ -737,10 +737,10 @@ struct SlackServiceTests {
         #expect(!SlackIDs.isConversation("C0123ABCD\u{301}"))
         #expect(!SlackIDs.isTimestamp("176510160\u{FF10}.000100"))
         let args = WireValue.object(["id": .string(kelvin)])
-        #expect(SlackCall.parse(.user, args: args, limits: .standard) == .failure(.badInput))
-        #expect(
-            ModuleCall.parse(name: "slack.user", args: args, limits: .standard)
-                == .failure(.badInput))
+        expectEqual(SlackCall.parse(.user, args: args, limits: .standard), .failure(.badInput))
+        expectEqual(
+            ModuleCall.parse(name: "slack.user", args: args, limits: .standard),
+            .failure(.badInput))
     }
 
     // A left-out limit is slackHistoryDefault as it is, as it always has been, even under caps a
@@ -751,14 +751,14 @@ struct SlackServiceTests {
         let leftOut = WireValue.object(["channel": .string(channel)])
         let given = WireValue.object(["channel": .string(channel), "limit": .number(11)])
         for limits in [CallLimits.standard, lowered] {
-            #expect(
-                SlackCall.parse(.history, args: leftOut, limits: limits)
-                    == .success(.history(channel: channel, limit: limits.slackHistoryDefault)))
+            expectEqual(
+                SlackCall.parse(.history, args: leftOut, limits: limits),
+                .success(.history(channel: channel, limit: limits.slackHistoryDefault)))
         }
-        #expect(SlackCall.parse(.history, args: given, limits: lowered) == .failure(.badInput))
-        #expect(
-            SlackCall.parse(.history, args: given, limits: .standard)
-                == .success(.history(channel: channel, limit: 11)))
+        expectEqual(SlackCall.parse(.history, args: given, limits: lowered), .failure(.badInput))
+        expectEqual(
+            SlackCall.parse(.history, args: given, limits: .standard),
+            .success(.history(channel: channel, limit: 11)))
     }
 
     // MARK: Through the core
@@ -792,27 +792,28 @@ struct SlackServiceTests {
         bed.web.answer(.usersInfo, SlackFixtures.user(SlackFixtures.author, display: "user-a"))
 
         let general = SlackChannel(id: channel, name: "general")
-        #expect(await bed.call("slack.channels") == .value(.array([general.wire])))
-        #expect(bed.core.channelName(channel) == "general")
+        await expectEqual(bed.call("slack.channels"), .value(.array([general.wire])))
+        expectEqual(bed.core.channelName(channel), "general")
         let history = await bed.call("slack.history", ["channel": .string(channel)])
-        #expect(stamps(history) == [ts(3), ts(2), ts(1)])
+        expectEqual(stamps(history), [ts(3), ts(2), ts(1)])
         guard case .value(.object(let page)) = history else {
             Issue.record("slack.history didn't give a page.")
             return
         }
-        #expect(page["fetchedAt"] == .number(1_800_000_000_000))
-        #expect(page["pending"] == .bool(false))
+        expectEqual(page["fetchedAt"], .number(1_800_000_000_000))
+        expectEqual(page["pending"], .bool(false))
         #expect(await waitUntil { bed.updates.values.contains([channel]) })
         #expect(bed.connections.values.isEmpty)
         let thread = await bed.call(
             "slack.thread", ["channel": .string(channel), "ts": .string(ts(3))])
-        #expect(stamps(thread) == [ts(3), ts(4), ts(5)])
-        #expect(
-            await bed.call("slack.user", ["id": .string(SlackFixtures.author)])
-                == .value(
-                    .object(["id": .string(SlackFixtures.author), "name": .string("user-a")])))
-        #expect(
-            bed.permissive == [
+        expectEqual(stamps(thread), [ts(3), ts(4), ts(5)])
+        await expectEqual(
+            bed.call("slack.user", ["id": .string(SlackFixtures.author)]),
+            .value(
+                .object(["id": .string(SlackFixtures.author), "name": .string("user-a")])))
+        expectEqual(
+            bed.permissive,
+            [
                 "demo: listed its Slack channels.", "demo: read Slack channel \(channel).",
                 "demo: read a Slack thread in \(channel).",
                 "demo: looked up Slack users.",
@@ -851,7 +852,7 @@ struct SlackServiceTests {
             "slack.thread", ["channel": .string(channel), "ts": .string(SlackFixtures.ts(3))])
         #expect(
             await bed.call("slack.user", ["id": .string(SlackFixtures.author)]) != .value(.null))
-        #expect(bed.permissive.count == 4)
+        expectEqual(bed.permissive.count, 4)
         for line in bed.lines.values {
             for text in texts + ["team-chat", "user-b"] {
                 #expect(!line.contains(text), "\(line)")
@@ -870,13 +871,13 @@ struct SlackServiceTests {
         let other = SlackFixtures.otherChannel
         bed.web.always(.conversationsHistory, SlackFixtures.page([SlackFixtures.message(1)]))
         let refused = CallRefusal.channelNotChosen.outcome
-        #expect(await bed.call("slack.history", ["channel": .string(other)]) == refused)
-        #expect(
-            await bed.call(
-                "slack.thread", ["channel": .string(other), "ts": .string(SlackFixtures.ts(1))])
-                == refused)
+        await expectEqual(bed.call("slack.history", ["channel": .string(other)]), refused)
+        await expectEqual(
+            bed.call(
+                "slack.thread", ["channel": .string(other), "ts": .string(SlackFixtures.ts(1))]),
+            refused)
         #expect(bed.web.calls.isEmpty)
-        #expect(await bed.reader.cachedCount(other) == 0)
+        await expectEqual(bed.reader.cachedCount(other), 0)
         #expect(bed.permissive.isEmpty)
         await bed.stop()
     }
@@ -892,10 +893,10 @@ struct SlackServiceTests {
         bed.web.always(.conversationsHistory, SlackFixtures.page([SlackFixtures.message(1)]))
         for id in ids {
             let refused = CallRefusal.channelNotChosen.outcome
-            #expect(await bed.call("slack.history", ["channel": .string(id)]) == refused, "\(id)")
+            await expectEqual(bed.call("slack.history", ["channel": .string(id)]), refused, "\(id)")
             let ts = WireValue.string(SlackFixtures.ts(1))
-            #expect(
-                await bed.call("slack.thread", ["channel": .string(id), "ts": ts]) == refused,
+            await expectEqual(
+                bed.call("slack.thread", ["channel": .string(id), "ts": ts]), refused,
                 "\(id)")
         }
         #expect(bed.web.calls.isEmpty)
@@ -925,20 +926,20 @@ struct SlackServiceTests {
             clock: rig.clock, log: { _ in })
         rig.others.record(next)
         let demo = bed.demo
-        next.listed = { $0 == "demo" ? demo : nil }
+        next.lists.list(demo)
         await next.waitForOpen()
-        #expect(next.channels(of: "demo") == [SlackFixtures.channel])
+        expectEqual(next.channels(of: "demo"), [SlackFixtures.channel])
         bed.web.always(.conversationsHistory, SlackFixtures.page([SlackFixtures.message(1)]))
         let router = next.router(for: demo, isOn: { true })
         for id in ["D0EXAMPLE01", "G0EXAMPLE01"] {
-            #expect(
-                await rig.call(router, "slack.history", ["channel": .string(id)])
-                    == CallRefusal.channelNotChosen.outcome, "\(id)")
+            await expectEqual(
+                rig.call(router, "slack.history", ["channel": .string(id)]),
+                CallRefusal.channelNotChosen.outcome, "\(id)")
         }
         #expect(bed.web.calls.isEmpty)
         let read = await rig.call(
             router, "slack.history", ["channel": .string(SlackFixtures.channel)])
-        #expect(stamps(read) == [SlackFixtures.ts(1)])
+        expectEqual(stamps(read), [SlackFixtures.ts(1)])
         next.stopAll()
         await bed.stop()
     }
@@ -953,12 +954,12 @@ struct SlackServiceTests {
         let bed = try await SlackBed(rig, chosen: [channel, other])
         bed.web.always(.conversationsHistory, SlackFixtures.page([SlackFixtures.message(1)]))
         let first = await bed.call("slack.history", ["channel": .string(other)])
-        #expect(stamps(first) == [SlackFixtures.ts(1)])
+        expectEqual(stamps(first), [SlackFixtures.ts(1)])
         bed.core.setChannels([channel], module: "demo")
-        #expect(
-            await bed.call("slack.history", ["channel": .string(other)])
-                == CallRefusal.channelNotChosen.outcome)
-        #expect(bed.web.calls(.conversationsHistory).count == 1)
+        await expectEqual(
+            bed.call("slack.history", ["channel": .string(other)]),
+            CallRefusal.channelNotChosen.outcome)
+        expectEqual(bed.web.calls(.conversationsHistory).count, 1)
         await bed.stop()
     }
 
@@ -980,29 +981,29 @@ struct SlackServiceTests {
         rig.core.setChannels([channel], module: "demo")
         #expect(await rig.allow(demo))
         let noSlack = rig.core.router(for: demo, isOn: { true })
-        #expect(await rig.call(noSlack, "slack.channels") == notConnected)
-        #expect(await rig.call(noSlack, "slack.history", history) == notConnected)
+        await expectEqual(rig.call(noSlack, "slack.channels"), notConnected)
+        await expectEqual(rig.call(noSlack, "slack.history", history), notConnected)
 
         // The keychain has no sign-in for this workspace, so the reader's first token signs
         // Slack out.
         let signedOut = try await SlackBed(rig, named: "signed-out", accountTokens: true)
-        #expect(await signedOut.call("slack.history", history) == notConnected)
+        await expectEqual(signedOut.call("slack.history", history), notConnected)
         #expect(await waitUntil { isSignedOut(signedOut.account) })
         #expect(signedOut.updates.values.isEmpty)
-        #expect(signedOut.connections.values == [SlackFixtures.teamID])
-        #expect(await signedOut.call("slack.user", user) == notConnected)
+        expectEqual(signedOut.connections.values, [SlackFixtures.teamID])
+        await expectEqual(signedOut.call("slack.user", user), notConnected)
         #expect(signedOut.web.calls.isEmpty)
         await signedOut.stop()
 
         let bed = try await SlackBed(rig, named: "going")
         bed.web.always(.conversationsHistory, SlackFixtures.page([SlackFixtures.message(1)]))
         await bed.account.onDisconnect()
-        #expect(bed.core.isSlackConnected == false)
-        #expect(await bed.call("slack.history", history) == notConnected)
+        expectEqual(bed.core.isSlackConnected, false)
+        await expectEqual(bed.call("slack.history", history), notConnected)
         #expect(bed.web.calls.isEmpty)
         bed.account.onConnect()
-        #expect(bed.connections.values == [SlackFixtures.teamID, SlackFixtures.teamID])
-        #expect(stamps(await bed.call("slack.history", history)) == [SlackFixtures.ts(1)])
+        expectEqual(bed.connections.values, [SlackFixtures.teamID, SlackFixtures.teamID])
+        expectEqual(stamps(await bed.call("slack.history", history)), [SlackFixtures.ts(1)])
         await bed.stop()
     }
 
@@ -1022,12 +1023,12 @@ struct SlackServiceTests {
         let call = Task { await bed.call("slack.channels") }
         #expect(await waitUntil { bed.web.calls(.conversationsInfo).count == 1 })
         rig.clock.advance(by: .seconds(30))
-        #expect(await ended(call) == CallRefusal.tooFast.outcome)
+        await expectEqual(ended(call), CallRefusal.tooFast.outcome)
         rig.clock.advance(by: .seconds(10))
         #expect(await waitUntil { bed.web.calls(.conversationsInfo).count == 2 })
         let general = SlackChannel(id: channel, name: "general")
-        #expect(await bed.call("slack.channels") == .value(.array([general.wire])))
-        #expect(bed.web.calls(.conversationsInfo).count == 2)
+        await expectEqual(bed.call("slack.channels"), .value(.array([general.wire])))
+        expectEqual(bed.web.calls(.conversationsInfo).count, 2)
         await bed.stop()
     }
 
@@ -1050,7 +1051,7 @@ struct SlackServiceTests {
         let bed = try await SlackBed(rig)
         bed.web.answer(.conversationsHistory, SlackFixtures.failure(code))
         let outcome = await bed.call("slack.history", ["channel": .string(SlackFixtures.channel)])
-        #expect(outcome == refusal.outcome)
+        expectEqual(outcome, refusal.outcome)
         let line = "Slack's answer was \(code)."
         #expect(await waitUntil { bed.lines.values.contains(line) })
         #expect(bed.permissive.isEmpty)
@@ -1083,14 +1084,14 @@ struct SlackServiceTests {
             Issue.record("The channel's first read didn't give its page.")
             return
         }
-        #expect(await bed.call("slack.channels") == .value(.array([])))
+        await expectEqual(bed.call("slack.channels"), .value(.array([])))
         let refused = CallRefusal.channelNotReadable.outcome
-        #expect(await bed.call("slack.history", history) == refused)
-        #expect(await bed.call("slack.thread", thread) == refused)
-        #expect(bed.web.calls(.conversationsHistory).count == 1)
+        await expectEqual(bed.call("slack.history", history), refused)
+        await expectEqual(bed.call("slack.thread", thread), refused)
+        expectEqual(bed.web.calls(.conversationsHistory).count, 1)
         #expect(bed.web.calls(.conversationsReplies).isEmpty)
         let unticked: [String: WireValue] = ["channel": .string("C0EXAMPLE99")]
-        #expect(await bed.call("slack.history", unticked) == CallRefusal.channelNotChosen.outcome)
+        await expectEqual(bed.call("slack.history", unticked), CallRefusal.channelNotChosen.outcome)
         await bed.stop()
     }
 
@@ -1109,7 +1110,7 @@ struct SlackServiceTests {
             "slack.history", ["channel": .string(SlackFixtures.channel), "limit": .number(50)])
         let kept = stamps(answer)
         #expect(!kept.isEmpty && kept.count < 50)
-        #expect(kept.first == SlackFixtures.ts(60))
+        expectEqual(kept.first, SlackFixtures.ts(60))
         let line = HostMessage.result(id: Int(Int32.max), outcome: answer)
         #expect(try line.encoded().count <= HostLimits.lineBytes)
         let one = SlackMessage(
@@ -1136,10 +1137,10 @@ struct SlackServiceTests {
                 let id = String(format: "U%09d", second * 100 + index)
                 return Task { await bed.call("slack.user", ["id": .string(id)]) }
             }
-            for call in calls { #expect(await call.value == .value(.null)) }
+            for call in calls { await expectEqual(call.value, .value(.null)) }
         }
         #expect(bed.web.calls(.usersInfo).isEmpty)
-        #expect(bed.permissive == ["demo: looked up Slack users."])
+        expectEqual(bed.permissive, ["demo: looked up Slack users."])
         await bed.stop()
     }
 
@@ -1153,18 +1154,18 @@ struct SlackServiceTests {
         let bed = try await SlackBed(rig, chosen: [channel, other])
         bed.web.always(.conversationsHistory, SlackFixtures.page([SlackFixtures.message(1)]))
         let first = await bed.call("slack.history", ["channel": .string(channel)])
-        #expect(stamps(first) == [SlackFixtures.ts(1)])
+        expectEqual(stamps(first), [SlackFixtures.ts(1)])
         let waiting = await bed.call("slack.history", ["channel": .string(other)])
         guard case .value(.object(let page)) = waiting else {
             Issue.record("The second read didn't give a page.")
             return
         }
-        #expect(page["pending"] == .bool(true))
+        expectEqual(page["pending"], .bool(true))
         bed.core.slackService.moduleStopped("demo")
         await bed.core.slackService.waitForReader()
         rig.clock.advance(by: .seconds(61))
         #expect(await readerSettles(bed.reader))
-        #expect(bed.web.calls(.conversationsHistory).count == 1)
+        expectEqual(bed.web.calls(.conversationsHistory).count, 1)
         await bed.stop()
     }
 
@@ -1184,12 +1185,12 @@ struct SlackServiceTests {
             Issue.record("The second read didn't give a page.")
             return
         }
-        #expect(page["pending"] == .bool(true))
+        expectEqual(page["pending"], .bool(true))
         bed.core.setPermission(.slackRead, on: false, module: "demo")
         await bed.core.slackService.waitForReader()
         rig.clock.advance(by: .seconds(61))
         #expect(await readerSettles(bed.reader))
-        #expect(bed.web.calls(.conversationsHistory).count == 1)
+        expectEqual(bed.web.calls(.conversationsHistory).count, 1)
         await bed.stop()
     }
 
@@ -1242,8 +1243,8 @@ struct SlackServiceTests {
                 bed.core.setPermission(.slackRead, on: false, module: "demo")
             }
             gate.openAll()
-            #expect(await ended(reading) == refusal.outcome, "\(name)")
-            #expect(bed.permissive.count == lines, "\(name)")
+            await expectEqual(ended(reading), refusal.outcome, "\(name)")
+            expectEqual(bed.permissive.count, lines, "\(name)")
             await bed.stop()
         }
     }
@@ -1275,8 +1276,8 @@ struct SlackServiceTests {
             await bed.core.slackService.waitForReader()
             gate.openAll()
             let refusal: CallRefusal = stops ? .moduleOff : .channelNotChosen
-            #expect(await ended(reading) == refusal.outcome)
-            #expect(stamps(await bed.call("slack.history", history)) == [SlackFixtures.ts(1)])
+            await expectEqual(ended(reading), refusal.outcome)
+            expectEqual(stamps(await bed.call("slack.history", history)), [SlackFixtures.ts(1)])
             await bed.stop()
         }
     }
@@ -1296,10 +1297,10 @@ struct SlackServiceTests {
         let userA = WireValue.object([
             "id": .string(SlackFixtures.author), "name": .string("user-a"),
         ])
-        #expect(await bed.call("slack.user", user) == .value(userA))
+        await expectEqual(bed.call("slack.user", user), .value(userA))
         bed.core.setChannels([other], module: "demo")
-        #expect(await bed.call("slack.user", user) == .value(.null))
-        #expect(bed.web.calls(.usersInfo).count == 1)
+        await expectEqual(bed.call("slack.user", user), .value(.null))
+        expectEqual(bed.web.calls(.usersInfo).count, 1)
         await bed.stop()
     }
 
@@ -1340,10 +1341,10 @@ struct SlackServiceTests {
             Issue.record("The read after the stop didn't give a page.")
             return
         }
-        #expect(page["pending"] == .bool(true))
+        expectEqual(page["pending"], .bool(true))
         rig.clock.advance(by: .seconds(61))
         #expect(await readerSettles(bed.reader))
-        #expect(bed.web.calls(.conversationsHistory).count == 2)
+        expectEqual(bed.web.calls(.conversationsHistory).count, 2)
         await bed.stop()
     }
 }

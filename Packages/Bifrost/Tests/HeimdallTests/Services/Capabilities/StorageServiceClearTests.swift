@@ -1,3 +1,4 @@
+import BifrostFoundation
 import BifrostModuleHostCore
 import BifrostTestSupport
 import Foundation
@@ -15,11 +16,12 @@ private struct ClearRig {
     let service: StorageService
     // Every offer the service hands the core, as "module permission".
     let offers = Recorder<String>()
+    let log = Recorder<StoreEvent>()
 
     init() throws {
         support = try TemporaryFolder()
         service = StorageService(
-            supportFolder: support.url, limits: .standard, clock: ManualClock(),
+            supportFolder: support.url, limits: .standard, clock: ManualClock(), log: log,
             isForgetting: { _ in nil })
         let offers = offers
         service.offer = { offers.record("\($0) \($1.rawValue)") }
@@ -89,7 +91,7 @@ extension StorageServiceTests {
         rig.service.revoked(.slackRead, module: "ideas")
         #expect(rig.offers.values.isEmpty)
         await rig.service.waitForChecks()
-        #expect(rig.offers.values == ["ideas slack-read"])
+        expectEqual(rig.offers.values, ["ideas slack-read"])
     }
 
     // A second loss while the check runs starts no other, so the core hears once, and a check
@@ -101,18 +103,18 @@ extension StorageServiceTests {
         rig.service.revoked(.slackRead, module: "ideas")
         rig.service.revoked(.slackRead, module: "ideas")
         await rig.service.waitForChecks()
-        #expect(rig.offers.values == ["ideas slack-read"])
+        expectEqual(rig.offers.values, ["ideas slack-read"])
 
         rig.service.revoked(.slackRead, module: "ideas")
         rig.service.dropOffer(module: "ideas")
         await rig.service.waitForChecks()
-        #expect(rig.offers.values == ["ideas slack-read"])
+        expectEqual(rig.offers.values, ["ideas slack-read"])
 
         rig.service.revoked(.slackRead, module: "ideas")
         let forget = Task.immediate { await rig.service.forget(module: "ideas") }
         await rig.service.waitForChecks()
         await ended(forget)
-        #expect(rig.offers.values == ["ideas slack-read"])
+        expectEqual(rig.offers.values, ["ideas slack-read"])
     }
 
     // A clear deletes the folder and closes the storage a set still holds, and a call that comes
@@ -128,11 +130,11 @@ extension StorageServiceTests {
 
         let clear = Task.immediate { await service.clear(module: "ideas") }
         let get = Task { await service.get(key: "k", for: ideas) }
-        #expect(await ended(get) == .success(.null))
+        await expectEqual(ended(get), .success(.null))
         await ended(clear)
         #expect(!fileExists(try rig.folder()))
         if case .failure(let refusal) = await old.set("k", .number(2)) {
-            #expect(refusal == .callFailed)
+            expectEqual(refusal, .callFailed)
         } else {
             Issue.record("The old storage took a set after the clear.")
         }
@@ -199,8 +201,38 @@ extension StorageServiceTests {
         #expect(removed.values.isEmpty)
         #expect(fileExists(file))
         await ended(forget)
-        #expect(removed.values == ["ideas false"])
+        expectEqual(removed.values, ["ideas false"])
         #expect(!fileExists(folder))
         await ended(clear)
+    }
+}
+
+extension StorageServiceTests {
+    // A folder that can't be deleted goes to the log, for a Remove and for a Clear data with no
+    // storage open.
+    @Test(arguments: ["Remove", "Clear data"])
+    func aDeleteThatFailsIsReported(_ way: String) async throws {
+        let rig = try ClearRig()
+        defer { rig.support.remove() }
+        let folder = try rig.folder()
+        try FileManager.default.createDirectory(
+            atPath: folder, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: URL(filePath: folder).appending(path: "storage.json"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder)
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o700], ofItemAtPath: folder)
+        }
+        if way == "Remove" {
+            await rig.service.forget(module: "ideas")
+        } else {
+            await rig.service.clear(module: "ideas")
+        }
+        #expect(fileExists(folder) && rig.log.values.count == 1)
+        guard case .saveFailed(let what, _)? = rig.log.values.first else {
+            Issue.record("The log has \(rig.log.values).")
+            return
+        }
+        expectEqual(what, "the storage of ideas")
     }
 }

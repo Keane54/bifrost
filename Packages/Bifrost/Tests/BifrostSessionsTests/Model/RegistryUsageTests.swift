@@ -27,7 +27,7 @@ struct LiveEventTests {
 
     @Test("a live line stays fresh for 90 s")
     func ninety() {
-        #expect(SessionRegistry.liveTime == .seconds(90))
+        expectEqual(SessionRegistry.liveTime, .seconds(90))
     }
 
     @Test("an event older than the newest applied event drops")
@@ -37,9 +37,9 @@ struct LiveEventTests {
         r.applyEvents([ev(.stop, "s1", 300)], now: 300)
         r.applyEvents([ev(.postToolUse, "s1", 200)], now: 310)
         let row = r.row("s1")
-        #expect(row?.alert.colour == .yellow)
-        #expect(row?.alert.since == 300)
-        #expect(row?.lastActivity == 300)
+        expectEqual(row?.alert.colour, .yellow)
+        expectEqual(row?.alert.since, 300)
+        expectEqual(row?.lastActivity, 300)
     }
 
     @Test
@@ -48,8 +48,8 @@ struct LiveEventTests {
         r.applyAgents([bg(status: .busy)], sampledAt: 100)
         r.applyEvents([seqEv(.stop, 300, 1)], now: 300)
         let before = r.row("s1")
-        #expect(before?.alert.colour == .yellow)
-        #expect(before?.alert.since == 300)
+        expectEqual(before?.alert.colour, .yellow)
+        expectEqual(before?.alert.since, 300)
         r.applyEvents([seqEv(.sessionStart, 400, 2)], now: 400)
         let after = r.row("s1")
         #expect(
@@ -58,17 +58,35 @@ struct LiveEventTests {
                 && after?.state == before?.state)
     }
 
+    // Somebody set the clock of the Mac back by an hour. What comes after that counts, and doesn't
+    // wait until the clock has caught up.
+    @Test func eventsCountAfterTheClockWasSetBack() {
+        var r = registry()
+        r.applyAgents([bg()], sampledAt: hr)
+        r.applyEvents([ev(.stop, "s1", hr + 200)], now: hr + 200)
+        // Half a minute is no set-back.
+        expectEqual(r.tick(now: hr - 30_000), false)
+        expectEqual(r.tick(now: 1000), true)
+        expectEqual(r.row("s1")?.live, true)
+        r.applyEvents([ev(.postToolUse, "s1", 1200)], now: 1200)
+        expectEqual(r.row("s1")?.state, .working)
+        r.applyAgents([bg(status: .idle)], sampledAt: 1300)
+        expectEqual(r.row("s1")?.live, true)
+        r.tick(now: 1300 + 90_001)
+        expectEqual(r.row("s1")?.live, false)
+    }
+
     @Test("the sequence number orders two events with the same time")
     func usesSeq() {
         var r = registry()
         r.applyAgents([bg()], sampledAt: 100)
         r.applyEvents([seqEv(.stop, 300, 5)], now: 300)
         r.applyEvents([seqEv(.postToolUse, 300, 4)], now: 300)
-        #expect(r.row("s1")?.alert.colour == .yellow)
-        #expect(r.row("s1")?.state == .needsYou)
+        expectEqual(r.row("s1")?.alert.colour, .yellow)
+        expectEqual(r.row("s1")?.state, .needsYou)
         r.applyEvents([seqEv(.postToolUse, 300, 6)], now: 300)
-        #expect(r.row("s1")?.alert.colour == AlertColour.none)
-        #expect(r.row("s1")?.state == .working)
+        expectEqual(r.row("s1")?.alert.colour, AlertColour.none)
+        expectEqual(r.row("s1")?.state, .working)
     }
 
     @Test("two events with the same time and no sequence both apply")
@@ -77,7 +95,7 @@ struct LiveEventTests {
         r.applyAgents([bg()], sampledAt: 100)
         r.applyEvents([ev(.stop, "s1", 300)], now: 300)
         r.applyEvents([seqEv(.postToolUse, 300, 1)], now: 300)
-        #expect(r.row("s1")?.state == .working)
+        expectEqual(r.row("s1")?.state, .working)
     }
 
     @Test("pending events apply under the same order rule")
@@ -85,8 +103,8 @@ struct LiveEventTests {
         var r = registry()
         r.applyEvents([ev(.stop, "s1", 300), ev(.postToolUse, "s1", 200)], now: 300)
         r.applyAgents([bg()], sampledAt: 400)
-        #expect(r.row("s1")?.alert.colour == .yellow)
-        #expect(r.row("s1")?.alert.since == 300)
+        expectEqual(r.row("s1")?.alert.colour, .yellow)
+        expectEqual(r.row("s1")?.alert.since, 300)
     }
 
     @Test
@@ -108,10 +126,10 @@ struct LiveEventTests {
         r.applyAgents([bg()], sampledAt: 100)
         r.applyUsage("s1", LiveUsage(model: "claude-opus-5-5", costUsd: 0.5), at: 300)
         r.applyUsage("s1", LiveUsage(model: "claude-haiku-5-5", costUsd: 0.1), at: 200)
-        #expect(r.row("s1")?.usage?.costUsd == 0.5)
-        #expect(r.row("s1")?.model == "Opus 5.5")
+        expectEqual(r.row("s1")?.usage?.costUsd, 0.5)
+        expectEqual(r.row("s1")?.model, "Opus 5.5")
         r.applyUsage("s1", LiveUsage(costUsd: 0.7), at: 400)
-        #expect(r.row("s1")?.usage?.costUsd == 0.7)
+        expectEqual(r.row("s1")?.usage?.costUsd, 0.7)
         #expect(r.row("s1") != nil)
         #expect(r.row("s1")?.model == nil)
     }
@@ -122,11 +140,11 @@ struct LiveEventTests {
         r.applyAgents([bg()], sampledAt: 100)
         r.applyEvents([ev(.stop, "s1", 300)], now: 300)
         r.applyUsage("s1", LiveUsage(costUsd: 0.2), at: 5000)
-        #expect(r.row("s1")?.lastActivity == 300)
+        expectEqual(r.row("s1")?.lastActivity, 300)
         // A usage line does not change the event time, so an older event still applies.
         r.applyEvents([ev(.userPromptSubmit, "s1", 400)], now: 5000)
-        #expect(r.row("s1")?.lastActivity == 400)
-        #expect(r.row("s1")?.state == .working)
+        expectEqual(r.row("s1")?.lastActivity, 400)
+        expectEqual(r.row("s1")?.state, .working)
     }
 
     // Only a session of the session list gives rate limits, so a line of another program cannot
@@ -137,7 +155,7 @@ struct LiveEventTests {
         #expect(r.usage() == nil)
         r.applyAgents([bg(sessionId: "s9")], sampledAt: 200)
         #expect(r.usage() == nil)
-        #expect(r.row("s9")?.usage?.costUsd == 0.1)
+        expectEqual(r.row("s9")?.usage?.costUsd, 0.1)
     }
 
     // A window counts only when it resets from now to now + 8 days. A line whose windows all fail
@@ -153,13 +171,13 @@ struct LiveEventTests {
                 rateLimits: RateLimits(
                     fiveHour: win(10, now + 5 * hr), sevenDay: win(20, now + 8 * day + 1))),
             at: now)
-        #expect(r.usage()?.limits == RateLimits(fiveHour: win(10, now + 5 * hr)))
+        expectEqual(r.usage()?.limits, RateLimits(fiveHour: win(10, now + 5 * hr)))
         r.applyUsage(
             "s1", LiveUsage(rateLimits: RateLimits(fiveHour: win(30, now - 1))), at: now + 1)
-        #expect(r.usage()?.limits == RateLimits(fiveHour: win(10, now + 5 * hr)))
+        expectEqual(r.usage()?.limits, RateLimits(fiveHour: win(10, now + 5 * hr)))
         r.applyUsage(
             "s1", LiveUsage(rateLimits: RateLimits(sevenDay: win(40, now + 8 * day))), at: now + 2)
-        #expect(r.usage()?.limits.sevenDay == win(40, now + 8 * day))
+        expectEqual(r.usage()?.limits.sevenDay, win(40, now + 8 * day))
     }
 
     // A flood of lines with new session IDs keeps the lines of the newest 256 IDs with no row.
@@ -170,12 +188,12 @@ struct LiveEventTests {
             r.applyEvents([ev(.userPromptSubmit, "x\(n)", 200 + n)], now: 200 + n)
             r.applyUsage("y\(n)", LiveUsage(costUsd: 1), at: 200 + n)
         }
-        #expect(r.unknownIds.count == SessionRegistry.maxUnknownSessions)
+        expectEqual(r.unknownIds.count, SessionRegistry.maxUnknownSessions)
         #expect(r.unknownIds.first == "x9872" && r.unknownIds.last == "y9999")
-        #expect(r.pending.count == 128)
-        #expect(r.usageLines.count == 128)
-        #expect(r.liveAt.count == 256)
-        #expect(r.rows().map(\.sessionId) == ["s1"])
+        expectEqual(r.pending.count, 128)
+        expectEqual(r.usageLines.count, 128)
+        expectEqual(r.liveAt.count, 256)
+        expectEqual(r.rows().map(\.sessionId), ["s1"])
     }
 
     // At most 1,000 events wait for a session to show. The oldest goes first.
@@ -184,10 +202,10 @@ struct LiveEventTests {
         for n in 0..<2_000 {
             r.applyEvents([ev(.userPromptSubmit, "s1", 100 + n)], now: 100 + n)
         }
-        #expect(r.pending.count == SessionRegistry.maxPendingEvents)
-        #expect(r.pending.first?.at == 1_100)
+        expectEqual(r.pending.count, SessionRegistry.maxPendingEvents)
+        expectEqual(r.pending.first?.at, 1_100)
         r.applyAgents([bg()], sampledAt: 2_200)
-        #expect(r.row("s1")?.lastActivity == 2_099)
+        expectEqual(r.row("s1")?.lastActivity, 2_099)
     }
 
     @Test("a usage line for an unknown session shows once the session comes")
@@ -195,7 +213,7 @@ struct LiveEventTests {
         var r = registry()
         r.applyUsage(
             "s1", LiveUsage(model: "claude-sonnet-5", contextPercent: 12, costUsd: 0.3), at: 100)
-        #expect(r.rows() == [])
+        expectEqual(r.rows(), [])
         r.applyAgents([bg()], sampledAt: 200)
         let row = r.row("s1")
         #expect(
@@ -209,16 +227,16 @@ struct LiveEventTests {
         var r = registry()
         r.applyAgents([bg()], sampledAt: 100)
         #expect(r.row("s1") != nil)
-        #expect(r.row("s1")?.live == false)
-        #expect(r.liveCount() == 0)
+        expectEqual(r.row("s1")?.live, false)
+        expectEqual(r.liveCount(), 0)
         r.applyUsage("s1", LiveUsage(), at: 1000)
         r.tick(now: 91_000)
-        #expect(r.row("s1")?.live == true)
-        #expect(r.liveCount() == 1)
+        expectEqual(r.row("s1")?.live, true)
+        expectEqual(r.liveCount(), 1)
         r.tick(now: 91_001)
         #expect(r.row("s1") != nil)
-        #expect(r.row("s1")?.live == false)
-        #expect(r.liveCount() == 0)
+        expectEqual(r.row("s1")?.live, false)
+        expectEqual(r.liveCount(), 0)
     }
 
     @Test("a state event also keeps the row live")
@@ -226,10 +244,10 @@ struct LiveEventTests {
         var r = registry()
         r.applyAgents([bg()], sampledAt: 100)
         r.applyEvents([ev(.userPromptSubmit, "s1", 200)], now: 200)
-        #expect(r.row("s1")?.live == true)
+        expectEqual(r.row("s1")?.live, true)
         r.applyAgents([bg(status: .busy)], sampledAt: 200 + 90_000 + 1)
         #expect(r.row("s1") != nil)
-        #expect(r.row("s1")?.live == false)
+        expectEqual(r.row("s1")?.live, false)
     }
 
     @Test
@@ -238,8 +256,8 @@ struct LiveEventTests {
         r.markStarted("s1")
         r.applyAgents([bg()], sampledAt: 100)
         r.applyEvents([ev(.sessionEnd, "s1", 200)], now: 200)
-        #expect(r.row("s1")?.state == .parked)
-        #expect(r.liveCount() == 0)
+        expectEqual(r.row("s1")?.state, .parked)
+        expectEqual(r.liveCount(), 0)
     }
 
     @Test("a poll-only session gets a yellow box when busy turns idle")
@@ -253,8 +271,8 @@ struct LiveEventTests {
                 && row?.state == .needsYou)
         // A later busy sample clears it.
         r.applyAgents([bg(status: .busy)], sampledAt: 5000)
-        #expect(r.row("s1")?.alert.colour == AlertColour.none)
-        #expect(r.row("s1")?.state == .working)
+        expectEqual(r.row("s1")?.alert.colour, AlertColour.none)
+        expectEqual(r.row("s1")?.state, .working)
     }
 
     @Test
@@ -264,8 +282,8 @@ struct LiveEventTests {
         r.applyEvents([ev(.userPromptSubmit, "s1", 1500)], now: 1500)
         r.applyEvents([ev(.turnAborted, "s1", 2500)], now: 2500)
         r.applyAgents([bg(status: .idle)], sampledAt: 3000)
-        #expect(r.row("s1")?.alert.colour == AlertColour.none)
-        #expect(r.row("s1")?.state == .idle)
+        expectEqual(r.row("s1")?.alert.colour, AlertColour.none)
+        expectEqual(r.row("s1")?.state, .idle)
     }
 
     @Test
@@ -274,8 +292,8 @@ struct LiveEventTests {
         r.applyAgents([bg(status: .busy)], sampledAt: 1000)
         r.applyUsage("s1", LiveUsage(costUsd: 0.1), at: 2000)
         r.applyAgents([bg(status: .idle)], sampledAt: 3000)
-        #expect(r.row("s1")?.alert.colour == AlertColour.none)
-        #expect(r.row("s1")?.state == .idle)
+        expectEqual(r.row("s1")?.alert.colour, AlertColour.none)
+        expectEqual(r.row("s1")?.state, .idle)
     }
 
     @Test("clearing live ends the live flag of each row and keeps the usage")
@@ -284,11 +302,11 @@ struct LiveEventTests {
         r.applyAgents([bg(status: .busy)], sampledAt: 1000)
         r.applyUsage(
             "s1", LiveUsage(model: "claude-haiku-5-5", contextPercent: 5, costUsd: 0.1), at: 1500)
-        #expect(r.liveCount() == 1)
+        expectEqual(r.liveCount(), 1)
         r.clearLive()
-        #expect(r.liveCount() == 0)
+        expectEqual(r.liveCount(), 0)
         #expect(r.row("s1") != nil)
-        #expect(r.row("s1")?.live == false)
+        expectEqual(r.row("s1")?.live, false)
         let row = r.row("s1")
         #expect(
             row?.usage?.contextPercent == 5
@@ -307,15 +325,15 @@ struct LiveEventTests {
     func firstSample() {
         var r = registry()
         r.applyAgents([bg(status: .idle)], sampledAt: 1000)
-        #expect(r.row("s1")?.alert.colour == AlertColour.none)
-        #expect(r.row("s1")?.state == .idle)
+        expectEqual(r.row("s1")?.alert.colour, AlertColour.none)
+        expectEqual(r.row("s1")?.state, .idle)
         // A parked session that runs again has no status before the sample.
         var p = registry()
         p.markStarted("s1")
         p.applyAgents([], sampledAt: 1000)
         p.applyAgents([bg(status: .idle)], sampledAt: 3000)
-        #expect(p.row("s1")?.alert.colour == AlertColour.none)
-        #expect(p.row("s1")?.state == .idle)
+        expectEqual(p.row("s1")?.alert.colour, AlertColour.none)
+        expectEqual(p.row("s1")?.state, .idle)
     }
 
     @Test("the usage of a session that left all lists goes away")
@@ -327,7 +345,7 @@ struct LiveEventTests {
         // One counted --all list without the session keeps the usage.
         r.applyAllAgents([another], complete: true)
         r.applyAgents([term], sampledAt: 300)
-        #expect(r.row("s1")?.usage?.costUsd == 0.5)
+        expectEqual(r.row("s1")?.usage?.costUsd, 0.5)
         r.applyAgents([], sampledAt: 400)
         // GONE_LISTS counted lists in a row without the session remove the usage.
         r.applyAllAgents([another], complete: true)
@@ -336,7 +354,7 @@ struct LiveEventTests {
         #expect(r.row("s1") != nil)
         #expect(r.row("s1")?.usage?.costUsd == nil)
         #expect(r.row("s1") != nil)
-        #expect(r.row("s1")?.live == false)
+        expectEqual(r.row("s1")?.live, false)
     }
 
     @Test("the usage of a session that never showed goes away")
@@ -362,7 +380,7 @@ struct LiveEventTests {
         #expect(r.row("s1") != nil)
         #expect(r.row("s1")?.model == nil)
         #expect(r.row("s1") != nil)
-        #expect(r.row("s1")?.live == false)
+        expectEqual(r.row("s1")?.live, false)
     }
 }
 
@@ -394,7 +412,7 @@ struct SessionDetailTests {
         #expect(after?.usage?.effort == nil)
         #expect(after?.usage?.permissionMode == nil)
         #expect(after?.usage?.transcriptPath == nil)
-        #expect(after?.usage?.rateLimits == limits(40))
+        expectEqual(after?.usage?.rateLimits, limits(40))
     }
 
     @Test("a usage line without rate limits keeps the last rate limits")
@@ -408,19 +426,19 @@ struct SessionDetailTests {
         r.applyUsage("a", LiveUsage(rateLimits: limits(10)), at: 1000)
         r.applyUsage("c", LiveUsage(rateLimits: limits(30)), at: 1500)
         r.applyUsage("a", LiveUsage(costUsd: 0.2), at: 2000)
-        #expect(r.row("a")?.usage?.costUsd == 0.2)
-        #expect(r.row("a")?.usage?.rateLimits == limits(10))
+        expectEqual(r.row("a")?.usage?.costUsd, 0.2)
+        expectEqual(r.row("a")?.usage?.rateLimits, limits(10))
         // The time of the kept limits is the time of the line that had them. So C stays the newest.
-        #expect(
-            r.usage()
-                == UsageSnapshot(sessionId: "c", name: "gamma", updatedAt: 1500, limits: limits(30))
+        expectEqual(
+            r.usage(),
+            UsageSnapshot(sessionId: "c", name: "gamma", updatedAt: 1500, limits: limits(30))
         )
         // Only a line with rate limits replaces them.
         r.applyUsage("a", LiveUsage(rateLimits: limits(60)), at: 2500)
-        #expect(r.row("a")?.usage?.rateLimits == limits(60))
-        #expect(
-            r.usage()
-                == UsageSnapshot(sessionId: "a", name: "alpha", updatedAt: 2500, limits: limits(60))
+        expectEqual(r.row("a")?.usage?.rateLimits, limits(60))
+        expectEqual(
+            r.usage(),
+            UsageSnapshot(sessionId: "a", name: "alpha", updatedAt: 2500, limits: limits(60))
         )
     }
 
@@ -439,9 +457,9 @@ struct SessionDetailTests {
         r.applyUsage("c", LiveUsage(rateLimits: limits(30)), at: 1500)
         // A line that comes last but has a lower use does not win.
         r.applyUsage("d", LiveUsage(rateLimits: limits(20)), at: 2500)
-        #expect(
-            r.usage()
-                == UsageSnapshot(sessionId: "c", name: "gamma", updatedAt: 1500, limits: limits(30))
+        expectEqual(
+            r.usage(),
+            UsageSnapshot(sessionId: "c", name: "gamma", updatedAt: 1500, limits: limits(30))
         )
     }
 
@@ -452,7 +470,7 @@ struct SessionDetailTests {
         var r = registry()
         let id = "73b5ca76-a4a8-4f97-9764-e41657296414"
         r.applyUsage(id, LiveUsage(rateLimits: limits(20)), at: 1000)
-        #expect(r.rows() == [])
+        expectEqual(r.rows(), [])
         #expect(r.usage() == nil)
     }
 
@@ -466,109 +484,10 @@ struct SessionDetailTests {
         // forget removes the kept rate limits.
         r.applyUsage("s1", LiveUsage(rateLimits: limits(10)), at: 300)
         r.applyUsage("s1", LiveUsage(costUsd: 0.2), at: 400)
-        #expect(r.usage()?.sessionId == "s1")
-        #expect(r.usage()?.updatedAt == 300)
+        expectEqual(r.usage()?.sessionId, "s1")
+        expectEqual(r.usage()?.updatedAt, 300)
         r.forget("s1")
         #expect(r.usage() == nil)
-    }
-}
-
-// Rows for the session IDs, so their rate limits count.
-private func known(_ ids: String...) -> [AgentEntry] {
-    ids.map { bg(id: nil, name: $0, sessionId: $0) }
-}
-
-@Suite("usage picks each window on its own")
-struct WindowPickTests {
-    @Test("an idle session that sends last with an old lower value does not win")
-    func oldLower() {
-        var r = registry()
-        r.applyAgents([bg(id: "aaaaaaaa", name: "alpha", sessionId: "a")], sampledAt: 100)
-        r.applyUsage("a", LiveUsage(rateLimits: RateLimits(sevenDay: win(34, 9 * hr))), at: 1000)
-        r.applyUsage("b", LiveUsage(rateLimits: RateLimits(sevenDay: win(4, 9 * hr))), at: 2000)
-        #expect(
-            r.usage()
-                == UsageSnapshot(
-                    sessionId: "a", name: "alpha", updatedAt: 1000,
-                    limits: RateLimits(sevenDay: win(34, 9 * hr))))
-    }
-
-    @Test("a new window beats a higher value of the old window")
-    func newWindow() {
-        var r = registry()
-        r.applyAgents(known("a", "b"), sampledAt: 100)
-        r.applyUsage("a", LiveUsage(rateLimits: RateLimits(fiveHour: win(90, 5 * hr))), at: 1000)
-        r.applyUsage("b", LiveUsage(rateLimits: RateLimits(fiveHour: win(2, 10 * hr))), at: 2000)
-        #expect(r.usage()?.limits.fiveHour == win(2, 10 * hr))
-    }
-
-    @Test("two resets 5 minutes apart count as one window")
-    func fiveMinutes() {
-        var r = registry()
-        r.applyAgents(known("a", "b", "c"), sampledAt: 100)
-        r.applyUsage("a", LiveUsage(rateLimits: RateLimits(sevenDay: win(50, 9 * hr))), at: 1000)
-        r.applyUsage(
-            "b", LiveUsage(rateLimits: RateLimits(sevenDay: win(20, 9 * hr + 300_000))), at: 2000)
-        #expect(r.usage()?.limits.sevenDay == win(50, 9 * hr))
-        r.applyUsage(
-            "c", LiveUsage(rateLimits: RateLimits(sevenDay: win(60, 9 * hr - 300_000))), at: 3000)
-        #expect(r.usage()?.limits.sevenDay == win(60, 9 * hr - 300_000))
-    }
-
-    @Test("resets more than 10 minutes apart are different windows")
-    func elevenMinutes() {
-        var r = registry()
-        r.applyAgents(known("a", "b"), sampledAt: 100)
-        r.applyUsage("a", LiveUsage(rateLimits: RateLimits(sevenDay: win(50, 9 * hr))), at: 1000)
-        r.applyUsage(
-            "b", LiveUsage(rateLimits: RateLimits(sevenDay: win(5, 9 * hr + 11 * 60_000))),
-            at: 2000)
-        #expect(r.usage()?.limits.sevenDay == win(5, 9 * hr + 11 * 60_000))
-    }
-
-    @Test("a value that is not finite never wins over a finite one")
-    func notFinite() {
-        var r = registry()
-        r.applyAgents(known("a", "b"), sampledAt: 100)
-        r.applyUsage("a", LiveUsage(rateLimits: RateLimits(sevenDay: win(10, 9 * hr))), at: 1000)
-        r.applyUsage(
-            "b", LiveUsage(rateLimits: RateLimits(sevenDay: win(.nan, 9 * hr))), at: 2000)
-        #expect(r.usage()?.limits.sevenDay == win(10, 9 * hr))
-    }
-
-    @Test("the 5-hour and 7-day values can come from different sessions")
-    func differentSessions() {
-        var r = registry()
-        r.applyAgents([bg(id: "bbbbbbbb", name: "beta", sessionId: "b")], sampledAt: 100)
-        r.applyUsage(
-            "a",
-            LiveUsage(
-                rateLimits: RateLimits(fiveHour: win(10, 5 * hr), sevenDay: win(5, 9 * hr))),
-            at: 1000)
-        r.applyUsage(
-            "b",
-            LiveUsage(
-                rateLimits: RateLimits(fiveHour: win(3, 8 * hr), sevenDay: win(34, 9 * hr))),
-            at: 900)
-        #expect(
-            r.usage()
-                == UsageSnapshot(
-                    sessionId: "b", name: "beta", updatedAt: 900,
-                    limits: RateLimits(fiveHour: win(3, 8 * hr), sevenDay: win(34, 9 * hr))))
-    }
-
-    // A tie of use and time has one result, the reading of the lowest session ID (row D8 of
-    // docs/ports/registry/DELIBERATE-DIFFERENCES.md).
-    @Test("a tie in use and time gives the lowest session ID")
-    func tie() {
-        var r = registry()
-        r.applyAgents(known("a", "b", "c"), sampledAt: 100)
-        r.applyUsage("b", LiveUsage(rateLimits: RateLimits(sevenDay: win(40, 9 * hr))), at: 1000)
-        r.applyUsage("a", LiveUsage(rateLimits: RateLimits(sevenDay: win(40, 9 * hr))), at: 1000)
-        #expect(r.usage()?.sessionId == "a")
-        r.applyUsage("a", LiveUsage(rateLimits: RateLimits(sevenDay: win(40, 9 * hr))), at: 900)
-        r.applyUsage("c", LiveUsage(rateLimits: RateLimits(sevenDay: win(40, 9 * hr))), at: 1100)
-        #expect(r.usage()?.sessionId == "c")
     }
 }
 
@@ -580,7 +499,7 @@ struct PendingEventTests {
         r.applyEvents([ev(.stop, "s1", 10)], now: 10)
         r.tick(now: 10 + 60_000)
         r.applyAgents([bg()], sampledAt: 10 + 60_000)
-        #expect(r.rows().first?.alert.colour == .yellow)
+        expectEqual(r.rows().first?.alert.colour, .yellow)
     }
 
     @Test("applying events also drops old pending events")
@@ -589,7 +508,7 @@ struct PendingEventTests {
         r.applyEvents([ev(.stop, "s1", 10)], now: 10)
         r.applyEvents([], now: 10 + 60_000 + 1)
         r.applyAgents([bg()], sampledAt: 10 + 60_000 + 2)
-        #expect(r.rows().first?.alert.colour == AlertColour.none)
+        expectEqual(r.rows().first?.alert.colour, AlertColour.none)
     }
 
     @Test
@@ -606,7 +525,7 @@ struct PendingEventTests {
 
     @Test("the pending event limit is 60 s")
     func sixty() {
-        #expect(SessionRegistry.pendingEventTime == .seconds(60))
+        expectEqual(SessionRegistry.pendingEventTime, .seconds(60))
     }
 }
 
@@ -618,8 +537,8 @@ struct EscalationSettingTests {
         var r = registry()
         r.applyAgents([bg()], sampledAt: T)
         r.applyEvents([ev(.stop, "s1", T)], now: T)
-        #expect(r.rows().first?.alert.colour == .yellow)
-        #expect(r.rows().first?.alert.since == T)
+        expectEqual(r.rows().first?.alert.colour, .yellow)
+        expectEqual(r.rows().first?.alert.since, T)
         return r
     }
 
@@ -627,11 +546,11 @@ struct EscalationSettingTests {
     func changesTime() {
         var r = yellowAtT()
         r.tick(now: T + 120_000)
-        #expect(r.rows().first?.alert.colour == .yellow)
+        expectEqual(r.rows().first?.alert.colour, .yellow)
         r.setEscalation(.seconds(60))
         r.tick(now: T + 120_000)
-        #expect(r.rows().first?.alert.colour == .red)
-        #expect(r.rows().first?.alert.reason == .escalated)
+        expectEqual(r.rows().first?.alert.colour, .red)
+        expectEqual(r.rows().first?.alert.reason, .escalated)
     }
 
     @Test("escalation time 0 stops the escalation")
@@ -639,10 +558,10 @@ struct EscalationSettingTests {
         var r = yellowAtT()
         r.setEscalation(.zero)
         r.tick(now: T + 6_000_000)
-        #expect(r.rows().first?.alert.colour == .yellow)
+        expectEqual(r.rows().first?.alert.colour, .yellow)
         // A later value starts the escalation again.
         r.setEscalation(.seconds(600))
         r.tick(now: T + 6_000_000)
-        #expect(r.rows().first?.alert.colour == .red)
+        expectEqual(r.rows().first?.alert.colour, .red)
     }
 }

@@ -55,20 +55,20 @@ struct AppUsageModulesTests {
                 process(61, parent: 60, memory: 30, cpu: 0.5),
             ])
         let reading = await usage.read(at: .seconds(15), since: earlier)
-        #expect(reading.modules == [host, job])
+        expectEqual(reading.modules, [host, job])
         let sessions = try #require(reading.sessions)
-        #expect(sessions.top.map(\.row.name) == ["alpha"])
-        #expect(sessions.total.memory == mb(300))
+        expectEqual(sessions.top.map(\.row.name), ["alpha"])
+        expectEqual(sessions.total.memory, mb(300))
 
         var history = SampleHistory()
         history.add(earlier, app: appPID, terminals: [], modules: [host, job])
         history.add(reading.table, app: appPID, terminals: [], modules: reading.modules)
         let use = try #require(history.newest?.use)
-        #expect(use.modules.memory == mb(400))
+        expectEqual(use.modules.memory, mb(400))
         // 1 s of the host, 1 s of the job and 0.5 s of its hook in 10 s.
         #expect(abs(use.modules.cpu - 25) < 0.000_001)
-        #expect(use.moduleCount == 1)
-        #expect(use.jobCount == 1)
-        #expect(use.largestModule == ModuleProcessUse(name: "Ideas", memory: mb(120)))
+        expectEqual(use.moduleCount, 1)
+        expectEqual(use.jobCount, 1)
+        expectEqual(use.largestModule, ModuleProcessUse(name: "Ideas", memory: mb(120)))
     }
 }

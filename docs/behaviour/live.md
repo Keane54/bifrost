@@ -17,17 +17,15 @@ socket is `<test home>/.bifrost/live.sock`.
 The code is in `BifrostLive/Model` (`LiveLine.swift`, `HTTPRequestParser.swift`,
 `PluginText.swift`, `LiveNotice.swift`), `BifrostLive/Services` (`LiveServer.swift`,
 `LiveControl.swift`, `LiveLog.swift`, `PluginCLI.swift`, `SerialLock.swift`, `LiveRetry.swift`),
-`BifrostSessions/Services` (`ClaudeVersion.swift`, which the ticket jobs use as well) and
-`BifrostFoundation/Services` (`UnixSocketListener.swift`, `SocketProbe.swift`). The Settings
-section, the model behind it and the Setup dialog are in `BifrostSettings/UI`
-(`LiveSection.swift`, `LiveModel.swift`, `SetupDialog.swift`). Where the native app deliberately
-differs from the Electron app, `docs/ports/live/DELIBERATE-DIFFERENCES.md` explains how and why.
+`BifrostFoundation/Services` (`ClaudeVersion.swift`, which the ticket jobs use as well,
+`UnixSocketListener.swift` and `SocketProbe.swift`). The Settings section, the model behind it and
+the Setup dialog are in `BifrostSettings/UI` (`LiveSection.swift`, `LiveModel.swift`,
+`SetupDialog.swift`). Where the native app deliberately differs from the Electron app,
+`docs/ports/live/DELIBERATE-DIFFERENCES.md` explains how and why.
 
 Further down, "Live details in Settings" covers what you see and press in Settings, "The warning
 dot" covers the small square on the Settings button when something needs attention, and "The
-Setup dialog" covers the panel of the first start. The last sections cover the clean-up that
-comes with Live details: taking the old hook install out of Claude Code's settings file, and
-removing the files the old hooks left in `~/.bifrost`.
+Setup dialog" covers the panel of the first start.
 
 ## The lines of the mod
 
@@ -56,6 +54,7 @@ line only loses that field.
 | `turn.complete` | `reason` `error` | StopFailure |
 | `stop.failure` | `error` | StopFailure, with the error for the Event log |
 | `usage` | see below | a usage line |
+| `doing` | `now` | what the session does (see "What a session does" below) |
 
 The mod sends `turn.start`, `turn.complete`, `ask` and `tool.done` only for the main agent, so a
 subagent's turns and tools never put the row back to work while the session still waits on you,
@@ -102,6 +101,53 @@ The rest of the line rules:
   time with a fraction gives the whole millisecond towards zero.
 - A lone surrogate in a JSON text becomes U+FFFD, and the line stays (L1). This step can go once
   the mod of phase 4d cuts its texts on Character boundaries.
+
+## What a session does
+
+The state events say when a turn starts and ends. The field `now` says what's going on in between:
+the running tool and since when, the question or the command that waits for you, the agents, and the
+commands in the background. A `doing` line has nothing else, and `turn.start`, `turn.complete` and
+`ask` have it too.
+
+- `now` is whole each time, so a line that got lost, or a Bifrost that opened late, is put right by
+  the next one. One goes out at each change, at most every 2 s when only the running tool changed,
+  and every 30 s in any case.
+- The mod must never slow a session down or break it. It waits for nothing but the session itself, a
+  fault of its own stays inside its hook, only one `doing` line is on its way at a time, and a line
+  stays below the server's limit by leaving out the agents' answers first and then the ended agents.
+- A prompt names its command only while exactly one is undecided. The mod counts the calls that
+  Claude Code says to ask about, from there until they run or end, as Claude Code itself says
+  nothing when a second prompt opens or when one of two is answered.
+- An agent has ended when its report comes, or at the end of its turn for a workflow's agent or a
+  teammate, which send no report. The mod also asks Claude Code for its own list of agents: at the
+  start, a moment after an agent starts or ends, and once a minute while one runs. So a missed end
+  is put right, and an agent that the list doesn't have any more is one that nobody has news of. It
+  shows as such, and nothing waits for it.
+- A login with Claude Code's own guard (a Team or Enterprise plan, or a managed Mac) skips the
+  `classic` hooks. A prompt still comes up there, from `session.state`. A background command only
+  shows in the turn that started it, and an error has no reason.
+- Every text is masked and then cut as it's parsed (`ActivityText`), so nothing after the parser
+  ever has it as it came. The mask takes the known forms of tokens, and in a command also what
+  follows a name such as `PASSWORD=`, `--token` or `Authorization:` and the password in a URL. It
+  can't know every secret.
+- All of it stays in memory. It isn't saved, and it doesn't go to the Event log.
+
+## How much of the limits is left
+
+The mod also gives every session one tool, `limits_left`, so an agent can look before it starts
+several agents or hours of work, and can answer you when you ask. It says how much of the 5-hour and
+the 7-day limit is used and when each resets, or "not known". It never says a cost, anything about
+extra usage or a spend limit, or what to do about it.
+
+- The numbers are the ones Claude Code has from its last answer (`$.session.usage()`), so they can
+  be a little older than the ones in the Usage HUD. A plan with only one of the two limits gets one.
+- The mod answers the call itself in `tool.call`, so no permission prompt comes up, in manual and
+  plan mode as well. Nothing about it goes to Bifrost, and it works with Bifrost closed.
+- It waits behind Claude Code's tool search, so a session that never asks only pays for its name.
+- A pull request's round hasn't got it. Its `--restricted` loads none of the plugins you've turned
+  on, this one included, and Bifrost only hands it the one with its skills (`PRSessionArgs`). That's
+  what keeps it out, as `--tools` doesn't close the list for the tools of a plugin that's loaded.
+- A Claude Code that doesn't take the tool goes on without it.
 
 ## Who sent a prompt
 
@@ -229,7 +275,8 @@ removes a socket that belongs to another program.
   never floods the log.
 - A failure of the listener closes the server, removes the socket file and logs one line,
   `Live details: server error. <text>`. It ends a start that's running, as a stop does, and that
-  start gives the error. A new start straight after the failure listens again.
+  start gives the error. A new start straight after the failure listens again. The model of the
+  settings hears of it at once, so the warning shows and its reads listen again (below).
 
 A start that can't listen gives one of these reasons, which the Live details status and the log
 show:
@@ -252,14 +299,21 @@ the mod sends one simple request.
 
 ## The version check
 
-Live details needs Claude Code 2.1.290 or later (`ClaudeVersionCheck.liveMinimum`), so before it
-installs the mod Bifrost asks Claude Code for its version. A feature passes its own minimum to the
-check, and Bifrost as a whole needs 2.1.299 or later (`ClaudeVersionCheck.appMinimum`), which is
-the version that Settings warns about.
+Live details needs Claude Code 2.1.329 or later (`ClaudeVersionCheck.liveMinimum`), so before it
+installs or updates the mod Bifrost asks Claude Code for its version. That's the first version with
+every event the mod hooks, as `tool.run`, `session.state` and `agent.report` came last. Claude Code
+checks the names when it loads the mod and refuses the whole file for one it doesn't know, so with
+an older version nothing would arrive at all. `scripts/test-live-mod.ts` has the list of names that
+version knows and fails when the mod hooks another, so a new event always means a look at the
+number.
+
+A feature passes its own minimum to the check, and Bifrost as a whole needs 2.1.299 or later
+(`ClaudeVersionCheck.appMinimum`), which is the version that Settings warns about. In between the
+two, everything but the new Live details works.
 
 - The check runs `claude --version` with a 5 s limit and takes the number right before
   ` (Claude Code)` in the output, which is three groups of ASCII digits joined by dots, such as
-  `2.1.290` in `2.1.290 (Claude Code)`. Any other number is left alone, because a wrapper of your
+  `2.1.329` in `2.1.329 (Claude Code)`. Any other number is left alone, because a wrapper of your
   own around claude can print another program's version first.
 - A version manager can pick a claude by the folder, so a job that depends on the version runs the
   check in its own folder.
@@ -363,8 +417,8 @@ call keeps the app's own env, so the session list stays the real one.
 ## One change at a time
 
 The Live details and skills actions, and their starts, share one lock (`SerialLock`). Two changes
-at the same time could both edit the user's Claude Code settings or pick the same backup name, so
-only one change runs at a time.
+at the same time could both change the plugins of Claude Code or the same folder in `~/.bifrost`,
+so only one change runs at a time.
 
 - A change that comes while another change runs fails at once with
   `Another change is still running. Try again in a moment.`, and its work doesn't run.
@@ -395,19 +449,25 @@ one plugin change runs at a time, and every sync or removal of the mod folder ha
 
 When the app starts, the control runs one start in the lock:
 
-1. It removes the old hook data from `~/.bifrost` (see "The old hook data" below).
-2. With `BIFROST_LIVE_LISTEN=1`, which only a development app with a test home honours (for a
+1. With `BIFROST_LIVE_LISTEN=1`, which only a development app with a test home honours (for a
    test by hand; the smoke test installs Live details through the test port instead), it listens
    at once and does nothing else.
-3. Otherwise it reads the plugin list. With the plugin on, it syncs the mod folder from the app,
-   then listens. A failed copy still listens, because the old mod files still send lines.
-4. When the plugin list can't be read, the plugin state is unknown, so it listens only when the
+2. Otherwise it reads the plugin list. With the plugin on, it checks the version of Claude Code,
+   syncs the mod folder from the app, then listens. A failed copy still listens, because the old mod
+   files still send lines.
+3. When the plugin list can't be read, the plugin state is unknown, so it listens only when the
    mod's manifest (`~/.bifrost/mod/.claude-plugin/plugin.json`) exists.
+
+With a Claude Code that's too old for the mod, the start leaves the mod folder alone and listens, so
+the mod of an earlier Bifrost that works there goes on working. It does the same when the version
+can't be read, because the earlier mod works with a newer Claude Code too, while the new one goes
+silent with an older one. The first start after Claude Code has been updated copies the new mod by
+itself.
 
 A failed read or copy writes a line to the log, and the app goes on. The result of the listen
 only goes to the server's own log line for now. A stop at the quit cancels the start: a start
-that a stop came before does nothing at all, not even the clean-up, and a start that a stop
-cancelled never listens. With no claude, the app makes no Live details control.
+that a stop came before does nothing at all, and a start that a stop cancelled never listens.
+With no claude, the app makes no Live details control.
 
 ### The actions
 
@@ -417,21 +477,20 @@ closed section, ends an action the same way, but only before its first plugin wr
 `claude plugin` write has run, the plugin state has changed, so the action runs to its end and
 only the quit stops it. Each refusal comes before the step that would change something.
 
-- **Install** refuses a Claude Code older than 2.1.290, and a marketplace called `bifrost-local`
-  at another path, which belongs to another program. Then it removes an old hook install, syncs
-  the mod folder, adds the marketplace (unless it's already Bifrost's), installs the plugin,
-  turns it on if the install left it off, and listens.
-- **Turn on** refuses an old Claude Code and a plugin that isn't installed, then removes an old
-  hook install, syncs the mod folder, turns the plugin on and listens.
+- **Install** refuses a Claude Code older than 2.1.329, and a marketplace called `bifrost-local`
+  at another path, which belongs to another program. Then it syncs the mod folder, adds the
+  marketplace (unless it's already Bifrost's), installs the plugin, turns it on if the install
+  left it off, and listens.
+- **Turn on** refuses an old Claude Code and a plugin that isn't installed, then syncs the mod
+  folder, turns the plugin on and listens.
 - **Turn off** stops the server first, because the server is the switch that acts at once, then
   turns the plugin off.
 - **Remove** stops the server first, uninstalls the plugin, removes the marketplace only when it's
-  Bifrost's (never one with another path), removes the mod folder, and removes the old hook
-  install last.
+  Bifrost's (never one with another path), and removes the mod folder.
 - Turn off and Remove end the live flag of every row straight after the stop, so no line can
   arrive after the change and the status shows 0 live sessions at once.
-- Settings that Bifrost can't read stop Install and Turn on before any change. Remove still does
-  its plugin steps and fails at the end, so the user sees why the old hooks can stay.
+- No action reads or writes Claude Code's own settings file, `~/.claude/settings.json`. Only the
+  `claude plugin` commands change what Claude Code has.
 
 Sessions that run already pick up a change after `/reload-plugins` or a restart
 (`LiveTexts.reloadNote`).
@@ -439,58 +498,76 @@ Sessions that run already pick up a change after `/reload-plugins` or a restart
 | When | The message |
 | --- | --- |
 | No claude | `claude was not found.` |
-| Claude Code is too old | `Live details needs Claude Code 2.1.290 or later. This Mac has <version>.`, or `... Bifrost couldn't read the version of Claude Code.` with no version, or `... claude was not found.` when it didn't start |
+| Claude Code is too old | `Live details needs Claude Code 2.1.329 or later. This Mac has <version>.`, or `... Bifrost couldn't read the version of Claude Code.` with no version, or `... claude was not found.` when it didn't start |
 | Turn on with no plugin | `Live details is not installed.` |
 | Another program's marketplace | `A marketplace with the name bifrost-local already exists at <path or source>. Bifrost did not change it.` |
-| Settings that can't be read, before any change | `Bifrost can't read ~/.claude/settings.json, so it didn't change anything. <reason>` |
-| Settings that can't be read, at the end of Remove | `Bifrost can't read ~/.claude/settings.json, so it didn't remove the old hooks. <reason>` |
-| The removal of the old install, or a copy or removal of the mod folder, failed | the text of that failure |
+| A copy or removal of the mod folder failed | the text of that failure |
 | Another change runs | `Another change is still running. Try again in a moment.` |
 
 ### The status
 
-The status read waits for the start but takes no lock. It reads the plugin list, the mod folder,
-the settings and the version at the same time, then the server and the live count:
+The status read waits for the start but takes no lock. It reads the plugin list, the mod folder
+and the version at the same time, then the server and the live count. When the plugin is on and the
+server doesn't listen, because its start was refused or it failed later, the read makes it listen
+first, so every read is a new try. After Turn off or Remove it doesn't.
 
 - `plugin`: `not-installed`, `enabled`, `disabled`, or `unknown` when the list can't be read.
 - `modCurrent`: the mod folder has the app's bytes, and the plugin reads that folder (or the list
   names no folder).
-- `oldInstall`: the settings still have the old hook install.
 - `listening`, `liveSessions` (rows that are live and not parked), `claudeVersion` and
-  `versionOk`.
-- `error`: the texts of a failed plugin list, a settings file that can't be read and a server that
-  doesn't listen, joined with a space. A linked `~/.bifrost` shows its folder check text here.
+  `versionOk`. The state line doesn't wait for the next read to show how many sessions send: it
+  takes the count of now.
+- `error`: the texts of a failed plugin list, a plugin that Claude Code couldn't load and a server
+  that doesn't listen, joined with a space. A linked `~/.bifrost` shows its folder check text here.
 
 ## Live details in Settings
 
 The Live details section of Settings is where you see whether the plugin is working and where you
-install, turn on, turn off or remove it. It reads everything through the control, and the texts
-match the Electron app word for word.
+install, turn on, turn off or remove it. It reads everything through the control.
 
 At the top is one state line, worked out from the status (`LiveNotice`):
 
 | State | The line |
 | --- | --- |
 | No status read yet | `Checking Live details...` |
-| Not installed | `Not installed.`, with the dim line "Without Live details, Bifrost still lists your sessions and shows their boxes from the session list, a little later, but with no model, context % or cost. You can turn it on later in Settings > Sessions." |
+| Not installed | `Not installed.`, with the dim line "Without Live details, alerts come a little later and there is no model, context or cost. Can be turned on later in Settings > Sessions." |
 | Off | `Off.` |
 | On, listening, with the app's files | `On. 1 session is sending live details.` or `On. <n> sessions are sending live details.` |
 | The list can't be read | the status error, else `Bifrost couldn't check Live details.` |
 | On, but no listener | the status error, else `Live details is on, but Bifrost isn't receiving it. Try Turn off, then Turn on.` |
-| On, with other files | `Live details uses files that don't match this Bifrost. Remove it, then install it again.` |
+| On, with the app's files, but Claude Code is too old for them | `Live details needs Claude Code 2.1.329 or later.` |
+| On, with the files of an earlier Bifrost, and Claude Code is too old for the app's or its version can't be read | the same as On |
+| On, with other files and a new enough Claude Code | `Live details uses files that don't match this Bifrost. Restart Bifrost, or remove it and install it again.` |
+| On, but Claude Code couldn't load the plugin | `Claude Code couldn't load the plugin.`, then the errors of the plugin list |
+
+So with a Claude Code between 2.1.299 and 2.1.329, what you see depends on the mod that's there:
+
+- After an update from an earlier Bifrost, Live details goes on working with the earlier mod. The
+  section says "On." with the number of sessions, and the note below names the version it needs.
+- With the new mod already there, from a development build or because Claude Code went back to an
+  older version, nothing arrives and the section says which version it needs. Updating Claude Code
+  is the way back, and the next session you start then sends its details. Remove won't help, as
+  Install needs the same version.
+- With no mod yet, the section says "Not installed." with the note, and Install refuses with the
+  version it needs and the one this Mac has.
+
+If you update Claude Code while Bifrost runs, the earlier mod stays until the next start, which is
+why the line about other files starts with a restart.
 
 Under the line come the buttons for that state (`LiveRules.actions`): Install when it isn't
 installed, Turn on and Remove when it's off, Turn off and Remove when it's on, all three when it's
-on with a problem, and Try again when the state can't be read. Try again just reads the status
-again. The buttons are greyed out while an action or a read of the section runs.
+on with a problem, and Try again when the state can't be read. Turn on refuses an older Claude Code,
+so it isn't there for a Live details that's on with one. Try again just reads the status again,
+which also makes a server that should listen try once more. The buttons are greyed out while an
+action or a read of this section or of Skills runs, as only one change runs at a time.
 
 - **Install** doesn't install straight away. It first shows "Install makes these changes:" and a
-  numbered list of the steps: the removal of Bifrost's old hooks (only when the settings still
-  have them), the copy of the plugin files to `~/.bifrost/mod`, and the marketplace and plugin
-  install. A second Install under the list runs it, and Cancel goes back to the buttons.
+  numbered list of the two steps: the copy of the plugin files to `~/.bifrost/mod`, and the
+  marketplace and plugin install. A second Install under the list runs it, and Cancel goes back to
+  the buttons.
 - **Remove** asks first, with Bifrost's confirm dialog over the window: "Remove Live details",
-  "Bifrost turns off Live details, removes the plugin and the folder ~/.bifrost/mod, and removes
-  any old Bifrost hooks (with a backup first).", and a Remove button. Cancel changes nothing.
+  "Bifrost turns off Live details, and removes the plugin and the folder ~/.bifrost/mod.", and a
+  Remove button. Cancel changes nothing.
   Without a confirm dialog, which only happens in a test, Remove is greyed out.
 - A good Install or Turn on adds the reload note ("Sessions that run now get the change after
   /reload-plugins or a restart."), which stays until the next action.
@@ -498,14 +575,13 @@ again. The buttons are greyed out while an action or a read of the section runs.
   failed, and then shows its text in an error line with a close button. The error, and the list of
   Install steps, go away when you close them or when Settings closes.
 
-Two more notes can show under the buttons: "Bifrost found its old hooks in ~/.claude/settings.json.
-Install or Turn on removes them first and saves a backup." while the old hook install is there, and
-"Live details needs Claude Code 2.1.290 or later." when the installed Claude Code is too old for
-Live details. Below the top part, the section shows "Claude Code <version>" (or "Checking Claude
-Code..." until the check ends) and the general version notice when there is one: "Claude Code
-<version> is older than 2.1.299, which Bifrost needs. Update Claude Code.", "Bifrost couldn't read
-the version of Claude Code." when claude ran and gave no version, or "Bifrost can't find Claude
-Code. Check that the claude command works in a terminal." when there's none.
+One more note can show under the buttons: "Live details needs Claude Code 2.1.329 or later." when
+the installed Claude Code is too old for Live details and the state line doesn't say so already.
+Below the top part, the section shows "Claude Code <version>" (or "Checking Claude Code..." until
+the check ends) and the general version notice when there is one: "Claude Code <version> is older
+than 2.1.299, which Bifrost needs. Update Claude Code.", "Bifrost couldn't read the version of
+Claude Code." when claude ran and gave no version, or "Bifrost can't find Claude Code. Check that
+the claude command works in a terminal." when there's none.
 
 The section reads its status, with the buttons greyed out, once each time you open Settings: the
 first time it shows. Going to another section and back doesn't run `claude plugin list` again, and
@@ -534,12 +610,10 @@ line, the button labels and the Claude Code line.
 
 When something about Live details or Claude Code needs your attention, the gear at the bottom of the
 side bar gets a small white square at its top right, and Sessions in Settings has a mark beside its
-name. The gear's tooltip then says "Settings - something needs your attention", and a screen reader
-hears the same text as the button's hint. The dot shows when any of these is true
-(`LiveRules.hasWarning`):
+name. The gear's tooltip then says "Settings - requires attention", and a screen reader hears the
+same text as the button's hint. The dot shows when any of these is true (`LiveRules.hasWarning`):
 
-- the state line shows a problem (the three problem rows above);
-- the old hook install is still in the settings;
+- the state line shows a problem (the five problem rows above);
 - the general version notice shows;
 - the plugin is installed, on or off, and Claude Code is too old for Live details. A plugin that
   isn't installed doesn't count, because leaving Live details out is your choice.
@@ -605,15 +679,15 @@ With a test home it never opens by itself unless the environment has `BIFROST_TE
 ### What it shows
 
 The title is "Welcome to Bifrost" at the first start, and "Get started with Bifrost" when you open
-the panel from Settings or already use Bifrost, and everything else is the same. Under it is "Make
-the most of Bifrost with these optional features. You can change them at any time in Settings.",
-then a row for each feature, and Done at the bottom.
+the panel from Settings or already use Bifrost, and everything else is the same. Under it is
+"Optional features. Can be changed in Settings at any time.", then a row for each feature, and Done
+at the bottom.
 
 | Row | Its text | The part that opens |
 | --- | --- | --- |
-| Live details | "See when Claude finishes or needs your attention, alongside live model, context usage and cost information." | What this changes: the numbered Install steps of Live details |
-| Bifrost skills | "Give Claude additional skills for reviewing pull requests, resolving comments, refining plans and handing over sessions." | What this changes: the two Install steps of the skills |
-| Account usage | "Track your Claude plan usage across all your devices, even when you have no active sessions.", with the dim line "Uses your existing Claude Code credentials from Keychain. macOS may ask for permission." always under it | How this works: what the token is used for, how often, what Allow and Always Allow mean when macOS asks, and where the values come from when it's off |
+| Live details | "Alerts as they happen, with model, context and cost." | What this changes: the numbered Install steps of Live details |
+| Bifrost skills | "Skills for reviews, comments, plans and handing over sessions." | What this changes: the two Install steps of the skills |
+| Account usage | "Plan usage from all your devices, even with no active sessions.", with the dim line "Uses your existing Claude Code credentials from Keychain. macOS may ask for permission." always under it | How this works: what the token is used for, how often, what Allow and Always Allow mean when macOS asks, and where the values come from when it's off |
 
 The control at the right of a row shows its state, so there's no "On." or "Off." beside it:
 
@@ -683,7 +757,7 @@ changes something:
   forged line can't make Bifrost remove a worktree that another session uses. `claude rm` keeps
   a worktree with unpushed commits or changes on its own.
 - **Take control** needs the session list to agree that the session doesn't work: a session that
-  the list shows as busy is refused as working, and one that it shows waiting on a prompt is
+  the list shows as busy is refused, and one that it shows waiting on a prompt is
   refused as having an open prompt. So a forged `turn.complete`, which gives a yellow box, can
   never make Bifrost send SIGTERM to a Claude Code that works. In the moments after a start, when
   the entry has no pid yet, a line makes no Take control either: there's no process to signal,
@@ -709,110 +783,3 @@ What a forged line can still change is what the rows show:
   line whose windows all fail keeps the last good ones.
 - The lines of session IDs that no row has are bounded: at most 1,000 events wait for a session
   to show, and at most 256 such session IDs keep any line data. The oldest goes first.
-
-## The edit of the Claude Code settings file
-
-Before the mod, Bifrost followed sessions through hooks. That old hook install put a hook entry
-for ten events into `~/.claude/settings.json` and swapped the user's status line for a wrapper
-script. The mod does that job now, so the only edit Bifrost still makes to Claude Code's settings
-is to take the old install back out. Install and Turn on of Live details do it first, and Remove
-does it last.
-
-The settings file belongs to the user, so the edit is careful in two ways: it changes nothing but
-Bifrost's own entries, and it never leaves the file half written or writes over a change that
-Claude Code made in the meantime. `ClaudeSettingsDocument` (in `BifrostSessions/Model/Integration`)
-holds the file, `SettingsPlan` next to it decides what goes, and `ClaudeSettingsFile` (in
-`BifrostSessions/Services/Integration`) reads and writes it.
-
-What the edit removes:
-
-- Every hook whose `command` is `~/.bifrost/bin/bifrost-hook`, under any event and any matcher.
-  An entry that also holds the user's hooks keeps them, in their order. An entry with no hooks
-  left goes, an event with no entries left goes, and `hooks` itself goes once the removal has
-  emptied it. An event that had no Bifrost hook stays exactly as it was, even an empty list.
-- The wrapper, which is a `statusLine` whose `command` is `~/.bifrost/bin/bifrost-statusline`.
-  The user's original status line, which the old install saved in
-  `~/.bifrost/statusline-original.json`, takes its place. When that file holds `null`, the user
-  had no status line, so the key goes.
-- A value of an unexpected type, such as a `hooks` that's a string or an entry that's a number,
-  stays as it is. A command is compared by its value, so `~\/.bifrost\/bin\/bifrost-hook` with
-  escaped slashes still counts as Bifrost's hook.
-
-How the file is read and written:
-
-- A missing file counts as an empty object, so there's nothing to remove and nothing is written.
-  A file with no Bifrost entry isn't touched either, and gets no backup.
-- The file has to be UTF-8 JSON with an object at the top, or Bifrost refuses and changes nothing.
-  A byte order mark at the start is skipped, and the new text has none. Bifrost also refuses
-  anything that isn't a regular file (a folder, or a FIFO, which it never waits on), a file over
-  4 MB, and more than 64 levels of nesting. A real settings file has a few kilobytes and about
-  seven levels.
-- Every key keeps its place, every number keeps its exact text (`1.0` stays `1.0`), and every
-  string keeps its escapes. A key that appears twice keeps its first place and its last value,
-  which is how Claude Code reads it too. The new text has two spaces of indent for each level and
-  ends with a newline.
-- The write goes through the real path of the file that the read opened, which Bifrost takes from
-  the open file itself, so when `settings.json` is a symbolic link, the link stays and its target
-  gets the new text. If the system can't give that path, Bifrost refuses rather than write beside
-  the link, and when the path is too long for the system the message says
-  `Cannot check <path>: File name too long.` The new text first goes to a temporary file with a
-  unique name in the same folder, with the old file's permissions and a full sync, and only then
-  replaces the file in one rename.
-- Before that rename, a backup of the exact old bytes goes to
-  `~/.bifrost/backups/settings-<UTC time>.json`, for example `settings-20261104T153000Z.json`,
-  with mode 0600. When the name is taken, even by a link, the backup gets `-1`, `-2` and so on,
-  and an existing backup is never written over. A new `backups` folder, or a new `~/.bifrost`,
-  gets mode 0700.
-- Just before the rename, Bifrost reads the file again. If it changed since the first read,
-  because Claude Code wrote it for example, the edit stops, removes its temporary file and leaves
-  the file as the other program wrote it. The backup stays. Claude Code doesn't lock the file, so
-  a very short window between that check and the rename remains.
-- Bifrost only reads the saved original when the status line is the wrapper, so a removal of
-  hooks alone never depends on it. It reads it the same way as the settings file, so a byte order
-  mark at the start is skipped there too. When the status line is the wrapper but the saved
-  original is missing or unusable, Bifrost refuses rather than delete the user's status line, and
-  names the newest backup so the user can restore it by hand. A folder or a FIFO at the path of
-  the saved original stops that edit too, with the "not a regular file" message. The saved
-  original itself is never removed.
-
-`ClaudeSettingsFile.oldInstall` only reads. It says whether the file still has a Bifrost entry,
-or gives the refusal when the file can't be read.
-
-The refusals:
-
-| When | The message |
-| --- | --- |
-| The file isn't UTF-8 or isn't JSON | `The file <path> is not valid JSON (or not valid UTF-8). Bifrost did not change it.` |
-| The top value isn't an object | `Unexpected type in <path>. Expect a JSON object. Bifrost did not change it.` |
-| More than 64 levels | `The file <path> has more than 64 levels of nested values. Bifrost did not change it.` |
-| Over 4 MB | `The file <path> is larger than 4 MB. Bifrost did not change it.` |
-| Not a regular file | `<path> is not a regular file. Bifrost did not change it.` |
-| The file changed during the edit | `The file <path> changed while Bifrost worked. Bifrost did not change it. Try again.` |
-| The wrapper with no usable saved original | `Bifrost cannot find your original statusLine setting. Restore it from the newest backup: <backup>.`, where `<backup>` is the path of the newest backup, or `no backup found` |
-| A system call failed | `<action> <path>: <reason>.`, for example `Cannot save <path>: Permission denied.` |
-
-`ClaudeSettingsDocumentTests` and `SettingsPlanTests` cover the rules, and
-`ClaudeSettingsFileTests` covers the file, including the hostile cases: a link at the path, a
-FIFO, a folder, a huge file, a change during the edit, and folders that refuse a write.
-
-## The old hook data
-
-The old hooks and the old app also left files in `~/.bifrost`: the `active` file and the `events`
-and `sessions` folders. Nothing else removes them, so the app does it once at start.
-`OldHookData` (in `BifrostSessions/Services/Integration`) does the work.
-
-- `active`, `events` and `sessions` always go, and a missing one is fine.
-- `bin` holds the scripts that the old hook entries run, so it only goes when no such entry is
-  left. When the settings still have one, or Bifrost can't read them to be sure, `bin` stays
-  (`ClaudeSettingsFile.keepOldScripts`), because without it anyone who still has the wrapper
-  would lose their status line.
-- `mod`, `live.sock`, `live.lock`, `statusline-original.json` and `backups` are never touched.
-- When `~/.bifrost` is itself a link, the clean-up removes nothing, because a linked dot folder
-  stays refused (user decision, 2026-11-17).
-- The Live details control runs this clean-up at the start of the app, in the lock, before its
-  start rule. A failure never stops the start.
-- A link goes as a link, and the folder it points to keeps its files.
-- When one item can't be removed, the log says so and the others still go. The next start tries
-  again.
-
-`OldHookDataTests` covers these rules.

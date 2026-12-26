@@ -34,7 +34,7 @@ struct CITipTests {
     // MARK: - The pull request
 
     @Test func aFailedJobOfYoursCounts() throws {
-        #expect(jobs(try Self.head([try Self.check()])) == ["test"])
+        expectEqual(jobs(try Self.head([try Self.check()])), ["test"])
         #expect(CITip.jobs(try Self.head([try Self.check()]), account: nil).isEmpty)
         #expect(jobs(try Self.head([try Self.check()], author: "user-b")).isEmpty)
     }
@@ -58,7 +58,7 @@ struct CITipTests {
         let optional = try Self.check("lint", need: .notRequired)
         let required = try Self.check("test", .passed, job: 2)
         #expect(jobs(try Self.head([optional, required])).isEmpty)
-        #expect(jobs(try Self.head([optional])) == ["lint"])
+        expectEqual(jobs(try Self.head([optional])), ["lint"])
         #expect(jobs(try Self.head([try Self.check(need: .notKnown)])).isEmpty)
     }
 
@@ -100,23 +100,23 @@ struct CITipTests {
     @Test func itCountsTheFailuresInARow() throws {
         let failed = [try Self.check()]
         let passed = [try Self.check("test", .passed)]
-        #expect(try count([failed]) == 1)
-        #expect(try count([failed, failed, failed]) == 3)
-        #expect(try count([failed, failed, passed, failed, failed]) == 2)
-        #expect(try count([failed, [try Self.check("test", .running)], failed]) == 1)
-        #expect(try count([failed, [try Self.check("test", .failed("CANCELLED"))], failed]) == 1)
+        try expectEqual(count([failed]), 1)
+        try expectEqual(count([failed, failed, failed]), 3)
+        try expectEqual(count([failed, failed, passed, failed, failed]), 2)
+        try expectEqual(count([failed, [try Self.check("test", .running)], failed]), 1)
+        try expectEqual(count([failed, [try Self.check("test", .failed("CANCELLED"))], failed]), 1)
         // Pushed together with the next one, so nothing ran on it, or only another job.
-        #expect(try count([failed, [], failed, [try Self.check("lint")], failed]) == 3)
+        try expectEqual(count([failed, [], failed, [try Self.check("lint")], failed]), 3)
         // Bifrost couldn't read what ran there.
-        #expect(try count([failed, nil, failed]) == 1)
+        try expectEqual(count([failed, nil, failed]), 1)
     }
 
     @Test func commitsThatEndAtAnotherHeadSayNothing() throws {
         let commits = try ["1", "2", "3"].map {
             CommitChecks(commit: try R.commit($0), checks: [try Self.check()])
         }
-        #expect(CITip.failures(of: ["test"], in: commits, head: try R.commit("c")) == 0)
-        #expect(CITip.failures(of: ["test"], in: [], head: try R.commit("c")) == 0)
+        expectEqual(CITip.failures(of: ["test"], in: commits, head: try R.commit("c")), 0)
+        expectEqual(CITip.failures(of: ["test"], in: [], head: try R.commit("c")), 0)
     }
 
     // MARK: - The read
@@ -132,12 +132,13 @@ struct CITipTests {
     }
 
     private func answer(
-        _ commits: [[String: Any]], errors: [[String: Any]] = []
-    ) throws -> Result<[CommitChecks], GitHubError> {
-        let pull: [String: Any] = ["commits": ["nodes": commits]]
+        _ commits: [[String: Any]], target: Any? = nil, errors: [[String: Any]] = []
+    ) throws -> Result<CommitChecksQuery.Answer, GitHubError> {
+        var repository: [String: Any] = ["pullRequest": ["commits": ["nodes": commits]]]
+        if let target { repository["ref"] = target }
         return CommitChecksQuery.decode(
             try JSONSerialization.data(withJSONObject: [
-                "data": ["repository": ["pullRequest": pull]], "errors": errors,
+                "data": ["repository": repository], "errors": errors,
             ]))
     }
 
@@ -152,10 +153,35 @@ struct CITipTests {
         let commits = try answer([
             commit("1", [run, ["__typename": "StatusContext"]]), commit("2", nil),
             commit("3", [run], more: true), commit("4", [["__typename": "CheckRun"], 7]),
-        ]).get()
-        #expect(commits.map(\.isWhole) == [true, true, false, false])
+        ]).get().commits
+        expectEqual(commits.map(\.isWhole), [true, true, false, false])
         #expect(commits[0].checks.map(\.name) == ["test"] && commits[1].checks.isEmpty)
-        #expect(HeadChecks(checks: commits[0].checks).failedJobs.count == 1)
+        expectEqual(HeadChecks(checks: commits[0].checks).failedJobs.count, 1)
+    }
+
+    // Only a round asks about the target. The window's answer has no room for an error about it.
+    @MainActor
+    @Test func onlyARoundAsksAboutTheTarget() async throws {
+        let pr = try R.key("owner-a/repo-a#1")
+        let main = try #require(BranchName("main"))
+        let asked = CommitChecksQuery.query(pr, target: main)
+        #expect(asked.isRead && asked.variables["target"] == .string("refs/heads/main"))
+        #expect(CommitChecksQuery.query(pr).variables["target"] == nil)
+        #expect(!CommitChecksQuery.query(pr).text.contains("ref("))
+        let run: [String: Any] = [
+            "__typename": "CheckRun", "name": "test", "status": "COMPLETED",
+            "conclusion": "SUCCESS", "databaseId": 11,
+            "checkSuite": [
+                "app": ["slug": "github-actions"],
+                "workflowRun": ["databaseId": 5, "workflow": ["name": "CI"]],
+            ],
+        ]
+        let tip = try #require(commit("5", [run])["commit"])
+        let answer = try answer([commit("1", [run])], target: ["target": tip]).get()
+        #expect(answer.target?.commit == (try R.commit("5")) && answer.target?.isWhole == true)
+        #expect(answer.target?.checks.map(\.workflow) == ["CI"] && answer.commits.count == 1)
+        // There's no such branch any more.
+        #expect(try self.answer([commit("1", [])], target: NSNull()).get().target == nil)
     }
 
     @Test func anAnswerWithAnErrorIsNone() throws {

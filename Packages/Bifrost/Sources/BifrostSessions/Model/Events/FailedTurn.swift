@@ -20,7 +20,7 @@ extension LogRecord {
     }
 
     // An error that isn't known here shows as it came, in the detail.
-    private static func turnError(_ error: String?) -> (why: String?, next: String?) {
+    static func turnError(_ error: String?) -> (why: String?, next: String?) {
         switch error {
         case "rate_limit":
             ("You've reached a usage limit.", "Send your message again once it resets.")

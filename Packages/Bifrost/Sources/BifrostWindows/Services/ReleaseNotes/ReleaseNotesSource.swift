@@ -1,8 +1,9 @@
 // The source of the release notes (docs/behaviour/updates.md, "Release notes"). It reads the
-// GitHub releases of Bifrost only when the dialog opens, and keeps the last good answer in memory
-// for ten minutes. The releases are public, so no request carries a token. The app uses
-// SessionReleasesFetcher. A test home uses FileReleasesFetcher, and a test gives a fake, so no
-// test reaches the network.
+// GitHub releases of Bifrost only for the dialog, and keeps the last good answer in memory for ten
+// minutes. The releases are public, so the app asks for them with no login
+// (SessionReleasesFetcher), and only when that gives no list through gh, which has one
+// (GHReleasesFetcher). A test home uses FileReleasesFetcher, and a test gives a fake, so no test
+// reaches the network.
 import BifrostFoundation
 import Foundation
 import OSLog
@@ -24,6 +25,8 @@ package final class ReleaseNotesSource {
     private nonisolated static let logger = Logger(bifrost: "release-notes")
 
     private let fetcher: any ReleasesFetcher
+    // What to ask when fetcher gives no list, or nil (readThroughGH).
+    private var fallback: (any ReleasesFetcher)?
     private let releasesPage: URL
     private let timeline: Timeline
     // The last good answer and its time. It stays after the cache time, for page(of:).
@@ -39,13 +42,18 @@ package final class ReleaseNotesSource {
         timeline = Timeline(clock)
     }
 
+    // Ask gh for the same list when the request with no login gives none.
+    package func readThroughGH(_ gh: @escaping @Sendable () async -> GHCommand?) {
+        fallback = GHReleasesFetcher(releasesPage: releasesPage, gh: gh)
+    }
+
     // The releases, newest first, or nil when they could not load. A good answer of the last ten
     // minutes comes from memory.
     package func list() async -> [Release]? {
         if let last, timeline.now() - last.at < Self.cache { return last.releases }
         if let running { return await running.value }
-        let load = Task { [fetcher, releasesPage] in
-            let releases = await Self.load(fetcher, under: releasesPage)
+        let load = Task { [fetchers = [fetcher, fallback].compactMap(\.self), releasesPage] in
+            let releases = await Self.load(fetchers, under: releasesPage)
             self.finish(releases)
             return releases
         }
@@ -65,20 +73,22 @@ package final class ReleaseNotesSource {
         if let releases { last = (timeline.now(), releases) }
     }
 
-    // One request and the parse. The log line has no request data.
+    // The first list that one of the fetchers gives. Each is asked once at most. The log lines have
+    // no request data.
     @concurrent private static func load(
-        _ fetcher: any ReleasesFetcher, under page: URL
+        _ fetchers: [any ReleasesFetcher], under page: URL
     ) async -> [Release]? {
-        guard let data = await fetcher.fetch() else {
-            logger.info("The release notes could not load: no answer.")
-            return nil
+        for fetcher in fetchers {
+            guard let data = await fetcher.fetch() else {
+                logger.info("A read of the release notes gave no answer.")
+                continue
+            }
+            if data.count <= maxBytes, let releases = ReleaseNotes.parse(data, pagesUnder: page) {
+                return releases
+            }
+            logger.info("A read of the release notes gave something else than a list of releases.")
         }
-        guard data.count <= maxBytes, let releases = ReleaseNotes.parse(data, pagesUnder: page)
-        else {
-            logger.info("The release notes could not load: the answer is not a list of releases.")
-            return nil
-        }
-        return releases
+        return nil
     }
 }
 
@@ -96,7 +106,17 @@ package struct FileReleasesFetcher: ReleasesFetcher {
     }
 }
 
-// The fetcher of the app. The request follows the rules of GuardedGet. No request carries a token
+// The path in GitHub's API for the Releases page "https://github.com/<owner>/<repo>/releases", or
+// nil for another form of address.
+private func apiPath(ofReleasesPage page: URL) -> String? {
+    let parts = page.pathComponents.filter { $0 != "/" }
+    guard page.scheme == "https", page.host() == "github.com", parts.count == 3,
+        parts[2] == "releases"
+    else { return nil }
+    return "repos/\(parts[0])/\(parts[1])/releases?per_page=\(ReleaseNotes.maxReleases)"
+}
+
+// The first fetcher of the app. The request follows the rules of GuardedGet, and carries no token
 // or data of the user.
 package struct SessionReleasesFetcher: ReleasesFetcher {
     private let api: URL
@@ -110,18 +130,13 @@ package struct SessionReleasesFetcher: ReleasesFetcher {
         get = GuardedGet(configuration: configuration)
     }
 
-    // The address of the API for the Releases page "https://github.com/<owner>/<repo>/releases",
-    // or nil for another form of address.
+    // nil when the page isn't the Releases page of a repo on GitHub.
     package init?(
         releasesPage page: URL,
         configuration: @escaping @Sendable () -> URLSessionConfiguration = { .ephemeral }
     ) {
-        let parts = page.pathComponents.filter { $0 != "/" }
-        guard page.scheme == "https", page.host() == "github.com", parts.count == 3,
-            parts[2] == "releases",
-            let api = URL(
-                string: "https://api.github.com/repos/\(parts[0])/\(parts[1])/releases"
-                    + "?per_page=\(ReleaseNotes.maxReleases)")
+        guard let path = apiPath(ofReleasesPage: page),
+            let api = URL(string: "https://api.github.com/\(path)")
         else { return nil }
         self.init(api: api, configuration: configuration)
     }
@@ -132,5 +147,32 @@ package struct SessionReleasesFetcher: ReleasesFetcher {
             timeout: ReleaseNotesSource.timeout, maxBytes: ReleaseNotesSource.maxBytes)
         guard let answer, answer.isSuccess, !answer.tooLarge else { return nil }
         return answer.body  // nil: the read of the body failed
+    }
+}
+
+// The same list through gh. GitHub answers only 60 requests with no login an hour for each internet
+// address, and everything on the Mac and in the office behind it shares them, while a login has
+// its own limit. gh uses its login itself, so Bifrost never sees the token, and with no login it
+// ends without a request.
+package struct GHReleasesFetcher: ReleasesFetcher {
+    private let path: String
+    private let gh: @Sendable () async -> GHCommand?
+
+    // nil when the page isn't the Releases page of a repo on GitHub. gh is read at each fetch, as
+    // the app only knows it once it has found claude.
+    package init?(releasesPage: URL, gh: @escaping @Sendable () async -> GHCommand?) {
+        guard let path = apiPath(ofReleasesPage: releasesPage) else { return nil }
+        self.path = path
+        self.gh = gh
+    }
+
+    package func fetch() async -> Data? {
+        guard let command = await gh() else { return nil }
+        // The host is fixed, so a GH_HOST in the user's environment can't send this elsewhere.
+        let result = await command.run(
+            ["api", "--hostname", "github.com", path], timeout: ReleaseNotesSource.timeout,
+            outputLimit: ReleaseNotesSource.maxBytes, keepsBytes: true)
+        guard result.succeeded else { return nil }
+        return result.stdoutBytes ?? Data(result.stdout.utf8)
     }
 }

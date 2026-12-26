@@ -153,7 +153,8 @@ package struct SlashSection: View {
                 style: style, width: 280, text: { model.draftText(Self.draftID) },
                 label: Self.fieldLabel, placeholder: Self.placeholder,
                 isWrong: model.error(of: Self.newRow) != nil, enabled: !model.isSaving,
-                onChange: { edit($0) }, onEnter: { add() })
+                onChange: { edit($0) }, onEnter: { add() },
+                onEscape: { !$0 && model.giveUpDraft(Self.draftID) })
             Button("Add") { add() }
                 .buttonStyle(SettingsLook.button(style))
                 .disabled(model.isSaving || full)

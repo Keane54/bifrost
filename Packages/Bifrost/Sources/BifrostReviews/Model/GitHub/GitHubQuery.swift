@@ -45,16 +45,23 @@ package struct GitHubQuery: Sendable, Equatable {
     }
 }
 
-// One REST read: a GET with no body. Only the log of one Actions job. It is not a GraphQL query,
-// so it is a closed type of its own. RepoName and JobID allow only characters that are safe in a
-// path.
+// One REST read: a GET with no body, about a run or a job of GitHub Actions. It isn't a GraphQL
+// query, so it's a closed type of its own. RepoName and the IDs only allow what's safe in a path.
 package enum GitHubRead: Sendable, Equatable {
+    // How a run of a workflow is now.
+    case run(RepoName, RunID)
+    case job(RepoName, JobID)
     case jobLog(RepoName, JobID)
+    // The log of one step, by its number in the job.
+    case stepLog(RepoName, JobID, step: Int)
 
     // The name identifies the read in the log and in the fake of the tests.
     package var name: String {
         switch self {
+        case .run(_, let run): "run \(run.value)"
+        case .job(_, let job): "job \(job.value)"
         case .jobLog(_, let job): "job-log \(job.value)"
+        case .stepLog(_, let job, let step): "step-log \(job.value) \(step)"
         }
     }
 
@@ -70,9 +77,17 @@ package enum GitHubRead: Sendable, Equatable {
 
     private var path: String {
         switch self {
-        case .jobLog(let repo, let job):
-            "repos/\(repo.owner)/\(repo.name)/actions/jobs/\(job.value)/logs"
+        case .run(let repo, let run):
+            "repos/\(repo.owner)/\(repo.name)/actions/runs/\(run.value)"
+        case .job(let repo, let job): Self.path(repo, job)
+        case .jobLog(let repo, let job): Self.path(repo, job) + "/logs"
+        case .stepLog(let repo, let job, let step):
+            Self.path(repo, job) + "/steps/\(step)/logs"
         }
+    }
+
+    private static func path(_ repo: RepoName, _ job: JobID) -> String {
+        "repos/\(repo.owner)/\(repo.name)/actions/jobs/\(job.value)"
     }
 }
 
@@ -131,12 +146,32 @@ package enum GitHubError: Error, Sendable, Equatable {
     // empty.
     case unknownOutcome(String)
 
+    // What a command that ReadOnlyRunner refused says on its stderr. GHRunner turns it into
+    // readOnly.
+    package static let readOnlyRefusal = "This build of Bifrost can't do that on GitHub."
+
     // True when a write can have reached GitHub and made its change. The caller then checks
     // GitHub before it sends the write again, and never sends it again by itself.
     package var writeMayHaveHappened: Bool {
         switch self {
         case .timedOut, .badAnswer, .unknownOutcome: true
         case .notInstalled, .notLoggedIn, .notSent, .readOnly, .refused: false
+        }
+    }
+
+    // GitHub has no such thing, or not any more. Any other refusal says nothing about that.
+    package var isGone: Bool {
+        guard case .refused(let line) = self else { return false }
+        return ["HTTP 404", "HTTP 410"].contains(where: line.contains)
+    }
+
+    // The same read can work a while later with nobody doing anything: GitHub didn't answer, or it
+    // was one of its limits.
+    package var passes: Bool {
+        switch self {
+        case .timedOut, .unknownOutcome: true
+        case .refused: !OutboxRules.lasts(self)
+        case .notInstalled, .notLoggedIn, .notSent, .readOnly, .badAnswer: false
         }
     }
 
@@ -160,7 +195,7 @@ package enum GitHubError: Error, Sendable, Equatable {
             "GitHub CLI (gh) isn't logged in. Run gh auth login -s workflow in a terminal, then "
                 + "click Refresh."
         case .notSent: "Bifrost didn't send this request, because it would change GitHub."
-        case .readOnly: ReadOnlyRunner.refusal
+        case .readOnly: Self.readOnlyRefusal
         case .refused(let line):
             line.isEmpty ? "GitHub refused the request." : "GitHub refused the request: \(line)"
         case .timedOut: "GitHub didn't answer in time."

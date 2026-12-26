@@ -1,7 +1,7 @@
-// The fixture of the tests of the Approve button and of the Review panel: a Reviews store in a
-// temporary folder, FakeGitHub with the answers of DraftAnswers, the Approve flow, the progress of
-// the review writes on a manual clock, and the polls, the ends of a progress and the Event log
-// lines that the flows ask for. No test reaches GitHub.
+// The fixture of the tests of the Approve button and of what's saved of a review: a Reviews store
+// in a temporary folder, FakeGitHub with the answers of DraftAnswers, the Approve flow, the
+// progress of the review writes on a manual clock, and the polls, the ends of a progress and the
+// Event log lines that the flows ask for. No test reaches GitHub.
 import BifrostFoundation
 import BifrostReviewsTestSupport
 import BifrostTestSupport
@@ -10,17 +10,10 @@ import Testing
 
 @testable import BifrostReviews
 
-// A wall time that a test moves. onRead runs each time the review writes read it, which is just
-// before the record of a review is saved.
+// A wall time that a test moves.
 @MainActor
 final class DraftWallTime {
     var now = Rows.now
-    var onRead: @MainActor () -> Void = {}
-
-    func read() -> Date {
-        onRead()
-        return now
-    }
 }
 
 // A git that runs nothing: it keeps what it was asked in the steps, and gives an answer.
@@ -78,7 +71,7 @@ final class FlowFixture {
     let clock = ManualClock()
     // The clock that a typed text waits on for its save.
     let typingClock = ManualClock()
-    // The wall time of the review writes. pollAnswered(after:) moves it on.
+    // The wall time of a submission.
     let wall = DraftWallTime()
     let polls = Recorder<Bool>()
     let progressEnds = Recorder<Bool>()
@@ -101,7 +94,6 @@ final class FlowFixture {
         pr = try ReviewData.pr()
         head = try ReviewData.commit()
         let (polls, progressEnds, lines) = (polls, progressEnds, lines)
-        let (client, wall) = (client, wall)
         let folders = layout
         let seen = git.map {
             SeenCommits(git: RepoGit(path: "git", environment: [:], layout: folders, runner: $0))
@@ -109,10 +101,7 @@ final class FlowFixture {
         self.seen = seen
         let writes = ReviewWrites(
             files: store.files, clock: clock,
-            progressEnded: { progressEnds.record(true) },
-            ownReviews: { pr, login in
-                try? await DraftQueries.ownReviews(pr, viewer: login, on: client)
-            }, seen: seen, now: { wall.read() })
+            progressEnded: { progressEnds.record(true) }, seen: seen)
         self.writes = writes
         approver = ApproveFlow(
             store: store, github: client, writes: writes, viewer: { Self.viewer },
@@ -120,44 +109,6 @@ final class FlowFixture {
         // Your own reviews on the PR: none, unless a test gives some.
         github.answers[DraftQueries.ownReviewsName] = .success(DraftAnswers.ownReviews([]))
         if let mark { await setMark(mark) }
-    }
-
-    // A flow of the Review panel on the services of the fixture.
-    func draftFlow() -> DraftFlow {
-        let lines = lines
-        return DraftFlow(
-            store: store, github: client, viewer: { Self.viewer }, ended: askForPoll,
-            log: .lines(lines))
-    }
-
-    // A flow of the findings form of the Review panel on the services of the fixture.
-    func findingsFlow() -> FindingsFlow {
-        let lines = lines
-        return FindingsFlow(
-            store: store, github: client, approver: approver, writes: writes,
-            viewer: { Self.viewer }, ended: askForPoll, log: .lines(lines))
-    }
-
-    // A request of a flow for a poll.
-    private var askForPoll: @MainActor () -> Void {
-        let polls = polls
-        return { polls.record(true) }
-    }
-
-    // The next poll of the watcher gives a good answer. As in the shell, each unsettled review is
-    // then checked against your own reviews, and this waits for that check. after: the seconds
-    // since the last one.
-    func pollAnswered(after seconds: TimeInterval = 0) async {
-        wall.now += seconds
-        writes.checkReviews()
-        await ended(writes.checkTask(pr))
-    }
-
-    // Two good polls, half a minute apart, whose checks don't find the unsettled review, so its
-    // wait ends.
-    func notFound() async {
-        await pollAnswered(after: ReviewWrites.settleTime)
-        await pollAnswered(after: ReviewWrites.settleTime)
     }
 
     // The mark a round leaves, with its result beside it unless the test says otherwise.
@@ -210,55 +161,25 @@ final class FlowFixture {
                 own: own))
     }
 
-    // The read of Claude's draft: the summary and the comments, pending on the head.
-    func answerDraft(
-        body: String, comments: [DraftRead.Comment], state: String = "PENDING"
-    ) {
-        github.answers[DraftQueries.draftName] = .success(
-            DraftAnswers.draft(
-                Self.claudeReview, state: state, body: body, commit: head, comments: comments))
-    }
-
     // The answer of a write.
     func answerWrite(_ write: GitHubWrite, state: String? = nil, submittedAt: String? = nil) {
         github.answers[FakeGitHub.key(write)] = .success(
             DraftAnswers.written(write, state: state, submittedAt: submittedAt))
     }
 
-    // GitHub takes the review write: the answer has its ID, and your own reviews have it as it was
-    // sent, unless the test changes it.
-    func answerReview(
-        _ write: GitHubWrite, submittedAt: String? = nil,
-        change: (inout OwnReview) -> Void = { _ in }
-    ) throws {
-        let sent = try #require(DraftAnswers.saved(write, at: wall.now))
-        answerWrite(write, state: sent.state.rawValue, submittedAt: submittedAt)
-        var saved = sent
-        change(&saved)
-        answerOwn([saved])
-    }
-
-    // The write of what the findings form sends with the verdict.
-    func write(of flow: FindingsFlow, _ verdict: ReviewEvent) throws -> GitHubWrite {
-        let review = try #require(flow.review(verdict))
-        return .reviewCommit(
-            pr: try ReviewData.node("PR_node7"), commit: head, event: verdict, body: review.body,
-            threads: review.comments, click: UserClick())
-    }
-
-    // The record of a Comment that's about to go, with only a summary. False when it isn't saved.
-    func recordSend(account: String = FlowFixture.viewer, before: [String] = []) async -> Bool {
-        guard let id = NodeID("PR_node7") else { return false }
-        let fresh = FreshPR(
-            account: account, id: id, url: pr.webURL.absoluteString, author: "user-a",
-            headSHA: head, ownReviews: before)
-        let review = SentReview(.comment, run: "r1", findings: [], body: "Summary.", comments: [])
-        return await writes.willSend(review, of: nil, pr, fresh, on: head)
-    }
-
-    // Your own reviews on the PR.
-    func answerOwn(_ reviews: [OwnReview]) {
-        github.answers[DraftQueries.ownReviewsName] = .success(DraftAnswers.ownReviews(reviews))
+    // A submission with only a Comment, which went on the head and got no answer. It's saved. With
+    // a run it's the review of that run by itself, as an older build could leave it.
+    @discardableResult
+    func leaveInDoubt(
+        run: String? = nil, state: Submission.Operation.State = .sent
+    ) async -> Submission {
+        var submission = Submission(
+            SentReview(.comment, run: run, findings: [], body: "Summary.", comments: []),
+            account: Self.viewer, commit: head, before: [], at: wall.now)
+        submission.operations[0].state = state
+        let left = submission
+        #expect(await store.files.save(pr) { $0.submission = left })
+        return left
     }
 
     // What the run of the mark sends with the verdict, with these findings ticked.

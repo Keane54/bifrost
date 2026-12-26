@@ -21,7 +21,7 @@ import Testing
 private func dailyEnvironment(_ clock: ManualClock) -> DailyEnvironment {
     let saturday = Date(timeIntervalSince1970: 1_700_000_000 + 4 * 86400)
     return DailyEnvironment(
-        health: .none, eventLog: EventLogModel(clock: clock, now: Date.init),
+        eventLog: EventLogModel(clock: clock, now: Date.init),
         notifier: RecordingNotifier(), skills: URL(filePath: "/nonexistent-bifrost-test"),
         clock: clock, now: { saturday }, bouncesDock: false,
         writerFolder: URL(filePath: "/nonexistent-bifrost-test/writer"))
@@ -77,6 +77,7 @@ struct DailyUpdateStartTests {
         let store: SettingsStore
         let environment: DailyEnvironment
         let clock = ManualClock()
+        let log = Recorder<StoreEvent>()
 
         init() async throws {
             UITestApp.prepare()
@@ -87,7 +88,7 @@ struct DailyUpdateStartTests {
                 file: folder.url.appending(path: "settings.json"), log: Recorder<StoreEvent>())
             let saturday = Date(timeIntervalSince1970: 1_700_000_000 + 4 * 86400)
             environment = DailyEnvironment(
-                health: .none, eventLog: EventLogModel(clock: clock, now: Date.init),
+                storeLog: log, eventLog: EventLogModel(clock: clock, now: Date.init),
                 notifier: RecordingNotifier(), skills: folder.url, clock: clock,
                 now: { saturday }, bouncesDock: false,
                 writerFolder: folder.url.appending(path: "writer"))
@@ -115,14 +116,84 @@ struct DailyUpdateStartTests {
         home.host.start(settings: home.store, environment: home.environment, showPanel: {})
         home.claudeFound()
         await waitUntil { home.host.notice != nil }
-        #expect(home.host.notice == DailyStoreError.otherCopy.message)
-        #expect(home.host.unavailable == DailyStoreError.otherCopy.message)
+        expectEqual(home.host.notice, DailyStoreError.otherCopy.message)
+        expectEqual(home.host.unavailable, DailyStoreError.otherCopy.message)
         #expect(home.host.service == nil)
         // A late claude starts nothing.
         home.claudeFound()
         #expect(home.host.service == nil)
         #expect(!FileManager.default.fileExists(atPath: home.layout.exportFile.path))
         await home.host.close()
+    }
+
+    // The lock was tried once at the start, so the Daily update used to stay off until a restart.
+    @Test func thePanelStartsItOnceTheOtherCopyHasGone() async throws {
+        let home = try await Home()
+        defer { home.folder.remove() }
+        try FileManager.default.createDirectory(
+            at: home.layout.folder, withIntermediateDirectories: true)
+        let lock = try FileLock.take(home.layout.lockFile)
+        home.host.start(settings: home.store, environment: home.environment, showPanel: {})
+        home.claudeFound()
+        await waitUntil { home.host.notice != nil }
+        // The reason stays there while it tries again.
+        home.host.openAgain()
+        expectEqual(home.host.notice, DailyStoreError.otherCopy.message)
+        lock.release()
+        #expect(home.host.panels.body(for: .dailyUpdate) != nil)
+        await waitUntil { home.host.service != nil }
+        #expect(home.host.unavailable == nil)
+        home.host.panels.releaseBody(for: .dailyUpdate)
+        await home.host.close()
+        // Nothing starts again after the stop.
+        home.host.openAgain()
+        #expect(home.host.service == nil && home.host.notice == nil)
+    }
+
+    // The Event log hears of a state file that can't be read and of a skill that stays at the old
+    // settings, and the next change of any setting writes the skill's file again.
+    @Test func whatCannotBeReadOrSavedIsSaid() async throws {
+        let home = try await Home()
+        defer { home.folder.remove() }
+        let manager = FileManager.default
+        for file in [home.layout.stateFile, home.layout.exportFile] {
+            try manager.createDirectory(
+                at: file.appending(path: "in-the-way"), withIntermediateDirectories: true)
+        }
+        home.host.start(settings: home.store, environment: home.environment, showPanel: {})
+        func failedExports() -> Int {
+            home.log.values.count {
+                if case .saveFailed(DailyUpdateHost.exportName, _) = $0 { true } else { false }
+            }
+        }
+        await waitUntil { failedExports() == 1 }
+        #expect(
+            home.log.values.contains {
+                if case .readFailed(_, "the Daily update state", _) = $0 { true } else { false }
+            })
+        try manager.removeItem(at: home.layout.exportFile)
+        _ = try await home.store.edit { $0.interfaceScale = 110 }
+        await waitUntil { manager.fileExists(atPath: home.layout.exportFile.path) }
+        expectEqual(failedExports(), 1)
+        await home.host.close()
+    }
+
+    // After a wake the run waits for the network, and for half a minute at most.
+    @Test func aRunWaitsForTheNetworkAndNotForever() async throws {
+        let clock = ManualClock()
+        let (paths, network) = AsyncStream<NetworkPath>.makeStream()
+        network.yield(NetworkPath(online: false, kind: nil, interface: nil))
+        let wait = Task { await DailyEnvironment.networkIsUp(paths, clock: clock) }
+        await clock.waitForSleepers(1)
+        network.yield(NetworkPath(online: true, kind: nil, interface: nil))
+        await wait.value
+        await clock.waitUntilNoSleepers()
+        let (none, open) = AsyncStream<NetworkPath>.makeStream()
+        let long = Task { await DailyEnvironment.networkIsUp(none, clock: clock) }
+        await clock.waitForSleepers(1)
+        clock.advance(by: DailyEnvironment.networkWait)
+        await long.value
+        open.finish()
     }
 
     @Test func theQuitFreesTheLock() async throws {

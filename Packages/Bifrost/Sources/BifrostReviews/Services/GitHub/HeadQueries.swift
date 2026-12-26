@@ -1,5 +1,5 @@
 // The fresh read of the head of a PR (docs/behaviour/reviews.md, "The GitHub data"): its state,
-// its branches and commits, its merge state and the first 50 checks of its newest commit. A
+// its branches and commits, its merge state and the first 100 checks of its newest commit. A
 // conflict or CI round reads it before it acts, because the poll can be old. The values go in
 // variables, never in the text, and the checks have the fields of the poll.
 import BifrostFoundation

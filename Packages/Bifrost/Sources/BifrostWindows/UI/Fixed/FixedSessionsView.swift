@@ -26,7 +26,8 @@ package struct FixedSessionsView: View {
         VStack(alignment: .leading, spacing: 0) {
             NewSessionButton(model: model, style: style)
                 .padding(style.points(8))
-            list(style)
+            // The times are in whole minutes, so looking again every 20 seconds is plenty.
+            TimelineView(.periodic(from: .now, by: 20)) { _ in list(style) }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             if let notice = model.notice {
                 Text(notice)

@@ -37,9 +37,9 @@ struct UsageAlertStoreTests {
         defer { folder.remove() }
         let file = folder.url.appending(path: "usage-alerts.json")
         let log = Recorder<StoreEvent>()
-        #expect(await openStore(file, log).periods == NotifiedPeriods())
-        #expect(log.values == [])
-        #expect(try names(folder.url) == [])
+        await expectEqual(openStore(file, log).periods, NotifiedPeriods())
+        expectEqual(log.values, [])
+        try expectEqual(names(folder.url), [])
     }
 
     @Test func aFileOfTheElectronAppGivesItsPeriods() async throws {
@@ -47,7 +47,7 @@ struct UsageAlertStoreTests {
         defer { folder.remove() }
         let file = folder.url.appending(path: "usage-alerts.json")
         try Data(electronFile.utf8).write(to: file)
-        #expect(await openStore(file).periods == NotifiedPeriods(fiveHour: five))
+        await expectEqual(openStore(file).periods, NotifiedPeriods(fiveHour: five))
     }
 
     @Test func aKeptValueMoreThan8DaysAfterTheOpenIsNoPeriod() async throws {
@@ -55,7 +55,7 @@ struct UsageAlertStoreTests {
         defer { folder.remove() }
         let file = folder.url.appending(path: "usage-alerts.json")
         try Data(#"{"fiveHour":\#(nowMs + 30 * day),"sevenDay":\#(seven)}"#.utf8).write(to: file)
-        #expect(await openStore(file).periods == NotifiedPeriods(sevenDay: seven))
+        await expectEqual(openStore(file).periods, NotifiedPeriods(sevenDay: seven))
     }
 
     @Test func aSetWritesThePeriodsAndANewStoreReadsThem() async throws {
@@ -65,12 +65,12 @@ struct UsageAlertStoreTests {
         let store = await openStore(file)
         let saved = NotifiedPeriods(fiveHour: five)
         await store.set(saved)?.value
-        #expect(store.periods == saved)
-        #expect(try readSaved(file) == ["fiveHour": .int(five), "sevenDay": .null])
+        expectEqual(store.periods, saved)
+        try expectEqual(readSaved(file), ["fiveHour": .int(five), "sevenDay": .null])
         let mode = try FileManager.default.attributesOfItem(atPath: path(file))[.posixPermissions]
-        #expect(mode as? Int == 0o600)
-        #expect(try names(folder.url) == ["usage-alerts.json"])
-        #expect(await openStore(file).periods == saved)
+        expectEqual(mode as? Int, 0o600)
+        try expectEqual(names(folder.url), ["usage-alerts.json"])
+        await expectEqual(openStore(file).periods, saved)
     }
 
     @Test func theQuietTimeOfExtraUsageComesBackAndAFarOneDoesNot() async throws {
@@ -80,13 +80,14 @@ struct UsageAlertStoreTests {
         let store = await openStore(file)
         let saved = NotifiedPeriods(extraUsageQuietUntil: seven)
         await store.set(saved)?.value
-        #expect(
-            try readSaved(file) == [
+        try expectEqual(
+            readSaved(file),
+            [
                 "fiveHour": .null, "sevenDay": .null, "extraUsageQuietUntil": .int(seven),
             ])
-        #expect(await openStore(file).periods == saved)
+        await expectEqual(openStore(file).periods, saved)
         await store.set(NotifiedPeriods(extraUsageQuietUntil: nowMs + 9 * day))?.value
-        #expect(await openStore(file).periods == NotifiedPeriods())
+        await expectEqual(openStore(file).periods, NotifiedPeriods())
     }
 
     // The monitor reads the periods again before the write ends, so a set changes them at once.
@@ -99,17 +100,17 @@ struct UsageAlertStoreTests {
         defer { gate.openAll() }
         let store = await openStore(file, steps: gate.steps)
         let first = store.set(NotifiedPeriods(fiveHour: five))
-        #expect(store.periods == NotifiedPeriods(fiveHour: five))
+        expectEqual(store.periods, NotifiedPeriods(fiveHour: five))
         try #require(await gate.waitUntilWriting())
         store.set(NotifiedPeriods(sevenDay: seven))
         let last = store.set(NotifiedPeriods(fiveHour: five, sevenDay: seven))
-        #expect(store.periods == NotifiedPeriods(fiveHour: five, sevenDay: seven))
+        expectEqual(store.periods, NotifiedPeriods(fiveHour: five, sevenDay: seven))
         gate.open()
         gate.open()
         await first?.value
         await last?.value
-        #expect(gate.writes == 2)
-        #expect(await openStore(file).periods == NotifiedPeriods(fiveHour: five, sevenDay: seven))
+        expectEqual(gate.writes, 2)
+        await expectEqual(openStore(file).periods, NotifiedPeriods(fiveHour: five, sevenDay: seven))
     }
 
     // A file that does not parse gives no period. Before the first save over it, the store keeps
@@ -121,13 +122,13 @@ struct UsageAlertStoreTests {
         try Data("{ not json".utf8).write(to: file)
         let log = Recorder<StoreEvent>()
         let store = await openStore(file, log)
-        #expect(store.periods == NotifiedPeriods())
-        #expect(log.values == [])
+        expectEqual(store.periods, NotifiedPeriods())
+        expectEqual(log.values, [])
         await store.set(NotifiedPeriods(fiveHour: five))?.value
         let copy = folder.url.appending(path: "usage-alerts.json.unreadable")
-        #expect(try String(contentsOf: copy, encoding: .utf8) == "{ not json")
-        #expect(try readSaved(file) == ["fiveHour": .int(five), "sevenDay": .null])
-        #expect(log.values == [.keptUnreadableCopy(file: path(file), copy: path(copy))])
+        try expectEqual(String(contentsOf: copy, encoding: .utf8), "{ not json")
+        try expectEqual(readSaved(file), ["fiveHour": .int(five), "sevenDay": .null])
+        expectEqual(log.values, [.keptUnreadableCopy(file: path(file), copy: path(copy))])
     }
 
     // JSON that is not an object gives no period, and a save writes over it.
@@ -137,9 +138,9 @@ struct UsageAlertStoreTests {
         let file = folder.url.appending(path: "usage-alerts.json")
         try Data("[\(five)]".utf8).write(to: file)
         let store = await openStore(file)
-        #expect(store.periods == NotifiedPeriods())
+        expectEqual(store.periods, NotifiedPeriods())
         await store.set(NotifiedPeriods(sevenDay: seven))?.value
-        #expect(try readSaved(file) == ["fiveHour": .null, "sevenDay": .int(seven)])
+        try expectEqual(readSaved(file), ["fiveHour": .null, "sevenDay": .int(seven)])
     }
 
     @Test func theStoreNeverWritesOverAFileThatItCannotRead() async throws {
@@ -150,12 +151,12 @@ struct UsageAlertStoreTests {
         try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
         let log = Recorder<StoreEvent>()
         let store = await openStore(file, log)
-        #expect(store.periods == NotifiedPeriods())
+        expectEqual(store.periods, NotifiedPeriods())
         #expect(store.set(NotifiedPeriods(fiveHour: five)) == nil)
-        #expect(store.periods == NotifiedPeriods(fiveHour: five))
+        expectEqual(store.periods, NotifiedPeriods(fiveHour: five))
         let error = FileError.system(.read, path: path(file), code: EISDIR)
-        #expect(
-            log.values == [.readFailed(file: path(file), what: "the usage alerts", error: error)])
+        expectEqual(
+            log.values, [.readFailed(file: path(file), what: "the usage alerts", error: error)])
         #expect(isFolder(file))
     }
 
@@ -169,12 +170,12 @@ struct UsageAlertStoreTests {
         // A folder in place of the file makes the write fail.
         try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
         await store.set(NotifiedPeriods(sevenDay: seven))?.value
-        #expect(store.periods == NotifiedPeriods(sevenDay: seven))
+        expectEqual(store.periods, NotifiedPeriods(sevenDay: seven))
         let error = FileError.system(.save, path: path(file), code: EISDIR)
-        #expect(log.values == [.saveFailed(what: "the usage alerts", error: error)])
+        expectEqual(log.values, [.saveFailed(what: "the usage alerts", error: error)])
         try FileManager.default.removeItem(at: file)
         await store.set(NotifiedPeriods(fiveHour: five, sevenDay: seven))?.value
-        #expect(try readSaved(file) == ["fiveHour": .int(five), "sevenDay": .int(seven)])
+        try expectEqual(readSaved(file), ["fiveHour": .int(five), "sevenDay": .int(seven)])
     }
 
     @Test func unknownTopLevelKeysSurviveASave() async throws {
@@ -183,14 +184,15 @@ struct UsageAlertStoreTests {
         let file = folder.url.appending(path: "usage-alerts.json")
         try Data(#"{"fiveHour":\#(five),"sevenDay":"x","later":{"a":1}}"#.utf8).write(to: file)
         let store = await openStore(file)
-        #expect(store.periods.fiveHour == five)
+        expectEqual(store.periods.fiveHour, five)
         #expect(store.periods.sevenDay == nil)
-        #expect(store.periods.unknown == UnknownFields(["later": ["a": 1]]))
+        expectEqual(store.periods.unknown, UnknownFields(["later": ["a": 1]]))
         var next = store.periods
         next.sevenDay = seven
         await store.set(next)?.value
-        #expect(
-            try readSaved(file) == [
+        try expectEqual(
+            readSaved(file),
+            [
                 "fiveHour": .int(five), "later": ["a": 1], "sevenDay": .int(seven),
             ])
     }

@@ -9,7 +9,8 @@ import type { Specs } from './spec.ts'
 
 const heimdall = 'Packages/Bifrost/Sources/Heimdall'
 const services = `${heimdall}/Services`
-const shell = 'Packages/Bifrost/Sources/BifrostApp/UI/ShellHeimdall.swift'
+const shell = 'Packages/Bifrost/Sources/BifrostApp/UI/ShellModules.swift'
+const rows = 'Packages/Bifrost/Sources/BifrostApp/UI/HeimdallRows.swift'
 const icons = 'Packages/Bifrost/Sources/BifrostLook/UI/Icons.swift'
 const framework = 'modules/framework'
 // What a command writes, each with the command.
@@ -40,17 +41,17 @@ export function handEdits(specs: Specs, lock: Lock, entries: readonly EntryPlan[
 
     const swift = `${services}/Capabilities/${pascal(capability)}`
     const files = [`${swift}Service.swift`]
+    if (isNew || asksMore) files.push(`${services}/HeimdallCore.swift`)
     if (isNew) {
       files.push(
-        `${services}/HeimdallCore.swift`,
         `${services}/HeimdallLinks.swift`,
         `${services}/Capabilities/CapabilitySamples.swift`,
+        shell,
       )
     }
     if (asksMore) {
-      files.push(`${heimdall}/Model/ModuleRecord.swift`, `${heimdall}/UI/ApprovalView.swift`)
+      files.push(`${heimdall}/Model/ModuleRecord.swift`, `${heimdall}/UI/ApprovalView.swift`, rows)
     }
-    if (isNew || asksMore) files.push(shell)
     if (calls.some(([, call]) => call.sample !== undefined)) {
       files.push(`${heimdall}/Model/SampleData.swift`, `${framework}/src/build/sample-data.ts`)
     }

@@ -29,15 +29,15 @@ struct TrustRunsTests {
             await TrustRuns.check(folder: URL(filePath: path), root: rootURL)
         }
 
-        #expect(await check(root + "/owner/repo")?.folder == root + "/owner/repo")
+        await expectEqual(check(root + "/owner/repo")?.folder, root + "/owner/repo")
         // The root of the temporary folder is behind a link (/var): the root may be given in
         // either form, and the run gets the real path.
         let linked = await TrustRuns.check(
             folder: URL(filePath: folder.path + "/repos/owner/repo"),
             root: URL(filePath: folder.path + "/repos", directoryHint: .isDirectory))
-        #expect(linked?.folder == root + "/owner/repo")
+        expectEqual(linked?.folder, root + "/owner/repo")
         // A link that stays below the root gives the real folder.
-        #expect(await check(root + "/owner/in")?.folder == root + "/owner/repo")
+        await expectEqual(check(root + "/owner/in")?.folder, root + "/owner/repo")
         #expect(await check(root) == nil)
         #expect(await check(root + "/") == nil)
         #expect(await check(real + "/repos-sibling") == nil)
@@ -60,8 +60,8 @@ struct TrustRunsTests {
         func check(_ name: String) async -> String? {
             await TrustRuns.check(refused: RefusedFolder(path: real + name))?.folder
         }
-        #expect(await check("/project") == real + "/project")
-        #expect(await check("/link") == real + "/project")
+        await expectEqual(check("/project"), real + "/project")
+        await expectEqual(check("/link"), real + "/project")
         #expect(await check("/file") == nil)
         #expect(await check("/gone") == nil)
     }

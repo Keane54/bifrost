@@ -46,7 +46,7 @@ private struct Launches {
             steps: saves?.steps ?? steps, log: { [log] in log.record($0) })
         made.record(core)
         let demo = demo
-        core.listed = { $0 == demo.id ? demo : nil }
+        core.lists.list(demo)
         await core.waitForOpen()
         return core
     }
@@ -134,18 +134,18 @@ struct KeptSettingsTests {
         await launches.quit(first)
 
         let second = await launches.launch(FailingSaves())
-        #expect(second.kept("demo") == both)
+        expectEqual(second.kept("demo"), both)
         _ = try await launches.turnOn(.slackRead, on: second)
         second.setChannels(generalOnly, module: "demo")
         #expect(await waitUntil { second.taken("demo")?.state == .unsaved })
-        #expect(second.taken("demo")?.permissions == [.slackRead])
-        #expect(second.kept("demo") == generalOnly)
+        expectEqual(second.taken("demo")?.permissions, [.slackRead])
+        expectEqual(second.kept("demo"), generalOnly)
         await launches.quit(second)
 
         let third = await launches.launch()
-        #expect(third.record("demo").grants.removed == [.slackRead])
+        expectEqual(third.record("demo").grants.removed, [.slackRead])
         let approval = try await launches.turnOn(.slackRead, on: third)
-        #expect(approval.slackConnected == false)
+        expectEqual(approval.slackConnected, false)
         #expect(third.kept("demo").isEmpty)
         guard case .channels? = third.desk.current?.kind else {
             Issue.record("No picker followed the Allow.")
@@ -169,17 +169,17 @@ struct KeptSettingsTests {
         try StoreText.writeGrants(["demo": text], in: folder.url, stamped: stamped ? nil : [])
         let store = await reopened(folder.url)
         let read = store.record("demo")
-        #expect(read.grants.removed == [.jobs, .slackRead, .openLinks])
+        expectEqual(read.grants.removed, [.jobs, .slackRead, .openLinks])
         #expect(store.hasAnswer("demo"))
-        #expect(read.dailyCap == 5)
-        #expect(read.channels == (stamped ? ["C0123ABCD"] : []))
-        #expect(read.hosts == (stamped ? ["example.com"] : nil))
+        expectEqual(read.dailyCap, 5)
+        expectEqual(read.channels, (stamped ? ["C0123ABCD"] : []))
+        expectEqual(read.hosts, (stamped ? ["example.com"] : nil))
         #expect(read.model == (stamped ? .opus : nil) && (read.suggests != nil) == stamped)
         await ended(store.update("demo") { $0.jobsToday = 1 })
         let settings = try #require(
             StoreText.record("demo", in: folder.url)?.object?["settings"]?.object)
-        #expect((settings[laterPermission] != nil) == stamped)
-        #expect(try isStamped(folder.url) == stamped)
+        expectEqual((settings[laterPermission] != nil), stamped)
+        try expectEqual(isStamped(folder.url), stamped)
     }
 
     // A change to a setting of a permission that's just gone back on, after which the file still
@@ -205,7 +205,7 @@ struct KeptSettingsTests {
 
         let saves = FailingSaves()
         let store = await reopened(folder.url, steps: saves.steps)
-        #expect(store.record("demo") == first.record("demo"))
+        expectEqual(store.record("demo"), first.record("demo"))
         store.update("demo") { $0.grants.set(permission, on: true) }
         #expect(try isStamped(folder.url) && store.taken.isEmpty)
         store.update("demo") { record in
@@ -218,18 +218,18 @@ struct KeptSettingsTests {
         #expect(try !isStamped(folder.url))
         let last = store.record("demo")
         #expect(await waitUntil { store.taken["demo"]?.state == .unsaved })
-        #expect(store.taken["demo"]?.permissions == [permission])
+        expectEqual(store.taken["demo"]?.permissions, [permission])
 
         let next = await reopened(folder.url).record("demo")
         #expect(next.grants.allowed.isEmpty && next.grants.removed == [permission])
         #expect(next.channels.isEmpty && next.hosts == nil && next.model == nil)
 
-        #expect(store.record("demo") == last)
+        expectEqual(store.record("demo"), last)
         saves.letThrough()
         await store.retryNow()
         #expect(store.taken.isEmpty)
         #expect(try isStamped(folder.url))
-        #expect(await reopened(folder.url).record("demo") == last)
+        await expectEqual(reopened(folder.url).record("demo"), last)
     }
 
     // The model a module's jobs run on is the user's to change while llm-jobs is on, and a model
@@ -245,18 +245,18 @@ struct KeptSettingsTests {
         await launches.quit(first)
 
         let second = await launches.launch(FailingSaves())
-        #expect(second.policy(launches.demo).model == .opus)
+        expectEqual(second.policy(launches.demo).model, .opus)
         second.setModel(.haiku, module: "demo")
         #expect(await waitUntil { second.taken("demo")?.state == .unsaved })
-        #expect(second.taken("demo")?.permissions == [.jobs])
-        #expect(second.policy(launches.demo).model == .haiku)
+        expectEqual(second.taken("demo")?.permissions, [.jobs])
+        expectEqual(second.policy(launches.demo).model, .haiku)
         await launches.quit(second)
 
         let third = await launches.launch()
         #expect(!third.policy(launches.demo).allowed)
-        #expect(third.unapproved(in: launches.demo.manifest) == [.jobs])
+        expectEqual(third.unapproved(in: launches.demo.manifest), [.jobs])
         third.allow(launches.demo)
-        #expect(third.policy(launches.demo).model == .haiku)
+        expectEqual(third.policy(launches.demo).model, .haiku)
     }
 
     // llm-jobs turned back on after a restart never gives more than its approval shows, whatever
@@ -279,12 +279,12 @@ struct KeptSettingsTests {
         let second = await launches.launch(FailingSaves())
         second.setDailyCap(5, module: "demo")
         second.setModel(.sonnet, module: "demo")
-        #expect(second.record("demo").dailyCap == 5)
+        expectEqual(second.record("demo").dailyCap, 5)
         await launches.quit(second)
 
         let third = await launches.launch()
         let approval = try await launches.turnOn(.jobs, on: third)
-        #expect(approval.jobs == JobTerms(launches.demo.manifest.suggests, standardCap: 50))
+        expectEqual(approval.jobs, JobTerms(launches.demo.manifest.suggests, standardCap: 50))
         let policy = third.policy(launches.demo)
         #expect(policy.allowed && policy.model == .haiku && policy.cap == caps.gives)
     }
@@ -320,14 +320,14 @@ struct KeptSettingsTests {
         } else {
             core.allow(launches.demo, choice: PermissionChoice(restored: [permission]))
         }
-        #expect(core.record("demo").grants.allowed == Set(all))
+        expectEqual(core.record("demo").grants.allowed, Set(all))
         await core.waitForWrites()
         let settings = try #require(
             StoreText.record("demo", in: launches.support)?.object?["settings"]?.object)
         let later = settings.filter { $0.value.object?["later"] != nil }.keys
-        #expect(Set(later) == Set(all.map(\.rawValue)).subtracting([permission.rawValue]))
-        #expect(core.kept("demo") == (permission == .slackRead ? [] : generalOnly))
-        #expect(core.desk.held == (permission == .slackRead ? 1 : 0))
+        expectEqual(Set(later), Set(all.map(\.rawValue)).subtracting([permission.rawValue]))
+        expectEqual(core.kept("demo"), (permission == .slackRead ? [] : generalOnly))
+        expectEqual(core.desk.held, (permission == .slackRead ? 1 : 0))
     }
 
     // MARK: A file nobody could read
@@ -351,10 +351,10 @@ struct KeptSettingsTests {
         try setMode(0)
         defer { try? setMode(0o600) }
         let second = await launches.launch()
-        #expect(second.record("demo") == ModuleRecord())
+        expectEqual(second.record("demo"), ModuleRecord())
         second.allow(launches.demo)
         second.setChannels(generalOnly, module: "demo")
-        #expect(second.kept("demo") == generalOnly)
+        expectEqual(second.kept("demo"), generalOnly)
         await launches.quit(second)
 
         try setMode(0o600)
@@ -391,9 +391,10 @@ struct KeptSettingsTests {
         let second = await launches.launch()
         second.allow(launches.demo)
         second.setChannels(generalOnly, module: "demo")
-        #expect(second.taken("demo") == .init(state: .stuckUntilQuit, permissions: [.slackRead]))
-        #expect(
-            launches.log.values.filter { $0.contains("couldn't save") } == [
+        expectEqual(second.taken("demo"), .init(state: .stuckUntilQuit, permissions: [.slackRead]))
+        expectEqual(
+            launches.log.values.filter { $0.contains("couldn't save") },
+            [
                 "Bifrost couldn't save a change to what this module may do, so it may be "
                     + "undone after a restart."
             ])
@@ -402,7 +403,7 @@ struct KeptSettingsTests {
         #expect(first.canSave)
         try setMode(0o700, stamps)
         await launches.quit(second)
-        #expect(second.taken("demo")?.state == .untilQuit)
+        expectEqual(second.taken("demo")?.state, .untilQuit)
 
         try setMode(0o600, file)
         let third = await launches.launch()
@@ -438,10 +439,11 @@ struct KeptSettingsTests {
             await waitUntil {
                 second.taken("demo") == .init(state: .untilQuit, permissions: [.slackRead])
             })
-        #expect(second.kept("demo") == generalOnly)
+        expectEqual(second.kept("demo"), generalOnly)
         await launches.quit(second)
-        #expect(
-            launches.log.values.filter { $0.contains(" save ") || $0.contains(" saved ") } == [
+        expectEqual(
+            launches.log.values.filter { $0.contains(" save ") || $0.contains(" saved ") },
+            [
                 "Bifrost can't save what this module may do, so this change applies until "
                     + "Bifrost quits, and then the module asks again."
             ])
@@ -499,15 +501,15 @@ struct KeptSettingsTests {
                 }))
         let saved = store.update("demo") { $0.channels = generalOnly }
         #expect(await waitUntil { !steps.values.isEmpty })
-        #expect(steps.values == ["sync module-grants: no stamp, 2 in the file"])
+        expectEqual(steps.values, ["sync module-grants: no stamp, 2 in the file"])
         gate.openAll()
         await ended(saved)
-        #expect(
-            steps.values.dropFirst()
-                == (saves
-                    ? ["write", "rename", "sync Modules: no stamp, 1 in the file"] : ["write"]))
-        #expect(try isStamped(support) == saves)
-        #expect(store.taken["demo"]?.state == (saves ? nil : .unsaved))
+        expectEqual(
+            steps.values.dropFirst(),
+            (saves
+                ? ["write", "rename", "sync Modules: no stamp, 1 in the file"] : ["write"]))
+        try expectEqual(isStamped(support), saves)
+        expectEqual(store.taken["demo"]?.state, (saves ? nil : .unsaved))
     }
 
     // A rename the disk may still lose doesn't count as saved, so the stamp stays away and the row
@@ -538,7 +540,7 @@ struct KeptSettingsTests {
         failing.record(false)
         await store.retryNow()
         #expect(try store.taken.isEmpty && isStamped(folder.url))
-        #expect(await reopened(folder.url).record("demo") == store.record("demo"))
+        await expectEqual(reopened(folder.url).record("demo"), store.record("demo"))
     }
 
     // Until the disk says it keeps a stamp's delete a power cut can undo it, and beside a file that
@@ -575,11 +577,11 @@ struct KeptSettingsTests {
         clock.advance(by: .seconds(60))
         await clock.waitForSleepers(1)
         #expect(disk.tries == kept && log.values.count == 2)
-        #expect(store.taken["demo"]?.state == .unsaved)
+        expectEqual(store.taken["demo"]?.state, .unsaved)
         disk.saves.letThrough()
         await store.retryNow()
         #expect(try store.taken.isEmpty && isStamped(folder.url))
-        #expect(await reopened(folder.url).record("demo") == store.record("demo"))
+        await expectEqual(reopened(folder.url).record("demo"), store.record("demo"))
     }
 
     // A quit has the disk asked once more and waits for the answer, whether it's the save that
@@ -618,8 +620,8 @@ struct KeptSettingsTests {
         #expect(!end.ended)
         disk.gate.open()
         await ended(quit)
-        #expect(disk.tries == 2)
-        #expect(store.taken["demo"]?.state == (readable ? .unsaved : .untilQuit))
+        expectEqual(disk.tries, 2)
+        expectEqual(store.taken["demo"]?.state, (readable ? .unsaved : .untilQuit))
         #expect(try !isStamped(folder.url))
     }
 
@@ -638,13 +640,16 @@ struct KeptSettingsTests {
         let store = await reopened(folder.url, steps: disk.steps)
         store.update("demo") { $0.grants.set(.notify, on: false) }
         await disk.gate.waitUntilHolding()
+        // Its write has to be over first, as the end of that one calls every change unsaved, and a
+        // write of the notes that fails later would ask for one more sync.
+        #expect(await waitUntil { store.taken["demo"]?.state == .unsaved })
         disk.failSyncs(true)
         store.update("notes") { $0.grants.set(.notify, on: false) }
         #expect(await waitUntil { store.taken["notes"]?.state == .unsaved })
         disk.gate.openAll()
         #expect(await waitUntil { store.taken["notes"]?.state == .stuck })
-        #expect(store.taken["demo"]?.state == .unsaved)
-        #expect(disk.tries == 2)
+        expectEqual(store.taken["demo"]?.state, .unsaved)
+        expectEqual(disk.tries, 2)
     }
 
     // A quit waits for the disk to keep the last stamp's delete, and a switch turned off in that

@@ -43,6 +43,7 @@ struct SettingsPageContent: View {
         let style = PanelStyle(model)
         let groups = groups
         VStack(alignment: .leading, spacing: 0) {
+            if model.store.savesOff { SavesOffNote(style: style) }
             if page == .modules, let problem = model.modulesProblem {
                 Text(problem).pageNote(style)
             }
@@ -56,9 +57,6 @@ struct SettingsPageContent: View {
         .font(style.font(.name))
         .foregroundStyle(SettingsLook.label)
         .environment(\.settingsPage, SettingsPageContext(navigator: model.navigator, style: style))
-        .task(id: model.store.settings.terminalApp) {
-            if page == .general { await model.findApps() }
-        }
         .task(id: model.opens) {
             if page == .modules { await model.links.modules.checkFolders() }
         }
@@ -72,6 +70,17 @@ struct SettingsPageContent: View {
     }
 }
 
+// The changes work until Bifrost quits, so without this nobody would know that they're lost then.
+struct SavesOffNote: View {
+    let style: PanelStyle
+
+    var body: some View {
+        SignedNote(style: style, text: SettingsText.savesOff, colour: Look.failed)
+            .pageSides(style)
+            .padding(.vertical, style.points(10))
+    }
+}
+
 private struct SettingsGroupView: View {
     let model: SettingsModel
     let group: SettingsGroup
@@ -82,6 +91,9 @@ private struct SettingsGroupView: View {
             if let title = group.title { SettingsBand(title: title, style: style) }
             if group.title == SettingsTable.automaticTitle {
                 Text(AutomaticWork.line(model.store.settings)).pageNote(style)
+            }
+            if group.title == SettingsTable.huginnTitle {
+                Text(SettingsTable.huginnNote).pageNote(style)
             }
             if group.rows == [.keys] {
                 KeyTableView(model: model).arrival(.keys)

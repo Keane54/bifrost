@@ -37,8 +37,8 @@ const REPLACEMENT = '\u{FFFD}'
 
 // The text with every hidden character taken out. LF and tab stay when lines is true, and
 // otherwise each becomes a space, so two words on either side of a line break stay two words.
-// Bifrost's own cleanText (Rules.swift) drops them instead, and that's on purpose, as the plan
-// asks for the space here, so please don't bring this one in line with it.
+// Bifrost's own cleanText (HiddenCharacters.swift) drops them instead, and that's on purpose, as
+// the plan asks for the space here, so please don't bring this one in line with it.
 //
 // A lone surrogate becomes U+FFFD, as toWellFormed would make it. JSON.stringify writes one as a
 // \u escape that Bifrost's JSON decoder refuses, which would lose the whole batch, and U+FFFD is

@@ -14,13 +14,13 @@ struct ModuleRecordsTests {
     @Test func aRunThatEndedBadlySaysWhichModuleAndWhy() throws {
         let crash = try #require(
             RuntimeEnd.crashed(.exited(5)).record(of: "team-radar", named: "Team Radar"))
-        #expect(crash.text == "Team Radar stopped unexpectedly.")
-        #expect(crash.why == "Stopped unexpectedly with exit code 5.")
+        expectEqual(crash.text, "Team Radar stopped unexpectedly.")
+        expectEqual(crash.why, "Stopped unexpectedly with exit code 5.")
         #expect(crash.fault == .outside && crash.task.about == .module("team-radar"))
         let unsafe = try #require(
             RuntimeEnd.failedToStart(.sandbox).record(of: "team-radar", named: "Team Radar"))
-        #expect(unsafe.text == "Bifrost couldn't start Team Radar safely, so it didn't run it.")
-        #expect(unsafe.fault == .bifrost)
+        expectEqual(unsafe.text, "Bifrost couldn't start Team Radar safely, so it didn't run it.")
+        expectEqual(unsafe.fault, .bifrost)
         #expect(RuntimeEnd.stopped.record(of: "team-radar", named: "Team Radar") == nil)
     }
 
@@ -28,8 +28,8 @@ struct ModuleRecordsTests {
     @Test func tooMuchMemoryTwiceIsTheSameThing() {
         let ends = [UInt64(600), 700].map { RuntimeEnd.overMemory($0 * 1_048_576) }
         let records = ends.map { $0.record(of: "a", named: "A") }
-        #expect(records.map { $0?.why } == [nil, nil])
-        #expect(records.map { $0?.detail } == ends.map(\.logLine))
+        expectEqual(records.map { $0?.why }, [nil, nil])
+        expectEqual(records.map { $0?.detail }, ends.map(\.logLine))
     }
 
     // An update this Bifrost can't run isn't about the version that runs, so a start of that one
@@ -39,6 +39,6 @@ struct ModuleRecordsTests {
         let log = TestLog(wrong: .fitting("a"), .updating("a"), .running("b"))
         log.writer.worked(.fitting("a"))
         log.writer.worked(.running("a"))
-        #expect(log.problems.map(\.task) == [.updating("a"), .running("b")])
+        expectEqual(log.problems.map(\.task), [.updating("a"), .running("b")])
     }
 }

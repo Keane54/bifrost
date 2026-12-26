@@ -6,7 +6,7 @@
 //   on the clock of the dialogs, as a person must wait.
 // - Rename saves the name of the request. New session starts the session in the folder of the
 //   request, with the name of the request or the suggested name. Its dialog closes when the start
-//   is accepted (ActionRunner.beginSession), and the answer comes at the end of the start, so the
+//   is accepted (SessionStarter.beginSession), and the answer comes at the end of the start, so the
 //   state then has the new row.
 // An action that is off for the row of now, or a dialog that is open before the run, gives its
 // reason and runs nothing. The result comes at the end of the run (or after the time limit): nil,

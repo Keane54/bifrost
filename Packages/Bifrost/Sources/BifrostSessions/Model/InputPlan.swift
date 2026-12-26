@@ -1,6 +1,6 @@
 // The text that Bifrost types into a session, and the checks on it. The behaviour list is in
-// docs/behaviour/input.md. The session input (SessionInput) runs the plan. The send box of phase 4
-// uses the same checks to show a reason early.
+// docs/behaviour/input.md. The session input (SessionInput) runs the plan, for the send box as
+// for every other send.
 //
 // The length limits count Characters, and white space is Character.isWhitespace (TextRules.swift).
 // The clean-up and the slash rule read Unicode scalars: Claude reads the first "/" and each line
@@ -32,12 +32,18 @@ public enum InputRefusal: Error, Sendable, Equatable {
     case noName, nameTooLong
     // A red box of a prompt blocks the send.
     case prompt
+    // The prompt of the session holds text that nobody sent, and a send would go on its end.
+    case unsent
     // The session: not an owned session that runs, or no process ID yet.
     case notOwned, noPid
     // The attach of the job.
     case noSize, notReady, endedBeforeReady, agentView, chatGone, attachGone, oldAttach
+    // There was no new session list, so a prompt could be open.
+    case unchecked
     // The text is in the prompt of the session, but its CR didn't go.
     case halfSent
+    // All of it went, and nothing says that the session has it.
+    case unconfirmed
     // An Interrupt cancelled the send before its first write.
     case cancelled
 
@@ -49,6 +55,7 @@ public enum InputRefusal: Error, Sendable, Equatable {
         case .noName: "Type a name first."
         case .nameTooLong: "The name is too long. The maximum is 64 characters."
         case .prompt: "Answer the prompt in the chat window first."
+        case .unsent: "There's unsent text in the chat. Send or clear it first."
         case .notOwned: "Bifrost can only type into a session that it started and that is running."
         case .noPid: "The session is still starting. Try again in a moment."
         case .noSize:
@@ -57,7 +64,7 @@ public enum InputRefusal: Error, Sendable, Equatable {
         case .endedBeforeReady:
             "The connection to the session ended before it was ready. Bifrost sent nothing."
         case .agentView:
-            "The chat window shows the agent view. Close the window and open it again."
+            "The chat shows the agent view. Press Reconnect there, then send again."
         case .chatGone: "The chat window closed during the send."
         case .attachGone: "The connection to the session ended during the send."
         case .oldAttach:
@@ -66,6 +73,9 @@ public enum InputRefusal: Error, Sendable, Equatable {
         case .halfSent:
             "Your text is typed in the chat but wasn't sent. Send or clear it there first, or it "
                 + "goes twice."
+        case .unchecked: "Couldn't check the session, so nothing was sent. Try again."
+        case .unconfirmed:
+            "The message may not have been sent. Check the chat before sending it again."
         case .cancelled: "Interrupt stopped the send before it went."
         }
     }
@@ -98,7 +108,7 @@ package enum InputPlan: Sendable, Equatable {
     // itself, and a large text costs no clean-up time.
     package static func plan(_ text: String, form: SlashForm = slashForm) -> InputPlan {
         guard text.count <= maxText else { return .refused(.tooLong) }
-        let t = clean(text).trimmed()
+        let t = withoutControlCharacters(text).trimmed()
         guard let first = t.unicodeScalars.first else { return .refused(.empty) }
         let slash = first == "/"
         if slash && t.unicodeScalars.contains("\n") { return .refused(.slashLines) }
@@ -120,25 +130,8 @@ package enum InputPlan: Sendable, Equatable {
     // Text for the prompt that the user finishes and sends. It has no CR, and it's one line, so it
     // can't send anything by itself.
     package static func quote(_ text: String) -> InputStep {
-        InputStep(data: pasteStart + clean(text).replacing("\n", with: " ") + pasteEnd)
-    }
-
-    // Change CRLF and a lone CR to LF. Then remove the control characters: C0 without tab and
-    // LF, DEL and C1. Keep tab and LF. The text cannot hold ESC, so it cannot end the paste early
-    // or press a key.
-    package static func clean(_ text: String) -> String {
-        var result = String.UnicodeScalarView()
-        var afterCR = false
-        for scalar in text.unicodeScalars {
-            defer { afterCR = scalar == "\r" }
-            if scalar == "\n" && afterCR { continue }
-            if scalar == "\r" {
-                result.append("\n")
-            } else if !isControl(scalar) {
-                result.append(scalar)
-            }
-        }
-        return String(result)
+        let line = withoutControlCharacters(text).replacing("\n", with: " ")
+        return InputStep(data: pasteStart + line + pasteEnd)
     }
 
     // The slash command that renames a session (the Rename action). Each run of white space
@@ -147,7 +140,7 @@ package enum InputPlan: Sendable, Equatable {
     package static func rename(_ name: String) -> Result<String, InputRefusal> {
         guard name.count <= maxText else { return .failure(.nameTooLong) }
         var collapsed = ""
-        for character in clean(name) {
+        for character in withoutControlCharacters(name) {
             if !character.isWhitespace {
                 collapsed.append(character)
             } else if collapsed.last != " " {
@@ -158,14 +151,5 @@ package enum InputPlan: Sendable, Equatable {
         guard !n.isEmpty else { return .failure(.noName) }
         guard n.count <= maxRename else { return .failure(.nameTooLong) }
         return .success("/rename \(n)")
-    }
-
-    // The control characters that the text cannot hold: U+0000 to U+0008, U+000B to U+001F and
-    // U+007F to U+009F.
-    private static func isControl(_ scalar: Unicode.Scalar) -> Bool {
-        switch scalar.value {
-        case 0x00...0x08, 0x0B...0x1F, 0x7F...0x9F: true
-        default: false
-        }
     }
 }

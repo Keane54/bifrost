@@ -4,6 +4,7 @@
 // squares, the entries of the row of now while the menu is open, a press outside that only closes
 // the menu, and a choice that runs its action on the row of now.
 import AppKit
+import BifrostChatTestSupport
 import BifrostLayout
 import BifrostLook
 import BifrostSessions

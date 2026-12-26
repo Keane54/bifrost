@@ -11,9 +11,9 @@ struct DiffLinesTests {
     // each side.
     @Test func theFilesAndTheirHunks() {
         let files = ReviewData.diff
-        #expect(files.map(\.path) == ["src/a.swift", "img/logo.png"])
-        #expect(files.map(\.binary) == [false, true])
-        #expect(files[0].hunks == [Hunk(left: 10...13, right: 10...14)])
+        expectEqual(files.map(\.path), ["src/a.swift", "img/logo.png"])
+        expectEqual(files.map(\.binary), [false, true])
+        expectEqual(files[0].hunks, [Hunk(left: 10...13, right: 10...14)])
     }
 
     // A deleted file keeps its old path, a quoted name of git is read back to UTF-8, also when only
@@ -43,9 +43,9 @@ struct DiffLinesTests {
             rename to "a\\tb.ts"
             """
         let files = DiffLines.parse(text)
-        #expect(files.map(\.path) == ["caf\u{e9}.txt", "gone.txt", "sp ace.png", "a\tb.ts"])
-        #expect(files[0].hunks == [Hunk(left: 1...1, right: 1...2)])
-        #expect(files[1].hunks == [Hunk(left: 1...2, right: nil)])
+        expectEqual(files.map(\.path), ["caf\u{e9}.txt", "gone.txt", "sp ace.png", "a\tb.ts"])
+        expectEqual(files[0].hunks, [Hunk(left: 1...1, right: 1...2)])
+        expectEqual(files[1].hunks, [Hunk(left: 1...2, right: nil)])
         #expect(files[2].binary)
     }
 
@@ -59,9 +59,10 @@ struct DiffLinesTests {
             "+d\r", "",
         ].joined(separator: "\n")
         let files = DiffLines.parse(text)
-        #expect(files.map(\.path) == ["a.txt", "b.txt"])
-        #expect(
-            files.map(\.hunks) == [
+        expectEqual(files.map(\.path), ["a.txt", "b.txt"])
+        expectEqual(
+            files.map(\.hunks),
+            [
                 [Hunk(left: 1...2, right: 1...2), Hunk(left: 20...20, right: 20...20)],
                 [Hunk(left: 3...3, right: 3...3)],
             ])
@@ -69,10 +70,85 @@ struct DiffLinesTests {
             DiffLines.text(
                 text, at: FindingPlace(path: path, line: line, side: side, startLine: start))
         }
-        #expect(line("a.txt", 2, .right, start: 1) == "1\ntwo")
-        #expect(line("a.txt", 20, .right) == "\u{301}y")
-        #expect(line("a.txt", 20, .left) == "x")
-        #expect(line("b.txt", 3, .left) == "c")
+        expectEqual(line("a.txt", 2, .right, start: 1), "1\ntwo")
+        expectEqual(line("a.txt", 20, .right), "\u{301}y")
+        expectEqual(line("a.txt", 20, .left), "x")
+        expectEqual(line("b.txt", 3, .left), "c")
+    }
+
+    // The diff for the agent has the place of each line of code in front of it, and git's own lines
+    // stay as they are. The head of the hunk says how many lines follow, so code that looks like
+    // one of git's lines still gets its place.
+    @Test func theAgentGetsThePlaceOfEachLine() {
+        let text = """
+            diff --git a/old.sql b/src/new.sql
+            similarity index 90%
+            rename from old.sql
+            rename to src/new.sql
+            --- a/old.sql
+            +++ b/src/new.sql
+            @@ -38,3 +38,4 @@ create
+             one
+            --- a comment of SQL
+            +++ two
+            +@@ -1 +1 @@
+
+            @@ -90 +91 @@
+            -last
+            \\ No newline at end of file
+            +last
+            diff --git a/gone.txt b/gone.txt
+            deleted file mode 100644
+            --- a/gone.txt
+            +++ /dev/null
+            @@ -1 +0,0 @@
+            -a
+            diff --git a/logo.png b/logo.png
+            Binary files a/logo.png and b/logo.png differ
+
+            """
+        expectEqual(
+            DiffLines.numbered(text),
+            """
+            diff --git a/old.sql b/src/new.sql
+            similarity index 90%
+            rename from old.sql
+            rename to src/new.sql
+            --- a/old.sql
+            +++ b/src/new.sql
+            @@ -38,3 +38,4 @@ create
+            src/new.sql:R38|  one
+            src/new.sql:L39| --- a comment of SQL
+            src/new.sql:R39| +++ two
+            src/new.sql:R40| +@@ -1 +1 @@
+            src/new.sql:R41|\("" + " ")
+            @@ -90 +91 @@
+            src/new.sql:L90| -last
+            \\ No newline at end of file
+            src/new.sql:R91| +last
+            diff --git a/gone.txt b/gone.txt
+            deleted file mode 100644
+            --- a/gone.txt
+            +++ /dev/null
+            @@ -1 +0,0 @@
+            gone.txt:L1| -a
+            diff --git a/logo.png b/logo.png
+            Binary files a/logo.png and b/logo.png differ
+
+            """)
+        expectEqual(DiffLines.numbered(""), "")
+    }
+
+    // Git writes a name with a line break or a quote in quotes. The place keeps to one line.
+    @Test func aPlaceIsAlwaysOnOneLine() {
+        let text = [
+            "diff --git \"a/a\\nb.txt\" \"b/a\\nb.txt\"", "--- \"a/a\\nb.txt\"",
+            "+++ \"b/a\\nb.txt\"", "@@ -0,0 +1 @@", "+x\r", "",
+        ].joined(separator: "\n")
+        expectEqual(
+            DiffLines.numbered(text).utf8.split(separator: UInt8(ascii: "\n")).last.map {
+                String(Substring($0))
+            }, "a\\nb.txt:R1| +x\r")
     }
 
     // A comment counts only on lines of one hunk of its side; a range needs its first line in

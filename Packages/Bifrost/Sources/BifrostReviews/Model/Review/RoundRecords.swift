@@ -4,7 +4,7 @@
 // the PR closed, something else goes first) and for a step of the writes that has its own record
 // (WritesFailure), such as a push that GitHub refused. It never holds what somebody wrote on the
 // PR, or what the session wrote.
-import BifrostSessions
+import BifrostFoundation
 
 extension LogTask {
     // One kind of round on the pull request. A round that ends well says that this one worked.
@@ -14,7 +14,7 @@ extension LogTask {
             case .review: "Reviewing"
             case .request: "Addressing the comments"
             case .conflict: "Resolving the conflicts"
-            case .ci: "Fixing the failed checks"
+            case .ci: "Fixing checks"
             }
         return LogTask(.github, doing, about: .pr(pr.text))
     }
@@ -32,7 +32,7 @@ extension LogTask {
     // The commit and the push of the agent's fix. A round can end well while its fix waits on a
     // card, so only a push says that this one worked.
     static func sendingFix(_ pr: PRKey) -> LogTask {
-        LogTask(.github, "Sending the agent's fix", about: .pr(pr.text))
+        LogTask(.github, "Sending Huginn's fix", about: .pr(pr.text))
     }
 }
 
@@ -42,7 +42,7 @@ extension RoundFailure {
         let text =
             switch kind {
             case .review: "The review of \(pr.text) failed."
-            case .request: "The agent's work on the comments of \(pr.text) failed."
+            case .request: "Huginn's work on the comments of \(pr.text) failed."
             case .conflict: "Bifrost couldn't resolve the conflicts of \(pr.text)."
             case .ci: "Bifrost couldn't fix the failed checks of \(pr.text)."
             }
@@ -153,10 +153,10 @@ extension RoundFailure {
             case .endFailed: "Check the pull request on GitHub."
             case .closedWhilePosting where kind == .request: "Check the pull request on GitHub."
             case .fixNotCommitted:
-                "Ask the agent in its session to finish it, or discard the changes."
+                "Ask Huginn in its session to finish it, or discard the changes."
             case .fixHadEdits:
-                "Ask the agent in its session to commit or undo the changes, then choose Address "
-                    + "now."
+                "Ask Huginn in its session to commit or undo the changes, then choose "
+                    + "Address comments."
             case .blocked where kind == .request || kind == .conflict:
                 "Make that change yourself."
             default: nil
@@ -197,7 +197,7 @@ extension OwnRequestStop {
         }
         let change =
             fromRound
-            ? "a change that the agent made while it worked on" : "the change you asked for on"
+            ? "a change that Huginn made while it worked on" : "the change you asked for on"
         return LogRecord(
             .writes(of: .ownRequest, pr), severity, fault: fault,
             "Bifrost didn't push \(change) \(pr.text).", why: why, detail: cause?.detail,
@@ -231,7 +231,7 @@ enum WritesFailure {
 
     func record(of owner: WritesOwner, _ pr: PRKey) -> LogRecord {
         let isOwn = owner == .ownRequest
-        let fix = isOwn ? "the change you asked for on \(pr.text)" : "the agent's fix on \(pr.text)"
+        let fix = isOwn ? "the change you asked for on \(pr.text)" : "Huginn's fix on \(pr.text)"
         let ask = Self.askAgain(.again)
         let whole = LogTask.writes(of: owner, pr)
         func made(
@@ -317,12 +317,20 @@ enum WritesFailure {
 
     private static func askAgain(_ step: NextStep) -> String {
         step == .afterChange
-            ? "Ask the agent in its session to try again once that's sorted."
-            : "Ask the agent in its session to try again."
+            ? "Ask Huginn in its session to try again once that's sorted."
+            : "Ask Huginn in its session to try again."
     }
 }
 
 extension CIStop {
+    // The record of a round that a poll starts again by itself, so there's nothing to do about it.
+    func retryRecord(for pr: PRKey) -> LogRecord? {
+        guard var record = record(for: pr) else { return nil }
+        record.severity = .warning
+        record.next = LogRecord.retrying
+        return record
+    }
+
     package func record(for pr: PRKey) -> LogRecord? {
         let task = LogTask.round(.ci, pr)
         func made(
@@ -382,7 +390,7 @@ extension ConflictFailure {
         let couldNot = "Bifrost couldn't resolve the conflicts of \(pr.text)."
         let step = next.sentence(for: .conflict, action: kept ? "Push merge" : nil)
         let byHand = "Resolve them yourself."
-        let orAgain = "Resolve them yourself, or choose Resolve now to try again."
+        let orAgain = "Resolve them yourself, or choose Resolve conflicts to try again."
         func made(_ cause: Cause, _ text: String? = nil, next: String?) -> LogRecord {
             LogRecord(
                 task, fault: cause.fault, text ?? couldNot, why: cause.why, next: next,

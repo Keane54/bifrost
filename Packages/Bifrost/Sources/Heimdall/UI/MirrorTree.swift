@@ -21,6 +21,10 @@ package final class MirrorNode: Identifiable {
     // The seq of the last edit typed into a field, so the field can hold back a module value
     // that's older than what the person typed.
     package var typedSeq: Int
+    // The text the person left in a field, or nil while it shows a value of the module's. It
+    // outlives the field's view, which goes when the panel hides or a list drops the row, so a
+    // new view starts from it. Nothing draws it, so it isn't observed.
+    @ObservationIgnored package var typed: String?
 
     package init(
         id: NodeID, kind: NodeKind, props: [String: WireValue] = [:], text: String = ""
@@ -79,6 +83,8 @@ package final class MirrorTree {
     // one never looks through its parent's children, and a first batch of thousands of rows
     // costs what its ops cost.
     @ObservationIgnored private(set) var unplaced: Set<NodeID> = []
+    // The text fields from before a reset, while its snapshot goes in.
+    @ObservationIgnored private var kept: [NodeID: MirrorNode] = [:]
     // The frame clock's nudge after a reset, as batches that waited for the new generation can go
     // on the next frame.
     @ObservationIgnored var onReset: (@MainActor () -> Void)?
@@ -97,10 +103,15 @@ package final class MirrorTree {
         for op in batch.ops { apply(op) }
     }
 
-    // Draws the tree from an attach's snapshot and takes its generation.
+    // Draws the tree from an attach's snapshot and takes its generation. A text field of the same
+    // run stays the same node, as what the person typed into it is on the node and nowhere in the
+    // snapshot. A new run hands out its ids afresh, so nothing of the old one's stays.
     package func reset(_ attach: ScreenAttach) {
+        let fields = generation > 0 ? nodes.filter { $0.value.kind == .block(.textField) } : [:]
         removeAll()
+        kept = fields
         apply(attach.snapshot)
+        kept = [:]
         generation = attach.generation
         onReset?()
     }
@@ -132,7 +143,13 @@ package final class MirrorTree {
     private func apply(_ op: ScreenOp) {
         switch op {
         case .create(let id, let kind, let props):
-            nodes[id] = MirrorNode(id: id, kind: .block(kind), props: props)
+            if kind == .textField, let field = kept[id] {
+                if field.props != props { field.props = props }
+                if field.hidden { field.hidden = false }
+                nodes[id] = field
+            } else {
+                nodes[id] = MirrorNode(id: id, kind: .block(kind), props: props)
+            }
             unplaced.insert(id)
         case .text(let id, let text):
             nodes[id] = MirrorNode(id: id, kind: .text, text: text)

@@ -15,7 +15,7 @@ package struct ConversationRead: Sendable, Equatable {
 package struct AskedNow: Sendable, Equatable {
     // Whom GitHub lists as asked already.
     package var requested: Set<NodeID> = []
-    // Whose latest decision still lets them be asked (OutboxRules.canLookAgain).
+    // Whose latest decision still lets them be asked (ReviewerRules.canLookAgain).
     package var canBeAsked: Set<NodeID> = []
 }
 
@@ -135,7 +135,7 @@ package enum SubmissionQueries {
             guard let state = node.object?["state"]?.string else { return nil }
             // A bot or a deleted account has no ID here, and nobody asks those.
             guard let id = node.object?["author"]?.object?["id"]?.nodeID,
-                ReviewState(rawValue: state).map(OutboxRules.canLookAgain) == true
+                ReviewState(rawValue: state).map(ReviewerRules.canLookAgain) == true
             else { continue }
             people.canBeAsked.insert(id)
         }

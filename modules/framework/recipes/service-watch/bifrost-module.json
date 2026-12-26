@@ -1,0 +1,15 @@
+{
+  "id": "service-watch",
+  "name": "Service watch",
+  "version": "0.1.0",
+  "framework": 1,
+  "panels": [{ "id": "main", "title": "Service watch", "icon": "activity" }],
+  "permissions": [
+    { "id": "read-service-status", "reason": "To list the services Bifrost checks." },
+    {
+      "id": "notify",
+      "reason": "To tell you when a service gets worse, while the panel is open.",
+      "optional": true
+    }
+  ]
+}

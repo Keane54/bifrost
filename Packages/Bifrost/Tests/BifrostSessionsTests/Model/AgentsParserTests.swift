@@ -18,7 +18,7 @@ struct AgentsParserTests {
         "an output with no text is an empty output",
         arguments: ["", "   \n\t ", "  ", "\n", "\u{A0}\u{2028}", "\u{3000}"])
     func empty(stdout: String) {
-        #expect(AgentList(output: stdout) == .failed(.emptyOutput))
+        expectEqual(AgentList(output: stdout), .failed(.emptyOutput))
     }
 
     @Test(
@@ -28,7 +28,7 @@ struct AgentsParserTests {
             "text [1]", "warning: [x]",
         ])
     func noArray(stdout: String) {
-        #expect(AgentList(output: stdout) == .failed(.noArray))
+        expectEqual(AgentList(output: stdout), .failed(.noArray))
     }
 
     @Test(
@@ -55,7 +55,7 @@ struct AgentsParserTests {
     func start(stdout: String) {
         let list = AgentList(output: stdout)
         #expect(list.error == nil)
-        #expect(ids(list) == ["a"])
+        expectEqual(ids(list), ["a"])
         #expect(!list.partial)
     }
 
@@ -81,7 +81,7 @@ struct AgentsParserTests {
     func partial(stdout: String) {
         let list = AgentList(output: stdout)
         #expect(list.error == nil)
-        #expect(ids(list) == ["a"])
+        expectEqual(ids(list), ["a"])
         #expect(list.partial)
     }
 
@@ -98,13 +98,13 @@ struct AgentsParserTests {
         let list = AgentList(output: 
             #"[{"sessionId":"a","pid":1.5,"startedAt":"x","kind":5,"name":null,"cwd":[],"#
                 + #""id":3,"waitingFor":"p","status":null}]"#)
-        #expect(
-            list.entries
-                == [
-                    AgentEntry(
-                        sessionId: "a", cwd: "", isBackground: false, startedAt: 0, name: "",
-                        status: .unknown, pid: nil, id: nil, waitingFor: "p")
-                ])
+        expectEqual(
+            list.entries,
+            [
+                AgentEntry(
+                    sessionId: "a", cwd: "", isBackground: false, startedAt: 0, name: "",
+                    status: .unknown, pid: nil, id: nil, waitingFor: "p")
+            ])
         #expect(!list.partial)
     }
 
@@ -112,7 +112,7 @@ struct AgentsParserTests {
     func missingFields() {
         let list = AgentList(output: 
             #"[{"sessionId":"a"},{"sessionId":"b","pid":null,"status":null,"id":null}]"#)
-        #expect(ids(list) == ["a", "b"])
+        expectEqual(ids(list), ["a", "b"])
         #expect(list.entries.allSatisfy { $0.pid == nil && $0.id == nil && $0.status == .unknown })
         #expect(!list.partial)
     }
@@ -122,7 +122,7 @@ struct AgentsParserTests {
         arguments: [#""pid":1.5"#, #""pid":1e400"#, #""pid":"7""#, #""pid":true"#])
     func badPid(field: String) {
         let list = AgentList(output: "[{\"sessionId\":\"a\",\(field)}]")
-        #expect(ids(list) == ["a"])
+        expectEqual(ids(list), ["a"])
         #expect(list.entries.first?.pid == nil)
     }
 
@@ -132,16 +132,16 @@ struct AgentsParserTests {
         ])
     func badStartedAt(field: String) {
         let list = AgentList(output: "[{\"sessionId\":\"a\",\(field)}]")
-        #expect(ids(list) == ["a"])
-        #expect(list.entries.first?.startedAt == 0)
+        expectEqual(ids(list), ["a"])
+        expectEqual(list.entries.first?.startedAt, 0)
     }
 
     @Test
     func wholeNumbersStay() {
         let list = AgentList(output: 
             #"[{"sessionId":"a","startedAt":-1,"pid":0},{"sessionId":"b","pid":-1}]"#)
-        #expect(list.entries.map(\.startedAt) == [-1, 0])
-        #expect(list.entries.map(\.pid) == [0, -1])
+        expectEqual(list.entries.map(\.startedAt), [-1, 0])
+        expectEqual(list.entries.map(\.pid), [0, -1])
     }
 
     @Test(
@@ -165,23 +165,23 @@ struct AgentsParserTests {
         ])
     func kind(value: String, isBackground: Bool) {
         let list = AgentList(output: "[{\"sessionId\":\"a\",\"kind\":\(value)}]")
-        #expect(list.entries.map(\.isBackground) == [isBackground])
-        #expect(AgentList(output: #"[{"sessionId":"a"}]"#).entries.first?.isBackground == false)
+        expectEqual(list.entries.map(\.isBackground), [isBackground])
+        expectEqual(AgentList(output: #"[{"sessionId":"a"}]"#).entries.first?.isBackground, false)
     }
 
     @Test("an unknown key is ignored, also the prototype key")
     func unknownKeys() {
         let list = AgentList(output: 
             #"[{"__proto__":{"sessionId":"x"},"sessionId":"y","extra":[1,2]}]"#)
-        #expect(ids(list) == ["y"])
+        expectEqual(ids(list), ["y"])
     }
 
     // A line break is an unsafe character, so a cwd with one is no folder.
     @Test("escapes in a session ID read as they are, and a line break in a cwd gives no folder")
     func escapes() {
         let list = AgentList(output: #"[{"sessionId":"é😀","cwd":"/p\n"}]"#)
-        #expect(ids(list) == ["é😀"])
-        #expect(list.entries.first?.cwd == "")
+        expectEqual(ids(list), ["é😀"])
+        expectEqual(list.entries.first?.cwd, "")
     }
 
     @Test("the entries of a real output keep their order and values")
@@ -199,8 +199,9 @@ struct AgentsParserTests {
             """)
         #expect(list.error == nil)
         #expect(!list.partial)
-        #expect(
-            list.entries == [
+        expectEqual(
+            list.entries,
+            [
                 AgentEntry(
                     sessionId: "6fbb3984-0577-4bbb-83a3-001285414f93", cwd: "/w/alpha",
                     isBackground: false, startedAt: 1_793_957_986_743, name: "alpha",
@@ -217,7 +218,7 @@ struct AgentsParserTests {
         let states = [#""blocked""#, #""failed""#, #""done""#, #""asleep""#, "3", "null"]
         let entries = states.map { #"{"sessionId":"a\#($0.count)","state":\#($0)}"# }
         let list = AgentList(output: "[" + entries.joined(separator: ",") + "]")
-        #expect(list.entries.map(\.jobState) == [.blocked, .failed, .done, nil, nil, nil])
+        expectEqual(list.entries.map(\.jobState), [.blocked, .failed, .done, nil, nil, nil])
         #expect(!list.partial)
     }
 
@@ -226,7 +227,7 @@ struct AgentsParserTests {
     @Test func anUpperCaseSessionIDIsKeptInLowerCase() {
         let list = AgentList(output: 
             #"[{"sessionId":"6FBB3984-0577-4BBB-83A3-001285414F93"},{"sessionId":"Not-A-UUID"}]"#)
-        #expect(ids(list) == ["6fbb3984-0577-4bbb-83a3-001285414f93", "Not-A-UUID"])
+        expectEqual(ids(list), ["6fbb3984-0577-4bbb-83a3-001285414f93", "Not-A-UUID"])
     }
 }
 
@@ -253,8 +254,8 @@ struct AgentListErrorTests {
         let output = #"[{"sessionId":"a","name":"x\u202Ey","waitingFor":"ok\u2028?","#
             + #""cwd":"/p\u202E"},{"sessionId":"b","cwd":"/q"}]"#
         let entries = AgentList(output: output).entries
-        #expect(entries.map(\.name) == ["xy", ""])
-        #expect(entries.first?.waitingFor == "ok?")
-        #expect(entries.map(\.cwd) == ["", "/q"])
+        expectEqual(entries.map(\.name), ["xy", ""])
+        expectEqual(entries.first?.waitingFor, "ok?")
+        expectEqual(entries.map(\.cwd), ["", "/q"])
     }
 }

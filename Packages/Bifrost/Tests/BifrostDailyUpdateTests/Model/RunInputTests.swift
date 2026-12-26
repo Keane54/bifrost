@@ -1,4 +1,5 @@
 import BifrostFoundation
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -23,19 +24,20 @@ struct RunInputTests {
         let json = try JSONDecoder().decode(JSONValue.self, from: JSONFile.encode(input))
         let fields = try #require(json.object)
         let keys: Set = ["version", "now", "timeZone", "you", "areas", "format", "prs", "source"]
-        #expect(Set(fields.keys) == keys)
-        #expect(fields["version"] == 1)
-        #expect(fields["now"] == "2026-11-18T09:30:00.000Z")
-        #expect(fields["timeZone"] == "Europe/London")
-        #expect(fields["you"] == "sam@example.com")
-        #expect(fields["prs"] == [])
-        #expect(fields["source"] == ["server": "board", "tools": ["mcp__board__list_items"]])
+        expectEqual(Set(fields.keys), keys)
+        expectEqual(fields["version"], 1)
+        expectEqual(fields["now"], "2026-11-18T09:30:00.000Z")
+        expectEqual(fields["timeZone"], "Europe/London")
+        expectEqual(fields["you"], "sam@example.com")
+        expectEqual(fields["prs"], [])
+        expectEqual(fields["source"], ["server": "board", "tools": ["mcp__board__list_items"]])
         let template = JSONValue.string(DailySettings.defaultTemplate)
-        #expect(fields["format"] == ["template": template, "examples": []])
+        expectEqual(fields["format"], ["template": template, "examples": []])
         // Only the areas that are on. An area with a send starts at it; another area starts at
         // the start of the last due day (Tuesday).
-        #expect(
-            fields["areas"] == [
+        expectEqual(
+            fields["areas"],
+            [
                 [
                     "id": "area-1", "name": "Alpha", "description": "Payments",
                     "takesRest": false, "since": "2026-11-16T17:00:00.000Z",
@@ -46,14 +48,14 @@ struct RunInputTests {
                 ],
             ])
         let tuesday = moment(2026, 11, 17, 0, 0, in: calendar())
-        #expect(input.since == ["area-1": monday, "area-3": tuesday])
+        expectEqual(input.since, ["area-1": monday, "area-3": tuesday])
     }
 
     // With no source, the input has "server": null.
     @Test func noSourceGivesNull() throws {
         let input = runInput()
         let json = try JSONDecoder().decode(JSONValue.self, from: JSONFile.encode(input))
-        #expect(json.object?["source"] == ["server": .null, "tools": []])
+        expectEqual(json.object?["source"], ["server": .null, "tools": []])
     }
 
     @Test func thePRsStartAtTheEarliestArea() {
@@ -63,9 +65,9 @@ struct RunInputTests {
         let two = settings(areas: [areaOne, WorkArea(id: "area-2", name: "Beta")])
         let since = RunInput.earliestSince(
             two, state: state, now: wednesday(9, 30), calendar: calendar())
-        #expect(since == monday)
+        expectEqual(since, monday)
         let none = RunInput.earliestSince(
             settings(areas: []), state: state, now: wednesday(9, 30), calendar: calendar())
-        #expect(none == wednesday(9, 30))
+        expectEqual(none, wednesday(9, 30))
     }
 }

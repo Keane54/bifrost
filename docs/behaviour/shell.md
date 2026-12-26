@@ -12,7 +12,8 @@ start checks (`StartRule`, `StartGuard` and `UpdatePolicy`), the services (`AppS
 `BifrostFoundation/Model/AppIdentity.swift`, the shared paths of the home are in
 `BifrostFoundation/Model/SharedClaudeState.swift`, the session list model is in
 `BifrostSessions/Services/SessionListModel.swift`, and `BifrostWindows` has the window, the menu,
-the side bar and the panels.
+the side bar and most of the panels. The ones of Reviews and the PR Workspace are in
+`BifrostReviewsUI`.
 
 ## Which app may start
 
@@ -34,8 +35,9 @@ never share data. These checks run before anything else so that a wrong build st
 
 Bifrost Inside is the development app built a second time under another name, to try the review
 window on your real pull requests while the Bifrost you use keeps running. `scripts/inside.sh build`
-makes it, `open` opens it, and `remove` takes it away with everything it made. An app with another
-bundle ID than it should have is never opened.
+makes it, `open` opens it, and `remove` takes it away with everything it made. The first and the
+last want it quit before they start. An app with another bundle ID than it should have is never
+opened.
 
 - Only the bundle ID decides it, which ends in `.inside.native-dev`. No setting and no variable of
   the environment turns any of this on or off.
@@ -55,7 +57,7 @@ bundle ID than it should have is never opened.
   when reading gains a git command or an option, it has to go in the filter's list as well.
 - Something it refuses leaves a line in its Event log and in the system log, and where a button
   asked for it, the error says "This build of Bifrost can't do that on GitHub."
-  "Review with agent" in the menu of a row is off and says "(off in this version)".
+  "Review with Huginn" in the menu of a row is off and says "(off in this version)".
 - What you write is a draft like any other, kept in its own folder. Submit opens the sheet, and
   sending says "Submitting is off in this version."
 - Open on GitHub opens your browser, where everything is real.
@@ -103,19 +105,20 @@ the account usage poller at once (a test home gets the recorder of the notificat
 poller), so the notifier is in place before a click on a notification can arrive.
 
 `AppServices` creates the session list model straight away in the status "starting", so the
-window has something to show at once. Before the window appears, it runs the one-time import of
-the Electron app's data (described in `docs/behaviour/import.md`) and then opens the UI stores, so
-no store ever opens a file that the import is about to replace.
+window has something to show at once.
 
 A build with a module host then takes the lock on the modules' files (`Modules/.lock` in
-`docs/behaviour/stores.md`), still before the window appears. That takes no time unless another copy
-of Bifrost has it, when it's tried again for 4 s and the window comes up that much later. The window
-doesn't go ahead without it, as the shell makes the module hub, Heimdall's core and the panels'
-bodies from what it's given at the start, and opens the modules' files with them. Handing them over
-later would mean opening those files under a running window and swapping every panel and link over
-to the new parts, all for a start that only happens beside a second copy or one that's still
-quitting. A copy that doesn't get the lock is given no host, so it starts as a build without one
-does.
+`docs/behaviour/stores.md`), before it opens a store or shows a window. That takes no time unless
+another copy of Bifrost has it, when it's tried again for 4 s, as that copy may be quitting. If it
+stays held, this copy brings the other one to the front and ends, since the two would save the
+sessions' names and your unsent text over each other. When it finds no other copy of the app, or in
+a test home, it goes on with no host, so it starts as a build without one does. The window doesn't
+go ahead without the lock, as the shell makes the module hub, Heimdall's core and the panels' bodies
+from what it's given at the start, and opens the modules' files with them.
+
+Then the app runs the one-time import of the Electron app's data (described in
+`docs/behaviour/import.md`) and opens the UI stores, so no store ever opens a file that the import
+is about to replace.
 
 Then the window appears. `start()` waits for that same import, then does the rest in this order:
 
@@ -136,9 +139,9 @@ Then the window appears. `start()` waits for that same import, then does the res
 6. Create the Live details control, with its server on the shared socket of the shared home, and
    the skills control, and start both in the same turn of the main actor, Live details first.
    Each start runs in the background in the lock of the plugin changes, in the order of the
-   calls: the clean-up of the old hook data and the Live details start rule
-   (`docs/behaviour/live.md`), then the skills start rule (`docs/behaviour/skills.md`). The
-   registry doesn't wait for them. With no claude there's no control at all.
+   calls: the Live details start rule (`docs/behaviour/live.md`), then the skills start rule
+   (`docs/behaviour/skills.md`). The registry doesn't wait for them. With no claude there's no
+   control at all.
 7. Start the registry.
 
 The window's Settings sections for Live details and the skills, the warning dot on the side bar's
@@ -191,9 +194,9 @@ View items that change how the window is shown.
 - Closing the window detaches each chat and saves the layout and any unsent text. Quitting waits at
   most 2 s for the last writes, the notified periods of the usage notification, the last save of the
   Reviews store and the lists of modules included, so a write that never finishes can't hold up the
-  quit. The unsent text is saved at the start and once more at the end, for anything typed or sent
-  meanwhile. The update checks of the installed modules stop first, and the last step kills every
-  module host, so no module process outlives Bifrost.
+  quit. The unsent text and the Event log are saved at the start and once more at the end, for
+  anything typed, sent or logged meanwhile. The update checks of the installed modules stop first,
+  and the last step kills every module host, so no module process outlives Bifrost.
 - The app menu has About, Check for Updates…, Settings…, Hide, Hide Others, Show All and Quit, and
   the Edit menu has the standard text items. The View menu has Window, Borderless and Fullscreen,
   then Zoom In, Zoom Out and Actual Size, and the Window menu has Open PR Workspace,
@@ -226,8 +229,9 @@ View items that change how the window is shown.
   closes the active panel instead. Any other window it closes whole.
 - A Bifrost menu item that can't do anything is greyed out, and its key doesn't run it. That
   covers the display mode items and Fullscreen while the window is closed, Close Panel while no
-  panel shows (no frame, or only minimised frames), Settings…, the Help items and the Zoom items
-  until the settings have loaded, and Check for Updates while the updater can't start a check.
+  panel shows (no frame, only minimised frames, a closed or minimised window, or a dialog over the
+  panels), Settings…, the Help items and the Zoom items until the settings have loaded, and Check
+  for Updates while the updater can't start a check.
 
 ## The Overview
 

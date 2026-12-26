@@ -11,19 +11,19 @@ struct SettingsTextRuleTests {
     func whiteSpace(_ item: SpaceCase) throws {
         let c = item.text
         let kept = item.isSpace ? "ab" : "\(c)ab\(c)"
-        #expect(try SettingsText.checkFontFamily("\(c)ab\(c)") == kept)
+        try expectEqual(SettingsText.checkFontFamily("\(c)ab\(c)"), kept)
     }
 
     @Test("each limit counts Characters", arguments: limitUnits)
     func limits(_ unit: String) throws {
         func text(_ count: Int) -> String { String(repeating: unit, count: count) }
         let slash = SettingsText.maxSlashLength - 1
-        #expect(try SettingsText.checkSlashCommand("/" + text(slash)) == "/" + text(slash))
+        try expectEqual(SettingsText.checkSlashCommand("/" + text(slash)), "/" + text(slash))
         #expect(throws: SettingsRefusal.slashTooLong) {
             try SettingsText.checkSlashCommand("/" + text(slash + 1))
         }
         let family = SettingsText.maxFontFamily
-        #expect(try SettingsText.checkFontFamily(text(family)) == text(family))
+        try expectEqual(SettingsText.checkFontFamily(text(family)), text(family))
         #expect(throws: SettingsRefusal.fontFamily) {
             try SettingsText.checkFontFamily(text(family + 1))
         }

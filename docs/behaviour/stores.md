@@ -64,7 +64,8 @@ aim is that Bifrost always starts, and never writes over data it didn't manage t
   file stays. Each later save tries the copy again, so saving starts once there's a copy, and only
   the first failure is logged. It's the same for the copy of a file from a later version.
 - A read error, such as a folder at the path or no permission, gives the defaults and turns saving
-  off, so the store never writes over a file it didn't read.
+  off, so the store never writes over a file it didn't read. For `settings.json`, Settings says so
+  on each of its pages, also when it's the copy above that fails.
 - Each stored type keeps the unknown top-level fields of its file and writes them back when it
   saves, so a file from a newer app loses nothing. A known key never counts as an unknown field.
 - A bad field gets its default, and the other fields stay.
@@ -121,9 +122,9 @@ Two settings pick the apps of Open project and Open in terminal, which
   Zed, then the first terminal app of the installed list, and with none of them there's no
   default.
 
-Developer mode (`developerMode`) is a plain flag that's off by default. Only Bifrost Dev with its
-module host shows it, in Settings > Modules, and the modules it loads from a folder are kept apart
-from the settings, in `Modules/dev-modules.json` in the support folder.
+Developer mode (`developerMode`) is a plain flag that's off by default. Any Bifrost with a module
+host shows it, in Settings > Modules, and the modules it loads from a folder are kept apart from the
+settings, in `Modules/dev-modules.json` in the support folder.
 
 Every change to the settings is an edit, a closure that changes them, for example
 `try await store.edit { $0.rowFlash = false }`.
@@ -180,14 +181,17 @@ will use, the two choices of the fixed layout, and the groups you've folded in t
   puts the new snapshot in that layout's place, and a new name goes at the end. A 21st new name is
   refused because the list is full. Two names are the same when they're equal Swift strings, so
   two forms of one accented letter are one name, and a load keeps the first of them.
+- A save that fails is tried again after 5 seconds, then 30, then every minute, and once more when
+  the window closes or you quit.
+- Each layout remembers the places of closed panels, but only 200 of chats and Show Info panels, as
+  every session adds one and the file has a limit. That goes for a file with more of them too.
 - On load, a bad item goes and the others stay: a repeated layout name, a frame with no good
   panel ID, or a rect that isn't finite or has no size. An active panel that isn't one of its
   frame's panels gives way to the first panel. `locked` and `minimised` are only true when the
   file says `true`.
-- A layout that holds the Proposals panel (the ID `answer`) saves `"sizes": 2` with it. One with
-  that panel and no `sizes`, saved before the panel's size went up (it used to open at 560 by
-  420), has each of its rects for that panel that's smaller than 780 by 560 grown to at least that
-  on load, keeping where it was, so the grow happens once and a size you set after it stays.
+- A panel that Bifrost no longer has goes the same way, such as the Proposals panel of 2.0 (the ID
+  `answer`). The others in its frame stay with the frame where it was, a frame that held nothing
+  else goes, and the next save leaves it out, along with the `sizes` that 2.0 wrote for it.
 - A state of more than 1,000,000 bytes of compact JSON is refused and logged, and nothing is
   written. The check counts the compact size of the text about to be written, so the state isn't
   encoded twice.
@@ -195,8 +199,7 @@ will use, the two choices of the fixed layout, and the groups you've folded in t
   window closes and when the app quits, `saveNow` saves any change at once and waits for the
   write.
 - A file that an older build wrote loads the same, and a save of the same state writes the same
-  bytes. The one exception is the Proposals panel: a size or a frame for it that's smaller than 780
-  by 560 grows once to at least that (see "The Proposals panel" in `docs/behaviour/reviews.md`).
+  bytes, apart from a panel that's gone.
 
 ## window-state.json
 
@@ -249,17 +252,17 @@ use).
 
 - It covers `heimdall.json`, the stamps in `module-grants`, `installed.json` with the installed
   copies, `dev-modules.json`, every `storage.json`, the module job folders and Slack's connection.
-- The app takes it before it makes the shell, which is what opens those files, and never lets it go
-  itself. macOS frees it as the process ends, so it outlives the last save of a quit, and a crash or
-  a force quit frees it too.
+- The app takes it before it opens any store, and never lets it go itself. macOS frees it as the
+  process ends, so it outlives the last save of a quit, and a crash or a force quit frees it too.
 - A copy that's quitting can take 2 s over its last saves, so a start that finds the lock held tries
   again every 100 ms for 4 s, and its window comes up that much later ("The start order" in
   `docs/behaviour/shell.md`). A start that finds it free doesn't wait.
-- A copy that still hasn't got it runs no modules until it's opened again. It opens none of those
-  files, and Settings > Modules says "Modules were running in another copy of Bifrost when this one
-  opened. Quit that one if it's still open, then open this one again to use them here." It doesn't
-  watch the other copy, so that stays up after the other one quits. A module's panel in a saved
-  layout says the same. The rest of the copy works as usual.
+- A copy that still hasn't got it brings the other one to the front and ends, so two copies don't
+  save the other files over each other either. When it finds no other copy of the app, and in a test
+  home, it goes on without modules until it's opened again. It then opens none of those files, and
+  Settings > Modules says "Modules are in use by another copy of Bifrost. Quit that copy, then
+  reopen this one." It doesn't watch the other copy, so that stays up after the other one quits. A
+  module's panel in a saved layout says the same. The rest of the copy works as usual.
 - When the lock can't be taken at all, as when the support folder can't be written, `Modules` is a
   link or the volume has no locks, Bifrost doesn't wait, and goes without modules rather than
   without the lock. Settings > Modules then says "Modules are off, because Bifrost couldn't check
@@ -488,7 +491,8 @@ module host opens it (`HeimdallStore`), and it follows the rules of `dev-modules
 - `dailyCapInAll` is the cap on every module's jobs together that you set in Settings > Modules, 1
   to 1,000, or `null` for the standard 200. `jobsInAll` is `null` until the first job starts, then
   `{"day": "yyyy-MM-dd", "count": n}`, the jobs every module together has started on that day in the
-  Mac's time zone, which counts as 0 on any other day. It's kept apart from the records, so a Remove
+  Mac's time zone, which counts as 0 on any other day but the one before, as the date can go back
+  while you travel. It's kept apart from the records, so a Remove
   doesn't give a module's jobs back for the day. Both keys are always written, and each is read on
   its own: a cap Settings wouldn't take goes and reads as the standard cap, and a `jobsInAll`
   without a `yyyy-MM-dd` `day` and a whole `count` from 0 to 1,000,000 goes and reads as 1,000,000
@@ -639,7 +643,10 @@ a rewrite after a smaller value is smaller too. That makes the file less readabl
 
 - The folder is made with the mode 0700 at the first write and not before, the file gets 0600, and
   a change waits a second for each 64 KiB the write takes (at least one and at most 16) before it
-  reaches the disk with the newest values, so a full storage isn't rewritten every second.
+  reaches the disk with the newest values, so a full storage isn't rewritten every second. A write
+  that fails is tried again after 16 seconds.
+- A file that can't be read gives the module nothing and refuses its saves, and the module's next
+  call reads it again.
 - There's one storage for each module for as long as Bifrost runs, so a Reload never has two
   writers on one file. Remove closes it and deletes the folder, and so does Clear data in the offer
   Heimdall makes once a module loses Slack, after which the module's next call opens a new, empty
@@ -664,12 +671,18 @@ through (`SlackConnectionFile` in Heimdall). It never holds a token, which only 
 below does, or anything a module read. Only a build with the module host has one, and a Bifrost
 with no connection in it never reads the keychain.
 
-- It holds `version` 1, `connection` and `ownClientID`, every key written, an empty one as `null`.
+- It holds `version` 1, `connection` and `ownClientID`, each always written, an empty one as
+  `null`.
   `connection` is `null`, or the workspace as it was when you connected: `teamID`, `teamName`,
   `teamURL` (its `https://….slack.com/` address), `userID` (your own Slack user id), `clientID` (the
   app the connection was made with, `null` for Bifrost's own) and `connectedAt` in whole
   milliseconds since 1970. `ownClientID` is `null`, or the client ID of your own Slack app, which
   stays whether or not Slack's connected.
+- Two more keys are only there when they're needed. `disconnecting` is `true` from just before the
+  first revoke of a Disconnect until the workspace is forgotten, so a start that finds it isn't
+  connected and finishes the Disconnect. `signedOut` is the workspace Slack signed Bifrost out of,
+  in the form of `connection`, until you connect again or disconnect, and only keeps Settings
+  saying so.
 - A file that's missing or doesn't parse, or a connection whose team or user id isn't of Slack's
   form, reads as no connection. A `teamURL` that isn't `https://<name>.slack.com/` reads as empty,
   which only stops links to Slack messages, and a client ID Bifrost wouldn't take from the field,

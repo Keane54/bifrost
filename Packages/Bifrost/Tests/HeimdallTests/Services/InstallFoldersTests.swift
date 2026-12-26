@@ -34,7 +34,7 @@ private func outsideFolder(_ name: String, in support: TemporaryFolder) throws -
     let folder = support.appending(name)
     try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
     try Data("keep me".utf8).write(to: URL(filePath: "\(folder)/\(ModuleFolder.codeName)"))
-    #expect(chmod(folder, 0o755) == 0)
+    expectEqual(chmod(folder, 0o755), 0)
     return folder
 }
 
@@ -46,24 +46,24 @@ struct InstallFoldersTests {
         defer { support.remove() }
         let files = try installFiles()
         let name = try await stage(files, support)
-        #expect(name == String(files.manifestSha256.prefix(16)))
-        #expect(name == InstallFolders.folderName(manifestSha256: files.manifestSha256))
+        expectEqual(name, String(files.manifestSha256.prefix(16)))
+        expectEqual(name, InstallFolders.folderName(manifestSha256: files.manifestSha256))
         let installed = support.appending("Modules/installed")
         let folder = "\(installed)/demo/\(name)"
         for path in [installed, "\(installed)/demo", folder] {
-            #expect(try mode(path) == 0o700, "\(path)")
+            try expectEqual(mode(path), 0o700, "\(path)")
         }
         let written = [
             (ModuleFolder.manifestName, files.manifestBytes), (ModuleFolder.codeName, files.code),
         ]
         for (file, bytes) in written {
             let path = "\(folder)/\(file)"
-            #expect(try mode(path) == 0o600, "\(file)")
-            #expect(try Data(contentsOf: URL(filePath: path)) == bytes, "\(file)")
+            try expectEqual(mode(path), 0o600, "\(file)")
+            try expectEqual(Data(contentsOf: URL(filePath: path)), bytes, "\(file)")
         }
         // The staging folder became the version folder, so nothing else is left beside it.
-        #expect(contents("\(installed)/demo") == [name])
-        #expect(contents(folder) == [ModuleFolder.manifestName, ModuleFolder.codeName].sorted())
+        expectEqual(contents("\(installed)/demo"), [name])
+        expectEqual(contents(folder), [ModuleFolder.manifestName, ModuleFolder.codeName].sorted())
     }
 
     // A version that's already on disk with the same files stays as it is, while a folder at its
@@ -77,23 +77,23 @@ struct InstallFoldersTests {
         let idFolder = support.appending("Modules/installed/demo")
         let folder = "\(idFolder)/\(name)"
         var before = stat()
-        #expect(lstat(folder, &before) == 0)
+        expectEqual(lstat(folder, &before), 0)
 
-        #expect(try await stage(files, support) == name)
+        try await expectEqual(stage(files, support), name)
         var after = stat()
-        #expect(lstat(folder, &after) == 0)
-        #expect(after.st_ino == before.st_ino)
-        #expect(contents(idFolder) == [name])
+        expectEqual(lstat(folder, &after), 0)
+        expectEqual(after.st_ino, before.st_ino)
+        expectEqual(contents(idFolder), [name])
 
         let code = URL(filePath: "\(folder)/\(ModuleFolder.codeName)")
         try Data("globalThis.changed = true;\n".utf8).write(to: code)
-        #expect(try await stage(files, support) == name)
-        #expect(try Data(contentsOf: code) == files.code)
-        #expect(contents(idFolder) == [name])
+        try await expectEqual(stage(files, support), name)
+        try expectEqual(Data(contentsOf: code), files.code)
+        expectEqual(contents(idFolder), [name])
         var swapped = stat()
-        #expect(lstat(folder, &swapped) == 0)
+        expectEqual(lstat(folder, &swapped), 0)
         #expect(swapped.st_ino != before.st_ino)
-        #expect(try mode(folder) == 0o700)
+        try expectEqual(mode(folder), 0o700)
     }
 
     // A link or a plain file at the version's name isn't that version, even when the link points
@@ -114,23 +114,23 @@ struct InstallFoldersTests {
         try FileManager.default.createDirectory(atPath: idFolder, withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(atPath: folder, withDestinationPath: outside)
 
-        #expect(try await stage(files, support) == name)
+        try await expectEqual(stage(files, support), name)
         var info = stat()
         #expect(lstat(folder, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR)
-        #expect(try mode(folder) == 0o700)
-        #expect(contents(idFolder) == [name])
-        #expect(try mode(outside) == 0o755)
+        try expectEqual(mode(folder), 0o700)
+        expectEqual(contents(idFolder), [name])
+        try expectEqual(mode(outside), 0o755)
         for (file, bytes) in written {
-            #expect(try Data(contentsOf: URL(filePath: "\(outside)/\(file)")) == bytes, "\(file)")
+            try expectEqual(Data(contentsOf: URL(filePath: "\(outside)/\(file)")), bytes, "\(file)")
         }
 
         try FileManager.default.removeItem(atPath: folder)
         try Data("not a folder".utf8).write(to: URL(filePath: folder))
-        #expect(try await stage(files, support) == name)
+        try await expectEqual(stage(files, support), name)
         #expect(lstat(folder, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR)
-        #expect(contents(idFolder) == [name])
+        expectEqual(contents(idFolder), [name])
         for (file, bytes) in written {
-            #expect(try Data(contentsOf: URL(filePath: "\(folder)/\(file)")) == bytes, "\(file)")
+            try expectEqual(Data(contentsOf: URL(filePath: "\(folder)/\(file)")), bytes, "\(file)")
         }
     }
 
@@ -152,13 +152,13 @@ struct InstallFoldersTests {
         try Data("half a file".utf8).write(to: URL(filePath: "\(staging)/module.js"))
 
         let store = await openInstalledStore(support)
-        #expect(store.modules == [demo])
-        #expect(contents(idFolder) == kept.sorted())
+        expectEqual(store.modules, [demo])
+        expectEqual(contents(idFolder), kept.sorted())
         let entry = demo.entry(support: support.url)
         let read = try await ModuleFolder.read(
             URL(filePath: entry.folder), limits: .standard, inventory: nil
         ).get()
-        #expect(read.codeSha256 == current.codeSha256)
+        expectEqual(read.codeSha256, current.codeSha256)
     }
 
     // Bifrost died just after the record moved to 1.3.0, before anything else ran, so 1.3.0 runs
@@ -175,8 +175,8 @@ struct InstallFoldersTests {
         let kept = [try await stage(old, support), try await stage(current, support)]
 
         let store = await openInstalledStore(support)
-        #expect(store.modules == [demo])
-        #expect(contents(support.appending("Modules/installed/demo")) == kept.sorted())
+        expectEqual(store.modules, [demo])
+        expectEqual(contents(support.appending("Modules/installed/demo")), kept.sorted())
     }
 
     // A module whose record is gone, from a Remove that didn't finish or a record that was never
@@ -201,8 +201,8 @@ struct InstallFoldersTests {
             atPath: "\(installed)/demo/not-a-version", withIntermediateDirectories: false)
 
         _ = await openInstalledStore(support)
-        #expect(contents(installed) == ["demo"])
-        #expect(contents("\(installed)/demo") == [name])
+        expectEqual(contents(installed), ["demo"])
+        expectEqual(contents("\(installed)/demo"), [name])
     }
 
     // A link where a module's folder or a version folder should be goes as a link, and the
@@ -230,17 +230,17 @@ struct InstallFoldersTests {
             atPath: "\(installed)/notes/\(notesName)", withDestinationPath: alsoOutside)
 
         let staged = await InstallFolders.stage(demoFiles, id: "demo", in: support.url)
-        #expect(staged == .failure(.couldntSave))
-        #expect(contents(outside) == [ModuleFolder.codeName])
-        #expect(try mode(outside) == 0o755)
+        expectEqual(staged, .failure(.couldntSave))
+        expectEqual(contents(outside), [ModuleFolder.codeName])
+        try expectEqual(mode(outside), 0o755)
 
         _ = await openInstalledStore(support)
         #expect(!exists("\(installed)/demo"))
-        #expect(contents("\(installed)/notes") == [])
+        expectEqual(contents("\(installed)/notes"), [])
         for folder in [outside, alsoOutside] {
-            #expect(contents(folder) == [ModuleFolder.codeName], "\(folder)")
+            expectEqual(contents(folder), [ModuleFolder.codeName], "\(folder)")
             let code = URL(filePath: "\(folder)/\(ModuleFolder.codeName)")
-            #expect(try Data(contentsOf: code) == Data("keep me".utf8), "\(folder)")
+            try expectEqual(Data(contentsOf: code), Data("keep me".utf8), "\(folder)")
         }
     }
 
@@ -258,14 +258,14 @@ struct InstallFoldersTests {
             atPath: "\(modules)/installed", withDestinationPath: outside)
 
         let staged = await InstallFolders.stage(try installFiles(), id: "demo", in: support.url)
-        #expect(staged == .failure(.couldntSave))
+        expectEqual(staged, .failure(.couldntSave))
         await InstallFolders.remove(id: "demo", in: support.url)
         _ = await openInstalledStore(support)
         #expect(!exists("\(modules)/installed"))
-        #expect(contents(outside) == ["demo", ModuleFolder.codeName].sorted())
+        expectEqual(contents(outside), ["demo", ModuleFolder.codeName].sorted())
         for folder in [outside, inner] {
             #expect(contents(folder).contains(ModuleFolder.codeName), "\(folder)")
-            #expect(try mode(folder) == 0o755, "\(folder)")
+            try expectEqual(mode(folder), 0o755, "\(folder)")
         }
     }
 
@@ -277,19 +277,19 @@ struct InstallFoldersTests {
         defer { support.remove() }
         let files = try installFiles()
         let staged = await InstallFolders.stage(files, id: "../x", in: support.url)
-        #expect(staged == .failure(.couldntSave))
+        expectEqual(staged, .failure(.couldntSave))
         #expect(!exists(support.appending("Modules")))
 
         let outside = try outsideFolder("Modules/x", in: support)
         let name = try await stage(files, support)
         await InstallFolders.remove(id: "../x", in: support.url)
         await InstallFolders.tidy(keeping: ["../x": [name], "demo": [name]], in: support.url)
-        #expect(contents(outside) == [ModuleFolder.codeName])
+        expectEqual(contents(outside), [ModuleFolder.codeName])
         let installed = support.appending("Modules/installed")
-        #expect(contents("\(installed)/demo") == [name])
+        expectEqual(contents("\(installed)/demo"), [name])
 
         await InstallFolders.remove(id: "demo", in: support.url)
-        #expect(contents(installed) == [])
-        #expect(contents(outside) == [ModuleFolder.codeName])
+        expectEqual(contents(installed), [])
+        expectEqual(contents(outside), [ModuleFolder.codeName])
     }
 }

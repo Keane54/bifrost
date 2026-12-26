@@ -1,3 +1,4 @@
+import BifrostFoundation
 import BifrostModuleHostCore
 import BifrostSessions
 import BifrostTestSupport
@@ -153,20 +154,20 @@ struct HeimdallDeskTests {
         let rig = Rig()
         let alpha = await rig.ask(approval("alpha"))
         let beta = await rig.ask(approval("beta"))
-        #expect(rig.shows == .approval(approval("alpha")))
+        expectEqual(rig.shows, .approval(approval("alpha")))
         rig.answer(true)
         #expect(await ended(alpha))
-        #expect(rig.shows == .approval(approval("beta")))
+        expectEqual(rig.shows, .approval(approval("beta")))
         rig.answer(false)
-        #expect(await ended(beta) == false)
+        await expectEqual(ended(beta), false)
         #expect(rig.desk.current == nil)
         // One that comes while a Discuss request shows waits behind it.
         let ask = try discussAsk()
         #expect(refusal(rig.desk.discuss(ask)) == nil)
         let gamma = await rig.ask(approval("gamma"))
-        #expect(rig.shows == .discuss(ask))
+        expectEqual(rig.shows, .discuss(ask))
         rig.cancel()
-        #expect(rig.shows == .approval(approval("gamma")))
+        expectEqual(rig.shows, .approval(approval("gamma")))
         rig.answer(true)
         #expect(await ended(gamma))
     }
@@ -177,16 +178,16 @@ struct HeimdallDeskTests {
         rig.answer(true)
         // The close sent panelClosed straight back, which found nothing left to say No to.
         #expect(await ended(alpha))
-        #expect(rig.events == ["open", "close"])
+        expectEqual(rig.events, ["open", "close"])
         let beta = await rig.ask(approval("beta"))
         rig.answer(false)
-        #expect(await ended(beta) == false)
+        await expectEqual(ended(beta), false)
         // A cancel of the asker says No and takes its approval off the desk.
         let gamma = await rig.ask(approval("gamma"))
         gamma.cancel()
-        #expect(await ended(gamma) == false)
+        await expectEqual(ended(gamma), false)
         await waitUntil { rig.desk.current == nil }
-        #expect(rig.desk.held == 0)
+        expectEqual(rig.desk.held, 0)
     }
 
     @Test func anApprovalWithNothingToAskNeverShows() async {
@@ -213,10 +214,10 @@ struct HeimdallDeskTests {
         rig.desk.answer(true, item: shown)
         rig.desk.answer(true, item: shown)
         #expect(await ended(first))
-        #expect(rig.shows == .approval(approval("alpha")))
+        expectEqual(rig.shows, .approval(approval("alpha")))
         #expect(rig.desk.current?.id != shown)
         rig.answer(false)
-        #expect(await ended(second) == false)
+        await expectEqual(ended(second), false)
         // A Start or a Cancel on a request that's gone leaves the next one alone.
         #expect(refusal(rig.desk.discuss(try discussAsk())) == nil)
         let gone = try #require(rig.desk.current?.id)
@@ -224,9 +225,9 @@ struct HeimdallDeskTests {
         let next = try discussAsk("notes")
         #expect(refusal(rig.desk.discuss(next)) == nil)
         let late = await rig.desk.startDiscuss(prompt: "Look at this", folder: work, item: gone)
-        #expect(late == .nothingOpen)
+        expectEqual(late, .nothingOpen)
         rig.desk.cancelDiscuss(item: gone)
-        #expect(rig.shows == .discuss(next))
+        expectEqual(rig.shows, .discuss(next))
         #expect(rig.specs.isEmpty)
     }
 
@@ -234,17 +235,17 @@ struct HeimdallDeskTests {
         let rig = Rig()
         let alpha = await rig.ask(approval("alpha"))
         let beta = await rig.ask(approval("beta"))
-        #expect(refusal(rig.desk.discuss(try discussAsk())) == .discussOpen)
+        expectEqual(refusal(rig.desk.discuss(try discussAsk())), .discussOpen)
         rig.answer(true)
-        #expect(refusal(rig.desk.discuss(try discussAsk())) == .discussOpen)
+        expectEqual(refusal(rig.desk.discuss(try discussAsk())), .discussOpen)
         rig.answer(true)
         _ = await ended(alpha)
         _ = await ended(beta)
         let ask = try discussAsk()
         #expect(refusal(rig.desk.discuss(ask)) == nil)
-        #expect(refusal(rig.desk.discuss(try discussAsk("notes"))) == .discussOpen)
-        #expect(refusal(rig.desk.discuss(try discussAsk(title: "Again"))) == .discussOpen)
-        #expect(rig.shows == .discuss(ask))
+        expectEqual(refusal(rig.desk.discuss(try discussAsk("notes"))), .discussOpen)
+        expectEqual(refusal(rig.desk.discuss(try discussAsk(title: "Again"))), .discussOpen)
+        expectEqual(rig.shows, .discuss(ask))
     }
 
     @Test func aDiscussAskSoonAfterACancelIsRefused() throws {
@@ -252,13 +253,13 @@ struct HeimdallDeskTests {
         #expect(refusal(rig.desk.discuss(try discussAsk())) == nil)
         rig.cancel()
         rig.clock.advance(by: .seconds(4))
-        #expect(refusal(rig.desk.discuss(try discussAsk())) == .discussTooSoon)
+        expectEqual(refusal(rig.desk.discuss(try discussAsk())), .discussTooSoon)
         // Only the module that was cancelled waits.
         #expect(refusal(rig.desk.discuss(try discussAsk("notes"))) == nil)
         rig.cancel()
         rig.clock.advance(by: .seconds(1))
         #expect(refusal(rig.desk.discuss(try discussAsk())) == nil)
-        #expect(refusal(rig.desk.discuss(try discussAsk("notes"))) == .discussOpen)
+        expectEqual(refusal(rig.desk.discuss(try discussAsk("notes"))), .discussOpen)
     }
 
     // M5: each cancel in a row doubles the module's wait, 5 s, 10 s, 20 s and so on up to five
@@ -273,8 +274,8 @@ struct HeimdallDeskTests {
             #expect(refusal(rig.desk.discuss(try discussAsk())) == nil, "before \(seconds) s")
             rig.cancel()
             rig.clock.advance(by: .seconds(seconds) - .milliseconds(1))
-            #expect(
-                refusal(rig.desk.discuss(try discussAsk())) == .discussTooSoon, "\(seconds) s")
+            expectEqual(
+                refusal(rig.desk.discuss(try discussAsk())), .discussTooSoon, "\(seconds) s")
             rig.clock.advance(by: .milliseconds(1))
         }
         for seconds in [5, 10, 20, 40, 80, 160, 300, 300] { try cancelAndWait(seconds) }
@@ -284,14 +285,14 @@ struct HeimdallDeskTests {
         rig.clock.advance(by: .seconds(5))
 
         #expect(refusal(rig.desk.discuss(try discussAsk())) == nil)
-        #expect(await rig.start(in: work) == .started("row-1"))
+        await expectEqual(rig.start(in: work), .started("row-1"))
         try cancelAndWait(5)
         try cancelAndWait(10)
         // Closing the panel counts as a cancel too.
         #expect(refusal(rig.desk.discuss(try discussAsk())) == nil)
         rig.desk.panelClosed()
         rig.clock.advance(by: .seconds(19))
-        #expect(refusal(rig.desk.discuss(try discussAsk())) == .discussTooSoon)
+        expectEqual(refusal(rig.desk.discuss(try discussAsk())), .discussTooSoon)
     }
 
     // R23: as Developer mode goes off, clear cancels every Load's approval, whatever it names, as
@@ -309,25 +310,25 @@ struct HeimdallDeskTests {
         let kept = await rig.ask(approval("demo", kind: .reload))
         let keptSwitch = await rig.ask(approval("demo", kind: .switchedOn))
         rig.desk.clear(modules: ["finder", "notes"])
-        #expect(await ended(load) == false)
-        #expect(await ended(reload) == false)
-        #expect(await ended(switched) == false)
+        await expectEqual(ended(load), false)
+        await expectEqual(ended(reload), false)
+        await expectEqual(ended(switched), false)
         guard case .approval(let shown)? = rig.shows else {
             Issue.record("The desk shows \(String(describing: rig.shows))")
             return
         }
         #expect(shown.kind == .install && shown.module == "notes")
-        #expect(rig.desk.held == 4)
+        expectEqual(rig.desk.held, 4)
         for task in [install, update, kept, keptSwitch] {
             rig.answer(true)
             #expect(await ended(task))
         }
         #expect(rig.desk.current == nil)
-        #expect(rig.events == ["open", "close"])
+        expectEqual(rig.events, Array(repeating: "open", count: 7) + ["close"])
 
         #expect(refusal(rig.desk.discuss(try discussAsk("demo"))) == nil)
         rig.desk.clear(modules: ["finder"])
-        #expect(rig.shows == .discuss(try discussAsk("demo")))
+        expectEqual(rig.shows, .discuss(try discussAsk("demo")))
         rig.cancel()
         #expect(refusal(rig.desk.discuss(try discussAsk("finder"))) == nil)
         rig.desk.clear(modules: ["finder"])
@@ -349,19 +350,19 @@ struct HeimdallDeskTests {
         }
         let allowed = await asked(approval("finder"))
         rig.answer(true)
-        #expect(await ended(allowed) == .allowed(PermissionChoice()))
+        await expectEqual(ended(allowed), .allowed(PermissionChoice()))
         let denied = await asked(approval("finder"))
         rig.answer(false)
-        #expect(await ended(denied) == .denied)
+        await expectEqual(ended(denied), .denied)
         let closed = await asked(approval("finder"))
         desk.panelClosed()
-        #expect(await ended(closed) == .denied)
+        await expectEqual(ended(closed), .denied)
         let forgotten = await asked(approval("notes", kind: .reload))
         desk.refuseChanges(of: "notes")
-        #expect(await ended(forgotten) == .cancelled)
+        await expectEqual(ended(forgotten), .cancelled)
         let cleared = await asked(approval("notes", kind: .reload))
         desk.clear(modules: ["notes"])
-        #expect(await ended(cleared) == .cancelled)
+        await expectEqual(ended(cleared), .cancelled)
     }
 
     @Test func theSessionGetsOnlyTheUsersPrompt() async throws {
@@ -374,19 +375,19 @@ struct HeimdallDeskTests {
             .object(["label": .string("Notes"), "text": .string("Card text from the module")])
         ])
         #expect(refusal(rig.desk.discuss(try discussAsk(cards: cards))) == nil)
-        #expect(await rig.start(in: work) == .started("row-1"))
-        #expect(rig.specs.count == 1)
+        await expectEqual(rig.start(in: work), .started("row-1"))
+        expectEqual(rig.specs.count, 1)
         let spec = try #require(rig.specs.first)
-        #expect(spec.prompt == "Look at this")
-        #expect(spec.name == "Finder: Look at this")
+        expectEqual(spec.prompt, "Look at this")
+        expectEqual(spec.name, "Finder: Look at this")
         for text in ["Tidy the finder", "Notes", "Card text"] {
             #expect(!spec.prompt.contains(text))
             #expect(!spec.name.contains(text))
         }
-        #expect(spec.model == .standard)
+        expectEqual(spec.model, .standard)
         #expect(spec.permissionMode == nil)
         #expect(!spec.worktree)
-        #expect(spec.cwd == temp.appending("work"))
+        expectEqual(spec.cwd, temp.appending("work"))
     }
 
     @Test func aPromptIsCleanedAndABlankOneStartsNothing() async throws {
@@ -396,14 +397,14 @@ struct HeimdallDeskTests {
         let work = try makeFolder(temp.appending("work"))
         let ask = try discussAsk()
         #expect(refusal(rig.desk.discuss(ask)) == nil)
-        #expect(await rig.start(in: work, prompt: " \u{200B}\u{2060}\n ") == .noPrompt)
+        await expectEqual(rig.start(in: work, prompt: " \u{200B}\u{2060}\n "), .noPrompt)
         #expect(rig.specs.isEmpty)
-        #expect(rig.shows == .discuss(ask))
+        expectEqual(rig.shows, .discuss(ask))
         let started = await rig.start(in: work, prompt: "Look\u{202E} at\u{200B} this\u{E0041}")
-        #expect(started == .started("row-1"))
+        expectEqual(started, .started("row-1"))
         let spec = try #require(rig.specs.first)
-        #expect(spec.prompt == "Look at this")
-        #expect(spec.name == "Finder: Look at this")
+        expectEqual(spec.prompt, "Look at this")
+        expectEqual(spec.name, "Finder: Look at this")
     }
 
     @Test func aRefusedFolderStartsNothing() async throws {
@@ -415,13 +416,13 @@ struct HeimdallDeskTests {
         let work = try makeFolder(temp.appending("work"))
         let ask = try discussAsk()
         #expect(refusal(rig.desk.discuss(ask)) == nil)
-        #expect(await rig.start(in: data) == .folderRefused)
+        await expectEqual(rig.start(in: data), .folderRefused)
         // So does a prompt the session check refuses.
-        #expect(await rig.start(in: work, prompt: "-rf") == .refused(.promptFlag))
+        await expectEqual(rig.start(in: work, prompt: "-rf"), .refused(.promptFlag))
         #expect(rig.specs.isEmpty)
         // The request stays open, so the user can pick another folder.
-        #expect(rig.shows == .discuss(ask))
-        #expect(rig.events == ["open"])
+        expectEqual(rig.shows, .discuss(ask))
+        expectEqual(rig.events, ["open"])
     }
 
     // The session check trims white space off the folder's path, so a path that ends "Modules "
@@ -435,7 +436,7 @@ struct HeimdallDeskTests {
         _ = try makeFolder(temp.appending("Modules "))
         let spaced = URL(filePath: temp.appending("Modules "), directoryHint: .notDirectory)
         #expect(refusal(rig.desk.discuss(try discussAsk())) == nil)
-        #expect(await rig.start(in: spaced) == .folderRefused)
+        await expectEqual(rig.start(in: spaced), .folderRefused)
         #expect(rig.specs.isEmpty)
     }
 
@@ -451,9 +452,9 @@ struct HeimdallDeskTests {
         await gate.waitUntilHolding()
         rig.cancel()
         gate.open()
-        #expect(await ended(start) == .nothingOpen)
+        await expectEqual(ended(start), .nothingOpen)
         #expect(rig.specs.isEmpty)
-        #expect(rig.events == ["open", "close"])
+        expectEqual(rig.events, ["open", "close"])
     }
 
     @Test func aStartThatFailsBeforeItLaunchesKeepsTheRequestOpen() async throws {
@@ -465,9 +466,9 @@ struct HeimdallDeskTests {
         let work = try makeFolder(temp.appending("work"))
         let ask = try discussAsk()
         #expect(refusal(rig.desk.discuss(ask)) == nil)
-        #expect(await rig.start(in: work) == .refused(.claudeNotFound))
-        #expect(rig.shows == .discuss(ask))
-        #expect(rig.events == ["open"])
+        await expectEqual(rig.start(in: work), .refused(.claudeNotFound))
+        expectEqual(rig.shows, .discuss(ask))
+        expectEqual(rig.events, ["open"])
     }
 
     // A start can launch the session and still fail, when its row doesn't show in time. The
@@ -481,8 +482,8 @@ struct HeimdallDeskTests {
         rig.result = .failure(.notStarted(shortId: shortID))
         let work = try makeFolder(temp.appending("work"))
         #expect(refusal(rig.desk.discuss(try discussAsk())) == nil)
-        #expect(await rig.start(in: work) == .refused(.notStarted(shortId: shortID)))
-        #expect(rig.events == ["open", "recorded abcd1234", "close"])
+        await expectEqual(rig.start(in: work), .refused(.notStarted(shortId: shortID)))
+        expectEqual(rig.events, ["open", "recorded abcd1234", "close"])
         #expect(rig.desk.current == nil)
     }
 
@@ -496,8 +497,8 @@ struct HeimdallDeskTests {
         rig.result = .failure(.startGaveNoId)
         let work = try makeFolder(temp.appending("work"))
         #expect(refusal(rig.desk.discuss(try discussAsk())) == nil)
-        #expect(await rig.start(in: work) == .refused(.startGaveNoId))
-        #expect(rig.events == ["open", "close"])
+        await expectEqual(rig.start(in: work), .refused(.startGaveNoId))
+        expectEqual(rig.events, ["open", "close"])
         #expect(rig.desk.current == nil)
     }
 
@@ -513,11 +514,11 @@ struct HeimdallDeskTests {
         #expect(refusal(rig.desk.discuss(ask)) == nil)
         let start = rig.startInTask(in: work)
         await rowGate.waitUntilHolding()
-        #expect(rig.events == ["open", "recorded abcd1234"])
-        #expect(rig.shows == .discuss(ask))
+        expectEqual(rig.events, ["open", "recorded abcd1234"])
+        expectEqual(rig.shows, .discuss(ask))
         rowGate.open()
-        #expect(await ended(start) == .started("row-1"))
-        #expect(rig.events == ["open", "recorded abcd1234", "close"])
+        await expectEqual(ended(start), .started("row-1"))
+        expectEqual(rig.events, ["open", "recorded abcd1234", "close"])
     }
 
     @Test func aStartedSessionIsRecordedAndThePanelCloses() async throws {
@@ -525,15 +526,15 @@ struct HeimdallDeskTests {
         defer { temp.remove() }
         let rig = Rig()
         let work = try makeFolder(temp.appending("work"))
-        #expect(await rig.start(in: work) == .nothingOpen)
+        await expectEqual(rig.start(in: work), .nothingOpen)
         #expect(refusal(rig.desk.discuss(try discussAsk())) == nil)
-        #expect(await rig.start(in: work) == .started("row-1"))
-        #expect(rig.events == ["open", "recorded abcd1234", "close"])
+        await expectEqual(rig.start(in: work), .started("row-1"))
+        expectEqual(rig.events, ["open", "recorded abcd1234", "close"])
         #expect(rig.desk.current == nil)
         // The panelClosed that came back found nothing, so it wasn't a cancel and the module can
         // ask again at once.
         #expect(refusal(rig.desk.discuss(try discussAsk())) == nil)
-        #expect(rig.specs.count == 1)
+        expectEqual(rig.specs.count, 1)
     }
 
     @Test func aWaitForTheStartEndsOnlyOnceItsRecorded() async throws {
@@ -553,11 +554,11 @@ struct HeimdallDeskTests {
             rig.events.append("waited")
         }
         await Task.yield()
-        #expect(rig.events == ["open"])
+        expectEqual(rig.events, ["open"])
         gate.open()
         await ended(wait)
-        #expect(await ended(start) == .started("row-1"))
-        #expect(rig.events == ["open", "recorded abcd1234", "close", "waited"])
+        await expectEqual(ended(start), .started("row-1"))
+        expectEqual(rig.events, ["open", "recorded abcd1234", "close", "waited"])
         // With nothing under way, the wait ends at once.
         await desk.waitForStart()
     }
@@ -576,10 +577,10 @@ struct HeimdallDeskTests {
         rig.cancel()
         #expect(rig.desk.current == nil)
         // Nothing new comes in while the start is still under way.
-        #expect(refusal(rig.desk.discuss(try discussAsk("notes"))) == .discussOpen)
+        expectEqual(refusal(rig.desk.discuss(try discussAsk("notes"))), .discussOpen)
         gate.open()
-        #expect(await ended(start) == .started("row-1"))
-        #expect(rig.events == ["open", "close", "recorded abcd1234"])
+        await expectEqual(ended(start), .started("row-1"))
+        expectEqual(rig.events, ["open", "close", "recorded abcd1234"])
     }
 
     @Test func closingThePanelAnswersNoOrCancels() async throws {
@@ -587,35 +588,36 @@ struct HeimdallDeskTests {
         let alpha = await rig.ask(approval("alpha"))
         let beta = await rig.ask(approval("beta"))
         rig.desk.panelClosed()
-        #expect(await ended(alpha) == false)
-        #expect(await ended(beta) == false)
+        await expectEqual(ended(alpha), false)
+        await expectEqual(ended(beta), false)
         #expect(rig.desk.current == nil)
         // The panel had already gone, so close isn't called.
-        #expect(rig.events == ["open"])
+        expectEqual(rig.events, ["open", "open"])
         #expect(refusal(rig.desk.discuss(try discussAsk())) == nil)
         rig.desk.panelClosed()
         #expect(rig.desk.current == nil)
-        #expect(refusal(rig.desk.discuss(try discussAsk())) == .discussTooSoon)
+        expectEqual(refusal(rig.desk.discuss(try discussAsk())), .discussTooSoon)
     }
 
     @Test func droppingAModuleClearsItsDiscussAsk() async throws {
         let rig = Rig()
         let ask = try discussAsk()
         #expect(refusal(rig.desk.discuss(ask)) == nil)
+        // The user's Load brings the panel to the front again.
         let alpha = await rig.ask(approval("finder"))
         rig.desk.drop(module: "notes")
-        #expect(rig.shows == .discuss(ask))
+        expectEqual(rig.shows, .discuss(ask))
         // The module's approval is a question for the user, so it stays.
         rig.desk.drop(module: "finder")
-        #expect(rig.shows == .approval(approval("finder")))
+        expectEqual(rig.shows, .approval(approval("finder")))
         rig.answer(true)
         #expect(await ended(alpha))
-        #expect(rig.events == ["open", "close"])
+        expectEqual(rig.events, ["open", "open", "close"])
         // A drop isn't the user's cancel, so the module can ask again at once.
         #expect(refusal(rig.desk.discuss(ask)) == nil)
         rig.desk.drop(module: "finder")
         #expect(rig.desk.current == nil)
-        #expect(rig.events == ["open", "close", "open", "close"])
+        expectEqual(rig.events, ["open", "open", "close", "open", "close"])
     }
 
     // A module Bifrost forgets gets No to its Reload, update and switch approvals, showing or
@@ -630,16 +632,16 @@ struct HeimdallDeskTests {
         let install = await rig.ask(approval("finder", new: [], kind: .install))
         let update = await rig.ask(approval("finder", new: [], kind: .update))
         rig.desk.refuseChanges(of: "finder")
-        #expect(await ended(reload) == false)
-        #expect(await ended(switched) == false)
-        #expect(await ended(update) == false)
-        #expect(rig.shows == .approval(approval("finder", kind: .load)))
-        #expect(rig.desk.held == 3)
+        await expectEqual(ended(reload), false)
+        await expectEqual(ended(switched), false)
+        await expectEqual(ended(update), false)
+        expectEqual(rig.shows, .approval(approval("finder", kind: .load)))
+        expectEqual(rig.desk.held, 3)
         rig.answer(true)
         #expect(await ended(load))
         rig.answer(true)
         #expect(await ended(other))
-        #expect(rig.shows == .approval(approval("finder", new: [], kind: .install)))
+        expectEqual(rig.shows, .approval(approval("finder", new: [], kind: .install)))
         rig.answer(true)
         #expect(await ended(install))
     }
@@ -648,16 +650,48 @@ struct HeimdallDeskTests {
         let rig = Rig()
         #expect(rig.events.isEmpty)
         let alpha = await rig.ask(approval("alpha"))
-        #expect(rig.events == ["open"])
-        let beta = await rig.ask(approval("beta"))
+        expectEqual(rig.events, ["open"])
+        let beta = await rig.ask(approval("beta", kind: .newPermissions))
         rig.answer(true)
-        #expect(rig.events == ["open"])
+        expectEqual(rig.events, ["open"])
         rig.answer(true)
-        #expect(rig.events == ["open", "close"])
+        expectEqual(rig.events, ["open", "close"])
         _ = await ended(alpha)
         _ = await ended(beta)
         #expect(refusal(rig.desk.discuss(try discussAsk())) == nil)
-        #expect(rig.events == ["open", "close", "open"])
+        expectEqual(rig.events, ["open", "close", "open"])
+    }
+
+    // The panel can sit in the side bar or under another one, so the user's press of anything that
+    // asks, or that a busy desk refuses, brings it to the front, while what a module, a start or a
+    // dev module's new build asks by itself never does.
+    @Test func aPressBringsABusyDeskToTheFront() async throws {
+        let rig = Rig()
+        let first = await rig.ask(approval("alpha", kind: .askAgain))
+        expectEqual(rig.events, ["open"])
+        expectEqual(refusal(rig.desk.discuss(try discussAsk())), .discussOpen)
+        let quiet = await rig.ask(approval("beta", kind: .newPermissions))
+        let desk = rig.desk!
+        let watched = Task {
+            await desk.outcome(of: approval("notes", kind: .reload), pressed: false)
+        }
+        await waitUntil { desk.held == 3 }
+        expectEqual(rig.events, ["open"])
+
+        expectEqual(refusal(rig.desk.discuss(try discussAsk(), pressed: true)), .discussOpen)
+        expectEqual(rig.events.count, 2)
+        #expect(!rig.desk.confirmLink(try linkAsk()) { _ in })
+        expectEqual(rig.events.count, 3)
+        #expect(!rig.desk.refuseLink(moduleName: "Finder"))
+        expectEqual(rig.events.count, 4)
+        let switched = await rig.ask(approval("finder", kind: .switchedOn))
+        expectEqual(rig.events.count, 5)
+        let picker = await rig.pick(channels("finder"))
+        expectEqual(rig.events, Array(repeating: "open", count: 6))
+        rig.desk.panelClosed()
+        for ask in [first, quiet, switched] { await expectEqual(ended(ask), false) }
+        _ = await ended(watched)
+        _ = await ended(picker)
     }
 
     // A channel picker queues behind the approval that shows, as approvals do, and keeps a
@@ -667,24 +701,24 @@ struct HeimdallDeskTests {
         let rig = Rig()
         let alpha = await rig.ask(approval("alpha"))
         let finder = await rig.pick(channels("finder"))
-        #expect(rig.desk.held == 2)
-        #expect(refusal(rig.desk.discuss(try discussAsk("notes"))) == .discussOpen)
+        expectEqual(rig.desk.held, 2)
+        expectEqual(refusal(rig.desk.discuss(try discussAsk("notes"))), .discussOpen)
         rig.answer(true)
         #expect(await ended(alpha))
-        #expect(rig.shows == .channels(channels("finder")))
+        expectEqual(rig.shows, .channels(channels("finder")))
         let item = try #require(rig.desk.current?.id)
         rig.answer(true)
         rig.desk.savePick(["C0TEST0002"], item: item + 1)
-        #expect(rig.desk.current?.id == item)
+        expectEqual(rig.desk.current?.id, item)
         rig.save(["C0TEST0002"])
-        #expect(await ended(finder) == PickedChannels(["C0TEST0002"]))
+        await expectEqual(ended(finder), PickedChannels(["C0TEST0002"]))
         rig.desk.savePick([], item: item)
         #expect(rig.desk.current == nil)
 
         let cancelled = await rig.pick(channels("finder"))
         rig.save(nil)
         #expect(await ended(cancelled) == nil)
-        #expect(rig.events == ["open", "close", "open", "close"])
+        expectEqual(rig.events, ["open", "open", "close", "open", "close"])
     }
 
     // A picker goes with its module or the panel, and its asker gets nil each time: a drop for
@@ -696,7 +730,7 @@ struct HeimdallDeskTests {
         let finder = await rig.pick(channels("finder"))
         rig.desk.drop(module: "notes")
         rig.desk.drop(module: "finder", only: .discuss)
-        #expect(rig.shows == .channels(channels("finder")))
+        expectEqual(rig.shows, .channels(channels("finder")))
         rig.desk.drop(module: "finder", only: .channels)
         #expect(await ended(finder) == nil)
 
@@ -708,7 +742,7 @@ struct HeimdallDeskTests {
         let kept = await rig.pick(channels("notes"))
         rig.desk.clear(modules: ["finder"])
         #expect(await ended(cleared) == nil)
-        #expect(rig.shows == .channels(channels("notes")))
+        expectEqual(rig.shows, .channels(channels("notes")))
         rig.desk.panelClosed()
         #expect(await ended(kept) == nil)
         #expect(rig.desk.current == nil)
@@ -732,25 +766,25 @@ struct HeimdallDeskTests {
         let opener: @MainActor (LinkAsk) -> Void = { opened.record($0) }
         let ask = try linkAsk()
         #expect(rig.desk.confirmLink(ask, open: opener))
-        #expect(rig.shows == .link(ask))
+        expectEqual(rig.shows, .link(ask))
         #expect(!rig.desk.confirmLink(try linkAsk("notes"), open: opener))
         #expect(!rig.desk.refuseLink(moduleName: "Notes"))
-        #expect(refusal(rig.desk.discuss(try discussAsk())) == .discussOpen)
+        expectEqual(refusal(rig.desk.discuss(try discussAsk())), .discussOpen)
         let waiting = await rig.ask(approval("notes"))
-        #expect(rig.desk.held == 2)
+        expectEqual(rig.desk.held, 2)
         rig.desk.answerLink(false, item: try #require(rig.desk.current?.id))
         #expect(opened.values.isEmpty)
         rig.answer(false)
-        #expect(await ended(waiting) == false)
+        await expectEqual(ended(waiting), false)
 
         #expect(rig.desk.confirmLink(ask, open: opener))
         let item = try #require(rig.desk.current?.id)
         rig.desk.answer(true, item: item)
         rig.desk.savePick(["C0123ABCD"], item: item)
-        #expect(rig.shows == .link(ask))
+        expectEqual(rig.shows, .link(ask))
         rig.desk.answerLink(true, item: item)
         rig.desk.answerLink(true, item: item)
-        #expect(opened.values == [ask])
+        expectEqual(opened.values, [ask])
         #expect(rig.desk.current == nil)
 
         for drop in [
@@ -761,24 +795,24 @@ struct HeimdallDeskTests {
             rig.desk.drop(module: "notes")
             rig.desk.drop(module: "finder", only: .discuss)
             rig.desk.clear(modules: ["notes"])
-            #expect(rig.shows == .link(ask))
+            expectEqual(rig.shows, .link(ask))
             let gone = try #require(rig.desk.current?.id)
             drop()
             #expect(rig.desk.current == nil)
             rig.desk.answerLink(true, item: gone)
         }
-        #expect(opened.values == [ask])
+        expectEqual(opened.values, [ask])
 
         #expect(rig.desk.refuseLink(moduleName: "Finder"))
-        #expect(rig.shows == .linkRefused(moduleName: "Finder"))
+        expectEqual(rig.shows, .linkRefused(moduleName: "Finder"))
         rig.desk.drop(module: "finder")
         rig.desk.clear(modules: ["finder"])
-        #expect(rig.shows == .linkRefused(moduleName: "Finder"))
+        expectEqual(rig.shows, .linkRefused(moduleName: "Finder"))
         rig.desk.answerLink(false, item: try #require(rig.desk.current?.id))
         #expect(rig.desk.current == nil)
         #expect(rig.desk.refuseLink(moduleName: "Finder"))
         rig.desk.panelClosed()
         #expect(rig.desk.current == nil)
-        #expect(opened.values == [ask])
+        expectEqual(opened.values, [ask])
     }
 }

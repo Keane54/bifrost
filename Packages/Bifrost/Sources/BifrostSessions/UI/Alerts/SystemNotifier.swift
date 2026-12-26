@@ -1,3 +1,4 @@
+import BifrostFoundation
 import Foundation
 import UserNotifications
 
@@ -5,7 +6,8 @@ import UserNotifications
 // (docs/behaviour/alerts.md, "Notifications"). Each show asks for the permission first. macOS
 // asks the user only one time, at the first notification, and later gives the answer of the user.
 // A refusal or an error calls onFailed of the notification, and the log gets the first refusal of
-// the run only.
+// the run only. A first question to the user covers the number on the Dock icon too, and nobody who
+// has answered one is asked about the number (options).
 //
 // The notifier keeps the click action of each open notification, at most the newest
 // OpenNotifications.limit of them. A click on a notification takes its action. A click on an older
@@ -73,7 +75,17 @@ package final class SystemNotifier: NSObject, Notifier, UNUserNotificationCenter
         let centre = UNUserNotificationCenter.current()
         self.init(
             centre: Centre(
-                authorize: { try await centre.requestAuthorization(options: [.alert, .sound]) },
+                authorize: {
+                    let options = await withCheckedContinuation { done in
+                        centre.getNotificationSettings { @Sendable settings in
+                            done.resume(
+                                returning: Self.options(
+                                    status: settings.authorizationStatus,
+                                    badge: settings.badgeSetting))
+                        }
+                    }
+                    return try await centre.requestAuthorization(options: options)
+                },
                 add: { try await centre.add($0) },
                 delivered: {
                     await withCheckedContinuation { done in
@@ -120,6 +132,16 @@ package final class SystemNotifier: NSObject, Notifier, UNUserNotificationCenter
                 onFailed()
             }
         }
+    }
+
+    // What to ask the permission for. Apple doesn't say whether macOS asks the user again when an
+    // app that has its answer wants one thing more, so the number on the Dock icon is only part of
+    // the first question, and of those after it on a Mac that has heard of it.
+    nonisolated static func options(
+        status: UNAuthorizationStatus, badge: UNNotificationSetting
+    ) -> UNAuthorizationOptions {
+        status == .notDetermined || badge != .notSupported
+            ? [.alert, .sound, .badge] : [.alert, .sound]
     }
 
     // The content of the notification. A notification that does not ask for sound is silent.

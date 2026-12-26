@@ -115,18 +115,18 @@ final class InputRig {
 @MainActor
 struct HoldKeyTests {
     @Test func theHoldTimeIs250ms() {
-        #expect(ChatInput.holdTime == .milliseconds(250))
+        expectEqual(ChatInput.holdTime, .milliseconds(250))
     }
 
     @Test func aTapShorterThanTheHoldTimeTypesOneSpace() async {
         let t = InputRig()
         #expect(t.down(" "))
         await t.advance(holdMs - 1)
-        #expect(t.text == "")
+        expectEqual(t.text, "")
         #expect(t.up(" "))
         await t.advance(1000)
         // A new press makes the speech engine ready.
-        #expect(t.log == [.warm] + typedSpace)
+        expectEqual(t.log, [.warm] + typedSpace)
     }
 
     // While a final text types, the key types its text with no stop of the typer.
@@ -135,17 +135,17 @@ struct HoldKeyTests {
         t.dictation.waits = true
         t.down(" ")
         t.up(" ")
-        #expect(t.log == [.warm, .input(" ")])
+        expectEqual(t.log, [.warm, .input(" ")])
     }
 
     @Test func aHoldStartsDictationAndTypesNoSpace() async {
         let t = InputRig()
         t.down(" ")
         await t.advance(holdMs)
-        #expect(t.holds == [.start])
+        expectEqual(t.holds, [.start])
         #expect(t.up(" "))
-        #expect(t.log == [.warm, .start, .stop])
-        #expect(t.text == "")
+        expectEqual(t.log, [.warm, .start, .stop])
+        expectEqual(t.text, "")
     }
 
     @Test func anotherKeyDuringTheWaitTypesTheSpaceFirst() async {
@@ -153,11 +153,11 @@ struct HoldKeyTests {
         t.down(" ")
         await t.advance(100)
         #expect(!t.down("b"))
-        #expect(t.text == " b")
+        expectEqual(t.text, " b")
         await t.advance(1000)
         #expect(t.up(" "))
         #expect(t.holds.isEmpty)
-        #expect(t.text == " b")
+        expectEqual(t.text, " b")
     }
 
     @Test func fastTypingWithRolloverKeepsEachSpaceInPlace() async {
@@ -187,7 +187,7 @@ struct HoldKeyTests {
             if index % 2 == 0 { t.up(" ") }
         }
         await t.advance(1000)
-        #expect(t.text == text)
+        expectEqual(t.text, text)
         #expect(t.holds.isEmpty)
     }
 
@@ -200,14 +200,14 @@ struct HoldKeyTests {
         await t.advance(holdMs + 400)
         if end == "a release" {
             #expect(t.up(" "))
-            #expect(t.log == [.warm, .start] + typedSpace + [.stop])
-            #expect(t.text == " ")
+            expectEqual(t.log, [.warm, .start] + typedSpace + [.stop])
+            expectEqual(t.text, " ")
         } else {
             #expect(!t.down("w"))
-            #expect(t.log == [.warm, .start] + typedSpace + [.cancel, .interrupt, .input("w")])
-            #expect(t.text == " w")
+            expectEqual(t.log, [.warm, .start] + typedSpace + [.cancel, .interrupt, .input("w")])
+            expectEqual(t.text, " w")
             #expect(t.up(" "))
-            #expect(t.holds == [.start, .cancel])
+            expectEqual(t.holds, [.start, .cancel])
         }
     }
 
@@ -218,13 +218,13 @@ struct HoldKeyTests {
         release.down(" ")
         await release.advance(holdMs)
         release.up(" ")
-        #expect(release.holds == [.start, .stop])
+        expectEqual(release.holds, [.start, .stop])
         let other = InputRig()
         other.down(" ")
         await other.advance(holdMs)
         other.down("w")
-        #expect(other.holds == [.start, .cancel])
-        #expect(other.text == "w")
+        expectEqual(other.holds, [.start, .cancel])
+        expectEqual(other.text, "w")
     }
 
     @Test func theRepeatsOfTheHeldKeyDoNothing() async {
@@ -234,8 +234,8 @@ struct HoldKeyTests {
         await t.advance(holdMs)
         for _ in 0..<5 { #expect(t.down(" ", Mods(isRepeat: true))) }
         t.up(" ")
-        #expect(t.log == [.warm, .start, .stop])
-        #expect(t.text == "")
+        expectEqual(t.log, [.warm, .start, .stop])
+        expectEqual(t.text, "")
     }
 
     @Test(
@@ -274,7 +274,7 @@ struct HoldKeyTests {
         await t.advance(1000)
         #expect(!t.up(" "))
         #expect(t.holds.isEmpty)
-        #expect(t.text == "  ")
+        expectEqual(t.text, "  ")
     }
 
     @Test func aBlockDuringTheWaitTypesTheSpaceAtTheHoldTime() async {
@@ -282,10 +282,10 @@ struct HoldKeyTests {
         t.down(" ")
         t.dictation.canStart = false
         await t.advance(holdMs)
-        #expect(t.log == [.warm] + typedSpace)
+        expectEqual(t.log, [.warm] + typedSpace)
         #expect(t.down(" ", Mods(isRepeat: true)))
         #expect(t.up(" "))
-        #expect(t.log == [.warm] + typedSpace)
+        expectEqual(t.log, [.warm] + typedSpace)
     }
 
     @Test(arguments: ["another key", "a blur", "a close", "a modifier key"])
@@ -299,11 +299,11 @@ struct HoldKeyTests {
         case "a close": t.input.close()
         default: #expect(!t.down("Meta", Mods(meta: true)))
         }
-        #expect(t.holds == [.start, .cancel])
+        expectEqual(t.holds, [.start, .cancel])
         // The key up and the repeats do nothing more.
         t.down(" ", Mods(isRepeat: true))
         t.up(" ")
-        #expect(t.holds == [.start, .cancel])
+        expectEqual(t.holds, [.start, .cancel])
     }
 
     @Test func aBlurDuringTheWaitTypesTheSpaceAndACloseTypesNothing() async {
@@ -311,12 +311,12 @@ struct HoldKeyTests {
         blur.down(" ")
         blur.blur()
         await blur.advance(1000)
-        #expect(blur.log == [.warm] + typedSpace)
+        expectEqual(blur.log, [.warm] + typedSpace)
         let close = InputRig()
         close.down(" ")
         close.input.close()
         await close.advance(1000)
-        #expect(close.log == [.warm])
+        expectEqual(close.log, [.warm])
     }
 
     // macOS sends no key up for a key that goes up while Cmd is down.
@@ -324,11 +324,11 @@ struct HoldKeyTests {
         let t = InputRig()
         t.down(" ")
         t.down("Meta", Mods(meta: true))
-        #expect(t.text == " ")
+        expectEqual(t.text, " ")
         t.down(" ")
         await t.advance(holdMs)
-        #expect(t.holds == [.start])
-        #expect(t.text == " ")
+        expectEqual(t.holds, [.start])
+        expectEqual(t.text, " ")
     }
 
     @Test func aFallbackTypesTheHeldKeyOneTime() async {
@@ -337,10 +337,10 @@ struct HoldKeyTests {
         await t.advance(holdMs)
         t.input.fallback()
         t.input.fallback()
-        #expect(t.log == [.warm, .start] + typedSpace)
+        expectEqual(t.log, [.warm, .start] + typedSpace)
         t.up(" ")
         t.input.fallback()
-        #expect(t.log == [.warm, .start] + typedSpace)
+        expectEqual(t.log, [.warm, .start] + typedSpace)
     }
 
     @Test func spaceIsANormalKeyWhenTheDictationKeyIsOff() async {
@@ -349,7 +349,7 @@ struct HoldKeyTests {
         #expect(t.input.holdTimer == nil)
         await t.advance(1000)
         #expect(!t.up(" "))
-        #expect(t.log == [.interrupt, .input(" ")])
+        expectEqual(t.log, [.interrupt, .input(" ")])
     }
 
     @Test func anotherDictationKeyTypesItsOwnText() async {
@@ -357,10 +357,10 @@ struct HoldKeyTests {
         #expect(!t.down(" "))
         #expect(t.down("/"))
         t.up("/")
-        #expect(t.text == " /")
+        expectEqual(t.text, " /")
         t.down("/")
         await t.advance(holdMs)
-        #expect(t.holds == [.start])
+        expectEqual(t.holds, [.start])
     }
 
     // A sleep can end after the end of its wait. A tap ends the wait of its key down, and a new
@@ -378,7 +378,7 @@ struct HoldKeyTests {
         #expect(t.down(" "))
         await first.value
         #expect(t.holds.isEmpty)
-        #expect(t.text == " ")
+        expectEqual(t.text, " ")
         #expect(await t.timerSleeps())
         t.clock.advance(by: .milliseconds(249))
         await Task.yield()
@@ -386,7 +386,7 @@ struct HoldKeyTests {
         let second = try #require(t.input.holdTimer)
         t.clock.advance(by: .milliseconds(1))
         await second.value
-        #expect(t.holds == [.start])
+        expectEqual(t.holds, [.start])
     }
 
     // The clock moves before the task of the timer starts. The hold still starts at the time of
@@ -397,7 +397,7 @@ struct HoldKeyTests {
         let timer = try #require(t.input.holdTimer)
         t.clock.advance(by: ChatInput.holdTime)
         await timer.value
-        #expect(t.holds == [.start])
+        expectEqual(t.holds, [.start])
     }
 
     // The real clock of the app. The limit is generous: a busy host can be slow.
@@ -413,12 +413,12 @@ struct HoldKeyTests {
         await timer.value
         #expect(ContinuousClock.now - start >= .milliseconds(240))
         #expect(space(.keyup))
-        #expect(dictation.log == [.warm, .start, .stop])
+        expectEqual(dictation.log, [.warm, .start, .stop])
         // A tap types its space, and its timer stops.
         #expect(space(.keydown))
         #expect(space(.keyup))
         #expect(input.holdTimer == nil)
-        #expect(dictation.text == " ")
+        expectEqual(dictation.text, " ")
     }
 }
 
@@ -534,11 +534,11 @@ struct HoldKeyEdgeTests {
             switch step {
             case .down(let key, let mods, let takes, let calls, let next):
                 let taken = t.input.key(ev(.keydown, key, mods), dictationKey: KeyCode(.space))
-                #expect(taken == takes, "\(step)")
+                expectEqual(taken, takes, "\(step)")
                 (log, after) = (calls, next)
             case .up(let key, let mods, let takes, let calls, let next):
                 let taken = t.input.key(ev(.keyup, key, mods), dictationKey: KeyCode(.space))
-                #expect(taken == takes, "\(step)")
+                expectEqual(taken, takes, "\(step)")
                 (log, after) = (calls, next)
             case .holdTime(let calls):
                 await t.advance(holdMs)
@@ -550,7 +550,7 @@ struct HoldKeyEdgeTests {
                 t.dictation.canStart = !value
                 continue
             }
-            #expect(Array(t.log.dropFirst(before)) == log, "\(step)")
+            expectEqual(Array(t.log.dropFirst(before)), log, "\(step)")
             let now = t.input.holdTimer
             switch after {
             case .none: #expect(now == nil, "\(step)")
@@ -573,21 +573,21 @@ struct ChatInputRuleTests {
         #expect(t.down(" ", Mods(isRepeat: true)))
         #expect(t.up(" "))
         // A new press makes the speech engine ready. No other key rule runs.
-        #expect(t.log == [.warm] + typedSpace)
+        expectEqual(t.log, [.warm] + typedSpace)
     }
 
     @Test func anotherKeyStopsADictationAndShiftEnterSendsANewLine() {
         let t = InputRig()
         #expect(t.input.key(ev(.keydown, "Enter", Mods(shift: true)), dictationKey: nil))
-        #expect(t.log == [.interrupt, .input("\(KeyRoute.newLineText)")])
+        expectEqual(t.log, [.interrupt, .input("\(KeyRoute.newLineText)")])
         #expect(!t.input.key(ev(.keydown, "a"), dictationKey: nil))
-        #expect(Array(t.log.dropFirst(2)) == [.interrupt])
+        expectEqual(Array(t.log.dropFirst(2)), [.interrupt])
         // A modifier key alone and a key up stop nothing.
         for key in ["Shift", "Meta", "Alt", "Control", "CapsLock"] {
             #expect(!t.input.key(ev(.keydown, key), dictationKey: nil))
         }
         #expect(!t.input.key(ev(.keyup, "a"), dictationKey: nil))
-        #expect(t.log.count == 3)
+        expectEqual(t.log.count, 3)
     }
 
     // While a final text types, a key waits and does not stop the typer. Escape and Ctrl+C
@@ -598,11 +598,11 @@ struct ChatInputRuleTests {
         t.dictation.waits = waits
         #expect(!t.input.key(ev(.keydown, "a"), dictationKey: nil))
         #expect(!t.input.key(ev(.keydown, "Enter"), dictationKey: nil))
-        #expect(t.log == (waits ? [] : [.interrupt, .interrupt]))
+        expectEqual(t.log, (waits ? [] : [.interrupt, .interrupt]))
         let before = t.log.count
         #expect(!t.input.key(ev(.keydown, "Escape"), dictationKey: nil))
         #expect(!t.input.key(ev(.keydown, "c", Mods(ctrl: true)), dictationKey: nil))
-        #expect(Array(t.log.dropFirst(before)) == [.block, .block])
+        expectEqual(Array(t.log.dropFirst(before)), [.block, .block])
     }
 
     // The chat input reads the wait before the hold key acts. Here the cancel of the hold makes
@@ -613,7 +613,7 @@ struct ChatInputRuleTests {
         await t.advance(holdMs)
         t.dictation.waitsAfterCancel = true
         #expect(!t.input.key(ev(.keydown, "a"), dictationKey: KeyCode(.space)))
-        #expect(t.log == [.warm, .start, .cancel, .interrupt])
+        expectEqual(t.log, [.warm, .start, .cancel, .interrupt])
     }
 
     @Test(arguments: [false, true])
@@ -621,7 +621,7 @@ struct ChatInputRuleTests {
         let t = InputRig()
         t.dictation.waits = waits
         t.input.other()
-        #expect(t.log == (waits ? [] : [.interrupt]))
+        expectEqual(t.log, (waits ? [] : [.interrupt]))
     }
 
     // A mouse wheel with no mouse tracking sends the arrow keys, with no key down. Text and
@@ -635,11 +635,11 @@ struct ChatInputRuleTests {
     func aCursorKeyInTheDataStopsADictationFirst(_ data: String, _ cursor: Bool) {
         let idle = InputRig()
         idle.input.data(data)
-        #expect(idle.log == (cursor ? [.interrupt, .input("\(data)")] : [.input("\(data)")]))
+        expectEqual(idle.log, (cursor ? [.interrupt, .input("\(data)")] : [.input("\(data)")]))
         let typing = InputRig()
         typing.dictation.waits = true
         typing.input.data(data)
-        #expect(typing.log == [.input("\(data)")])
+        expectEqual(typing.log, [.input("\(data)")])
     }
 
     // A red box blocks, unless its reason is an escalation or an error. No box, a yellow box
@@ -652,7 +652,7 @@ struct ChatInputRuleTests {
     func onlyARedBoxOfAChoiceBlocksDictation(_ alert: SessionAlert, _ blocks: Bool) {
         let t = InputRig()
         t.input.row(blocks: alert.blocksPrompt)
-        #expect(t.log == (blocks ? [.block] : []))
+        expectEqual(t.log, (blocks ? [.block] : []))
     }
 
     // During a composition, Shift+Enter goes to the input method: no ESC CR, and the terminal
@@ -662,10 +662,10 @@ struct ChatInputRuleTests {
         let composing = Mods(shift: true, isComposing: true)
         #expect(!t.input.key(ev(.keydown, "Enter", composing), dictationKey: KeyCode(.space)))
         #expect(!t.input.key(ev(.keyup, "Enter", composing), dictationKey: KeyCode(.space)))
-        #expect(t.log == [.interrupt])
+        expectEqual(t.log, [.interrupt])
         #expect(t.input.key(ev(.keydown, "Enter", Mods(shift: true)), dictationKey: nil))
         #expect(t.input.key(ev(.keyup, "Enter", Mods(shift: true)), dictationKey: nil))
-        #expect(t.log == [.interrupt, .interrupt, .input("\(KeyRoute.newLineText)")])
+        expectEqual(t.log, [.interrupt, .interrupt, .input("\(KeyRoute.newLineText)")])
     }
 
     @Test func aFocusMakesTheSpeechEngineReadyOnlyWithADictationKey() {
@@ -673,7 +673,7 @@ struct ChatInputRuleTests {
         t.input.focus(true, dictationKey: nil)
         #expect(t.log.isEmpty)
         t.input.focus(true, dictationKey: KeyCode(.space))
-        #expect(t.log == [.warm])
+        expectEqual(t.log, [.warm])
     }
 }
 
@@ -688,20 +688,20 @@ struct ChatDictationInputTests {
     @Test func theDictationKeyStartsAndStopsTheDictationOfTheChat() async {
         let t = DictationRig()
         #expect(t.dictation.chatInput.key(down, dictationKey: KeyCode(.space)))
-        #expect(t.service.warms == 1)
+        expectEqual(t.service.warms, 1)
         await t.advance(holdMs - 1)
-        #expect(t.starts == 0)
+        expectEqual(t.starts, 0)
         await t.advance(1)
-        #expect(t.starts == 1)
+        expectEqual(t.starts, 1)
         t.dictation.event(.level(0.4))
         t.dictation.event(.text(final: "", volatile: "Hi"))
-        #expect(t.phase == .listening)
+        expectEqual(t.phase, .listening)
         #expect(t.dictation.chatInput.key(up, dictationKey: KeyCode(.space)))
-        #expect(t.stops == 1)
-        #expect(t.phase == .stopping)
+        expectEqual(t.stops, 1)
+        expectEqual(t.phase, .stopping)
         t.dictation.event(.end(final: "Hi there"))
         await t.advance(1000)
-        #expect(t.prompt.exact == "Hi there".exact)
+        expectEqual(t.prompt.exact, "Hi there".exact)
     }
 
     // A chat that blocks dictation (no attach, the agent view, a choice of Claude) and a closed
@@ -711,15 +711,15 @@ struct ChatDictationInputTests {
         t.chat.blocksDictation = true
         #expect(!t.dictation.chatInput.key(down, dictationKey: KeyCode(.space)))
         await t.advance(1000)
-        #expect(t.starts == 0)
+        expectEqual(t.starts, 0)
         t.chat.blocksDictation = false
         t.dictation.dispose()
         #expect(!t.dictation.chatInput.key(down, dictationKey: KeyCode(.space)))
         await t.advance(1000)
-        #expect(t.starts == 0)
+        expectEqual(t.starts, 0)
         // A closed chat makes the speech engine ready no more.
         t.dictation.chatInput.focus(true, dictationKey: KeyCode(.space))
-        #expect(t.service.warms == 0)
+        expectEqual(t.service.warms, 0)
     }
 
     // The chat closes during a hold: the dictation stops one time, and the key types nothing.
@@ -729,14 +729,14 @@ struct ChatDictationInputTests {
         await t.advance(holdMs)
         t.dictation.event(.level(0.4))
         t.dictation.dispose()
-        #expect(t.stops == 1)
-        #expect(t.phase == .off)
+        expectEqual(t.stops, 1)
+        expectEqual(t.phase, .off)
         let wait = DictationRig()
         #expect(wait.dictation.chatInput.key(down, dictationKey: KeyCode(.space)))
         wait.dictation.dispose()
         #expect(wait.dictation.chatInput.holdTimer == nil)
         await wait.advance(1000)
-        #expect(wait.starts == 0)
+        expectEqual(wait.starts, 0)
         #expect(wait.prompt.isEmpty)
     }
 }

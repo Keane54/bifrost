@@ -2,7 +2,6 @@
 // that go, the lines that stay, the trailer Bifrost adds with the setting on, and the results that
 // take the credit out as they're read.
 import BifrostFoundation
-import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -33,7 +32,7 @@ struct AttributionTests {
         "Co-authored-by: Claude <>",
     ])
     func aTrailerOfTheModelGoes(_ line: String) {
-        #expect(Attribution.strip("fix: the limit\n\n\(line)") == "fix: the limit")
+        expectEqual(Attribution.strip("fix: the limit\n\n\(line)"), "fix: the limit")
         #expect(Attribution.isCredit(line))
     }
 
@@ -49,7 +48,7 @@ struct AttributionTests {
     ])
     func aPersonCalledClaudeStays(_ line: String) {
         let text = "fix: the limit\n\n\(line)"
-        #expect(Attribution.strip(text) == text)
+        expectEqual(Attribution.strip(text), text)
         #expect(!Attribution.isCredit(line))
     }
 
@@ -63,16 +62,16 @@ struct AttributionTests {
         "_Generated with Claude Code._",
     ])
     func aGeneratedLineGoes(_ line: String) {
-        #expect(Attribution.strip("We keep it.\n\n\(line)") == "We keep it.")
+        expectEqual(Attribution.strip("We keep it.\n\n\(line)"), "We keep it.")
     }
 
     // A text with CRLF line ends loses its credit lines too, and the lines that stay keep their
     // "\r", so nothing else in the text changes.
     @Test func aCRLFTextLosesItsCreditToo() {
         let text = "We keep it.\r\n\r\nGenerated with Claude Code\r\nCo-authored-by: Claude\r\n"
-        #expect(Attribution.strip(text) == "We keep it.\r\n")
+        expectEqual(Attribution.strip(text), "We keep it.\r\n")
         let body = "One.\r\nTwo.\r\n\r\n\u{1F916} Generated with Claude Code\r\n\r\nThree.\r\n"
-        #expect(Attribution.strip(body) == "One.\r\nTwo.\r\n\r\nThree.\r\n")
+        expectEqual(Attribution.strip(body), "One.\r\nTwo.\r\n\r\nThree.\r\n")
     }
 
     // A person's co-author stays, also among lines of the model, and a text with nothing to take
@@ -86,25 +85,25 @@ struct AttributionTests {
             "Co-authored-by: Claudia Ruiz <claudia@example.com>",
             "",
         ]
-        for text in kept { #expect(Attribution.strip(text) == text) }
+        for text in kept { expectEqual(Attribution.strip(text), text) }
         let mixed = [
             "fix: the limit", "", "The body.", "",
             "\u{1F916} Generated with [Claude Code](https://claude.com/claude-code)", "",
             Self.human, "Co-Authored-By: Claude <noreply@anthropic.com>",
         ].joined(separator: "\n")
-        #expect(Attribution.strip(mixed) == "fix: the limit\n\nThe body.\n\n\(Self.human)")
+        expectEqual(Attribution.strip(mixed), "fix: the limit\n\nThe body.\n\n\(Self.human)")
     }
 
     // The blank lines a taken line leaves at the end go, and so do the ones it leaves between
     // two paragraphs. The text's last line break stays, and a text of credit alone is empty.
     @Test func theBlankLinesItLeavesGo() {
         let trailer = "Co-Authored-By: Claude <noreply@anthropic.com>"
-        #expect(Attribution.strip("fix: a\n\n\n\(trailer)\n\n\n") == "fix: a\n")
-        #expect(
-            Attribution.strip("We keep it.\n\nGenerated with Claude Code\n\n") == "We keep it.\n")
-        #expect(
-            Attribution.strip("One.\n\nGenerated with Claude Code\n\n\nTwo.") == "One.\n\nTwo.")
-        #expect(Attribution.strip("Generated with Claude Code\n\nOne.") == "One.")
+        expectEqual(Attribution.strip("fix: a\n\n\n\(trailer)\n\n\n"), "fix: a\n")
+        expectEqual(
+            Attribution.strip("We keep it.\n\nGenerated with Claude Code\n\n"), "We keep it.\n")
+        expectEqual(
+            Attribution.strip("One.\n\nGenerated with Claude Code\n\n\nTwo."), "One.\n\nTwo.")
+        expectEqual(Attribution.strip("Generated with Claude Code\n\nOne."), "One.")
         #expect(Attribution.strip("Generated with Claude Code\n\(trailer)\n").isEmpty)
     }
 
@@ -113,7 +112,7 @@ struct AttributionTests {
         let had = "The criteria.\n\n\u{1F916} Generated with Claude Code"
         let new = "The criteria, except Dependabot PRs.\n\n\u{1F916} Generated with Claude Code"
         let texts = TicketTexts(current: had, new: new + "\nCo-authored-by: Claude")
-        #expect(texts.withoutCredit == TicketTexts(current: had, new: new))
+        expectEqual(texts.withoutCredit, TicketTexts(current: had, new: new))
     }
 
     // With no co-author the message only loses the session's credit. With one, exactly one
@@ -122,16 +121,16 @@ struct AttributionTests {
     @Test func aCommitGetsOneTrailerOfBifrost() {
         let opus = CoAuthor(.opus)
         let session = "fix: a\n\nThe body.\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n"
-        #expect(Attribution.commitMessage(session, coAuthor: nil) == "fix: a\n\nThe body.\n")
-        #expect(
-            Attribution.commitMessage(session, coAuthor: opus)
-                == "fix: a\n\nThe body.\n\n\(Self.ours)")
-        #expect(Attribution.commitMessage("fix: a", coAuthor: opus) == "fix: a\n\n\(Self.ours)")
-        #expect(
-            Attribution.commitMessage("fix: a\n\n\(Self.human)\n", coAuthor: opus)
-                == "fix: a\n\n\(Self.human)\n\(Self.ours)")
+        expectEqual(Attribution.commitMessage(session, coAuthor: nil), "fix: a\n\nThe body.\n")
+        expectEqual(
+            Attribution.commitMessage(session, coAuthor: opus),
+            "fix: a\n\nThe body.\n\n\(Self.ours)")
+        expectEqual(Attribution.commitMessage("fix: a", coAuthor: opus), "fix: a\n\n\(Self.ours)")
+        expectEqual(
+            Attribution.commitMessage("fix: a\n\n\(Self.human)\n", coAuthor: opus),
+            "fix: a\n\n\(Self.human)\n\(Self.ours)")
         let plain = "fix: a\n\nThe body."
-        #expect(Attribution.commitMessage(plain, coAuthor: nil) == plain)
+        expectEqual(Attribution.commitMessage(plain, coAuthor: nil), plain)
     }
 
     // The trailer names the family of the model, or just Claude for the standard model, with the
@@ -139,11 +138,12 @@ struct AttributionTests {
     // default.
     @Test func theTrailerNamesTheModel() {
         let names = ModelChoice.allCases.map { CoAuthor($0).name }
-        #expect(names == ["Claude", "Claude Opus", "Claude Sonnet", "Claude Haiku"])
-        #expect(CoAuthor(.standard).trailer == "Co-Authored-By: Claude <noreply@anthropic.com>")
+        expectEqual(
+            names, ["Claude", "Claude Fable", "Claude Opus", "Claude Sonnet", "Claude Haiku"])
+        expectEqual(CoAuthor(.standard).trailer, "Co-Authored-By: Claude <noreply@anthropic.com>")
         #expect(ReviewsConfig().coAuthor == nil && !ReviewsConfig().aiCoAuthor)
         let on = ReviewsConfig(aiCoAuthor: true, requestModel: .sonnet)
-        #expect(on.coAuthor == CoAuthor(.sonnet))
+        expectEqual(on.coAuthor, CoAuthor(.sonnet))
     }
 
     // A request result loses the session's credit as it's read: the commit message, a reply and
@@ -165,14 +165,14 @@ struct AttributionTests {
             }
         }
         let outcome = try RequestResult.check(data, input: try RequestData.input()).get()
-        #expect(outcome.items[1].outcome == .noFix(reply: "We keep it."))
-        #expect(outcome.commit?.message == "fix: check the upper limit")
-        #expect(outcome.heldPlans.map(\.message) == ["ci: read-only jobs"])
+        expectEqual(outcome.items[1].outcome, .noFix(reply: "We keep it."))
+        expectEqual(outcome.commit?.message, "fix: check the upper limit")
+        expectEqual(outcome.heldPlans.map(\.message), ["ci: read-only jobs"])
         let credited = outcome.credited(CoAuthor(.opus))
-        #expect(credited.commit?.message == "fix: check the upper limit\n\n\(Self.ours)")
-        #expect(credited.heldPlans.map(\.message) == ["ci: read-only jobs\n\n\(Self.ours)"])
-        #expect(credited.items[1] == outcome.items[1])
-        #expect(outcome.credited(nil) == outcome)
+        expectEqual(credited.commit?.message, "fix: check the upper limit\n\n\(Self.ours)")
+        expectEqual(credited.heldPlans.map(\.message), ["ci: read-only jobs\n\n\(Self.ours)"])
+        expectEqual(credited.items[1], outcome.items[1])
+        expectEqual(outcome.credited(nil), outcome)
     }
 
     // A review result loses it too, from its summary and the body of each finding.
@@ -184,7 +184,7 @@ struct AttributionTests {
             }
         }
         let outcome = try ReviewResult.check(data, input: try ReviewData.input()).get()
-        #expect(outcome.summary == "One bug blocks this.")
-        #expect(outcome.findings.map(\.body) == ["Use `<` here."])
+        expectEqual(outcome.summary, "One bug blocks this.")
+        expectEqual(outcome.findings.map(\.body), ["Use `<` here."])
     }
 }

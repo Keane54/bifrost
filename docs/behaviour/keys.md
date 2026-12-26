@@ -18,13 +18,13 @@ hold key belongs to the chat input, in `BifrostDictation/Services/ChatInput.swif
 ## Slots and bindings
 
 Each shortcut that Bifrost knows is called a slot, and each slot has one binding: the key and
-modifiers that trigger it, or Off. There are 85 slots in four groups, which are also the sections
+modifiers that trigger it, or Off. There are 90 slots in four groups, which are also the sections
 of the key editor in Settings:
 
 | Group | Slots | What they are |
 | --- | --- | --- |
-| Always | 50 | Shortcuts with Cmd that work at all times, such as Cmd+N for a new session or Cmd+. to interrupt |
-| Single | 24 | Plain keys, such as O to open or the arrow keys to move between rows, that work outside a chat window or a text box |
+| Always | 51 | Shortcuts with Cmd that work at all times, such as Cmd+N for a new session or Cmd+. to interrupt |
+| Single | 28 | Plain keys, such as O to open or the arrow keys to move between rows, that work outside a chat window or a text box |
 | Hold | 10 | Keys you hold while you click a session row, to run an action on that row: O, M, I, J, X and 1 to 5 |
 | Dictation | 1 | The key you hold in a chat window to dictate, Space by default |
 
@@ -214,10 +214,13 @@ Each kind of shortcut then has its own rule:
 
 - The dictation key acts only in a chat.
 - A hold key acts only in the other zone.
-- A shortcut with Cmd acts in every zone except modal.
+- A shortcut with Cmd acts in every zone except modal. The send box keeps Cmd+Up and Cmd+Down,
+  which move the cursor to the start and the end of the text as they do everywhere on a Mac.
 - A shortcut with Control but no Cmd acts everywhere except modal and chat.
 - Any other shortcut, with neither Cmd nor Control, acts in the other zone, and on a control
   unless its key is Enter, Space, Tab, an arrow, Home or End, which the control keeps for itself.
+  The plain keys that are hold keys too, O, M, I, J, X and 1 to 5 by default, do nothing there
+  (user decision, 2026-11-15).
 - Escape has a rule of its own, described below.
 
 When the focus moves into a chat window, Bifrost selects that chat's session, so the session
@@ -225,12 +228,31 @@ shortcuts act on it. It only does this when the session has a row in the session
 that no Overview tab shows, and isn't selected already.
 When the focus moves to the key recorder, Bifrost forgets any held hold keys.
 
+### Who may move the keyboard
+
+Nothing takes the keyboard from you while you're typing, unless you asked for it. A click or a key
+moves it at once. A start, a Resume and a trust question end later, though, so at the end Bifrost
+looks at what you've done meanwhile (`KeyboardHold.swift`):
+
+- If you haven't pressed a key or the mouse button in the main window since you asked, the panel
+  opens in front and has the keyboard, wherever the focus was.
+- If you have, and a chat, the send box, a text field, a dialog or a menu has the keyboard now, it
+  stays there and so does the selection. A chat opens behind the panel you're in, and any other
+  panel opens on top without the focus, so you can see it but your keys still go where they did. In
+  Fixed a panel gets its tab behind the front one, and a chat waits in the sessions column.
+- A question that comes up while you type, such as Delete's after its check for unmerged work, shows
+  over the panels, but your keys still go where they did. Click it to answer it, and it has the
+  keyboard from then on.
+- What you didn't ask for, such as a session that a module starts, never takes the keyboard while
+  you type.
+
 ## What happens when you press a key
 
 The window key filter sees every key event before any view does. It runs the Bifrost shortcuts
 first, then, in a chat window, the chat input (the dictation hold key, stopping a dictation, and
 Shift+Enter), and only then lets the views have the event. A key that acts as a shortcut never
-reaches a view, and a key down acts again on each key repeat.
+reaches a view. Holding a key goes on through the rows and the tabs, and any other command runs
+once however long you hold its key.
 
 Two slots, Close Panel and Toggle Fullscreen, live in the menu bar. macOS offers a key to the menu
 before the window, so the menu gets those two keys first. The Window menu shows the key of Open PR
@@ -286,7 +308,8 @@ Every slot runs a command now:
   to the tab after or before its active one and wrap around at the ends.
 - Select row 1 to 9, and the previous and next row, which stop at the ends. With no row selected,
   next picks the first row and previous picks the last. These keys work on the rows of the
-  focused Overview's active tab, in the order you see them, so its filters and its sort count. In
+  focused Overview's active tab, in the order you see them, so its filters and its sort count. The
+  previous and next row go through the lines above the table too. In
   the Fixed layout, Select row 1 to 9 picks a session of the sessions column instead, counted from
   the top through all its groups, and shows its chat as a click does. The previous and next row
   keys do nothing there.
@@ -304,6 +327,21 @@ Every slot runs a command now:
 - The hold clicks of O, M, I, J, X and 1 to 5, which run Open, Send message, Show Info, Open in
   terminal, Interrupt and Set priority on the row you click. The click itself doesn't select the
   row, but Send message then selects it, because its send box belongs to the selected row.
+- Next alert, Show agents or activity, and Dismiss, on N, E and D by default. They go to the next
+  thing that needs you, open the agents of the selected session or the events of a line of the
+  recent activity, and clear such a line ([overview](overview.md#above-the-table)) or the box of a
+  finished session ([rows](overview.md#rows)). The line at the bottom of the Overview has a button
+  for each of them, so nobody needs the key. They came after the others, so if you already use one
+  of these keys for something else, that stays and the new one is Off. They do nothing in the Fixed
+  layout, and the same goes for Show or hide details, on Shift+I, which does what the Details button
+  of the focused Overview does.
+- Next alert from anywhere, on Cmd+Shift+N, which came later too. It opens the chat of the next
+  session that needs you, or goes to its terminal when it runs outside Bifrost, so you can go from
+  one chat to the next without the Overview in between. It leaves out the pull requests, and
+  sessions in a terminal Bifrost doesn't know, as it can't open those. In the Fixed layout it picks
+  the session in the sessions column. With nothing to go to it says "No alerts.", at the bottom of
+  the Overview or of that column. When a chat covers the Overview you don't see that, and nothing
+  happens.
 - The Event log and Usage HUD keys, Cmd+L and Cmd+U by default, which open their panel, or bring
   it to the front and restore it if it's minimised.
 - Open PR Workspace, on Cmd+P by default, which opens the review window or brings it to the front.
@@ -323,6 +361,8 @@ A session key acts on the selected row. When the focus moves into a chat window,
 selects that chat's session (see "Where a shortcut can act"), so a key you press in a chat acts
 on its session, and if you then select another row, the key follows the selection. With no row
 selected, or with a selected session that's no longer in the list, a session key does nothing.
+The same goes when an Overview's rows have the focus and that Overview doesn't show the session, in
+its tab, in the lines above the table or in its details. Its key line doesn't offer the keys then.
 While a dialog is open, such as the confirmation of Stop or Delete, no session key acts, so a
 second press of Backspace can't open a second dialog or stop anything.
 

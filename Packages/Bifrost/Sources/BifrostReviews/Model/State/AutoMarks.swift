@@ -64,8 +64,8 @@ package struct ConflictMark: StoredValue, Sendable, Equatable {
     // A mark keeps the pair that it tried, so no automatic round tries that pair again. A bad
     // time reads as the distant past. An unknown outcome, a pushed outcome with no merge commit
     // and a failed outcome with no reason read as a failure with no reason, and the row then
-    // shows the tip of Resolve now. So does a resolved one whose merge can't be read. Only a mark
-    // with no head or no base goes.
+    // shows the tip of Resolve conflicts. So does a resolved one whose merge can't be read. Only a
+    // mark with no head or no base goes.
     package init?(stored value: JSONValue, dropped: inout DroppedFields) {
         guard let object = StoredObject(value, place: "prs.conflict"),
             let head = object["head"]?.commitID, let base = object["base"]?.commitID
@@ -146,7 +146,7 @@ package struct ConflictMark: StoredValue, Sendable, Equatable {
     }
 }
 
-// The question of the CI rounds for the Proposals panel: the text, the head commit and the names of
+// The question of the CI rounds: the text, the head commit and the names of
 // the failed jobs that it is about. Claude asks it, or Bifrost asks it when the limits are
 // reached or a CI round fails. File: question of the CI mark, with text, head, jobs, at, byClaude
 // (only when true), answer (only when the user answered) and fix (only while git can't read it).
@@ -278,7 +278,7 @@ package struct CIQuestion: StoredValue, Sendable, Equatable {
 // The record of the CI rounds of a PR. The budget belongs to a chain: the head that the user
 // pushed, then each commit that Bifrost pushed on top of it (a CI fix or a conflict merge). A new
 // push of the user starts a new chain. File: ci, with chain, fixes, retries, handledHead,
-// handled, retrying, question and userHandles.
+// handled, retrying, question, userHandles and asked.
 package struct CIMark: StoredValue, Sendable, Equatable {
     // The commits of the chain, oldest first. The newest CIRule.maxChain stay.
     package var chain: [CommitID] {
@@ -295,10 +295,22 @@ package struct CIMark: StoredValue, Sendable, Equatable {
     package var handled: [JobID]
     // The head whose failed jobs Bifrost re-ran.
     package var retrying: CommitID?
-    // The question of the CI rounds for the Proposals panel.
+    // The question of the CI rounds, for its card.
     package var question: CIQuestion?
     // The head whose CI the user fixes: no CI round starts on it.
     package var userHandles: CommitID?
+    // The head that you pressed Fix with Huginn on. Its rounds go on with the setting off, and they
+    // never push or re-run anything by themselves (CIRound).
+    package var asked: CommitID?
+
+    // Fix with Huginn on this head. The failure is free again for the round, and one that you'd
+    // taken over is the agent's after all.
+    package mutating func ask(on head: CommitID) {
+        asked = head
+        if userHandles == head { userHandles = nil }
+        if question?.answer == nil { question = nil }
+        clearKey(of: head)
+    }
 
     // A commit that Bifrost made for the chain, which is or may have been on the branch.
     package mutating func join(_ commit: CommitID?) {
@@ -318,7 +330,7 @@ package struct CIMark: StoredValue, Sendable, Equatable {
     package init(
         chain: [CommitID], fixes: Int = 0, retries: Int = 0, handledHead: CommitID? = nil,
         handled: [JobID] = [], retrying: CommitID? = nil, question: CIQuestion? = nil,
-        userHandles: CommitID? = nil
+        userHandles: CommitID? = nil, asked: CommitID? = nil
     ) {
         self.chain = Array(chain.suffix(CIRule.maxChain))
         self.fixes = fixes
@@ -328,6 +340,7 @@ package struct CIMark: StoredValue, Sendable, Equatable {
         self.retrying = retrying
         self.question = question
         self.userHandles = userHandles
+        self.asked = asked
     }
 
     // A missing count is 0. When the read loses any field (a count, a commit, a job ID, the
@@ -361,11 +374,13 @@ package struct CIMark: StoredValue, Sendable, Equatable {
         let retrying = object.read("retrying", &lost, \.commitID)
         let question = object.read("question", &lost, CIQuestion.init(stored:dropped:))
         let userHandles = object.read("userHandles", &lost, \.commitID)
+        let asked = object.read("asked", &lost, \.commitID)
         let spent = !lost.names.isEmpty
         self.init(
             chain: chain, fixes: spent ? max(fixes, CIRule.maxFixes) : fixes,
             retries: spent ? max(retries, CIRule.maxRetries) : retries, handledHead: handledHead,
-            handled: handled, retrying: retrying, question: question, userHandles: userHandles)
+            handled: handled, retrying: retrying, question: question, userHandles: userHandles,
+            asked: asked)
     }
 
     package var stored: JSONValue {
@@ -378,6 +393,7 @@ package struct CIMark: StoredValue, Sendable, Equatable {
         if let retrying { fields["retrying"] = .string(retrying.hex) }
         if let question { fields["question"] = question.stored }
         if let userHandles { fields["userHandles"] = .string(userHandles.hex) }
+        if let asked { fields["asked"] = .string(asked.hex) }
         return .object(fields)
     }
 }

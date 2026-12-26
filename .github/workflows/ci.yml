@@ -19,6 +19,9 @@ env:
   # Nobody opens CI's builds in an editor or a debugger, and leaving out the index and the debug
   # information took about a fifth off a build.
   BIFROST_SWIFT_FLAGS: --disable-index-store -debug-info-format none
+  # The same two for Xcode's builds of the app. The release is built by its own workflow, which
+  # keeps them.
+  BIFROST_XCODE_SETTINGS: COMPILER_INDEX_STORE_ENABLE=NO GCC_GENERATE_DEBUGGING_SYMBOLS=NO
 
 # One Mac does all of the Mac's checks, as GitHub is short of them and a run is only as quick as the
 # last one to turn up. The quick checks come first, and the tests, the module host and the old
@@ -34,9 +37,9 @@ jobs:
     env:
       # The phases this job has to have run by the end.
       CHECK_PHASES: >-
-        repository modules-install modules-mac resolve tests-1 tests-2 tests-3 package-release
+        sandbox modules-install modules-mac resolve build-tests tests-1 tests-2 tests-3
         module-host old-clients contract build-debug release-scripts bundle build-release smoke
-      # What this job's build cache and logs are called.
+      # What this job's logs are called.
       JOB_NAME: app
       # The pinned Xcode. The Release workflow pins the same version. docs/release.md tells how to
       # change it.
@@ -80,14 +83,18 @@ jobs:
             'Packages/Bifrost/Package.resolved') }}
           restore-keys: spm-${{ runner.os }}-
 
-      # The builds of check.sh, SwiftPM's in .build/pkg and Xcode's Debug and Release builds, stay
-      # between runs: each run restores the newest earlier build and saves its own at the end. A
-      # failing run saves too, or the run with the fix would build it all again. The name starts
-      # with the job, the Xcode build and the package versions, so a new compiler or a dependency
+      # The builds of check.sh stay between runs, in two caches: the tests' (SwiftPM's, in
+      # .build/pkg), which a run saves as soon as they're built, so one that's cancelled later keeps
+      # them, and the apps' (Xcode's Debug and Release builds), which it saves at the end. A failing
+      # run saves both, or the run with the fix would build it all again. Each run restores the
+      # newest of each, whichever run it's from. They're apart so that nothing is saved twice, as
+      # GitHub only keeps 10 GB for the repo and drops what's gone unused the longest. The name
+      # starts with the Xcode build and the package versions, so a new compiler or a dependency
       # update builds from scratch, and then has the files that hold build settings. A settings
       # change, like a new target, falls back to the newest build with the same Xcode and packages,
-      # and SwiftPM and Xcode rebuild only what the change touches. The Release workflow never uses
-      # it.
+      # and SwiftPM and Xcode rebuild only what the change touches. GitHub keeps a pull request's
+      # caches to that pull request, so main never restores one, and the Release workflow never
+      # restores any.
       - name: Generate build cache key
         id: build-cache
         env:
@@ -105,26 +112,37 @@ jobs:
             echo "::error::xcodebuild -version gave no build version."
             exit 1
           fi
-          base="build-$JOB_NAME-$RUNNER_OS-xcode-$xcode-$PACKAGES_HASH-"
+          base="$RUNNER_OS-xcode-$xcode-$PACKAGES_HASH-"
           echo "base=$base" >> "$GITHUB_OUTPUT"
           echo "prefix=$base$SETTINGS_HASH-" >> "$GITHUB_OUTPUT"
 
-      - name: Restore build cache
+      - name: Restore the tests' build
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             .build/pkg
+            .build/ci-build-times-tests.json
+          key: build-tests-${{ steps.build-cache.outputs.prefix }}${{ github.sha }}
+          restore-keys: |
+            build-tests-${{ steps.build-cache.outputs.prefix }}
+            build-tests-${{ steps.build-cache.outputs.base }}
+
+      - name: Restore the apps' builds
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
             .build/xcode
             .build/xcode-release
-            .build/ci-build-times.json
-          key: ${{ steps.build-cache.outputs.prefix }}${{ github.sha }}
+            .build/ci-build-times-apps.json
+          key: build-apps-${{ steps.build-cache.outputs.prefix }}${{ github.sha }}
           restore-keys: |
-            ${{ steps.build-cache.outputs.prefix }}
-            ${{ steps.build-cache.outputs.base }}
+            build-apps-${{ steps.build-cache.outputs.prefix }}
+            build-apps-${{ steps.build-cache.outputs.base }}
 
       # Checkout gives every file a new time, so this puts back the time each unchanged file had
-      # when the restored build was saved, and the builds only compile what changed. It deletes a
-      # build it can't vouch for, so the run builds from scratch rather than fail.
+      # when the restored builds were saved, and they only compile what changed. The two can come
+      # from different runs, and the script says how it keeps both right. It deletes a build it
+      # can't vouch for, so the run builds from scratch rather than fail.
       - name: Restore build timestamps
         run: python3 -I scripts/ci_build_times.py restore
 
@@ -160,9 +178,9 @@ jobs:
       # run stops there. modules/test/ci-workflow.test.ts holds the steps to check.sh's phases.
       # GitHub sets CI=true, so the Xcode builds skip the trust prompt of the package build plug-ins
       # (xcode_build in check.sh). This job holds no secret.
-      - name: Validate repository
+      - name: Check the test sandbox
         if: ${{ !cancelled() && steps.node.outcome == 'success' }}
-        run: scripts/check.sh --keep-going --phase repository
+        run: scripts/check.sh --keep-going --phase sandbox
 
       - name: Install module dependencies
         if: ${{ !cancelled() && steps.node.outcome == 'success' }}
@@ -177,6 +195,27 @@ jobs:
         if: ${{ !cancelled() && steps.node.outcome == 'success' }}
         run: scripts/check.sh --keep-going --phase resolve
 
+      - name: Build Swift tests
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase build-tests
+
+      - name: Save the tests' build timestamps
+        id: save-tests-times
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: python3 -I scripts/ci_build_times.py save tests
+
+      # A pull request that gets a new push cancels its run, so it can save one of these for each
+      # push. They're only its own, but they count towards the 10 GB.
+      - name: Save the tests' build
+        id: save-tests
+        if: ${{ !cancelled() && steps.save-tests-times.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build/pkg
+            .build/ci-build-times-tests.json
+          key: build-tests-${{ steps.build-cache.outputs.prefix }}${{ github.sha }}
+
       # The three shares of the test targets. scripts/check-tests.sh says what's in each, and so
       # does the job's summary.
       - name: Swift · Pull Requests
@@ -190,12 +229,6 @@ jobs:
       - name: Swift · Heimdall & Integration
         if: ${{ !cancelled() && steps.node.outcome == 'success' }}
         run: scripts/check.sh --keep-going --phase tests-3
-
-      # Xcode hides the warnings of a package it builds, so this finds the ones only a release build
-      # has.
-      - name: Check Swift release warnings
-        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
-        run: scripts/check.sh --keep-going --phase package-release
 
       - name: Build module host
         if: ${{ !cancelled() && steps.node.outcome == 'success' }}
@@ -244,21 +277,21 @@ jobs:
           scripts/release/check-sparkle.sh
           .build/xcode-release/Build/Products/Release/Bifrost.app Config/Release.xcconfig
 
-      - name: Save build timestamps
-        id: save-times
+      - name: Save the apps' build timestamps
+        id: save-apps-times
         if: ${{ !cancelled() && steps.node.outcome == 'success' }}
-        run: python3 -I scripts/ci_build_times.py save
+        run: python3 -I scripts/ci_build_times.py save apps
 
-      - name: Save build cache
-        if: ${{ !cancelled() && steps.save-times.outcome == 'success' }}
+      - name: Save the apps' builds
+        id: save-apps
+        if: ${{ !cancelled() && steps.save-apps-times.outcome == 'success' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            .build/pkg
             .build/xcode
             .build/xcode-release
-            .build/ci-build-times.json
-          key: ${{ steps.build-cache.outputs.prefix }}${{ github.sha }}
+            .build/ci-build-times-apps.json
+          key: build-apps-${{ steps.build-cache.outputs.prefix }}${{ github.sha }}
 
       - &logs
         name: Upload diagnostic logs
@@ -282,15 +315,16 @@ jobs:
           LOGS_URL: ${{ steps.logs.outputs.artifact-url }}
         run: scripts/check.sh --summary >> "$GITHUB_STEP_SUMMARY"
 
-  # The TypeScript needs no Mac, apart from the tests the job above runs, and a Linux runner comes
-  # at once. A step that's only a name with a * is the one marked with an & above (a YAML alias).
+  # The repo's own rules and the TypeScript need no Mac, apart from the tests the job above runs,
+  # and a Linux runner comes at once. A step that's only a name with a * is the one marked with an &
+  # above (a YAML alias).
   typescript:
     name: TypeScript & SDK
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       CHECK_PHASES: >-
-        protocol modules-install modules
+        repository protocol modules-install modules
       JOB_NAME: typescript
 
     steps:
@@ -352,6 +386,11 @@ jobs:
               exit 1
             }
           done
+
+      # The checks of the repo's own rules are Python, shell and Node, so they need no Mac either.
+      - name: Validate repository
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        run: scripts/check.sh --keep-going --phase repository
 
       - name: Verify protocol compatibility
         if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}

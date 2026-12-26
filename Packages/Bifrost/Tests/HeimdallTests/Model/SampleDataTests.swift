@@ -1,5 +1,6 @@
 import BifrostModuleHostCore
 import BifrostSessions
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -47,31 +48,34 @@ struct SampleDataTests {
     // file's order, and a null in storage is no value.
     @Test func aFullFileParses() throws {
         let sample = try parse(fullFile).get()
-        #expect(
-            sample.storage == [
+        expectEqual(
+            sample.storage,
+            [
                 "count": .number(3),
                 "draft": .object([
                     "title": .string("Ideas"), "tags": .array([.string("a"), .string("b")]),
                 ]),
             ])
-        #expect(
-            sample.sessions == [
+        expectEqual(
+            sample.sessions,
+            [
                 Session(
                     name: "Fix the page", state: "working", folder: "/tmp/site", branch: "main"),
                 Session(name: "Notes", state: "needs-you", folder: "/tmp/notes", branch: nil),
             ])
         // The rows go out in the file's order, through the cut every session list takes.
         let rows = SessionSummary.fitted(try #require(sample.sessions))
-        #expect(rows == .array(try #require(sample.sessions).map(\.wire)))
-        #expect(
-            sample.usage
-                == .some(
-                    UsageSummary(
-                        source: "account", updatedAt: 1_765_101_600_000,
-                        fiveHour: UsageWindow(usedPercent: 42, resetsAt: 1_765_112_400_000),
-                        sevenDay: nil)))
-        #expect(
-            sample.serviceStatus == [
+        expectEqual(rows, .array(try #require(sample.sessions).map(\.wire)))
+        expectEqual(
+            sample.usage,
+            .some(
+                UsageSummary(
+                    source: "account", updatedAt: 1_765_101_600_000,
+                    fiveHour: UsageWindow(usedPercent: 42, resetsAt: 1_765_112_400_000),
+                    sevenDay: nil)))
+        expectEqual(
+            sample.serviceStatus,
+            [
                 ServiceSummary(
                     id: "api", name: "API", level: "minor", since: nil,
                     checkedAt: 1_765_101_600_000,
@@ -81,8 +85,8 @@ struct SampleDataTests {
                             startedAt: nil)
                     ])
             ])
-        #expect(sample.jobText == "A sample answer.")
-        #expect(sample.jobJSON == .object(["items": .array([.number(1), .number(2)])]))
+        expectEqual(sample.jobText, "A sample answer.")
+        expectEqual(sample.jobJSON, .object(["items": .array([.number(1), .number(2)])]))
     }
 
     // R31: each file Bifrost won't use, with the refusal it gives and the text the row shows.
@@ -139,18 +143,18 @@ struct SampleDataTests {
             (calls(#""llm.job":{"text":3}"#), .badAnswer("llm.job"), ""),
         ]
         for (text, refusal, shown) in rows {
-            #expect(parse(text) == .failure(refusal), "\(text.prefix(80))")
-            if !shown.isEmpty { #expect(refusal.text == shown) }
+            expectEqual(parse(text), .failure(refusal), "\(text.prefix(80))")
+            if !shown.isEmpty { expectEqual(refusal.text, shown) }
         }
-        #expect(SampleRefusal.missing.text == "This module's folder has no sample-data.json.")
+        expectEqual(SampleRefusal.missing.text, "This module's folder has no sample-data.json.")
 
         // Storage that a real module couldn't hold is refused too, against the call caps.
         var limits = CallLimits.standard
         limits.storageBytes = 20
         #expect(parse(#"{"version":1,"storage":{"k":"0123456789"}}"#, limits: limits).isSuccess)
-        #expect(
-            parse(#"{"version":1,"storage":{"k":"0123456789abcd"}}"#, limits: limits)
-                == .failure(.badAnswer("storage")))
+        expectEqual(
+            parse(#"{"version":1,"storage":{"k":"0123456789abcd"}}"#, limits: limits),
+            .failure(.badAnswer("storage")))
     }
 
     // A file written for a later Bifrost, with calls and fields this one hasn't got, still loads.
@@ -182,30 +186,31 @@ struct SampleDataTests {
                     + #"\#(with(#""reactions":3"#, message))]}"#)
         ).get()
         #expect(older.unused.isEmpty)
-        #expect(
-            newer.unused == [
+        expectEqual(
+            newer.unused,
+            [
                 "calendar.upcoming", "icon in sessions.list", "notify", "picture in llm.job",
                 "pins in sessions.list", "reactions in slack.history",
                 "reactions in slack.thread", "s?ssions", "topic in slack.channels",
                 "url in serviceStatus.get", "weeks in usage.get",
             ])
         newer.unused = []
-        #expect(newer == older)
+        expectEqual(newer, older)
 
         // A job with only an answer of a later kind has none this Bifrost can give.
         let picture = try parse(calls(#""llm.job":{"picture":1}"#)).get()
         #expect(picture.jobText == nil && picture.jobJSON == nil)
-        #expect(picture.unused == ["picture in llm.job"])
+        expectEqual(picture.unused, ["picture in llm.job"])
 
         // The note names the first eight, so a file full of them can't fill the Event log.
         #expect(older.unusedNote == nil)
-        #expect(
-            picture.unusedNote
-                == "sample-data.json has answers this version doesn't use: picture in llm.job.")
+        expectEqual(
+            picture.unusedNote,
+            "sample-data.json has answers this version doesn't use: picture in llm.job.")
         let many = (1...10).map { #""later.\#($0 + 10)":1"# }.joined(separator: ",")
-        #expect(
-            try parse(calls(many)).get().unusedNote
-                == "sample-data.json has answers this version doesn't use: later.11, later.12, "
+        try expectEqual(
+            parse(calls(many)).get().unusedNote,
+            "sample-data.json has answers this version doesn't use: later.11, later.12, "
                 + "later.13, later.14, later.15, later.16, later.17, later.18 and 2 more.")
     }
 
@@ -239,10 +244,10 @@ struct SampleDataTests {
         let answer = SlackMessage(
             ts: "1733740060.000100", user: nil, text: "Hi", threadTs: "1733740000.000100",
             replies: 0, edited: true)
-        #expect(sample.slackChannels == [SlackChannel(id: "C0123ABCD", name: "general")])
-        #expect(sample.slackHistory == ["C0123ABCD": [parent]])
-        #expect(sample.slackThreads == ["C0123ABCD/1733740000.000100": [parent, answer]])
-        #expect(sample.slackUsers == ["U0123ABCD": "user-a", "W0123ABCD": "user-b"])
+        expectEqual(sample.slackChannels, [SlackChannel(id: "C0123ABCD", name: "general")])
+        expectEqual(sample.slackHistory, ["C0123ABCD": [parent]])
+        expectEqual(sample.slackThreads, ["C0123ABCD/1733740000.000100": [parent, answer]])
+        expectEqual(sample.slackUsers, ["U0123ABCD": "user-a", "W0123ABCD": "user-b"])
         #expect(try parse(#"{"version":1}"#).get().slackChannels == nil)
     }
 
@@ -284,7 +289,7 @@ struct SampleDataTests {
             (#""slack.user":["U0123ABCD"]"#, "slack.user"),
         ]
         for (answer, call) in rows {
-            #expect(parse(calls(answer)) == .failure(.badAnswer(call)), "\(answer.prefix(80))")
+            expectEqual(parse(calls(answer)), .failure(.badAnswer(call)), "\(answer.prefix(80))")
         }
 
         // At most the 20 channels a module can have chosen, each once, as the real call gives.
@@ -295,19 +300,19 @@ struct SampleDataTests {
             }
             return calls(#""slack.channels":[\#(list.joined(separator: ","))]"#)
         }
-        #expect(try parse(channels(20)).get().slackChannels?.count == 20)
-        #expect(parse(channels(21)) == .failure(.badAnswer("slack.channels")))
-        #expect(parse(channels(2, repeating: true)) == .failure(.badAnswer("slack.channels")))
+        try expectEqual(parse(channels(20)).get().slackChannels?.count, 20)
+        expectEqual(parse(channels(21)), .failure(.badAnswer("slack.channels")))
+        expectEqual(parse(channels(2, repeating: true)), .failure(.badAnswer("slack.channels")))
     }
 
     // A call the file leaves out has no answer, while the file's null is usage.get's own null.
     @Test func aMissingCallIsNil() throws {
         let empty = try parse(#"{"version":1}"#).get()
-        #expect(empty == SampleData())
+        expectEqual(empty, SampleData())
         #expect(empty.sessions == nil && empty.serviceStatus == nil)
         #expect(empty.usage == nil && empty.jobText == nil && empty.jobJSON == nil)
         let onlyNull = try parse(calls(#""usage.get":null"#)).get()
-        #expect(onlyNull.usage == .some(nil))
+        expectEqual(onlyNull.usage, .some(nil))
         let textOnly = try parse(calls(#""llm.job":{"text":"hi"}"#)).get()
         #expect(textOnly.jobText == "hi" && textOnly.jobJSON == nil)
         let nullJSON = try parse(calls(#""llm.job":{"json":null}"#)).get()

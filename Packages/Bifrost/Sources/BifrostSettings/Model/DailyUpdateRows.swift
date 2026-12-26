@@ -79,15 +79,15 @@ package enum DailyUpdateRows {
     // MARK: - The texts
 
     package static let reposHint =
-        "Where your work is. With one here, the update comes from your commits and pull requests. "
-        + "No other repository is read."
+        "The update comes from your commits and pull requests in these repositories only."
     package static let sentHint =
-        "The agent gets the titles of your commits, pull requests and tickets, and a short part of "
-        + "their descriptions. Bifrost takes out the links, file names and secrets it recognises. "
-        + "Your files and changes are never sent."
+        "The agent gets titles and short parts of the descriptions of your commits, pull requests "
+        + "and tickets, without links, file names and recognised secrets. Files and changes are "
+        + "never sent."
     package static let addRepoButton = "Add repository…"
     package static let repoAreaLabel = "Work area"
     package static let anyArea = "Any work area"
+    package static let notOnGitHub = "Not on GitHub"
     package static let repoNotReady = "Bifrost is still starting. Try again in a moment."
     package static let repoThere = "That repository is already in the list."
     package static let emailsHint =
@@ -96,10 +96,10 @@ package enum DailyUpdateRows {
         "On your board, for example Done. Put a comma between them."
     package static let styleLabel = "How you write"
     package static let styleHint =
-        "Up to 600 characters. Sent with each draft, and your examples only go when it's empty."
+        "Up to 600 characters. Your examples are only sent when this is empty."
     package static let suggestButton = "Suggest from my examples"
     package static let suggesting = "Reading your examples…"
-    package static let newExampleHint = "A new example only counts once you press this again."
+    package static let newExampleHint = "Press again after adding an example."
     package static let keepButton = "Keep"
     package static let discardButton = "Discard"
     package static let notSaved = "Not saved yet."
@@ -112,15 +112,13 @@ package enum DailyUpdateRows {
     package static let readingLine = "Looking for your MCP servers…"
     package static let noClaude = "Bifrost couldn't find Claude Code."
     package static let readFailed = "Bifrost couldn't read your MCP servers. Try again."
-    package static let toolsHint =
-        "Bifrost ticks the tools that only read. The run can't use any other tool."
-    package static let proposalHint =
-        "Bifrost ticked the tools that only read. Check the list, then use it."
+    package static let toolsHint = "Only ticked tools are used. Read-only tools are ticked already."
+    package static let proposalHint = "Read-only tools are ticked. Check the list before using it."
     package static let useToolsButton = "Use these tools"
     package static let noSourceTools = "Choose a ticket source to pick its tools."
     package static let findToSeeTools = "Find servers to see all the tools of this source."
     package static let mayChange = "May change things"
-    package static let neverUsed = "Bifrost never lets the run use this tool"
+    package static let neverUsed = "Never used"
     package static let youHint =
         "Your name, email or ID. Leave it empty to use the account that the server signs in with."
     package static let deadlineHint = "The second reminder comes 10 minutes before."

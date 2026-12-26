@@ -84,21 +84,21 @@ struct ServiceStatusMonitorTests {
         f.monitor.panelShown(true)
         f.monitor.panelShown(true)
         await checked(f)
-        #expect(f.fetcher.requests.count == one)
-        #expect(f.monitor.services.map(\.id) == ServiceID.allCases)
+        expectEqual(f.fetcher.requests.count, one)
+        expectEqual(f.monitor.services.map(\.id), ServiceID.allCases)
         // The components of Claude and GitHub are fine, so they replace the minor indicator.
-        #expect(f.monitor.services.map(\.level) == [.none, .none, .minor])
+        expectEqual(f.monitor.services.map(\.level), [.none, .none, .minor])
         #expect(f.monitor.services.allSatisfy { $0.checkedAt == start })
-        #expect(panels.model.services == f.monitor.services)
-        #expect(panels.model.checkedAt == start)
+        expectEqual(panels.model.services, f.monitor.services)
+        expectEqual(panels.model.checkedAt, start)
         // The next check comes 60 s after the end of this check, not before.
         await f.clock.waitForSleepers(exactly: 1)
         f.clock.advance(by: .seconds(59))
-        #expect(f.fetcher.requests.count == one)
+        expectEqual(f.fetcher.requests.count, one)
         f.clock.advance(by: .seconds(1))
         await f.monitor.timerTask?.value
         await checked(f)
-        #expect(f.fetcher.requests.count == 2 * one)
+        expectEqual(f.fetcher.requests.count, 2 * one)
         f.monitor.stop()
     }
 
@@ -109,7 +109,7 @@ struct ServiceStatusMonitorTests {
         #expect(f.monitor.checkTask == nil)
         f.monitor.start()
         await checked(f)
-        #expect(f.fetcher.requests.count == Fixture.requestsOfOneCheck)
+        expectEqual(f.fetcher.requests.count, Fixture.requestsOfOneCheck)
         f.monitor.stop()
     }
 
@@ -128,15 +128,15 @@ struct ServiceStatusMonitorTests {
         f.monitor.panelShown(true)
         #expect(f.monitor.checkTask == nil)
         await f.clock.waitForSleepers(exactly: 1)
-        #expect(f.clock.nextDeadline?.offset == .seconds(60))
+        expectEqual(f.clock.nextDeadline?.offset, .seconds(60))
         f.monitor.panelShown(false)
         f.clock.advance(by: .seconds(3600))
-        #expect(f.fetcher.requests.count == one)
-        #expect(f.monitor.services == values)
+        expectEqual(f.fetcher.requests.count, one)
+        expectEqual(f.monitor.services, values)
         f.monitor.panelShown(true)
-        #expect(f.monitor.services == values)
+        expectEqual(f.monitor.services, values)
         await checked(f)
-        #expect(f.fetcher.requests.count == 2 * one)
+        expectEqual(f.fetcher.requests.count, 2 * one)
         f.monitor.stop()
     }
 
@@ -151,14 +151,14 @@ struct ServiceStatusMonitorTests {
         let both = await [first, second]
         #expect(both.allSatisfy { $0.map(\.level) == [.none, .none, .minor] })
         for _ in 1...5 { _ = await f.monitor.fresh() }
-        #expect(f.fetcher.requests.count == one)
+        expectEqual(f.fetcher.requests.count, one)
         #expect(f.monitor.timerTask == nil)
         f.clock.advance(by: .seconds(60))
         _ = await f.monitor.fresh()
-        #expect(f.fetcher.requests.count == 2 * one)
+        expectEqual(f.fetcher.requests.count, 2 * one)
         var events = f.events.makeAsyncIterator()
         f.monitor.stop()
-        #expect(await events.next() == .stopped(.serviceStatus))
+        await expectEqual(events.next(), .stopped(.serviceStatus))
     }
 
     // A page that doesn't answer makes its service unknown for a module, as the panel says "No
@@ -166,15 +166,44 @@ struct ServiceStatusMonitorTests {
     @Test func aFailedCheckGivesAModuleUnknown() async {
         let f = Fixture()
         f.monitor.start()
-        #expect(await f.monitor.fresh().map(\.level) == [.none, .none, .minor])
+        await expectEqual(f.monitor.fresh().map(\.level), [.none, .none, .minor])
         f.fetcher.setAnswering(false)
         f.clock.advance(by: .seconds(60))
         let failed = await f.monitor.fresh()
         #expect(failed.allSatisfy { $0.level == .unknown })
-        #expect(failed == f.monitor.services)
+        expectEqual(failed, f.monitor.services)
         let requests = f.fetcher.requests.count
         _ = await f.monitor.fresh()
-        #expect(f.fetcher.requests.count == requests)
+        expectEqual(f.fetcher.requests.count, requests)
+        f.monitor.stop()
+    }
+
+    // Just after a wake no page answers. The panel keeps what it had for that one check, and asks
+    // again after 10 s. When that has no answer either, it says so, and the minute is back.
+    @Test func theValuesOutliveOneFailedCheck() async {
+        let f = Fixture()
+        f.monitor.start()
+        f.monitor.panelShown(true)
+        await checked(f)
+        let values = f.monitor.services
+        func next(after time: Duration) async {
+            await f.clock.waitForSleepers(exactly: 1)
+            f.clock.advance(by: time)
+            await f.monitor.timerTask?.value
+            await checked(f)
+        }
+        f.fetcher.setAnswering(false)
+        await next(after: ServiceStatusMonitor.interval)
+        expectEqual(f.fetcher.requests.count, Fixture.requestsOfOneCheck + 3)
+        expectEqual(f.monitor.services, values)
+        await next(after: ServiceStatusMonitor.retry)
+        #expect(f.monitor.services.allSatisfy { $0.level == .unknown })
+        await f.clock.waitForSleepers(exactly: 1)
+        let wait = f.clock.nextDeadline.map { $0.offset - f.clock.now.offset }
+        expectEqual(wait, ServiceStatusMonitor.interval)
+        f.fetcher.setAnswering(true)
+        await next(after: ServiceStatusMonitor.interval)
+        expectEqual(f.monitor.services.map(\.level), values.map(\.level))
         f.monitor.stop()
     }
 
@@ -185,19 +214,19 @@ struct ServiceStatusMonitorTests {
         f.monitor.panelShown(true)
         f.monitor.start()
         await f.monitor.checkTask?.value
-        #expect(await events.next() == .poll(.serviceStatus, .failed))
+        await expectEqual(events.next(), .poll(.serviceStatus, .failed))
         // A check with no answer asks only for status.json of each service.
-        #expect(f.fetcher.requests.count == 3)
+        expectEqual(f.fetcher.requests.count, 3)
         #expect(f.monitor.services.allSatisfy { $0.level == .unknown && $0.checkedAt == start })
         f.fetcher.setAnswering(true)
         await f.clock.waitForSleepers(exactly: 1)
         f.clock.advance(by: ServiceStatusMonitor.interval)
         await f.monitor.timerTask?.value
         await f.monitor.checkTask?.value
-        #expect(await events.next() == .poll(.serviceStatus, .ok))
+        await expectEqual(events.next(), .poll(.serviceStatus, .ok))
         // Nobody can see the panel any more, so an old failure is no reason in Performance.
         f.monitor.panelShown(false)
-        #expect(await events.next() == .stopped(.serviceStatus))
+        await expectEqual(events.next(), .stopped(.serviceStatus))
         f.monitor.stop()
     }
 
@@ -207,20 +236,20 @@ struct ServiceStatusMonitorTests {
         f.monitor.panelShown(true)
         f.monitor.start()
         await f.monitor.checkTask?.value
-        #expect(await events.next() == .poll(.serviceStatus, .ok))
+        await expectEqual(events.next(), .poll(.serviceStatus, .ok))
         await f.clock.waitForSleepers(exactly: 1)
         f.monitor.stop()
-        #expect(await events.next() == .stopped(.serviceStatus))
+        await expectEqual(events.next(), .stopped(.serviceStatus))
         await f.clock.waitUntilNoSleepers()
         f.clock.advance(by: .seconds(600))
         #expect(f.monitor.timerTask == nil)
-        #expect(f.fetcher.requests.count == Fixture.requestsOfOneCheck)
+        expectEqual(f.fetcher.requests.count, Fixture.requestsOfOneCheck)
         // A second stop tells nothing. A new start checks again.
         f.monitor.stop()
         f.monitor.start()
         await f.monitor.checkTask?.value
-        #expect(f.fetcher.requests.count == 2 * Fixture.requestsOfOneCheck)
-        #expect(await events.next() == .poll(.serviceStatus, .ok))
+        expectEqual(f.fetcher.requests.count, 2 * Fixture.requestsOfOneCheck)
+        await expectEqual(events.next(), .poll(.serviceStatus, .ok))
         f.monitor.stop()
     }
 
@@ -233,7 +262,7 @@ struct ServiceStatusMonitorTests {
         await fetchClock.waitForSleepers(3)
         let task = f.monitor.checkTask
         f.monitor.stop()
-        #expect(await events.next() == .stopped(.serviceStatus))
+        await expectEqual(events.next(), .stopped(.serviceStatus))
         await task?.value
         // The cancelled check did not set the list, tell the health log or start a timer.
         #expect(f.monitor.services.allSatisfy { $0.checkedAt == nil })

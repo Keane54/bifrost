@@ -1,5 +1,6 @@
 // What shows under a row of the Event log when it's open, and what Copy gives of it
 // (docs/behaviour/panels.md, The Event log panel).
+import BifrostFoundation
 import Foundation
 
 package struct LogDetail: Equatable, Sendable {
@@ -47,7 +48,7 @@ package struct LogDetail: Equatable, Sendable {
         }
         add("Why", record.why, .sentence)
         add("What to do", record.next, .sentence)
-        add("What failed", record.fault?.title)
+        add("What failed", record.fault?.title(about: record.task.about))
         add("While", record.task.doing)
         add("When", Self.when(entry.at, run, time))
         add("From", from)
@@ -66,12 +67,13 @@ package struct LogDetail: Equatable, Sendable {
 }
 
 extension LogFault {
-    package var title: String {
+    // The agent has a name on a pull request.
+    package func title(about: LogSubject?) -> String {
         switch self {
-        case .bifrost: "Bifrost itself"
-        case .outside: "Something outside Bifrost"
-        case .agent: "The agent couldn't do it"
-        case .setting: "Nothing, a setting says no"
+        case .bifrost: "Bifrost"
+        case .outside: "Outside Bifrost"
+        case .agent: if case .pr? = about { "Huginn" } else { "Agent" }
+        case .setting: "A setting"
         }
     }
 }

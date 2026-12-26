@@ -19,12 +19,6 @@ package struct KeptChanges: Sendable, Equatable {
 }
 
 package enum ClaudeOutput {
-    // The longest raw text of a failed command, in Characters.
-    package static let maxFailure = 300
-
-    // The first start of the background service writes this line to stderr. It is not an error.
-    private static let serviceBanner = "Starting background service"
-
     // The text of the changes refusal of "claude rm".
     private static let changesText = "The worktree has uncommitted changes"
 
@@ -91,39 +85,22 @@ package enum ClaudeOutput {
         return line
     }
 
-    // The refusal of a failed claude command. A raw text of claude gets the lead sentence of
-    // claudeReported, so the user knows that the text comes from Claude Code. An exit code with
-    // no text gives claudeExited, with no command line. A command that the runner ended gives
-    // the plain text of claudeFailed.
-    package static func claudeFailure(_ result: ExecResult) -> ActionRefusal {
-        guard case .exited(let code) = result.end else { return .claudeFailed }
-        let raw = rawText(result)
-        return raw.isEmpty ? .claudeExited(code: code) : .claudeReported(raw)
-    }
-
-    // The raw text of a failed command: the stderr, else the stdout, cut to maxFailure, or "" when
-    // both are empty. The visible text comes first, so an escape sequence or a bidi control
-    // cannot reach the text of a notice. A stderr line that is only the start line of the
-    // background service does not count.
-    private static func rawText(_ result: ExecResult) -> String {
-        let stderr = lines(of: visible(result.stderr))
-            .filter { !$0.trimmed().unicodeScalars.starts(with: serviceBanner.unicodeScalars) }
-            .joined(separator: "\n")
-            .trimmed()
-        let text = stderr.isEmpty ? visible(result.stdout).trimmed() : stderr
-        return String(text.prefix(maxFailure))
-    }
-
-    // The text with no control characters (the clean of the session input) and no hidden
-    // characters of a name (isHiddenInAName). A bidi control could reverse the text of the
-    // notice after it. The tab and the LF stay.
-    private static func visible(_ text: String) -> String {
-        var scalars = String.UnicodeScalarView()
-        for scalar in InputPlan.clean(text).unicodeScalars
-        where scalar == "\t" || scalar == "\n" || !isHiddenInAName(scalar) {
-            scalars.append(scalar)
+    // True when "claude rm" says that it has no session with this short ID. Older versions of
+    // Claude Code call it a job.
+    package static func isGone(_ result: ExecResult, _ shortId: ShortID) -> Bool {
+        ["job", "session"].contains { word in
+            let text = "No \(word) matching '\(shortId.text)'"
+            return result.stderr.contains(text) || result.stdout.contains(text)
         }
-        return String(scalars)
+    }
+
+    // The refusal of a failed claude command (ClaudeFailure).
+    package static func claudeFailure(_ result: ExecResult) -> ActionRefusal {
+        switch ClaudeFailure(result) {
+        case .reported(let text): .claudeReported(text)
+        case .exited(let code): .claudeExited(code: code)
+        case .ended: .claudeFailed
+        }
     }
 
     // The lines of a text, split at each LF. A CR stays at the end of its line.

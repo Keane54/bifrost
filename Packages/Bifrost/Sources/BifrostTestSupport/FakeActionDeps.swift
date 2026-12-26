@@ -130,12 +130,13 @@ package final class FakeActionDeps {
 
     // Give the registry this active list, and wait until the rows meet the condition. With no
     // condition, the wait ends when the read started: a job that waits for a row then gives the
-    // end.
+    // end. An empty list counts from the second one in a row, so it's read twice.
     package func show(
         _ active: [AgentEntry], until condition: ([SessionRow]) -> Bool = { _ in true }
     ) async {
         lists.active = active
         await poll()
+        if active.isEmpty { _ = await registry.checkActive() }
         await waitUntil { condition(registry.rows) }
     }
 

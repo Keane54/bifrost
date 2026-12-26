@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import OSLog
 
 // An event of the plugin commands, the Live details control and the skills control for the log.

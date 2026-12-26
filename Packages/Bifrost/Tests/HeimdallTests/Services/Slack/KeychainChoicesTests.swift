@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Foundation
 import Synchronization
 import Testing
@@ -103,9 +104,9 @@ struct KeychainChoicesTests {
         let calls = FakeKeychainCalls()
         calls.answer("write", in: .dataProtection, with: KeychainStatus.missingEntitlement)
         #expect(problem(choices(calls, fellBack: fellBack).write(new)) == nil)
-        #expect(calls.calls == ["write dataProtection", "write login"])
-        #expect(calls.stored(in: .login) == new)
-        #expect(fellBack.value == 1)
+        expectEqual(calls.calls, ["write dataProtection", "write login"])
+        expectEqual(calls.stored(in: .login), new)
+        expectEqual(fellBack.value, 1)
 
         // Another refusal, a locked keychain, and a missing entitlement with no fallback each
         // stop at the data protection keychain.
@@ -119,9 +120,9 @@ struct KeychainChoicesTests {
             let quiet = FallbackCount()
             refused.answer("write", in: .dataProtection, with: status)
             let outcome = choices(refused, fallback: fallback, fellBack: quiet).write(new)
-            #expect(problem(outcome) == expected)
-            #expect(refused.calls == ["write dataProtection"])
-            #expect(quiet.value == 0)
+            expectEqual(problem(outcome), expected)
+            expectEqual(refused.calls, ["write dataProtection"])
+            expectEqual(quiet.value, 0)
         }
     }
 
@@ -131,8 +132,8 @@ struct KeychainChoicesTests {
         let calls = FakeKeychainCalls()
         calls.answer("write", in: .dataProtection, with: KeychainStatus.missingEntitlement)
         calls.answer("write", in: .login, with: KeychainStatus.interactionNotAllowed)
-        #expect(problem(choices(calls, fellBack: fellBack).write(new)) == .locked)
-        #expect(fellBack.value == 0)
+        expectEqual(problem(choices(calls, fellBack: fellBack).write(new)), .locked)
+        expectEqual(fellBack.value, 0)
     }
 
     // An earlier launch fell back, so the login keychain holds an old sign-in. The next write the
@@ -140,45 +141,45 @@ struct KeychainChoicesTests {
     @Test func aWriteToDataProtectionClearsTheLoginCopy() {
         let calls = FakeKeychainCalls(login: old)
         #expect(problem(choices(calls).write(new)) == nil)
-        #expect(calls.calls == ["write dataProtection", "delete login"])
-        #expect(calls.stored(in: .dataProtection) == new)
+        expectEqual(calls.calls, ["write dataProtection", "delete login"])
+        expectEqual(calls.stored(in: .dataProtection), new)
         #expect(calls.stored(in: .login) == nil)
-        #expect(choices(calls).read() == .success(new))
+        expectEqual(choices(calls).read(), .success(new))
 
         let checked = FakeKeychainCalls(login: old)
         #expect(problem(choices(checked, fallback: false).write(new)) == nil)
-        #expect(checked.calls == ["write dataProtection"])
-        #expect(checked.stored(in: .login) == old)
+        expectEqual(checked.calls, ["write dataProtection"])
+        expectEqual(checked.stored(in: .login), old)
     }
 
     @Test func aReadLooksInDataProtectionFirst() {
         let both = FakeKeychainCalls(dataProtection: new, login: old)
-        #expect(choices(both).read() == .success(new))
-        #expect(both.calls == ["read dataProtection"])
+        expectEqual(choices(both).read(), .success(new))
+        expectEqual(both.calls, ["read dataProtection"])
 
         let loginOnly = FakeKeychainCalls(login: old)
-        #expect(choices(loginOnly).read() == .success(old))
-        #expect(loginOnly.calls == ["read dataProtection", "read login"])
+        expectEqual(choices(loginOnly).read(), .success(old))
+        expectEqual(loginOnly.calls, ["read dataProtection", "read login"])
 
         let notEntitled = FakeKeychainCalls(login: old)
         notEntitled.answer("read", in: .dataProtection, with: KeychainStatus.missingEntitlement)
-        #expect(choices(notEntitled).read() == .success(old))
+        expectEqual(choices(notEntitled).read(), .success(old))
 
         // A locked keychain is a problem, not a reason to look somewhere else.
         let locked = FakeKeychainCalls(login: old)
         locked.answer("read", in: .dataProtection, with: KeychainStatus.interactionNotAllowed)
-        #expect(choices(locked).read() == .failure(.locked))
-        #expect(locked.calls == ["read dataProtection"])
+        expectEqual(choices(locked).read(), .failure(.locked))
+        expectEqual(locked.calls, ["read dataProtection"])
 
         let noFallback = FakeKeychainCalls(login: old)
-        #expect(choices(noFallback, fallback: false).read() == .success(nil))
-        #expect(noFallback.calls == ["read dataProtection"])
+        expectEqual(choices(noFallback, fallback: false).read(), .success(nil))
+        expectEqual(noFallback.calls, ["read dataProtection"])
     }
 
     @Test func aHitThatIsntDataIsBadData() {
         let calls = FakeKeychainCalls()
         calls.findNotData(in: .dataProtection)
-        #expect(choices(calls).read() == .failure(.badData))
+        expectEqual(choices(calls).read(), .failure(.badData))
     }
 
     // A delete clears both places, still tries the login keychain after the first fails, and
@@ -186,14 +187,14 @@ struct KeychainChoicesTests {
     @Test func aDeleteClearsBoth() {
         let both = FakeKeychainCalls(dataProtection: new, login: old)
         #expect(problem(choices(both).delete()) == nil)
-        #expect(both.calls == ["delete dataProtection", "delete login"])
+        expectEqual(both.calls, ["delete dataProtection", "delete login"])
         #expect(both.stored(in: .dataProtection) == nil && both.stored(in: .login) == nil)
 
         #expect(problem(choices(FakeKeychainCalls()).delete()) == nil)
 
         let locked = FakeKeychainCalls(dataProtection: new, login: old)
         locked.answer("delete", in: .dataProtection, with: KeychainStatus.interactionNotAllowed)
-        #expect(problem(choices(locked).delete()) == .locked)
+        expectEqual(problem(choices(locked).delete()), .locked)
         #expect(locked.stored(in: .login) == nil)
 
         let notEntitled = FakeKeychainCalls(login: old)
@@ -203,7 +204,7 @@ struct KeychainChoicesTests {
 
         let noFallback = FakeKeychainCalls(dataProtection: new, login: old)
         #expect(problem(choices(noFallback, fallback: false).delete()) == nil)
-        #expect(noFallback.calls == ["delete dataProtection"])
+        expectEqual(noFallback.calls, ["delete dataProtection"])
     }
 
     // Bifrost Dev, signed ad hoc, only ever uses the login keychain.
@@ -211,9 +212,9 @@ struct KeychainChoicesTests {
         let calls = FakeKeychainCalls(dataProtection: old)
         let store = choices(calls, dataProtection: false)
         #expect(problem(store.write(new)) == nil)
-        #expect(store.read() == .success(new))
+        expectEqual(store.read(), .success(new))
         #expect(problem(store.delete()) == nil)
-        #expect(calls.calls == ["write login", "read login", "delete login"])
-        #expect(calls.stored(in: .dataProtection) == old)
+        expectEqual(calls.calls, ["write login", "read login", "delete login"])
+        expectEqual(calls.stored(in: .dataProtection), old)
     }
 }

@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -54,10 +55,10 @@ struct SentenceCheckTests {
             (unknown, "Renew a loan on a phone."),
         ]
         for (piece, text) in cases {
-            #expect(PlainSentence.text(piece) == text)
+            expectEqual(PlainSentence.text(piece), text)
             #expect(passes(text, [piece]), "\(text)")
             let work = AreaWork(pieces: [piece], sentences: [sentence(text, [piece.id])])
-            #expect(DraftNotes.notes(on: work, draft: text) == [], "\(text)")
+            expectEqual(DraftNotes.notes(on: work, draft: text), [], "\(text)")
         }
     }
 }

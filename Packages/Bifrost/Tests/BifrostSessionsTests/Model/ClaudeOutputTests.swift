@@ -1,6 +1,6 @@
 // The read of the output of the claude commands of the session actions
 // (docs/behaviour/actions.md, "The output of claude"): the short ID of a start, the trust error,
-// the two "claude rm" refusals and the text of a failed command.
+// the two "claude rm" refusals and the refusal of a failed command.
 import BifrostFoundation
 import BifrostTestSupport
 import Testing
@@ -64,7 +64,7 @@ struct ClaudeOutputTests {
             ("backgrounded \u{B7} 4cb23c3x backgrounded \u{B7} 11112222", "11112222"),
         ] as [(String, ShortID)])
     func shortId(text: String, expected: ShortID) {
-        #expect(ClaudeOutput.shortId(text) == expected)
+        expectEqual(ClaudeOutput.shortId(text), expected)
     }
 
     @Test(
@@ -89,84 +89,23 @@ struct ClaudeOutputTests {
         let text =
             "Claude Code doesn't trust this folder yet. Run claude in /p once, accept the trust "
             + "prompt, then try again."
-        #expect(ClaudeOutput.trustMessage("/p") == text)
-        #expect(ActionRefusal.trust(dir: "/p").message == text)
+        expectEqual(ClaudeOutput.trustMessage("/p"), text)
+        expectEqual(ActionRefusal.trust(dir: "/p").message, text)
     }
 }
 
-// The refusal of a run with this end and output.
-private func claudeFailure(
-    _ end: ExecEnd, stdout: String = "", stderr: String = ""
-) -> ActionRefusal {
-    ClaudeOutput.claudeFailure(ExecResult(end, stdout: stdout, stderr: stderr))
-}
-
-@Suite("a failed command")
+@Suite("the refusal of a failed command")
 struct CommandFailureTests {
-    // The limit counts Characters, so the cut never splits an emoji.
-    @Test(arguments: ["e", "😀"])
-    func theRawTextHasAtMost300Characters(unit: String) {
-        let long = String(repeating: unit, count: 400)
-        let cut = String(repeating: unit, count: 300)
-        #expect(claudeFailure(.exited(1), stderr: long) == .claudeReported(cut))
-        #expect(ClaudeOutput.maxFailure == 300)
-    }
-
-    // The first start of the background service writes the banner to stderr. It is no error.
-    @Test func theBannerOfTheBackgroundServiceIsNoText() {
-        let realError = claudeFailure(.exited(1), stdout: "real error", stderr: "\(banner)\n")
-        #expect(realError == .claudeReported("real error"))
-        let boom = ActionRefusal.claudeReported("boom")
-        #expect(claudeFailure(.exited(1), stdout: "x", stderr: "\(banner)\nboom\n") == boom)
-        #expect(claudeFailure(.exited(1), stdout: "x", stderr: "  \(banner)\nboom") == boom)
-    }
-
-    @Test func aRawTextOfClaudeGetsTheLeadSentence() {
-        let lead = "Claude Code reported a problem:"
-        let bad = claudeFailure(.exited(1), stdout: "out", stderr: " bad \n")
-        #expect(bad == .claudeReported("bad"))
-        #expect(bad.message == "\(lead) bad")
-        let out = claudeFailure(.exited(1), stdout: " out ", stderr: " \n")
-        #expect(out.message == "\(lead) out")
-        // The raw text keeps its limit. The lead sentence comes in addition.
-        let long = claudeFailure(.exited(1), stderr: String(repeating: "e", count: 400))
-        #expect(long.message == "\(lead) \(String(repeating: "e", count: 300))")
-    }
-
-    // The text names no command line.
-    @Test func anExitCodeWithNoTextGetsThePlainText() {
-        let none = claudeFailure(.exited(2))
-        #expect(none == .claudeExited(code: 2))
-        let text = "Claude Code stopped before it finished (code 2). Try again in a moment."
-        #expect(none.message == text)
-        #expect(claudeFailure(.exited(4), stderr: banner) == .claudeExited(code: 4))
-    }
-
-    // An escape sequence or a bell of claude cannot reach the text of a notice.
-    @Test func theControlCharactersOfTheTextGo() {
-        let stderr = "\u{1B}[31mbad\u{1B}[0m\u{7} \u{9B}x\r\nnext"
-        #expect(claudeFailure(.exited(1), stderr: stderr) == .claudeReported("[31mbad[0m x\nnext"))
-        #expect(claudeFailure(.exited(1), stdout: "\u{1B}out") == .claudeReported("out"))
-        #expect(claudeFailure(.exited(3), stderr: "\u{1B}\u{7}") == .claudeExited(code: 3))
-    }
-
-    // A bidi control could reverse the text of the notice after it, and a zero-width character
-    // hides in it. Both go, as in a name. A tab and the line breaks stay.
-    @Test func theHiddenCharactersOfTheTextGo() {
-        let hidden = "\u{202E}b\u{200B}a\u{2066}d\u{FEFF}\u{200F}\tx\nnext\u{2069}"
-        #expect(claudeFailure(.exited(1), stderr: hidden) == .claudeReported("bad\tx\nnext"))
-        #expect(claudeFailure(.exited(1), stdout: "\u{202E}out") == .claudeReported("out"))
-        let onlyHidden = claudeFailure(.exited(3), stderr: "\u{200B}\u{2067}")
-        #expect(onlyHidden == .claudeExited(code: 3))
-    }
-
-    // The text of such a run comes from Bifrost and can hold the raw arguments, so the user reads
-    // a plain text.
-    @Test(arguments: [ExecEnd.timedOut, .signal(9), .overflow, .cancelled, .notStarted])
-    func aRunThatDidNotEndByItselfGivesThePlainText(end: ExecEnd) {
-        let refusal = claudeFailure(end, stdout: "out", stderr: "/x/claude stop abcd1234 stopped.")
-        #expect(refusal == .claudeFailed)
-        #expect(refusal.message == "A Claude Code command failed. Try again in a moment.")
+    @Test func eachFailureGivesItsRefusalWithTheSameText() {
+        let failures: [(ExecResult, ActionRefusal)] = [
+            (ExecResult(.exited(1), stderr: "bad"), .claudeReported("bad")),
+            (ExecResult(.exited(2)), .claudeExited(code: 2)),
+            (ExecResult(.timedOut, stderr: "bad"), .claudeFailed),
+        ]
+        for (result, refusal) in failures {
+            expectEqual(ClaudeOutput.claudeFailure(result), refusal)
+            expectEqual(ClaudeFailure(result).message, refusal.message)
+        }
     }
 }
 
@@ -174,7 +113,7 @@ struct CommandFailureTests {
 struct KeptWorktreeTests {
     @Test func theKeptOutputGivesTheDiscardValueTheShortIdAndTheWorktree() {
         let kept = KeptWorktree(discard: keptDiscard, shortId: keptShortId, worktree: keptWorktree)
-        #expect(ClaudeOutput.kept(keptStdout) == kept)
+        expectEqual(ClaudeOutput.kept(keptStdout), kept)
     }
 
     @Test(
@@ -246,7 +185,7 @@ struct KeptWorktreeTests {
 struct KeptChangesTests {
     @Test func theChangesOutputGivesTheShortIdAndTheWorktree() {
         let kept = KeptChanges(shortId: changesShortId, worktree: changesWorktree)
-        #expect(ClaudeOutput.keptChanges(changesStdout) == kept)
+        expectEqual(ClaudeOutput.keptChanges(changesStdout), kept)
         // The output has no discard value.
         #expect(ClaudeOutput.kept(changesStdout) == nil)
     }

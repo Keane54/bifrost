@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Testing
 
 @testable import Heimdall
@@ -39,7 +40,7 @@ struct FieldValueRuleTests {
             let decision = FieldValueRule.decide(
                 focused: row.focused, composing: row.composing, typedSeq: row.typedSeq,
                 valueSeq: row.valueSeq)
-            #expect(decision == row.decision, "\(row.label)")
+            expectEqual(decision, row.decision, "\(row.label)")
         }
     }
 }

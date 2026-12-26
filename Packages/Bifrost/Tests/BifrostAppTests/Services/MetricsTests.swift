@@ -1,6 +1,7 @@
 // The measurement of the debug bench: the frame counter by the gap method, the
 // display check of the warm-up and the process usage (proc_pid_rusage). The counter gets synthetic
 // frame times, so no test needs a display.
+import BifrostTestSupport
 import Darwin
 import Testing
 
@@ -30,23 +31,23 @@ struct MetricsTests {
         var counter = FrameCounter()
         counter.tick(at: 10, period: period)
         counter.tick(at: 10 + period, period: period)
-        #expect(counter.missed == 0)
+        expectEqual(counter.missed, 0)
         counter.tick(at: 10 + 4 * period, period: period)
-        #expect(counter.frames == 3)
-        #expect(counter.missed == 2)
-        #expect(counter.excludedSeconds == 0)
+        expectEqual(counter.frames, 3)
+        expectEqual(counter.missed, 2)
+        expectEqual(counter.excludedSeconds, 0)
         // 1.4 periods round to 1 (no missed frame), and 1.6 periods round to 2 (one).
         counter.tick(at: 10 + 5.4 * period, period: period)
-        #expect(counter.missed == 2)
+        expectEqual(counter.missed, 2)
         counter.tick(at: 10 + 7 * period, period: period)
-        #expect(counter.missed == 3)
+        expectEqual(counter.missed, 3)
         // The period of the display link replaces the last one. A period of 0 keeps it.
         counter.tick(at: 10 + 7 * period + 1.0 / 60, period: 1.0 / 60)
-        #expect(counter.missed == 3)
-        #expect(counter.period == 1.0 / 60)
+        expectEqual(counter.missed, 3)
+        expectEqual(counter.period, 1.0 / 60)
         counter.tick(at: 10 + 7 * period + 2.0 / 60, period: 0)
-        #expect(counter.period == 1.0 / 60)
-        #expect(counter.missed == 3)
+        expectEqual(counter.period, 1.0 / 60)
+        expectEqual(counter.missed, 3)
     }
 
     // A snapshot blocks the main thread, so the next gap comes from the measurement. That gap
@@ -56,18 +57,18 @@ struct MetricsTests {
         counter.tick(at: 0, period: period)
         counter.leaveOutNextGap()
         counter.tick(at: 5 * period, period: period)
-        #expect(counter.missed == 0)
+        expectEqual(counter.missed, 0)
         #expect(abs(counter.excludedSeconds - 5 * period) < 1e-12)
         counter.tick(at: 8 * period, period: period)
-        #expect(counter.missed == 2)
+        expectEqual(counter.missed, 2)
         #expect(abs(counter.excludedSeconds - 5 * period) < 1e-12)
-        #expect(counter.frames == 3)
+        expectEqual(counter.frames, 3)
         // A mark before the first frame stays until the first gap, so the first gap is left out.
         var fresh = FrameCounter()
         fresh.leaveOutNextGap()
         fresh.tick(at: 1, period: period)
         fresh.tick(at: 1 + 3 * period, period: period)
-        #expect(fresh.missed == 0)
+        expectEqual(fresh.missed, 0)
         #expect(abs(fresh.excludedSeconds - 3 * period) < 1e-12)
     }
 
@@ -88,8 +89,8 @@ struct MetricsTests {
         #expect(DisplayCheck.matches(gaps: burst))
         #expect(DisplayCheck.matches(gaps: Array(repeating: period, count: 60)))
         #expect(!DisplayCheck.matches(gaps: Array(repeating: period, count: 59)))
-        #expect(DisplayCheck.median([3, 1, 2]) == 2)
-        #expect(DisplayCheck.median([4, 1, 2, 3]) == 2.5)
+        expectEqual(DisplayCheck.median([3, 1, 2]), 2)
+        expectEqual(DisplayCheck.median([4, 1, 2, 3]), 2.5)
         #expect(DisplayCheck.median([]) == nil)
         // An occluded window gets few frames or none.
         #expect(!DisplayCheck.matches(gaps: []))
@@ -116,8 +117,8 @@ struct MetricsTests {
         #expect(ProcessMetrics.usage(of: -1) == nil)
         // The CPU times of proc_pid_rusage are Mach time units. A time base of 125/3 gives
         // 24 million units a second (Apple silicon).
-        #expect(ProcessMetrics.seconds(ticks: 24_000_000, numer: 125, denom: 3) == 1)
-        #expect(ProcessMetrics.seconds(ticks: 1_500_000_000, numer: 1, denom: 1) == 1.5)
-        #expect(ProcessMetrics.seconds(ticks: 5, numer: 1, denom: 0) == 0)
+        expectEqual(ProcessMetrics.seconds(ticks: 24_000_000, numer: 125, denom: 3), 1)
+        expectEqual(ProcessMetrics.seconds(ticks: 1_500_000_000, numer: 1, denom: 1), 1.5)
+        expectEqual(ProcessMetrics.seconds(ticks: 5, numer: 1, denom: 0), 0)
     }
 }

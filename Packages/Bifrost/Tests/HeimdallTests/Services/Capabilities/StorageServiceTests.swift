@@ -104,8 +104,8 @@ struct StorageServiceTests {
 
         await rig.service.forget(module: "ideas")
         #expect(!fileExists(try rig.folder().path(percentEncoded: false)))
-        #expect(refusal(await old.set("k", .number(2))) == .callFailed)
-        #expect(await rig.service.get(key: "k", for: ideas) == .success(.null))
+        expectEqual(refusal(await old.set("k", .number(2))), .callFailed)
+        await expectEqual(rig.service.get(key: "k", for: ideas), .success(.null))
         await rig.service.flush()
         #expect(!fileExists(try rig.folder().path(percentEncoded: false)))
     }
@@ -124,8 +124,8 @@ struct StorageServiceTests {
         #expect(!fileExists(try rig.file("ideas")))
 
         await rig.service.flush()
-        #expect(try storedValues(rig.file("ideas")) == ["a": .number(2), "b": .number(3)])
-        #expect(try storedValues(rig.file("notes")) == ["c": .bool(true)])
+        try expectEqual(storedValues(rig.file("ideas")), ["a": .number(2), "b": .number(3)])
+        try expectEqual(storedValues(rig.file("notes")), ["c": .bool(true)])
     }
 
     // A call that comes while the module's forgotten waits for the forget to end, and then finds
@@ -145,7 +145,7 @@ struct StorageServiceTests {
         #expect(await waitUntil { rig.forgets.asked > asked })
 
         gate.open()
-        #expect(await ended(get) == .success(.null))
+        await expectEqual(ended(get), .success(.null))
         await ended(forget)
         #expect(!fileExists(try rig.folder().path(percentEncoded: false)))
     }
@@ -173,11 +173,11 @@ struct StorageServiceTests {
 
         on.isOn = false
         gate.open()
-        #expect(await ended(get) == .success(.null))
-        #expect(refusal(await ended(set)) == .moduleOff)
+        await expectEqual(ended(get), .success(.null))
+        expectEqual(refusal(await ended(set)), .moduleOff)
         await ended(held)
         await rig.service.flush()
-        #expect(try storedValues(rig.file()) == ["k": .number(1)])
+        try expectEqual(storedValues(rig.file()), ["k": .number(1)])
     }
 
     // MARK: Through the core
@@ -192,10 +192,10 @@ struct StorageServiceTests {
         for (router, value) in [(alpha, 1.0), (beta, 2.0)] {
             let set = await rig.call(
                 router, "storage.set", ["key": .string("k"), "value": .number(value)])
-            #expect(set == .value(.null))
+            expectEqual(set, .value(.null))
         }
-        #expect(await rig.call(alpha, "storage.get", ["key": .string("k")]) == .value(.number(1)))
-        #expect(await rig.call(beta, "storage.get", ["key": .string("k")]) == .value(.number(2)))
+        await expectEqual(rig.call(alpha, "storage.get", ["key": .string("k")]), .value(.number(1)))
+        await expectEqual(rig.call(beta, "storage.get", ["key": .string("k")]), .value(.number(2)))
     }
 
     // A storage call that comes while the module's forgotten waits for the forget, then gets
@@ -206,7 +206,7 @@ struct StorageServiceTests {
         defer { rig.remove() }
         let alpha = rig.core.router(for: rig.module("alpha"), isOn: { true })
         let set = await rig.call(alpha, "storage.set", ["key": .string("k"), "value": .number(1)])
-        #expect(set == .value(.null))
+        expectEqual(set, .value(.null))
         await rig.core.waitForWrites()
         let folder = try #require(
             ModuleStorage.folder(for: "alpha", in: CoreRig.support(of: rig.folder)))
@@ -219,6 +219,6 @@ struct StorageServiceTests {
         #expect(await ended(off))
         await ended(forget)
         #expect(!fileExists(folder.path(percentEncoded: false)))
-        #expect(await rig.call(alpha, "storage.get", ["key": .string("k")]) == .value(.null))
+        await expectEqual(rig.call(alpha, "storage.get", ["key": .string("k")]), .value(.null))
     }
 }

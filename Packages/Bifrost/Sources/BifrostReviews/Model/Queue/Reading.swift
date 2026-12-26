@@ -15,6 +15,13 @@ package enum Reading<Value> {
         case .unread: nil
         }
     }
+
+    package var at: Date? {
+        switch self {
+        case .whole(_, let at), .part(_, let at): at
+        case .unread: nil
+        }
+    }
 }
 
 extension Reading: Sendable where Value: Sendable {}

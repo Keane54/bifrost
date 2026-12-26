@@ -217,7 +217,7 @@ struct PerformanceWiringTests {
         let saved = "Bifrost couldn't save your settings at "
         #expect(reasons().map(\.text).contains { $0.hasPrefix(saved) })
         #expect(reasons().allSatisfy { $0.past })
-        #expect(parts.monitor.snapshot.level == .warning)
+        expectEqual(parts.monitor.snapshot.level, .warning)
     }
 
     // The side bar dot of Performance has the colour of the level while it is Warning or
@@ -235,16 +235,16 @@ struct PerformanceWiringTests {
             layout: layout, store: store, dot: { $0 == .performance ? parts.dot : nil })
         let view = SideBarView(model: sideBar, bodies: NoBodies())
         let button = { view.panelButtons.last }
-        #expect(button()?.id == "performance")
+        expectEqual(button()?.id, "performance")
         #expect(button()?.dot == nil)
         for _ in 1...3 { home.reporter.record(.poll(.sessions, .failed)) }
         await waitUntil { home.parts.dot != nil }
-        #expect(button()?.dot == "Performance - Warning")
-        #expect(button()?.dotColour == ThemeTokens.ctxMid)
+        expectEqual(button()?.dot, "Performance - Warning")
+        expectEqual(button()?.dotColour, ThemeTokens.ctxMid)
         for _ in 1...7 { home.reporter.record(.poll(.sessions, .failed)) }
         await waitUntil { home.parts.monitor.snapshot.level == .problem }
-        #expect(button()?.dot == "Performance - Problem")
-        #expect(button()?.dotColour == ThemeTokens.ctxHigh)
+        expectEqual(button()?.dot, "Performance - Problem")
+        expectEqual(button()?.dotColour, ThemeTokens.ctxHigh)
         home.parts.monitor.clear()
         #expect(home.parts.monitor.snapshot.level == nil)
         #expect(button()?.dot == nil)
@@ -259,9 +259,9 @@ struct PerformanceWiringTests {
         let reason = "Bifrost couldn't check for updates 3 times in a row."
         for _ in 1...3 { home.reporter.record(.poll(.updates, .failed)) }
         await waitUntil { home.reasons == [reason] }
-        #expect(home.reasons == [reason])
+        expectEqual(home.reasons, [reason])
         await waitUntil { home.logLines.count == 3 }
-        #expect(home.logLines.last?.hasSuffix(" poll failed: updates (3 in a row)") == true)
+        expectEqual(home.logLines.last?.hasSuffix(" poll failed: updates (3 in a row)"), true)
         home.reporter.record(.poll(.updates, .ok))
         await waitUntil { home.reasons.isEmpty }
         #expect(home.reasons.isEmpty)
@@ -275,14 +275,14 @@ struct PerformanceWiringTests {
         let reason = "Bifrost couldn't check for updates 3 times in a row."
         for _ in 1...3 { home.reporter.record(.poll(.updates, .failed)) }
         await waitUntil { home.reasons == [reason] }
-        #expect(home.reasons == [reason])
+        expectEqual(home.reasons, [reason])
         home.reporter.record(.stopped(.updates))
         await waitUntil { home.reasons.isEmpty }
         #expect(home.reasons.isEmpty)
         // A new failure counts from 1 again.
         home.reporter.record(.poll(.updates, .failed))
         await waitUntil { home.logLines.count == 4 }
-        #expect(home.logLines.last?.hasSuffix(" poll failed: updates (1 in a row)") == true)
+        expectEqual(home.logLines.last?.hasSuffix(" poll failed: updates (1 in a row)"), true)
         #expect(home.reasons.isEmpty)
     }
 
@@ -303,8 +303,8 @@ struct PerformanceWiringTests {
                 identity: identity, home: folder.url, realHome: folder.url.appending(path: "real"),
                 testHome: true, folders: folders))
         #expect(!test.measuresNetwork)
-        #expect(test.logFolder == folders.logs)
-        #expect(test.ghFolder == folders.support)
+        expectEqual(test.logFolder, folders.logs)
+        expectEqual(test.ghFolder, folders.support)
         let testSamplers = PerformanceParts.samplers(test, environment)
         #expect(testSamplers.network == nil)
         #expect(testSamplers.github == nil)

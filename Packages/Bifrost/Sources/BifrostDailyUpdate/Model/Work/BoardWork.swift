@@ -1,10 +1,9 @@
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 
 // What the board says about the user's work: what a ticket is for and how much of it is done. The
 // run that reads it writes no draft, and the run that writes the draft reads no board
-// (docs/behaviour/daily-update.md, "The board").
+// (docs/behaviour/daily-update.md, "Repositories").
 
 // One ticket. Its texts are clean already (Scrub).
 package struct BoardTicket: Sendable, Equatable {

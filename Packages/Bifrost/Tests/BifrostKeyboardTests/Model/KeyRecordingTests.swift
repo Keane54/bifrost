@@ -13,9 +13,9 @@ struct KeyRecordingTests {
         var changes: [Bool] = []
         for on in [true, true, false, false] {
             changes.append(recording.set(on))
-            #expect(recording.on == on)
+            expectEqual(recording.on, on)
         }
-        #expect(changes == [true, false, true, false])
+        expectEqual(changes, [true, false, true, false])
     }
 
     // reset ends a recording, and without a recording it does nothing.
@@ -25,24 +25,24 @@ struct KeyRecordingTests {
         recording.set(true)
         let withRecording = recording.reset()
         let again = recording.reset()
-        #expect([withoutRecording, withRecording, again] == [false, true, false])
+        expectEqual([withoutRecording, withRecording, again], [false, true, false])
         #expect(!recording.on)
     }
 
     // Esc, and Backspace or Delete with no modifier, end the recording. Each other key down is
     // recorded, also Tab, Enter, Space and Shift+Backspace.
     @Test func escAndAPlainBackspaceEndTheRecordingAndOtherKeysRecord() {
-        #expect(KeyRecording.step(for: ev(.keydown, "Escape")) == .end)
-        #expect(KeyRecording.step(for: ev(.keydown, "Escape", Mods(meta: true))) == .end)
-        #expect(KeyRecording.step(for: ev(.keydown, "Backspace")) == .end)
-        #expect(KeyRecording.step(for: ev(.keydown, "Delete")) == .end)
+        expectEqual(KeyRecording.step(for: ev(.keydown, "Escape")), .end)
+        expectEqual(KeyRecording.step(for: ev(.keydown, "Escape", Mods(meta: true))), .end)
+        expectEqual(KeyRecording.step(for: ev(.keydown, "Backspace")), .end)
+        expectEqual(KeyRecording.step(for: ev(.keydown, "Delete")), .end)
         let recorded = [
             ev(.keydown, "Backspace", Mods(shift: true)), ev(.keydown, "Delete", Mods(alt: true)),
             ev(.keydown, "Tab"), ev(.keydown, "Enter"), ev(.keydown, " "),
             ev(.keydown, "w", Mods(meta: true)), ev(.keydown, "k"),
         ]
         for event in recorded {
-            #expect(KeyRecording.step(for: event) == .record, "\(event)")
+            expectEqual(KeyRecording.step(for: event), .record, "\(event)")
         }
     }
 
@@ -54,7 +54,7 @@ struct KeyRecordingTests {
             ev(.keydown, "Escape", Mods(isRepeat: true)),
         ]
         for event in ignored {
-            #expect(KeyRecording.step(for: event) == .ignore, "\(event)")
+            expectEqual(KeyRecording.step(for: event), .ignore, "\(event)")
         }
     }
 }

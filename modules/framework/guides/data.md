@@ -46,7 +46,7 @@ can give. A few need more than "try again":
 
 - `not-allowed`: the user hasn't allowed the permission, or has turned it off. Say what the module
   can't show, and that it's in Settings > Modules.
-- `too-fast` and `too-many-calls`: wait. `useCall` waits by itself.
+- `too-fast` and `too-many-calls`: wait. `useCall` and `useStorage` do that by themselves.
 - A code you don't know: a later Bifrost can add one, so have words for that too.
 
 A refusal with something already on screen is worth a line above it rather than instead of it, which
@@ -72,13 +72,17 @@ const { page } = useSlack(loading ? null : picked)
 - The set function never rejects. It gives `true` when Bifrost took the save and `false` when it
   didn't, so check it before a second save that depends on the first, as in
   `if (await setDay(day)) await setRunning(null)`.
-- Keep things that change together under one key, as one of two saves can be refused.
+- Keep things that change together under one key, as one of two saves can be refused. An object an
+  older version of your module saved comes back without the fields you've added since, so fill them
+  in, as in `{ ...defaults, ...stored }`.
 - Don't use `bifrost.storage.set` on a key a hook is showing. The hook doesn't hear about it, and
   its next save goes over the top.
-- Save as things change rather than after a pause. Nothing tells the module its panel is closing, so
-  anything it was still waiting to save is lost.
+- Save as things change rather than after a pause, on every key press if you like. When that's
+  faster than Bifrost takes them, the hook makes sure the newest one goes in. Nothing tells the
+  module its panel is closing, so anything it was still waiting to save is lost.
 - One value stops at about 32 KiB, so give a list that grows a key for each day, such as
-  `log.2026-12-22`, and drop the old ones by setting them to `null`.
+  `log.2026-12-22`, and drop the old ones by setting them to `null`. In UTF-8 that's about 16,000
+  Cyrillic characters or 10,900 Chinese or Japanese ones, and a job's whole call stops there too.
 - A key can't have capitals, and a Slack channel id is all capitals, so put the id in lower case for
   one, as in `ignored.${channel.toLowerCase()}`.
 - Name the type for a union, an empty array or `null`, as in the example, and in a generic hook of

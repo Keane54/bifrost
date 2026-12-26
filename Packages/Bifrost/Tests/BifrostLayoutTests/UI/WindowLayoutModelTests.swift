@@ -38,27 +38,27 @@ struct WindowLayoutModelTests {
     @Test func theDefaultLayoutHasTheOverviewAndTheSelectedItem() {
         let (model, _) = make()
         model.applyStartLayout(nil)
-        #expect(WindowLayoutModel.overviewRect == rect(16, 16, 760, 360))
-        #expect(WindowLayoutModel.selectedRect == rect(792, 16, 360, 300))
-        #expect(
-            model.layout.frames.map(\.panels) == [[panel("overview:1")], [panel("selected-item")]])
-        #expect(
-            model.layout.frames.map(\.rect) == [rect(16, 16, 760, 360), rect(792, 16, 360, 300)])
-        #expect(model.layout.topFrame?.active == panel("selected-item"))
+        expectEqual(WindowLayoutModel.overviewRect, rect(16, 16, 760, 360))
+        expectEqual(WindowLayoutModel.selectedRect, rect(792, 16, 360, 300))
+        expectEqual(
+            model.layout.frames.map(\.panels), [[panel("overview:1")], [panel("selected-item")]])
+        expectEqual(
+            model.layout.frames.map(\.rect), [rect(16, 16, 760, 360), rect(792, 16, 360, 300)])
+        expectEqual(model.layout.topFrame?.active, panel("selected-item"))
     }
 
     // The start layout of the app: the current layout of the file, else the default layout.
     @Test func theStartLayoutIsTheFileElseTheDefaultLayout() {
         let (model, _) = make()
         model.applyStartLayout(nil)
-        #expect(model.layout.frames.count == 2)
+        expectEqual(model.layout.frames.count, 2)
         let other = WindowLayoutModel(layout: WindowLayout(bounds: LayoutSize(w: 1200, h: 800)))
         _ = open(other, "reviews", rect(100, 120, 400, 300))
         let saved = other.layout.snapshot
         let (loaded, _) = make()
         loaded.applyStartLayout(saved)
-        #expect(loaded.layout.snapshot == saved)
-        #expect(loaded.layout.frames.map(\.panels) == [[panel("reviews")]])
+        expectEqual(loaded.layout.snapshot, saved)
+        expectEqual(loaded.layout.frames.map(\.panels), [[panel("reviews")]])
     }
 
     // The chat of a row opens only for a session ID of the UUID form (row W1). The panel holds
@@ -69,7 +69,7 @@ struct WindowLayoutModelTests {
         #expect(model.layout.frames.isEmpty)
         let session: SessionID = "73b5ca76-a4a8-4f97-9764-e41657296414"
         model.openChat(session.text.uppercased())
-        #expect(model.layout.frames.map(\.panels) == [[.chat(session)]])
+        expectEqual(model.layout.frames.map(\.panels), [[.chat(session)]])
     }
 
     // The receiver gets each new layout and the start and the end of each drag. An action that
@@ -78,24 +78,24 @@ struct WindowLayoutModelTests {
     @Test func eachChangeReachesTheReceiverInOrder() {
         let (model, changes) = make()
         let a = open(model, "settings", rect(100, 100, 400, 300))
-        #expect(changes.list == [.layout, .layout])
-        #expect(changes.layouts.last == model.layout)
+        expectEqual(changes.list, [.layout, .layout])
+        expectEqual(changes.layouts.last, model.layout)
         model.apply(.focus(a))
-        #expect(changes.list.count == 2)
+        expectEqual(changes.list.count, 2)
         #expect(model.beginDrag(frame: a, mode: .move, at: LayoutPoint(x: 200, y: 110)))
         // One drag at a time.
         #expect(!model.beginDrag(frame: a, mode: .move, at: LayoutPoint(x: 200, y: 110)))
         model.moveDrag(to: LayoutPoint(x: 230, y: 140))
-        #expect(model.drag?.live == rect(130, 130, 400, 300))
-        #expect(changes.list == [.layout, .layout, .dragStarted])
+        expectEqual(model.drag?.live, rect(130, 130, 400, 300))
+        expectEqual(changes.list, [.layout, .layout, .dragStarted])
         model.endDrag(at: LayoutPoint(x: 230, y: 140))
-        #expect(changes.list == [.layout, .layout, .dragStarted, .layout, .dragEnded])
-        #expect(model.layout.frames.first?.rect == rect(130, 130, 400, 300))
-        #expect(changes.layouts.last == model.layout)
+        expectEqual(changes.list, [.layout, .layout, .dragStarted, .layout, .dragEnded])
+        expectEqual(model.layout.frames.first?.rect, rect(130, 130, 400, 300))
+        expectEqual(changes.layouts.last, model.layout)
         // With no receiver, the model sends nothing.
         model.onChange = nil
         model.apply(.minimise(a))
-        #expect(changes.list.count == 5)
+        expectEqual(changes.list.count, 5)
     }
 
     // While another view owns the window, the router hears about each action first. One it
@@ -109,9 +109,9 @@ struct WindowLayoutModelTests {
         let count = changes.list.count
         model.apply(.open(panel("watchlist")))
         model.apply(.setRect(a, rect(0, 0, 300, 200)))
-        #expect(model.layout.frames == frames)
-        #expect(changes.list.count == count)
-        #expect(router.seen == [.open(panel("watchlist")), .setRect(a, rect(0, 0, 300, 200))])
+        expectEqual(model.layout.frames, frames)
+        expectEqual(changes.list.count, count)
+        expectEqual(router.seen, [.open(panel("watchlist")), .setRect(a, rect(0, 0, 300, 200))])
     }
 
     // A router that passes leaves the action to the layout as usual.
@@ -120,9 +120,9 @@ struct WindowLayoutModelTests {
         let router = FakeLayoutRouter(takes: false)
         model.router = router
         model.apply(.open(panel("watchlist")))
-        #expect(model.layout.frames.map(\.panels) == [[panel("watchlist")]])
-        #expect(changes.list == [.layout])
-        #expect(router.seen == [.open(panel("watchlist"))])
+        expectEqual(model.layout.frames.map(\.panels), [[panel("watchlist")]])
+        expectEqual(changes.list, [.layout])
+        expectEqual(router.seen, [.open(panel("watchlist"))])
     }
 
     // Settings with its own window takes its open before Fixed can.
@@ -134,7 +134,7 @@ struct WindowLayoutModelTests {
         model.apply(.open(panel("settings")))
         #expect(model.layout.frames.isEmpty && router.seen.isEmpty && changes.list.isEmpty)
         model.apply(.open(panel("watchlist")))
-        #expect(model.layout.frames.map(\.panels) == [[panel("watchlist")]])
+        expectEqual(model.layout.frames.map(\.panels), [[panel("watchlist")]])
     }
 
     // Row W7: a drag ends at once when its frame closes, goes to the side bar or becomes locked.
@@ -150,11 +150,11 @@ struct WindowLayoutModelTests {
             model.moveDrag(to: LayoutPoint(x: 260, y: 110))
             model.apply(action(a))
             #expect(model.drag == nil)
-            #expect(changes.list == [.layout, .layout, .dragStarted, .layout, .dragEnded])
+            expectEqual(changes.list, [.layout, .layout, .dragStarted, .layout, .dragEnded])
             // The end applies no rect.
             #expect(model.layout.frames.allSatisfy { $0.rect == rect(100, 100, 400, 300) })
             model.endDrag(at: LayoutPoint(x: 260, y: 110))
-            #expect(changes.list.count == 5)
+            expectEqual(changes.list.count, 5)
         }
     }
 
@@ -169,17 +169,17 @@ struct WindowLayoutModelTests {
         let tab = DragMode.tab(panel("watchlist"))
         #expect(model.beginDrag(frame: a, mode: tab, at: LayoutPoint(x: 640, y: 114)))
         model.moveDrag(to: LayoutPoint(x: 640, y: 150))
-        #expect(Array(changes.list.dropFirst(count)) == [.dragStarted, .layout])
-        #expect(changes.layouts.last == model.layout)
+        expectEqual(Array(changes.list.dropFirst(count)), [.dragStarted, .layout])
+        expectEqual(changes.layouts.last, model.layout)
         let torn = try #require(model.layout.frame(of: panel("watchlist")))
-        #expect(model.drag?.frame == torn.id)
+        expectEqual(model.drag?.frame, torn.id)
         model.moveDrag(to: LayoutPoint(x: 600, y: 200))
-        #expect(model.drag?.live == rect(540, 186, 300, 300))
+        expectEqual(model.drag?.live, rect(540, 186, 300, 300))
         model.endDrag(at: nil)
-        #expect(model.layout.frame(of: panel("watchlist"))?.rect == rect(540, 186, 300, 300))
+        expectEqual(model.layout.frame(of: panel("watchlist"))?.rect, rect(540, 186, 300, 300))
         #expect(model.drag == nil)
-        #expect(
-            Array(changes.list.dropFirst(count)) == [.dragStarted, .layout, .layout, .dragEnded])
+        expectEqual(
+            Array(changes.list.dropFirst(count)), [.dragStarted, .layout, .layout, .dragEnded])
     }
 
     // Row W8: a tab press whose tear-out cannot apply stops the drag, and nothing changes.
@@ -195,12 +195,12 @@ struct WindowLayoutModelTests {
         let layout = model.layout
         let count = changes.list.count
         model.moveDrag(to: LayoutPoint(x: 640, y: 200))
-        #expect(model.layout == layout)
-        #expect(changes.list.count == count)
+        expectEqual(model.layout, layout)
+        expectEqual(changes.list.count, count)
         #expect(model.drag?.live == nil)
         model.endDrag(at: LayoutPoint(x: 640, y: 200))
-        #expect(model.layout == layout)
-        #expect(Array(changes.list.dropFirst(count)) == [.dragEnded])
+        expectEqual(model.layout, layout)
+        expectEqual(Array(changes.list.dropFirst(count)), [.dragEnded])
     }
 
     // The snap distance of the setting applies from the next drag.
@@ -211,6 +211,6 @@ struct WindowLayoutModelTests {
         #expect(model.beginDrag(frame: a, mode: .move, at: LayoutPoint(x: 200, y: 110)))
         model.moveDrag(to: LayoutPoint(x: 103, y: 13))
         model.endDrag(at: LayoutPoint(x: 103, y: 13))
-        #expect(model.layout.frames.first?.rect == rect(3, 3, 400, 300))
+        expectEqual(model.layout.frames.first?.rect, rect(3, 3, 400, 300))
     }
 }

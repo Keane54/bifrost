@@ -1,6 +1,7 @@
 // What the user hears about the checks of a round (docs/behaviour/reviews.md, "Checks that
 // couldn't run").
 import BifrostFoundation
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -27,13 +28,13 @@ struct ChecksNoteTests {
     // session's word alone could talk somebody into opening one.
     @Test func aFolderNeedsTheRecord() {
         let missed = [ChecksClaim.Missed("make test", path: "/Users/me/.foo/a")]
-        #expect(
-            Self.tip(.blocked, missed, record: RoundRecord(places: [Self.foo]))
-                == "\"make test\" couldn't run, as ~/.foo is closed to the agent. You can "
+        expectEqual(
+            Self.tip(.blocked, missed, record: RoundRecord(places: [Self.foo])),
+            "\"make test\" couldn't run, as ~/.foo is closed to Huginn. You can "
                 + "open a folder in Settings > Pull requests.")
         for record in [RoundRecord(), nil] {
-            #expect(
-                Self.tip(.blocked, missed, record: record) == "\"make test\" couldn't run.")
+            expectEqual(
+                Self.tip(.blocked, missed, record: record), "\"make test\" couldn't run.")
         }
     }
 
@@ -41,12 +42,12 @@ struct ChecksNoteTests {
     @Test func aRefusalTheResultLeftOut() {
         let record = RoundRecord(places: [Self.foo])
         let end = " You can open a folder in Settings > Pull requests."
-        #expect(
-            Self.tip(.passed, record: record)
-                == "~/.foo was closed while the checks ran, so don't rely on them." + end)
-        #expect(
-            Self.tip(.failed, record: record)
-                == "The checks failed while ~/.foo was closed, so it may not be the code." + end)
+        expectEqual(
+            Self.tip(.passed, record: record),
+            "~/.foo was closed while the checks ran, so don't rely on them." + end)
+        expectEqual(
+            Self.tip(.failed, record: record),
+            "The checks failed while ~/.foo was closed, so it may not be the code." + end)
         #expect(Self.tip(ChecksState.none, record: record) == nil)
     }
 
@@ -60,23 +61,23 @@ struct ChecksNoteTests {
             RefusedPlace("/Users/me/Library/Caches/a", .written),
         ])
         #expect(Self.tip(.passed, record: passing) == nil)
-        #expect(Self.tip(.blocked, record: RoundRecord()) == "Some checks couldn't run.")
+        expectEqual(Self.tip(.blocked, record: RoundRecord()), "Some checks couldn't run.")
     }
 
     // A tool that isn't there because its folder is closed, from the check's name or the record.
     @Test func aClosedTool() {
-        let why = "npm is in ~/tools, which is closed to the agent"
+        let why = "npm is in ~/tools, which is closed to Huginn"
         let end = " You can open a folder in Settings > Pull requests."
-        #expect(
-            Self.tip(.blocked, [.init("npm test")], record: nil, access: Self.access)
-                == "\"npm test\" couldn't run, as \(why)." + end)
-        #expect(
-            Self.tip(.passed, record: RoundRecord(tools: ["npm"]), access: Self.access)
-                == "\(why), so it couldn't run." + end)
+        expectEqual(
+            Self.tip(.blocked, [.init("npm test")], record: nil, access: Self.access),
+            "\"npm test\" couldn't run, as \(why)." + end)
+        expectEqual(
+            Self.tip(.passed, record: RoundRecord(tools: ["npm"]), access: Self.access),
+            "\(why), so it couldn't run." + end)
         #expect(Self.tip(.passed, record: RoundRecord(), access: Self.access) == nil)
-        #expect(
-            Self.tip(.passed, record: RoundRecord(others: ["npm"]), access: Self.access)
-                == "\(why), so the checks may have run with another version of it." + end)
+        expectEqual(
+            Self.tip(.passed, record: RoundRecord(others: ["npm"]), access: Self.access),
+            "\(why), so the checks may have run with another version of it." + end)
     }
 
     // An entry that Bifrost can't use is left out, so it never costs a good fix.
@@ -87,19 +88,19 @@ struct ChecksNoteTests {
             {"check": "\(String(repeating: "a", count: 81))"},
             {"check": "b", "path": "/Users/me/.foo"}]}
             """
-        #expect(
-            ChecksClaim(Data(text.utf8))
-                == ChecksClaim(
-                    state: .blocked,
-                    missed: [.init("a test"), .init("b", path: "/Users/me/.foo")]))
-        #expect(ChecksClaim(Data("[]".utf8)) == ChecksClaim(state: nil))
+        expectEqual(
+            ChecksClaim(Data(text.utf8)),
+            ChecksClaim(
+                state: .blocked,
+                missed: [.init("a test"), .init("b", path: "/Users/me/.foo")]))
+        expectEqual(ChecksClaim(Data("[]".utf8)), ChecksClaim(state: nil))
     }
 
     @Test func theNoteIsStored() {
         var dropped = DroppedFields()
         for tip in ["Some checks couldn't run.", nil] {
             let note = ChecksNote(tip: tip, refused: [Self.foo])
-            #expect(ChecksNote(stored: note.stored, dropped: &dropped) == note)
+            expectEqual(ChecksNote(stored: note.stored, dropped: &dropped), note)
         }
         #expect(ChecksNote(stored: ["tip": ""], dropped: &dropped) == nil)
         #expect(ChecksNote(stored: [:], dropped: &dropped) == nil)
@@ -116,31 +117,32 @@ struct ChecksNoteTests {
                 ChecksNote(
                     ChecksClaim(state: .blocked, missed: missed), record: RoundRecord(),
                     access: RoundAccess(), home: Self.home, before: before))
-            #expect(
-                note.tip == "\"make test\" couldn't run, as ~/.foo is closed to the agent. You can "
+            expectEqual(
+                note.tip,
+                "\"make test\" couldn't run, as ~/.foo is closed to Huginn. You can "
                     + "open a folder in Settings > Pull requests.")
-            #expect(note.refused == [Self.foo])
+            expectEqual(note.refused, [Self.foo])
             before = note.refused
         }
         let quiet = ChecksNote(
             ChecksClaim(state: .passed), record: RoundRecord(),
             access: RoundAccess(), home: Self.home, before: before)
-        #expect(quiet == ChecksNote(tip: nil, refused: [Self.foo]))
+        expectEqual(quiet, ChecksNote(tip: nil, refused: [Self.foo]))
         let open = RoundAccess(folders: ["/Users/me/.foo"])
         #expect(
             ChecksNote(
                 ChecksClaim(state: .passed), record: RoundRecord(),
                 access: open, home: Self.home, before: before) == nil)
-        #expect(
-            Self.tip(.blocked, missed, record: RoundRecord(), access: open, before: before)
-                == "\"make test\" couldn't run.")
+        expectEqual(
+            Self.tip(.blocked, missed, record: RoundRecord(), access: open, before: before),
+            "\"make test\" couldn't run.")
     }
 
     // A fix that goes without a card says on the row that the agent reported no checks for it.
     @Test func aFixWithNoChecksReported() {
-        let none = "The agent reported no checks for this fix."
+        let none = "Huginn reported no checks for this fix."
         for record in [RoundRecord(), nil] {
-            #expect(Self.tip(ChecksState.none, record: record, hasFix: true) == none)
+            expectEqual(Self.tip(ChecksState.none, record: record, hasFix: true), none)
             #expect(Self.tip(ChecksState.none, record: record) == nil)
             #expect(Self.tip(.passed, record: record, hasFix: true) == nil)
         }

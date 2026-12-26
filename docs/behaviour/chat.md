@@ -1,7 +1,7 @@
 # The chat window: behaviour
 
 A chat window shows one session that Bifrost owns as a live terminal. Behind it, Bifrost opens a
-pseudo-terminal (PTY) that runs `claude attach <short id>` in the session's folder, so whatever
+pseudo-terminal (PTY) that runs `claude attach <short id>`, so whatever
 you type in the window goes straight into Claude Code. Claude Code always draws on the terminal's
 alternate screen, which means the window keeps no scroll history of its own.
 
@@ -26,10 +26,10 @@ can't attach.
   the window waits for the session ID.
 - Just before the PTY opens, a final check refuses a short ID that two rows share, and an attach
   for a different session from the one the window shows.
-- The folder always comes from the row, never from whoever asked for the open. A row with no
-  folder attaches in the root folder (`/`), and so does a PR session. Its own folder holds the
-  files of the pull request's author, and `claude attach` runs without the `--restricted` that keeps
-  their settings out of the session.
+- Every attach runs in the root folder (`/`), and shows the same screen as from the session's own
+  folder. That one can be gone while the session runs on, when its worktree was removed for example,
+  and the folder of a PR session holds the files of the pull request's author, while `claude attach`
+  runs without the `--restricted` that keeps their settings out of the session.
 - A window that waits attaches by itself as soon as its row can attach, except while Take control
   of its session runs (see "The Take control loader").
 - A failed open isn't retried, which stops a loop of errors. You close the window and open it
@@ -46,7 +46,7 @@ While a window can't attach, it shows one of these reasons:
 | --- | --- |
 | The first session list hasn't arrived yet | `Waiting for the session list.` |
 | The row has gone from the list | `This session isn't in the list any more.` |
-| The row is external | `This session runs in another terminal, so Bifrost can only show its status.` |
+| The row is external | `Runs in another terminal, only the status is available.` |
 | The row is parked | `This session is parked. Resume it first.` |
 | The row has no short ID yet | `Waiting for the session ID.` |
 
@@ -71,7 +71,8 @@ already closed.
 The rules of an attach:
 
 - One attach serves each session. Before it opens, a window waits until any sends that the
-  session input is running have finished, and while the open runs, new sends wait for it. The
+  session input is running have finished, and while the open runs, new sends wait for it. That can
+  take a few seconds, so the window then says `Waiting for a send to finish.` The
   rows can change during that wait, so the window checks them again before it opens. A reattach
   closes the old attach after the wait, just before the new one spawns.
 - If the window closes while the open is running, it doesn't attach: when the spawn finishes, the
@@ -84,11 +85,18 @@ The rules of an attach:
   button at its bottom right. One press gives one new attach, and the button goes at that moment.
   A session that's parked or gone has its reason in the note instead. A Resume and a Resume all
   attach an ended window again too.
-- When the attach ended by itself and the next session list shows that the session still runs, the
-  Event log says `A chat lost the connection to its session.`, with the closing line as the detail.
-  An exit with code 0, or the end that comes with a Stop, isn't written down.
+- When the attach ended by itself and a session list that started after that shows that the session
+  still runs, the Event log says `A chat lost the connection to its session.`, with the closing line
+  as the detail. An exit with code 0, or the end that comes with a Stop, isn't written down.
 - When the app quits, it closes every attach without an exit code, and each window then ends at
   its next write.
+- A chat that's been hidden for 30 minutes, in a minimised frame or behind another tab, rests: its
+  attach and its terminal close as they do for a closed chat, which gives back tens of megabytes.
+  The session goes on, and so does text in its prompt that nobody has sent. Showing the chat is its
+  first open again, and nothing else attaches it. A chat that has ended never rests, as it would
+  lose its closing line. One that shows the agent view or the Take control loader, that hasn't
+  attached yet, or that the session input types through, up to a second after its last write, tries
+  again a minute later. A chat that's only covered by another window isn't hidden.
 - Each chunk of output goes to the session input and the size watcher first, then to the
   terminal. During a reattach, a chunk from the old attach still reaches the session input and
   the size watcher, but not the terminal.
@@ -132,11 +140,30 @@ is why Bifrost sends as few as it can.
   SIGWINCH signals.
 - For 500 ms after a send, a different session size counts as an old read, because the session
   hasn't caught up yet.
+- The focused window also takes the size back when you use it again after another client changed it:
+  with a key, a press, or when Bifrost's window comes back to the front.
 - After a focus gain, the window gives the keyboard focus to its terminal once the press on the
   frame has ended, unless a menu or a dialog has the focus.
 - A zoomed window puts a clear cover over its terminal, because a zoomed terminal would report
-  the wrong cells for the mouse. The first click on such a window only focuses it.
+  the wrong cells for the mouse. The first click on such a window only focuses it, or takes the
+  size back when the window has the focus already.
 - A failed resize doesn't end the attach, and the next resize can still work.
+
+## A look at a session
+
+A session that has finished only wants to be seen, so a look takes its alert box away and its row
+stops flashing ([registry](registry.md) has the rule). These are looks:
+
+- The chat gets the keyboard: you opened it, went to it with Cmd+Shift+N or put its window in
+  front of the others, for example.
+- You press a key, click or scroll in the chat. So a turn that ends in the chat you're using keeps
+  its box until you do something there, as you may well be reading something else. A scroll that
+  only runs on by itself doesn't count.
+- You open the session with Open in terminal, or press D on it in an Overview.
+
+Bifrost coming to the front isn't a look, whichever chat has the keyboard then. A click on the
+notification of another session does that too, and the chat in front would lose its box unread. A
+look changes nothing for a session that asks something or has an error.
 
 ## The agent view
 
@@ -148,24 +175,32 @@ again to bring the session back.
 - Bifrost reads the screen 250 ms after the last output, and at least once a second during
   continuous output such as a spinner. It reads the screen and acts on what it finds in the same
   step.
-- The screen shows the agent view when one of its last three non-empty lines is the footer
-  `enter to return · space to reply`, and the screen also holds the counts line
-  (`N awaiting input · N working · N completed`).
-- The footer must fill its line, although white space and box-drawing characters can frame it. A
+- Claude Code sets the title of its window to `claude agents` just before it draws the agent view,
+  so Bifrost checks as soon as that title comes, whatever the width. A title that is also the name
+  of the session says nothing.
+- Without the title, the screen shows the agent view when one of its last three non-empty lines
+  starts like one of the footers (`enter to return`, `enter to open`, `enter to create`,
+  `hold space to speak` or `ctrl+r to rename`), and the screen also holds the counts, for example
+  `1 awaiting input · 3 completed`. Claude Code leaves out a count that's zero, and in a narrow
+  window the counts can take up to three lines.
+- The footer must start its line, although white space and box-drawing characters can frame it. A
   footer inside the prompt box (with a border line below it), a footer quoted higher up the
   screen, and a footer with other text before it on its line don't count.
+- After a left arrow key on an empty prompt, the window holds what you type until the next check has
+  passed, a second later at most, so a quick key never reaches the list of sessions. With text in
+  the prompt the key only moves the cursor, and nothing waits.
 - A narrow terminal can wrap the footer, so Bifrost joins wrapped rows before it looks. A line
   that holds only white space (`Character.isWhitespace`) counts as empty. The footer and the
   counts line match on Unicode scalars.
 - While the agent view shows, the window's input stops. The session input refuses a send to that
-  window with `The chat window shows the agent view. Close the window and open it again.`, and a
+  window with `The chat shows the agent view. Press Reconnect there, then send again.`, and a
   send that arrives once the reattach has started waits for it instead.
 - If the row can attach, Bifrost resets the terminal and attaches again. If it can't, the input
   stays blocked with the row's reason as a note, and the next update of a row that can attach
   checks the screen again. If the agent view has closed by then, the input starts again.
 - After 3 attaches within 60 s, Bifrost gives up: it stops checking, the input stays blocked, and
-  the window shows `The agent view opened 3 times in 60 seconds. Close this window and open it
-  again.`
+  the window shows `The agent view opened 3 times in 60 seconds.` with **Reconnect**, which attaches
+  again and starts the count anew.
 - A Resume starts a new guard but keeps the session's attach history, which outlives the window.
 
 ## Links
@@ -230,7 +265,8 @@ The rest of the link rules:
 - A file with an execute bit, a package and an alias file show in Finder. So does a plain file
   with the extension of a package type (for example `workflow`), because macOS hands it to that
   type's app. A plain folder opens in Finder, even when its name has a script extension.
-- A path that holds a NUL, a missing file and a link over 4,096 Characters do nothing.
+- A path that holds a NUL, a missing file and a link over 4,096 Characters do nothing, and neither
+  does a file whose drive gives no answer within 5 seconds.
 
 ## The scroll bar and the screen
 
@@ -248,7 +284,10 @@ window falls back to the normal screen.
 - The terminal draws with Metal. Core Graphics is a hidden fallback that you turn on with
   `defaults write <bundle ID> TerminalRenderer cg`.
 - A hidden terminal (a minimised frame or a back tab) stops its Metal renderer and keeps its PTY
-  and its screen. It starts drawing again when it shows.
+  and its screen until it rests ("The attach"). It starts drawing again when it shows.
+- A chat whose window gets covered, by another window or a locked screen, gets a new renderer once
+  the old one is an hour old. SwiftTerm's renderer keeps every font it ever scaled, so a chat that
+  streams all day would grow by tens of megabytes an hour.
 
 The xterm.js WebGL workarounds, the DOM focus code and the terminal's CSS rules weren't ported,
 because the native terminal doesn't need them.

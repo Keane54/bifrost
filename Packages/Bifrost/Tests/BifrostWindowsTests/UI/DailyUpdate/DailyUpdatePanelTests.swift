@@ -333,6 +333,24 @@ struct DailyUpdatePanelTests {
         }
     }
 
+    // After a failed run, the draft that shows can be yesterday's. Copying today's keeps it for the
+    // day, and one of an earlier day makes way.
+    @Test func aDraftOfAnEarlierDayHasItsDay() async throws {
+        let read = [("a1", november(17, 9, 30)), ("a2", november(18, 7, 30))]
+            .map { "\"\($0)\": \(milliseconds($1))" }.joined(separator: ",")
+        let state = stateFile(["a1": view("One"), "a2": view("Two")])
+            .replacing(#""lastSent":{}"#, with: #""lastSent":{},"readTo":{\#(read)}"#)
+        try await withHome(state: state) { home in
+            let tabs = try #require(home.model.snapshot?.tabs)
+            expectEqual(tabs.map { home.model.oldDraftText($0) != nil }, [true, false])
+            expectEqual(home.model.oldDraftText(tabs[0])?.contains("09:30"), true)
+            for tab in tabs { home.model.copy(tab.id) }
+            expectEqual(home.clipboard.texts, ["One", "Two"])
+            expectEqual(
+                tabs.map { home.store.state.areas[$0.id]?.copied }, [false, true])
+        }
+    }
+
     // A list and its bold headings come out as they went in: through the editor, after a word that
     // the user adds, and on the clipboard, which gets the text and the same as HTML.
     @Test func aListIsCopiedAsItIs() async throws {
@@ -405,7 +423,7 @@ struct DailyUpdatePanelTests {
         }
     }
 
-    // Half a line in "Add something Bifrost missed" is still there after a run, another tab and a
+    // Half a line in "Add item" is still there after a run, another tab and a
     // close of the panel. It's in no text before it's added, and then the field is empty.
     @Test func whatIsTypedWaitsUntilItIsAdded() async throws {
         let words = "Called the supplier"
@@ -474,7 +492,7 @@ struct DailyUpdatePanelTests {
         try await withHome(state: state) { home in
             let snapshot = try #require(home.model.snapshot)
             expectEqual(snapshot.failure?.text, FailureCode.noUser.text())
-            expectEqual(home.model.statusText, "Bifrost couldn't write your drafts.")
+            expectEqual(home.model.statusText, "Couldn't write the drafts")
             #expect(home.model.refreshText == nil)
             expectEqual(home.model.skipAction, .skip)
             // The buttons of the day stay on after the failure.
@@ -519,7 +537,7 @@ struct DailyUpdatePanelTests {
             ["a1": view("One")], lastRun: #"{"at":\#(at),"ok":true}"#, unplaced: unplaced)
         try await withHome(state: state) { home in
             expectEqual(home.model.dueText, "Due 10:00")
-            expectEqual(home.model.refreshText, "Refreshed 07:30")
+            expectEqual(home.model.refreshText, "Updated 07:30")
             expectEqual(home.model.unplacedText, "1 ticket fits no area")
             #expect(!home.model.showsUnplaced)
             home.model.toggleUnplaced()

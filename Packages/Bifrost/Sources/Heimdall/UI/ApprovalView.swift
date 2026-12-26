@@ -1,3 +1,4 @@
+import BifrostFoundation
 import BifrostLook
 import BifrostSessions
 import SwiftUI
@@ -52,18 +53,15 @@ struct ApprovalView: View {
         "Change Bifrost's settings, skills, hooks or repo trust.",
         "Give itself additional permissions.",
     ]
-    static let switchedOnIntro =
-        "You turned the marked permission back on in Settings, so it needs your Allow again."
+    static let switchedOnIntro = "The marked permission was turned back on and requires approval."
 
     // What a module's start asks opens with why Bifrost asks by itself, then says it's running
     // without them, and that Not now lasts. It lists only what's unanswered, so that's what makes
     // it one permission or several.
     private static func startIntro(_ approval: ApprovalRequest, why: String) -> String {
         approval.new.count == 1
-            ? "\(why) It runs without it until you allow it, and Not now leaves it off. You can "
-                + "change it later in Settings > Modules."
-            : "\(why) It runs without these until you allow them, and Not now leaves them off. "
-                + "You can change any of them later in Settings > Modules."
+            ? "\(why) Not now leaves the permission off. Can be changed in Settings > Modules."
+            : "\(why) Not now leaves the permissions off. Can be changed in Settings > Modules."
     }
 
     // The line under llm-jobs' reason, with the model's name as the New session dialog gives it.
@@ -124,11 +122,10 @@ struct ApprovalView: View {
         case .newPermissions:
             return startIntro(
                 approval,
-                why: "This version of Bifrost can give \(approval.name) something it asked for "
-                    + "before.")
+                why: "Newly available in this version of Bifrost.")
         case .askAgain:
             return startIntro(
-                approval, why: "Bifrost has no saved answer for what \(approval.name) may do.")
+                approval, why: "No saved permissions for \(approval.name).")
         case .install:
             if approval.permissions.isEmpty { return "\(from) It asks for no permissions." }
             return "\(from) It asks for these permissions, and you can remove any of them later "

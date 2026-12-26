@@ -51,9 +51,13 @@ function Thread({ channel, ts }: { channel: string; ts: string }) {
     const timer = setTimeout(reload, 60_000)
     return () => clearTimeout(timer)
   }, [page, loading, error, reload])
-  if (error) return <ErrorLine>Couldn't read this thread ({error.code}).</ErrorLine>
-  if (!page || page.pending) return <Loading label="Waiting for Slack" />
-  return page.messages.map(message => <Text key={message.ts}>{slackText(message.text)}</Text>)
+  return (
+    <Stack>
+      {error && <ErrorLine>Couldn't read this thread ({error.code}).</ErrorLine>}
+      {page?.messages.map(message => <Text key={message.ts}>{slackText(message.text)}</Text>)}
+      {!error && (!page || page.pending) && <Loading label="Waiting for Slack" />}
+    </Stack>
+  )
 }
 ```
 
@@ -74,8 +78,9 @@ there: `{page && <Thread channel={channel} ts={ts} />}`.
 | `not-allowed` | Say the module isn't allowed to read Slack |
 | `call-failed` | Keep what's on screen and offer a retry with `reload()` |
 
-After `call-failed` the hook waits for Refresh, `reload()` or another channel, as asking again by
-itself would keep a failing Slack busy.
+After `call-failed` `useSlack` tries again by itself after a minute, then after 2, 4, 8 and 16, and
+every 16 from then on, so a panel that's left open gets over a Slack that was down. Refresh and
+`reload()` still ask at once. The other Slack hooks wait for Refresh.
 
 When Slack connects or goes, or the user changes the module's channels, the Slack hooks let go of
 their pages, channels and names and ask again. They only let go of their own, so if you've put any

@@ -130,6 +130,7 @@ package enum HealthText {
             switch why {
             case .memory(let footprint): "used \(footprint / 1_048_576) MB of memory"
             case .hang: "wasn't responding"
+            case .busy: "kept a processor core busy"
             }
         guard let cpuTime else { return "module stopped: \(module) \(what)" }
         let seconds = String(format: "%.1f", cpuTime / .seconds(1))

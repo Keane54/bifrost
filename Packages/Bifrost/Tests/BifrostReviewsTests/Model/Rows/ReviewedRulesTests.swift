@@ -1,3 +1,4 @@
+import BifrostFoundation
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -61,37 +62,39 @@ struct ReviewedRulesTests {
         ]
         let state = keeping(marks)
         let toReview = try R.toReview(R.answer(toReview: [R.pull("owner-a/repo-a#1")]), state)
-        #expect(numbers(toReview) == [1])
-        #expect(numbers(reviewedRows(state, excluding: Set(toReview.map(\.id)))) == [2])
-        #expect(numbers(reviewedRows(state)) == [2, 1])
+        expectEqual(numbers(toReview), [1])
+        expectEqual(numbers(reviewedRows(state, excluding: Set(toReview.map(\.id)))), [2])
+        expectEqual(numbers(reviewedRows(state)), [2, 1])
         let merged = try key(3)
         #expect(closedRows(state, excluding: [merged]).isEmpty)
-        #expect(numbers(closedRows(state)) == [3])
+        expectEqual(numbers(closedRows(state)), [3])
     }
 
     // The groups go Changes requested, Commented, Approved, and a verdict with no row has no
     // group. Only Reviewed rows make groups.
     @Test func theGroupsComeInTheirOrderAndAnEmptyOneGoes() throws {
-        #expect(ReviewRows.groupOrder == [.requestChanges, .comment, .approve])
+        expectEqual(ReviewRows.groupOrder, [.requestChanges, .comment, .approve])
         let marks = try [
             key(1): kept(.approve), key(2): kept(.requestChanges), key(3): kept(.approve),
             key(4): kept(.comment, closure: .closed, closed: -5),
         ]
         let rows = reviewedRows(keeping(marks))
-        #expect(
-            rows.map(\.state) == [
+        expectEqual(
+            rows.map(\.state),
+            [
                 RowState.reviewed(.requestChanges), RowState.reviewed(.approve),
                 RowState.reviewed(.approve),
             ])
         let groups = ReviewRows.groups(rows)
-        #expect(groups.map(\.verdict) == [.requestChanges, .approve])
-        #expect(groups.map { numbers($0.rows) } == [[2], [1, 3]])
+        expectEqual(groups.map(\.verdict), [.requestChanges, .approve])
+        expectEqual(groups.map { numbers($0.rows) }, [[2], [1, 3]])
 
         var all = marks
         let commented = try key(5)
         all[commented] = kept(.comment)
-        #expect(
-            ReviewRows.groups(reviewedRows(keeping(all))).map(\.verdict) == [
+        expectEqual(
+            ReviewRows.groups(reviewedRows(keeping(all))).map(\.verdict),
+            [
                 .requestChanges, .comment, .approve,
             ])
         #expect(ReviewRows.groups(closedRows(keeping(marks))).isEmpty)
@@ -107,8 +110,8 @@ struct ReviewedRulesTests {
             key(4): kept(.approve, updated: -100), key(3): kept(.approve, updated: -100),
         ]
         let rows = reviewedRows(keeping(marks))
-        #expect(numbers(rows) == [2, 3, 4, 1])
-        #expect(ReviewRows.groups(rows).map { numbers($0.rows) } == [[2, 3, 4, 1]])
+        expectEqual(numbers(rows), [2, 3, 4, 1])
+        expectEqual(ReviewRows.groups(rows).map { numbers($0.rows) }, [[2, 3, 4, 1]])
     }
 
     // A dismissed approval is no approval, and it isn't a comment either. It says so on Closed too.
@@ -117,9 +120,9 @@ struct ReviewedRulesTests {
             "Review dismissed", .amber, "Your review of this pull request was dismissed on GitHub.")
         var mark = kept(.comment)
         mark.isDismissed = true
-        #expect(try reviewedRows(keeping([key(1): mark])).map(\.status) == [status])
+        try expectEqual(reviewedRows(keeping([key(1): mark])).map(\.status), [status])
         mark.closure = .merged
-        #expect(try closedRows(keeping([key(1): mark])).map(\.status) == [status])
+        try expectEqual(closedRows(keeping([key(1): mark])).map(\.status), [status])
     }
 
     // The amber note after the notes counts the commits that landed after your review, with its
@@ -133,7 +136,7 @@ struct ReviewedRulesTests {
         ]
         for (since, note) in expected {
             let rows = try reviewedRows(keeping([key(1): kept(.comment, since: since)]))
-            #expect(rows.map(\.since) == [note], "\(since)")
+            expectEqual(rows.map(\.since), [note], "\(since)")
         }
     }
 
@@ -143,33 +146,33 @@ struct ReviewedRulesTests {
         let expected: [(ReviewVerdict, ToReviewState, RowLabel)] = [
             (
                 .approve, .youApproved,
-                label("You approved", .green, "You approved this pull request on GitHub.")
+                label("You approved", .green, nil)
             ),
             (
                 .requestChanges, .youRequestedChanges,
                 label(
                     "You requested changes", .red,
-                    "You requested changes on this pull request on GitHub.")
+                    nil)
             ),
             (
                 .comment, .youCommented,
-                label("You commented", .amber, "You commented on this pull request on GitHub.")
+                label("You commented", .amber, nil)
             ),
         ]
         for (verdict, toReviewState, status) in expected {
             let row = try #require(try reviewedRows(keeping([key(7): kept(verdict)])).first)
-            #expect(row.status == status, "\(verdict)")
-            #expect(row.status.text == RowText.toReview(toReviewState, now: R.now))
-            #expect(row.status.tip == RowText.tip(toReviewState))
-            #expect(row.state == RowState.reviewed(verdict))
-            #expect(row.tab == .reviewed)
+            expectEqual(row.status, status, "\(verdict)")
+            expectEqual(row.status.text, RowText.toReview(toReviewState, now: R.now))
+            expectEqual(row.status.tip, RowText.tip(toReviewState))
+            expectEqual(row.state, RowState.reviewed(verdict))
+            expectEqual(row.tab, .reviewed)
         }
         let seven = try key(7)
         let row = try #require(reviewedRows(keeping([seven: kept(.approve)])).first)
-        #expect(row.id == seven)
-        #expect(row.repo == "repo-a")
-        #expect(row.title == "A change")
-        #expect(row.notes == ["author-b", "reviewed 2h ago"])
+        expectEqual(row.id, seven)
+        expectEqual(row.repo, "repo-a")
+        expectEqual(row.title, "A change")
+        expectEqual(row.notes, ["author-b", "reviewed 2h ago"])
         #expect(row.dot == nil && row.tag == nil && row.review == nil && row.since == nil)
         #expect(!row.reviewable && row.approve == nil && row.draft == nil)
     }
@@ -186,25 +189,28 @@ struct ReviewedRulesTests {
             key(5): kept(.approve, closure: .merged, closed: -30),
         ]
         let rows = closedRows(keeping(marks))
-        #expect(numbers(rows) == [2, 5, 3, 1])
-        #expect(
-            rows.map(\.state) == [
+        expectEqual(numbers(rows), [2, 5, 3, 1])
+        expectEqual(
+            rows.map(\.state),
+            [
                 RowState.closed(.closed, .requestChanges), RowState.closed(.merged, .approve),
                 RowState.closed(.merged, .comment), RowState.closed(.merged, .approve),
             ])
-        #expect(
-            rows.map(\.review) == [
+        expectEqual(
+            rows.map(\.review),
+            [
                 label("Closed", .dim), label("Merged", .accent), label("Merged", .accent),
                 label("Merged", .accent),
             ])
-        #expect(
-            rows.map(\.notes) == [
+        expectEqual(
+            rows.map(\.notes),
+            [
                 ["author-b", "30m ago"], ["author-b", "30m ago"], ["author-b", "1h ago"],
                 ["author-b", "5h ago"],
             ])
         #expect(rows.allSatisfy { $0.since == nil && $0.tab == .closed })
-        #expect(rows.first?.status == RowText.verdict(.requestChanges, now: R.now))
-        #expect(numbers(reviewedRows(keeping(marks))) == [4])
+        expectEqual(rows.first?.status, RowText.verdict(.requestChanges, now: R.now))
+        expectEqual(numbers(reviewedRows(keeping(marks))), [4])
     }
 
     // An ignored repository has no row in either tab, as on For review and My PRs.
@@ -216,8 +222,8 @@ struct ReviewedRulesTests {
         ]
         let entry = try #require(IgnoreEntry("owner-b/*"))
         let config = ReviewsConfig(ignore: [entry])
-        #expect(numbers(reviewedRows(keeping(marks), config)) == [1])
-        #expect(numbers(closedRows(keeping(marks), config)) == [2])
-        #expect(numbers(reviewedRows(keeping(marks))) == [1, 3])
+        expectEqual(numbers(reviewedRows(keeping(marks), config)), [1])
+        expectEqual(numbers(closedRows(keeping(marks), config)), [2])
+        expectEqual(numbers(reviewedRows(keeping(marks))), [1, 3])
     }
 }

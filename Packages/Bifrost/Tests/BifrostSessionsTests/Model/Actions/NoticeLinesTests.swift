@@ -1,19 +1,24 @@
-// The notices of the actions while a Delete runs (docs/behaviour/actions.md, "Notices"): the
-// Delete notice stays until the last Delete ends, and a new notice waits for that end.
+// The notices of the actions while a Delete runs (docs/behaviour/actions.md, "Notices during a
+// Delete"): the Delete notice stays until the last Delete ends, and a new notice waits for that
+// end.
+import BifrostTestSupport
 import Testing
 
 @testable import BifrostSessions
 
 private let deleting = "Deleting the session..."
 private let checking = "Checking for unmerged work..."
+private let writing = "Writing the hand-over note..."
 
-// The notices and a notice line that applies their effects: a new text replaces the last one,
-// and a hide removes the text only when it is still the text of that ID.
+// The notices and a notice line that applies their effects, as TimedLine does: a new text replaces
+// the last one, a hide removes the text of its ID, and the last text that stays is back after one
+// that went.
 private struct Line {
     var notices = DeleteNotices(deletingText: deleting)
     var text: String?
     var untilHidden = false
     private var shownId = 0
+    private var lasting: [(id: Int, text: String)] = []
 
     // Make the change, then apply its effects to the line.
     mutating func run(_ change: (inout DeleteNotices) -> Void) {
@@ -24,10 +29,23 @@ private struct Line {
                 shownId = id
                 text = next
                 untilHidden = until
+                lasting.removeAll { $0.id == id }
+                if until { lasting.append((id, next)) }
             case .hide(let id):
-                if id == shownId { text = nil }
+                hide(id)
             }
         }
+    }
+
+    // The time of a notice that isn't until its hide ran out.
+    mutating func timeRunsOut() { hide(shownId) }
+
+    private mutating func hide(_ id: Int) {
+        lasting.removeAll { $0.id == id }
+        guard id == shownId else { return }
+        shownId = lasting.last?.id ?? 0
+        text = lasting.last?.text
+        untilHidden = text != nil
     }
 }
 
@@ -36,14 +54,14 @@ struct NoticeLinesTests {
     @Test func aNoticeShowsAtOnceWhenNoDeleteRuns() {
         var line = Line()
         line.run { $0.notify("Resumed 1 session.") }
-        #expect(line.text == "Resumed 1 session.")
+        expectEqual(line.text, "Resumed 1 session.")
         #expect(!line.untilHidden)
     }
 
     @Test func theDeleteNoticeStaysUntilTheDeleteEnds() {
         var line = Line()
         line.run { $0.startDelete() }
-        #expect(line.text == deleting)
+        expectEqual(line.text, deleting)
         #expect(line.untilHidden)
         line.run { $0.endDelete() }
         #expect(line.text == nil)
@@ -53,12 +71,12 @@ struct NoticeLinesTests {
         var line = Line()
         line.run { $0.startDelete() }
         line.run { $0.notify("Another dialog is open. Finish that one first.") }
-        #expect(line.text == deleting)
+        expectEqual(line.text, deleting)
         line.run { $0.notify("Resumed 2 sessions.") }
-        #expect(line.text == deleting)
+        expectEqual(line.text, deleting)
         line.run { $0.endDelete() }
         // The last notice shows, for the normal time.
-        #expect(line.text == "Resumed 2 sessions.")
+        expectEqual(line.text, "Resumed 2 sessions.")
         #expect(!line.untilHidden)
     }
 
@@ -68,68 +86,84 @@ struct NoticeLinesTests {
         line.run { $0.startDelete() }
         line.run { $0.notify("Resumed 1 session.") }
         line.run { $0.endDelete() }
-        #expect(line.text == deleting)
+        expectEqual(line.text, deleting)
         line.run { $0.endDelete() }
-        #expect(line.text == "Resumed 1 session.")
+        expectEqual(line.text, "Resumed 1 session.")
     }
 
     @Test func aNoticeUntilHiddenShowsUntilItsHideWhenNoDeleteRuns() {
         var line = Line()
-        var shown: Int?
+        var shown = 0
         line.run { shown = $0.showUntilHidden(checking) }
-        #expect(shown != nil)
-        #expect(line.text == checking)
+        expectEqual(line.text, checking)
         #expect(line.untilHidden)
         line.run { $0.hide(shown) }
         #expect(line.text == nil)
     }
 
-    @Test func aNoticeUntilHiddenDuringADeleteNeverShows() {
+    // A Hand over runs for minutes, and any notice in that time took its own for good.
+    @Test func aNoticeUntilHiddenIsBackAfterATimedOne() {
         var line = Line()
-        var shown: Int?
-        line.run { $0.startDelete() }
-        line.run { shown = $0.showUntilHidden(checking) }
-        #expect(shown == nil)
-        #expect(line.text == deleting)
+        var shown = 0
+        line.run { shown = $0.showUntilHidden(writing) }
+        line.run { $0.notify("Resumed 1 session.") }
+        expectEqual(line.text, "Resumed 1 session.")
+        line.timeRunsOut()
+        expectEqual(line.text, writing)
+        line.run { $0.notify("Resumed 2 sessions.") }
         line.run { $0.hide(shown) }
-        #expect(line.text == deleting)
-        // A notice until hidden does not wait, so it does not show after the Delete either.
+        expectEqual(line.text, "Resumed 2 sessions.")
+        line.timeRunsOut()
+        #expect(line.text == nil)
+    }
+
+    // The notice of the Delete stays on top, and what still goes on after it shows then.
+    @Test func aNoticeUntilHiddenDuringADeleteShowsAfterIt() {
+        var line = Line()
+        var (check, write) = (0, 0)
+        line.run { $0.startDelete() }
+        line.run { check = $0.showUntilHidden(checking) }
+        line.run { write = $0.showUntilHidden(writing) }
+        expectEqual(line.text, deleting)
+        line.run { $0.hide(check) }
+        expectEqual(line.text, deleting)
         line.run { $0.endDelete() }
+        expectEqual(line.text, writing)
+        line.run { $0.hide(write) }
         #expect(line.text == nil)
     }
 
     @Test func aDeleteThatStartsDuringACheckReplacesTheCheckNotice() {
         var line = Line()
-        var shown: Int?
+        var shown = 0
         line.run { shown = $0.showUntilHidden(checking) }
         line.run { $0.startDelete() }
         line.run { $0.hide(shown) }
-        #expect(line.text == deleting)
+        expectEqual(line.text, deleting)
     }
 
     @Test func anExtraEndDoesNothing() {
         var line = Line()
         line.run { $0.endDelete() }
         line.run { $0.notify("Resumed 1 session.") }
-        #expect(line.text == "Resumed 1 session.")
+        expectEqual(line.text, "Resumed 1 session.")
         // The count stays at 0, so the next Delete still keeps its notice until it ends.
         line.run { $0.startDelete() }
         line.run { $0.notify("Resumed 2 sessions.") }
-        #expect(line.text == deleting)
+        expectEqual(line.text, deleting)
         line.run { $0.endDelete() }
-        #expect(line.text == "Resumed 2 sessions.")
+        expectEqual(line.text, "Resumed 2 sessions.")
     }
 
     @Test func eachShowHasANewIdAndTheEffectsGoAfterATake() {
         var notices = DeleteNotices(deletingText: deleting)
         notices.notify("a")
         notices.notify("b")
-        #expect(
-            notices.takeEffects() == [
+        expectEqual(
+            notices.takeEffects(),
+            [
                 .show(1, "a", untilHidden: false), .show(2, "b", untilHidden: false),
             ])
-        #expect(notices.takeEffects().isEmpty)
-        notices.hide(nil)
         #expect(notices.takeEffects().isEmpty)
     }
 }

@@ -1,19 +1,22 @@
 // The module kept from each release that has one (scripts/keep-release.ts), held to today's SDK
 // and Bifrost. The first release that let people install modules has to have one, so a release
 // table with a row and no kept module fails here, which is how the step in docs/release.md can't be
-// forgotten. HeimdallTests runs the same builds in the real module host. Until 2.0.0 is out there's
-// nothing kept, and the checks run over the same module built with today's SDK, so they're known
-// to work before they're needed. It reads the built framework, so pnpm build comes first. Vitest
-// runs this file as it is: pnpm exec vitest run test/kept-releases.test.ts, from modules/.
+// forgotten. HeimdallTests runs the same builds in the real module host. The same module built with
+// today's SDK is checked too, so the next one to keep is known to work. It reads the built
+// framework, so pnpm build comes first. Vitest runs this file as it is: pnpm exec vitest run
+// test/kept-releases.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import {
+  chmodSync,
   cpSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -26,7 +29,14 @@ import type { CatalogueInventory } from '../framework/src/client/generated/catal
 import { hostInventory } from '../framework/src/testing/generated/index.ts'
 import * as harness from '../framework/src/testing/index.ts'
 import type { Kept } from '../scripts/keep-release.ts'
-import { digests, oldClients, releasedClient, seenBy } from '../scripts/keep-release.ts'
+import {
+  digests,
+  filesIn,
+  oldClients,
+  putInPlace,
+  releasedClient,
+  seenBy,
+} from '../scripts/keep-release.ts'
 import { moduleFrom } from '../scripts/recipes.ts'
 
 const readJSON = (...path: string[]) => JSON.parse(readFileSync(join(...path), 'utf8'))
@@ -54,6 +64,25 @@ test('aFirstReleaseWithNothingKeptSaysWhatToRun', () => {
   assert.equal(toDo([], []), null)
 })
 
+// Half a release in place would count as one that's kept, and the next run would leave it be.
+test('aCopyThatIsCutOffKeepsNothing', t => {
+  const temp = mkdtempSync(join(tmpdir(), 'bifrost-kept-'))
+  t.onTestFinished(() => rmSync(temp, { recursive: true, force: true }))
+  const [made, to, beside] = ['made', 'kept/v9.0.0', 'build/beside'].map(each => join(temp, each))
+  for (const folder of [made, join(temp, 'kept')]) mkdirSync(folder)
+  for (const name of ['a.json', 'b.json']) writeFileSync(join(made, name), name)
+  chmodSync(join(made, 'b.json'), 0o000)
+  assert.throws(() => putInPlace(made, to, beside), { code: 'EACCES' })
+  assert.equal(existsSync(to), false)
+
+  // The next run starts the copy again, with nothing of the last one in it.
+  chmodSync(join(made, 'b.json'), 0o600)
+  rmSync(join(made, 'a.json'))
+  putInPlace(made, to, beside)
+  assert.deepEqual(filesIn(to), ['b.json'])
+  assert.equal(existsSync(beside), false)
+})
+
 // What today's SDK builds from the module's source, type check and all, in a folder that goes with
 // the test.
 async function builtToday(source: string): Promise<string> {
@@ -67,7 +96,7 @@ async function builtToday(source: string): Promise<string> {
   return join(root, 'dist')
 }
 
-// It has nothing to be held to yet, so this only shows that every step gives an answer.
+// Today's build has nothing to be held to, so this only shows that every step gives an answer.
 test('theModuleToKeepStillWorks', async () => {
   const { reports, texts, links } = await seenBy(harness, await builtToday(releasedClient))
   const refused = Object.entries(reports).flatMap(([step, fields]) => {

@@ -75,6 +75,9 @@ package struct Question: Sendable, Equatable, StoredValue {
     // A plain question or a proposal of one kind. File: ask, which an entry from before proposals
     // doesn't have, so a missing one reads as .question(.asked).
     package var ask: Ask
+    // The agent's own reply, once you've put your words in its place in the ask. File: agentReply,
+    // only when there's one.
+    package var agentReply: String?
     // What's ready or suggested and why, in one short sentence. File: proposal.
     package var line: String?
     // The place of the item: the file and the line, or the author of the comment. File: where.
@@ -182,6 +185,9 @@ package struct Question: Sendable, Equatable, StoredValue {
         }
         checks = object["checks"]?.string.flatMap(ChecksState.init(rawValue:))
         thread = object.read("thread", &dropped) { $0.string.flatMap(ThreadMark.init(rawValue:)) }
+        agentReply = object.read("agentReply", &dropped) {
+            $0.string.flatMap(Self.limited(RequestResult.maxReply))
+        }
     }
 
     package var stored: JSONValue {
@@ -193,6 +199,7 @@ package struct Question: Sendable, Equatable, StoredValue {
         if outOfDate { fields["outOfDate"] = true }
         if let sentFrom { fields["sentFrom"] = .time(sentFrom) }
         if let thread { fields["thread"] = .string(thread.rawValue) }
+        if let agentReply { fields["agentReply"] = .string(agentReply) }
         if let author { fields["author"] = .string(author) }
         if let body { fields["body"] = .string(body) }
         if let url { fields["url"] = .string(url.absoluteString) }
@@ -381,7 +388,7 @@ package struct Outbox: Sendable, Equatable, StoredValue {
     // push, and a change that did not reach GitHub stays in the worktree. File: own, missing =
     // false.
     package var own: Bool
-    // The stamp of the file of each listed path (RepoStore.recordedStamps) when the round took
+    // The stamp of the file of each listed path (WorkingCopies.recordedStamps) when the round took
     // its result, or when an own request read its file. The commit compares them with the files
     // as they are then, so an edit after that point never goes into the commit, also after a
     // restart. nil: no record (an outbox of an older version). File: stamps, missing = nil.
@@ -625,14 +632,19 @@ package struct VoicePair: Sendable, Equatable, StoredValue {
 // first turn-on, which never flashes. noticeWaitsForCI is true while the notification of a new
 // request waits until no failed check stops a review, or until a draft is ready for review
 // (ReviewsState.recordNotices). knowsOptional is false for a wait from 2.0.0 or before, which could
-// be for an optional check. File: an entry of requests. Both are fields of Bifrost only: the
-// Electron app did not write them. The file has them only while the notice waits, so a mark with no
-// wait has the form of the Electron app.
+// be for an optional check. waitsAsDraft: the PR was a draft at the last poll, so it's something
+// new once it's ready. File: an entry of requests. These are fields of Bifrost only: the Electron
+// app did not write them. The file has them only while the notice waits, so a mark with no wait has
+// the form of the Electron app.
 package struct RequestMark: Sendable, Equatable, StoredValue {
     package var firstSeen: Date
     package var baseline: Bool
     package private(set) var noticeWaitsForCI: Bool
     package private(set) var knowsOptional: Bool
+    package private(set) var waitsAsDraft = false
+    // Since when the polls have left the request out with nothing to say why, else nil
+    // (ReviewsState.recordPoll).
+    package var missingSince: Date?
 
     package init(
         firstSeen: Date, baseline: Bool, noticeWaitsForCI: Bool = false,
@@ -645,7 +657,13 @@ package struct RequestMark: Sendable, Equatable, StoredValue {
     }
 
     package mutating func wait() { (noticeWaitsForCI, knowsOptional) = (true, true) }
-    package mutating func endWait() { (noticeWaitsForCI, knowsOptional) = (false, false) }
+    package mutating func waitAsDraft() {
+        wait()
+        waitsAsDraft = true
+    }
+    package mutating func endWait() {
+        (noticeWaitsForCI, knowsOptional, waitsAsDraft) = (false, false, false)
+    }
 
     package init?(stored value: JSONValue, dropped: inout DroppedFields) {
         guard let object = StoredObject(value, place: "requests"),
@@ -655,6 +673,8 @@ package struct RequestMark: Sendable, Equatable, StoredValue {
             firstSeen: firstSeen, baseline: object.flag("baseline", &dropped),
             noticeWaitsForCI: object.flag("noticeWaitsForCI", &dropped),
             knowsOptional: object.flag("knowsOptional", &dropped))
+        waitsAsDraft = noticeWaitsForCI && object.flag("waitsAsDraft", &dropped)
+        missingSince = object.read("missingSince", &dropped, \.time)
     }
 
     package var stored: JSONValue {
@@ -663,6 +683,8 @@ package struct RequestMark: Sendable, Equatable, StoredValue {
         ]
         if noticeWaitsForCI { fields["noticeWaitsForCI"] = true }
         if knowsOptional { fields["knowsOptional"] = true }
+        if waitsAsDraft { fields["waitsAsDraft"] = true }
+        if let missingSince { fields["missingSince"] = .time(missingSince) }
         return .object(fields)
     }
 }

@@ -17,7 +17,7 @@ struct SetupDialogView: View {
     // moves nothing. The height is the one with everything closed, and DialogLayer centres the box
     // by it. SetupDialogTests checks it against the box.
     static let width = 640.0
-    static let restingHeight = 430.0
+    static let restingHeight = 366.0
 
     let model: SetupDialogModel
     let style: PanelStyle
@@ -56,6 +56,7 @@ struct SetupDialogView: View {
                     .buttonStyle(DialogButtonStyle(style: style))
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(model.mode.title)
     }
 }

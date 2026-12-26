@@ -33,7 +33,8 @@ package enum DragEnd: Sendable, Equatable {
 private enum DragPhase: Sendable, Equatable {
     // A press on a tab of a stack waits for a tear-out of the tab.
     case pressingTab(PanelID)
-    // A move or a resize waits for the first step away from the press point.
+    // A resize waits for the first step away from the press point, and a move for a step of
+    // Hit.moveDistance, so a slip in a click moves nothing.
     case waiting
     // The tab left its stack as a new frame. No step has drawn the new frame yet.
     case tornOut
@@ -112,7 +113,7 @@ package struct FrameDrag: Sendable {
         case .pressingTab(let tab):
             tearOut(tab, layout: &layout)
         case .waiting:
-            if p != start { draw(in: layout) }
+            if hasLeftThePress(p) { draw(in: layout) }
         case .tornOut, .moving:
             draw(in: layout)
         case .stopped:
@@ -136,7 +137,7 @@ package struct FrameDrag: Sendable {
             return .nothing
         case .waiting:
             // A release at the press point did not move the frame.
-            guard p != start else { return .nothing }
+            guard hasLeftThePress(p) else { return .nothing }
         case .tornOut, .moving:
             break
         }
@@ -158,6 +159,10 @@ package struct FrameDrag: Sendable {
     private func canGoOn(in layout: WindowLayout) -> Bool {
         guard let current = layout.frames.first(where: { $0.id == frame }) else { return false }
         return !current.locked && !current.minimised
+    }
+
+    private func hasLeftThePress(_ p: LayoutPoint) -> Bool {
+        edge == nil ? Hit.moved(from: start, to: p) : p != start
     }
 
     private mutating func stop() {

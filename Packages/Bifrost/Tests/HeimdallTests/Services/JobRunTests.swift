@@ -1,6 +1,5 @@
 import BifrostFoundation
 import BifrostModuleHostCore
-import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -9,10 +8,10 @@ import Testing
 
 // One module job against a fake CLI in a TemporaryFolder, never the real one. The fake writes its
 // arguments and its environment (NUL apart), its stdin, its folder and a dump of every file in
-// that folder to out/, leaves a file of its own behind, writes its pid, then runs its tail, which
-// prints a result unless a test gives another. For --version, which comes
-// first, it writes only its folder to out/version. Each token is a fake made from a known start and
-// repeated letters.
+// that folder to out/, leaves a file of its own behind, writes its pid, prints what it started
+// with, then runs its tail, which prints a result unless a test gives another. For --version, which
+// comes first, it writes only its folder to out/version. Each token is a fake made from a known
+// start and repeated letters.
 
 private let token = "ghp_" + String(repeating: "A", count: 36)
 private let result = #"{"type":"result","is_error":false,"result":"hi"}"#
@@ -28,7 +27,8 @@ private struct FakeJobCLI {
     // leavesChild starts a sleep in the background before the tail, as a managed hook could
     // start a program of its own, and the sleep writes its pid to out/child.
     init(
-        tail: String = "printf '%s' '\(result)'", leavesChild: Bool = false,
+        start: String = SealedEvents.start, tail: String = "printf '%s' '\(result)'",
+        leavesChild: Bool = false,
         version: String = "2.1.318 (Claude Code)"
     ) throws {
         temp = try TemporaryFolder()
@@ -48,6 +48,7 @@ private struct FakeJobCLI {
             echo 'left by the job' > left-behind
             echo $$ > '\(out("pid"))'
             \(child)
+            echo '\(start)'
             \(tail)
 
             """
@@ -88,12 +89,16 @@ private struct FakeJobCLI {
         limits: CallLimits = .standard, clock: any Clock<Duration> = ContinuousClock(),
         log: Recorder<String>? = nil
     ) -> JobRun {
-        let environment = ["PATH": "/usr/bin:/bin", "HOME": temp.appending("home")]
-        let runner = ClaudeRunner(
-            path: claude, baseEnvironment: environment, runner: ProcessRunner(clock: clock))
-        return JobRun(
-            claude: runner, root: root, limits: limits,
+        JobRun(
+            claude: runner(clock: clock), root: root, limits: limits,
             records: log.map(LogWriter.reasons) ?? .none, log: { _ in })
+    }
+
+    func runner(clock: any Clock<Duration> = ContinuousClock()) -> ClaudeRunner {
+        ClaudeRunner(
+            path: claude,
+            baseEnvironment: ["PATH": "/usr/bin:/bin", "HOME": temp.appending("home")],
+            runner: ProcessRunner(clock: clock))
     }
 
     func folderIsEmptyAndPrivate() throws -> Bool {
@@ -122,7 +127,7 @@ private final class RecordingRunner: CommandRunner {
     func run(_ command: Command) async -> ExecResult {
         if command.arguments == ["--version"] { return versionAnswer }
         commands.record(command)
-        return ExecResult(.exited(0), stdout: result)
+        return ExecResult(.exited(0), stdout: "\(SealedEvents.start)\n\(result)")
     }
 }
 
@@ -154,21 +159,22 @@ struct JobRunTests {
         let request = JobRequest(prompt: "Summarise this.", input: "the input text 42", json: false)
         let answer = await fake.jobRun().run(
             request, module: module, model: .standard, secrets: [])
-        #expect(answer == .success(.object(["text": .string("hi")])))
-        #expect(fake.arguments() == JobArgs.arguments(model: .standard))
+        expectEqual(answer, .success(.object(["text": .string("hi")])))
+        expectEqual(fake.arguments(), SealedRun.arguments(model: .standard))
         #expect(fake.arguments().contains("--no-session-persistence"))
         #expect(fake.arguments().contains("--safe-mode"))
         #expect(fake.arguments().contains { $0.contains(#""deny":["Read(//**)"]"#) })
         #expect(fake.arguments().contains { $0.contains(#""includeGitInstructions":false"#) })
-        #expect(fake.environment()["CLAUDE_CODE_DISABLE_FILE_MENTIONS"] == "1")
-        #expect(fake.environment()["CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS"] == "1")
-        #expect(fake.environment()["HOME"] == fake.temp.appending("home"))
-        #expect(fake.text("stdin") == JobArgs.text(request, secrets: []))
-        #expect(fake.text("version") == fake.text("cwd"))
+        expectEqual(fake.environment()["CLAUDE_CODE_DISABLE_FILE_MENTIONS"], "1")
+        expectEqual(fake.environment()["CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS"], "1")
+        expectEqual(fake.environment()["HOME"], fake.temp.appending("home"))
+        expectEqual(fake.text("stdin"), JobArgs.text(request, secrets: []))
+        expectEqual(fake.text("version"), fake.text("cwd"))
         let dump = try #require(fake.text("dump"))
         #expect(!dump.contains("the input text 42"))
         #expect(!dump.contains("stale from before"))
-        #expect(fake.text("cwd")?.trimmed() == "\(fake.temp.realPath)/jobs/bifrost-test/\(module)")
+        expectEqual(
+            fake.text("cwd")?.trimmed(), "\(fake.temp.realPath)/jobs/bifrost-test/\(module)")
         #expect(try fake.folderIsEmptyAndPrivate())
     }
 
@@ -194,8 +200,8 @@ struct JobRunTests {
             let lines = Recorder<String>()
             let answer = await fake.jobRun(log: lines).run(
                 request, module: module, model: .standard, secrets: [])
-            #expect(answer == .failure(.jobFailed))
-            #expect(lines.values == [line])
+            expectEqual(answer, .failure(.jobFailed))
+            expectEqual(lines.values, [line])
             #expect(fake.pid == nil && fake.text("stdin") == nil)
             #expect(try fake.folderIsEmptyAndPrivate())
         }
@@ -203,7 +209,7 @@ struct JobRunTests {
         defer { first.temp.remove() }
         let answer = await first.jobRun().run(
             request, module: module, model: .standard, secrets: [])
-        #expect(answer == .success(.object(["text": .string("hi")])))
+        expectEqual(answer, .success(.object(["text": .string("hi")])))
     }
 
     // The timeout runs on a manual clock, so a slow start on a busy host can't eat the second.
@@ -213,14 +219,17 @@ struct JobRunTests {
         var limits = CallLimits.standard
         limits.jobRun = .seconds(1)
         let clock = ManualClock()
-        let job = fake.jobRun(limits: limits, clock: clock)
+        let lines = Recorder<String>()
+        let job = fake.jobRun(limits: limits, clock: clock, log: lines)
         let request = JobRequest(prompt: "Wait.", input: "", json: false)
         let run = Task { await job.run(request, module: module, model: .standard, secrets: []) }
         defer { run.cancel() }
         try #require(await waitUntil { fake.pid != nil })
         try #require(await clock.waitForSleepers(1))
         clock.advance(by: .seconds(1))
-        #expect(await ended(run) == .failure(.jobTimedOut))
+        await expectEqual(ended(run), .failure(.jobTimedOut))
+        // The Event log says so as it does for any job that failed.
+        expectEqual(lines.values.count, 1)
         #expect(isGone(try #require(fake.pid)))
         #expect(try fake.folderIsEmptyAndPrivate())
     }
@@ -234,7 +243,7 @@ struct JobRunTests {
         let run = Task { await job.run(request, module: module, model: .standard, secrets: []) }
         try #require(await waitUntil { fake.pid != nil })
         run.cancel()
-        #expect(await ended(run) == .failure(.jobCancelled))
+        await expectEqual(ended(run), .failure(.jobCancelled))
         #expect(isGone(try #require(fake.pid)))
         #expect(try fake.folderIsEmptyAndPrivate())
     }
@@ -251,7 +260,7 @@ struct JobRunTests {
         try #require(await waitUntil { fake.child != nil })
         let child = try #require(fake.child)
         run.cancel()
-        #expect(await ended(run) == .failure(.jobCancelled))
+        await expectEqual(ended(run), .failure(.jobCancelled))
         #expect(isGone(try #require(fake.pid)))
         #expect(await waitUntil(within: childGoes) { isGone(child) })
     }
@@ -271,7 +280,7 @@ struct JobRunTests {
         let child = try #require(fake.child)
         try #require(await clock.waitForSleepers(1))
         clock.advance(by: .seconds(1))
-        #expect(await ended(run) == .failure(.jobTimedOut))
+        await expectEqual(ended(run), .failure(.jobTimedOut))
         #expect(await waitUntil(within: childGoes) { isGone(child) })
     }
 
@@ -290,9 +299,40 @@ struct JobRunTests {
             log: { _ in })
         let request = JobRequest(prompt: "Go.", input: "", json: false)
         let answer = await job.run(request, module: module, model: .standard, secrets: [])
-        #expect(answer == .failure(.jobFailed))
-        #expect(refusing.commands.values.map(\.ownsGroup) == [true])
-        #expect(lines.values == ["Couldn't start the module job in its own process group."])
+        expectEqual(answer, .failure(.jobFailed))
+        expectEqual(refusing.commands.values.map(\.ownsGroup), [true])
+        expectEqual(lines.values, ["Couldn't start the module job in its own process group."])
+    }
+
+    // Explain and the writer of the Daily update refuse the same, and what counts is in
+    // ExplainRunTests. The module gets nothing of the answer, however the run ended.
+    @Test func aJobThatDidntStartSealedIsRefused() async throws {
+        let team = #"[\#(SealedEvents.builtInPlugin),{"name":"b","source":"b@team"}]"#
+        let cases = [
+            (SealedEvents.start(tools: #"["Bash"]"#), 0, "started with tools: Bash."),
+            (SealedEvents.start(plugins: team), 0, "started with plugins: b."),
+            (SealedEvents.start(tools: #"["Bash"]"#), 1, "started with tools: Bash."),
+            ("not an event", 0, "didn't say what it started with."),
+        ]
+        for (start, code, line) in cases {
+            let fake = try FakeJobCLI(
+                start: start, tail: "printf '%s' '\(result)'; exit \(code)")
+            defer { fake.temp.remove() }
+            let records = Recorder<LogRecord>()
+            let log = LogWriter(record: { records.record($0) }, worked: { _ in })
+            let job = JobRun(
+                claude: fake.runner(), root: fake.root, limits: .standard, records: log,
+                log: { _ in })
+            let request = JobRequest(prompt: "Go.", input: "", json: false)
+            let answer = await job.run(request, module: module, model: .standard, secrets: [])
+            expectEqual(answer, .failure(.jobFailed), "\(start)")
+            let record = try #require(records.values.first)
+            #expect(records.values.count == 1 && record.fault == .outside)
+            expectEqual(record.text, "A module job failed.")
+            expectEqual(record.detail, "Version 2.1.318 \(line)")
+            #expect(record.keepsDetailInMemory)
+            #expect(try fake.folderIsEmptyAndPrivate())
+        }
     }
 
     @Test func aFailedRunGivesAFixedRefusal() async throws {
@@ -304,9 +344,9 @@ struct JobRunTests {
         let job = fake.jobRun(log: lines)
         let request = JobRequest(prompt: "Go.", input: "", json: false)
         let answer = await job.run(request, module: module, model: .standard, secrets: [])
-        #expect(answer == .failure(.jobFailed))
+        expectEqual(answer, .failure(.jobFailed))
         let detail = "it broke: *** " + String(repeating: "x", count: 200 - 14)
-        #expect(lines.values == [detail])
+        expectEqual(lines.values, [detail])
         #expect(try fake.folderIsEmptyAndPrivate())
     }
 
@@ -317,8 +357,8 @@ struct JobRunTests {
         let job = fake.jobRun(log: lines)
         let request = JobRequest(prompt: "Go.", input: "", json: false)
         let answer = await job.run(request, module: module, model: .standard, secrets: [])
-        #expect(answer == .failure(.jobFailed))
-        #expect(lines.values == ["the job's answer couldn't be read."])
+        expectEqual(answer, .failure(.jobFailed))
+        expectEqual(lines.values, ["the job's answer couldn't be read."])
     }
 
     @Test func theJobAsksForUtilityPriority() async throws {
@@ -331,19 +371,20 @@ struct JobRunTests {
         let job = JobRun(claude: claude, root: root, limits: .standard, log: { _ in })
         let request = JobRequest(prompt: "Use \(token).", input: "some input", json: true)
         let answer = await job.run(request, module: module, model: .opus, secrets: [])
-        #expect(answer == .failure(.jobNotJSON))
+        expectEqual(answer, .failure(.jobNotJSON))
         let command = try #require(recording.commands.values.first)
-        #expect(recording.commands.values.count == 1)
-        #expect(command.priority == .utility)
-        #expect(command.input == Data(JobArgs.text(request, secrets: []).utf8))
-        #expect(command.input.map { String(decoding: $0, as: UTF8.self) }?.contains(token) == false)
-        #expect(command.arguments == JobArgs.arguments(model: .opus))
-        #expect(command.environment?["CLAUDE_CODE_DISABLE_FILE_MENTIONS"] == "1")
-        #expect(command.environment?["CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS"] == "1")
-        #expect(command.directory == temp.appending("jobs/\(module)"))
-        #expect(command.timeout == CallLimits.standard.jobRun)
-        #expect(command.outputLimit == CallLimits.standard.jobOutputBytes)
-        #expect(command.killSignal == .kill)
+        expectEqual(recording.commands.values.count, 1)
+        expectEqual(command.priority, .utility)
+        expectEqual(command.input, Data(JobArgs.text(request, secrets: []).utf8))
+        expectEqual(
+            command.input.map { String(decoding: $0, as: UTF8.self) }?.contains(token), false)
+        expectEqual(command.arguments, SealedRun.arguments(model: .opus))
+        expectEqual(command.environment?["CLAUDE_CODE_DISABLE_FILE_MENTIONS"], "1")
+        expectEqual(command.environment?["CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS"], "1")
+        expectEqual(command.directory, temp.appending("jobs/\(module)"))
+        expectEqual(command.timeout, CallLimits.standard.jobRun)
+        expectEqual(command.outputLimit, CallLimits.standard.jobOutputBytes)
+        expectEqual(command.killSignal, .kill)
         #expect(command.waitsForEnd)
     }
 }

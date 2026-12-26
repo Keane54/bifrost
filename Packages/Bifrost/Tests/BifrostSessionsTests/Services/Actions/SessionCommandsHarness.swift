@@ -137,11 +137,11 @@ enum Entry {
     // A background session of the active list: an owned row that runs.
     static func running(
         _ id: String, cwd: String = "/p", pid: pid_t? = 4242, status: AgentStatus = .idle,
-        job: String? = nil, noShortId: Bool = false
+        job: String? = nil, noShortId: Bool = false, jobState: AgentJobState? = nil
     ) -> AgentEntry {
         AgentEntry(
             sessionId: id, cwd: cwd, isBackground: true, startedAt: 1, name: "bifrost-test-s",
-            status: status, pid: pid, id: noShortId ? nil : short(job ?? id))
+            status: status, pid: pid, id: noShortId ? nil : short(job ?? id), jobState: jobState)
     }
 
     // A stopped background session of the --all list: a parked row.
@@ -176,7 +176,7 @@ struct CommandHarnessTests {
         await withKnownIssue {
             result = await c.result(of: job, within: .milliseconds(100))
         }
-        #expect(result == .failure(.cancelled))
+        expectEqual(result, .failure(.cancelled))
         #expect(!c.actions.isRunning(id))
     }
 }

@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -21,7 +20,7 @@ struct WorkGitTests {
                     path: testGit, environment: ThrowawayRepo.environment,
                     skipRoots: SkipRoots(skip), runner: ProcessRunner())
             }
-            #expect(await git([]).root(of: inside) == repo.path)
+            await expectEqual(git([]).root(of: inside), repo.path)
             #expect(await git([]).root(of: repo.home.path) == nil)
             #expect(await git([repo.path]).root(of: inside) == nil)
         }
@@ -36,11 +35,11 @@ struct WorkGitTests {
             try repo.git("worktree", "add", "-q", "-b", "shop-7-basket", tree)
             let commit = try repo.commit("Hold the basket", at: day(1, 15), in: tree)
             let work = try await repo.read(since: day(1, 9))
-            #expect(work.commits.map(\.hash) == [commit])
-            #expect(work.commits.first?.branch == "shop-7-basket")
+            expectEqual(work.commits.map(\.hash), [commit])
+            expectEqual(work.commits.first?.branch, "shop-7-basket")
             // It was never pushed, and that's certain.
-            #expect(work.commits.first?.pushed == .no)
-            #expect(work.commits.first?.isOnRemoteDefault == false)
+            expectEqual(work.commits.first?.pushed, .no)
+            expectEqual(work.commits.first?.isOnRemoteDefault, false)
         }
     }
 
@@ -52,7 +51,7 @@ struct WorkGitTests {
             try repo.git("worktree", "add", "-q", "--detach", tree)
             try repo.commit("Try it", at: day(1, 15), in: tree)
             let work = try await repo.read(since: day(1, 9))
-            #expect(work.commits.map(\.subject) == ["Try it"])
+            expectEqual(work.commits.map(\.subject), ["Try it"])
             #expect(work.commits.first?.branch == nil)
         }
     }
@@ -70,7 +69,7 @@ struct WorkGitTests {
             try repo.git("checkout", "-q", "basket")
             try repo.git("rebase", "-q", "main", at: day(0, 8))
             let rebased = try await repo.read(since: day(1, 9)).commits
-            #expect(rebased.map(\.patch) == [patch])
+            expectEqual(rebased.map(\.patch), [patch])
             try Data("more\n".utf8).write(to: URL(filePath: repo.path).appending(path: "b.txt"))
             try repo.git("commit", "-q", "-a", "--amend", "--no-edit", at: day(0, 8, 30))
             let amended = try await repo.read(since: day(1, 9)).commits
@@ -94,8 +93,9 @@ struct WorkGitTests {
             let work = try await repo.read(since: day(1, 9), emails: ["me@home.example"])
             let shared = Dictionary(
                 uniqueKeysWithValues: work.commits.map { ($0.subject, $0.isShared) })
-            #expect(
-                shared == [
+            expectEqual(
+                shared,
+                [
                     "Mine": false, "From my other address": false, "Together": true,
                     "With an assistant": false, "Hers with me": true,
                 ])
@@ -114,9 +114,9 @@ struct WorkGitTests {
             let commits = try await repo.read(since: day(1, 9)).commits
             let branches = Dictionary(
                 uniqueKeysWithValues: commits.map { ($0.subject, $0.branch) })
-            #expect(branches == ["One": "one", "Two": "two"])
-            #expect(commits.first { $0.subject == "One" }?.pushed == .yes)
-            #expect(commits.first { $0.subject == "Two" }?.pushed == .no)
+            expectEqual(branches, ["One": "one", "Two": "two"])
+            expectEqual(commits.first { $0.subject == "One" }?.pushed, .yes)
+            expectEqual(commits.first { $0.subject == "Two" }?.pushed, .no)
         }
     }
 
@@ -130,8 +130,8 @@ struct WorkGitTests {
             try repo.git("config", "branch.basket.remote", "origin")
             try repo.git("config", "branch.basket.merge", "refs/heads/basket")
             let work = try await repo.read(since: day(1, 9))
-            #expect(work.commits.first?.pushed == .unknown)
-            #expect(work.gitHub == "example/shop")
+            expectEqual(work.commits.first?.pushed, .unknown)
+            expectEqual(work.gitHub, "example/shop")
         }
     }
 
@@ -161,10 +161,10 @@ struct WorkGitTests {
             let work = try #require(
                 await git.read(DailyRepo(path: clone), since: day(1, 9), emails: []))
             // The commit is there, by the time it was written, as its patch can't be read.
-            #expect(work.commits.map(\.subject) == ["Hold the basket"])
-            #expect(work.commits.first?.patch.hasPrefix("t") == true)
+            expectEqual(work.commits.map(\.subject), ["Hold the basket"])
+            expectEqual(work.commits.first?.patch.hasPrefix("t"), true)
             let after = try repo.git(list[0], list[1], list[2], list[3], in: clone)
-            #expect(after == missing)
+            expectEqual(after, missing)
             #expect(!FileManager.default.fileExists(atPath: mark))
         }
     }
@@ -179,7 +179,7 @@ struct WorkGitTests {
             try repo.commit("Before the send", at: sent.addingTimeInterval(-60))
             try repo.commit("In the second hour", at: night)
             let work = try await repo.read(since: sent)
-            #expect(work.commits.map(\.subject) == ["In the second hour"])
+            expectEqual(work.commits.map(\.subject), ["In the second hour"])
         }
     }
 
@@ -194,13 +194,13 @@ struct WorkGitTests {
         let monday = moment(2026, 11, 16, 9, 30, in: calendar())
         let start = RunInput.earliestSince(
             settings(), state: state, now: monday, calendar: calendar())
-        #expect(start == friday)
+        expectEqual(start, friday)
         try await withRepo { repo in
             try repo.commit("In Friday's draft", at: friday.addingTimeInterval(-60))
             try repo.commit("After the draft", at: friday.addingTimeInterval(600))
             try repo.commit("On Saturday", at: moment(2026, 11, 14, 22, 0, in: calendar()))
             let work = try await repo.read(since: start)
-            #expect(work.commits.map(\.subject) == ["On Saturday", "After the draft"])
+            expectEqual(work.commits.map(\.subject), ["On Saturday", "After the draft"])
         }
     }
 
@@ -232,28 +232,83 @@ struct WorkGitTests {
         _ = await git.read(DailyRepo(path: "/tmp/shop"), since: day(1, 9), emails: [])
         #expect(!fake.commands.isEmpty)
         let reads: Set = [
-            "rev-parse", "config", "for-each-ref", "worktree", "log", "diff-tree", "patch-id",
-            "status",
+            "rev-parse", "config", "remote", "for-each-ref", "worktree", "log", "diff-tree",
+            "patch-id", "status",
         ]
         for command in fake.commands {
-            #expect(Array(command.arguments.prefix(WorkGit.config.count)) == WorkGit.config)
+            expectEqual(Array(command.arguments.prefix(WorkGit.config.count)), WorkGit.config)
             let rest = command.arguments.dropFirst(WorkGit.config.count)
-            #expect(rest.first == "-C")
+            expectEqual(rest.first, "-C")
             #expect(reads.contains(rest.dropFirst(2).first ?? ""))
             #expect(command.environment?["GIT_DIR"] == nil)
             #expect(command.environment?["GIT_SSH_COMMAND"] == nil)
-            #expect(command.environment?["GIT_NO_LAZY_FETCH"] == "1")
+            expectEqual(command.environment?["GIT_NO_LAZY_FETCH"], "1")
         }
     }
 
     @Test func theGitHubNameComesFromTheRemote() {
-        let remotes = """
-            remote.fork.url git@github.com:me/shop.git
-            remote.origin.url ssh://git@github.com/example/shop.git
-            """
-        #expect(GitWork.gitHub(remotes) == "example/shop")
-        #expect(GitWork.gitHub("remote.origin.url https://github.com/a/b.c") == "a/b.c")
-        #expect(GitWork.gitHub("remote.origin.url https://gitlab.com/a/b.git") == nil)
-        #expect(GitWork.gitHub("remote.origin.url https://github.com.evil.example/a/b") == nil)
+        func name(_ lines: String...) -> String? {
+            GitWork.gitHub(GitRemote.parse(lines.joined(separator: "\n")))
+        }
+        let fork = "fork\tgit@github.com:me/shop.git (fetch)"
+        let push = "origin\tgit@github.com:me/pushed.git (push)"
+        let origin = "origin\tssh://git@github.com/example/shop.git (fetch) [blob:none]"
+        expectEqual(name(fork, push, origin), "example/shop")
+        expectEqual(name(fork, origin, "upstream\thttps://github.com/up/shop (fetch)"), "up/shop")
+        expectEqual(name(fork), "me/shop")
+        for url in [
+            "https://github.com/a/b.c", "https://me:word@github.com/a/b.c.git", "github.com:a/b.c",
+            "http://www.github.com/a/b.c/", "ssh://git@ssh.github.com:443/a/b.c.git",
+            "org-1234@github.com:a/b.c.git", "ssh://GitHub.com/a/b.c",
+        ] {
+            expectEqual(name("origin\t\(url) (fetch)"), "a/b.c", "\(url)")
+        }
+        for url in [
+            "https://gitlab.com/a/b.git", "https://github.com.evil.example/a/b", "/github.com/a/b",
+            "https://github.com/a", "git@-oProxyCommand=x:a/b", "file:///github.com/a/b",
+        ] {
+            #expect(name("origin\t\(url) (fetch)") == nil, "\(url)")
+        }
+    }
+
+    // With two accounts, a remote often has a name that only the SSH config knows. git's own
+    // insteadOf is already in what git remote says.
+    @Test(arguments: ["gh-work", "github.com-work"])
+    func anSSHNameIsLookedUp(_ host: String) async throws {
+        let fake = FakeRunner { command in
+            if command.executable == "/usr/bin/ssh" {
+                return ExecResult(.exited(0), stdout: "user git\nhostname github.com\nport 22\n")
+            }
+            return command.arguments.contains("remote")
+                ? ExecResult(.exited(0), stdout: "origin\tgit@\(host):example/shop.git (fetch)\n")
+                : ExecResult(.exited(0), stdout: "/tmp/shop/.git")
+        }
+        let git = WorkGit(environment: [:], skipRoots: SkipRoots([]), runner: fake)
+        let work = await git.read(DailyRepo(path: "/tmp/shop"), since: day(1, 9), emails: [])
+        expectEqual(work?.gitHub, "example/shop")
+        let asked = fake.commands.filter { $0.executable == "/usr/bin/ssh" }
+        expectEqual(asked.map(\.arguments), [["-G", "--", host]])
+        await expectEqual(git.isOnGitHub("/tmp/shop"), true)
+    }
+
+    // Settings says which repositories aren't on GitHub, and nothing about one that git can't read.
+    @Test func aRepositoryCanBeSomewhereElse() async throws {
+        try await withRepo { repo in
+            await expectEqual(repo.workGit.isOnGitHub(repo.path), false)
+            try repo.git("remote", "add", "origin", "https://gitlab.com/example/shop.git")
+            await expectEqual(repo.workGit.isOnGitHub(repo.path), false)
+            try repo.git("remote", "add", "mirror", "https://github.com/example/shop.git")
+            await expectEqual(repo.workGit.isOnGitHub(repo.path), true)
+            #expect(await repo.workGit.isOnGitHub(repo.path + "-gone") == nil)
+        }
+    }
+
+    @Test func gitGivesTheAddressItUses() async throws {
+        try await withRepo { repo in
+            try repo.commit("Hold the basket", at: day(1, 10))
+            try repo.git("remote", "add", "origin", "work:shop.git")
+            try repo.git("config", "url.https://github.com/example/.insteadOf", "work:")
+            try await expectEqual(repo.read(since: day(1, 9)).gitHub, "example/shop")
+        }
     }
 }

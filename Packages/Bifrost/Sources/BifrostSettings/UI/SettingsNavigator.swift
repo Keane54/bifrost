@@ -59,7 +59,7 @@ package final class SettingsNavigator {
     @ObservationIgnored package var unfold: @MainActor (SettingsTarget) -> Void = { _ in }
     // What the search looks at. It reads observed values, so the results follow them.
     @ObservationIgnored package var entries: @MainActor () -> [SettingsEntry] = { [] }
-    // What isn't on its default, together with the rows it's given.
+    // Changed settings, together with the rows it's given.
     @ObservationIgnored package var changes:
         @MainActor (Set<SettingsEntry.Lead>) -> [SettingsEntry] = { _ in [] }
 
@@ -145,8 +145,10 @@ package final class SettingsNavigator {
         arrive(target)
     }
 
-    // A row that the close stopped at. Back stays what it was.
-    package func reveal(_ row: SettingsRow) { arrive(SettingsTarget(row)) }
+    // A row that the close stopped at, or something in it. Back stays what it was.
+    package func reveal(_ row: SettingsRow, item: String? = nil) {
+        arrive(SettingsTarget(row, item: item))
+    }
 
     package func back() {
         switch steps.popLast() {

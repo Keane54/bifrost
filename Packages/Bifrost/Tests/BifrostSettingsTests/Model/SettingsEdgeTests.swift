@@ -1,3 +1,5 @@
+import BifrostLook
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -64,7 +66,7 @@ struct WholeFieldEdgeTests {
     @Test("a stored value in range or on a step stays", arguments: wholeFields)
     fileprivate func parseKeeps(field: WholeField) {
         for n in field.accepted {
-            #expect(read(stored(field.key, .int(n)), field.key) == .int(n), "\(field.key) \(n)")
+            expectEqual(read(stored(field.key, .int(n)), field.key), .int(n), "\(field.key) \(n)")
         }
     }
 
@@ -72,7 +74,7 @@ struct WholeFieldEdgeTests {
     fileprivate func parseRefuses(field: WholeField) {
         let standard = savedField(defaults, field.key)
         for n in field.refused {
-            #expect(read(stored(field.key, .int(n)), field.key) == standard, "\(field.key) \(n)")
+            expectEqual(read(stored(field.key, .int(n)), field.key), standard, "\(field.key) \(n)")
         }
     }
 
@@ -85,7 +87,7 @@ struct WholeFieldEdgeTests {
     func parseAlien(value: JSONValue) {
         for field in wholeFields {
             let standard = savedField(defaults, field.key)
-            #expect(read(stored(field.key, value), field.key) == standard, "\(field.key)")
+            expectEqual(read(stored(field.key, value), field.key), standard, "\(field.key)")
         }
     }
 
@@ -93,14 +95,14 @@ struct WholeFieldEdgeTests {
     fileprivate func editAccepts(field: WholeField) throws {
         for n in field.accepted {
             let next = try edited { field.set(&$0, n) }
-            #expect(savedField(next, field.key) == .int(n), "\(field.key) \(n)")
+            expectEqual(savedField(next, field.key), .int(n), "\(field.key) \(n)")
         }
     }
 
     @Test("an edit with a refused value is refused and names the field", arguments: wholeFields)
     fileprivate func editRefuses(field: WholeField) {
         for n in field.refused {
-            #expect(reasonOf { field.set(&$0, n) } == .field(field.codingKey), "\(n)")
+            expectEqual(reasonOf { field.set(&$0, n) }, .field(field.codingKey), "\(n)")
         }
     }
 
@@ -111,7 +113,7 @@ struct WholeFieldEdgeTests {
         let n = try #require(field.accepted.last)
         let text = #"{"version":1,"\#(field.key)":\#(n).0}"#
         let stored = try JSONDecoder().decode(StoredSettings.self, from: Data(text.utf8))
-        #expect(savedField(stored.settings, field.key) == .int(n))
+        expectEqual(savedField(stored.settings, field.key), .int(n))
         #expect(stored.defaulted.isEmpty)
     }
 }
@@ -129,20 +131,20 @@ struct ChoiceEdgeTests {
             ("projectApp", "ghostty"), ("projectApp", "iterm2"), ("projectApp", "terminal"),
         ])
     func kept(key: String, value: String) {
-        #expect(read(stored(key, .string(value)), key) == .string(value))
+        expectEqual(read(stored(key, .string(value)), key), .string(value))
     }
 
     @Test("the app can be null for Automatic", arguments: ["terminalApp", "projectApp"])
     func appNull(key: String) {
-        #expect(read(stored(key, .null), key) == .null)
+        expectEqual(read(stored(key, .null), key), .null)
     }
 
     @Test(
         "a stored choice outside the values gives the default",
         arguments: [
-            ("reviewsRequestModel", JSONValue.string("fable")), ("reviewsRequestModel", "gpt"),
+            ("reviewsRequestModel", JSONValue.string("fast")), ("reviewsRequestModel", "gpt"),
             ("reviewsRequestModel", "Opus"), ("reviewsRequestModel", " opus"),
-            ("reviewsReviewModel", "fable"), ("reviewsReviewModel", .null),
+            ("reviewsReviewModel", "gpt"), ("reviewsReviewModel", .null),
             ("reviewsReviewModel", 1),
             ("terminalApp", "finder"), ("terminalApp", "vscode"), ("terminalApp", "zed"),
             ("terminalApp", "Warp"), ("terminalApp", ""), ("terminalApp", 7),
@@ -151,7 +153,7 @@ struct ChoiceEdgeTests {
             ("projectApp", 7), ("projectApp", .bool(false)),
         ])
     func refused(key: String, value: JSONValue) {
-        #expect(read(stored(key, value), key) == savedField(defaults, key))
+        expectEqual(read(stored(key, value), key), savedField(defaults, key))
     }
 
     @Test(
@@ -165,13 +167,13 @@ struct ChoiceEdgeTests {
         ])
     func flag(key: String) {
         for flag in [true, false] {
-            #expect(read(stored(key, .bool(flag)), key) == .bool(flag))
+            expectEqual(read(stored(key, .bool(flag)), key), .bool(flag))
         }
         for alien in [
             JSONValue.string("yes"), .string("true"), .int(0), .int(1), .null,
             .array([]), .object([:]),
         ] {
-            #expect(read(stored(key, alien), key) == savedField(defaults, key))
+            expectEqual(read(stored(key, alien), key), savedField(defaults, key))
         }
     }
 
@@ -192,7 +194,7 @@ struct ChoiceEdgeTests {
         ]
         for (key, field) in flags {
             for flag in [true, false] {
-                #expect(savedField(try edited { $0[keyPath: field] = flag }, key) == .bool(flag))
+                expectEqual(savedField(try edited { $0[keyPath: field] = flag }, key), .bool(flag))
             }
         }
     }
@@ -208,7 +210,7 @@ struct SlashCommandEdgeTests {
             ("/" + String(repeating: "x", count: 199), "/" + String(repeating: "x", count: 199)),
         ])
     func good(text: String, expected: String) throws {
-        #expect(try SettingsText.checkSlashCommand(text) == expected)
+        try expectEqual(SettingsText.checkSlashCommand(text), expected)
     }
 
     @Test(
@@ -244,13 +246,13 @@ struct SlashCommandEdgeTests {
         ]
         for (items, expected) in cases {
             let settings = decodedSettings(stored("slashCommands", .array(items)))
-            #expect(settings.slashCommands == expected)
+            expectEqual(settings.slashCommands, expected)
         }
         for alien: JSONValue in ["/a", .null, ["/a": "/b"]] {
             let settings = decodedSettings(stored("slashCommands", alien))
-            #expect(settings.slashCommands == defaults.slashCommands)
+            expectEqual(settings.slashCommands, defaults.slashCommands)
         }
-        #expect(decodedSettings(stored("slashCommands", [7])).slashCommands == [])
+        expectEqual(decodedSettings(stored("slashCommands", [7])).slashCommands, [])
     }
 
     @Test("an edit of the list is refused for a bad command, a repeat after trim or a 13th item")
@@ -259,11 +261,11 @@ struct SlashCommandEdgeTests {
         let reason = { (items: [String]) in reasonOf { $0.slashCommands = items } }
         #expect(reason(["/a", "/b"]) == nil)
         #expect(reason((0..<12).map { "/c\($0)" }) == nil)
-        #expect(reason((0..<13).map { "/c\($0)" }) == refused)
-        #expect(reason(["/a", " /a "]) == refused)
-        #expect(reason(["/a", "b"]) == .slashStart)
-        #expect(reason(["/a\nb"]) == .slashLines)
-        #expect(try edited { $0.slashCommands = ["  /a  "] }.slashCommands == ["/a"])
+        expectEqual(reason((0..<13).map { "/c\($0)" }), refused)
+        expectEqual(reason(["/a", " /a "]), refused)
+        expectEqual(reason(["/a", "b"]), .slashStart)
+        expectEqual(reason(["/a\nb"]), .slashLines)
+        try expectEqual(edited { $0.slashCommands = ["  /a  "] }.slashCommands, ["/a"])
     }
 }
 
@@ -282,7 +284,7 @@ struct IgnoreListEdgeTests {
             ("\u{212A}/x", "k/x"),
         ])
     func good(entry: String, clean: String) {
-        #expect(SettingsText.cleanReviewsIgnore(entry) == clean)
+        expectEqual(SettingsText.cleanReviewsIgnore(entry), clean)
     }
 
     @Test(
@@ -302,11 +304,11 @@ struct IgnoreListEdgeTests {
             decodedSettings(stored("reviewsIgnore", value)).reviewsIgnore
         }
         let fifty = (0..<52).map { "acme/r\($0)" }
-        #expect(ignore(.array(fifty.map { .string($0) })) == Array(fifty.prefix(50)))
-        #expect(ignore(["a/b", "A/B", "bad", 7, " c/d "]) == ["a/b", "c/d"])
-        #expect(ignore([" Acme/API ", "acme/*", "acme/api", "bad"]) == ["acme/api", "acme/*"])
+        expectEqual(ignore(.array(fifty.map { .string($0) })), Array(fifty.prefix(50)))
+        expectEqual(ignore(["a/b", "A/B", "bad", 7, " c/d "]), ["a/b", "c/d"])
+        expectEqual(ignore([" Acme/API ", "acme/*", "acme/api", "bad"]), ["acme/api", "acme/*"])
         for alien in [JSONValue.string("x"), .null, .object(["a": "a/b"])] {
-            #expect(ignore(alien) == [])
+            expectEqual(ignore(alien), [])
         }
     }
 
@@ -332,7 +334,7 @@ struct FontEdgeTests {
             ("a-b_c.d", "a-b_c.d"), ("a\u{A0}b", "a\u{A0}b"),
         ])
     func good(text: String, expected: String) throws {
-        #expect(try SettingsText.checkFontFamily(text) == expected)
+        try expectEqual(SettingsText.checkFontFamily(text), expected)
     }
 
     @Test(
@@ -365,7 +367,7 @@ struct FontEdgeTests {
             (["family": "  Menlo  ", "size": 10], TerminalFont(family: "Menlo", size: 10)),
         ] as [([String: JSONValue], TerminalFont)])
     func parse(fields: [String: JSONValue], expected: TerminalFont) {
-        #expect(decodedSettings(stored("terminalFont", .object(fields))).terminalFont == expected)
+        expectEqual(decodedSettings(stored("terminalFont", .object(fields))).terminalFont, expected)
     }
 
     @Test(
@@ -373,7 +375,7 @@ struct FontEdgeTests {
         arguments: [JSONValue.string("Menlo"), .null, .array([]), .int(7)])
     func parseAlien(value: JSONValue) {
         let font = decodedSettings(stored("terminalFont", value)).terminalFont
-        #expect(font == defaults.terminalFont)
+        expectEqual(font, defaults.terminalFont)
     }
 
     @Test("an edit of the font is refused for a bad family or a size outside 9 to 24")
@@ -383,10 +385,10 @@ struct FontEdgeTests {
             TerminalFont(family: "Menlo", size: 25), TerminalFont(family: "", size: 13),
             TerminalFont(family: "Menlo", size: 0), TerminalFont(family: "Menlo", size: -13),
         ] {
-            #expect(reasonOf { $0.terminalFont = font } == .field(.terminalFont))
+            expectEqual(reasonOf { $0.terminalFont = font }, .field(.terminalFont))
         }
         let next = try edited { $0.terminalFont = TerminalFont(family: " Menlo ", size: 24) }
-        #expect(next.terminalFont == TerminalFont(family: "Menlo", size: 24))
+        expectEqual(next.terminalFont, TerminalFont(family: "Menlo", size: 24))
     }
 }
 
@@ -413,18 +415,18 @@ struct SettingsFileEdgeTests {
         let stored = storedSettings(.object(fields))
         var expected = defaults
         expected.unknown = UnknownFields(["theme": "light"])
-        #expect(stored?.settings == expected)
-        #expect(
-            stored?.defaulted
-                == (version == nil
-                    ? ["pollSeconds", "rowFlash"] : ["pollSeconds", "rowFlash", "version"]))
+        expectEqual(stored?.settings, expected)
+        expectEqual(
+            stored?.defaulted,
+            (version == nil
+                ? ["pollSeconds", "rowFlash"] : ["pollSeconds", "rowFlash", "version"]))
     }
 
     @Test(
         "an unknown key is ignored",
         arguments: ["theme", "zoom", "constructor", "toString", "futureSetting", "Version"])
     func unknown(key: String) {
-        #expect(decodedSettings(["version": 1, key: "light", "pollSeconds": 5]).pollSeconds == 5)
-        #expect(defaultedKeys(["version": 1, key: 1]) == [])
+        expectEqual(decodedSettings(["version": 1, key: "light", "pollSeconds": 5]).pollSeconds, 5)
+        expectEqual(defaultedKeys(["version": 1, key: 1]), [])
     }
 }

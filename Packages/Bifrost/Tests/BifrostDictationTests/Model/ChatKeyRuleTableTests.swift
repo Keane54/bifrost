@@ -95,18 +95,18 @@ struct ChatTextTests {
     @Test("the typed tail follows the text that the user types", arguments: tailCases)
     fileprivate func tail(_ item: TailCase) {
         var tail = ""
-        #expect(item.chunks.count == item.tails.count)
+        expectEqual(item.chunks.count, item.tails.count)
         for (chunk, expected) in zip(item.chunks, item.tails) {
             tail = PTYText.typedTail(tail, chunk)
-            #expect(
-                Array(tail.unicodeScalars) == Array(expected.unicodeScalars),
+            expectEqual(
+                Array(tail.unicodeScalars), Array(expected.unicodeScalars),
                 "\(chunk.debugDescription)")
         }
     }
 
     @Test("data moves the cursor or it does not", arguments: cursorCases)
     fileprivate func cursor(_ item: CursorCase) {
-        #expect(PTYText.movesCursor(item.data) == item.moves)
+        expectEqual(PTYText.movesCursor(item.data), item.moves)
     }
 
     @Test(
@@ -199,21 +199,21 @@ private func chatKeys() -> [ChatKeyCase] {
 struct ChatKeyTableTests {
     @Test("a key gives its action when no text types", arguments: chatKeys())
     fileprivate func idle(_ item: ChatKeyCase) {
-        #expect(ChatKeyAction(item.event, waits: false) == item.idle)
+        expectEqual(ChatKeyAction(item.event, waits: false), item.idle)
     }
 
     @Test("a key gives its action while a final text types", arguments: chatKeys())
     fileprivate func typing(_ item: ChatKeyCase) {
-        #expect(ChatKeyAction(item.event, waits: true) == item.typing)
+        expectEqual(ChatKeyAction(item.event, waits: true), item.typing)
     }
 
     // During a composition, Shift+Enter goes to the input method with no ESC CR (accepted
     // change, docs/behaviour/keys.md). The key down still stops a dictation.
     @Test func shiftEnterDuringACompositionGoesToTheInputMethod() {
         let down = ev(.keydown, "Enter", Mods(shift: true, isComposing: true))
-        #expect(ChatKeyAction(down, waits: false) == ChatKeyAction(stop: .interrupt))
+        expectEqual(ChatKeyAction(down, waits: false), ChatKeyAction(stop: .interrupt))
         var up = down
         up.isDown = false
-        #expect(ChatKeyAction(up, waits: false) == ChatKeyAction())
+        expectEqual(ChatKeyAction(up, waits: false), ChatKeyAction())
     }
 }

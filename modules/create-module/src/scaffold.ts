@@ -9,9 +9,10 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 
 import { FRAMEWORK, packageManager, versions } from './versions.ts'
 
-// What a module can start from, the default first. Each is one of the framework's recipes, which
-// tools/starters.ts copies into template/starters/ when this package is built.
-export const starters = ['minimal', 'notes'] as const
+// What a module can start from, the default first: every one of the framework's recipes, so
+// --starter and inspect recipe go by the same names. tools/starters.ts copies them into
+// template/starters/ when this package is built.
+export const starters = ['minimal', 'notes', 'monitor', 'service-watch', 'slack-reader'] as const
 
 export interface ScaffoldOptions {
   // Where the module goes, as the author typed it, which has to be a new or an empty folder.
@@ -123,6 +124,11 @@ export const badNameText =
 // which names the side bar's own spelling.
 export const reservedNameText = (name: string) =>
   `bifrost-module.json can't use the name of one of Bifrost's own panels: ${name}`
+
+// For a name nobody typed, as it's made from the id, which can only be one that's taken.
+export const madeNameText = (id: string, name: string) =>
+  `The id "${id}" would make the module's name "${name}", which is kept for one of Bifrost's own ` +
+  'parts, so pass another name with --name.'
 
 const isHidden = (code: number) =>
   nameRules.hiddenRanges.some(([from, to]) => code >= from && code <= to)
@@ -256,13 +262,25 @@ function isInsideCheckout(path: string): boolean {
   return false
 }
 
+// The folder above this one that's a Git repo, or null when there's none. GitHub never reads the
+// release workflow of a module in a repo that holds more than the module.
+export function outerRepo(folder: string): string | null {
+  for (let at = dirname(folder); ; at = dirname(at)) {
+    if (existsSync(join(at, '.git'))) return at
+    if (dirname(at) === at) return null
+  }
+}
+
+// What a folder that looks empty can hold: the .git of a repo that's just been made or cloned, and
+// Finder's own file.
+const emptyEnough = ['.git', '.DS_Store']
+
 // Something's there already: a file, or a folder that isn't empty.
 function hasFiles(path: string): boolean {
   if (!existsSync(path)) return false
-  return !statSync(path).isDirectory() || readdirSync(path).length > 0
+  if (!statSync(path).isDirectory()) return true
+  return readdirSync(path).some(name => !emptyEnough.includes(name))
 }
-
-const ownTemplate = resolve(import.meta.dirname, '..', 'template')
 
 // npm leaves .gitignore out of a package, and a dot folder is easy to lose on the way, so the
 // template keeps them as gitignore and github/ and they get their dots back here.
@@ -310,7 +328,9 @@ function reasonFor(error: NodeJS.ErrnoException): string {
 export async function scaffold(options: ScaffoldOptions): Promise<Scaffolded> {
   const folder = resolve(options.folder)
   const { id, name } = check(options, folder)
-  const template = resolve(options.template ?? ownTemplate)
+  // Worked out here rather than as the file loads, as a Node too old to have import.meta.dirname
+  // still has to get as far as main.ts's text about it.
+  const template = resolve(options.template ?? join(import.meta.dirname, '..', 'template'))
   const starter = join(template, 'starters', options.starter ?? starters[0])
   // The top folder mkdir made, if it made any, which is the one thing a failed write may remove.
   let made: string | undefined
@@ -398,14 +418,18 @@ function check(options: ScaffoldOptions, folder: string): { id: string; name: st
   const { starter } = options
   if (starter !== undefined && !starters.some(each => each === starter)) {
     throw new ScaffoldError(
-      `There's no starter called "${starter}", so pick ${starters.join(' or ')}.`,
+      `There's no starter called "${starter}", so pick one of ${starters.join(', ')}.`,
     )
   }
   const id = options.id ?? basename(folder)
   if (!isModuleID(id)) throw new ScaffoldError(badIDText(id, options.id === undefined))
   const name = options.name ?? nameFromID(id)
-  if (!isModuleName(name)) throw new ScaffoldError(badNameText)
   const builtIn = builtInName(name)
+  // Bifrost's own texts are about a name the author gave, so one that was made says so.
+  if (options.name === undefined && (builtIn !== undefined || !isModuleName(name))) {
+    throw new ScaffoldError(madeNameText(id, name))
+  }
+  if (!isModuleName(name)) throw new ScaffoldError(badNameText)
   if (builtIn !== undefined) throw new ScaffoldError(reservedNameText(builtIn))
   return { id, name }
 }
@@ -424,6 +448,7 @@ function packageJSON(id: string, framework: string) {
     engines: { node: '>=26.13' },
     scripts: {
       build: 'bifrost-module build',
+      dev: 'bifrost-module dev',
       test: 'bifrost-module build && bifrost-module test',
       typecheck: 'tsc --noEmit',
       lint: 'biome check',

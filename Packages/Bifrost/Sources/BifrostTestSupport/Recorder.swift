@@ -89,6 +89,3 @@ extension Recorder: AccountUsageLog where Value == AccountUsageEvent {}
 
 // The log of a notifier in a test.
 extension Recorder: NotifierLog where Value == NotifierEvent {}
-
-// The log of the integration (the settings edit and the old hook data) in a test.
-extension Recorder: IntegrationLog where Value == IntegrationLogEvent {}

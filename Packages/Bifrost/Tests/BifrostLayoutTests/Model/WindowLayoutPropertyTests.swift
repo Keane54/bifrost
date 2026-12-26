@@ -85,7 +85,7 @@ private struct Source {
     }
 
     mutating func action(_ layout: WindowLayout) -> WindowAction {
-        switch int(0...14) {
+        switch int(0...15) {
         case 0: .open(panel())
         case 1: .close(panel())
         case 2: .replace(panel(), with: panel())
@@ -100,6 +100,7 @@ private struct Source {
         case 11: .lock(frame(layout), chance(50))
         case 12: .bounds(bounds())
         case 13: .dropFocus
+        case 14: .show(panel())
         default: .load(snapshot(layout))
         }
     }
@@ -191,10 +192,13 @@ private func actionRule(
         let frame = frameOf(before, id)
         let blocked = frame == nil || frame!.locked || frame!.minimised || !finite(rect)
         if blocked && changed { return "setRect changed a locked, minimised or bad frame" }
-        if !blocked, let now = frameOf(after, id),
-            now.rect != Geometry.clampRect(rect, bounds: before.bounds)
-        {
-            return "setRect did not clamp the rect"
+        if !blocked, let now = frameOf(after, id), let was = frame?.rect {
+            // A side as large as it showed keeps the size the frame has.
+            let shown = Geometry.shownRect(was, bounds: before.bounds)
+            var wanted = Geometry.clampRect(rect, bounds: before.bounds)
+            if wanted.w == shown.w { wanted.w = was.w }
+            if wanted.h == shown.h { wanted.h = was.h }
+            if now.rect != wanted { return "setRect did not clamp the rect" }
         }
     case .stack(let id, let target):
         let source = frameOf(before, id)
@@ -239,6 +243,9 @@ private func actionRule(
     case .dropFocus:
         if after.frames != before.frames { return "dropFocus changed the frames" }
         if changed != before.hasFocus { return "dropFocus reported a wrong change" }
+    case .show(let panel):
+        if after.frame(of: panel) == nil { return "show did not open the panel" }
+        if after.focusedFrame?.id != before.focusedFrame?.id { return "show moved the focus" }
     }
     return nil
 }
@@ -252,6 +259,8 @@ private func focusRule(
     switch action {
     case .dropFocus:
         expected = false
+    case .show:
+        expected = before.focusedFrame != nil
     case .open:
         expected = true
     case .focus(let id):

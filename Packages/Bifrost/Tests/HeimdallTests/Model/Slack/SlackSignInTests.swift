@@ -1,4 +1,5 @@
 import BifrostFoundation
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -25,17 +26,17 @@ private func query(_ url: URL) -> [String: String] {
 struct SlackSignInTests {
     // Slack's own example of PKCE.
     @Test func theChallengeIsS256OfTheVerifier() {
-        #expect(
-            PKCE.challenge(for: "secretpassword") == "ldMBaaWcQYtSATMV_IG8mf3wp7A6EW80arYoSW80ntU")
+        expectEqual(
+            PKCE.challenge(for: "secretpassword"), "ldMBaaWcQYtSATMV_IG8mf3wp7A6EW80arYoSW80ntU")
         let pkce = PKCE.make()
-        #expect(pkce.challenge == PKCE.challenge(for: pkce.verifier))
+        expectEqual(pkce.challenge, PKCE.challenge(for: pkce.verifier))
     }
 
     @Test func theVerifierIsLongAndURLSafe() {
         for _ in 0..<20 {
             let verifier = PKCE.make().verifier
             #expect((43...128).contains(verifier.count))
-            #expect(verifier.count == 86)
+            expectEqual(verifier.count, 86)
             #expect(verifier.wholeMatch(of: /[A-Za-z0-9\-._~]+/) != nil)
         }
     }
@@ -45,7 +46,7 @@ struct SlackSignInTests {
         let second = signIn()
         #expect(first.state != second.state)
         #expect(first.pkce.verifier != second.pkce.verifier)
-        #expect(first.state.count == 43)
+        expectEqual(first.state.count, 43)
     }
 
     @Test(arguments: [AppVariant.development, .release])
@@ -53,25 +54,26 @@ struct SlackSignInTests {
         let sign = signIn(variant)
         let url = sign.authorizeURL
         let parts = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
-        #expect(parts.scheme == "https")
-        #expect(parts.host == "slack.com")
-        #expect(parts.path == "/oauth/v2/authorize")
+        expectEqual(parts.scheme, "https")
+        expectEqual(parts.host, "slack.com")
+        expectEqual(parts.path, "/oauth/v2/authorize")
         let items = parts.queryItems ?? []
-        #expect(
-            items.map(\.name) == [
+        expectEqual(
+            items.map(\.name),
+            [
                 "client_id", "user_scope", "redirect_uri", "state", "code_challenge",
                 "code_challenge_method",
             ])
         // No scope parameter at all, empty or not, as that's where a bot scope would go.
         #expect(!items.contains { $0.name == "scope" })
         let values = query(url)
-        #expect(values["client_id"] == "12849962029716.12874651354464")
-        #expect(values["user_scope"] == "channels:history,channels:read,users:read")
-        #expect(values["code_challenge_method"] == "S256")
-        #expect(values["code_challenge"] == sign.pkce.challenge)
-        #expect(values["state"] == sign.state)
+        expectEqual(values["client_id"], "12849962029716.12874651354464")
+        expectEqual(values["user_scope"], "channels:history,channels:read,users:read")
+        expectEqual(values["code_challenge_method"], "S256")
+        expectEqual(values["code_challenge"], sign.pkce.challenge)
+        expectEqual(values["state"], sign.state)
         let redirect = variant == .release ? "bifrost://slack-auth" : "bifrost-dev://slack-auth"
-        #expect(values["redirect_uri"] == redirect)
+        expectEqual(values["redirect_uri"], redirect)
         // A colon, a comma and a slash go over percent-encoded, and the verifier never goes.
         let raw = parts.percentEncodedQuery ?? ""
         #expect(raw.contains("user_scope=channels%3Ahistory%2Cchannels%3Aread%2Cusers%3Aread"))
@@ -88,7 +90,7 @@ struct SlackSignInTests {
         let twenty = String(repeating: "9", count: 20)
         for good in ["1.2", "1234567890.9876543210", "\(twenty).\(twenty)", "01.00"] {
             let app = try #require(SlackApp.own(good), "\(good)")
-            #expect(app.clientID == good, "\(good)")
+            expectEqual(app.clientID, good, "\(good)")
             #expect(app.isOwn, "\(good)")
         }
         let bad = [
@@ -100,23 +102,23 @@ struct SlackSignInTests {
         for text in bad {
             #expect(SlackApp.own(text) == nil, "\(text.unicodeScalars.map(\.value))")
         }
-        #expect(SlackApp.own(SlackApp.bifrost.clientID) == .bifrost)
-        #expect(SlackApp.bifrost.isOwn == false)
+        expectEqual(SlackApp.own(SlackApp.bifrost.clientID), .bifrost)
+        expectEqual(SlackApp.bifrost.isOwn, false)
 
         let own = try #require(SlackApp.own("1234567890.9876543210"))
         let sign = SlackSignIn(
             app: own, redirect: SlackRedirect.uri(for: .development), startedAt: .zero)
-        #expect(query(sign.authorizeURL)["client_id"] == "1234567890.9876543210")
+        expectEqual(query(sign.authorizeURL)["client_id"], "1234567890.9876543210")
     }
 
     @Test func theRightCallbackGivesItsCode() {
         let sign = signIn()
         let url = callback("code=test-code-1&state=\(sign.state)")
-        #expect(sign.callback(url) == .code("test-code-1"))
+        expectEqual(sign.callback(url), .code("test-code-1"))
         // A browser can add a lone / as the path when it hands the link over.
         let slash = callback(
             "code=test-code-1&state=\(sign.state)", base: "bifrost-dev://slack-auth/")
-        #expect(sign.callback(slash) == .code("test-code-1"))
+        expectEqual(sign.callback(slash), .code("test-code-1"))
     }
 
     @Test func aCallbackWithAnotherStateIsIgnored() {
@@ -154,14 +156,14 @@ struct SlackSignInTests {
     @Test func anErrorCallbackIsDenied() {
         let sign = signIn()
         let state = "state=\(sign.state)"
-        #expect(sign.callback(callback("error=access_denied&\(state)")) == .refused(.denied))
-        #expect(
-            sign.callback(callback("error=invalid_scope&\(state)"))
-                == .refused(.slack("invalid_scope")))
+        expectEqual(sign.callback(callback("error=access_denied&\(state)")), .refused(.denied))
+        expectEqual(
+            sign.callback(callback("error=invalid_scope&\(state)")),
+            .refused(.slack("invalid_scope")))
         // A code that isn't one of Slack's never reaches the Event log or Settings as it is.
-        #expect(
-            sign.callback(callback("error=Click%20here%20now&\(state)"))
-                == .refused(.slack("unknown")))
+        expectEqual(
+            sign.callback(callback("error=Click%20here%20now&\(state)")),
+            .refused(.slack("unknown")))
         // An error with another state is still ignored.
         #expect(sign.callback(callback("error=access_denied&state=other")) == nil)
     }
@@ -190,8 +192,8 @@ struct SlackSignInTests {
             #expect(!text.contains(sign.pkce.verifier))
             #expect(!text.contains("test-code-1"))
         }
-        #expect("\(sign)" == "SlackSignIn(***)")
-        #expect("\(code)" == "code(***)")
-        #expect("\(SignInCallback.refused(.denied))" == "refused(denied)")
+        expectEqual("\(sign)", "SlackSignIn(***)")
+        expectEqual("\(code)", "code(***)")
+        expectEqual("\(SignInCallback.refused(.denied))", "refused(denied)")
     }
 }

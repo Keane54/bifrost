@@ -2,6 +2,7 @@
 // session of these tests has the stub below as its first protocol, so no request reaches the
 // network, and the sandbox of the tests refuses each outbound connection. Each token is fake.
 import BifrostSessions
+import BifrostTestSupport
 import Foundation
 import Synchronization
 import Testing
@@ -116,24 +117,24 @@ struct UsageFetcherTests {
     @Test func theTokenGoesOnlyToTheUsageURL() async throws {
         let body = Data("{\"five_hour\":null}".utf8)
         let response = await fetch(.answer(status: 200, headers: [:], body: body))
-        #expect(response == UsageResponse(status: 200, body: body))
+        expectEqual(response, UsageResponse(status: 200, body: body))
         let seen = StubProtocol.seen
         try #require(seen.count == 1)
-        #expect(seen[0].url == usageURL)
-        #expect(seen[0].method == "GET")
-        #expect(seen[0].headers["Authorization"] == "Bearer \(fakeToken)")
-        #expect(seen[0].headers["anthropic-beta"] == "oauth-2025-04-20")
-        #expect(seen[0].headers["User-Agent"] == "Bifrost")
+        expectEqual(seen[0].url, usageURL)
+        expectEqual(seen[0].method, "GET")
+        expectEqual(seen[0].headers["Authorization"], "Bearer \(fakeToken)")
+        expectEqual(seen[0].headers["anthropic-beta"], "oauth-2025-04-20")
+        expectEqual(seen[0].headers["User-Agent"], "Bifrost")
         #expect(seen[0].headers["Cookie"] == nil)
-        #expect(seen[0].timeout == 10)
-        #expect(SessionUsageFetcher.url.absoluteString == usageURL)
+        expectEqual(seen[0].timeout, 10)
+        expectEqual(SessionUsageFetcher.url.absoluteString, usageURL)
     }
 
     @Test func aRedirectIsRefused() async {
         let response = await fetch(.redirect(to: otherURL))
         // The answer is the redirect itself, which the poller treats as a bad status.
-        #expect(response?.status == 302)
-        #expect(StubProtocol.seen.map(\.url) == [usageURL])
+        expectEqual(response?.status, 302)
+        expectEqual(StubProtocol.seen.map(\.url), [usageURL])
     }
 
     // The configuration of the test has one cookie store that accepts each cookie and holds a
@@ -160,9 +161,9 @@ struct UsageFetcherTests {
         _ = await fetcher.fetch(token: fakeToken, timeout: .seconds(10))
         _ = await fetcher.fetch(token: fakeToken, timeout: .seconds(10))
         #expect(configuration.httpCookieStorage == nil)
-        #expect(configuration.httpCookieAcceptPolicy == .never)
+        expectEqual(configuration.httpCookieAcceptPolicy, .never)
         #expect(!configuration.httpShouldSetCookies)
-        #expect(StubProtocol.seen.count == 2)
+        expectEqual(StubProtocol.seen.count, 2)
         #expect(StubProtocol.seen.allSatisfy { $0.headers["Cookie"] == nil && !$0.handlesCookies })
     }
 
@@ -170,7 +171,7 @@ struct UsageFetcherTests {
     func theStatusOfEachAnswerComesBack(status: Int) async {
         let body = Data("{\"error\":\"fake\"}".utf8)
         let response = await fetch(.answer(status: status, headers: [:], body: body))
-        #expect(response == UsageResponse(status: status, body: body))
+        expectEqual(response, UsageResponse(status: status, body: body))
     }
 
     @Test func aFetchErrorGivesNoAnswer() async {
@@ -182,7 +183,7 @@ struct UsageFetcherTests {
     @Test func aLengthOverTheLimitInTheHeaderIsABadAnswer() async throws {
         let header = ["Content-Length": "\(AccountAnswer.maxBytes + 1)"]
         let response = await fetch(.answer(status: 200, headers: header, body: Data("{}".utf8)))
-        #expect(response?.status == 200)
+        expectEqual(response?.status, 200)
         let body = try #require(response?.body)
         #expect(AccountAnswer.parse(body, fetchedAt: 0) == nil)
     }
@@ -191,13 +192,13 @@ struct UsageFetcherTests {
     @Test func theReadStopsAfterOneByteOverTheLimit() async {
         let body = Data(repeating: UInt8(ascii: "a"), count: 1_500_000)
         let response = await fetch(.answer(status: 200, headers: [:], body: body))
-        #expect(response?.status == 200)
-        #expect(response?.body?.count == 1_000_001)
+        expectEqual(response?.status, 200)
+        expectEqual(response?.body?.count, 1_000_001)
     }
 
     @Test func theTimeoutOfTheCallIsTheTimeoutOfTheRequest() async {
         StubProtocol.reset(.answer(status: 200, headers: [:], body: Data("{}".utf8)))
         _ = await stubbedFetcher().fetch(token: fakeToken, timeout: .seconds(4))
-        #expect(StubProtocol.seen.map(\.timeout) == [4])
+        expectEqual(StubProtocol.seen.map(\.timeout), [4])
     }
 }

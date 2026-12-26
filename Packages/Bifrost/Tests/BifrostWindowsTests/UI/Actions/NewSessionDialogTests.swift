@@ -6,6 +6,7 @@
 // removes the Starting row and shows its reason in the error line. The start runs the fake claude
 // of FakeActionDeps on the manual clock, so no program runs.
 import AppKit
+import BifrostChatTestSupport
 import BifrostFoundation
 import BifrostLayout
 import BifrostSessions
@@ -131,7 +132,9 @@ struct NewSessionDialogTests {
         #expect(!h.dialogs.isOpen)
         // claude --bg runs, and the start shows after the row of the tab.
         await gate.waitUntilHolding()
-        expectEqual(h.runner.starting, [StartingSession(id: 1, name: "bifrost-test-n", cwd: "/p")])
+        expectEqual(
+            h.runner.starter.starting,
+            [StartingSession(id: 1, name: "bifrost-test-n", cwd: "/p")])
         await overview.waitFor(rows: 2, starting: 1)
         expectEqual(overview.text(row: 1, .name), "bifrost-test-n")
         expectEqual(overview.text(row: 1, .state), CellContent.startingText)
@@ -140,7 +143,7 @@ struct NewSessionDialogTests {
         h.deps.lists.active = [Entry.running(s1), Entry.running(newId, pid: nil)]
         gate.openAll()
         await waitUntil { h.row(newId) != nil }
-        expectEqual(h.runner.starting.map(\.shortId), ["4cb23c30"])
+        expectEqual(h.runner.starter.starting.map(\.shortId), ["4cb23c30"])
         await overview.waitFor(rows: 2, starting: 0)
         expectEqual(Set(overview.body.rows.input?.rows.map(\.sessionId) ?? []), [s1, newId])
         #expect(h.selection.selectedId == nil)
@@ -149,10 +152,10 @@ struct NewSessionDialogTests {
         h.deps.lists.active = [Entry.running(s1), Entry.running(newId, pid: 5151)]
         await h.deps.poll()
         await h.settle()
-        #expect(h.runner.starting.isEmpty)
+        #expect(h.runner.starter.starting.isEmpty)
         expectEqual(h.selection.selectedId, newId)
         #expect(h.chatOpen(newId))
-        #expect(h.runner.error == nil)
+        #expect(h.runner.messages.error == nil)
         let history = h.runner.history
         expectEqual(history.recentDirs, ["/p"])
         expectEqual(history.model, .haiku)
@@ -179,10 +182,10 @@ struct NewSessionDialogTests {
         await overview.waitFor(rows: 1, starting: 1)
         gate.openAll()
         await h.settle()
-        #expect(h.runner.starting.isEmpty)
+        #expect(h.runner.starter.starting.isEmpty)
         await overview.waitFor(rows: 0, starting: 0)
         let reason = ActionRefusal.claudeReported("boom").message
-        expectEqual(h.runner.error, "bifrost-test-n didn't start. \(reason)")
+        expectEqual(h.runner.messages.error, "bifrost-test-n didn't start. \(reason)")
         #expect(!h.dialogs.isOpen)
         #expect(h.selection.selectedId == nil)
     }
@@ -220,7 +223,7 @@ struct NewSessionDialogTests {
         await h.finish(start)
         expectEqual(h.selection.selectedId, newId)
         expectEqual(h.calls.claudeRuns.count, 1)
-        #expect(h.runner.starting.isEmpty)
+        #expect(h.runner.starter.starting.isEmpty)
     }
 
     // A click beside the dialog, and Esc, keep the prompt for the next dialog, also after a
@@ -255,14 +258,18 @@ struct NewSessionDialogTests {
         h.runner.runGlobal(.newSession)
         let model = try h.newSessionDialog()
         model.apply(.cwd("/p"))
+        model.apply(.name("fix-a"))
+        model.apply(.mode(.plan))
         model.apply(.prompt("a long prompt"))
         await model.submit()
         await h.settle()
-        #expect(h.runner.error != nil)
+        #expect(h.runner.messages.error != nil)
         h.runner.runGlobal(.newSession)
         let again = try h.newSessionDialog()
         expectEqual(again.form.prompt, "a long prompt")
-        again.apply(.cwd("/p"))
+        expectEqual(again.form.cwd, "/p")
+        expectEqual(again.form.name, "fix-a")
+        expectEqual(again.form.permissionMode, .plan)
         h.calls.answerClaude { _ in startedOutput }
         h.deps.lists.active = [Entry.running(newId, pid: 5151)]
         await again.submit()
@@ -270,6 +277,7 @@ struct NewSessionDialogTests {
         expectEqual(h.selection.selectedId, newId)
         h.runner.runGlobal(.newSession)
         try expectEqual(h.newSessionDialog().form.prompt, "")
+        #expect(try h.newSessionDialog().form.name != "fix-a")
         expectEqual(h.unsent.promptToShow(), "")
     }
 
@@ -283,7 +291,7 @@ struct NewSessionDialogTests {
         model.apply(.cwd("/p"))
         model.apply(.prompt("a long prompt"))
         await model.submit()
-        await waitUntil { h.runner.starting.first?.shortId != nil }
+        await waitUntil { h.runner.starter.starting.first?.shortId != nil }
         await h.unsent.saveNow()
         // A quit before the row shows.
         let next = await UnsentTextStore.open(
@@ -292,11 +300,35 @@ struct NewSessionDialogTests {
         expectEqual(next.promptToShow(), "")
         // The wait for the row runs out.
         await waitUntil {
-            if h.runner.error == nil { h.clock.advance(by: SessionActions.startTimeout) }
-            return h.runner.error != nil
+            if h.runner.messages.error == nil { h.clock.advance(by: SessionActions.startTimeout) }
+            return h.runner.messages.error != nil
         }
         h.runner.runGlobal(.newSession)
         try expectEqual(h.newSessionDialog().form.prompt, "")
+    }
+
+    // A session that isn't up in time can still come, and a second start would put two of them on
+    // one task. So its Starting row stays until it shows, and the error line says so.
+    @Test func aSlowStartKeepsItsStartingRowUntilTheSessionShows() async throws {
+        let h = try await ActionsHarness()
+        h.calls.answerClaude { _ in startedOutput }
+        h.runner.runGlobal(.newSession)
+        let model = try h.newSessionDialog()
+        model.apply(.cwd("/p"))
+        model.apply(.name("bifrost-test-n"))
+        await model.submit()
+        await waitUntil { h.runner.starter.starting.first?.shortId != nil }
+        await waitUntil {
+            if h.runner.messages.error == nil { h.clock.advance(by: SessionActions.startTimeout) }
+            return h.runner.messages.error != nil
+        }
+        expectEqual(
+            h.runner.messages.error,
+            SessionStarter.startFailedText(
+                name: "bifrost-test-n", .notStarted(shortId: "4cb23c30")))
+        expectEqual(h.runner.starter.starting.map(\.shortId), ["4cb23c30"])
+        await h.deps.show([Entry.running(newId, pid: 5151)])
+        #expect(await waitUntil { h.runner.starter.starting.isEmpty })
     }
 
     // A failed check of the start keeps the dialog open with the reason, and the fields are on
@@ -311,7 +343,7 @@ struct NewSessionDialogTests {
         #expect(h.dialogs.isOpen)
         #expect(!model.busy)
         expectEqual(model.reason, ActionRefusal.claudeNotFound.message)
-        #expect(h.runner.starting.isEmpty)
+        #expect(h.runner.starter.starting.isEmpty)
         model.cancel()
         #expect(!h.dialogs.isOpen)
     }

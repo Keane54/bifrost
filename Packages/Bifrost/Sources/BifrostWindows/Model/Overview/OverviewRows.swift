@@ -39,7 +39,9 @@ package struct SortSpec: Sendable, Equatable {
 package enum OverviewRows {
     package static func filter(_ rows: [SessionRow], _ filter: TabFilter) -> [SessionRow] {
         rows.filter { row in
-            filter.states.contains(row.state) && filter.kinds.contains(row.kind)
+            (filter.states.contains(row.state)
+                || row.endedUnexpectedly && filter.states.contains(.error))
+                && filter.kinds.contains(row.kind)
                 && (!filter.boxOnly || row.alert != .none)
                 && (!filter.watchedOnly || row.watch != nil)
         }
@@ -131,4 +133,10 @@ private enum SortKey {
             .orderedSame
         }
     }
+}
+
+extension SessionRow {
+    // It went away in the middle of a turn, and the user hasn't dismissed that yet. It's a parked
+    // session that says "Error", so the tabs that show errors show it too.
+    package var endedUnexpectedly: Bool { state == .parked && activity.state == .error }
 }

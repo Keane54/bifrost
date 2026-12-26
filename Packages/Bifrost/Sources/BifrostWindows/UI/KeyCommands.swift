@@ -45,15 +45,18 @@ public final class KeyCommands {
         self.overviews = overviews
         self.openChat = openChat
         self.menu = menu
+        overviews.model.run = { [weak self] in self?.run($0) }
     }
 
     // The command of a key slot. Esc and the dictation key do nothing here (see the header).
     package func run(_ slot: KeySlot) {
         // While another view owns the window (Fixed), the Overviews, stacks and named layouts are
         // hidden, so their keys do nothing (focusRows would focus a hidden view). Only the keys
-        // that pick a row have rows there too, in the sessions column.
+        // that pick a row, and the one that opens the next alert, have rows there too, in the
+        // sessions column.
         if layout.router != nil, Self.actsOnPanels(slot.command) {
             if case .selectRow(let row) = slot.command { pickInFixed(row) }
+            if slot == .openNextAlert { openNextAlert() }
             return
         }
         switch slot.command {
@@ -68,16 +71,21 @@ public final class KeyCommands {
         case .focusOverview: focusOverview()
         case .nextOverviewTab: stepOverviewTab(by: 1)
         case .prevOverviewTab: stepOverviewTab(by: -1)
+        case .toggleDetails: if let focused { overviews.model.toggleDetails(focused) }
         case .selectRow(let row): selectRow(row)
         case .selectPrev: stepRow(by: -1)
         case .selectNext: stepRow(by: 1)
+        case .open where overviews.model.spot != nil:
+            if let spot = overviews.model.spot { overviews.model.open(spot) }
+        case .nextAlert where slot == .openNextAlert: openNextAlert()
+        case .nextAlert: nextAlert()
+        case .showAgents: showAgents()
+        case .dismiss: overviews.model.dismiss()
         case .open:
-            if let id = selection.selectedId, selection.hasSelectedRow { open(id) }
+            if let id = keySession { open(id) }
         case .interrupt, .sendMessage, .runSlash, .rename, .showInfo, .copyId, .openProject,
             .openInTerminal, .takeControl, .resume, .setPriority, .stop, .delete:
-            if let id = selection.selectedId, selection.hasSelectedRow {
-                runSessionKey(slot.command, on: id)
-            }
+            if let id = keySession { runSessionKey(slot.command, on: id) }
         case .newSession: runGlobal(.newSession)
         case .resumeAll: runGlobal(.resumeAll)
         // The dictation key does nothing here: the input of the chat reads the hold key.
@@ -126,7 +134,8 @@ public final class KeyCommands {
     static func actsOnPanels(_ command: KeyCommand) -> Bool {
         switch command {
         case .focusOverview, .nextOverviewTab, .prevOverviewTab, .selectRow, .selectPrev,
-            .selectNext, .nextStackTab, .prevStackTab, .loadLayout, .saveLayout:
+            .selectNext, .nextStackTab, .prevStackTab, .loadLayout, .saveLayout, .nextAlert,
+            .showAgents, .dismiss, .toggleDetails:
             true
         case .newSession, .open, .sendMessage, .runSlash, .interrupt, .rename, .showInfo, .copyId,
             .openProject, .openInTerminal, .takeControl, .resume, .resumeAll, .setPriority,
@@ -203,7 +212,7 @@ public final class KeyCommands {
     // select-row.<n> selects the n-th row.
     private func selectRow(_ number: Int) {
         guard let rows = shownRows, rows.indices.contains(number - 1) else { return }
-        selection.selectedId = rows[number - 1]
+        overviews.model.select(.row(rows[number - 1]))
     }
 
     // In Fixed, select-row.<n> picks the n-th session of the column, as a click on it does.
@@ -216,23 +225,73 @@ public final class KeyCommands {
 
     // The next or the previous row. A step past the first or the last row does nothing. With no
     // selection, the next row is the first row and the previous row is the last (stepRow).
+    // The lines above the table come before the rows.
     private func stepRow(by step: Int) {
-        guard let rows = shownRows, let first = rows.first, let last = rows.last else { return }
-        guard let index = rows.firstIndex(where: { $0 == selection.selectedId }) else {
-            selection.selectedId = step > 0 ? first : last
+        guard let rows = shownRows else { return }
+        let model = overviews.model
+        let spots = model.top.spots + rows.map(OverviewSpot.row)
+        guard let first = spots.first, let last = spots.last else { return }
+        guard let selected = model.selectedSpot, let index = spots.firstIndex(of: selected) else {
+            model.select(step > 0 ? first : last)
             return
         }
         let next = index + step
-        if rows.indices.contains(next) { selection.selectedId = rows[next] }
+        if spots.indices.contains(next) { model.select(spots[next]) }
     }
 
-    // Open the chat of a row. Only an owned row that is not parked has a chat (the open action).
+    // The next thing that needs the user, with the keyboard in the rows, so Return opens it.
+    private func nextAlert() {
+        guard let panel = focused else { return }
+        overviews.model.selectNextAlert(panel)
+        overviews.focusRows(panel)
+    }
+
+    // The same from anywhere, and straight into the chat or the terminal of the session. In Fixed
+    // that's a pick in the sessions column, which says so too when there's nothing to go to.
+    private func openNextAlert() {
+        guard runner?.dialogs.isOpen != true else { return }
+        let alert = overviews.model.nextAlertToOpen()
+        if alert == .trust { return overviews.model.open(.trust) }
+        let next = alert?.session
+        if layout.router == nil {
+            if let next { open(next) }
+        } else if let next {
+            fixedSessions?.click(next)
+        } else {
+            runner?.messages.notify(OverviewModel.noAlerts)
+        }
+    }
+
+    // Somebody looked at the chat of the session.
+    func look(_ session: String) { overviews.model.look(session) }
+
+    // The events of a line of the recent activity, or the agents of a session.
+    private func showAgents() {
+        let model = overviews.model
+        switch model.selectedSpot {
+        case .recentSession(let session): model.toggleRecent(session)
+        case .ask(let session), .row(let session):
+            let row = model.sessions.rows.first { $0.sessionId == session }
+            if row?.activity.agents.isEmpty == false { model.showAgents(session) }
+        case .trust, .pulls, .recent, nil: break
+        }
+    }
+
+    // Open the chat of a row, or the terminal of one outside Bifrost. A parked row has neither.
     private func open(_ id: String) {
-        guard selection.ownedIds.contains(id) else { return }
-        openChat(id)
+        if selection.ownedIds.contains(id) { openChat(id) } else { overviews.model.open(.row(id)) }
     }
 
     // MARK: - The session keys
+
+    // The session that the session keys act on: the selected one, when it has a row. With the
+    // keyboard in an Overview, that Overview has to show it, as a key on a row that left the tab
+    // would stop a session nobody can see.
+    private var keySession: String? {
+        guard let id = selection.selectedId, selection.hasSelectedRow else { return nil }
+        if let panel = overviews.focusedPanel, !overviews.model.showsSelection(panel) { return nil }
+        return id
+    }
 
     // Run the action of a session key on the session of a row. The runner plans the action for
     // the row of now: an action that is off for the row plans none and does nothing. While a
@@ -275,8 +334,9 @@ public final class KeyCommands {
             return defaultApp().map { KeyAction(id: .openProject, arg: .app($0)) }
         case .newSession, .selectRow, .selectPrev, .selectNext, .focusOverview, .open,
             .resumeAll, .closePanel, .prevStackTab, .nextStackTab, .nextOverviewTab,
-            .prevOverviewTab, .loadLayout, .saveLayout, .eventLog, .usageHud, .openReviewWindow,
-            .settings, .toggleFullscreen, .escape, .dictation:
+            .prevOverviewTab, .toggleDetails, .loadLayout, .saveLayout, .eventLog, .usageHud,
+            .openReviewWindow, .settings, .toggleFullscreen, .escape, .dictation, .nextAlert,
+            .showAgents, .dismiss:
             return nil
         }
         return KeyAction(id: id, arg: nil)

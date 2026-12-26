@@ -164,7 +164,7 @@ extension ChecksClaim {
 package enum ChecksTexts {
     package static let label = "Checks incomplete"
     static let some = "Some checks couldn't run."
-    static let notTried = "The agent reported no checks for this fix."
+    static let notTried = "Huginn reported no checks for this fix."
     static let settings = "You can open a folder in Settings > Pull requests."
 
     static func missed(_ check: String, place: RefusedPlace?, home: String) -> String {
@@ -172,8 +172,8 @@ package enum ChecksTexts {
         let path = FolderRule.shown(place.path, home: home)
         let why =
             switch place.kind {
-            case .closed: "\(path) is closed to the agent"
-            case .written: "the agent can't write to \(path)"
+            case .closed: "\(path) is closed to Huginn"
+            case .written: "Huginn can't write to \(path)"
             case .secret: "\(path) always stays closed"
             }
         return "\"\(check)\" couldn't run, as \(why)."
@@ -193,7 +193,7 @@ package enum ChecksTexts {
 
     private static func why(_ tool: ClosedTool, _ home: String) -> String {
         "\(tool.name) is in \(FolderRule.shown(tool.folder, home: home)), which is closed to "
-            + "the agent"
+            + "Huginn"
     }
 
     // A folder was refused and the session didn't say so. nil when it ran no check.

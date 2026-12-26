@@ -1,6 +1,7 @@
 // The module group of a sample: the hosts and job CLIs Bifrost runs for modules, kept apart from
 // Bifrost's own use (docs/behaviour/health.md, "Performance").
 import BifrostFoundation
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -40,12 +41,12 @@ struct ModuleSamplesTests {
             read(at: 15, [(50, 120, 1.3), (51, 200, 2.6), (60, 320, 1.5)]), app: appPID,
             terminals: [], modules: modules)
         let use = try #require(history.newest?.use)
-        #expect(use.modules.memory == mb(640))
+        expectEqual(use.modules.memory, mb(640))
         // 0.3 s, 0.6 s and 1.5 s of CPU in 15 s.
         #expect(abs(use.modules.cpu - 16) < 0.000_001)
-        #expect(use.moduleCount == 2)
-        #expect(use.jobCount == 1)
-        #expect(use.largestModule == ModuleProcessUse(name: "Notes", memory: mb(200)))
+        expectEqual(use.moduleCount, 2)
+        expectEqual(use.jobCount, 1)
+        expectEqual(use.largestModule, ModuleProcessUse(name: "Notes", memory: mb(200)))
         #expect(use.showsModules)
     }
 
@@ -59,13 +60,13 @@ struct ModuleSamplesTests {
                 modules: [ideas])
         }
         let use = try #require(history.newest?.use)
-        #expect(use.modules == Use(memory: mb(2048), cpu: 300))
-        #expect(use.total == use.app + use.terminals)
-        #expect(HealthText.ok(use.total) == "Bifrost is using 300 MB RAM and 0% CPU.")
+        expectEqual(use.modules, Use(memory: mb(2048), cpu: 300))
+        expectEqual(use.total, use.app + use.terminals)
+        expectEqual(HealthText.ok(use.total), "Bifrost is using 300 MB RAM and 0% CPU.")
         let input = HealthInput(
             now: .seconds(135), wall: wall(2026, 12, 16, 9, 0), history: history)
         let reasons = HealthChecks.reasons(input, zone: utc)
         #expect(reasons.isEmpty)
-        #expect(HealthChecks.level(of: reasons, measured: input.hasFreshSample) == .ok)
+        expectEqual(HealthChecks.level(of: reasons, measured: input.hasFreshSample), .ok)
     }
 }

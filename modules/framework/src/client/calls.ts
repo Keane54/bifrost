@@ -2,7 +2,9 @@
 // its wire name, with only the args keys Bifrost takes, and rejects with a BifrostCallError when
 // the host or Bifrost turns it down. Bifrost checks every call and every cap again whatever the
 // module sends, so nothing here adds a power or relies on a check of its own.
+import { cleanText } from '../text.ts'
 import { bifrostDataCalls } from './generated/bifrost-data.ts'
+import type { DiscussCard } from './generated/discuss.ts'
 import { discussCalls } from './generated/discuss.ts'
 import { refusalCodes } from './generated/index.ts'
 import type { JobAnswer } from './generated/jobs.ts'
@@ -88,7 +90,11 @@ export class BifrostCallError extends Error {
   }
 }
 
-/** A module job, for `useModuleJob`'s `run` or `bifrost.job`. */
+/**
+ * A module job, for `useModuleJob`'s `run` or `bifrost.job`. The whole call can be 32 KiB as JSON
+ * (`limits.callArgsBytes`), and over that it's `call-too-large`. That's about 16,000 Cyrillic
+ * characters or 10,900 Chinese or Japanese ones, so cut or split a long text in those.
+ */
 export interface JobRequest {
   /** What to do, in 1 to 8,000 units (`limits.jobPrompt`). */
   readonly prompt: string
@@ -122,7 +128,25 @@ function args(given: Record<string, Json | undefined>): Record<string, Json> {
   for (const [key, value] of Object.entries(given)) {
     if (value !== undefined) sent[key] = value
   }
-  return sent
+  return mended(sent)
+}
+
+// The args with U+FFFD for each lone surrogate, as cleanText has it in a text that's drawn. Slicing
+// a text to a limit can leave half an emoji, which JSON.stringify writes as an escape Bifrost's
+// decoder refuses, and the whole call with it. An escaped backslash is matched as one, so a text
+// that only spells such an escape out stays as it is. What can't be JSON is left for the host to
+// turn down.
+function mended(sent: Record<string, Json>): Record<string, Json> {
+  let json: string
+  try {
+    json = JSON.stringify(sent)
+  } catch {
+    return sent
+  }
+  const whole = json.replace(/\\(ud[89a-f]..|.)/g, (found, what: string) =>
+    what.length > 1 ? '\u{FFFD}' : found,
+  )
+  return whole === json ? sent : JSON.parse(whole)
 }
 
 // Makes one call. The host is looked up each time, and anything that goes wrong, a missing host
@@ -175,6 +199,33 @@ function typedJob(made: (request: JobRequest) => Promise<JobAnswer>) {
   return job
 }
 
+// A text for what Bifrost shows, on one line or in lines, without what it would refuse the whole
+// call for, as cleanText has it in a text that's drawn. One from Slack can have a tab in it. What
+// isn't a string at all goes as it is, for Bifrost to turn down.
+const shown = (text: string, lines: boolean) =>
+  typeof text === 'string' ? cleanText(text, lines) : text
+
+// The generated notify with its texts cleaned. A body keeps its line breaks but takes no tabs.
+const cleanNotify =
+  (made: Notify['notify']): Notify['notify'] =>
+  (title, body) =>
+    made(
+      shown(title, false),
+      typeof body === 'string' ? cleanText(body, true).replaceAll('\t', ' ') : body,
+    )
+
+// The generated discuss with its texts cleaned. A card's text keeps line breaks and tabs.
+const cleanDiscuss =
+  (made: Discuss['discuss']): Discuss['discuss'] =>
+  (title, cards) => {
+    const clean = (card: DiscussCard) => ({
+      ...card,
+      label: shown(card.label, false),
+      text: shown(card.text, true),
+    })
+    return made(shown(title, false), Array.isArray(cards) ? cards.map(clean) : cards)
+  }
+
 // What each generated factory hands out.
 type BifrostData = ReturnType<typeof bifrostDataCalls>
 type Discuss = ReturnType<typeof discussCalls>
@@ -209,7 +260,7 @@ export function bifrostFor(read: Support): BifrostClient {
     // get gives the value stored under a key, or null, and set stores one, where null removes it.
     storage: storageCalls(call, read),
     // Needs notify. It resolves when Notifications are off in Settings too.
-    ...member(notifyCalls(call, read), 'notify'),
+    ...member(notifyCalls(call, read), 'notify', cleanNotify),
     // Needs read-sessions.
     ...member(bifrostData, 'sessions'),
     // Needs read-usage. null until Bifrost has read any usage.
@@ -219,7 +270,7 @@ export function bifrostFor(read: Support): BifrostClient {
     // Needs llm-jobs. A job waits for the user's Refresh unless the module also has llm-jobs-auto.
     ...member(jobsCalls(call, read), 'job', typedJob),
     // Needs discuss. It resolves as soon as Bifrost has the request, before the user answers.
-    ...member(discussCalls(call, read), 'discuss'),
+    ...member(discussCalls(call, read), 'discuss', cleanDiscuss),
     // Each needs slack-read and reads only the channels the user chose for the module, so any other
     // channel is refused with channel-not-chosen.
     slack: slackCalls(call, read),

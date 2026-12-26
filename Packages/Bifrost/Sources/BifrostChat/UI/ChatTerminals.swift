@@ -1,6 +1,8 @@
 // All chat terminals of the window and their lifecycle (docs/behaviour/chat.md, "The attach"). The
 // open chat panels of the layout decide which terminals exist. A move of a body in the canvas does
 // not start or end an attach, so a stack, a tab change, a minimise and a tear-out keep the attach.
+// A chat that stays hidden for half an hour lets go of it all the same (rest), and showing it is
+// its first open again.
 //
 // This object is the owner of each chat: it gives the attach check, the PTY manager, the session
 // input, the attach history of each session and the session size, and it holds the clock and the
@@ -44,7 +46,6 @@ import BifrostFoundation
 import BifrostLayout
 import BifrostLook
 import BifrostSessions
-import BifrostSettings
 import Observation
 
 // The parts of the dictation that the chats share: the service, the vim mode check of a hold and
@@ -117,6 +118,10 @@ public final class ChatTerminals: PanelBodiesPart {
     // True while Bifrost runs an action on the session, a Stop for example, which ends its attach.
     // The shell gives the action runner's answer.
     package var isActing: (_ sessionId: String) -> Bool = { _ in false }
+    // The number of the session lists that started so far, and the number of the newest one that
+    // the rows come from. The shell gives the ones of the registry service. With none given, the
+    // rows always count as new.
+    package var lists: () -> (started: Int, applied: Int) = { (0, 1) }
     // The listen of each terminal to the dictation service, by session ID.
     private var dictationListens: [String: Task<Void, Never>] = [:]
     #if DEBUG
@@ -137,6 +142,9 @@ public final class ChatTerminals: PanelBodiesPart {
     private var loaderTimers: [String: TimerSlot] = [:]
     private var shownWatches: [String: ShownWatch] = [:]
     private var watchCount = 0
+    // The timer of each hidden chat, and the chats that rest: open, with a body and no terminal.
+    private var restTimers: [String: TimerSlot] = [:]
+    private var resting: Set<String> = []
     // True when macOS asks for reduced motion. The band of a loader then does not move. A
     // test gives a fixed value.
     package var reduceMotion: () -> Bool = {
@@ -146,7 +154,7 @@ public final class ChatTerminals: PanelBodiesPart {
     private let rows: () -> [SessionRow]
     private var metrics = CanvasMetrics(interfaceScale: 100)
     private var font = ChatTerminalView.font(
-        Settings().terminalFont, metrics: CanvasMetrics(interfaceScale: 100))
+        .standard, metrics: CanvasMetrics(interfaceScale: 100))
     private lazy var watcher = SessionSizeWatcher<PTYView>(
         read: { [sizes] pid in await sizes.read(pid: pid) },
         pidOf: { [weak self] view in self?.pid(ofView: view) },
@@ -204,12 +212,10 @@ public final class ChatTerminals: PanelBodiesPart {
         let rows = self.rows()
         let openIds = openSessions.map(\.text)
         let open = Set(openIds)
-        for id in terminals.keys.sorted() where !open.contains(id) {
-            terminals.removeValue(forKey: id)?.dispose()
-            dictationListens.removeValue(forKey: id)?.cancel()
-            terminalEnded(id)
-        }
-        for session in openSessions where terminals[session.text] == nil {
+        followHidden(open.filter { next[$0]?.visible != true })
+        for id in terminals.keys.sorted() where !open.contains(id) { closeTerminal(id) }
+        for session in openSessions
+        where terminals[session.text] == nil && !resting.contains(session.text) {
             terminals[session.text] = makeTerminal(session)
             listen(session)
         }
@@ -271,12 +277,64 @@ public final class ChatTerminals: PanelBodiesPart {
     // child). The sessions continue. The next sync makes the terminals again, so the chats attach
     // again.
     public func detachAll() {
-        for id in terminals.keys.sorted() {
-            terminals.removeValue(forKey: id)?.dispose()
-            dictationListens.removeValue(forKey: id)?.cancel()
-            terminalEnded(id)
-        }
+        for id in terminals.keys.sorted() { closeTerminal(id) }
+        for timer in restTimers.values { timer.stop() }
+        restTimers = [:]
         views = [:]
+    }
+
+    private func closeTerminal(_ id: String) {
+        terminals.removeValue(forKey: id)?.dispose()
+        dictationListens.removeValue(forKey: id)?.cancel()
+        terminalEnded(id)
+    }
+
+    // MARK: - The rest of a hidden chat
+
+    // Each hidden chat keeps a claude attach and a terminal of tens of megabytes, so after this
+    // time it lets go of both. The session goes on, with whatever is typed in its prompt.
+    package static let restAfter = Duration.seconds(30 * 60)
+    // A chat that can't rest yet tries again after this time.
+    package static let restRetry = Duration.seconds(60)
+
+    #if DEBUG
+    // The task of the timer of a hidden chat, or nil. A test waits for it.
+    package func restTimer(_ sessionId: String) -> Task<Void, Never>? {
+        restTimers[sessionId]?.task
+    }
+    #endif
+
+    // The open chats that are hidden now. One that shows or closes forgets its timer and its rest.
+    private func followHidden(_ hidden: Set<String>) {
+        resting.formIntersection(hidden)
+        for id in restTimers.keys.sorted() where !hidden.contains(id) {
+            restTimers.removeValue(forKey: id)?.stop()
+        }
+        for id in hidden where restTimers[id] == nil && !resting.contains(id) {
+            startRestTimer(id, after: Self.restAfter)
+        }
+    }
+
+    private func startRestTimer(_ id: String, after wait: Duration) {
+        let timer = restTimers[id] ?? TimerSlot(clock: clock)
+        restTimers[id] = timer
+        timer.start(after: wait) { [weak self] in self?.rest(id) }
+    }
+
+    private func rest(_ id: String) {
+        guard mayRest(id) else { return startRestTimer(id, after: Self.restRetry) }
+        restTimers[id] = nil
+        resting.insert(id)
+        closeTerminal(id)
+    }
+
+    // A chat that ended keeps its line and its Reconnect button, and one that shows the agent view
+    // or a loader isn't done. A send can be typing through the attach of the chat, and would stop
+    // halfway without it.
+    private func mayRest(_ id: String) -> Bool {
+        guard let session = SessionID(id), let state = terminals[id]?.state else { return false }
+        return state.attached && !state.blocked && !loaders.shows(id)
+            && input?.isTyping(chat: session) != true
     }
 
     // MARK: - The Take control loader

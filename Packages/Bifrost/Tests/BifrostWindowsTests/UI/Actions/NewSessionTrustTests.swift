@@ -4,9 +4,9 @@
 // of the test home has the folder, as the real one does. The trust runs go to the fake spawner.
 import AppKit
 import BifrostChat
+import BifrostChatTestSupport
 import BifrostFoundation
 import BifrostLayout
-import BifrostReviews
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
@@ -35,20 +35,22 @@ private final class TrustSetup {
             try FileManager.default.createDirectory(
                 atPath: path, withIntermediateDirectories: true)
         }
-        let links = ReviewsPanelLinks()
+        let links = TrustPanelLinks()
         trust = TrustPanels(links: links, look: h.look, clock: ManualClock())
         trust.newSession = StartTrust(ptys: h.ptys, home: home)
         let (layout, opened) = (h.layout, opened)
-        links.openPanel = { [weak trust] panel in
+        links.openPanel = { [weak trust] panel, asked in
             opened.record(panel)
-            layout.apply(.open(panel))
+            trust?.keyboard.open(panel, in: layout, since: asked)
             _ = trust?.body(for: panel)
         }
         links.closePanel = { [weak trust] panel in
             layout.apply(.close(panel))
             trust?.releaseBody(for: panel)
         }
-        h.runner.askTrust = { [weak trust] in await trust?.ask($0) ?? false }
+        h.runner.starter.askTrust = { [weak trust] in
+            await trust?.ask($0, since: $1) ?? false
+        }
         let (file, folder) = (ClaudeJSON.file(home: home), project)
         h.calls.answerClaude { _ in
             let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
@@ -90,7 +92,7 @@ private final class TrustSetup {
     }
 
     var failed: String {
-        ActionRunner.startFailedText(name: "bifrost-test-n", .trust(dir: project))
+        SessionStarter.startFailedText(name: "bifrost-test-n", .trust(dir: project))
     }
 }
 
@@ -108,11 +110,12 @@ struct NewSessionTrustTests {
         await s.waitForTerminal()
         #expect(s.panelOpen)
         expectEqual(s.fixed.opened, (inFixed ? [.trust] : []))
-        let row = try #require(h.runner.starting.first)
+        let row = try #require(h.runner.starter.starting.first)
         expectEqual(row.refused?.path, s.project)
         expectEqual(CellContent.of(row, .state).text, CellContent.trustText)
         expectEqual(FixedSessionGroups.groups([], starting: [row]).map(\.group), [.needsYou])
-        #expect(h.runner.error == nil)
+        expectEqual(OverviewTop(rows: [], starting: [row]).spots, [.trust])
+        #expect(h.runner.messages.error == nil)
         expectEqual(h.calls.claudeRuns.count, 1)
         // A quit now would bring the prompt back.
         await h.unsent.saveNow()
@@ -127,8 +130,8 @@ struct NewSessionTrustTests {
         expectEqual(h.calls.claudeRuns.count, 2)
         expectEqual(Set(h.calls.claudeRuns).count, 1)
         expectEqual(h.selection.selectedId, newId)
-        #expect(h.runner.starting.isEmpty)
-        #expect(h.runner.error == nil)
+        #expect(h.runner.starter.starting.isEmpty)
+        #expect(h.runner.messages.error == nil)
         #expect(!s.panelOpen)
         expectEqual(h.spawner.fakes.map(\.signals), [[.hangup]])
         expectEqual(h.unsent.promptToShow(), "")
@@ -148,8 +151,8 @@ struct NewSessionTrustTests {
             s.trust.links.closePanel(.trust)
         }
         await h.settle()
-        expectEqual(h.runner.error, s.failed)
-        #expect(h.runner.starting.isEmpty)
+        expectEqual(h.runner.messages.error, s.failed)
+        #expect(h.runner.starter.starting.isEmpty)
         #expect(!s.panelOpen)
         expectEqual(s.opened.values, [.trust])
         expectEqual(h.calls.claudeRuns.count, 2)
@@ -172,8 +175,8 @@ struct NewSessionTrustTests {
         #expect(s.opened.values.isEmpty)
         expectEqual(s.h.calls.claudeRuns.count, 1)
         expectEqual(
-            s.h.runner.error,
-            ActionRunner.startFailedText(name: "bifrost-test-n", .homeFolder))
+            s.h.runner.messages.error,
+            SessionStarter.startFailedText(name: "bifrost-test-n", .homeFolder))
     }
 
     // One trust panel. While a repository of Reviews has it, a New session says so, and while a
@@ -187,7 +190,8 @@ struct NewSessionTrustTests {
         await h.settle()
         expectEqual(s.trust.repo, repo)
         expectEqual(
-            h.runner.error, ActionRunner.startFailedText(name: "bifrost-test-n", .trustOpen))
+            h.runner.messages.error,
+            SessionStarter.startFailedText(name: "bifrost-test-n", .trustOpen))
         s.trust.links.closePanel(.trust)
 
         try await s.start()
@@ -204,7 +208,7 @@ struct NewSessionTrustTests {
         second.apply(.prompt("another prompt"))
         await second.submit()
         expectEqual(second.reason, ActionRefusal.trustOpen.message)
-        expectEqual(h.runner.starting.map(\.name), ["bifrost-test-n"])
+        expectEqual(h.runner.starter.starting.map(\.name), ["bifrost-test-n"])
         h.dialogs.escape()
         s.trust.links.closePanel(.trust)
         await h.finish(first)
@@ -220,10 +224,10 @@ struct NewSessionTrustTests {
             prompt: "Look into it", worktree: false
         ).get()
         await #expect(throws: ActionRefusal.trust(dir: s.project)) {
-            try await s.h.runner.startAndOpen(spec)
+            try await s.h.runner.starter.startAndOpen(spec)
         }
         await #expect(throws: ActionRefusal.trust(dir: s.project)) {
-            try await s.h.runner.startSession(spec)
+            try await s.h.runner.starter.startSession(spec)
         }
         #expect(s.opened.values.isEmpty)
     }
@@ -246,7 +250,7 @@ struct NewSessionTrustTests {
             s.h.calls.answerClaude { _ in ExecResult(.exited(1), stderr: "boom") }
             try await s.start()
             await s.h.settle()
-            #expect(s.h.runner.error != nil)
+            #expect(s.h.runner.messages.error != nil)
             expectEqual((layout.layout.frame(of: .selectedItem) != nil), opens)
         }
     }

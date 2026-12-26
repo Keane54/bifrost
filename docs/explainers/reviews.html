@@ -98,8 +98,8 @@
 <div class="wrap">
 
 <h1>Reviews</h1>
-<p class="sub">Reviews watches GitHub for the pull requests that need you and hands Claude the parts that need
-judgement: a careful review of someone else's PR, or fixing and answering the comments on yours. Claude works in a
+<p class="sub">Reviews watches GitHub for the pull requests that need you and hands Huginn, its reviewer, the parts that need
+judgement: a careful review of someone else's PR, or fixing and answering the comments on yours. Huginn works in a
 locked-down session that can only read its input and write one result file. Bifrost's own code writes everything
 that reaches GitHub or git, through a small set of closed types that no other code can get round.</p>
 
@@ -120,7 +120,7 @@ that reaches GitHub or git, through a small set of closed types that no other co
   <div><b>The watcher</b>Every two minutes by default, one GraphQL read through the GitHub CLI (<code>gh</code>) fetches your
   review requests and your own PRs. Bifrost records what it saw in <code>~/.bifrost/reviews/state.json</code>,
   builds the rows of the two tabs, and flashes a request that's new.</div>
-  <div><b>The rounds</b>A click on Review, or new comments on your PR once you've allowed Claude to handle them,
+  <div><b>The rounds</b>A click on Review, or new comments on your PR once you've allowed Huginn to handle them,
   puts a <a class="g" href="#g-round">round</a> in the queue. Each round runs a Claude Code background session, a
   <a class="g" href="#g-prsession">PR session</a>, in Bifrost's own clone of the repository.</div>
   <div><b>The writes</b>The session only writes <code>result.json</code>. Bifrost checks it strictly, then keeps a review
@@ -204,13 +204,13 @@ after that, or when the author asks you again.</p>
 
 <div class="grid2">
   <div class="card go"><h3>What the rows are for</h3><p>For review lists the PRs where someone asked for your
-  review, with Review, Snooze, Approve or Claude's draft as the row allows. My PRs lists your own, with whether
-  Claude is waiting, working, needs your answer or failed. Reviewed keeps the PRs you've reviewed, grouped by
+  review, with Review, Snooze, Approve or Huginn's draft as the row allows. My PRs lists your own, with whether
+  Huginn is waiting, working, needs your answer or failed. Reviewed keeps the PRs you've reviewed, grouped by
   your verdict, and Closed the ones of those that merged or closed, both until you clear them. A right-click
   opens the Bifrost menu with only the items that fit the row.</p></div>
   <div class="card go"><h3>Refresh and the clones</h3><p>Refresh polls at once, and a Refresh during a poll
   runs one more when it ends. After each good poll Bifrost clones any repository it hasn't seen yet and reads
-  Claude Code's <a class="g" href="#g-trust">trust</a> of each clone, so the Trust needed strip can ask you
+  Claude Code's <a class="g" href="#g-trust">trust</a> of each clone, so the Requires trust strip can ask you
   before a round ever waits on it.</p></div>
 </div>
 
@@ -224,9 +224,9 @@ read.</p>
   <tr><th>What starts it</th><th>The round</th><th>Notes</th></tr>
   <tr><td>Review, or Try again on a failed review</td><td>A review round on someone else's PR</td><td>Never by
   itself, and never on a PR whose CI is failing</td></tr>
-  <tr><td>Address now, Address Copilot comments, or Try again</td><td>A request round on your PR</td><td>Takes the
+  <tr><td>Address comments, Address Copilot comments, or Try again</td><td>A request round on your PR</td><td>Takes the
   older and held items too</td></tr>
-  <tr><td>An answer or a pick in the Proposals panel, or Revise or Redo on a proposal</td><td>A
+  <tr><td>An answer or a pick in the PR Workspace, or Revise or Redo on a proposal</td><td>A
   request round on just the cards you sent back</td><td>Your answer or notes go into the round's input, and
   what comes back is a new proposal for you to check and apply</td></tr>
   <tr><td>A poll with new comments on your PR</td><td>A request round on the new work</td><td>Only while "Address
@@ -239,7 +239,7 @@ whatever it says.</p>
 
 <p>Before its session starts, a round makes sure the <a class="g" href="#g-clone">clone</a> exists and reads its
 <a class="g" href="#g-trust">trust</a> again. A clone Claude Code doesn't trust waits for your trust step in the
-Trust needed strip. The trust panel runs <code>claude</code> in the
+Requires trust strip. The trust panel runs <code>claude</code> in the
 clone so its own prompt appears in a terminal, and you answer it yourself: Bifrost never types into that terminal
 and never writes <code>~/.claude.json</code>.</p>
 
@@ -261,7 +261,8 @@ flags it starts with, which Claude Code itself enforces.</p>
     <div class="inner deep"><div class="t">.bifrost-io/&lt;number&gt;</div>the <a class="g" href="#g-input">input
     folder</a>, emptied for each round</div>
     <div class="inner deeper"><div class="t">input.json, full.diff, mode.md</div>what the session reads, with
-    the <a class="g" href="#g-token">token</a> of the round</div>
+    the <a class="g" href="#g-token">token</a> of the round and, for a review, what earlier ones found and your
+    rules for the repository</div>
     <div class="inner deeper"><div class="t">result.json</div>the one file the session writes for Bifrost</div>
   </div>
   <div class="arrow"><b>&larr;</b>reads and<br>writes only<br>these two</div>
@@ -288,7 +289,7 @@ its sandbox.</p>
 <p>Claude Code doesn't announce the end of a turn, so Bifrost works it out from what it can see: the
 session's row and the result file. It looks again whenever the row changes, whenever <code>result.json</code>
 changes on disk, and at the next deadline of the rule, with no polling. An idle row with a result that passes the
-round's check ends the turn at once. A half-written or broken file is no signal at all, and a red box (Claude
+round's check ends the turn at once. A half-written or broken file is no signal at all, and a red box (Huginn
 asking something) ends the round straight away, because a round's session must never need you. The time limits,
 30 minutes for the round and 120 seconds for a session that never starts working, are only fail-safes.</p>
 
@@ -346,8 +347,7 @@ only the field or the limit, never text from the file. The result must also hand
 leaves it alone, and nothing goes from Bifrost until you've submitted or deleted it.</p>
 
 <div class="grid2">
-  <div class="card win"><h3>After a review round</h3><p>The row shows Claude's suggestion: Draft ready, Changes
-  required or Approval recommended. In the review window you read what it found, add what you want to your draft or dismiss it, and
+  <div class="card win"><h3>After a review round</h3><p>The row shows Huginn's suggestion: Review ready, Suggests: Request changes or Suggests: Approve. In the review window you read what it found, add what you want to your draft or dismiss it, and
   sending it or approving needs your click (a <a class="g" href="#g-userclick">user click</a>), and each one reads the PR again first, so a second
   click never does anything twice.</p></div>
   <div class="card win"><h3>After a request round</h3><p>Bifrost commits only the files the result lists, with
@@ -402,8 +402,9 @@ a review round must leave its result on the Mac and write nothing at all.</p>
   <code>GitHubWrite</code>, <code>PollQuery</code>, <code>PollWire</code>), <code>Services/GitHub/</code>
   (<code>GHRunner</code>, <code>ReviewQueries</code>, <code>RequestQueries</code>, <code>DraftQueries</code>)</td></tr>
   <tr><td>git and the clones</td><td><code>Model/Git/</code> (<code>GitCommand</code>, <code>CommitFileRule</code>),
-  <code>Services/Git/RepoGit.swift</code>, <code>Services/RepoStore.swift</code>, <code>RepoSetup.swift</code>,
-  <code>TrustCheck.swift</code></td></tr>
+  <code>Services/Git/RepoGit.swift</code>, <code>Services/Copies/</code> (<code>RepoClones</code>,
+  <code>WorkingCopies</code>, <code>SavedCopies</code>, <code>RepoSetup</code>),
+  <code>BifrostSessions/Services/TrustCheck.swift</code></td></tr>
   <tr><td>The state and the watcher</td><td><code>Model/State/</code>, <code>Model/Rows/</code>,
   <code>Services/ReviewsStore.swift</code>, <code>ReviewsWatcher.swift</code></td></tr>
   <tr><td>The queue and the sessions</td><td><code>Services/ReviewQueue.swift</code>, <code>PRSessions.swift</code>,
@@ -413,9 +414,9 @@ a review round must leave its result on the Mac and write nothing at all.</p>
   <code>RequestRounds.swift</code>, <code>RequestRound.swift</code>, <code>RequestSessionTurn.swift</code>,
   <code>ConflictRounds.swift</code>, <code>ConflictRound.swift</code>, <code>CIRounds.swift</code>, <code>CIRound.swift</code>,
   <code>RoundWrites.swift</code>, <code>Pusher.swift</code>, <code>SignedPusher.swift</code></td></tr>
-  <tr><td>The clicks that write</td><td><code>Services/ApproveFlow.swift</code>, <code>DraftFlow.swift</code>,
-  <code>ProposalsFlow.swift</code>, <code>ProposalApply.swift</code></td></tr>
-  <tr><td>The panels</td><td><code>BifrostWindows/UI/Reviews/</code>, and <code>BifrostApp/UI/ShellReviews.swift</code>
+  <tr><td>The clicks that write</td><td><code>Services/ApproveFlow.swift</code>, <code>Submitter.swift</code>,
+  <code>ProposalsFlow.swift</code>, <code>ProposalApply.swift</code>, <code>ApplyChecks.swift</code></td></tr>
+  <tr><td>The panels</td><td><code>BifrostReviewsUI/</code>, and <code>BifrostApp/UI/ShellReviews.swift</code>
   (<code>ReviewsParts</code>, which joins them to the settings)</td></tr>
   <tr><td>The checks and the smoke test</td><td><code>scripts/check_forbidden.py</code>, <code>scripts/smoke.sh</code>,
   <code>scripts/fake-gh/gh</code>, <code>scripts/smoke-fixtures/reviews/</code></td></tr>
@@ -432,7 +433,7 @@ a review round must leave its result on the Mac and write nothing at all.</p>
   write has to be added to the type, where review and the checks see it.</dd>
   <dt id="g-consent">Consent</dt><dd><code>autoFixConsent</code>, <code>conflictConsent</code> and
   <code>ciConsent</code> in the state: each is true only after you turn on its setting ("Address comments on my PRs
-  automatically", "Resolve merge conflicts automatically" or "Fix failing CI automatically") in this app and
+  automatically", "Resolve merge conflicts automatically" or "Fix failed checks automatically") in this app and
   confirm. Without it, that work never starts by itself.</dd>
   <dt id="g-forbidden">Forbidden rules</dt><dd>The rules of <code>scripts/check_forbidden.py</code>
   (<code>github-write</code>, <code>github-never</code>, <code>git-push</code>, <code>user-click</code> and
@@ -443,7 +444,7 @@ a review round must leave its result on the Mac and write nothing at all.</p>
   <dt id="g-outbox">Outbox</dt><dd>The list of a request round's writes, in order, kept in the state with each one
   marked as waiting, sending or done, so a quit or a crash never sends one twice.</dd>
   <dt id="g-pending">Pending review</dt><dd>A GitHub review that hasn't been submitted yet. Only its author can see
-  it, which is why Claude's review lands as one.</dd>
+  it, which is why Huginn's review lands as one.</dd>
   <dt id="g-prsession">PR session</dt><dd>The Claude Code background session of a round: a review session for
   someone else's PR, or a request session for yours.</dd>
   <dt id="g-lock">Reviews lock</dt><dd>An exclusive lock on <code>~/.bifrost/reviews/.lock</code>, held from the open

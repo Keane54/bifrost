@@ -56,16 +56,16 @@ struct PermissionChoiceTests {
                 rig.host, tag: "v\(version)", files: moduleBytes(version, entries: entries))
             let update = rig.updating()
             approval = try await allow(rig, choice)
-            #expect(approval.refused == [.readUsage])
+            expectEqual(approval.refused, [.readUsage])
             #expect(await ended(update) == nil)
             grants = rig.core.record("demo").grants
             let restored = !choice.restored.isEmpty
-            #expect(grants.removed == (restored ? [] : [.readUsage]), "\(version)")
-            #expect(grants.allowed.contains(.readUsage) == restored, "\(version)")
+            expectEqual(grants.removed, (restored ? [] : [.readUsage]), "\(version)")
+            expectEqual(grants.allowed.contains(.readUsage), restored, "\(version)")
             #expect(grants.allowed.contains(.discuss))
         }
         await rig.installed.waitForWrites()
-        #expect(await rig.savedGrants("demo") == [.notify, .readUsage, .discuss, .openLinks])
+        await expectEqual(rig.savedGrants("demo"), [.notify, .readUsage, .discuss, .openLinks])
     }
 
     // Turning one the module holds off in an update's approval takes it away as the switch in
@@ -78,7 +78,7 @@ struct PermissionChoiceTests {
         let install = rig.installing(try demo("1.2.0", [usageEntry]))
         _ = try await allow(rig)
         #expect(await ended(install) == nil)
-        #expect(rig.core.record("demo").grants.allowed == [.readUsage])
+        expectEqual(rig.core.record("demo").grants.allowed, [.readUsage])
         let next = moduleBytes("1.3.0", entries: [usageEntry, sessionsEntry])
         try scriptRelease(rig.host, tag: "v1.3.0", files: next)
         let update = rig.updating()
@@ -86,7 +86,7 @@ struct PermissionChoiceTests {
         #expect(await ended(update) == nil)
         let grants = rig.core.record("demo").grants
         #expect(grants.allowed == [.readSessions] && grants.removed == [.readUsage])
-        #expect(hearing.heard.filter { $0.hasPrefix("revoked") } == ["revoked read-usage demo"])
+        expectEqual(hearing.heard.filter { $0.hasPrefix("revoked") }, ["revoked read-usage demo"])
     }
 
     // It's taken away as the user answers, so it holds when the update or the Go back never goes
@@ -106,16 +106,16 @@ struct PermissionChoiceTests {
         try scriptRelease(rig.host, tag: "v1.3.0", files: next)
         if goingBack { #expect(await rig.answering(rig.updating()) == nil) }
         let version = rig.demo?.current.version.text
-        #expect(version == (goingBack ? "1.3.0" : "1.2.0"))
-        #expect(rig.core.record("demo").grants.allowed == [.readUsage])
+        expectEqual(version, (goingBack ? "1.3.0" : "1.2.0"))
+        expectEqual(rig.core.record("demo").grants.allowed, [.readUsage])
         await rig.core.waitForWrites()
 
         saves.failAgain()
         let change = goingBack ? rig.goingBack() : rig.updating()
         let approval = try await allow(rig, PermissionChoice(declined: [.readUsage]))
         #expect(approval.switches.contains(.readUsage))
-        #expect(await ended(change) == .couldntSave)
-        #expect(rig.demo?.current.version.text == version)
+        await expectEqual(ended(change), .couldntSave)
+        expectEqual(rig.demo?.current.version.text, version)
         let grants = rig.core.record("demo").grants
         #expect(grants.allowed.isEmpty && grants.removed == [.readUsage])
         await rig.core.waitForWrites()
@@ -138,16 +138,16 @@ struct PermissionChoiceTests {
         let dropped: Set<ModulePermission> =
             permission == .jobs ? [.jobs, .jobsAuto] : [permission]
         let all = try entry(ModulePermission.allCases)
-        core.listed = { $0 == "demo" ? all : nil }
+        core.lists.list(all)
         core.allow(all)
         // The picker an Allow of slack-read puts up, which only a lost slack-read takes away.
-        #expect(core.desk.held == 1)
+        expectEqual(core.desk.held, 1)
         let hearing = HearingService()
         core.listener = hearing
         core.allow(try entry(ModulePermission.allCases.filter { !dropped.contains($0) }))
-        #expect(
-            hearing.heard == dropped.sorted().map { "revoked \($0.rawValue) demo" })
-        #expect(core.desk.held == (permission == .slackRead ? 0 : 1))
+        expectEqual(
+            hearing.heard, dropped.sorted().map { "revoked \($0.rawValue) demo" })
+        expectEqual(core.desk.held, (permission == .slackRead ? 0 : 1))
         #expect(core.record("demo").grants.allowed.isDisjoint(with: dropped))
         #expect(core.record("demo").grants.removed.isEmpty)
     }

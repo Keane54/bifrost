@@ -139,10 +139,6 @@ package struct WriterInput: Sendable, Equatable {
         var fields: [String: JSONValue] = [
             "id": .string(name), "area": text(piece.area), "kind": .string(piece.kind.rawValue),
         ]
-        if piece.kind == .said {
-            fields["said"] = text(piece.said)
-            return .object(fields)
-        }
         fields["what"] = .string(piece.what)
         fields["why"] = text(piece.why)
         fields["told_before"] = .int(piece.toldBefore)

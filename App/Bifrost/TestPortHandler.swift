@@ -17,7 +17,7 @@
 //   of the Watchlist (null while it is in no frame), the PR line of each Show Info panel, the
 //   Reviews panel (reviews: the rows of both tabs with pr, tab, flash, paused, state and the
 //   step of a round that runs, the consent of the automatic rounds and the problem line), the
-//   status of Live details (live: plugin, modCurrent, oldInstall, listening, liveSessions,
+//   status of Live details (live: plugin, modCurrent, listening, liveSessions,
 //   claudeVersion, versionOk, error) and of the skills (skills: plugin, folderCurrent, the names
 //   of the skills, error) as Settings has them, or null before their first read, and the rows of
 //   the session list (sessions: id, state, pid, listed), the release notes dialog (releaseNotes:
@@ -50,31 +50,33 @@
 // - resume: run the session command Resume on the row of the session. A refusal gives its text
 //   as the error.
 // - action: run a session action or a global action through the action runner, and answer its
-//   dialogs (Shell.runTestAction). The answer comes at the end of the run: ok, or the reason
-//   when the action is off, a dialog did not save or start, or the run did not end in time.
+//   dialogs (ShellTestPort.runTestAction). The answer comes at the end of the run: ok, or the
+//   reason when the action is off, a dialog did not save or start, or the run did not end in time.
 // - send: type the text into the session, as the send box does. The answer comes at the end of
 //   the send: ok, or the reason of the refusal.
 // - releaseNotes: open the release notes dialog, as the Release notes button of Updates in Settings
 //   does.
 // - daily: Refresh of the Daily update (the answer comes at once, and the state shows the run),
 //   or Mark as sent of an area. With no service, or no tab for the area, the error says why.
-// - reviews: a click on Review or Pause of the row of a PR in the Reviews panel, as its button
-//   does (Shell.runReviewsTest). The answer comes at once, and the state shows the result. A PR
+// - reviews: a click on Review or Pause of the row of a PR in the Reviews panel, as its button does
+//   (ShellTestPort.runReviewsTest). The answer comes at once, and the state shows the result. A PR
 //   with no row, or a row that does not offer the item now, gives an error.
-// - review-window: open the review window at a pull request and a tab (Shell.openTestReview). The
-//   answer comes at once. The state's reviewWindow has the counts of the groups, the pull request,
-//   the tab, the number of files and conversations, and what couldn't be read, or null while the
-//   window is closed (Shell.reviewWindowState). Only with a test home.
+// - review-window: open the review window at a pull request and a tab
+//   (ShellTestPort.openTestReview). The answer comes at once. The state's reviewWindow has the
+//   counts of the groups, the pull request, the tab, the number of files and conversations, and
+//   what couldn't be read, or null while the window is closed (ShellTestPort.reviewWindowState).
+//   Only with a test home.
 // - quit: quit the app after the answer went to the client, as the Quit item does.
 //
 // The screenshot copy's ops and state only work with a test home (TestPortRequest.needsTestHome),
 // and the shell runs each one as the user's own press would:
 // - settings-section, window-size and frame open Settings at a page, size the window and move
-//   a panel's frame (Shell.openTestSection, sizeTestWindow and setTestFrame).
+//   a panel's frame (ShellTestPort.openTestSection, sizeTestWindow and setTestFrame).
 // - module-install installs from a folder with no picker and answers once Heimdall's panel asks
-//   (Shell.installTestModule).
+//   (ShellTestPort.installTestModule).
 // - heimdall presses Allow, Save or Cancel in Heimdall's panel or ticks channels in its picker
-//   (Shell.runHeimdallTest), and slack connects or disconnects Slack (Shell.runSlackTest).
+//   (ShellTestPort.runHeimdallTest), and slack connects or disconnects Slack
+//   (ShellTestPort.runSlackTest).
 // - state also gives windowNumber, heimdall and slack (TestPortMessage.testHomeFields).
 #if DEBUG
 import AppKit
@@ -94,6 +96,8 @@ final class TestPortHandler {
     static let fakeClaudeKey = "BifrostFakeClaude"
 
     private let shell: Shell
+    // What the shell has for the port alone.
+    private let port: ShellTestPort
     // The test home of the app, or nil. The port exists only with a test home.
     private let testHome: URL?
     // The path of the fake claude from the env, or nil. A bench run needs it.
@@ -103,6 +107,7 @@ final class TestPortHandler {
 
     init(shell: Shell, testHome: URL?, fakeClaude: String?) {
         self.shell = shell
+        port = ShellTestPort(shell)
         self.testHome = testHome
         self.fakeClaude = fakeClaude
     }
@@ -116,8 +121,8 @@ final class TestPortHandler {
             shell.layout.apply(.open(panel))
             return ["ok": true]
         case .overview(let panel, let column):
-            do throws(Shell.OverviewSortRefusal) {
-                try shell.sortOverview(panel, by: column)
+            do throws(ShellTestPort.OverviewSortRefusal) {
+                try port.sortOverview(panel, by: column)
             } catch {
                 return ["error": .string(error.message)]
             }
@@ -131,40 +136,40 @@ final class TestPortHandler {
         case .bench(let request):
             return startBench(request)
         case .setting(let patch):
-            guard let reason = await shell.changeSettings(patch) else { return ["ok": true] }
+            guard let reason = await port.changeSettings(patch) else { return ["ok": true] }
             return ["error": .string(reason)]
         case .live(let action):
-            return answer(await shell.runPluginAction(action, skills: false))
+            return answer(await port.runPluginAction(action, skills: false))
         case .skills(let action):
-            return answer(await shell.runPluginAction(action, skills: true))
+            return answer(await port.runPluginAction(action, skills: true))
         case .resume(let sessionId):
-            return answer(await shell.resumeSession(sessionId))
+            return answer(await port.resumeSession(sessionId))
         case .action(let action):
-            return answer(await shell.runTestAction(action))
+            return answer(await port.runTestAction(action))
         case .send(let session, let text):
-            return answer(await shell.sendTestText(session, text))
+            return answer(await port.sendTestText(session, text))
         case .releaseNotes:
             return answer(
                 shell.openReleaseNotes()
                     ? nil : "the release notes dialog did not open: no source, or a dialog shows")
         case .daily(let action):
-            return answer(shell.runDailyTest(action))
+            return answer(port.runDailyTest(action))
         case .reviews(let action, let pr):
-            return answer(shell.runReviewsTest(action, pr: pr))
+            return answer(port.runReviewsTest(action, pr: pr))
         case .settingsSection(let section):
-            return answer(shell.openTestSection(section))
+            return answer(port.openTestSection(section))
         case .windowSize(let width, let height):
-            return answer(shell.sizeTestWindow(width: width, height: height))
+            return answer(port.sizeTestWindow(width: width, height: height))
         case .frame(let panel, let rect):
-            return answer(shell.setTestFrame(panel, rect))
+            return answer(port.setTestFrame(panel, rect))
         case .moduleInstall(let folder):
-            return answer(await shell.installTestModule(folder))
+            return answer(await port.installTestModule(folder))
         case .heimdall(let action):
-            return answer(shell.runHeimdallTest(action))
+            return answer(port.runHeimdallTest(action))
         case .slack(let action):
-            return answer(shell.runSlackTest(action))
+            return answer(port.runSlackTest(action))
         case .reviewWindow(let pr, let tab):
-            return answer(shell.openTestReview(pr, tab: tab))
+            return answer(port.openTestReview(pr, tab: tab))
         case .quit:
             return ["ok": true]
         }
@@ -215,16 +220,16 @@ final class TestPortHandler {
         ]
         let fields: [String: JSONValue] = [
             "frames": .array(frames), "chats": .array(chats), "microphone": microphone,
-            "window": windowState(), "bench": benchState(), "overviews": shell.overviewsState,
-            "import": shell.importState, "settings": shell.settingsState, "menuKeys": menuKeys(),
-            "events": shell.eventsState, "usage": shell.usageState,
-            "watchlist": shell.watchlistState, "showInfo": shell.showInfoState,
-            "reviews": shell.reviewsState, "reviewWindow": shell.reviewWindowState,
-            "live": shell.liveDetailsState, "skills": shell.skillsPluginState,
-            "sessions": shell.sessionsState, "releaseNotes": shell.releaseNotesState,
-            "dailyUpdate": shell.dailyUpdateState, "performance": shell.performanceState,
+            "window": windowState(), "bench": benchState(), "overviews": port.overviewsState,
+            "import": port.importState, "settings": port.settingsState, "menuKeys": menuKeys(),
+            "events": port.eventsState, "usage": port.usageState,
+            "watchlist": port.watchlistState, "showInfo": port.showInfoState,
+            "reviews": port.reviewsState, "reviewWindow": port.reviewWindowState,
+            "live": port.liveDetailsState, "skills": port.skillsPluginState,
+            "sessions": port.sessionsState, "releaseNotes": port.releaseNotesState,
+            "dailyUpdate": port.dailyUpdateState, "performance": port.performanceState,
         ]
-        let extra = shell.actionsState.merging(await shell.testHomeState(testHome: testHome)) {
+        let extra = port.actionsState.merging(await port.testHomeState(testHome: testHome)) {
             first, _ in first
         }
         return .object(fields.merging(extra) { first, _ in first })
@@ -261,7 +266,7 @@ final class TestPortHandler {
         return [
             "visible": .bool(window.isVisible && window.occlusionState.contains(.visible)),
             "main": .bool(main), "space": .bool(window.isOnActiveSpace),
-            "background": .string(shell.backgroundPhase),
+            "background": .string(port.backgroundPhase),
         ]
     }
 
@@ -298,13 +303,13 @@ final class TestPortHandler {
             case .done, .failed: break
             }
         }
-        guard let testHome, let ptys = shell.ptys, let fakeClaude,
+        guard let testHome, let ptys = port.ptys, let fakeClaude,
             let runner = BenchRunner(
                 testHome: testHome, claudePath: ptys.claudePath, fakeClaudePath: fakeClaude)
         else { return ["error": "the bench needs a test home and the fake claude"] }
         let output = testHome.appending(path: "bench").appending(path: "\(request.name).jsonl")
         bench = (runner, request.name)
-        let stage = shell.benchStage()
+        let stage = port.benchStage()
         Task {
             await runner.run(
                 BenchPlan(request.plan), chats: request.chats, variant: request.variant,

@@ -52,6 +52,11 @@ package struct SideBarDot: Sendable, Equatable {
     }
 }
 
+// What the Layouts popover asks before it does it, with the name of the layout.
+package enum LayoutQuestion: Equatable, Sendable {
+    case replace(String), delete(String)
+}
+
 @MainActor
 @Observable
 public final class SideBarModel {
@@ -64,8 +69,13 @@ public final class SideBarModel {
     // The names of the saved layouts, in the order of the file. The store is observable, so a
     // view that reads the names follows each change.
     package var layoutNames: [String] { store.state.layouts.map(\.name) }
-    // True while the Layouts popover shows.
-    package var popoverOpen = false
+    // True while the Layouts popover shows. Its question goes with it.
+    package var popoverOpen = false {
+        didSet { layoutQuestion = nil }
+    }
+    package private(set) var layoutQuestion: LayoutQuestion?
+    // The arrangement from before the last load, until the app quits.
+    package private(set) var previousLayout: LayoutSnapshot?
     // Each request for the focus of the name field adds one (Cmd+Option+S).
     package var popoverFocusRequest = 0
     // The Interface scale in percent and the panel transparency in percent. The side bar scales
@@ -184,13 +194,43 @@ public final class SideBarModel {
         return result
     }
 
+    // Save from the popover. A name that a layout has asks first, and the same call again
+    // replaces that layout. nil while it asks.
+    package func askToSave(_ name: String) -> LayoutSaveResult? {
+        let trimmed = name.trimmed()
+        if layoutNames.contains(trimmed), layoutQuestion != .replace(trimmed) {
+            layoutQuestion = .replace(trimmed)
+            return nil
+        }
+        layoutQuestion = nil
+        return saveLayout(name)
+    }
+
+    package func askToDelete(_ name: String) { layoutQuestion = .delete(name) }
+
+    package func dropLayoutQuestion() { layoutQuestion = nil }
+
     // Load the layout with the name. A name that is not in the list changes nothing.
     package func loadLayout(_ name: String) {
         guard let item = store.state.layouts.first(where: { $0.name == name }) else { return }
-        layout.apply(.load(item.snapshot))
+        load(item.snapshot)
+    }
+
+    // Go back to the arrangement from before the last load. A second call swaps them again.
+    package func loadPreviousLayout() {
+        if let previousLayout { load(previousLayout) }
+    }
+
+    private func load(_ snapshot: LayoutSnapshot) {
+        layoutQuestion = nil
+        let before = layout.layout.snapshot
+        layout.apply(.load(snapshot))
+        // Loading the same layout again, or any while Fixed has the window, replaces nothing.
+        if layout.layout.snapshot != before { previousLayout = before }
     }
 
     package func deleteLayout(_ name: String) {
+        layoutQuestion = nil
         store.change { $0.deleteLayout(name) }
     }
 

@@ -3,6 +3,7 @@
 // in the notice line or the error line. The session commands run on fake deps (ActionsHarness):
 // no test runs a program, opens an app or signals a process.
 import AppKit
+import BifrostChatTestSupport
 import BifrostFoundation
 import BifrostLayout
 import BifrostSessions
@@ -24,8 +25,8 @@ struct ActionRunnerTests {
         h.runner.run(.takeControl, s1)
         #expect(h.runner.lastTask == nil)
         #expect(!h.dialogs.isOpen)
-        #expect(h.runner.notice == nil)
-        #expect(h.runner.error == nil)
+        #expect(h.runner.messages.notice == nil)
+        #expect(h.runner.messages.error == nil)
         #expect(h.calls.all.isEmpty)
     }
 
@@ -39,19 +40,19 @@ struct ActionRunnerTests {
         h.calls.holdGit(gate)
         h.runner.run(.delete, s1)
         await gate.waitUntilHolding()
-        expectEqual(h.runner.notice, ActionRunner.checkingNotice)
+        expectEqual(h.runner.messages.notice, ActionRunner.checkingNotice)
         #expect(!h.dialogs.isOpen)
         // The session runs an action from the start of the check.
         #expect(h.runner.context(s1).running)
         gate.openAll()
         let model = try await h.confirmation()
-        #expect(h.runner.notice == nil)
+        #expect(h.runner.messages.notice == nil)
         let check = WorktreeCheck(
             branch: "worktree-w1", changedFiles: 1, unmergedCommits: 2, worktree: wt,
             head: headCommit)
         let row = try #require(h.row(s1))
         expectEqual(model.text, Confirm.text(.delete(.checked(check)), row))
-        #expect(model.text.body.hasPrefix("This session has 2 commits that are not merged"))
+        #expect(model.text.body.hasPrefix("2 commits that are not merged"))
         expectEqual(model.text.confirmAgain, "Delete anyway")
         #expect(model.showsOpenFolder)
         // Open worktree opens the worktree in Finder, and the dialog stays.
@@ -64,6 +65,38 @@ struct ActionRunnerTests {
         #expect(h.calls.claudeRuns.isEmpty)
     }
 
+    // The row can be a poll behind. So a Stop that wouldn't ask reads the list first, and a turn
+    // that has just begun doesn't end without a question.
+    @Test func aStopReadsTheListBeforeItStopsWithNoQuestion() async throws {
+        let h = try await ActionsHarness(active: [Entry.running(s1)])
+        h.deps.lists.active = [Entry.running(s1, status: .busy)]
+        h.runner.run(.stop, s1)
+        let model = try await h.confirmation()
+        try expectEqual(model.text, Confirm.text(.stop, #require(h.row(s1))))
+        #expect(h.calls.claudeRuns.isEmpty)
+        model.cancel()
+        await h.settle()
+        #expect(h.calls.claudeRuns.isEmpty)
+        #expect(h.runner.messages.error == nil)
+    }
+
+    // A session that goes while its check runs has nothing left to delete, so nothing asks.
+    @Test func deleteAsksNothingOnceTheSessionIsGone() async throws {
+        let h = try await ActionsHarness(active: [Entry.running(s1, cwd: wt), Entry.running(s2)])
+        let gate = TestGate()
+        defer { gate.openAll() }
+        h.calls.answerGit(worktreeGit)
+        h.calls.holdGit(gate)
+        h.runner.run(.delete, s1)
+        await gate.waitUntilHolding()
+        await h.deps.show([Entry.running(s2)]) { rows in !rows.contains { $0.sessionId == s1 } }
+        gate.openAll()
+        await h.settle()
+        #expect(!h.dialogs.isOpen)
+        #expect(h.runner.messages.error == nil)
+        #expect(h.calls.claudeRuns.isEmpty)
+    }
+
     // A confirmation cannot open while another dialog shows: the action does not run, and the
     // notice line says why.
     @Test func aSecondDialogGivesTheBusyNotice() async throws {
@@ -72,7 +105,7 @@ struct ActionRunnerTests {
         #expect(h.dialogs.isOpen)
         h.runner.run(.stop, s1)
         await h.settle()
-        expectEqual(h.runner.notice, ActionRunner.busyNotice)
+        expectEqual(h.runner.messages.notice, ActionMessages.busyNotice)
         #expect(h.calls.claudeRuns.isEmpty)
         guard case .rename = h.dialogs.dialog else {
             Issue.record("The Rename dialog went.")
@@ -90,14 +123,14 @@ struct ActionRunnerTests {
         let h = try await ActionsHarness(active: [Entry.running(s1)])
         h.runner.run(.rename, s1)
         h.runner.run(.rename, s1)
-        expectEqual(h.runner.notice, ActionRunner.busyNotice)
-        let timer = try #require(h.runner.noticeTimer)
+        expectEqual(h.runner.messages.notice, ActionMessages.busyNotice)
+        let timer = try #require(h.runner.messages.noticeTimer)
         h.clock.advance(by: .milliseconds(4999))
         await Task.yield()
-        expectEqual(h.runner.notice, ActionRunner.busyNotice)
+        expectEqual(h.runner.messages.notice, ActionMessages.busyNotice)
         h.clock.advance(by: .milliseconds(1))
         await h.finish(timer)
-        #expect(h.runner.notice == nil)
+        #expect(h.runner.messages.notice == nil)
     }
 
     // While a Delete runs, its notice stays. A new notice waits, then shows after the end of the
@@ -111,14 +144,14 @@ struct ActionRunnerTests {
         let delete = try #require(h.runner.lastTask)
         try await h.confirmation().pressConfirm()
         await gate.waitUntilHolding()
-        expectEqual(h.runner.notice, ActionRunner.deletingNotice)
+        expectEqual(h.runner.messages.notice, ActionMessages.deletingNotice)
         h.runner.run(.rename, s2)
         h.runner.run(.rename, s2)
-        expectEqual(h.runner.notice, ActionRunner.deletingNotice)
+        expectEqual(h.runner.messages.notice, ActionMessages.deletingNotice)
         gate.openAll()
         await h.finish(delete)
         #expect(h.row(s1) == nil)
-        expectEqual(h.runner.notice, ActionRunner.busyNotice)
+        expectEqual(h.runner.messages.notice, ActionMessages.busyNotice)
     }
 
     // Take control selects the row and opens its chat with the loader before the command. A
@@ -139,7 +172,7 @@ struct ActionRunnerTests {
         // The transcript folder of the test has no messages, so Take control stops there.
         expectEqual(h.loaderSteps, ["start \(s3)", "stop \(s3)"])
         #expect(!h.chatOpen(s3))
-        expectEqual(h.runner.error, ActionRefusal.noMessages.message)
+        expectEqual(h.runner.messages.error, ActionRefusal.noMessages.message)
         #expect(h.calls.signals.isEmpty)
     }
 
@@ -213,7 +246,7 @@ struct ActionRunnerTests {
         model.pressConfirm()
         await h.settle()
         #expect(h.row(s1) == nil)
-        #expect(h.runner.error != nil)
+        #expect(h.runner.messages.error != nil)
         #expect(!h.chatOpen(s1))
         #expect(h.selection.selectedId == nil)
     }
@@ -243,7 +276,7 @@ struct ActionRunnerTests {
         try await h.confirmation().pressConfirm()
         await h.settle()
         #expect(h.row(s1) != nil)
-        expectEqual(h.runner.error, ActionRefusal.claudeReported("boom").message)
+        expectEqual(h.runner.messages.error, ActionRefusal.claudeReported("boom").message)
         #expect(h.chatOpen(s1))
     }
 
@@ -261,7 +294,7 @@ struct ActionRunnerTests {
         #expect(h.chatOpen(s1))
         await h.deps.show([]) { $0.first?.state == .parked }
         await h.finish(stop)
-        #expect(h.runner.error == nil)
+        #expect(h.runner.messages.error == nil)
         #expect(!h.chatOpen(s1))
         #expect(h.chatOpen(s2))
         expectEqual(h.selection.selectedId, s1)
@@ -274,7 +307,7 @@ struct ActionRunnerTests {
         h.layout.openChat(s1)
         h.runner.run(.stop, s1)
         await h.settle()
-        expectEqual(h.runner.error, ActionRefusal.claudeReported("boom").message)
+        expectEqual(h.runner.messages.error, ActionRefusal.claudeReported("boom").message)
         #expect(h.chatOpen(s1))
     }
 
@@ -292,14 +325,14 @@ struct ActionRunnerTests {
         let h = try await ActionsHarness(active: [Entry.running(s1, pid: nil)])
         h.runner.run(.interrupt, s1)
         await h.drive(try #require(h.runner.lastTask))
-        expectEqual(h.runner.error, InputRefusal.noPid.message)
+        expectEqual(h.runner.messages.error, InputRefusal.noPid.message)
         #expect(h.typed.isEmpty)
         // An error stays until closeError.
         h.clock.advance(by: .seconds(60))
         await Task.yield()
-        expectEqual(h.runner.error, InputRefusal.noPid.message)
-        h.runner.closeError()
-        #expect(h.runner.error == nil)
+        expectEqual(h.runner.messages.error, InputRefusal.noPid.message)
+        h.runner.messages.closeError()
+        #expect(h.runner.messages.error == nil)
     }
 
     // The runner links the Overviews: a right-click on a row shows the row menu of the model on
@@ -327,6 +360,27 @@ struct ActionRunnerTests {
         #expect(h.chatOpen(s1))
     }
 
+    // The answer is there to read in the terminal, so the box goes.
+    @Test func openInTerminalIsALook() async throws {
+        let h = try await ActionsHarness(active: [Entry.running(s1, status: .busy)])
+        // Ghostty opens a session through the clipboard, so this runs no program.
+        h.values.apps = [
+            InstalledApp(app: ProjectApp(id: .ghostty, label: "Ghostty"), path: "/G.app")
+        ]
+        let overviews = OverviewModel(
+            store: h.store, sessions: h.list, selection: h.selection, layout: h.layout,
+            clock: ManualClock(), now: { Date(timeIntervalSince1970: 0) })
+        h.runner.attach(overviews, menu: MenuDriver().menu)
+        h.deps.lists.active = [Entry.running(s1)]
+        await h.deps.poll()
+        expectEqual(h.row(s1)?.alert.colour, .yellow)
+        h.runner.run(.openInTerminal, s1)
+        await h.settle()
+        #expect(h.runner.messages.error == nil)
+        expectEqual(h.row(s1)?.alert, SessionAlert.none)
+        withExtendedLifetime(overviews) {}
+    }
+
     // Run slash command with a command of the submenu plans a send, and the runner sends it with
     // its own send: the command reaches the session and the history.
     @Test func aSendPlanUsesTheSendOfTheRunner() async throws {
@@ -337,7 +391,79 @@ struct ActionRunnerTests {
         await h.drive(send)
         #expect(h.typed.contains("/context"))
         expectEqual(h.runner.history.recentSlash, ["/context"])
-        #expect(h.runner.error == nil)
+        #expect(h.runner.messages.error == nil)
+    }
+
+    // Nothing showed that Compact was on its way, and a second click ran it once more.
+    @Test func aSecondClickOnCompactSendsNothing() async throws {
+        let h = try await ActionsHarness(active: [Entry.running(s1)])
+        try await h.quietChat(s1, shortId: short1)
+        h.runner.run(.compact, s1)
+        let send = try #require(h.runner.lastTask)
+        expectEqual(h.runner.messages.notice, SendBoxModel.sendingLine)
+        h.runner.run(.compact, s1)
+        #expect(h.runner.lastTask == send)
+        await h.drive(send)
+        expectEqual(h.typed.components(separatedBy: "/compact").count, 2)
+        #expect(h.runner.messages.notice == nil)
+        // It's off its way, so a click runs it again.
+        h.runner.run(.compact, s1)
+        #expect(h.runner.lastTask != send)
+        await h.drive(try #require(h.runner.lastTask))
+        expectEqual(h.typed.components(separatedBy: "/compact").count, 3)
+    }
+
+    // A failure with nothing in view that has the error line opens Selected Item. An Overview has
+    // the line, and in Fixed the sessions column does.
+    @Test(arguments: [nil, "overview:1", "fixed"])
+    func aFailureNeverStaysOutOfSight(shown: String?) async throws {
+        let h = try await ActionsHarness(active: [Entry.running(s1, pid: nil)])
+        h.layout.openChat(s1)
+        let router = FakeLayoutRouter(takes: false, shownChat: SessionID(s1))
+        if shown == "fixed" {
+            h.layout.router = router
+        } else if let shown {
+            h.layout.apply(.open(panel(shown)))
+        }
+        h.runner.run(.compact, s1)
+        await h.drive(try #require(h.runner.lastTask))
+        #expect(h.runner.messages.error != nil)
+        let opened = h.layout.layout.frame(of: .selectedItem) != nil
+        expectEqual(opened, shown == nil)
+    }
+
+    // The session went while its send failed, so only the name from before can say which it was.
+    @Test func aFailedSendNamesASessionThatWent() async throws {
+        let h = try await ActionsHarness(active: [Entry.running(s1), Entry.running(s2)])
+        try h.runner.setAlias(s1, "fix-a")
+        let gate = TestGate()
+        defer { gate.openAll() }
+        h.spawner.holdNext(gate)
+        h.runner.run(.compact, s1)
+        let send = try #require(h.runner.lastTask)
+        await gate.waitUntilHolding()
+        await h.deps.show([Entry.running(s2)]) { rows in !rows.contains { $0.sessionId == s1 } }
+        gate.openAll()
+        await h.drive(send)
+        expectEqual(h.runner.messages.error?.hasPrefix("Message to fix-a: "), true)
+    }
+
+    // The text about unsent messages that couldn't be read stays under whatever fails after it.
+    @Test func theLineAboutMissingTextsStaysUntilItIsClosed() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let file = folder.url.appending(path: "unsent-text.json")
+        try Data("no JSON".utf8).write(to: file)
+        let h = try await ActionsHarness(
+            active: [Entry.running(s1, pid: nil)], unsentFile: file)
+        let missing = try #require(h.unsent.problem)
+        expectEqual(h.runner.messages.error, missing)
+        h.runner.messages.showError("Another one.", asked: nil)
+        expectEqual(h.runner.messages.error, "\(missing)\nAnother one.")
+        h.runner.messages.showError("A third.", asked: nil)
+        expectEqual(h.runner.messages.error, "\(missing)\nA third.")
+        h.runner.messages.closeError()
+        #expect(h.runner.messages.error == nil)
     }
 
     // A slash command from the row menu fails with no Selected Item panel in front: the Overview
@@ -372,7 +498,7 @@ struct ActionRunnerTests {
         await waitUntil { !body.errorLine.isHidden }
         body.errorLine.closeButton.performClick(nil)
         await waitUntil { body.errorLine.isHidden }
-        #expect(h.runner.error == nil)
+        #expect(h.runner.messages.error == nil)
     }
 
     // Send message selects the row, opens the Selected Item panel and then focuses its send box
@@ -434,7 +560,7 @@ struct ActionRunnerTests {
         try await h.confirmation().cancel()
         await h.finish(first)
         #expect(!h.runner.context(s1).running)
-        #expect(h.runner.notice == nil)
+        #expect(h.runner.messages.notice == nil)
     }
 
     // A Delete in a folder that another session shares asks with the shared text and runs no
@@ -447,7 +573,7 @@ struct ActionRunnerTests {
         #expect(h.runner.context(s1).folderShared)
         h.runner.run(.delete, s1)
         let shared = try await h.confirmation()
-        #expect(shared.text.body.hasPrefix("Another session still uses this folder"))
+        #expect(shared.text.body.hasPrefix("The folder is kept, another session uses it."))
         #expect(h.calls.all.isEmpty)
         await h.deps.show([Entry.running(s1, cwd: wt)]) { $0.count == 1 }
         shared.pressConfirm()
@@ -496,7 +622,7 @@ struct ActionRunnerTests {
         try Data("{ no".utf8).write(to: file)
         let h = try await ActionsHarness(unsentFile: file)
         let problem = try #require(h.unsent.problem)
-        expectEqual(h.runner.error, problem)
+        expectEqual(h.runner.messages.error, problem)
         await h.unsent.saveNow()
     }
 
@@ -516,7 +642,7 @@ struct ActionRunnerTests {
         h.calls.answerGit(gitOfWorktree(head: String(repeating: "c", count: 40), changed: false))
         model.pressConfirm()
         await h.settle()
-        expectEqual(h.runner.error, ActionRefusal.worktreeChanged.message)
+        expectEqual(h.runner.messages.error, ActionRefusal.worktreeChanged.message)
         expectEqual(h.calls.claudeRuns, [["rm", short1.text]])
         #expect(h.row(s1) != nil)
     }
@@ -542,7 +668,7 @@ struct ActionRunnerTests {
         await h.clock.waitForSleepers(5)
         h.clock.advance(by: SessionActions.resumeSettle)
         await h.settle()
-        #expect(h.runner.error == nil)
+        #expect(h.runner.messages.error == nil)
         expectEqual(h.loaderSteps, ["start \(s3)", "finish \(s3)"])
         #expect(h.chatOpen(s3))
         expectEqual(h.selection.selectedId, s3)
@@ -561,7 +687,7 @@ struct ActionRunnerTests {
             rows.contains { $0.sessionId == s1 && $0.kind == .owned && $0.pid == 6161 }
         }
         await h.settle()
-        #expect(h.runner.error == nil)
+        #expect(h.runner.messages.error == nil)
         #expect(h.chatOpen(s1))
         h.runner.runGlobal(.resumeAll)
         await waitUntil { h.calls.claudeRuns.count == 2 }
@@ -569,7 +695,7 @@ struct ActionRunnerTests {
             rows.contains { $0.sessionId == s2 && $0.kind == .owned && $0.pid == 7171 }
         }
         await h.settle()
-        expectEqual(h.runner.notice, "Resumed 1 session.")
+        expectEqual(h.runner.messages.notice, "Resumed 1 session.")
         expectEqual(h.calls.claudeRuns.last?.contains(s2), true)
         #expect(!h.chatOpen(s2))
     }
@@ -589,7 +715,8 @@ struct ActionRunnerTests {
         await h.settle()
         expectEqual(h.loaderSteps, ["start \(s3)", "stop \(s3)"])
         #expect(!h.chatOpen(s3))
-        expectEqual(h.runner.error, ActionRefusal.cancelled.message)
+        #expect(h.layout.layout.frame(of: .selectedItem) == nil)
+        expectEqual(h.runner.messages.error, ActionRefusal.cancelled.message)
         #expect(h.calls.signals.isEmpty)
     }
 
@@ -604,12 +731,12 @@ struct ActionRunnerTests {
         h.deps.lists.holdActive()
         h.runner.run(.resume, s1)
         await waitUntil { h.deps.lists.heldReads == 1 }
-        expectEqual(h.runner.notice, "Checking sessions...")
+        expectEqual(h.runner.messages.notice, "Checking sessions...")
         h.deps.lists.active = [Entry.running(s1, pid: nil, status: .unknown)]
         h.deps.lists.releaseActive()
         await h.settle()
-        #expect(h.runner.notice == nil)
-        expectEqual(h.runner.error, ActionRefusal.notParked.message)
+        #expect(h.runner.messages.notice == nil)
+        expectEqual(h.runner.messages.error, ActionRefusal.notParked.message)
         #expect(h.calls.claudeRuns.isEmpty)
     }
 
@@ -621,9 +748,9 @@ struct ActionRunnerTests {
         h.deps.lists.activeFailure = .commandFailed(detail: "boom")
         h.runner.runGlobal(.resumeAll)
         await h.settle()
-        #expect(h.runner.notice == nil)
+        #expect(h.runner.messages.notice == nil)
         expectEqual(
-            h.runner.error,
+            h.runner.messages.error,
             "bifrost-test-s: Bifrost couldn't check that this session has stopped, "
                 + "because Claude Code ran into a problem. Try again in a moment.")
         #expect(h.calls.claudeRuns.isEmpty)
@@ -646,18 +773,20 @@ struct ActionRunnerTests {
         expectEqual(ActionModel.state(.stop, h.row(s1), ctx), .off(ActionReasons.running))
         expectEqual(ActionModel.state(.handOver, h.row(s1), ctx), .off(ActionReasons.running))
         _ = try #require(await h.typedRequest())
-        expectEqual(h.runner.notice, "Writing the hand-over note...")
+        expectEqual(h.runner.messages.notice, "Writing the hand-over note...")
         await h.deps.show([]) { $0.isEmpty }
         await h.settle()
         #expect(!h.runner.isRunning(s1))
-        expectEqual(h.runner.error, HandOverFailure.stopped.message)
-        #expect(h.runner.notice == nil)
+        expectEqual(h.runner.messages.error, HandOverFailure.stopped.message)
+        #expect(h.runner.messages.notice == nil)
         #expect(h.calls.claudeRuns.isEmpty)
     }
 
     // After a good hand-over, the chat of the old session shows the new session, the new row is
-    // selected, the old session parks, and the notice names the new session.
-    @Test func aGoodHandOverSelectsTheNewRow() async throws {
+    // selected, the old session parks, and the notice names the new session. Somebody who selected
+    // another session meanwhile keeps that one.
+    @Test(arguments: [false, true])
+    func aGoodHandOverSelectsTheNewRow(wentElsewhere: Bool) async throws {
         let projects = try transcripts(s1)
         defer { projects.remove() }
         let h = try await ActionsHarness(
@@ -667,8 +796,11 @@ struct ActionRunnerTests {
         }
         try await h.quietChat(s1, shortId: short1)
         h.layout.openChat(s1)
+        h.selection.selectedId = s1
         h.runner.run(.handOver, s1)
         let id = try #require(await h.typedRequest())
+        if wentElsewhere { h.selection.selectedId = s2 }
+        h.unsent.setMessage(s1, "not sent yet")
         let handle = try FileHandle(forWritingTo: projects.url.appending(path: "-p/\(s1).jsonl"))
         try handle.seekToEnd()
         let reply = HandOverLines.request(id) + HandOverLines.reply("n") + HandOverLines.turnEnd
@@ -686,11 +818,14 @@ struct ActionRunnerTests {
         }
         await h.deps.show([started])
         await h.settle()
-        expectEqual(h.selection.selectedId, newId)
+        expectEqual(h.selection.selectedId, wentElsewhere ? s2 : newId)
         #expect(h.chatOpen(newId))
         #expect(!h.chatOpen(s1))
-        expectEqual(h.runner.notice, "Handed over to bifrost-test-s (2).")
-        #expect(h.runner.error == nil)
+        // The unsent message goes along, or the box of the new session would look empty.
+        expectEqual(h.unsent.message(newId), "not sent yet")
+        expectEqual(h.unsent.message(s1), "")
+        expectEqual(h.runner.messages.notice, "Handed over to bifrost-test-s (2).")
+        #expect(h.runner.messages.error == nil)
         #expect(!h.runner.isRunning(s1))
     }
 
@@ -717,7 +852,7 @@ struct ActionRunnerTests {
         await h.deps.show([Entry.running(s1, status: .busy), started])
         await h.settle()
         expectEqual(h.selection.selectedId, newId)
-        expectEqual(h.runner.error, ParkRefusal.busy.message)
+        expectEqual(h.runner.messages.error, ParkRefusal.busy.message)
         #expect(!h.calls.claudeRuns.contains { $0.first == "stop" })
         expectEqual(h.row(s1)?.state, .working)
         #expect(!h.runner.isRunning(s1))
@@ -734,7 +869,7 @@ struct ActionRunnerTests {
             prompt: "Look into it", worktree: false
         ).get()
         let launched = Recorder<String>()
-        let start = Task { try await h.runner.startAndOpen(spec) { launched.record($0) } }
+        let start = Task { try await h.runner.starter.startAndOpen(spec) { launched.record($0) } }
         await waitUntil { launched.values == ["4cb23c30"] }
         expectEqual(launched.values, ["4cb23c30"])
         #expect(h.selection.selectedId == nil)
@@ -745,7 +880,7 @@ struct ActionRunnerTests {
         expectEqual(h.selection.selectedId, newId)
         #expect(h.chatOpen(newId))
         #expect(h.runner.history.recentDirs.isEmpty)
-        #expect(h.runner.starting.isEmpty)
+        #expect(h.runner.starter.starting.isEmpty)
     }
 
     // Text that can't be saved shows in the error line, until the user closes it or a save works.
@@ -755,10 +890,10 @@ struct ActionRunnerTests {
         try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
         h.unsent.setMessage(s1, "one")
         await h.unsent.saveNow()
-        #expect(h.runner.error != nil)
-        expectEqual(h.runner.error, h.unsent.saveProblem)
-        h.runner.closeError()
-        #expect(h.runner.error == nil)
+        #expect(h.runner.messages.error != nil)
+        expectEqual(h.runner.messages.error, h.unsent.saveProblem)
+        h.runner.messages.closeError()
+        #expect(h.runner.messages.error == nil)
     }
 
     // A startAndOpen that fails once claude --bg has ended well, after the launch or with a short
@@ -772,7 +907,7 @@ struct ActionRunnerTests {
         func attempt(_ h: ActionsHarness) async -> ActionRefusal? {
             let start = Task { () -> ActionRefusal? in
                 do throws(ActionRefusal) {
-                    _ = try await h.runner.startAndOpen(spec)
+                    _ = try await h.runner.starter.startAndOpen(spec)
                     return nil
                 } catch {
                     return error
@@ -791,19 +926,20 @@ struct ActionRunnerTests {
         h.calls.answerClaude { _ in startedOutput }
         let late = ActionRefusal.notStarted(shortId: "4cb23c30")
         await expectEqual(attempt(h), late)
-        expectEqual(h.runner.error, ActionRunner.startFailedText(name: "bifrost-test-n", late))
+        let lateText = SessionStarter.startFailedText(name: "bifrost-test-n", late)
+        expectEqual(h.runner.messages.error, lateText)
         #expect(h.selection.selectedId == nil)
         #expect(!h.chatOpen(newId))
 
         let noId = try await ActionsHarness(active: [Entry.running(s1)])
         noId.calls.answerClaude { _ in ExecResult(.exited(0), stdout: "started\n") }
         await expectEqual(attempt(noId), .startGaveNoId)
-        let noIdText = ActionRunner.startFailedText(name: "bifrost-test-n", .startGaveNoId)
-        expectEqual(noId.runner.error, noIdText)
+        let noIdText = SessionStarter.startFailedText(name: "bifrost-test-n", .startGaveNoId)
+        expectEqual(noId.runner.messages.error, noIdText)
 
         let refused = try await ActionsHarness(active: [Entry.running(s1)])
         refused.calls.answerClaude { _ in ExecResult(.exited(1), stderr: "boom") }
         await expectEqual(attempt(refused), .claudeReported("boom"))
-        #expect(refused.runner.error == nil)
+        #expect(refused.runner.messages.error == nil)
     }
 }

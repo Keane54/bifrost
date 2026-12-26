@@ -1,5 +1,5 @@
+import BifrostFoundation
 import BifrostModuleHostCore
-import BifrostSessions
 import Observation
 import Synchronization
 
@@ -30,7 +30,8 @@ package struct JobPolicy: Sendable, Equatable {
 // starts, so usedToday and usedTodayInAll hold every job that's started today. When a job is
 // asked for, the module's own waiting jobs count against its cap too, but only started jobs count
 // against the cap for all modules, so one module's queue can't hold every other module's room,
-// and start checks both caps again before a job takes its place.
+// and start checks both caps again before a job takes its place. One that has nothing to run it
+// ends there and never counts.
 @MainActor
 @Observable
 package final class ModuleJobs {
@@ -62,16 +63,19 @@ package final class ModuleJobs {
     private let limits: CallLimits
     private let clock: any Clock<Duration>
     private let policy: @MainActor (String) -> JobPolicy?
+    private let refusal: @MainActor (String) -> CallRefusal?
     private let count: @MainActor (String) -> Void
     private let run:
         @Sendable (JobRequest, String, ModelChoice) async -> Result<WireValue, CallRefusal>
 
-    // policy gives nil for a module the queue shouldn't know, which refuses its jobs. count
-    // records that one of the module's jobs started, in the module's count and the count for all
-    // modules before it returns, and run runs a job with the model it's given.
+    // policy gives nil for a module the queue shouldn't know, which refuses its jobs. refusal gives
+    // what ends a job whose turn has come while there's nothing to run it with. count records that
+    // one of the module's jobs started, in the module's count and the count for all modules before
+    // it returns, and run runs a job with the model it's given.
     package init(
         limits: CallLimits, clock: any Clock<Duration>,
         policy: @escaping @MainActor (String) -> JobPolicy?,
+        refusal: @escaping @MainActor (String) -> CallRefusal? = { _ in nil },
         count: @escaping @MainActor (String) -> Void,
         run: @escaping @Sendable (JobRequest, String, ModelChoice) async
             -> Result<WireValue, CallRefusal>
@@ -79,6 +83,7 @@ package final class ModuleJobs {
         self.limits = limits
         self.clock = clock
         self.policy = policy
+        self.refusal = refusal
         self.count = count
         self.run = run
     }
@@ -211,6 +216,7 @@ package final class ModuleJobs {
             return end(id, .bifrostJobCapReached)
         }
         guard policy.auto || job.clicked else { return update(id) { $0.ready = false } }
+        if let refusal = refusal(job.module) { return end(id, refusal) }
         // A caller that's gone has already settled the wake, and its submit would drop the job.
         guard job.wake.settle(.started) else { return drop(id) }
         timers.removeValue(forKey: id)?.cancel()

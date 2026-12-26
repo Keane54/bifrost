@@ -41,10 +41,9 @@ package struct LiveSection: View {
         let status = live.status
         let state = live.liveState
         let showsSteps = state.showsSteps && live.notice == .notInstalled
-        let steps = showsSteps ? status.map(LiveRules.steps) : nil
+        let steps = showsSteps && status != nil ? LiveRules.steps : nil
         let notes = [
-            LiveRules.oldInstallNote(status), LiveRules.liveVersionNote(status),
-            state.changed ? LiveTexts.reloadNote : nil,
+            LiveRules.liveVersionNote(status), state.changed ? LiveTexts.reloadNote : nil,
         ]
         return PluginContent(
             stateLine: live.notice.stateLine,
@@ -126,14 +125,14 @@ struct PluginBlock: View {
         model.live.cancelInstall(part)
     }
 
-    // True when the button is off: while the section is busy, and Remove with no confirm dialog.
+    // True when the button is off: while a section is busy, and Remove with no confirm dialog.
     static func isOff(_ model: SettingsModel, _ part: LiveModel.Part, _ id: LiveActionID) -> Bool {
-        model.live.isBusy(part) || (id == .remove && model.links.confirm == nil)
+        model.live.isBusy || (id == .remove && model.links.confirm == nil)
     }
 
     var body: some View {
         let style = PanelStyle(model)
-        let busy = model.live.isBusy(part)
+        let busy = model.live.isBusy
         VStack(alignment: .leading, spacing: 0) {
             Text(content.stateLine)
                 .foregroundStyle(SettingsLook.label)

@@ -67,7 +67,7 @@ struct ModuleHubFolderWatchTests {
         let hub = rig.hub
         #expect(!poll.isRunning)
 
-        #expect(await hub.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
+        #expect(await hub.dev.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
         #expect(poll.isRunning)
         rig.calls.developerMode = false
         hub.setDeveloperMode(false)
@@ -128,14 +128,14 @@ struct ModuleHubFolderWatchTests {
             #expect(await waitUntil { watcher.count(record) > records })
             #expect(await watcher.catchUp())
             await watch.settle()
-            #expect(watch.reloads == number + 1)
-            #expect(watch.lastCode == FakeModuleHost.codeLine(build.code))
+            expectEqual(watch.reloads, number + 1)
+            expectEqual(watch.lastCode, FakeModuleHost.codeLine(build.code))
         }
 
         let (ticks, names) = (poll.ticks, watcher.names.count)
         #expect(await waitUntil { poll.ticks >= ticks + 2 })
-        #expect(watcher.names.count == names)
-        #expect(rig.hub.reloadTimers["ideas"]?.isPending != true)
-        #expect(watch.outcome == PublicationOutcome(reloads: 3, mixed: 0, refused: 0))
+        expectEqual(watcher.names.count, names)
+        #expect(rig.hub.dev.reloadTimers["ideas"]?.isPending != true)
+        expectEqual(watch.outcome, PublicationOutcome(reloads: 3, mixed: 0, refused: 0))
     }
 }

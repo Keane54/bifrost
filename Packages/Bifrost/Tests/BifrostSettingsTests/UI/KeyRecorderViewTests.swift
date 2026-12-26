@@ -69,13 +69,13 @@ struct KeyRecorderViewTests {
     // It takes the focus only while it records.
     @Test func theRecorderHasTheMarkAndTakesTheFocusWhileItRecords() {
         let p = Parts()
-        #expect(p.recorder.identifier == FocusMark.keyRecorder)
+        expectEqual(p.recorder.identifier, FocusMark.keyRecorder)
         #expect(!p.recorder.acceptsFirstResponder)
         p.recorder.begin()
         #expect(p.recorder.acceptsFirstResponder)
         #expect(p.recorder.isRecording)
         #expect(p.window.firstResponder === p.recorder)
-        #expect(KeyFocus(p.window.firstResponder, in: p.window).zone == .modal)
+        expectEqual(KeyFocus(p.window.firstResponder, in: p.window).zone, .modal)
     }
 
     // Each key down goes to onKey with its place and its modifiers, and no key goes on to the
@@ -88,10 +88,10 @@ struct KeyRecorderViewTests {
         p.press("Enter")
         p.press("Space")
         p.press("1", [.shift])
-        #expect(p.keys == ["Alt+O", "Shift+Tab", "Enter", "Space", "Shift+1"])
+        expectEqual(p.keys, ["Alt+O", "Shift+Tab", "Enter", "Space", "Shift+1"])
         #expect(p.content.keys.isEmpty)
         #expect(p.recorder.isRecording)
-        #expect(p.ends == 0)
+        expectEqual(p.ends, 0)
     }
 
     // The recorder takes each key equivalent while it records, before the menu: Cmd+W,
@@ -103,10 +103,10 @@ struct KeyRecorderViewTests {
         #expect(p.keyEquivalent("w", [.meta]))
         #expect(p.keyEquivalent("f", [.ctrl, .meta]))
         #expect(p.keyEquivalent("q", [.meta]))
-        #expect(p.keys == ["Mod+W", "Mod+Control+F", "Mod+Q"])
+        expectEqual(p.keys, ["Mod+W", "Mod+Control+F", "Mod+Q"])
         p.recorder.cancel()
         #expect(!p.keyEquivalent("w", [.meta]))
-        #expect(p.keys.count == 3)
+        expectEqual(p.keys.count, 3)
     }
 
     // A key repeat is not a new key.
@@ -129,7 +129,7 @@ struct KeyRecorderViewTests {
             p.appPress(id, mods)
             #expect(p.keys.isEmpty, "\(id)")
             #expect(!p.recorder.isRecording, "\(id)")
-            #expect(p.ends == 1, "\(id)")
+            expectEqual(p.ends, 1, "\(id)")
             // The recorder gives up the focus, so the Bifrost keys act again.
             #expect(p.window.firstResponder === p.window, "\(id)")
             #expect(p.content.keys.isEmpty, "\(id)")
@@ -137,7 +137,7 @@ struct KeyRecorderViewTests {
         let p = Parts()
         p.recorder.begin()
         p.press("Backspace", [.shift])
-        #expect(p.keys == ["Shift+Backspace"])
+        expectEqual(p.keys, ["Shift+Backspace"])
         #expect(p.recorder.isRecording)
     }
 
@@ -145,19 +145,19 @@ struct KeyRecorderViewTests {
     @Test func cancelEndsTheRecordingOneTime() {
         let p = Parts()
         p.recorder.cancel()
-        #expect(p.ends == 0)
+        expectEqual(p.ends, 0)
         p.recorder.begin()
         p.recorder.begin()
-        #expect(p.ends == 0)
+        expectEqual(p.ends, 0)
         p.recorder.cancel()
         p.recorder.cancel()
-        #expect(p.ends == 1)
+        expectEqual(p.ends, 1)
         #expect(p.window.firstResponder === p.window)
         // Without a recording, a key goes on to the next responder.
         #expect(p.window.makeFirstResponder(p.other))
         p.press("k")
         #expect(p.keys.isEmpty)
-        #expect(p.other.keys == ["k"])
+        expectEqual(p.other.keys, ["k"])
     }
 
     // Closing Settings takes the recorder out of the window, and closing the window ends it too.
@@ -166,12 +166,12 @@ struct KeyRecorderViewTests {
         settings.recorder.begin()
         settings.recorder.removeFromSuperview()
         #expect(!settings.recorder.isRecording)
-        #expect(settings.ends == 1)
+        expectEqual(settings.ends, 1)
         let window = Parts()
         window.recorder.begin()
         window.window.close()
         #expect(!window.recorder.isRecording)
-        #expect(window.ends == 1)
+        expectEqual(window.ends, 1)
     }
 
     // A move of the focus to another view, and a window that stops being the key window, end
@@ -181,14 +181,14 @@ struct KeyRecorderViewTests {
         focus.recorder.begin()
         #expect(focus.window.makeFirstResponder(focus.other))
         #expect(!focus.recorder.isRecording)
-        #expect(focus.ends == 1)
+        expectEqual(focus.ends, 1)
         #expect(focus.window.firstResponder === focus.other)
         let blur = Parts()
         blur.recorder.begin()
         let resign = NSWindow.didResignKeyNotification
         NotificationCenter.default.post(name: resign, object: blur.window)
         #expect(!blur.recorder.isRecording)
-        #expect(blur.ends == 1)
+        expectEqual(blur.ends, 1)
         // The notification of another window does not end a recording.
         let other = Parts()
         other.recorder.begin()
@@ -209,7 +209,7 @@ struct KeyRecorderViewTests {
         #expect(p.window.firstResponder === p.recorder)
         section.isHidden = true
         #expect(!p.recorder.isRecording)
-        #expect(p.ends == 1)
+        expectEqual(p.ends, 1)
         #expect(p.window.firstResponder !== p.recorder)
     }
 
@@ -220,14 +220,14 @@ struct KeyRecorderViewTests {
         let shift = try #require(
             USKeyboard.modifierEvent(id: "Shift", mods: [.shift], window: p.window))
         p.window.sendEvent(shift)
-        #expect(p.content.flags == 0)
+        expectEqual(p.content.flags, 0)
         #expect(p.keys.isEmpty)
         #expect(p.recorder.isRecording)
         // Without a recording the event goes on.
         p.recorder.cancel()
         #expect(p.window.makeFirstResponder(p.other))
         p.window.sendEvent(shift)
-        #expect(p.other.flags == 1)
+        expectEqual(p.other.flags, 1)
     }
 
     // The recorder watches only the window that holds it. In a second window, the end of the
@@ -243,7 +243,7 @@ struct KeyRecorderViewTests {
         #expect(first.recorder.isRecording)
         NotificationCenter.default.post(name: resign, object: second.window)
         #expect(!first.recorder.isRecording)
-        #expect(first.ends == 1)
+        expectEqual(first.ends, 1)
     }
 
     // begin needs a window: a recorder outside a window does not record.

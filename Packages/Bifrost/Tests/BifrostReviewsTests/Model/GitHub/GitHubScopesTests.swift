@@ -17,13 +17,13 @@ struct GitHubScopesTests {
 
     @Test func theNamesComeFromTheScopesHeader() {
         let scopes = GitHubScopes(output: Self.answer("admin:public_key, gist, read:org, repo"))
-        #expect(scopes?.names == ["admin:public_key", "gist", "read:org", "repo"])
-        #expect(scopes?.lacksWorkflow == true)
+        expectEqual(scopes?.names, ["admin:public_key", "gist", "read:org", "repo"])
+        expectEqual(scopes?.lacksWorkflow, true)
         // The header name has no case, and a line can end in a carriage return.
         let more = GitHubScopes(output: Self.answer("repo,workflow", newline: "\r\n"))
         #expect(more?.names == ["repo", "workflow"] && more?.lacksWorkflow == false)
         let lower = GitHubScopes(output: "HTTP/2.0 200 OK\nx-oauth-scopes: repo, workflow\n\n{}")
-        #expect(lower?.lacksWorkflow == false)
+        expectEqual(lower?.lacksWorkflow, false)
     }
 
     // No header means a token with no scopes (a fine-grained token or a GitHub App token), so the

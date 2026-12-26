@@ -1,13 +1,12 @@
 import BifrostFoundation
 import BifrostModuleHostCore
-import BifrostSessions
 import Foundation
 
-// One module job: the CLI runs once in the module's own folder under the job root, with JobArgs'
-// pinned arguments, the masked text on stdin, the run and stdout caps, SIGKILL, utility priority
-// and a process group of its own. The folder is emptied before and after, so nothing a job leaves
-// behind outlives it or reaches the next one. The module only ever gets a fixed refusal, as stderr
-// can hold anything, and the detail goes to the Event log masked and cut to detailLength units.
+// One module job: a sealed run (SealedAgent) in the module's own folder under the job root, with
+// the masked text on stdin, the run and stdout caps, and utility priority. The folder is emptied
+// before and after, so nothing a job leaves behind outlives it or reaches the next one. The module
+// only ever gets a fixed refusal, as stderr can hold anything, and the detail goes to the Event log
+// masked and cut to detailLength units.
 package struct JobRun: Sendable {
     static let detailLength = 200
 
@@ -43,32 +42,20 @@ package struct JobRun: Sendable {
             await fail(error.message, of: module, .bifrost, secrets: secrets)
             return .failure(.jobFailed)
         }
-        // The module's text is somebody else's, and an older CLI ignores the switch that keeps an
-        // @path in it from being read, so the job doesn't start on one, or on one whose version
-        // can't be read.
-        let version = await ClaudeVersion.check(
-            claude, minimum: ClaudeVersionCheck.mentionsMinimum,
-            directory: folder.path(percentEncoded: false))
-        guard !Task.isCancelled else { return .failure(.jobCancelled) }
-        guard version.ok else {
-            await records.record(
-                LogRecord(
-                    .job(of: module), fault: .outside, "A module job didn't start.",
-                    why: JobArgs.tooOld(version.version)))
-            return .failure(.jobFailed)
-        }
         // An administrator's managed hooks and plugins still run under safe mode and can start
         // programs of their own, so the CLI leads its own process group, and every kill goes to
         // the whole group, with one more once the CLI has ended unless a kill already reached
         // it. A child that leaves the group with setsid or setpgid can still outlive the job, and
         // so can anything a hook starts through launchd, with open, launchctl or an XPC service,
         // as that was never in the group.
-        let result = await claude.run(
-            JobArgs.arguments(model: model), directory: folder.path(percentEncoded: false),
-            timeout: limits.jobRun, killSignal: .kill, waitsForEnd: true,
-            outputLimit: limits.jobOutputBytes,
-            input: Data(JobArgs.text(request, secrets: secrets).utf8), priority: .utility,
-            extraEnvironment: SealedRun.environment, ownsGroup: true, started: started)
+        let outcome = await SealedAgent(
+            claude: claude, directory: folder.path(percentEncoded: false)
+        ).run(
+            JobArgs.text(request, secrets: secrets), model: model,
+            limits: .init(
+                timeout: limits.jobRun, outputBytes: limits.jobOutputBytes, priority: .utility,
+                reads: JobArgs.isShallow),
+            started: started)
         // The answer still counts if the folder won't empty now, and the next job empties it
         // again before it starts.
         do throws(FileError) {
@@ -76,16 +63,50 @@ package struct JobRun: Sendable {
         } catch {
             log(error.message)
         }
+        switch outcome {
+        case .stopped: return .failure(.jobCancelled)
+        // A job names no version it won't use, so the second never comes.
+        case .unknownVersion, .refusedBefore: return await didntStart(module, version: nil)
+        case .tooOld(let version): return await didntStart(module, version: version)
+        case .notSealed(let version, let what):
+            // The module hears what it hears of any job that failed.
+            await records.record(
+                LogRecord(
+                    .job(of: module), fault: .outside, "A module job failed.",
+                    why: "It didn't run with everything turned off, so Bifrost threw its answer "
+                        + "away.", said: "Version \(version) \(what)."))
+            return .failure(Task.isCancelled ? .jobCancelled : .jobFailed)
+        case .ended(let result, let reply):
+            return await answer(result, reply, to: request, of: module, secrets: secrets)
+        }
+    }
+
+    // A version that's too old, or that couldn't be read (nil).
+    private func didntStart(
+        _ module: String, version: ClaudeCodeVersion?
+    ) async -> Result<WireValue, CallRefusal> {
+        await records.record(
+            LogRecord(
+                .job(of: module), fault: .outside, "A module job didn't start.",
+                why: JobArgs.tooOld(version)))
+        return .failure(.jobFailed)
+    }
+
+    private func answer(
+        _ result: ExecResult, _ reply: SealedOutput.Reply?, to request: JobRequest,
+        of module: String, secrets: [String]
+    ) async -> Result<WireValue, CallRefusal> {
         switch result.end {
         case .cancelled:
             return .failure(.jobCancelled)
         case .timedOut:
+            await fail(
+                ErrorText.ended("the job", .timedOut), of: module, .agent, secrets: secrets)
             return .failure(.jobTimedOut)
         case .exited(0):
-            let answer = JobArgs.answer(
-                stdout: result.stdout, json: request.json, secrets: secrets)
+            let answer = JobArgs.answer(reply, json: request.json, secrets: secrets)
             if answer == .failure(.jobFailed) {
-                await fail(Self.detail(of: result), of: module, .agent, secrets: secrets)
+                await fail(Self.detail(of: result, reply), of: module, .agent, secrets: secrets)
             } else {
                 await records.worked(.job(of: module))
             }
@@ -97,7 +118,7 @@ package struct JobRun: Sendable {
                     why: JobArgs.groupRefused))
             return .failure(.jobFailed)
         default:
-            await fail(Self.detail(of: result), of: module, .agent, secrets: secrets)
+            await fail(Self.detail(of: result, reply), of: module, .agent, secrets: secrets)
             return .failure(.jobFailed)
         }
     }
@@ -132,10 +153,8 @@ package struct JobRun: Sendable {
     }
 
     // What went wrong, for the log: an error result's text, else stderr, else how the run ended.
-    private static func detail(of result: ExecResult) -> String {
-        if let text = JobArgs.errorText(stdout: result.stdout), !text.trimmed().isEmpty {
-            return text
-        }
+    private static func detail(of result: ExecResult, _ reply: SealedOutput.Reply?) -> String {
+        if let reply, reply.isError, let text = reply.text, !text.trimmed().isEmpty { return text }
         if !result.stderr.trimmed().isEmpty { return result.stderr }
         if result.end == .exited(0) { return "the job's answer couldn't be read." }
         return ErrorText.ended("the job", result.end)

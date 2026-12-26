@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 import Observation
 import Synchronization
@@ -39,18 +38,23 @@ package protocol SlackTokenSource: Sendable {
 // Nothing reads the keychain until a token is needed, so a Bifrost that's connected but has no
 // Slack module running never touches it. token() reads it once and then keeps the pair in memory,
 // and when the access token has 5 minutes or less it refreshes, in one task however many callers
-// ask at once, and saves the new pair before handing a token out. A refresh Slack refuses for good
-// forgets the sign-in and asks the user to connect again. So does a new pair the keychain won't
-// take, which is revoked first, as after a quit nothing could reach it to revoke it, and so does a
-// keychain item for another workspace or one that won't read, whose tokens are revoked too.
+// ask at once, and saves the new pair before handing a token out. A keychain that's locked is no
+// reason to lose the sign-in: Bifrost makes sure it opens before it spends the refresh token, and a
+// pair that finds it locked all the same stays in memory and is saved at a later token(). A refresh
+// Slack refuses for good forgets the sign-in and asks the user to connect again, after a restart
+// as well (SlackConnectionFile.signedOut). So does a new pair the keychain won't take for any
+// other reason, which is revoked first, as after a quit nothing could reach it to revoke it, and so
+// does a keychain item for another workspace or one that won't read, whose tokens are revoked too.
 //
 // Disconnect has the reader forget every message it holds (onDisconnect), revokes the refresh
 // token and then the access token at Slack, so neither can be used or renewed, then deletes both
-// from the keychain and forgets the workspace, whatever Slack answered. A sign-out has the reader
-// forget too, before Settings hears of it. When the pair isn't in memory and the keychain won't
-// hand it over, Disconnect stops and keeps the workspace, as forgetting it would leave a live
-// refresh token nothing could reach, and Settings says to try again. secrets() hands the secret
-// filter both tokens while they're in memory.
+// from the keychain and forgets the workspace, whatever Slack answered. slack.json says so before
+// the first revoke, so when Bifrost quits meanwhile the next start isn't connected and finishes it.
+// Whoever connects, disconnects or changes the app waits for a Disconnect under way. A sign-out
+// has the reader forget too, before Settings hears of it. When the pair isn't in memory and the
+// keychain won't hand it over, Disconnect stops and keeps the workspace, as forgetting it would
+// leave a live refresh token nothing could reach, and Settings says to try again. secrets() hands
+// the secret filter both tokens while they're in memory.
 //
 // A sign-in goes through Bifrost's shared app, or through the user's own app once they've given
 // its client ID (useApp), which slack.json keeps whether or not Slack is connected. A connection
@@ -74,6 +78,9 @@ package final class SlackAccount: SlackTokenSource {
     // The last Disconnect couldn't read the sign-in from the keychain, so Bifrost is still
     // connected and Settings says so until the next Disconnect, sign-out or connect.
     package private(set) var disconnectFailed = false
+    // True while a Disconnect runs, which can take a minute on a slow network, so Settings has its
+    // buttons off.
+    package private(set) var disconnecting = false
     // Runs after each connect, so the modules that read Slack can be told (Task 8).
     @ObservationIgnored package var onConnect: @MainActor () -> Void = {}
     // Runs, and is waited for, before a Disconnect or a sign-out says Slack isn't connected, so
@@ -120,9 +127,12 @@ package final class SlackAccount: SlackTokenSource {
     // before one never brings its tokens back.
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var tokens: SlackTokens?
+    // The keychain was locked when the pair in memory should have gone in.
+    @ObservationIgnored private var unsaved = false
     // The one read or refresh under way, which every caller who asks meanwhile joins.
     @ObservationIgnored private var pending: Task<Result<String, SlackProblem>, Never>?
-    @ObservationIgnored private var disconnecting = false
+    // The Disconnect under way.
+    @ObservationIgnored private var ending: Task<Void, Never>?
     // When the last ignored-link line went out, so a web page can't flood the Event log.
     @ObservationIgnored private var lastIgnored: Duration?
 
@@ -164,6 +174,11 @@ package final class SlackAccount: SlackTokenSource {
 
     package func connect() async {
         await waitForOpen()
+        // One that a quit cut short, and that the keychain stopped at this start, gets another try.
+        if ending != nil || file.disconnecting {
+            await disconnect()
+            if file.disconnecting { return state = .notConnected(.keychain) }
+        }
         switch state {
         case .notConnected, .needsConnect: break
         case .waiting, .connected: return
@@ -275,6 +290,8 @@ package final class SlackAccount: SlackTokenSource {
             teamID: grant.teamID, teamName: grant.teamName, teamURL: teamURL,
             userID: grant.userID, clientID: sign.app.isOwn ? sign.app.clientID : nil,
             connectedAt: now())
+        file.disconnecting = false
+        file.signedOut = nil
         let saved = await SlackConnectionFile.write(file, to: support)
         // A Cancel while the keychain and the file were written undoes the lot, and so does a
         // slack.json that wouldn't save, as the next launch would then never read the keychain
@@ -287,6 +304,7 @@ package final class SlackAccount: SlackTokenSource {
         attempt += 1
         generation += 1
         tokens = grant.tokens
+        unsaved = false
         publishSecrets()
         disconnectFailed = false
         state = .connected(connection)
@@ -319,7 +337,9 @@ package final class SlackAccount: SlackTokenSource {
         case .needsConnect: return .failure(.needsConnect)
         default: return .failure(.notConnected)
         }
-        if let tokens, !Self.isDue(tokens, now: now()) { return .success(tokens.access) }
+        if let tokens, !unsaved, !Self.isDue(tokens, now: now()) {
+            return .success(tokens.access)
+        }
         return await shared(force: false)
     }
 
@@ -351,6 +371,8 @@ package final class SlackAccount: SlackTokenSource {
     private func loadAndRefresh(force: Bool) async -> Result<String, SlackProblem> {
         guard case .connected(let connection) = state else { return .failure(.notConnected) }
         let started = generation
+        // A pair that's just been read says the keychain is open.
+        var isOpen = false
         if tokens == nil {
             let read = await store.read()
             guard started == generation else { return .failure(.notConnected) }
@@ -370,11 +392,34 @@ package final class SlackAccount: SlackTokenSource {
                     return .failure(.needsConnect)
                 }
                 tokens = item.tokens
+                isOpen = true
                 publishSecrets()
             }
         }
         guard let current = tokens else { return .failure(.notConnected) }
+        if unsaved {
+            switch await store.write(Self.item(current, teamID: connection.teamID)) {
+            case .success:
+                isOpen = true
+                if started == generation { unsaved = false }
+            case .failure(.locked): break
+            case .failure: return await signOutUnsaved(connection, holding: [current], started)
+            }
+            guard started == generation else {
+                // A Disconnect came while the keychain wrote, and has revoked the pair.
+                _ = await store.delete()
+                return .failure(.notConnected)
+            }
+        }
         guard force || Self.isDue(current, now: now()) else { return .success(current.access) }
+        // Slack spends the refresh token, so a keychain that couldn't take the new pair is asked
+        // before that.
+        if !isOpen, case .failure(.locked) = await store.read() {
+            guard started == generation else { return .failure(.notConnected) }
+            if !force && current.expiresAt > now() { return .success(current.access) }
+            return .failure(.keychain(.locked))
+        }
+        guard started == generation else { return .failure(.notConnected) }
         return await refresh(current, connection: connection, force: force, started: started)
     }
 
@@ -399,20 +444,15 @@ package final class SlackAccount: SlackTokenSource {
         switch result {
         case .success(let new):
             guard started == generation else { return await dropLate(new) }
-            if case .failure = await store.write(Self.item(new, teamID: connection.teamID)) {
-                // A pair only in memory would be out of reach after a quit, live at Slack with
-                // nothing to revoke it, so it's revoked now and the user connects again. The old
-                // pair goes too, as a spent refresh token can work once more and the sign-out
-                // deletes the item that holds it.
-                records.record(
-                    LogRecord(
-                        .slackSignIn, fault: .outside, Self.unsavedLine,
-                        next: "Connect Slack again in Settings.", setting: "Slack"))
-                _ = await dropLate(new)
-                await revoke([current.refresh, current.access])
-                guard started == generation else { return .failure(.notConnected) }
-                await signOut(connection)
-                return .failure(.needsConnect)
+            var isLocked = false
+            switch await store.write(Self.item(new, teamID: connection.teamID)) {
+            case .success: break
+            // The keychain locked in the moment since it was asked.
+            case .failure(.locked): isLocked = true
+            case .failure:
+                // The old pair goes too, as a spent refresh token can work once more and the
+                // sign-out deletes the item that holds it.
+                return await signOutUnsaved(connection, holding: [new, current], started)
             }
             guard started == generation else {
                 // A Disconnect came while the keychain wrote, so the item may hold the new pair.
@@ -420,6 +460,7 @@ package final class SlackAccount: SlackTokenSource {
                 return await dropLate(new)
             }
             tokens = new
+            unsaved = isLocked
             publishSecrets()
             records.worked(.slackSignIn)
             return .success(new.access)
@@ -439,6 +480,22 @@ package final class SlackAccount: SlackTokenSource {
         }
     }
 
+    // The keychain won't take the pair for good. One only in memory would be out of reach after a
+    // quit, live at Slack with nothing to revoke it, so every pair is revoked now and the user
+    // connects again.
+    private func signOutUnsaved(
+        _ connection: SlackConnection, holding pairs: [SlackTokens], _ started: Int
+    ) async -> Result<String, SlackProblem> {
+        records.record(
+            LogRecord(
+                .slackSignIn, fault: .outside, Self.unsavedLine,
+                next: "Connect Slack again in Settings.", setting: "Slack"))
+        await revoke(pairs.flatMap { [$0.refresh, $0.access] })
+        guard started == generation else { return .failure(.notConnected) }
+        await signOut(connection)
+        return .failure(.needsConnect)
+    }
+
     // A refresh that landed after a Disconnect or a sign-out: its pair is revoked, as nothing
     // holds it any more.
     private func dropLate(_ new: SlackTokens) async -> Result<String, SlackProblem> {
@@ -446,41 +503,59 @@ package final class SlackAccount: SlackTokenSource {
         return .failure(.notConnected)
     }
 
-    // Slack has signed Bifrost out: the tokens go from memory and the keychain, slack.json
-    // forgets the workspace, and Settings asks to connect again. A Disconnect while the reader
-    // forgets has done all of that already, and leaves Slack not connected rather than asking.
+    // Slack has signed Bifrost out: the tokens go from memory and the keychain, slack.json keeps
+    // the workspace only as the one signed out of, and Settings asks to connect again, after a
+    // restart too. A Disconnect while the reader forgets has done all of that already, and leaves
+    // Slack not connected rather than asking.
     private func signOut(_ connection: SlackConnection) async {
         generation += 1
         let signingOut = generation
         tokens = nil
+        unsaved = false
         publishSecrets()
         disconnectFailed = false
         await onDisconnect()
         guard generation == signingOut else { return }
         state = .needsConnect(connection)
         _ = await store.delete()
+        guard generation == signingOut else { return }
         file.connection = nil
+        file.signedOut = connection
         _ = await SlackConnectionFile.write(file, to: support)
     }
 
     // MARK: Disconnect
 
+    // Ends the connection, or waits for the Disconnect that's already ending it.
     package func disconnect() async {
         await waitForOpen()
+        if let ending { return await ending.value }
         if state == .waiting { endSignIn(nil) }
-        guard !disconnecting else { return }
-        var held: [String] = []
         switch state {
-        case .connected:
-            held = tokens.map { [$0.refresh, $0.access] } ?? []
-        case .needsConnect:
-            break
+        case .connected, .needsConnect: break
         case .notConnected, .waiting:
-            guard file.connection != nil else { return }
+            guard file.connection != nil || file.signedOut != nil else { return }
         }
+        await startDisconnect().value
+    }
+
+    private func startDisconnect() -> Task<Void, Never> {
         disconnecting = true
+        let task = Task {
+            await self.endConnection()
+            self.disconnecting = false
+            self.ending = nil
+        }
+        ending = task
+        return task
+    }
+
+    private func endConnection() async {
         disconnectFailed = false
-        if held.isEmpty, case .connected = state {
+        let isConnected = if case .connected = state { true } else { false }
+        var held = isConnected ? tokens.map { [$0.refresh, $0.access] } ?? [] : []
+        // One that a quit cut short may have left its pair in the keychain.
+        if held.isEmpty, isConnected || file.disconnecting {
             let read = await store.read()
             if case .success(let data?) = read { held = Self.heldTokens(in: data) }
             // A first token() that was already reading may have refreshed and saved a new pair
@@ -491,8 +566,7 @@ package final class SlackAccount: SlackTokenSource {
             } else if case .failure = read {
                 // Nothing could revoke the pair once slack.json forgot the workspace, so it stays
                 // connected and the user can try again.
-                disconnecting = false
-                disconnectFailed = true
+                disconnectFailed = isConnected
                 records.record(
                     LogRecord(
                         .slackSignOut, fault: .outside, Self.keychainClosedLine,
@@ -500,9 +574,13 @@ package final class SlackAccount: SlackTokenSource {
                 return
             }
         }
+        // The revokes can take a while, so slack.json says first what's under way.
+        if file.connection != nil, !file.disconnecting {
+            file.disconnecting = true
+            _ = await SlackConnectionFile.write(file, to: support)
+        }
         await onDisconnect()
         await forget(revoking: held)
-        disconnecting = false
         state = .notConnected(nil)
         records.worked(.slackSignOut)
         log(Self.disconnectedLine)
@@ -516,11 +594,14 @@ package final class SlackAccount: SlackTokenSource {
         pending = nil
         let newest = tokens.map { [$0.refresh, $0.access] } ?? []
         tokens = nil
+        unsaved = false
         publishSecrets()
         await revoke(newest + held.filter { !newest.contains($0) })
         _ = await store.delete()
-        if file.connection != nil {
+        if file.connection != nil || file.signedOut != nil {
             file.connection = nil
+            file.disconnecting = false
+            file.signedOut = nil
             _ = await SlackConnectionFile.write(file, to: support)
         }
     }
@@ -576,8 +657,15 @@ package final class SlackAccount: SlackTokenSource {
     private func opened(_ file: SlackConnectionFile) {
         self.file = file
         app = file.ownClientID.flatMap(SlackApp.own) ?? .bifrost
-        if let connection = file.connection, state == .notConnected(nil) {
-            state = .connected(connection)
+        guard state == .notConnected(nil) else { return }
+        if let connection = file.connection {
+            if file.disconnecting {
+                _ = startDisconnect()
+            } else {
+                state = .connected(connection)
+            }
+        } else if let connection = file.signedOut {
+            state = .needsConnect(connection)
         }
     }
 
@@ -619,10 +707,10 @@ package final class SlackAccount: SlackTokenSource {
         switch problem {
         case .offline: .offline
         case .keychain: .keychain
+        case .noRotation: .noRotation
         default: .slack(problem.code)
         }
     }
-
 
     // The keychain item: {"access":"…","expiresAt":ms,"refresh":"…","teamID":"T…"}.
     private static func item(_ tokens: SlackTokens, teamID: String) -> Data {

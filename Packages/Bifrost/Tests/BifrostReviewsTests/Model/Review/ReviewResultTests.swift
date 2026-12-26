@@ -170,7 +170,7 @@ private let badV2Files: [BadResultFile] = [
             $0["summary"] = "One point.\r\nAnother point."
         }),
     BadResultFile(
-        "an Approve recommendation has a summary",
+        "an Approve recommendation of a first review has a summary",
         v2: {
             $0["recommendation"] = "approve"
             $0["summary"] = "x"
@@ -275,6 +275,19 @@ private let uploadDiff = """
     +    log(`retry ${n} of 3`);
          await send();
        }
+    @@ -50,2 +51,12 @@ export class Upload {
+       }
+    +  waitBeforeRetry(count: number) {
+    +    const longest = 4000;
+    +    let time = 100;
+    +    for (let i = 0; i < count; i++) {
+    +      time = time * 2;
+    +    }
+    +    if (time > longest) time = longest;
+    +    time += Math.random() * 50;
+    +    return sleep(time);
+    +  }
+     }
 
     """
 
@@ -305,11 +318,12 @@ struct ReviewResultTests {
             }
         }
         let outcome = try ReviewResult.check(data, input: try D.input()).get()
-        #expect(outcome.recommendation == .requestChanges)
-        #expect(outcome.reason == "The check is off by one.")
-        #expect(outcome.summary == "One bug blocks this.")
-        #expect(
-            outcome.findings == [
+        expectEqual(outcome.recommendation, .requestChanges)
+        expectEqual(outcome.reason, "The check is off by one.")
+        expectEqual(outcome.summary, "One bug blocks this.")
+        expectEqual(
+            outcome.findings,
+            [
                 D.finding(.bug, line: 11, startLine: 10, body: "Use `<` here.", onDiff: true)
             ])
         let approve = D.result {
@@ -338,20 +352,20 @@ struct ReviewResultTests {
             ]
         }
         let outcome = try ReviewResult.check(data, input: try D.input()).get()
-        #expect(
-            outcome
-                == ReviewOutcome(
-                    recommendation: .requestChanges, reason: "the new limit check is off by one",
-                    note: "Line one.\n\tLine two.", summary: "One bug blocks this.",
-                    findings: [
-                        D.finding(.bug, line: 11, body: "Use `<` here.", onDiff: true),
-                        D.finding(
-                            .minor, line: 11, startLine: 10, body: "The two lines repeat it.",
-                            onDiff: true),
-                        D.finding(.nit, line: 12, body: "`three` says it better.", onDiff: true),
-                        D.finding(.minor, body: "The PR does not update the limit docs."),
-                    ]))
-        #expect(outcome.draftFindings.map(\.kind) == [.bug, .minor, .minor])
+        expectEqual(
+            outcome,
+            ReviewOutcome(
+                recommendation: .requestChanges, reason: "the new limit check is off by one",
+                note: "Line one.\n\tLine two.", summary: "One bug blocks this.",
+                findings: [
+                    D.finding(.bug, line: 11, body: "Use `<` here.", onDiff: true),
+                    D.finding(
+                        .minor, line: 11, startLine: 10, body: "The two lines repeat it.",
+                        onDiff: true),
+                    D.finding(.nit, line: 12, body: "`three` says it better.", onDiff: true),
+                    D.finding(.minor, body: "The PR does not update the limit docs."),
+                ]))
+        expectEqual(outcome.draftFindings.map(\.kind), [.bug, .minor, .minor])
         // An Approve has no summary, and its findings can be only nits.
         let approve = D.resultV2 {
             $0["recommendation"] = "approve"
@@ -360,6 +374,28 @@ struct ReviewResultTests {
         }
         let nits = try ReviewResult.check(approve, input: try D.input()).get()
         #expect(nits.summary == "" && nits.findings.map(\.kind) == [.nit])
+    }
+
+    // The agent can copy the nulls of an earlier finding, and what it says about an earlier one is
+    // never worth the whole review.
+    @Test func whatComesFromAnEarlierFindingRefusesNothing() throws {
+        let data = D.resultV2 {
+            $0["findings"] = [
+                [
+                    "kind": "bug", "path": "src/a.swift", "line": 11, "side": "RIGHT",
+                    "startLine": .null, "earlier": "f-1", "rule": "r-1",
+                    "body": "Use `<` here.",
+                ],
+                [
+                    "kind": "minor", "path": .null, "line": .null, "side": .null,
+                    "startLine": .null, "earlier": 7, "rule": [], "body": "No goal.",
+                ],
+            ]
+        }
+        let findings = try ReviewResult.check(data, input: try D.input()).get().findings
+        var known = D.finding(.bug, line: 11, body: "Use `<` here.", onDiff: true)
+        (known.earlier, known.rule) = ("f-1", "r-1")
+        expectEqual(findings, [known, D.finding(.minor, body: "No goal.")])
     }
 
     // onDiff is true only when a hunk of the diff of the round shows the place of the finding, on
@@ -375,8 +411,66 @@ struct ReviewResultTests {
             ]
         }
         let outcome = try ReviewResult.check(data, input: try D.input()).get()
-        #expect(outcome.findings.map(\.onDiff) == [true, true, false, false, false])
-        #expect(outcome.findings.map { $0.comment != nil } == [true, true, false, false, false])
+        expectEqual(outcome.findings.map(\.onDiff), [true, true, false, false, false])
+        expectEqual(outcome.findings.map { $0.comment != nil }, [true, true, false, false, false])
+    }
+
+    // A bug asks for changes, whether it's new, was there before or has a rule. A result that says
+    // something else contradicts itself.
+    @Test(arguments: ["approve", "comment"], ["", "earlier", "rule"])
+    func onlyRequestChangesHasABug(_ verdict: String, _ field: String) throws {
+        func result(_ verdict: String) -> Data {
+            D.resultV2 {
+                $0["recommendation"] = .string(verdict)
+                $0["summary"] = ""
+                var bug = D.item("bug", line: 11, body: "Use `<` here.").object ?? [:]
+                if !field.isEmpty { bug[field] = "one" }
+                $0["findings"] = [.object(bug)]
+            }
+        }
+        let name = verdict == "approve" ? "Approve" : "Comment"
+        expectEqual(
+            ReviewResult.check(result(verdict), input: try D.input()).refusal?.message,
+            "a finding is a bug, but the recommendation is \(name)")
+        expectEqual(
+            ReviewResult.check(result("request-changes"), input: try D.input()).refusal, nil)
+    }
+
+    // An approval can still tell the author of a PR you've reviewed before that a small point of
+    // yours is open. It doesn't have to.
+    @Test(arguments: ["The log line still counts from zero.", ""])
+    func anApproveAfterAnotherReviewCanHaveAText(_ text: String) throws {
+        var input = try D.input()
+        input.lastReview = ViewerReview(state: .changesRequested)
+        let data = D.resultV2 {
+            $0["recommendation"] = "approve"
+            $0["summary"] = .string(text)
+            $0["findings"] = []
+        }
+        let outcome = try ReviewResult.check(data, input: input).get()
+        #expect(outcome.recommendation == .approve && outcome.summary == text)
+    }
+
+    // One you dismissed stays dismissed whatever the agent calls it, so it decides nothing.
+    @Test func aBugYouDismissedNeedsNoChanges() throws {
+        let bug = D.finding(.bug, line: 11, body: "Use `<` here.", onDiff: true)
+        func check(_ state: EarlierFinding.State) throws -> ResultRefusal? {
+            var input = try D.input()
+            input.earlierFindings = [
+                EarlierFinding(id: "one", state: state, finding: bug, commit: try D.commit())
+            ]
+            let data = D.resultV2 {
+                $0["recommendation"] = "approve"
+                $0["summary"] = ""
+                var again = D.item("bug", line: 11, body: "Use `<` here.").object ?? [:]
+                again["earlier"] = "one"
+                $0["findings"] = [.object(again)]
+            }
+            return ReviewResult.check(data, input: input).refusal
+        }
+        #expect(try check(.dismissed) == nil)
+        #expect(try check(.open) != nil)
+        #expect(try check(.sent) != nil)
     }
 
     // An old Approve held its minor points in the summary. That summary is now one minor finding
@@ -389,8 +483,9 @@ struct ReviewResultTests {
         }
         let outcome = try ReviewResult.check(approve, input: try D.input()).get()
         #expect(outcome.note == "" && outcome.summary == "")
-        #expect(
-            outcome.findings == [
+        expectEqual(
+            outcome.findings,
+            [
                 Finding(kind: .minor, place: nil, body: "Two small points.", onDiff: false)
             ])
         let blank = D.result {
@@ -398,29 +493,29 @@ struct ReviewResultTests {
             $0["summary"] = " \n"
             $0["comments"] = []
         }
-        #expect(try ReviewResult.check(blank, input: try D.input()).get().findings == [])
+        try expectEqual(ReviewResult.check(blank, input: try D.input()).get().findings, [])
     }
 
     // A version 1 Request changes file reads as before: its summary, and each comment as a bug
     // with the place and the body of the comment. It has no note.
     @Test func aVersion1RequestChangesFileStillReads() throws {
         let outcome = try ReviewResult.check(D.result(), input: try D.input()).get()
-        #expect(
-            outcome
-                == ReviewOutcome(
-                    recommendation: .requestChanges, reason: "The new limit check is off by one.",
-                    note: "", summary: "One bug blocks this.",
-                    findings: [D.finding(.bug, line: 11, body: "Use `<` here.", onDiff: true)]))
+        expectEqual(
+            outcome,
+            ReviewOutcome(
+                recommendation: .requestChanges, reason: "The new limit check is off by one.",
+                note: "", summary: "One bug blocks this.",
+                findings: [D.finding(.bug, line: 11, body: "Use `<` here.", onDiff: true)]))
         let outside = D.result { D.comment(&$0) { $0["line"] = 99 } }
         let moved = try ReviewResult.check(outside, input: try D.input()).get()
-        #expect(moved.findings == [D.finding(.bug, line: 99, body: "Use `<` here.")])
+        expectEqual(moved.findings, [D.finding(.bug, line: 99, body: "Use `<` here.")])
     }
 
     // One failed rule refuses the whole file, with the field or the limit of the rule.
     @Test(arguments: badFiles + badV2Files)
     func eachRuleRefusesItsBadFile(_ bad: BadResultFile) throws {
         let result = ReviewResult.check(bad.data, input: try D.input())
-        #expect(result == .failure(ResultRefusal(bad.reason)))
+        expectEqual(result, .failure(ResultRefusal(bad.reason)))
     }
 
     // A round with a token needs the token back in the round field, so a result of another
@@ -430,34 +525,34 @@ struct ReviewResultTests {
         input.round = "t-1"
         let good = D.result { $0["round"] = "t-1" }
         #expect((try? ReviewResult.check(good, input: input).get()) != nil)
-        #expect(
-            ReviewResult.check(D.result(), input: input)
-                == .failure(ResultRefusal("the round field is missing")))
-        #expect(
-            ReviewResult.check(D.result { $0["round"] = "t-2" }, input: input)
-                == .failure(ResultRefusal("the round field is not this review round")))
-        #expect(
-            ReviewResult.check(good, input: try D.input())
-                == .failure(ResultRefusal("an unknown field")))
+        expectEqual(
+            ReviewResult.check(D.result(), input: input),
+            .failure(ResultRefusal("the round field is missing")))
+        expectEqual(
+            ReviewResult.check(D.result { $0["round"] = "t-2" }, input: input),
+            .failure(ResultRefusal("the round field is not this review round")))
+        expectEqual(
+            ReviewResult.check(good, input: try D.input()),
+            .failure(ResultRefusal("an unknown field")))
         let goodV2 = D.resultV2 { $0["round"] = "t-1" }
         #expect((try? ReviewResult.check(goodV2, input: input).get()) != nil)
-        #expect(
-            ReviewResult.check(D.resultV2(), input: input)
-                == .failure(ResultRefusal("the round field is missing")))
-        #expect(
-            ReviewResult.check(D.resultV2 { $0["round"] = "t-2" }, input: input)
-                == .failure(ResultRefusal("the round field is not this review round")))
-        #expect(
-            ReviewResult.check(goodV2, input: try D.input())
-                == .failure(ResultRefusal("an unknown field")))
+        expectEqual(
+            ReviewResult.check(D.resultV2(), input: input),
+            .failure(ResultRefusal("the round field is missing")))
+        expectEqual(
+            ReviewResult.check(D.resultV2 { $0["round"] = "t-2" }, input: input),
+            .failure(ResultRefusal("the round field is not this review round")))
+        expectEqual(
+            ReviewResult.check(goodV2, input: try D.input()),
+            .failure(ResultRefusal("an unknown field")))
     }
 
     // A file over 1 MiB is refused before the decode.
     @Test func aFileOverTheLimitIsRefused() throws {
         let data = Data(repeating: UInt8(ascii: " "), count: ReviewResult.maxBytes + 1)
-        #expect(
-            ReviewResult.check(data, input: try D.input())
-                == .failure(ResultRefusal("the result is larger than 1,048,576 bytes")))
+        expectEqual(
+            ReviewResult.check(data, input: try D.input()),
+            .failure(ResultRefusal("the result is larger than 1,048,576 bytes")))
     }
 
     // The reason of a refusal never holds text from the file: a secret in a bad field, a bad
@@ -484,9 +579,9 @@ struct ReviewResultTests {
             #expect(!RoundFailure.badResult(refusal).message.contains(secret))
         }
         let note = D.resultV2 { $0["note"] = .string(secret + "\u{7}") }
-        #expect(
-            ReviewResult.check(note, input: try D.input())
-                == .failure(ResultRefusal("the note field has a control character")))
+        expectEqual(
+            ReviewResult.check(note, input: try D.input()),
+            .failure(ResultRefusal("the note field has a control character")))
     }
 
     // The example of the mode file is a good version 2 result, so Claude copies a form that
@@ -501,44 +596,67 @@ struct ReviewResultTests {
         input.headSHA = try D.commit(String(repeating: "a", count: 40))
         input.round = "0f8a2c1e-5b7d-4c3a-9e21-6d4b8f0a1c2e"
         let outcome = try ReviewResult.check(example, input: input).get()
-        #expect(outcome.recommendation == .approve && outcome.summary == "")
+        #expect(outcome.recommendation == .comment && outcome.summary == "")
         #expect(!outcome.note.isEmpty)
-        #expect(outcome.findings.map(\.kind) == [.minor, .nit])
-        #expect(outcome.findings.map(\.onDiff) == [true, true])
+        expectEqual(outcome.findings.map(\.kind), [.minor, .minor])
+        expectEqual(outcome.findings.map(\.onDiff), [true, true])
         #expect(outcome.reason.first?.isLowercase == true && outcome.reason.last != ".")
         let names = [
             "version", "pr", "headSha", "round", "recommendation", "why", "note", "summary",
             "findings", "kind", "path", "line", "side", "startLine", "startSide", "body", "bug",
-            "minor", "nit",
+            "minor", "nit", "earlier", "rule",
         ]
         for name in names {
             #expect(mode.contains("`\(name)`"), "\(name)")
         }
     }
 
+    // What the input holds beside the PR itself, each with its name in the mode file, and the
+    // lines of the diff as Bifrost really writes them, so the agent copies a place that's there.
+    @Test func theModeFileSaysWhatEachPartOfTheInputMeans() throws {
+        let mode = try reviewModeFile()
+        for name in ["earlier.findings", "rules", "checks", "files.fullDiff", "files.sinceDiff"] {
+            #expect(mode.contains("- `\(name)`: "), "\(name)")
+        }
+        for state in ["open", "dismissed", "draft", "sent"] {
+            #expect(mode.contains("- `\(state)`: "), "\(state)")
+        }
+        let diff = """
+            diff --git a/src/upload.ts b/src/upload.ts
+            --- a/src/upload.ts
+            +++ b/src/upload.ts
+            @@ -38,2 +40,2 @@
+            -  log("retry")
+            +  log(`retry ${count}`)
+               return send(file)
+
+            """
+        let places = DiffLines.numbered(diff).split(separator: "\n").filter { $0.contains("| ") }
+        expectEqual(places.count, 3)
+        for place in places { #expect(mode.contains("\n\(place)\n"), "\(place)") }
+    }
+
     // Bifrost shows the reason after "Claude suggests: <recommendation> - " and adds the
     // punctuation, so the mode file asks for one short clause in lower case with no full stop.
-    // The Review panel shows the note, so the note follows the humanise rules in a natural voice,
-    // never as a row of short sentences.
+    // Every text of a review follows the writing guide, and none says that a test ran.
     @Test func theModeFileAsksForAShortLowerCaseWhy() throws {
         let mode = try reviewModeWords()
         #expect(mode.contains("as one short clause on one line"))
         #expect(
             mode.contains("Start it with a lower-case letter, and put no full stop at the end."))
-        #expect(mode.contains("before you write the note, the summary and the findings"))
-        #expect(mode.contains("Write it in a natural voice"))
-        #expect(mode.contains("do not write a row of short sentences"))
-        #expect(!mode.contains("short sentences of plain text"))
+        #expect(
+            mode.contains(
+                "Read `files.rules` before you write the reason, the note, the summary and the "
+                    + "findings"))
+        #expect(mode.contains("Never write that you ran the tests"))
     }
 
-    // Section 7 of the skill gives the voice of a review. The mode file overrides the skill, so
-    // it must not bring back one fixed shape for each comment, and it must not pass its own
-    // controlled style on to the review.
-    @Test func theModeFileKeepsTheVoiceOfSection7() throws {
+    // The writing guide gives the voice of a review. The mode file must not bring back one fixed
+    // shape for each comment, and it must not pass its own controlled style on to the review.
+    @Test func theModeFileLeavesTheVoiceToTheGuide() throws {
         let mode = try reviewModeWords()
         #expect(!mode.contains("what goes wrong and the fix"))
-        #expect(mode.contains("in the voice that section 7 of `SKILL.md` gives"))
-        #expect(mode.contains("Do not copy that style into the review."))
+        #expect(mode.contains("Do not copy that style into the review, or into what you say"))
     }
 }
 

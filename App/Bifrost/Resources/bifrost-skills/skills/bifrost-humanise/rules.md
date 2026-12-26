@@ -7,6 +7,10 @@ A language model picks the choice that fits the widest range of readers. A perso
 reader and one subject, so their choices are uneven and specific. Each pattern below is one form of
 the default choice.
 
+The patterns help you notice such a choice. They don't tell you what to write. When following one
+makes a sentence longer, vaguer or odder than what somebody would say, leave it out: clear and
+natural wins over every rule here except the facts.
+
 ## Always
 
 - Each sentence adds something that the reader does not already have, from earlier in the text or
@@ -14,8 +18,8 @@ the default choice.
 - No note that Claude, an AI or a tool wrote the text. No sign-off. No filler praise. See
   pattern 21.
 - Never use the long dash (the em dash) or the en dash. See pattern 8.
-- Write flowing sentences, the way a person does. A row of short sentences is the most common sign
-  that a model wrote the text. See pattern 26.
+- Let the thought decide the length of a sentence. Clipped fragments and long chains of clauses
+  both read as if a model wrote them. See pattern 26.
 - Never write a secret, a token, a key or a password, also when it is in the code. Name its place
   instead.
 - Use British spelling in prose: organise, colour, behaviour. Keep code, names and quotes as they
@@ -344,30 +348,29 @@ the ticket or the follow-up PR. A reviewer who raises a topic is not asking for 
   and openings. The dash rule (8) still applies.
 - Don't copy the style of these rules, or of the skill that sent you here. They're written in short,
   controlled sentences so that each rule is exact. What you write should sound like a colleague
-  talking, with normal sentence lengths, commas and contractions.
+  talking.
 - Without a sample, take the voice from the kind of text. PR comments, replies and docs are plain
   and direct, like a note from a colleague. Chat and personal writing can keep opinions, humour and
   asides.
-- When the patterns are gone, the text must still sound like a person. Vary the sentence length.
+- When the patterns are gone, read the text as its reader would. If it sounds stiff, write it again.
 
 ## G. Rhythm
 
-### 26. A row of short sentences
+### 26. Fragments and chains
 
-Watch for: three or more short sentences in a row, each with one fact and no comma; a reason or a
-consequence split off into a sentence of its own; text that reads like a list said out loud.
+Watch for a row of clipped sentences that each hold half a thought, and for the opposite: one
+sentence that ties four points together with "so", "as", "and" and "but", so that the reader has to
+hold all of them to the end.
 
-A person joins ideas that belong together with commas, "and", "but", "so", "because" or a dash for
-an aside, and mixes short sentences with longer ones. Join the clauses that belong together. Keep a
-short sentence when it makes a point on its own. Contractions such as it's, don't and you'll are
-normal.
+Give each sentence one thought. Join two when the second makes no sense without the first, and
+split them when each stands by itself. Several short sentences in a row are fine when each one says
+something. Contractions such as it's, don't and you'll are normal.
 
 - Before: "Claude suggests: Approve. Only the version changes. Nothing was posted."
 - After: "Claude suggests: Approve - only the package version has changed."
-- Before: "The retry works. It has one gap. Check the findings first."
-- After: "The retry works, but there's a minor issue, so check the findings before you approve."
-- Before: "This loop never ends. It happens on a 429 with no header. Add a cap."
-- After: "This retries forever when the server sends a 429 without a Retry-After header, so it needs
-  a cap on the attempts."
+- Before: "Nothing ends an attempt that the provider never heard of, so the job logs it every night,
+  and as nobody clears the list it grows, but the alert only counts new ones."
+- After: "If the provider has no record of an attempt, it stays open indefinitely. The job logs it every
+  night, and the alert misses it because it only counts new ones."
 
 The patterns come from the Wikipedia page "Signs of AI writing" (WikiProject AI Cleanup).

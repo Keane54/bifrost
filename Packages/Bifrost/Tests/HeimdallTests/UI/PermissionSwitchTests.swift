@@ -73,23 +73,23 @@ struct PermissionSwitchTests {
         let first = try await rig.ask(approval(twoOptional))
         #expect(rig.panels.switchedOff(item: first.item).isEmpty)
         rig.panels.answer(true, item: first.item)
-        #expect(await ended(first.outcome) == .allowed(PermissionChoice()))
+        await expectEqual(ended(first.outcome), .allowed(PermissionChoice()))
 
         let second = try await rig.ask(approval(twoOptional))
         rig.panels.setPermission(.readUsage, on: false, item: second.item)
         rig.panels.setPermission(.readSessions, on: false, item: second.item)
         rig.panels.setPermission(.readSessions, on: true, item: second.item)
         rig.panels.setPermission(.notify, on: false, item: second.item)
-        #expect(rig.panels.switchedOff(item: second.item) == [.readUsage])
+        expectEqual(rig.panels.switchedOff(item: second.item), [.readUsage])
         rig.panels.answer(true, item: second.item)
-        #expect(
-            await ended(second.outcome) == .allowed(PermissionChoice(declined: [.readUsage])))
+        await expectEqual(
+            ended(second.outcome), .allowed(PermissionChoice(declined: [.readUsage])))
 
         // The next approval's switches start afresh.
         let third = try await rig.ask(approval(twoOptional))
         #expect(rig.panels.switchedOff(item: third.item).isEmpty)
         rig.panels.answer(false, item: third.item)
-        #expect(await ended(third.outcome) == .denied)
+        await expectEqual(ended(third.outcome), .denied)
     }
 
     // One the user turned off before starts off, so Allow alone never turns it back on, and
@@ -99,14 +99,14 @@ struct PermissionSwitchTests {
         let again = approval(
             twoOptional, kind: .reload, refused: [.readUsage], new: [.readSessions])
         let first = try await rig.ask(again)
-        #expect(rig.panels.switchedOff(item: first.item) == [.readUsage])
+        expectEqual(rig.panels.switchedOff(item: first.item), [.readUsage])
         rig.panels.answer(true, item: first.item)
-        #expect(await ended(first.outcome) == .allowed(PermissionChoice()))
+        await expectEqual(ended(first.outcome), .allowed(PermissionChoice()))
         let second = try await rig.ask(again)
         rig.panels.setPermission(.readUsage, on: true, item: second.item)
         rig.panels.answer(true, item: second.item)
-        #expect(
-            await ended(second.outcome) == .allowed(PermissionChoice(restored: [.readUsage])))
+        await expectEqual(
+            ended(second.outcome), .allowed(PermissionChoice(restored: [.readUsage])))
     }
 
     // llm-jobs-auto only starts jobs, so it goes off with llm-jobs, can't be used until that's
@@ -117,15 +117,15 @@ struct PermissionSwitchTests {
         let ask = try await rig.ask(jobs)
         rig.panels.setPermission(.jobs, on: false, item: ask.item)
         let off = rig.panels.switchedOff(item: ask.item)
-        #expect(off == [.jobs, .jobsAuto])
-        #expect(ApprovalView.rows(jobs, off: off).map(\.toggle?.canSwitch) == [true, false])
+        expectEqual(off, [.jobs, .jobsAuto])
+        expectEqual(ApprovalView.rows(jobs, off: off).map(\.toggle?.canSwitch), [true, false])
         rig.panels.setPermission(.jobs, on: true, item: ask.item)
         #expect(rig.panels.switchedOff(item: ask.item).isEmpty)
         rig.panels.setPermission(.jobs, on: false, item: ask.item)
         rig.panels.answer(true, item: ask.item)
-        #expect(
-            await ended(ask.outcome)
-                == .allowed(PermissionChoice(declined: [.jobs, .jobsAuto])))
+        await expectEqual(
+            ended(ask.outcome),
+            .allowed(PermissionChoice(declined: [.jobs, .jobsAuto])))
     }
 
     // Every approval but a Settings switch's has them, on its optional rows alone.
@@ -135,10 +135,10 @@ struct PermissionSwitchTests {
     ])
     func onlyOptionalRowsHaveASwitch(_ kind: ApprovalRequest.Kind) {
         let rows = ApprovalView.rows(approval(twoOptional, kind: kind))
-        #expect(rows.count == 3)
+        expectEqual(rows.count, 3)
         for row in rows {
             let has = row.optional && kind != .switchedOn
-            #expect((row.toggle != nil) == has, "\(row.title)")
+            expectEqual((row.toggle != nil), has, "\(row.title)")
             #expect(row.toggle?.on != false && row.toggle?.canSwitch != false)
         }
     }
@@ -158,25 +158,23 @@ struct PermissionSwitchTests {
         }
         let optional = [ModulePermission.readUsage, .readSessions].map(\.title).sorted()
         await shown.render { boxes() == optional }
-        #expect(boxes() == optional)
+        expectEqual(boxes(), optional)
         let box = shown.elements.first {
             $0.role == .checkBox && $0.label == ModulePermission.readUsage.title
         }
         #expect(try #require(box).press())
         #expect(await waitUntil { panels.switchedOff(item: ask.item) == [.readUsage] })
-        #expect(rig.desk.current?.id == ask.item)
+        expectEqual(rig.desk.current?.id, ask.item)
         panels.answer(true, item: ask.item)
-        #expect(await ended(ask.outcome) == .allowed(PermissionChoice(declined: [.readUsage])))
+        await expectEqual(ended(ask.outcome), .allowed(PermissionChoice(declined: [.readUsage])))
     }
 
     // What a module's start asks says why, that nothing's given meanwhile and that Not now lasts.
     @Test func theStartsAskSaysWhy() {
         let one =
-            " It runs without it until you allow it, and Not now leaves it off. You can change "
-            + "it later in Settings > Modules."
+            " Not now leaves the permission off. Can be changed in Settings > Modules."
         let more =
-            " It runs without these until you allow them, and Not now leaves them off. You can "
-            + "change any of them later in Settings > Modules."
+            " Not now leaves the permissions off. Can be changed in Settings > Modules."
         // What counts is what it lists, the unanswered ones, not all the module asks for.
         let both = [asked(.readUsage), asked(.notify)]
         let cases: [(Set<ModulePermission>, String)] = [
@@ -184,18 +182,18 @@ struct PermissionSwitchTests {
         ]
         for (unanswered, ending) in cases {
             let new = approval(both, kind: .newPermissions, new: unanswered)
-            #expect(
-                ApprovalView.intro(new)
-                    == "This version of Bifrost can give Ideas something it asked for before."
+            expectEqual(
+                ApprovalView.intro(new),
+                "Newly available in this version of Bifrost."
                     + ending)
             let again = approval(both, kind: .askAgain, new: unanswered)
-            #expect(
-                ApprovalView.intro(again)
-                    == "Bifrost has no saved answer for what Ideas may do." + ending)
+            expectEqual(
+                ApprovalView.intro(again),
+                "No saved permissions for Ideas." + ending)
         }
         for kind in [ApprovalRequest.Kind.newPermissions, .askAgain] {
             let ask = approval([asked(.readUsage)], kind: kind)
-            #expect(ApprovalView.heading(ask) == "Allow Ideas?")
+            expectEqual(ApprovalView.heading(ask), "Allow Ideas?")
             #expect(ApprovalView.buttons(ask.kind) == ("Not now", "Allow"))
             #expect(ApprovalView.rows(ask).allSatisfy { !$0.new })
         }

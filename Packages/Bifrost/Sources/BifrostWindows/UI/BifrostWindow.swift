@@ -57,6 +57,10 @@ public class BifrostWindow: NSWindow {
     // filter puts each key in the modal zone.
     package weak var openDialog: DialogLayerView?
 
+    // The layer of a dialog that came up while somebody typed (KeyboardHold), so they still have
+    // the keyboard. The first click on the dialog gives it the keyboard, and then it's openDialog.
+    package weak var waitingDialog: DialogLayerView?
+
     // True while a dialog shows over the canvas of the window.
     package var dialogIsOpen: Bool { openDialog != nil }
 
@@ -75,11 +79,15 @@ public class BifrostWindow: NSWindow {
     override public var isKeyWindow: Bool { actsAsKey || super.isKeyWindow }
     #endif
 
+    // The key downs and the clicks so far, for KeyboardHold.
+    private(set) var presses = 0
+
     // A borderless window can be the key window too (the Borderless mode).
     override public var canBecomeKey: Bool { true }
     override public var canBecomeMain: Bool { true }
 
     override public func sendEvent(_ event: NSEvent) {
+        if [.keyDown, .leftMouseDown, .rightMouseDown].contains(event.type) { presses += 1 }
         if event.type == .keyDown, let openMenu, openMenu.isOpen {
             filter?.menuTookKey(event)
             _ = openMenu.handleKey(event)
@@ -112,6 +120,9 @@ public class BifrostWindow: NSWindow {
 
     override public func keyUp(with event: NSEvent) {}
 
+    // An Esc or a Tab that AppKit has no use for either ends here, without the alert sound.
+    override public func noResponder(for eventSelector: Selector) {}
+
     // Each change of the first responder goes to the filter. While a dialog shows, a responder
     // outside its layer, the window itself and nil give the focus to the focus holder of the
     // layer (DialogLayerView.focusHolder): for example a field of the dialog that a busy save
@@ -121,6 +132,9 @@ public class BifrostWindow: NSWindow {
     // focus from the layer into a field stops at the holder otherwise, and if SwiftUI looks
     // during that stop it drops the field's focus state, so the field never gets the focus.
     override public func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        if let waitingDialog, let view = responder as? NSView, waitingDialog.holds(view) {
+            waitingDialog.host?.takeKeyboard()
+        }
         let before = firstResponder
         let target = openDialog.map { $0.focus(responder, from: before) } ?? responder
         let done = super.makeFirstResponder(target)

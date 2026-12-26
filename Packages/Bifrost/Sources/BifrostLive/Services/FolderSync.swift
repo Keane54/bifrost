@@ -190,9 +190,13 @@ package enum FolderSync {
             guard let from = try FolderTree.open(source), let to = try FolderTree.open(dest) else {
                 return false
             }
-            let files = try from.regularFiles()
+            // Finder leaves a .DS_Store in each folder it opens.
+            let isOurs = { (file: String) in file.split(separator: "/").last != ".DS_Store" }
+            let files = try from.regularFiles().filter(isOurs)
             let copies = try to.list()
-            let sameNames = files.elementsEqual(copies.files) { $0.utf8.elementsEqual($1.utf8) }
+            let sameNames = files.elementsEqual(copies.files.filter(isOurs)) {
+                $0.utf8.elementsEqual($1.utf8)
+            }
             guard !files.isEmpty, sameNames, copies.others.isEmpty else { return false }
             for file in files where try from.read(file) != to.read(file) {
                 return false

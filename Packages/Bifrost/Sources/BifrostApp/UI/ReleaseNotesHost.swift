@@ -10,8 +10,8 @@ import Observation
 package final class ReleaseNotesHost {
     // nil when the app has no address of the releases: then nothing opens.
     private let service: ReleaseNotesService?
-    // The wait of What's new at the start. It ends when the dialog opens, or at once when the rule
-    // gives nothing. A test waits for it.
+    // What's new at the start. It ends when the dialog shows and its version is stored, when the
+    // notes couldn't load, or at once when the rule gives nothing. A test waits for it.
     private(set) var whatsNew: Task<Void, Never>?
 
     init(service: ReleaseNotesService?) {
@@ -30,10 +30,11 @@ package final class ReleaseNotesHost {
         return dialogs.releaseNotes(.all, source: service.source)
     }
 
-    // What's new at the start: the rule decides, with the setup state of now, and stores the
-    // version first. Then the dialog opens when the setup is done and no other dialog shows, so it
-    // never covers the Setup dialog. Only the release app decides (StartPlan.opensWhatsNew); the
-    // others give nothing here. The first call counts.
+    // What's new at the start: the rule decides, with the setup state of now. The notes load when
+    // the setup is done and no other dialog shows, so the dialog never covers the Setup dialog. It
+    // only opens with something to show, as nobody asked for it, and only then does the version
+    // count as seen. Without the notes, the next start tries again. Only the release app decides
+    // (StartPlan.opensWhatsNew); the others give nothing here. The first call counts.
     func startWhatsNew(version: String?, settings: SettingsStore, dialogs: DialogHost) {
         guard whatsNew == nil, let version, let service else { return }
         whatsNew = Task {
@@ -42,7 +43,14 @@ package final class ReleaseNotesHost {
             else { return }
             let ready = Observations { settings.settings.setupDone && !dialogs.isOpen }
             for await isReady in ready where isReady {
-                if dialogs.releaseNotes(.whatsNew(range), source: service.source) { return }
+                guard let releases = await service.source.list(),
+                    !range.releases(in: releases).isEmpty
+                else { return }
+                // Another dialog can have opened during the load. Then this waits for it.
+                guard dialogs.releaseNotes(.whatsNew(range), source: service.source) else {
+                    continue
+                }
+                return await service.markShown(range)
             }
         }
     }

@@ -167,7 +167,6 @@ package struct Piece: Sendable, Equatable, Codable, Identifiable {
     // The texts are clean already (Scrub), so what's kept is what's sent.
     package var what: String
     package var why: String?
-    package var said: String?
     package var milestone: WorkMilestone?
     package var facts = Facts()
     package var pushed = FactState.unknown

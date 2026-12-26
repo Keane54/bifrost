@@ -1,5 +1,6 @@
 import BifrostFoundation
 import BifrostModuleHostCore
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -19,7 +20,7 @@ struct SlackMessageTests {
         let message = SlackMessage(
             ts: SlackFixtures.ts(5), user: nil, text: "Ask <@\(long)|sam> or <@\(long)A>.",
             threadTs: nil, replies: 0, edited: false)
-        #expect(message.users == [long])
+        expectEqual(message.users, [long])
     }
 
     // An ordinary message keeps its ts, user, text, thread, replies and edit, and goes to a
@@ -30,8 +31,9 @@ struct SlackMessageTests {
         let reply = SlackFixtures.message(6, thread: SlackFixtures.ts(5))
         let page = try read(SlackFixtures.page([parent, reply], more: "bmV4dF90czox"))
         #expect(page.hasMore && page.cursor == "bmV4dF90czox")
-        #expect(
-            page.messages == [
+        expectEqual(
+            page.messages,
+            [
                 SlackMessage(
                     ts: SlackFixtures.ts(5), user: SlackFixtures.author,
                     text: "Parent <@U0EXAMPLE3>", threadTs: SlackFixtures.ts(5), replies: 2,
@@ -41,15 +43,15 @@ struct SlackMessageTests {
                     text: "Message 6 in the channel.", threadTs: SlackFixtures.ts(5), replies: 0,
                     edited: false),
             ])
-        #expect(page.messages[0].users == [SlackFixtures.author, "U0EXAMPLE3"])
-        #expect(
-            page.messages[1].wire
-                == .object([
-                    "edited": .bool(false), "replies": .number(0),
-                    "text": .string("Message 6 in the channel."),
-                    "threadTs": .string(SlackFixtures.ts(5)), "ts": .string(SlackFixtures.ts(6)),
-                    "user": .string(SlackFixtures.author),
-                ]))
+        expectEqual(page.messages[0].users, [SlackFixtures.author, "U0EXAMPLE3"])
+        expectEqual(
+            page.messages[1].wire,
+            .object([
+                "edited": .bool(false), "replies": .number(0),
+                "text": .string("Message 6 in the channel."),
+                "threadTs": .string(SlackFixtures.ts(5)), "ts": .string(SlackFixtures.ts(6)),
+                "user": .string(SlackFixtures.author),
+            ]))
         let last = try read(SlackFixtures.page([reply]))
         #expect(!last.hasMore && last.cursor == nil)
     }
@@ -71,11 +73,11 @@ struct SlackMessageTests {
         var odd = SlackFixtures.message(30)
         odd["ts"] = "not a ts"
         let page = try read(SlackFixtures.page(objects + [odd]))
-        #expect(page.messages.map(\.ts) == [SlackFixtures.ts(20), SlackFixtures.ts(21)])
+        expectEqual(page.messages.map(\.ts), [SlackFixtures.ts(20), SlackFixtures.ts(21)])
         #expect(page.messages[0].user == nil)
         // The page still knows how far it reached, the messages it left out included, but only
         // by a ts of Slack's form (Task 5 review, Important 1).
-        #expect(page.stamps == (Array(0..<7) + [20, 21]).map(SlackFixtures.ts))
+        expectEqual(page.stamps, (Array(0..<7) + [20, 21]).map(SlackFixtures.ts))
     }
 
     // A text longer than 4,000 UTF-16 units is cut to 4,000 with "…" at the end, never in the
@@ -86,10 +88,10 @@ struct SlackMessageTests {
         let page = try read(SlackFixtures.page([SlackFixtures.message(1, text: long)]))
         let text = try #require(page.messages.first?.text)
         #expect(text.utf16.count <= SlackMessage.textUnits)
-        #expect(text == String(repeating: "a", count: 3_998) + "\u{2026}")
+        expectEqual(text, String(repeating: "a", count: 3_998) + "\u{2026}")
         let fits = String(repeating: "b", count: 4_000)
-        #expect(SlackMessage.clean(fits) == fits)
-        #expect(SlackMessage.clean("one\u{202E}\ttwo\nthree\u{200B}") == "one\ttwo\nthree")
+        expectEqual(SlackMessage.clean(fits), fits)
+        expectEqual(SlackMessage.clean("one\u{202E}\ttwo\nthree\u{200B}"), "one\ttwo\nthree")
     }
 
     // Anything not in Slack's shapes is dropped rather than passed on: a ts, user or thread of the
@@ -102,34 +104,36 @@ struct SlackMessageTests {
         odd["thread_ts"] = "../x"
         odd["reply_count"] = 2.5
         let page = try read(SlackFixtures.page([badTS, odd]))
-        #expect(
-            page.messages == [
+        expectEqual(
+            page.messages,
+            [
                 SlackMessage(
                     ts: SlackFixtures.ts(2), user: nil, text: "Message 2 in the channel.",
                     threadTs: nil, replies: 0, edited: false)
             ])
-        #expect(SlackReads.page(Data("{\"ok\":true}".utf8)) == .failure(.badAnswer))
-        #expect(
-            SlackReads.page(SlackFixtures.error("channel_not_found"))
-                == .failure(.slack("channel_not_found")))
-        #expect(SlackReads.page(SlackFixtures.error("Not <a> code")) == .failure(.slack("unknown")))
+        expectEqual(SlackReads.page(Data("{\"ok\":true}".utf8)), .failure(.badAnswer))
+        expectEqual(
+            SlackReads.page(SlackFixtures.error("channel_not_found")),
+            .failure(.slack("channel_not_found")))
+        expectEqual(
+            SlackReads.page(SlackFixtures.error("Not <a> code")), .failure(.slack("unknown")))
     }
 
     // A page's wire has the messages, the time and pending, with null before any read.
     @Test func aPageGoesOutWithEveryKey() {
         let message = SlackMessage(
             ts: SlackFixtures.ts(1), user: nil, text: "x", threadTs: nil, replies: 0, edited: false)
-        #expect(
-            SlackPage(messages: [message], fetchedAt: nil, pending: true).wire
-                == .object([
-                    "fetchedAt": .null, "messages": .array([message.wire]), "pending": .bool(true),
-                ]))
-        #expect(
-            SlackPage(messages: [], fetchedAt: 1_800_000_000_000, pending: false).wire
-                == .object([
-                    "fetchedAt": .number(1_800_000_000_000), "messages": .array([]),
-                    "pending": .bool(false),
-                ]))
+        expectEqual(
+            SlackPage(messages: [message], fetchedAt: nil, pending: true).wire,
+            .object([
+                "fetchedAt": .null, "messages": .array([message.wire]), "pending": .bool(true),
+            ]))
+        expectEqual(
+            SlackPage(messages: [], fetchedAt: 1_800_000_000_000, pending: false).wire,
+            .object([
+                "fetchedAt": .number(1_800_000_000_000), "messages": .array([]),
+                "pending": .bool(false),
+            ]))
     }
 
     // Only a public channel with a C id comes through, with its name cleaned.
@@ -147,8 +151,8 @@ struct SlackMessageTests {
             throw SlackProblem.badAnswer
         }
         let read = try SlackReads.channels(data).get()
-        #expect(read.channels == [SlackChannel(id: SlackFixtures.channel, name: "general")])
-        #expect(read.cursor == "dGVhbTpD")
+        expectEqual(read.channels, [SlackChannel(id: SlackFixtures.channel, name: "general")])
+        expectEqual(read.cursor, "dGVhbTpD")
     }
 
     // A user's name is the display name, else the real name, else the user name.
@@ -158,9 +162,9 @@ struct SlackMessageTests {
             return try SlackReads.userName(data).get()
         }
         let id = SlackFixtures.author
-        #expect(try name(SlackFixtures.user(id, display: "user-a", real: "User A")) == "user-a")
-        #expect(try name(SlackFixtures.user(id, display: " ", real: "User A")) == "User A")
-        #expect(try name(SlackFixtures.user(id, display: "", name: "user.a")) == "user.a")
+        try expectEqual(name(SlackFixtures.user(id, display: "user-a", real: "User A")), "user-a")
+        try expectEqual(name(SlackFixtures.user(id, display: " ", real: "User A")), "User A")
+        try expectEqual(name(SlackFixtures.user(id, display: "", name: "user.a")), "user.a")
     }
 
     // A message and a channel read back from the shape a module gets them in are the same
@@ -169,9 +173,9 @@ struct SlackMessageTests {
         let message = SlackMessage(
             ts: SlackFixtures.ts(5), user: nil, text: "Hi", threadTs: SlackFixtures.ts(4),
             replies: 3, edited: true)
-        #expect(SlackMessage(wire: message.wire) == message)
+        expectEqual(SlackMessage(wire: message.wire), message)
         let channel = SlackChannel(id: SlackFixtures.channel, name: "general")
-        #expect(SlackChannel(wire: channel.wire) == channel)
+        expectEqual(SlackChannel(wire: channel.wire), channel)
         let named = WireValue.object(["id": .string("general"), "name": .string("a")])
         #expect(SlackChannel(wire: named) == nil)
     }
@@ -199,7 +203,7 @@ struct SlackMessageTests {
         let channel = SlackPage(messages: newest, fetchedAt: 1, pending: true).fitted()
         let fromChannel = kept(channel)
         #expect(!fromChannel.isEmpty && fromChannel.count < 50)
-        #expect(fromChannel == newest.prefix(fromChannel.count).map(\.ts))
+        expectEqual(fromChannel, newest.prefix(fromChannel.count).map(\.ts))
         #expect(try JSONFile.encode(channel, form: .compact).count <= SlackPage.answerBytes)
 
         let replies = (1...50).map { message($0, thread: 0) }
@@ -207,14 +211,14 @@ struct SlackMessageTests {
             messages: [message(0, thread: 0)] + replies, fetchedAt: 1, pending: false)
         let thread = whole.fitted(thread: true)
         let fromThread = kept(thread)
-        #expect(fromThread.first == SlackFixtures.ts(0))
+        expectEqual(fromThread.first, SlackFixtures.ts(0))
         #expect(fromThread.count > 1 && fromThread.count < 51)
-        #expect(Array(fromThread.dropFirst()) == replies.suffix(fromThread.count - 1).map(\.ts))
+        expectEqual(Array(fromThread.dropFirst()), replies.suffix(fromThread.count - 1).map(\.ts))
         #expect(try JSONFile.encode(thread, form: .compact).count <= SlackPage.answerBytes)
 
         // A short page goes out whole.
         let short = SlackPage(messages: Array(newest.prefix(2)), fetchedAt: nil, pending: false)
-        #expect(short.fitted() == short.wire)
-        #expect(short.fitted(thread: true) == short.wire)
+        expectEqual(short.fitted(), short.wire)
+        expectEqual(short.fitted(thread: true), short.wire)
     }
 }

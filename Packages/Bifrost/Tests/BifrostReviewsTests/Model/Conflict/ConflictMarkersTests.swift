@@ -26,7 +26,7 @@ struct ConflictMarkersTests {
         ("", false),
     ])
     func aLineThatStartsWithSevenMarkersCounts(text: String, found: Bool) {
-        #expect(ConflictMarkers.found(in: Data(text.utf8)) == found)
+        expectEqual(ConflictMarkers.found(in: Data(text.utf8)), found)
     }
 
     // The marker lines of a merge are the "<", ">" and "|" lines and each line of exactly 7 "=".
@@ -41,7 +41,7 @@ struct ConflictMarkersTests {
         ("", 0),
     ])
     func aLineOfSevenEqualsIsAMarkerLine(text: String, lines: Int) {
-        #expect(ConflictMarkers.lines(in: Data(text.utf8)) == lines)
+        expectEqual(ConflictMarkers.lines(in: Data(text.utf8)), lines)
     }
 
     // A marker line counts as left only when the merge has more marker lines than the head and
@@ -59,6 +59,23 @@ struct ConflictMarkersTests {
         merged: String, head: String?, base: String?, added: Bool
     ) throws {
         let bytes = try #require(data(merged))
-        #expect(ConflictMarkers.added(merged: bytes, head: data(head), base: data(base)) == added)
+        expectEqual(
+            ConflictMarkers.added(
+                merged: bytes, head: data(head), base: data(base), mergeBase: nil), added)
+    }
+
+    // Two sides that each add a heading give a merge with both, and not one line more. A heading
+    // that both had before counts once.
+    @Test func bothSidesCanAddAHeading() {
+        func file(_ headings: String...) -> Data {
+            Data(headings.map { "\($0)\n=======\n" }.joined().utf8)
+        }
+        let (old, head, base) = (file("1.0"), file("1.1", "1.0"), file("1.2", "1.0"))
+        #expect(
+            !ConflictMarkers.added(
+                merged: file("1.2", "1.1", "1.0"), head: head, base: base, mergeBase: old))
+        #expect(
+            ConflictMarkers.added(
+                merged: file("1.2", "1.1", "", "1.0"), head: head, base: base, mergeBase: old))
     }
 }

@@ -4,8 +4,10 @@ import Foundation
 // the claude runs (the login-shell PATH, so the app finds gh as a shell does) with the values
 // that keep it from asking a question, printing an update notice or colouring its output (and
 // with GH_FORCE_TTY dropped, as it would do the same), and a Bifrost folder as its
-// current folder, so gh never reads a repository of the user. Bifrost reads no token: gh uses its
-// own login. After a cancel, the call ends when gh ended (SIGKILL).
+// current folder, so gh never reads a repository of the user. The host is always github.com, as
+// all links and clones are, so a GH_HOST in the user's shell can't send a write to another server.
+// Bifrost reads no token: gh uses its own login. After a cancel, the call ends when gh ended
+// (SIGKILL).
 package struct GHCommand: Sendable {
     // The time limit of one gh call.
     package static let timeout = Duration.seconds(30)
@@ -22,7 +24,10 @@ package struct GHCommand: Sendable {
     ) {
         self.path = path
         var merged = environment.merging(
-            ["GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "CLICOLOR_FORCE": "0"]
+            [
+                "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "CLICOLOR_FORCE": "0",
+                "GH_HOST": "github.com",
+            ]
         ) { _, fixed in fixed }
         merged["GH_FORCE_TTY"] = nil
         self.environment = merged

@@ -123,52 +123,53 @@ struct CloneReaderTests {
         try await repo.run(["update-ref", "refs/heads/attributes", attributes])
         let (head, tip) = try await Self.everyKind(in: repo)
         let comparison = try await repo.all(head, tip)
-        #expect(comparison.says == .all)
+        expectEqual(comparison.says, .all)
         #expect(comparison.bases.head == head && comparison.bases.tip == tip)
 
         let files = Dictionary(uniqueKeysWithValues: comparison.files.map { ($0.path, $0) })
         let listed = try await repo.run(
             ["diff", "--name-only", "-z", "--find-renames", "main...pr"])
-        #expect(comparison.files.map(\.path) == listed.nulFields)
-        #expect(files.count == 22)
+        expectEqual(comparison.files.map(\.path), listed.nulFields)
+        expectEqual(files.count, 22)
 
         var kinds = files.filter { $0.value.kind != .text }.mapValues(\.kind)
-        #expect(kinds.removeValue(forKey: "logo.png") == .binary)
-        #expect(kinds.removeValue(forKey: "model.bin") == .lfs(size: 2000))
-        #expect(kinds.removeValue(forKey: "sub") == .submodule)
+        expectEqual(kinds.removeValue(forKey: "logo.png"), .binary)
+        expectEqual(kinds.removeValue(forKey: "model.bin"), .lfs(size: 2000))
+        expectEqual(kinds.removeValue(forKey: "sub"), .submodule)
         #expect(kinds.isEmpty)
         #expect(files["sub"]?.old == Self.one && files["sub"]?.new == Self.two)
-        #expect(files["new name.txt"]?.oldPath == "old name.txt")
-        #expect(files.values.filter { $0.oldPath != nil }.count == 1)
-        #expect(files["run.sh"]?.mode == ModeChange(old: .file, new: .executable))
-        #expect(files["type.txt"]?.mode == ModeChange(old: .file, new: .link))
-        #expect(files.values.filter { $0.mode != nil }.count == 2)
+        expectEqual(files["new name.txt"]?.oldPath, "old name.txt")
+        expectEqual(files.values.filter { $0.oldPath != nil }.count, 1)
+        expectEqual(files["run.sh"]?.mode, ModeChange(old: .file, new: .executable))
+        expectEqual(files["type.txt"]?.mode, ModeChange(old: .file, new: .link))
+        expectEqual(files.values.filter { $0.mode != nil }.count, 2)
         #expect(files["run.sh"]?.oldMode == "100644" && files["run.sh"]?.newMode == "100755")
         #expect(files["gone.txt"]?.oldMode == "100644" && files["gone.txt"]?.newMode == nil)
         #expect(files["added.txt"]?.oldMode == nil && files["added.txt"]?.newMode == "100644")
-        #expect(files["sub"]?.newMode == "160000")
-        #expect(
-            files.compactMapValues(\.generated) == [
+        expectEqual(files["sub"]?.newMode, "160000")
+        expectEqual(
+            files.compactMapValues(\.generated),
+            [
                 "yarn.lock": "Lockfile", "made.txt": "Set in .gitattributes",
             ])
 
         for file in comparison.files {
             let diff = try await repo.reader.diff(file, in: comparison)
-            #expect(diff.kind == file.kind, "\(file.path)")
+            expectEqual(diff.kind, file.kind, "\(file.path)")
             guard file.kind == .text else {
                 #expect(diff.rows(.unified) == [.message(file.kind)] && file.hunks.isEmpty)
                 continue
             }
             // The patch of a new type has the file twice.
             if file.path == "type.txt" {
-                #expect(diff.asPatch == "@@\n-one\n-two\n+a.txt\n\\ No newline at end of file\n")
-                #expect(
-                    file.hunks == [Hunk(left: 1...2, right: nil), Hunk(left: nil, right: 1...1)])
+                expectEqual(diff.asPatch, "@@\n-one\n-two\n+a.txt\n\\ No newline at end of file\n")
+                expectEqual(
+                    file.hunks, [Hunk(left: 1...2, right: nil), Hunk(left: nil, right: 1...1)])
                 continue
             }
             let plain = try await repo.plainDiff(file.old, file.new)
-            #expect(diff.asPatch == plain, "\(file.path)")
-            #expect(file.hunks == (plain.isEmpty ? [] : diff.asHunks), "\(file.path)")
+            expectEqual(diff.asPatch, plain, "\(file.path)")
+            expectEqual(file.hunks, (plain.isEmpty ? [] : diff.asHunks), "\(file.path)")
         }
     }
 
@@ -211,14 +212,14 @@ struct CloneReaderTests {
         for file in comparison.files {
             let diff = try await repo.reader.diff(file, in: comparison)
             let plain = try await repo.plainDiff(file.old, file.new)
-            #expect(diff.asPatch == plain, "\(file.path)")
-            #expect(file.hunks == diff.asHunks, "\(file.path)")
+            expectEqual(diff.asPatch, plain, "\(file.path)")
+            expectEqual(file.hunks, diff.asHunks, "\(file.path)")
             for side in [DiffSide.left, .right] {
                 let shown = diff.rows(.sideBySide, opened: [1..<1000]).compactMap { row -> Int? in
                     guard case .line(let old, let new, _) = row else { return nil }
                     return side == .left ? old : new
                 }
-                #expect(shown == Array(1..<(diff.lineCount(side) + 1)), "\(file.path)")
+                expectEqual(shown, Array(1..<(diff.lineCount(side) + 1)), "\(file.path)")
             }
         }
     }
@@ -250,15 +251,15 @@ struct CloneReaderTests {
             localRemotesForTestHome: true, runner: ProcessRunner())
         let atOnce = try await CloneReader(git: whole, repo: repo.name).compare(
             try repo.pr(head, start), .all, saved: SavedReview())
-        #expect(inParts.files.count == 14)
+        expectEqual(inParts.files.count, 14)
         for (part, one) in zip(inParts.files, atOnce.files) {
             if ["huge.txt", "z.txt"].contains(part.path) {
                 #expect(part.kind == .tooLarge(size: huge.utf8.count) && part.hunks.isEmpty)
-                #expect(try await repo.reader.diff(part, in: inParts).kind == part.kind)
+                try await expectEqual(repo.reader.diff(part, in: inParts).kind, part.kind)
                 continue
             }
-            #expect(part == one)
-            #expect(inParts.shown[part.path] == atOnce.shown[one.path])
+            expectEqual(part, one)
+            expectEqual(inParts.shown[part.path], atOnce.shown[one.path])
         }
     }
 
@@ -278,9 +279,9 @@ struct CloneReaderTests {
             repo.reader.diff(comparison.files[0], in: comparison),
             repo.reader.diff(comparison.files[1], in: comparison),
         ]
-        #expect(diffs[0].kind == .tooLarge(size: Self.numbered(1...900).utf8.count))
-        #expect(diffs[1].asPatch == "@@\n-a\n+b\n")
-        #expect(comparison.files[0].hunks == [Hunk(left: 898...900, right: 898...901)])
+        expectEqual(diffs[0].kind, .tooLarge(size: Self.numbered(1...900).utf8.count))
+        expectEqual(diffs[1].asPatch, "@@\n-a\n+b\n")
+        expectEqual(comparison.files[0].hunks, [Hunk(left: 898...900, right: 898...901)])
     }
 
     // What the diff starts from: every merge base, the target before the merge for a pull request
@@ -310,7 +311,7 @@ struct CloneReaderTests {
             try repo.pr(head, merged, merged: .into(before)), .all, saved: SavedReview())
         #expect(into.says == .all && into.files.map(\.path) == ["b.txt"])
         #expect(into.bases.tip == before && into.bases.base.mergeBases == [start])
-        #expect(into.bases.base.branch == "main")
+        expectEqual(into.bases.base.branch, "main")
 
         let inside = try await repo.all(head, merged)
         #expect(inside.says == .empty && inside.files.isEmpty)
@@ -327,7 +328,7 @@ struct CloneReaderTests {
         }
 
         let both = try await repo.reader.fullBases(try repo.pr(cross, merged))
-        #expect(Set(both.base.mergeBases) == [head, before])
+        expectEqual(Set(both.base.mergeBases), [head, before])
         #expect(try await repo.reader.fullBases(try repo.pr(alone, head)).base.mergeBases.isEmpty)
         await #expect(throws: RepoError.self) { try await repo.all(alone, head) }
     }
@@ -349,19 +350,20 @@ struct CloneReaderTests {
         let head = try await repo.commit()
         try await repo.fetch()
         let comparison = try await repo.all(head, start)
-        #expect(comparison.files.map(\.path) == ["a.txt", "b.bin", "new.txt"])
+        expectEqual(comparison.files.map(\.path), ["a.txt", "b.bin", "new.txt"])
 
         func found(_ text: String) async throws -> [String] {
             try await repo.reader.find(text, in: comparison).matches.map {
                 "\($0.at.path) \($0.at.side == .left ? "-" : "+")\($0.at.line) \($0.columns)"
             }
         }
-        #expect(
-            try await found("fOO") == [
+        try await expectEqual(
+            found("fOO"),
+            [
                 "a.txt -1 4..<7", "a.txt -1 8..<11", "a.txt +2 5..<8", "a.txt +3 0..<3",
                 "a.txt +3 3..<6", "a.txt +35 0..<3", "new.txt -31 0..<3",
             ])
-        #expect(try await found("été") == ["new.txt +31 0..<3"])
+        try await expectEqual(found("été"), ["new.txt +31 0..<3"])
         // It's text and never a pattern or an option.
         #expect(try await found(".*").isEmpty)
         #expect(try await found("--help").isEmpty)
@@ -391,11 +393,11 @@ struct CloneReaderTests {
             return viewed.diff.asPatch
         }
         let changed = try await repo.all(second, start).files[0]
-        #expect(try await diff(changed, since: viewed.mark) == "@@\n a\n B\n-c\n+C\n")
+        try await expectEqual(diff(changed, since: viewed.mark), "@@\n a\n B\n-c\n+C\n")
         #expect(try await diff(viewed, since: viewed.mark).isEmpty)
         let gone = try await repo.all(third, start).files[0]
-        #expect(try await diff(gone, since: viewed.mark) == "@@\n-a\n-B\n-c\n")
-        #expect(try await diff(viewed, since: gone.mark) == "@@\n+a\n+B\n+c\n")
+        try await expectEqual(diff(gone, since: viewed.mark), "@@\n-a\n-B\n-c\n")
+        try await expectEqual(diff(viewed, since: gone.mark), "@@\n+a\n+B\n+c\n")
     }
 
     // The contents are the ones you viewed, and the mark is still gone: the script became
@@ -438,10 +440,10 @@ struct CloneReaderTests {
             let file = try #require(now.first { $0.path == path })
             #expect(was.new == file.new && was.mark != file.mark, "\(path)")
             let viewed = try await repo.reader.diff(file, since: was.mark)
-            #expect(viewed.whole == reason, "\(path)")
+            expectEqual(viewed.whole, reason, "\(path)")
             #expect(!viewed.diff.changes.isEmpty, "\(path)")
-            #expect(
-                viewed.diff.asPatch == (try await repo.plainDiff(file.old, file.new)), "\(path)")
+            expectEqual(
+                viewed.diff.asPatch, (try await repo.plainDiff(file.old, file.new)), "\(path)")
         }
     }
 
@@ -450,13 +452,55 @@ struct CloneReaderTests {
         func mode(_ old: String?, _ new: String?) -> ModeChange? {
             ChangedFile(path: "a", old: nil, new: nil, oldMode: old, newMode: new, kind: .text).mode
         }
-        #expect(mode(nil, "100755") == ModeChange(old: nil, new: .executable))
-        #expect(mode(nil, "120000") == ModeChange(old: nil, new: .link))
-        #expect(mode("100755", "100644") == ModeChange(old: .executable, new: .file))
+        expectEqual(mode(nil, "100755"), ModeChange(old: nil, new: .executable))
+        expectEqual(mode(nil, "120000"), ModeChange(old: nil, new: .link))
+        expectEqual(mode("100755", "100644"), ModeChange(old: .executable, new: .file))
         let nothing: [(String?, String?)] = [
             (nil, "100644"), (nil, "160000"), ("100755", nil), ("100755", "100755"), (nil, nil),
         ]
         for (old, new) in nothing { #expect(mode(old, new) == nil) }
+    }
+
+    // The clone was made again after a force-push, so it hasn't got the commit you wrote your
+    // comment on, and GitHub still has.
+    @Test(.tags(.realProcess)) func aLineMovesFromACommitTheCloneLacks() async throws {
+        let repo = try await DiffRepo()
+        defer { repo.folder.remove() }
+        try repo.write("a.txt", "one\ntwo\n")
+        let start = try await repo.commit()
+        try await repo.run(["checkout", "-q", "-b", "pr"])
+        try repo.write("a.txt", "one\ntwo\nmine\n")
+        let written = try await repo.commit()
+        try await repo.run(["reset", "-q", "--hard", start.hex])
+        try repo.write("a.txt", "zero\none\ntwo\nmine\n")
+        let head = try await repo.commit()
+        try await repo.fetch()
+        #expect(try await !repo.reader.isHere(written))
+        let place = FindingPlace(path: "a.txt", line: 3, side: .right)
+        let comparison = try await repo.all(head, start)
+        let moved = try await repo.reader.move(
+            Anchor(commit: written, base: start, place: place, text: "mine"),
+            of: repo.key, to: comparison)
+        #expect(moved?.place.line == 4 && moved?.commit == head)
+    }
+
+    // A comparison that's out of time has all its files, each waiting until you open it.
+    @Test(.tags(.realProcess)) func aComparisonOutOfTimeStillHasItsFiles() async throws {
+        let repo = try await DiffRepo()
+        defer { repo.folder.remove() }
+        for name in ["a.txt", "b.txt"] { try repo.write(name, "old\n") }
+        let start = try await repo.commit()
+        for name in ["a.txt", "b.txt"] { try repo.write(name, "new\n") }
+        let head = try await repo.commit()
+        try await repo.fetch()
+        var late = repo.reader
+        late.end = .now
+        let comparison = try await late.compare(
+            try repo.pr(head, start), .all, saved: SavedReview())
+        #expect(comparison.files.map(\.path) == ["a.txt", "b.txt"])
+        expectEqual(comparison.unread, ["a.txt", "b.txt"])
+        try await expectEqual(
+            repo.reader.diff(comparison.files[0], in: comparison).asPatch, "@@\n-old\n+new\n")
     }
 
     // One file that takes too long is listed and says so when you open it. The rest is there.
@@ -476,10 +520,11 @@ struct CloneReaderTests {
         try await repo.fetch()
         let comparison = try await repo.all(head, start)
         #expect(comparison.says == .all && comparison.files.map(\.path) == names)
-        #expect(comparison.unread == ["slow.txt"])
+        expectEqual(comparison.unread, ["slow.txt"])
         for file in comparison.files where file.path != "slow.txt" {
-            #expect(file.hunks == [Hunk(left: 1...1, right: 1...1)], "\(file.path)")
-            #expect(try await repo.reader.diff(file, in: comparison).asPatch == "@@\n-old\n+new\n")
+            expectEqual(file.hunks, [Hunk(left: 1...1, right: 1...1)], "\(file.path)")
+            try await expectEqual(
+                repo.reader.diff(file, in: comparison).asPatch, "@@\n-old\n+new\n")
         }
         let file = comparison.files[2]
         #expect(file.kind == .text && file.hunks.isEmpty)
@@ -534,21 +579,21 @@ struct CloneReaderTests {
         for reader in [repo.reader, CloneReader(git: parts, repo: repo.name)] {
             let comparison = try await reader.compare(
                 try repo.pr(apart, start), .all, saved: SavedReview())
-            #expect(comparison.files.count == 2)
+            expectEqual(comparison.files.count, 2)
             let file = try #require(comparison.files.first)
-            #expect(Array(file.path.utf8) == Array(long.utf8))
-            #expect(try await reader.diff(file, in: comparison).asPatch == "@@\n-a\n+b\n")
+            expectEqual(Array(file.path.utf8), Array(long.utf8))
+            try await expectEqual(reader.diff(file, in: comparison).asPatch, "@@\n-a\n+b\n")
             // The other file is still searched, and this one is named.
             let found = try await reader.find("b", in: comparison)
             #expect(found.matches.map(\.at.path) == ["x.txt"] && found.notSearched == [long])
         }
         let comparison = try await repo.all(next, together)
-        #expect(try await repo.reader.find("c", in: comparison).matches.count == 2)
+        try await expectEqual(repo.reader.find("c", in: comparison).matches.count, 2)
         // Only the old name has its accent apart, and only the deleted lines are left out.
         let from = try await repo.all(moved, before)
         #expect(from.files.count == 1 && from.files[0].oldPath == long)
         let gone = try await repo.reader.find("gone", in: from)
-        #expect(gone == FindAnswer(notSearched: ["y.txt"]))
+        expectEqual(gone, FindAnswer(notSearched: ["y.txt"]))
         await #expect(throws: RepoError.self) { try await repo.all(both, start) }
     }
 
@@ -596,40 +641,45 @@ struct CloneReaderTests {
         let asked = before.map {
             anchor(FindingPlace(path: "a.txt", line: $0.id, side: .right), $0.text)
         }
-        let answers = try await repo.reader.move(asked, to: comparison)
-        #expect(answers.count == before.count)
+        let answers = try await repo.reader.move(asked, of: repo.key, to: comparison)
+        expectEqual(answers.count, before.count)
         for (line, moved) in zip(before, answers) {
             let now = lines.firstIndex { $0.id == line.id }.map { $0 + 1 }
             if [20, 21, 22, 31].contains(line.id) {
                 #expect(moved == nil, "\(line)")
             } else {
-                #expect(moved?.place.line == now, "\(line)")
+                expectEqual(moved?.place.line, now, "\(line)")
                 #expect(moved?.commit == head && moved?.base == base)
-                #expect(moved?.text == line.text)
+                expectEqual(moved?.text, line.text)
             }
         }
         // Several lines stay together, and not with something new between them.
         let range = FindingPlace(path: "a.txt", line: 12, side: .right, startLine: 11)
-        let moved = try await repo.reader.move(anchor(range, "call 11\n}"), to: comparison)
-        #expect(moved?.place == FindingPlace(path: "a.txt", line: 14, side: .right, startLine: 13))
+        let moved = try await repo.reader.move(
+            anchor(range, "call 11\n}"), of: repo.key, to: comparison)
+        expectEqual(
+            moved?.place, FindingPlace(path: "a.txt", line: 14, side: .right, startLine: 13))
         let split = FindingPlace(path: "a.txt", line: 41, side: .right, startLine: 40)
-        #expect(try await repo.reader.move(anchor(split, "}\ncall 41"), to: comparison) == nil)
+        let apart = anchor(split, "}\ncall 41")
+        #expect(try await repo.reader.move(apart, of: repo.key, to: comparison) == nil)
         // An old line is one of the merge base it was written against, which isn't today's.
         let old = FindingPlace(path: "target.txt", line: 10, side: .left)
-        let oldNow = try await repo.reader.move(anchor(old, "line 10"), to: comparison)
-        #expect(oldNow?.place == FindingPlace(path: "target.txt", line: 11, side: .left))
+        let oldNow = try await repo.reader.move(
+            anchor(old, "line 10"), of: repo.key, to: comparison)
+        expectEqual(oldNow?.place, FindingPlace(path: "target.txt", line: 11, side: .left))
         // The text never matched, or the file has left the pull request.
-        #expect(try await repo.reader.move(anchor(old, "line 11"), to: comparison) == nil)
+        let other = anchor(old, "line 11")
+        #expect(try await repo.reader.move(other, of: repo.key, to: comparison) == nil)
         let away = FindingPlace(path: "b.txt", line: 1, side: .right)
-        #expect(try await repo.reader.move(anchor(away, "x"), to: comparison) == nil)
+        #expect(try await repo.reader.move(anchor(away, "x"), of: repo.key, to: comparison) == nil)
         // A commit the clone hasn't got, on either side.
         let gone = try #require(CommitID(Self.one))
         var lost = anchor(old, "line 10")
         lost.base = gone
-        #expect(try await repo.reader.move(lost, to: comparison) == nil)
+        #expect(try await repo.reader.move(lost, of: repo.key, to: comparison) == nil)
         lost = anchor(range, "call 11\n}")
         lost.commit = gone
-        #expect(try await repo.reader.move(lost, to: comparison) == nil)
+        #expect(try await repo.reader.move(lost, of: repo.key, to: comparison) == nil)
     }
 
     // The same block three times, with nothing in its text to tell the copies apart. A comment goes
@@ -673,12 +723,13 @@ struct CloneReaderTests {
                     path: "a.txt", line: start + 2, side: .right, startLine: start)
                 let whole = Anchor(
                     commit: head, base: base, place: place, text: block.joined(separator: "\n"))
-                let moved = try await repo.reader.move(whole, to: comparison)
-                #expect(moved?.place.startLine == now, "\(push.name), \(start)")
+                let moved = try await repo.reader.move(whole, of: repo.key, to: comparison)
+                expectEqual(moved?.place.startLine, now, "\(push.name), \(start)")
                 let last = Anchor(
                     commit: head, base: base,
                     place: FindingPlace(path: "a.txt", line: start + 2, side: .right), text: "}")
-                let line = try await repo.reader.move(last, to: comparison)?.place.line
+                let end = try await repo.reader.move(last, of: repo.key, to: comparison)
+                let line = end?.place.line
                 // A copy whose first line changed still has its own last line.
                 let own = now ?? (push.name == "the first changes" ? start : nil)
                 #expect(line == nil || line == own.map { $0 + 2 }, "\(push.name), \(start)")
@@ -703,23 +754,23 @@ struct CloneReaderTests {
         try await repo.fetch()
         // The same head against the target of then and of now.
         let comparison = try await repo.all(head, second)
-        #expect(try await repo.all(head, first).bases.base.mergeBases == [first])
+        try await expectEqual(repo.all(head, first).bases.base.mergeBases, [first])
         for (line, now) in [(2, 4), (4, 6), (6, 8)] {
             let place = FindingPlace(path: "a.txt", line: line, side: .left)
             let anchor = Anchor(commit: head, base: first, place: place, text: "}")
-            let moved = try await repo.reader.move(anchor, to: comparison)
+            let moved = try await repo.reader.move(anchor, of: repo.key, to: comparison)
             // Only the "}" of b is still a deleted line. The others are there on both sides, so
             // nothing's shown at their old number.
             let isDeleted = now == 6
-            #expect(
-                moved?.place
-                    == (isDeleted ? FindingPlace(path: "a.txt", line: now, side: .left) : nil))
-            #expect(moved?.base == (isDeleted ? second : nil))
+            expectEqual(
+                moved?.place,
+                (isDeleted ? FindingPlace(path: "a.txt", line: now, side: .left) : nil))
+            expectEqual(moved?.base, (isDeleted ? second : nil))
         }
         // Written against the target of now, it stays where it is.
         let place = FindingPlace(path: "a.txt", line: 6, side: .left)
         let stays = Anchor(commit: head, base: second, place: place, text: "}")
-        #expect(try await repo.reader.move(stays, to: comparison) == stays)
+        try await expectEqual(repo.reader.move(stays, of: repo.key, to: comparison), stays)
     }
 
     // Lines out of five texts, so nearly each has copies, and some of them go. What's left is a
@@ -755,11 +806,11 @@ struct CloneReaderTests {
             let lines = files[number].indices.map { ($0 + 1)...($0 + 1) }
             for (index, moved) in zip(files[number].indices, diff.moved(lines)) {
                 // Asked by itself it's the same answer.
-                #expect(diff.moved([lines[index]]) == [moved])
+                expectEqual(diff.moved([lines[index]]), [moved])
                 guard let moved else { continue }
                 placed += 1
                 let own = kept[number].firstIndex(of: index).map { $0 + 1 }
-                #expect(moved.lowerBound == own, "\(file.path), line \(index + 1)")
+                expectEqual(moved.lowerBound, own, "\(file.path), line \(index + 1)")
             }
         }
         #expect(placed > 200)

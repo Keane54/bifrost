@@ -41,13 +41,13 @@ struct FontsTests {
         ]
         for (weight, name) in faces {
             let font = Fonts.ui(12, weight: weight)
-            #expect(font.fontName == name)
+            expectEqual(font.fontName, name)
             // Each weight has its own file of the release.
-            #expect(fileName(font as CTFont) == "\(name).otf")
+            expectEqual(fileName(font as CTFont), "\(name).otf")
             // The files of 500 and 600 name their family "Geist Mono Medium" and "Geist Mono
             // SemiBold". In CSS the @font-face rules give each face the family Geist Mono.
-            #expect(font.familyName?.hasPrefix("Geist Mono") == true)
-            #expect(font.pointSize == 12)
+            expectEqual(font.familyName?.hasPrefix("Geist Mono"), true)
+            expectEqual(font.pointSize, 12)
             #expect(font.isFixedPitch)
         }
     }
@@ -57,8 +57,9 @@ struct FontsTests {
         let folder = try #require(Fonts.folder)
         let files = try FileManager.default.contentsOfDirectory(
             atPath: folder.path(percentEncoded: false))
-        #expect(
-            files.sorted() == [
+        expectEqual(
+            files.sorted(),
+            [
                 "GeistMono-Medium.otf", "GeistMono-Regular.otf", "GeistMono-SemiBold.otf",
                 "LICENSE",
             ])
@@ -72,15 +73,15 @@ struct FontsTests {
         #expect(Fonts.register())
         for weight in [NSFont.Weight.regular, .medium, .semibold] {
             let font = Fonts.ui(1000, weight: weight) as CTFont
-            #expect(CTFontGetUnitsPerEm(font) == 1000)
+            expectEqual(CTFontGetUnitsPerEm(font), 1000)
             #expect(abs(CTFontGetAscent(font) - 1005) < 0.01)
             #expect(abs(CTFontGetDescent(font) - 295) < 0.01)
-            #expect(CTFontGetLeading(font) == 0)
+            expectEqual(CTFontGetLeading(font), 0)
             let text = "a M 0 \u{0142}\u{0436}\u{1EA1}\u{2500}"
             let line = CTLineCreateWithAttributedString(
                 NSAttributedString(string: text, attributes: [.font: font]))
             let width = CTLineGetTypographicBounds(line, nil, nil, nil)
-            #expect(width == Double(text.count) * 600)
+            expectEqual(width, Double(text.count) * 600)
         }
     }
 
@@ -88,10 +89,10 @@ struct FontsTests {
     // 600, because the app has only these three faces.
     @Test func eachWeightTakesTheNearestFaceAsCSSDoes() {
         #expect(Fonts.register())
-        #expect(Fonts.ui(11, weight: .ultraLight).fontName == "GeistMono-Regular")
-        #expect(Fonts.ui(11, weight: .light).fontName == "GeistMono-Regular")
-        #expect(Fonts.ui(11, weight: .bold).fontName == "GeistMono-SemiBold")
-        #expect(Fonts.ui(11, weight: .black).fontName == "GeistMono-SemiBold")
+        expectEqual(Fonts.ui(11, weight: .ultraLight).fontName, "GeistMono-Regular")
+        expectEqual(Fonts.ui(11, weight: .light).fontName, "GeistMono-Regular")
+        expectEqual(Fonts.ui(11, weight: .bold).fontName, "GeistMono-SemiBold")
+        expectEqual(Fonts.ui(11, weight: .black).fontName, "GeistMono-SemiBold")
     }
 
     @Test("the UI font falls back to Geist Mono")
@@ -102,7 +103,7 @@ struct FontsTests {
         // Extended, Cyrillic, Vietnamese, the box lines, and an arrow and a key symbol that the
         // web subsets did not have.
         for text in ["a", "\u{0142}", "\u{0436}", "\u{1EA1}", "\u{2500}", "\u{2190}", "\u{23CE}"] {
-            #expect(fileName(runFont(text, font)) == "GeistMono-Regular.otf", "\(text)")
+            expectEqual(fileName(runFont(text, font)), "GeistMono-Regular.otf", "\(text)")
         }
         // A character that Geist Mono does not have comes from SF Mono or a later fallback,
         // never from Geist Mono.
@@ -111,7 +112,7 @@ struct FontsTests {
         let cascade = font.fontDescriptor.object(forKey: .cascadeList) as? [NSFontDescriptor]
         let names = (cascade ?? []).compactMap { $0.object(forKey: .name) as? String }
         let monospaced = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular).fontName
-        #expect(names == [monospaced, "Menlo-Regular"])
+        expectEqual(names, [monospaced, "Menlo-Regular"])
     }
 
     // The registration is for this process only. It
@@ -119,12 +120,12 @@ struct FontsTests {
     // the process scope. The test only reads the attribute.
     @Test func theFontsRegisterOnlyForThisProcess() throws {
         #expect(Fonts.register())
-        #expect(Fonts.scope == .process)
+        expectEqual(Fonts.scope, .process)
         for name in ["GeistMono-Regular", "GeistMono-Medium", "GeistMono-SemiBold"] {
             let font = try #require(NSFont(name: name, size: 12))
             let scope = CTFontDescriptorCopyAttribute(
                 font.fontDescriptor as CTFontDescriptor, kCTFontRegistrationScopeAttribute)
-            #expect((scope as? NSNumber)?.uint32Value == CTFontManagerScope.process.rawValue)
+            expectEqual((scope as? NSNumber)?.uint32Value, CTFontManagerScope.process.rawValue)
         }
     }
 
@@ -141,8 +142,8 @@ struct FontsTests {
     @Test(arguments: Look.Role.allCases)
     func aRoleOfTheLookHasItsFont(_ role: Look.Role) {
         let font = Fonts.look(role)
-        #expect(Double(font.pointSize) == role.size)
-        #expect(font.isFixedPitch == !role.isProse)
+        expectEqual(Double(font.pointSize), role.size)
+        expectEqual(font.isFixedPitch, !role.isProse)
         #expect(font.ascender - font.descender <= role.line)
     }
 }

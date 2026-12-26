@@ -1,6 +1,5 @@
 import BifrostFoundation
 import BifrostLook
-import BifrostSessions
 import SwiftUI
 
 // Heimdall's channel picker for a module's slack-read: the heading with the module's id and where

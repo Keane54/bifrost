@@ -157,6 +157,8 @@ Step 4 of `SKILL.md` applies, with these changes:
   file changed, also a new file. A file that git ignores, for example build output, does not
   count. Do not run a formatter, a command with a fix option, or another command that changes a
   file of the repository.
+- Run the tests for what you changed, with the project's own way to pick them. Run everything only
+  when the change reaches the whole project, as CI runs it after the push.
 - Run a check only when it can run here in 10 minutes or less.
 - A check that cannot run here does not stop the round, for example because the packages are not
   installed or the sandbox refuses it. CI runs the checks on GitHub after the push. Add it to
@@ -178,10 +180,12 @@ Step 4 of `SKILL.md` applies, with these changes:
 When you are not sure, give `needs-you`. A wrong merge on the branch of the user is worse than no
 merge.
 
-The reason of `needs-you` is one sentence for the user. Bifrost shows it after "Claude couldn't
-resolve these conflicts:". Name the file, and say in a few words why. For example: "Both sides set
-a new retry limit in src/net.ts, and only you can choose one." Never write a secret, a token, a key
-or a password in the reason, also when it is in the code. Name its place instead.
+The reason of `needs-you` is one sentence for the user, two when that is easier to read. Bifrost
+shows it after "Huginn couldn't resolve these conflicts:". Name the file, and say in a few words
+why. Write it as one engineer says it to another, in ordinary words, with contractions and British
+spelling. For example: "Both sides set a new retry limit in src/net.ts, and only you can choose
+one." Never write a secret, a token, a key or a password in the reason, also when it is in the code.
+Name its place instead.
 
 ## The result file
 

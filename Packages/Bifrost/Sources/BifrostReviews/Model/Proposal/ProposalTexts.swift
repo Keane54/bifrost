@@ -1,54 +1,11 @@
-// Every text of the Proposals panel (docs/behaviour/reviews.md, "The Proposals panel"), each as
+// Every text of the agent's proposals (docs/behaviour/reviews.md, "Huginn's proposals"), each as
 // one constant or function so a reword is one line. None of them names the provider, since other
 // providers may come, apart from waiting(_:key:), which says what to update. The row's texts live
 // in RowText.
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 
 package enum ProposalTexts {
-    // MARK: - The panel
-
-    package static let title = "Proposals"
-    package static let footer = "Nothing is pushed or posted until you apply it."
-    package static let close = "Close"
-
-    // "<n> comments need you, and there's a proposal for each." when every comment has a proposal
-    // that's ready to apply, else "<n> comments need you.", with the singular for one comment.
-    package static func intro(comments: Int, allProposals: Bool) -> String {
-        if comments == 1 {
-            return allProposals
-                ? "1 comment needs you, and there's a proposal for it." : "1 comment needs you."
-        }
-        return allProposals
-            ? "\(comments) comments need you, and there's a proposal for each."
-            : "\(comments) comments need you."
-    }
-
-    // "<n> comments and <m> CI fixes need you." when both kinds wait, each with its singular for
-    // one, such as "1 comment and 1 CI fix need you."
-    package static func intro(comments: Int, ciFixes: Int) -> String {
-        let commentCount = comments == 1 ? "1 comment" : "\(comments) comments"
-        let fixCount = ciFixes == 1 ? "1 CI fix" : "\(ciFixes) CI fixes"
-        return "\(commentCount) and \(fixCount) need you."
-    }
-
-    // The intro of a panel with only a CI fix that nobody needs any more.
-    package static let unusedFixIntro =
-        "This CI fix wasn't used, so there's nothing you need to do."
-
-    package static func applyAll(_ count: Int) -> String { "Apply all \(count)" }
-
-    // MARK: - Tags
-
-    package static let workflowTag = "Workflow change"
-    package static let codeTag = "Code change"
-    package static let ticketTag = "Ticket"
-    package static let choiceTag = "Your call"
-    package static let replyTag = "Reply"
-    package static let questionTag = "Question"
-    package static let ciTag = "CI"
-
     // MARK: - The place
 
     // The place of a comment, then its author: "src/a.swift line 12 · Copilot".
@@ -82,34 +39,22 @@ package enum ProposalTexts {
         return ready + " " + line
     }
 
-    // "The suggestion is to <what>.", where <what> is the session's line with one trailing full
+    // "Suggestion: <what>", where <what> is the session's line with one trailing full
     // stop dropped, since the mode file asks for a lower-case verb phrase with its reason.
     package static func suggestion(_ proposal: String) -> String {
         let what = proposal.hasSuffix(".") ? String(proposal.dropLast()) : proposal
-        return "The suggestion is to \(what)."
+        return "Suggestion: \(what)"
     }
 
     package static let suggested = "Suggested"
-
-    // MARK: - The after line
-
-    package static let afterChange = "Apply pushes this change and resolves the thread."
-    package static let afterReply = "Apply posts this reply and resolves the thread."
-    package static let afterChoice =
-        "Picking one gets the change made or the reply written, ready for you to check."
-
-    package static func afterTicket(key: String, board: String) -> String {
-        "Apply updates \(key) in \(board), then replies and resolves the thread."
-    }
 
     // A ticket card's line while the board's prepare job reads the field's texts.
     package static func readingTicket(key: String, board: String) -> String {
         "Reading \(key) from \(board), this can take a few minutes..."
     }
 
-    // MARK: - Folds
+    // MARK: - The parts of a ticket edit
 
-    package static let changeFold = "The change"
     package static let replyFold = "The reply"
 
     package static func ticketFold(_ field: TicketField) -> String {
@@ -120,22 +65,6 @@ package enum ProposalTexts {
         }
     }
 
-    package static func commentFold(_ author: String) -> String { "\(author)'s comment" }
-
-    // MARK: - A large diff
-
-    // In place of a large change's diff: "Show the change (7 files, +56 −56)", with the minus
-    // sign of changesReady.
-    package static func showChange(_ stat: DiffStat) -> String {
-        let files = stat.files == 1 ? "1 file" : "\(stat.files) files"
-        return "Show the change (\(files), +\(stat.added) \u{2212}\(stat.removed))"
-    }
-
-    // On the line of a file that's folded in a shown change.
-    package static let showFile = "Show"
-
-    package static let showFullLine = "Show the full line"
-
     // MARK: - Buttons and boxes
 
     package static let applyAndResolve = "Apply and resolve"
@@ -143,10 +72,12 @@ package enum ProposalTexts {
     package static let applyAndPush = "Apply and push"
     // Apply on a ticket edit that may have been written already.
     package static let replyAndResolve = "Reply and resolve"
+    // For a comment outside a conversation, as there's nothing to resolve.
+    package static let postReply = "Post reply"
     package static let askForChanges = "Revise\u{2026}"
     package static let discard = "Discard"
     // On a question, which leaves nothing to discard.
-    package static let handleIt = "I'll handle it"
+    package static let handleIt = "Dismiss"
     package static let somethingElse = "Something else"
     package static let send = "Send"
     package static let cancel = "Cancel"
@@ -160,21 +91,23 @@ package enum ProposalTexts {
 
     // MARK: - What a card is doing
 
-    package static let applying = "Applying - pushing changes and resolving..."
-    package static let reworking = "Reworking this one with your notes, it shouldn't take long."
-    package static let working = "Working on it, shouldn't take long..."
+    package static let applying = "Applying..."
+    package static let reworking = "Revising..."
+    package static let working = "Working..."
     // An answer to a question that couldn't go. What was typed is still there.
     package static let notSent = "Couldn't send this. Try again."
+    // The limit is Question.maxAnswer.
+    package static let tooLongToSend = "Too long to send. Keep it under 2,000 characters."
 
     package static func pushed(_ commit: CommitID) -> String {
-        "Pushed \(commit.short), replied and resolved the thread."
+        "Pushed \(commit.short), replied and resolved."
     }
 
     package static func updated(_ key: String) -> String {
-        "Updated \(key), replied and resolved the thread."
+        "Updated \(key), replied and resolved."
     }
 
-    package static let replied = "Replied and resolved the thread."
+    package static let replied = "Replied and resolved."
 
     // An Apply whose conversation was resolved on GitHub once its change or ticket edit was there,
     // so it needed no reply.
@@ -188,7 +121,7 @@ package enum ProposalTexts {
 
     // A held reply that didn't go has only this.
     package static let alreadyResolved =
-        "The conversation was already resolved or deleted, so there's no reply."
+        "No reply sent, the conversation was already resolved or deleted."
 
     // An Apply whose reply went and whose conversation stays open, since somebody wrote there too
     // or opened it again.
@@ -200,8 +133,7 @@ package enum ProposalTexts {
     }
     package static let repliedOpen = "Replied. " + stillOpen
 
-    private static let stillOpen =
-        "The conversation is still open, as someone commented or opened it again."
+    private static let stillOpen = "The conversation is still open, there is new activity."
 
     // Somebody wrote in the conversation after the card was, and the start of what they said.
     package static func newComment(_ comment: PRComment, isEdit: Bool) -> String {
@@ -216,22 +148,20 @@ package enum ProposalTexts {
 
     // The lines of a round's fix that waits on a card: somebody pushed to one of its files, or
     // finished its conversations, before it went, or it changes a workflow.
-    package static let pushedMeanwhile =
-        "Someone pushed to this branch while the agent worked, so check this before it goes."
-    package static let finishedMeanwhile =
-        "This conversation was finished before the fix was pushed, so Bifrost kept the fix here."
+    package static let pushedMeanwhile = "New commits on the branch. Check the fix before applying."
+    package static let finishedMeanwhile = "Not pushed, the conversation was already resolved."
     package static let uncheckedMeanwhile =
-        "Bifrost couldn't check whether this conversation is still open, so the fix wasn't pushed."
+        "Not pushed, couldn't check whether the conversation is still open."
 
     package static let workflowFix =
-        "This changes a GitHub workflow or action, so it only goes when you apply it."
+        "Changes a GitHub workflow or action, so never pushed automatically."
 
     // The same for a fix whose push didn't go, with what to do first when something has to change.
     package static func notPushed(_ why: PushRefusal) -> String {
         switch why {
         case .target, .fork: "Bifrost won't push to this branch, so the fix is waiting here."
         case .rewritten:
-            "Someone rewrote this branch while the agent worked, so the fix wasn't pushed."
+            "Someone rewrote this branch while Huginn worked, so the fix wasn't pushed."
         // Pusher gives this without a merge too, when somebody changed one of the fix's files.
         case .conflict: pushedMeanwhile
         case .moved: "The branch changed before Bifrost could push, so the fix is waiting here."
@@ -266,8 +196,7 @@ package enum ProposalTexts {
 
     // MARK: - A conversation finished on GitHub
 
-    // The section of the quiet cards, and its buttons.
-    package static func resolvedSection(_ count: Int) -> String { "Resolved on GitHub (\(count))" }
+    // The buttons of a quiet card.
     package static let bringBack = "Bring back"
     package static let clear = "Clear"
 
@@ -304,7 +233,7 @@ package enum ProposalTexts {
     package static let tooLargeToRead =
         "This change is too large for Bifrost to read, so it can't be applied from here."
 
-    // For a patch git couldn't hand over just now, which the panel reads again.
+    // For a patch git couldn't hand over just now, which is read again.
     package static let couldntReadPatch =
         "Bifrost couldn't read this change just now, so it's trying again."
 
@@ -319,7 +248,7 @@ package enum ProposalTexts {
     package static let messageTooLong =
         "This message is too long. Keep it under 4,000 characters."
 
-    // For a patch with a byte that isn't UTF-8, or a real U+FFFD, which HeldPatch.files refuses.
+    // For a patch with a byte that isn't UTF-8, or a real U+FFFD, which HeldPatch.canShow refuses.
     package static let cantDisplay =
         "Bifrost can't show you one of the files in this fix, so 'Apply' is disabled. Revise "
         + "it, or handle the comment yourself."
@@ -343,7 +272,7 @@ package enum ProposalTexts {
             "Update Claude Code to \(ClaudeVersionCheck.mentionsMinimum) or later. Bifrost then "
                 + "reads \(key) by itself."
         case .unknownVersion:
-            "Bifrost couldn't check your Claude Code version. It'll try again by itself."
+            "Bifrost couldn't check your Claude Code version. Retrying automatically."
         }
     }
 
@@ -353,9 +282,10 @@ package enum ProposalTexts {
 
     // After a write that Bifrost couldn't confirm. It stays on the card until the user sends the
     // reply or handles it.
-    package static func doubtful(_ key: String) -> String {
+    package static func doubtful(_ key: String, isComment: Bool = false) -> String {
         "\(key) may have been edited, but Bifrost couldn't confirm the text. Check the ticket, "
-            + "correct it if you need to, then choose \(replyAndResolve)."
+            + "correct it if you need to, then choose "
+            + "\(isComment ? postReply : replyAndResolve)."
     }
 
     // MARK: - Why an Apply didn't go
@@ -463,7 +393,7 @@ package enum ProposalTexts {
         sentence(why) + ". Apply again to push it anyway."
     }
 
-    // Why the notes of Ask for changes didn't go, on the card. They stay in its box.
+    // Why the notes of Revise didn't go, on the card. They stay in its box.
     package static func ciNotesWait(_ why: CIHoldReason) -> String {
         sentence(why) + ", so your notes weren't sent. Send them again "
             + (why == .running ? "when it's finished." : "in a moment.")
@@ -497,7 +427,7 @@ package enum ProposalTexts {
 
     // What the agent reported of the checks it ran on a change. It's the agent's own
     // word and not CI's, and nothing decides by it. nil when there's no report.
-    package static let agentChecks = "Agent checks"
+    package static let agentChecks = "Huginn's checks"
     static func agentChecks(_ checks: ChecksState?) -> RowLabel {
         guard let checks else {
             return RowLabel(
@@ -510,7 +440,7 @@ package enum ProposalTexts {
             case .blocked: ("Incomplete", .amber)
             case .none: ("Not run", .amber)
             }
-        return RowLabel(text: text, tone: tone, tip: "Reported by the agent.")
+        return RowLabel(text: text, tone: tone, tip: "Reported by Huginn.")
     }
 
     private static func ciWhy(_ why: CIHoldReason) -> String {
@@ -536,6 +466,7 @@ package enum ProposalTexts {
         case .notOnBranch:
             return "this isn't on the branch now, and Bifrost can't tell whether it was removed or "
                 + "never got there"
+        case .asked: return "started with Fix with Huginn"
         }
     }
 
@@ -545,11 +476,8 @@ package enum ProposalTexts {
         (line.map { $0 + ". " } ?? "") + "It replaces an earlier fix that wasn't used."
     }
 
-    // What Apply does on a held CI fix, which has no thread to reply to or resolve.
-    package static let afterCIFix = "Apply pushes this fix."
-
     // A held CI fix once a poll shows the head moved or its checks all passed. It only offers
-    // I'll handle it then.
+    // Dismiss then.
     package static let ciOutOfDate =
         "The checks have changed since this fix was made, so it might be outdated."
 

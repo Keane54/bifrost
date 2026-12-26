@@ -1,3 +1,4 @@
+import BifrostFoundation
 import BifrostTestSupport
 import Testing
 import UserNotifications
@@ -43,12 +44,24 @@ struct SystemNotifierTests {
     @Test func aNotificationIsSilentUnlessItAsksForSound() {
         let silent = SystemNotifier.content(
             AlertNote(title: "t", body: "b", source: .box(sessionId: "s1")))
-        #expect(silent.title == "t")
-        #expect(silent.body == "b")
+        expectEqual(silent.title, "t")
+        expectEqual(silent.body, "b")
         #expect(silent.sound == nil)
         let loud = SystemNotifier.content(
             AlertNote(title: "t", body: "b", source: .boxSummary, sound: true))
-        #expect(loud.sound == .default)
+        expectEqual(loud.sound, .default)
+    }
+
+    // Somebody who said yes or no before Bifrost had a number is never asked about it.
+    @Test func onlyAFirstQuestionAddsTheDockNumber() {
+        let (old, new): (UNAuthorizationOptions, UNAuthorizationOptions) = (
+            [.alert, .sound], [.alert, .sound, .badge]
+        )
+        expectEqual(SystemNotifier.options(status: .notDetermined, badge: .notSupported), new)
+        expectEqual(SystemNotifier.options(status: .authorized, badge: .notSupported), old)
+        expectEqual(SystemNotifier.options(status: .denied, badge: .notSupported), old)
+        expectEqual(SystemNotifier.options(status: .authorized, badge: .enabled), new)
+        expectEqual(SystemNotifier.options(status: .authorized, badge: .disabled), new)
     }
 
     // A click runs the action of its notification one time, with its session. A second click on
@@ -63,12 +76,12 @@ struct SystemNotifierTests {
             onClick: { clicked.append($0) },
             onFailed: { Issue.record("The notification was refused.") })
         await notifier.lastShow?.value
-        #expect(log.values == [.showed(.box(sessionId: "s1"))])
+        expectEqual(log.values, [.showed(.box(sessionId: "s1"))])
         let id = try #require(fake.added.first)
         notifier.click(id: "another")
         notifier.click(id: id)
         notifier.click(id: id)
-        #expect(clicked == ["s1"])
+        expectEqual(clicked, ["s1"])
     }
 
     // A session has one notification, which goes once the session needs nobody. The notification
@@ -93,7 +106,7 @@ struct SystemNotifierTests {
         #expect(fake.delivered.count == 3 && fake.delivered.contains("session:s2"))
         notifier.needYou([], unsure: [])
         await notifier.lastTidy?.value
-        #expect(fake.delivered.count == 1)
+        expectEqual(fake.delivered.count, 1)
         #expect(!fake.delivered.contains("sessions"))
     }
 
@@ -119,17 +132,17 @@ struct SystemNotifierTests {
         notifier.click(id: "session:s1")
         var opened: [String] = []
         notifier.onOldClick = { opened.append($0) }
-        #expect(opened == ["s1"])
+        expectEqual(opened, ["s1"])
         notifier.click(id: "session:s2")
         notifier.click(id: "another")
-        #expect(opened == ["s1", "s2"])
+        expectEqual(opened, ["s1", "s2"])
         // s2 can still wait for an answer, as Bifrost can't tell yet.
         notifier.needYou(["s3"], unsure: ["s2"])
         await notifier.lastTidy?.value
-        #expect(fake.delivered == ["session:s2", "session:s3", "sessions", "another"])
+        expectEqual(fake.delivered, ["session:s2", "session:s3", "sessions", "another"])
         notifier.needYou([], unsure: ["s2"])
         await notifier.lastTidy?.value
-        #expect(fake.delivered == ["session:s2", "another"])
+        expectEqual(fake.delivered, ["session:s2", "another"])
     }
 
     // A refusal calls onFailed of each notification, and the log gets only the first refusal of
@@ -149,7 +162,7 @@ struct SystemNotifierTests {
             }
         }
         #expect(fake.added.isEmpty)
-        #expect(log.values.count == 1)
+        expectEqual(log.values.count, 1)
         guard case .refused = log.values.first else {
             Issue.record("The log has no refusal.")
             return

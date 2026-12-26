@@ -1,7 +1,6 @@
 import BifrostFoundation
 import BifrostLayout
 import BifrostModuleHostCore
-import BifrostSessions
 import Foundation
 
 // One panel a module draws, as its manifest names it. The module puts a Panel node with this id
@@ -105,7 +104,7 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
         "\u{115F}", "\u{1160}", "\u{2800}", "\u{3164}", "\u{FFA0}",
     ]
     // The hyphen the side bar puts between a button's name and what its dot says, as in "Daily
-    // update - Not sent yet", and the dashes and minus signs that look like it.
+    // update - not sent", and the dashes and minus signs that look like it.
     private static let dashes: Set<Unicode.Scalar> = [
         "\u{2D}", "\u{2010}", "\u{2011}", "\u{2012}", "\u{2013}", "\u{2014}", "\u{2015}",
         "\u{2212}", "\u{FE58}", "\u{FE63}", "\u{FF0D}",
@@ -359,7 +358,7 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
 
     // The side bar name (BuiltInNames.sideBar) the text reads as, matched as isReserved matches,
     // so "event LOG" is Event log. A text that goes on from a side bar name with a space and then
-    // a dash reads as that button's dot tooltip, such as "Daily update - Not sent yet", so it
+    // a dash reads as that button's dot tooltip, such as "Daily update - not sent", so it
     // counts as the name too, while "Settings-sync" has no space before its dash and is fine. It
     // comes back as Bifrost writes it, so the refusal never repeats the author's own text.
     private static func builtInName(_ text: String) -> String? {

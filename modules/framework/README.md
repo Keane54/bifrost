@@ -56,13 +56,14 @@ built-ins JavaScriptCore has on the oldest macOS Bifrost runs on and no DOM or N
   (`useStorage`, `useModuleJob`, `useCall`, `useRefresh`, `useDiscuss`, `useNotify`, `usePanels`,
   `useFocus`, and `useSlack`, `useSlackChannels` and `useSlackUser` for Slack), `slackText` for
   Slack's markup, `bifrost` for the calls themselves and `onSignal` for Bifrost's signals.
-- `@bifrost-modules/module-framework/testing` has `runModule`, which runs a bundled module in a
-  `node:vm` context with only the globals Bifrost's host gives it, checks every batch it sends the
-  way Heimdall does and lets a test press buttons, type into fields, send signals and move the
-  module's clock on. It throws for an answer Bifrost could never give. `node:vm` isn't a sandbox, so
-  it's for testing your own module, not for running code you don't trust. Its `sampleAnswers`
-  answers the module's calls from its sample data, and `inventoryAt` makes the host inventory of an
-  older Bifrost for a run to play.
+- `@bifrost-modules/module-framework/testing` has `openModule`, which opens the module in a test
+  with its calls answered from its sample data, and `refuse`, to have one turned down. Underneath is
+  `runModule`, which runs a bundled module in a `node:vm` context with only the globals Bifrost's
+  host gives it, checks every batch it sends the way Heimdall does and lets a test press buttons,
+  type into fields, send signals and move the module's clock on. It throws for an answer Bifrost
+  could never give. `node:vm` isn't a sandbox, so it's for testing your own module, not for running
+  code you don't trust. Its `sampleAnswers` answers the module's calls from its sample data, and
+  `inventoryAt` makes the host inventory of an older Bifrost for a run to play.
 - `@bifrost-modules/module-framework/build` has `bundle` and `buildModule`, and the checks behind
   the command: `checkManifest`, `readManifest`, `readSampleData`, `parseVersion` and `checkTag`.
   `buildModule` throws a `CheckError` with the type check's diagnostics when the check stops it,
@@ -77,35 +78,38 @@ the commands, and `bifrost-module help <command>` says what one of them takes:
 
 - `bifrost-module build` checks `bifrost-module.json` and `sample-data.json` the way Bifrost will,
   type checks the module through its `tsconfig.json`, bundles `src/module.tsx` into one script with
-  Vite and writes `dist`, the folder Bifrost Dev loads. A type error, a capability call the
+  Vite and writes `dist`, the folder Bifrost loads. A type error, a capability call the
   manifest doesn't guarantee or a file the check can't look at stops it, and so does a bundle that
   takes a file from outside the module's declared dependencies, imports one of Node's modules or
   holds code macOS 26.0's JavaScriptCore can't run, such as a decorator or a `using` declaration,
   each with its code and where it is, and `dist` stays as it was. The build
   rewrites only the files that changed and writes `bifrost-publication.json` last, the record of
   each file's SHA-256 that tells Bifrost the build is whole, and a second build into the same
-  folder waits for the first. A file you save while it builds makes it start again, so what it
-  bundles is always what it checked.
+  folder waits for the first. `dist` is the build's own, so each build deletes anything else in it.
+  A file you save while it builds makes it start again, so what it bundles is always what it
+  checked.
   `--allow-unchecked` lets a module with files the check can't look at, such as JavaScript without
   checkJs, build all the same, only partially validated, and `--json` puts the outcome on stdout as
   JSON and nothing else.
 - `bifrost-module dev` builds the module as `build` does, then again each time you save, until
-  you stop it with Ctrl-C, so Bifrost Dev reloads it after every edit. Each build goes through the
+  you stop it with Ctrl-C, so Bifrost reloads it after every edit. Each build goes through the
   same checks and the same publication as `build`, so a type error or a bundle the build would
   refuse leaves `dist` as it was, and when you save again before a build finishes, only the newest
   edit's build reaches `dist`. The type check runs in a worker thread beside the bundle. dev
   watches `src`, the files the type check and the bundle read, the manifest, the sample data and
-  the config files, through kqueue, with a poll every second for anything that misses, and never
-  `dist`. A local import that isn't there yet is watched for too, so making its file is enough to
-  build again. Each watched file holds a file watch open and is looked at once a second, which
-  costs a few milliseconds of CPU a second for a scaffolded module's 35 files and about 30 for a
-  module whose build reads 2,000. It holds `dist`'s lock while it runs. A `bifrost-module build`
+  the config files, through kqueue, with a poll every second for anything that misses, and of
+  `dist` only whether it's still there, so it builds again if you delete it. A local import that
+  isn't there yet is watched for too, so making its file is enough to build again. Each watched
+  file holds a file watch open and is looked at once a second, which costs a few milliseconds of
+  CPU a second for a scaffolded module's 35 files and about 30 for a module whose build reads
+  2,000. It holds `dist`'s lock while it runs. A `bifrost-module build`
   beside it, such as the one in `pnpm test`, writes nothing and is done as soon as `dist` holds the
   same build, which dev has usually put there already. If it doesn't within ten seconds, `build`
   says what's using `dist` and exits with 1, which is BF-PUB-001 in `--json`. Without `--json` dev
-  shows what each build found, as `build` does, and with it, each build is one line of JSON on
-  stdout, with what it built and how long the type check, the bundle and the publication took, or
-  why it stopped. It takes `--allow-unchecked` too. dev keeps the SDK it started with, so after you
+  shows what each build found, as `build` does, with `build`'s own line for the first build and for
+  each one that follows an error, and with it, each build is one line of JSON on stdout, with what
+  it built and how long the type check, the bundle and the publication took, or why it stopped. It
+  takes `--allow-unchecked` too. dev keeps the SDK it started with, so after you
   update the framework, TypeScript or Vite, stop it and start it again.
 - `bifrost-module test` runs the module's tests with Vitest, through Vitest's own `vitest run` and
   a config the framework ships, so the module needs no `vitest.config.ts`, and the command doesn't
@@ -175,20 +179,11 @@ apart from dev, which gives a line of it for each build.
 ## Testing a module
 
 ```ts
-import { readFileSync } from 'node:fs'
-
-import { bundle } from '@bifrost-modules/module-framework/build'
-import { runModule, sampleAnswers } from '@bifrost-modules/module-framework/testing'
+import { openModule } from '@bifrost-modules/module-framework/testing'
 import { expect, test } from 'vitest'
 
-const readJSON = (name: string) => JSON.parse(readFileSync(name, 'utf8'))
-
 test('a press counts', async () => {
-  const run = runModule(await bundle({ root: '.' }), {
-    manifest: readJSON('bifrost-module.json'),
-    answer: sampleAnswers(readJSON('sample-data.json')),
-  })
-  await run.settle()
+  const run = await openModule()
   run.press(run.find('Button', 'Press'))
   await run.settle()
   expect(run.refusals).toEqual([])

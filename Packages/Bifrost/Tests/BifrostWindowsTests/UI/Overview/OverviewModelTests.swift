@@ -152,4 +152,114 @@ struct OverviewModelTests {
         expectEqual(layout.layout.topFrame?.active, panel("chat:\(owned)"))
         expectEqual(model.openChats, [try #require(SessionID(owned))])
     }
+
+    // MARK: - The next alert
+
+    // Two questions and two finished sessions. A look takes the box of a finished one away, so by
+    // the next press it isn't in the list any more, and the key still goes on after it.
+    @Test(arguments: [false, true])
+    func theNextAlertKeepsItsPlaceWhenTheBoxGoes(opens: Bool) async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let source = FakeRowSource()
+        func rows(looked: Set<String> = []) -> [SessionRow] {
+            [
+                Self.alert("b", .finished, since: 40), Self.alert("x", .question, since: 10),
+                Self.alert("a", .finished, since: 30), Self.alert("y", .question, since: 20),
+            ].map { row in
+                var row = row
+                if looked.contains(row.sessionId) { row.alert = .none }
+                return row
+            }
+        }
+        source.apply(rows: rows(), error: nil)
+        let (model, _) = model(
+            await openStore(folder.url.appending(path: "ui-state.json")), rows: source)
+        var seen: [String] = []
+        for _ in 0..<5 {
+            if opens { _ = model.nextAlertToOpen() } else { model.selectNextAlert(Self.one) }
+            let session = try #require(model.selection.selectedId)
+            seen.append(session)
+            // In a chat it's the row that's selected, whatever line is above the table.
+            if opens { model.select(.row(session)) }
+            source.apply(rows: rows(looked: Set(seen).subtracting(["x", "y"])), error: nil)
+        }
+        expectEqual(seen, ["x", "y", "a", "b", "x"])
+    }
+
+    // An answered question goes, and what came after it is next. From a session that no key went
+    // to, it's the top of the list.
+    @Test func theNextAlertGoesOnAfterAnAnswer() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let source = FakeRowSource()
+        let (x, y) = (Self.alert("x", .question, since: 10), Self.alert("y", .question, since: 10))
+        let quiet = SessionRow.test(sessionId: "z", name: "z", state: .working)
+        source.apply(rows: [x, y, quiet], error: nil)
+        let (model, _) = model(
+            await openStore(folder.url.appending(path: "ui-state.json")), rows: source)
+        expectEqual(model.nextAlertToOpen()?.session, "x")
+        source.apply(
+            rows: [SessionRow.test(sessionId: "x", name: "x", state: .working), y, quiet],
+            error: nil)
+        expectEqual(model.nextAlertToOpen()?.session, "y")
+        source.apply(rows: [x, y, quiet], error: nil)
+        model.select(.row("z"))
+        expectEqual(model.nextAlertToOpen()?.session, "x")
+    }
+
+    // D takes the box of the finished session, and N goes on from there. A question and an error
+    // keep theirs.
+    @Test func dismissTakesTheBoxOfAFinishedSession() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let source = FakeRowSource()
+        var failed = SessionRow.test(sessionId: "f", name: "f", state: .error)
+        failed.alert = .red(.error, since: 20)
+        source.apply(
+            rows: [
+                Self.alert("q", .question, since: 10), failed,
+                Self.alert("a", .finished, since: 30), Self.alert("b", .finished, since: 40),
+            ], error: nil)
+        let (model, _) = model(
+            await openStore(folder.url.appending(path: "ui-state.json")), rows: source)
+        func hint(_ canDismiss: Bool) -> KeyHints.Subject {
+            .session(hasAgents: false, canMessage: true, canDismiss: canDismiss)
+        }
+        for spot in [OverviewSpot.ask("q"), .row("q"), .row("f")] {
+            model.select(spot)
+            model.dismiss()
+        }
+        expectEqual(source.looks, [])
+        expectEqual(model.hintSubject, hint(false))
+        model.select(.row("a"))
+        expectEqual(model.hintSubject, hint(true))
+        model.dismiss()
+        expectEqual(source.looks, ["a"])
+        expectEqual(model.selection.selectedId, "a")
+        expectEqual(model.hintSubject, hint(false))
+        model.selectNextAlert(Self.one)
+        expectEqual(model.selection.selectedId, "b")
+    }
+
+    // A message to a busy session gets there once the session reads it.
+    @Test func aWorkingSessionTakesAMessage() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let source = FakeRowSource()
+        source.apply(rows: [SessionRow.test(state: .working)], error: nil)
+        let (model, _) = model(
+            await openStore(folder.url.appending(path: "ui-state.json")), rows: source)
+        model.select(.row("s1"))
+        expectEqual(model.hintSubject, .session(hasAgents: false, canMessage: true))
+    }
+
+    private static func alert(
+        _ id: String, _ state: SessionActivity.State, since: Int
+    ) -> SessionRow {
+        var row = SessionRow.test(sessionId: id, name: id, state: .needsYou)
+        row.activity = SessionActivity(state: state, since: since)
+        row.alert = state == .question ? .red(.prompt, since: since) : .yellow(since: since)
+        return row
+    }
 }

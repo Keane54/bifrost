@@ -101,12 +101,13 @@ struct OptionalPermissionMatrixTests {
         try await hub(row)
     }
 
-    // A way in with no test of its own above would take the count past these six.
+    // Each way in has a test of its own above, and each of them every combination of the rest.
     @Test func noRowIsLeftOut() {
         let ways: [PermissionMatrixRow.Way] = [.install, .update, .goBack, .start, .load, .reload]
-        #expect(ways.map { PermissionMatrixRow.rows($0).count } == [12, 12, 12, 12, 12, 12])
-        #expect(PermissionMatrixRow.all.count == 72)
-        #expect(Set(PermissionMatrixRow.all.map(\.testDescription)).count == 72)
+        expectEqual(Set(ways), Set(PermissionMatrixRow.Way.allCases))
+        // Needed or not, known or not, and the three answers.
+        let combinations = ways.count * 2 * 2 * 3
+        expectEqual(Set(PermissionMatrixRow.all.map(\.testDescription)).count, combinations)
     }
 
     // The answer heimdall.json holds for the permission.
@@ -175,20 +176,21 @@ struct OptionalPermissionMatrixTests {
             case .update: rig.updating()
             case .goBack, .start, .load, .reload: rig.goingBack()
             }
-        #expect(await allowing(TaskEnd(work), rig.core) == row.asked)
+        await expectEqual(allowing(TaskEnd(work), rig.core), row.asked)
         let refusal = await ended(work)
-        #expect((refusal != nil) == row.refused, "\(String(describing: refusal))")
+        expectEqual((refusal != nil), row.refused, "\(String(describing: refusal))")
         await rig.installed.waitForWrites()
         let version = rig.demo?.current.version.text
         switch row.way {
-        case .install: #expect(version == (row.refused ? nil : "1.2.0"))
-        case .update: #expect(version == (row.refused ? "1.2.0" : "1.3.0"))
+        case .install: expectEqual(version, (row.refused ? nil : "1.2.0"))
+        case .update: expectEqual(version, (row.refused ? "1.2.0" : "1.3.0"))
         case .goBack, .start, .load, .reload:
-            #expect(version == (row.refused ? "1.3.0" : "1.2.0"))
+            expectEqual(version, (row.refused ? "1.3.0" : "1.2.0"))
         }
-        #expect(try saved(row, "demo", in: rig.support) == row.after)
-        #expect(
-            rig.core.record("demo").grants.allowed == (row.known && row.after == .allowed
+        try expectEqual(saved(row, "demo", in: rig.support), row.after)
+        expectEqual(
+            rig.core.record("demo").grants.allowed,
+            (row.known && row.after == .allowed
                 ? [.notify] : []))
     }
 
@@ -225,12 +227,13 @@ struct OptionalPermissionMatrixTests {
         await core.waitForOpen()
         if row.way != .start {
             let work = Task {
-                row.way == .load ? await next.load(folder: folder) : await next.reload("ideas")
+                row.way == .load
+                ? await next.dev.load(folder: folder) : await next.dev.reload("ideas")
             }
-            #expect(await allowing(TaskEnd(work), core) == row.asked)
+            await expectEqual(allowing(TaskEnd(work), core), row.asked)
             let refusal = await ended(work)
-            #expect(
-                refusal == (row.refused ? .manifest(.unknownPermission(laterPermission)) : nil))
+            expectEqual(
+                refusal, (row.refused ? .manifest(.unknownPermission(laterPermission)) : nil))
         }
         next.panelOpened(PanelID.module(id: id, panel: "main"))
         // A Reload that's refused leaves the build it had, which still runs. Any other refusal
@@ -253,9 +256,10 @@ struct OptionalPermissionMatrixTests {
         #expect(core.desk.current == nil)
         next.stopAll()
         await next.waitForWrites()
-        #expect(try saved(row, id, in: support) == row.after)
-        #expect(
-            core.record(id).grants.allowed == (row.known && row.after == .allowed
+        try expectEqual(saved(row, id, in: support), row.after)
+        expectEqual(
+            core.record(id).grants.allowed,
+            (row.known && row.after == .allowed
                 ? [.notify] : []))
     }
 }

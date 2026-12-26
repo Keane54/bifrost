@@ -3,8 +3,7 @@
 // use the same text.
 package enum ActionReasons {
     // The row class.
-    package static let external =
-        "This session runs in another terminal, so Bifrost can only show its status."
+    package static let external = "Runs in another terminal, only the status is available."
     package static let parked = "This session is parked. Resume it first."
     package static let onlyExternal = "This only works for a session that runs in another terminal."
     package static let onlyParked = "This only works for a parked session."
@@ -24,10 +23,9 @@ package enum ActionReasons {
 
     // A red box of a prompt blocks the actions that type into the session.
     package static let redBox = InputRefusal.prompt.message
-    package static let takeBusy =
-        "This session is working right now. Taking control would stop that work."
-    package static let takePrompt =
-        "This session is waiting on a prompt. Taking control would cancel it."
+    package static let takeBusy = "Taking control would stop the current work."
+    package static let takeCommand = "Taking control would stop a running command."
+    package static let takePrompt = "Taking control would cancel the open prompt."
     package static let noPid = "Bifrost doesn't know the process ID of this session yet."
     package static let running = "Another action is still running on this session."
     package static let noProcess = "This session is parked, so there's nothing to stop."
@@ -36,8 +34,7 @@ package enum ActionReasons {
         "Bifrost doesn't know which terminal app this session runs in."
 
     // Resume all.
-    package static let nothingToResume =
-        "None of the parked sessions were active when Bifrost last closed."
+    package static let nothingToResume = "No sessions to resume."
     package static let resumeAllRuns = "Resume all is already running."
 
     // The watchlist.

@@ -47,4 +47,9 @@ package final class ReleaseNotesService {
         }
         return await store.takeWhatsNew(current: current, setupDone: setupDone)
     }
+
+    // The dialog shows the What's new of this start.
+    package func markShown(_ range: WhatsNewRange) async {
+        await whatsNewStore?.markShown(range)
+    }
 }

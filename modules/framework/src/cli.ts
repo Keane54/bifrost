@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The bifrost-module command, run in a module's folder. build type checks the module and writes
-// dist, the folder Bifrost Dev loads, and release <tag> builds it and attaches it to the GitHub
+// dist, the folder Bifrost loads, and release <tag> builds it and attaches it to the GitHub
 // release for that tag, which the module's release workflow runs on a pushed tag. Both take
 // --allow-unchecked, which lets a build go ahead with files the type check can't look at, only
 // partially validated, and build takes --json, which puts the outcome on stdout as the
@@ -8,10 +8,10 @@
 // formatter renders it, so stdout keeps the one line it always had, or the JSON.
 //
 // dev builds the module as build does, then again after every edit until it's stopped with Ctrl-C,
-// so Bifrost Dev reloads it each time. It takes --allow-unchecked and --json, and with --json each
+// so Bifrost reloads it each time. It takes --allow-unchecked and --json, and with --json each
 // build's outcome goes to stdout as one line of the formatter's JSON as the build finishes. Without
-// it, what each build found goes to stderr as build shows it, and a build that went ahead says
-// nothing else until the words for it are approved.
+// it, what each build found goes to stderr as build shows it, and build's own line goes to stdout
+// for the first build that goes ahead and for each one that follows an error.
 //
 // test runs the module's tests with Vitest's own command, `vitest run`, and the config the SDK
 // ships, so the module needs no config file of its own. What comes after test goes on to Vitest,
@@ -123,7 +123,7 @@ async function main(command: Command): Promise<number> {
       return exitCodes.done
     }
     await show(diagnostics, findings)
-    console.log(`Built ${folder}: module.js is ${bytes} bytes, with codeSha256 ${codeSha256}.`)
+    console.log(builtLine(folder, built))
     return exitCodes.done
   }
   const { attachRelease } = await import('./release/index.ts')
@@ -134,6 +134,10 @@ async function main(command: Command): Promise<number> {
   console.log(`Released ${tag} with ${files}, and GitHub's checksums match them.`)
   return exitCodes.done
 }
+
+// What a build that went ahead says.
+const builtLine = (folder: string, built: { bytes: number; codeSha256: string }) =>
+  `Built ${folder}: module.js is ${built.bytes} bytes, with codeSha256 ${built.codeSha256}.`
 
 // What Eir did, as the formatter reads it: the change's diff on stdout and the diagnostics that
 // go with it on stderr, or JSON, with the planId and every field Eir gives. A refusal exits 1, and
@@ -232,8 +236,8 @@ async function analyze(command: { readonly json: boolean }, root: string): Promi
 
 // The dev session, until Ctrl-C or a TERM stops it, with each build's outcome shown as build shows
 // its own: what a build that went ahead found, when it isn't what the last one showed, and a
-// refusal or a failure in full, or with --json, a line of JSON for each build. A Ctrl-C or a TERM
-// while it stops ends it at once.
+// refusal or a failure in full, and build's own line once it builds, or with --json, a line of JSON
+// for each build. A Ctrl-C or a TERM while it stops ends it at once.
 async function dev(
   command: { readonly json: boolean; readonly allowUnchecked: boolean },
   root: string,
@@ -244,12 +248,16 @@ async function dev(
   // The session works from the module folder's real path, so the out folder is named from it.
   const real = realpathSync.native(root)
   let shown = ''
+  // Whether the last build that finished went ahead, so the line that says so comes once rather
+  // than at every save.
+  let builds = false
   const report = (event: DevEvent) => {
     const { generation, seenAt, startedAt } = event
     const stamp = { generation, seenAt, startedAt }
     if (event.outcome === 'stopped') {
       const failure = failureOf(event.error)
       shown = ''
+      builds = false
       if (command.json) {
         const fields = { outcome: failure.outcome, ...stamp }
         console.log(JSON.stringify(format.machineReport(failure.json, fields, options)))
@@ -286,6 +294,8 @@ async function dev(
     const text = format.formatText({ diagnostics, findings }, { capabilities })
     if (text !== shown && text !== '') console.error(text)
     shown = text
+    if (!builds) console.log(builtLine(relative(real, out), event.built))
+    builds = true
   }
   const session = await startDev({ root, allowUnchecked: command.allowUnchecked, report })
   await new Promise<void>(resolve => {

@@ -101,48 +101,51 @@ struct RequestQueriesTests {
         ])
         let pr = try ReviewData.pr("owner-a/repo-a#9")
         let full = try await RequestQueries.full(pr, client: GitHubClient(access: github))
-        #expect(
-            github.names() == [
+        expectEqual(
+            github.names(),
+            [
                 RequestQueries.contextName, RequestQueries.threadsName, RequestQueries.threadsName,
                 RequestQueries.commentsName, RequestQueries.threadCommentsName,
             ])
-        #expect(github.queries[0].variables["head"] == .bool(true))
-        #expect(github.queries[0].variables["number"] == .int(9))
-        #expect(github.queries[2].variables["after"] == .string("THREADS_1"))
+        expectEqual(github.queries[0].variables["head"], .bool(true))
+        expectEqual(github.queries[0].variables["number"], .int(9))
+        expectEqual(github.queries[2].variables["after"], .string("THREADS_1"))
         let long: [String: GraphQLValue] = ["id": .string("PRRT_long1"), "after": .string("LONG_1")]
-        #expect(github.queries[4].variables == long)
+        expectEqual(github.queries[4].variables, long)
         #expect(full.key == pr && full.id?.text == "PR_kwDOowner-a9" && full.state == .open)
         #expect(full.author == "user-d" && !full.isCrossRepository && full.defaultBranch == "main")
-        #expect(full.headSHA.hex == String(repeating: "b", count: 40))
-        #expect(full.baseSHA?.hex == String(repeating: "a", count: 40))
-        #expect(full.updatedAt == (try Date("2026-11-12T10:00:00Z", strategy: .iso8601)))
-        #expect(full.reviews.map(\.id.text) == ["PRR_copilot1", "PRR_user-a1"])
-        #expect(full.firstCopilotReview?.text == "PRR_copilot1")
-        #expect(
-            full.decisions == [
+        expectEqual(full.headSHA.hex, String(repeating: "b", count: 40))
+        expectEqual(full.baseSHA?.hex, String(repeating: "a", count: 40))
+        expectEqual(full.updatedAt, (try Date("2026-11-12T10:00:00Z", strategy: .iso8601)))
+        expectEqual(full.reviews.map(\.id.text), ["PRR_copilot1", "PRR_user-a1"])
+        expectEqual(full.firstCopilotReview?.text, "PRR_copilot1")
+        expectEqual(
+            full.decisions,
+            [
                 FullPR.Decision(
                     login: "user-a", userID: try ReviewData.node("U_kgDOuser-a"), isBot: false,
                     state: .changesRequested)
             ])
         #expect(full.requested == ["user-c"] && !full.viewerPending)
-        #expect(
-            full.threads.map(\.thread.id.text) == [
+        expectEqual(
+            full.threads.map(\.thread.id.text),
+            [
                 "PRRT_user-a1", "PRRT_copilot1", "PRRT_old1", "PRRT_long1",
             ])
         #expect(full.threads[0].diffHunk.hasPrefix("@@ -10,3 +10,4 @@"))
         #expect(full.threads[0].side == .right && full.threads[0].viewerCanResolve)
         // GitHub left it out here, so nobody guesses.
         #expect(full.threads[1].side == nil && !full.threads[1].viewerCanResolve)
-        #expect(full.threads[0].thread.reviewID?.text == "PRR_user-a1")
+        expectEqual(full.threads[0].thread.reviewID?.text, "PRR_user-a1")
         #expect(full.threads[2].isOutdated && full.threads[2].thread.line == nil)
         let longComments = full.threads[3].thread.comments
         #expect(longComments.count == 52 && longComments.last?.id.text == "PRRC_long52")
-        #expect(full.comments.map(\.id.text) == ["IC_member1", "IC_none1"])
+        expectEqual(full.comments.map(\.id.text), ["IC_member1", "IC_none1"])
         #expect(full.comments[1].author.association == .none)
         #expect(!full.truncated)
         // The times and the request of an item, for the questions of a round.
-        #expect(full.times(of: try ReviewData.node("PRRT_user-a1")).count == 2)
-        #expect(full.request(of: try ReviewData.node("PRR_user-a1"))?.inThread == false)
+        expectEqual(full.times(of: try ReviewData.node("PRRT_user-a1")).count, 2)
+        expectEqual(full.request(of: try ReviewData.node("PRR_user-a1"))?.inThread, false)
         #expect(full.request(of: try ReviewData.node("IC_gone")) == nil)
     }
 
@@ -190,7 +193,7 @@ struct RequestQueriesTests {
             try ReviewData.pr("owner-a/repo-a#9"), client: GitHubClient(access: github))
         let time = try Date(edited, strategy: .iso8601)
         for id in ["PRRT_user-a1", "PRR_user-a1", "IC_member1"] {
-            #expect(full.times(of: try ReviewData.node(id)).first == time)
+            expectEqual(full.times(of: try ReviewData.node(id)).first, time)
         }
         for text in [
             RequestQueries.contextText, RequestQueries.threadsText,
@@ -216,7 +219,7 @@ struct RequestQueriesTests {
         }
         let pr = try ReviewData.pr("owner-a/repo-a#9")
         let full = try await RequestQueries.full(pr, client: GitHubClient(access: endless))
-        #expect(endless.names().filter { $0 == RequestQueries.threadsName }.count == 10)
+        expectEqual(endless.names().filter { $0 == RequestQueries.threadsName }.count, 10)
         #expect(full.truncated && full.threads.count == 10)
         let noCursor = AnsweringGitHub { query throws(GitHubError) in
             switch query.name {
@@ -297,7 +300,7 @@ struct RequestQueriesTests {
         }
         let full = try await RequestQueries.full(
             try ReviewData.pr("owner-a/repo-a#9"), client: GitHubClient(access: github))
-        #expect(github.queries.count == RequestQueries.maxCalls)
+        expectEqual(github.queries.count, RequestQueries.maxCalls)
         #expect(full.truncated && full.threads.count == 50)
     }
 
@@ -334,9 +337,9 @@ struct RequestQueriesTests {
         let noPR: JSONValue = ["repository": ["pullRequest": .null]]
         #expect(try await read(["data": noPR, "errors": missing]) == nil)
         #expect(try await read(["data": ["repository": .null], "errors": missing]) == nil)
-        #expect(
-            try await read(["data": ["repository": ["pullRequest": ["state": "MERGED"]]]])
-                == .merged)
+        try await expectEqual(
+            read(["data": ["repository": ["pullRequest": ["state": "MERGED"]]]]),
+            .merged)
     }
 
     // A refusal that comes with data (SAML single sign-on, a rate limit) or an answer with no

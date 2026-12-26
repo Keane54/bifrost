@@ -1,6 +1,7 @@
 // The Fixed layout's chat header: the picked session's row with its subtitle and context use, its
 // Open in terminal and Hand over buttons through the runner, and the right column's fold toggle.
 import AppKit
+import BifrostChatTestSupport
 import BifrostFoundation
 import BifrostLayout
 import BifrostLook
@@ -96,7 +97,7 @@ struct FixedChatHeaderModelTests {
         p.model.run(.openInTerminal)
         await h.settle()
         expectEqual(h.clipboard.texts, [TerminalLauncher.attachCommand(short1)])
-        #expect(h.runner.error == nil)
+        #expect(h.runner.messages.error == nil)
     }
 
     // A second pick moves the header to that session, so a click acts on it and not the first.

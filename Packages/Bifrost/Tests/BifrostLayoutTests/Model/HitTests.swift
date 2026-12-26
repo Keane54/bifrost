@@ -35,10 +35,10 @@ struct HitTests {
     @Test
     func frameAtTheTop() {
         let p = point(x: 150, y: 150)
-        #expect(Hit.frameAt([low, mid, high], p)?.id == frameID(3))
-        #expect(Hit.frameAt([low, mid], p)?.id == frameID(2))
-        #expect(Hit.frameAt([low, mid, minimised(high)], p)?.id == frameID(2))
-        #expect(Hit.frameAt([low, mid, high], point(x: 50, y: 50))?.id == frameID(1))
+        expectEqual(Hit.frameAt([low, mid, high], p)?.id, frameID(3))
+        expectEqual(Hit.frameAt([low, mid], p)?.id, frameID(2))
+        expectEqual(Hit.frameAt([low, mid, minimised(high)], p)?.id, frameID(2))
+        expectEqual(Hit.frameAt([low, mid, high], point(x: 50, y: 50))?.id, frameID(1))
         #expect(Hit.frameAt([low, mid, high], point(x: 500, y: 500)) == nil)
         #expect(Hit.frameAt([minimised(low)], point(x: 50, y: 50)) == nil)
     }
@@ -46,8 +46,8 @@ struct HitTests {
     @Test
     func frameAtSkipsTheExcluded() {
         let p = point(x: 150, y: 150)
-        #expect(Hit.frameAt([low, mid, high], p, excluding: frameID(3))?.id == frameID(2))
-        #expect(Hit.frameAt([low, mid, high], p, excluding: frameID(2))?.id == frameID(3))
+        expectEqual(Hit.frameAt([low, mid, high], p, excluding: frameID(3))?.id, frameID(2))
+        expectEqual(Hit.frameAt([low, mid, high], p, excluding: frameID(2))?.id, frameID(3))
         #expect(Hit.frameAt([low], point(x: 50, y: 50), excluding: frameID(1)) == nil)
     }
 
@@ -57,11 +57,11 @@ struct HitTests {
         let dragged = frame(2, rect(h: 200, w: 200, x: 10, y: 5))
         // The dragged frame is on top and covers the point, but it does not count.
         let p = point(x: 20, y: 10)
-        #expect(Hit.titleBarAt([target, dragged], p, excluding: frameID(2))?.id == frameID(1))
+        expectEqual(Hit.titleBarAt([target, dragged], p, excluding: frameID(2))?.id, frameID(1))
         // The last row of the title bar (TITLE_H = 28) has the point. The next row does not.
-        #expect(
-            Hit.titleBarAt([target, dragged], point(x: 20, y: 27), excluding: frameID(2))?.id
-                == frameID(1))
+        expectEqual(
+            Hit.titleBarAt([target, dragged], point(x: 20, y: 27), excluding: frameID(2))?.id,
+            frameID(1))
         #expect(
             Hit.titleBarAt([target, dragged], point(x: 20, y: 28), excluding: frameID(2)) == nil)
         // A minimised frame has no title bar on the screen.
@@ -75,19 +75,19 @@ struct HitTests {
         let dragged = frame(3, rect(h: 200, w: 200, x: 400, y: 400))
         let p = point(x: 20, y: 10)
         // The point is in the title bar of f2, which is above f1. So f2 is the result.
-        #expect(
-            Hit.titleBarAt([target, cover, dragged], p, excluding: frameID(3))?.id == frameID(2))
+        expectEqual(
+            Hit.titleBarAt([target, cover, dragged], p, excluding: frameID(3))?.id, frameID(2))
         // The point is in the title bar of f1, but the body of f2 covers it.
         let lower = moved(cover, to: rect(h: 200, w: 200, x: 0, y: -100))
         #expect(Hit.titleBarAt([target, lower, dragged], p, excluding: frameID(3)) == nil)
         // The same frames in the other z-order: f1 is on top, so its title bar has the point.
-        #expect(
-            Hit.titleBarAt([lower, target, dragged], p, excluding: frameID(3))?.id == frameID(1))
+        expectEqual(
+            Hit.titleBarAt([lower, target, dragged], p, excluding: frameID(3))?.id, frameID(1))
     }
 
     @Test
     func notMovedToStack() {
-        #expect(Hit.stackDistance == 4)
+        expectEqual(Hit.stackDistance, 4)
         let start = point(x: 200, y: 100)
         #expect(!Hit.movedToStack(from: start, to: start))
         #expect(!Hit.movedToStack(from: start, to: point(x: 201, y: 100)))
@@ -110,19 +110,19 @@ struct HitTests {
         let stack = rect(h: 420, w: 800, x: 200, y: 352)
         let p = point(x: 700, y: 150)
         let saved = rect(h: 356, w: 420, x: 900, y: 40)
-        #expect(Hit.tearOffset == point(x: 60, y: 14))
-        #expect(
-            Hit.tearOutRect(at: p, saved: saved, stack: stack, bounds: area)
-                == rect(h: 356, w: 420, x: 640, y: 136))
+        expectEqual(Hit.tearOffset, point(x: 60, y: 14))
+        expectEqual(
+            Hit.tearOutRect(at: p, saved: saved, stack: stack, bounds: area),
+            rect(h: 356, w: 420, x: 640, y: 136))
     }
 
     @Test
     func tearOutWithTheStackSize() {
         let area = size(h: 800, w: 1200)
         let stack = rect(h: 420, w: 800, x: 200, y: 352)
-        #expect(
-            Hit.tearOutRect(at: point(x: 700, y: 150), saved: nil, stack: stack, bounds: area)
-                == rect(h: 420, w: 800, x: 640, y: 136))
+        expectEqual(
+            Hit.tearOutRect(at: point(x: 700, y: 150), saved: nil, stack: stack, bounds: area),
+            rect(h: 420, w: 800, x: 640, y: 136))
     }
 
     @Test
@@ -132,12 +132,12 @@ struct HitTests {
         let saved = rect(h: 900, w: 1440, x: 0, y: 0)
         let result = Hit.tearOutRect(
             at: point(x: 100, y: 100), saved: saved, stack: stack, bounds: area)
-        #expect(size(h: result.h, w: result.w) == size(h: 500, w: 800))
+        expectEqual(size(h: result.h, w: result.w), size(h: 500, w: 800))
     }
 
     @Test
     func notTornOut() {
-        #expect(Hit.tearDistance == 12)
+        expectEqual(Hit.tearDistance, 12)
         #expect(!Hit.tornOut(bar: bar, point(x: 150, y: 60)))
         #expect(!Hit.tornOut(bar: bar, point(x: 100, y: 50)))
         #expect(!Hit.tornOut(bar: bar, point(x: 399, y: 77)))

@@ -14,8 +14,8 @@ package enum NextStep: String, Sendable, Equatable, CaseIterable {
     case byHand = "by-hand"
 
     // True when Try again can help as things are. Where it can't, the ordinary way to start
-    // (Review, Address now or Resolve now) stays in the menu, as nothing tells Bifrost that the
-    // user has put it right somewhere else.
+    // (Review, Address comments or Resolve conflicts) stays in the menu, as nothing tells Bifrost
+    // that the user has put it right somewhere else.
     package var offersTryAgain: Bool { self == .again || self == .later }
 
     // The step as the last sentence of a reason, or nil when the reason says it all. action: the
@@ -24,8 +24,8 @@ package enum NextStep: String, Sendable, Equatable, CaseIterable {
         let (again, start) =
             switch kind {
             case .review: ("Try again", "Review")
-            case .request: ("Try again", "Address now")
-            case .conflict: ("Resolve now", "Resolve now")
+            case .request: ("Try again", "Address comments")
+            case .conflict: ("Resolve conflicts", "Resolve conflicts")
             case .ci: ("Try again", "Try again")
             }
         switch self {

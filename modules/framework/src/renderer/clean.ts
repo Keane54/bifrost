@@ -5,10 +5,11 @@
 //
 // A text that's only there for the user to read is then cut to its cap, as real data can always be
 // longer than a sample was, and one long string would pause the whole module. The cap is the one
-// the Bifrost the module runs on keeps. An id, a value, a link or a card goes as it is, whatever
-// its length, as a part of one means something else. Heimdall still checks the rest, such as those
-// and the choices, and it still refuses an unknown block or prop, which is cleaned here as one
-// line.
+// the Bifrost the module runs on keeps. One that can't be empty and is shows as an ellipsis, as a
+// message or a name can have nothing in it, or nothing but hidden characters. An id, a value, a
+// link or a card goes as it is, whatever its length, as a part of one means something else.
+// Heimdall still checks the rest, such as those and the choices, and it still refuses an unknown
+// block or prop, which is cleaned here as one line.
 
 import type { BlockRule, PropRule } from '../blocks/schema.ts'
 import { blocks } from '../blocks/schema.ts'
@@ -86,7 +87,9 @@ function cleanValue(type: string, key: string, value: unknown, onCut: OnCut): un
   if (typeof value === 'string') {
     const clean = cleanText(value, rule?.kind === 'text' && rule.lines)
     if (rule?.kind !== 'text' && rule?.kind !== 'line') return clean
-    return rule.cut ? cutText(clean, limits[rule.limit], `${type} ${key}`, onCut) : clean
+    if (!rule.cut) return clean
+    if (rule.kind === 'line' && clean.length < rule.min) return '\u{2026}'
+    return cutText(clean, limits[rule.limit], `${type} ${key}`, onCut)
   }
   if (rule?.kind === 'options') {
     const label = (text: string) => cutText(text, limits.shortText, `${type} option label`, onCut)

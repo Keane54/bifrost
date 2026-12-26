@@ -9,7 +9,7 @@ package enum GeneralRow: String, Sendable, CaseIterable {
     case escalation = "Escalation time"
     case rowFlash = "Row flash"
     case notifications = "macOS notification"
-    case redBoxSound = "Sound for a red box"
+    case redBoxSound = "Sound for red alerts"
     case startAtLogin = "Start at login"
     case accountUsage = "Account usage from Anthropic"
     case poll = "Poll interval"

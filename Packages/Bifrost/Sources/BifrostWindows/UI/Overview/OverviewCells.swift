@@ -19,6 +19,9 @@ package struct CellContent: Equatable {
     package var text: String
     package var colour: Colour
     package var tooltip: String?
+    // What comes after the text in the State column. The first piece gives way when the column is
+    // too narrow, so the time after a long command still shows.
+    package var rest: [ActivityWords.Piece] = []
 
     package init(_ text: String, _ colour: Colour = .row, tooltip: String? = nil) {
         self.text = text
@@ -35,8 +38,7 @@ package struct CellContent: Equatable {
         case .priority: row.priority.map { CellContent("\($0.rawValue)", .priority($0)) }
             ?? CellContent("")
         case .state:
-            CellContent(
-                OverviewFormat.stateLabel(row.state), .tone(OverviewFormat.stateTone(row)))
+            state(ActivityWords.of(row, now: now))
         // The tooltip of the project cell is the folder.
         case .project:
             CellContent(
@@ -49,10 +51,25 @@ package struct CellContent: Equatable {
         }
     }
 
+    private static func state(_ words: ActivityWords) -> CellContent {
+        var content = CellContent(
+            words.state, .tone(words.tone), tooltip: words.rest.isEmpty ? nil : words.text)
+        content.rest = words.rest
+        return content
+    }
+
+    // The start of the time that the State column shows for the row, or nil when it has none.
+    package static func stateStart(_ row: SessionRow) -> Int? {
+        guard row.activity.state == .working, let heard = row.activity.lastActivityAt else {
+            return nil
+        }
+        return row.activity.tool?.since ?? heard
+    }
+
     // The state text of a Starting row.
     package static let startingText = "Starting…"
     // The same while the start waits for the user to trust its folder, and its tooltip.
-    package static let trustText = "Trust needed"
+    package static let trustText = StartingSession.trustText
     package static let trustTip = "Waiting for you to trust the folder of this session."
 
     // The content of the cell of a Starting row in the column: the name, the state text in the
@@ -110,6 +127,9 @@ package final class OverviewTextCell: NSTableCellView {
     package let label = NSTextField(labelWithString: "")
     private var padding: CGFloat = 4
     private var tooltip: String?
+    // The pieces of a state with something after it, which the layout fits to the width.
+    private var content = CellContent("")
+    private var fittedWidth: CGFloat?
 
     override package init(frame: NSRect) {
         super.init(frame: frame)
@@ -134,8 +154,17 @@ package final class OverviewTextCell: NSTableCellView {
     package func show(_ content: CellContent, parked: Bool, metrics: CanvasMetrics) {
         let font = Fonts.ui(metrics.points(OverviewSizes.textSize), weight: .regular)
         if label.font != font { label.font = font }
-        if label.stringValue != content.text { label.stringValue = content.text }
         let colour = content.textColour(parked: parked).nsColor
+        if !content.rest.isEmpty {
+            self.content = content
+            fittedWidth = nil
+        } else {
+            // A cell that had pieces takes the plain text again, also when the words are the same.
+            if label.stringValue != content.text || !self.content.rest.isEmpty {
+                label.stringValue = content.text
+            }
+            self.content = content
+        }
         if label.textColor != colour { label.textColor = colour }
         padding = metrics.points(OverviewSizes.cellPadding)
         if content.tooltip != tooltip {
@@ -149,8 +178,47 @@ package final class OverviewTextCell: NSTableCellView {
         needsLayout = true
     }
 
+    // The state in its colour and the pieces after it in theirs, with the first piece cut so that
+    // the last one fits, or left out when hardly any of it would. Every character of the font has
+    // the same width.
+    private func fit(_ width: CGFloat) {
+        guard !content.rest.isEmpty, fittedWidth != width, let font = label.font,
+            let colour = label.textColor
+        else { return }
+        fittedWidth = width
+        var rest = content.rest
+        let letter = ("0" as NSString).size(withAttributes: [.font: font]).width
+        let over =
+            content.text.count + rest.reduce(0) { $0 + $1.text.count } - Int(width / letter)
+        if rest.count > 1, over > 0 {
+            // It ends with ", " before the time.
+            let isLong = rest[0].text.count - over - 1 > 6
+            rest[0].text = isLong ? rest[0].text.dropLast(over + 3) + "…, " : ", "
+        }
+        let text = NSMutableAttributedString(
+            string: content.text, attributes: [.font: font, .foregroundColor: colour])
+        for piece in rest {
+            let colour =
+                switch piece.style {
+                case .plain: ThemeTokens.text
+                case .quiet: ThemeTokens.textDim
+                case .amber: ThemeTokens.boxYellow
+                }
+            text.append(
+                NSAttributedString(
+                    string: piece.text,
+                    attributes: [.font: font, .foregroundColor: colour.nsColor]))
+        }
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        text.addAttribute(
+            .paragraphStyle, value: style, range: NSRange(location: 0, length: text.length))
+        label.attributedStringValue = text
+    }
+
     override package func layout() {
         super.layout()
+        fit(max(0, bounds.width - 2 * padding))
         let height = label.intrinsicContentSize.height
         label.frame = NSRect(
             x: padding, y: ((bounds.height - height) / 2).rounded(),

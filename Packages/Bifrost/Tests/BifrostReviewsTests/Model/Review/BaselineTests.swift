@@ -34,7 +34,7 @@ struct BaselineTests {
     @Test func theHeadGivesTheFullDiffUnchanged() throws {
         let last = try known(ReviewData.headHex)
         let baseline = Baseline.of(last, head: try ReviewData.commit(), isCompared: false)
-        #expect(baseline == Baseline(kind: .first, note: .unchanged))
+        expectEqual(baseline, Baseline(kind: .first, note: .unchanged))
     }
 
     // What the window can compare is a re-review since that commit.
@@ -42,7 +42,7 @@ struct BaselineTests {
         let last = try known(ReviewData.oldHex)
         let baseline = Baseline.of(last, head: try ReviewData.commit(), isCompared: true)
         let old = try ReviewData.commit(ReviewData.oldHex)
-        #expect(baseline == Baseline(kind: .reReview, since: old))
+        expectEqual(baseline, Baseline(kind: .reReview, since: old))
         #expect(baseline.checksEarlier)
     }
 
@@ -51,7 +51,7 @@ struct BaselineTests {
         let head = try ReviewData.commit()
         for last in [LastReview.unknown, try known(ReviewData.oldHex)] {
             let baseline = Baseline.of(last, head: head, isCompared: false)
-            #expect(baseline == Baseline(kind: .first, note: .notCompared))
+            expectEqual(baseline, Baseline(kind: .first, note: .notCompared))
             #expect(baseline.checksEarlier)
         }
     }
@@ -61,11 +61,11 @@ struct BaselineTests {
     @Test func aNewerReviewOnGitHubCounts() throws {
         let saved = try known(ReviewData.oldHex, at: 10)
         #expect(saved.with(nil) == saved && LastReview.none.with(nil) == .none)
-        #expect(saved.with(review(ReviewData.oldHex, at: 10)) == saved)
-        #expect(saved.with(review(ReviewData.baseHex, at: 9)) == saved)
+        expectEqual(saved.with(review(ReviewData.oldHex, at: 10)), saved)
+        expectEqual(saved.with(review(ReviewData.baseHex, at: 9)), saved)
         for hex in [ReviewData.oldHex, ReviewData.headHex] {
-            #expect(saved.with(review(hex, at: 11)) == .unknown)
-            #expect(LastReview.none.with(review(hex, at: 11)) == .unknown)
+            expectEqual(saved.with(review(hex, at: 11)), .unknown)
+            expectEqual(LastReview.none.with(review(hex, at: 11)), .unknown)
         }
     }
 
@@ -83,6 +83,6 @@ struct BaselineTests {
                 commit: CommitID(ReviewData.headHex), isRemark: true),
             review(ReviewData.headHex, at: 40, state: .pending),
         ]
-        #expect(context.lastSubmittedReview?.commit == (try ReviewData.commit(ReviewData.oldHex)))
+        expectEqual(context.lastSubmittedReview?.commit, (try ReviewData.commit(ReviewData.oldHex)))
     }
 }

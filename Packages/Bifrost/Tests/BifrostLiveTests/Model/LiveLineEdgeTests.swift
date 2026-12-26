@@ -1,6 +1,7 @@
 import BifrostFoundation
 import BifrostLive
 import BifrostSessions
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -88,7 +89,7 @@ struct LiveHeaderEdgeTests {
             (nil, false),
         ])
     func version(v: JSONValue?, accepted: Bool) {
-        #expect((state(header(v: v)) != nil) == accepted)
+        expectEqual((state(header(v: v)) != nil), accepted)
     }
 
     @Test(
@@ -106,7 +107,7 @@ struct LiveHeaderEdgeTests {
             (.some(.null), false), (nil, false),
         ])
     func sessionId(sid: JSONValue?, accepted: Bool) {
-        #expect((state(header(sid: sid)) != nil) == accepted)
+        expectEqual((state(header(sid: sid)) != nil), accepted)
     }
 
     // A time after the receipt gives the receipt time (L4).
@@ -114,7 +115,7 @@ struct LiveHeaderEdgeTests {
         "the send time stays up to 10 s before the receive time, or the receive time is used",
         arguments: sendTimes)
     func sendTime(at: JSONValue, expected: Int) {
-        #expect(state(header(at: at))?.at == expected)
+        expectEqual(state(header(at: at))?.at, expected)
     }
 
     @Test(
@@ -135,7 +136,7 @@ struct LiveHeaderEdgeTests {
     func seq(seq: JSONValue, expected: Int?) {
         let event = state(header(seq: seq))
         #expect(event != nil)
-        #expect(event?.seq == expected)
+        expectEqual(event?.seq, expected)
     }
 
     @Test("a line with no seq gives an event with no seq")
@@ -163,7 +164,7 @@ struct LiveHeaderEdgeTests {
             Issue.record("no event for \(kind)")
             return
         }
-        #expect(event.name == name)
+        expectEqual(event.name, name)
     }
 
     @Test(
@@ -212,7 +213,7 @@ struct LiveStateTextEdgeTests {
             ("other", nil), ("Answer", nil),
         ])
     func completeReasons(reason: String, expected: HookEventName?) {
-        #expect(complete(reason: .string(reason), answer: "A")?.name == expected)
+        expectEqual(complete(reason: .string(reason), answer: "A")?.name, expected)
     }
 
     @Test
@@ -224,7 +225,8 @@ struct LiveStateTextEdgeTests {
         "the answer stays up to 4000 characters and an empty answer is no message",
         arguments: answerCases)
     func answer(text: String, expected: String?) {
-        #expect(complete(reason: "answer", answer: .string(text))?.lastAssistantMessage == expected)
+        expectEqual(
+            complete(reason: "answer", answer: .string(text))?.lastAssistantMessage, expected)
     }
 
     @Test(
@@ -239,7 +241,7 @@ struct LiveStateTextEdgeTests {
             "v": 1, "sid": .string(S), "at": .int(R), "kind": "tool.done",
         ]
         fields["tool"] = tool
-        #expect((state(json(fields)) != nil) == accepted)
+        expectEqual((state(json(fields)) != nil), accepted)
     }
 
     @Test(
@@ -249,7 +251,7 @@ struct LiveStateTextEdgeTests {
         let fields: [String: JSONValue] = [
             "v": 1, "sid": .string(S), "at": .int(R), "kind": "tool.done", "tool": .string(text),
         ]
-        #expect(state(json(fields))?.toolName == expected)
+        expectEqual(state(json(fields))?.toolName, expected)
     }
 
     @Test("a field of another kind does not change the event")
@@ -258,7 +260,7 @@ struct LiveStateTextEdgeTests {
             "v": 1, "sid": .string(S), "at": .int(R), "kind": "turn.start", "answer": "x",
             "tool": "Read", "reason": "clear",
         ]
-        #expect(state(json(fields)) == HookEvent(.userPromptSubmit, S, at: R))
+        expectEqual(state(json(fields)), HookEvent(.userPromptSubmit, S, at: R))
     }
 }
 
@@ -297,7 +299,7 @@ struct LiveUsageEdgeTests {
     func contextPercent(key: String, value: JSONValue, expected: Double?) {
         let result = usage(["context": ["percent": value]])
         #expect(result != nil)
-        #expect(result?.contextPercent == expected)
+        expectEqual(result?.contextPercent, expected)
     }
 
     @Test(
@@ -309,7 +311,7 @@ struct LiveUsageEdgeTests {
             (.double(1e19), nil),
         ])
     func contextTokens(value: JSONValue, expected: Int?) {
-        #expect(usage(["context": ["tokens": value]])?.contextTokens == expected)
+        expectEqual(usage(["context": ["tokens": value]])?.contextTokens, expected)
     }
 
     @Test(
@@ -323,7 +325,7 @@ struct LiveUsageEdgeTests {
             (.double(1.5), nil), (.double(1e19), nil),
         ])
     func contextWindow(value: JSONValue, expected: Int?) {
-        #expect(usage(["context": ["window": value]])?.contextWindow == expected)
+        expectEqual(usage(["context": ["window": value]])?.contextWindow, expected)
     }
 
     @Test(
@@ -344,7 +346,7 @@ struct LiveUsageEdgeTests {
             (.null, nil),
         ])
     func cost(value: JSONValue, expected: Double?) {
-        #expect(usage(["costUsd": value])?.costUsd == expected)
+        expectEqual(usage(["costUsd": value])?.costUsd, expected)
     }
 
     @Test(
@@ -362,7 +364,7 @@ struct LiveUsageEdgeTests {
         ]
         let limits = usage(["rateLimits": [item]])?.rateLimits
         let window = kind == "seven_day" ? limits?.sevenDay : limits?.fiveHour
-        #expect((window != nil) == kept)
+        expectEqual((window != nil), kept)
     }
 
     @Test(arguments: [JSONValue.string("x"), .object([:]), .null, .int(7)])
@@ -387,11 +389,11 @@ struct LiveUsageEdgeTests {
             default: return result.permissionMode
             }
         }
-        #expect(read("x") == "x")
-        #expect(
-            read(.string(String(repeating: "x", count: 200))) == String(repeating: "x", count: 200))
-        #expect(
-            read(.string(String(repeating: "😀", count: 201))) == String(repeating: "😀", count: 200))
+        expectEqual(read("x"), "x")
+        expectEqual(
+            read(.string(String(repeating: "x", count: 200))), String(repeating: "x", count: 200))
+        expectEqual(
+            read(.string(String(repeating: "😀", count: 201))), String(repeating: "😀", count: 200))
         #expect(read("") == nil)
         for bad in [JSONValue.int(7), .null, .bool(true), .array([]), .object([:])] {
             #expect(read(bad) == nil)
@@ -406,7 +408,7 @@ struct LiveUsageEdgeTests {
     func transcriptPath(path: String, kept: Bool) {
         let result = usage(["transcriptPath": .string(path)])
         #expect(result != nil)
-        #expect((result?.transcriptPath != nil) == kept)
+        expectEqual((result?.transcriptPath != nil), kept)
     }
 }
 
@@ -428,7 +430,7 @@ extension Int {
         Issue.record("no event")
         return
     }
-    #expect(first.at == R)
+    expectEqual(first.at, R)
     registry.applyEvents([first], now: R)
     let real = #"{"v":1,"sid":"\#(sid)","at":\#(R + 1_000),"seq":1,"kind":"turn.start"}"#
     guard case .state(let second)? = LiveEvent(line: real, receivedAt: R + 1_000) else {
@@ -436,7 +438,7 @@ extension Int {
         return
     }
     registry.applyEvents([second], now: R + 1_000)
-    #expect(registry.rows().first?.state == .working)
+    expectEqual(registry.rows().first?.state, .working)
 }
 
 // Each text of a line loses its hidden characters, and the answer keeps its lines.
@@ -448,14 +450,14 @@ extension Int {
         Issue.record("no event")
         return
     }
-    #expect(done.toolName == "Bash[2J")
+    expectEqual(done.toolName, "Bash[2J")
     let answer = #"{"v":1,"sid":"\#(sid)","at":\#(R),"seq":2,"kind":"turn.complete","#
         + #""reason":"answer","answer":"line 1\n\tline 2\u2028\u200F"}"#
     guard case .state(let stop)? = LiveEvent(line: answer, receivedAt: R) else {
         Issue.record("no event")
         return
     }
-    #expect(stop.lastAssistantMessage == "line 1\n\tline 2")
+    expectEqual(stop.lastAssistantMessage, "line 1\n\tline 2")
     let usage = #"{"v":1,"sid":"\#(sid)","at":\#(R),"seq":3,"kind":"usage","#
         + #""model":"\u0085\u2066","effort":"hi\u0007gh"}"#
     guard case .usage(_, _, let values)? = LiveEvent(line: usage, receivedAt: R) else {
@@ -463,5 +465,5 @@ extension Int {
         return
     }
     #expect(values.model == nil)
-    #expect(values.effort == "high")
+    expectEqual(values.effort, "high")
 }

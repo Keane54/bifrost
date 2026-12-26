@@ -207,17 +207,17 @@ struct ShowInfoTests {
     }
 
     // After the reset, the use is not known until the next message, as in the Usage HUD.
-    @Test func aLimitWhoseResetPassedShowsADashAndTheResetTime() {
+    @Test func aLimitWhoseResetPassedShowsHowLongAgoThatWas() {
         let passed = RateLimits(
             fiveHour: RateWindow(usedPercent: 93, resetsAt: utcMs(2026, 11, 5, 9, 7)),
             sevenDay: RateWindow(usedPercent: 40, resetsAt: utcMs(2026, 11, 3, 2, 0)))
         let s = sections(bare(limits: passed))
-        expectEqual(item(s, "Limits and version", "5-hour limit"), "-, reset at 09:07")
-        expectEqual(item(s, "Limits and version", "7-day limit"), "-, reset at Tue 3 Nov 02:00")
+        expectEqual(item(s, "Limits and version", "5-hour limit"), "Reset 2 h ago")
+        expectEqual(item(s, "Limits and version", "7-day limit"), "Reset 2 d ago")
         let atNow = RateLimits(fiveHour: RateWindow(usedPercent: 93, resetsAt: now))
         expectEqual(
             item(sections(bare(limits: atNow)), "Limits and version", "5-hour limit"),
-            "-, reset at 12:00")
+            "Reset 0 s ago")
     }
 
     @Test func aLimitWithAPercentThatIsNotFiniteShowsADash() {

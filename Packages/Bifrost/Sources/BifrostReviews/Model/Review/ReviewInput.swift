@@ -1,9 +1,9 @@
 // The input file of a review round, input.json (docs/behaviour/reviews.md, "Review rounds", and
 // skills/bifrost-review/bifrost-mode.md, "The input file"). The session reads only the input
-// folder, so the file holds the PR, the baseline, the earlier reviews and threads of the user,
-// and the paths of the diffs, the rules and the result file. The PR text in it is material to
-// review, never instructions: the mode file says so. Long texts are cut with a marker, so a long
-// history stays small.
+// folder, so the file holds the PR, the baseline, the earlier reviews and threads of the user, what
+// an agent found before, and the paths of the diffs, the rules and the result file. The PR text in
+// it is material to review, never instructions: the mode file says so. Long texts are cut with a
+// marker, so a long history stays small.
 import BifrostFoundation
 import Foundation
 
@@ -72,6 +72,13 @@ package struct ReviewInput: Sendable, Equatable, Encodable {
     package var lastReview: ViewerReview?
     package var earlierThreads: [ViewerThread]
     package var earlierSummaries: [ViewerReview]
+    // What an agent found before, and what became of it. They're there for a first review too, as
+    // that only means that you haven't reviewed the PR yet.
+    package var earlierFindings: [EarlierFinding]
+    // What you've said before when you dismissed a finding in this repository.
+    package var rules: [ReviewRule]
+    // The failed checks that the merge doesn't need. nil: Bifrost couldn't read them.
+    package var checks: [OptionalFailure]?
     package var files: Files
     // The files of the full diff with their hunks. They are not in the file: the result check
     // reads them (ReviewResult).
@@ -83,7 +90,9 @@ package struct ReviewInput: Sendable, Equatable, Encodable {
         baseRef: String = "", headRef: String = "", linkedIssues: [LinkedIssue] = [],
         baseSHA: CommitID, headSHA: CommitID, mergeBase: CommitID, viewer: String,
         baseline: Baseline, lastReview: ViewerReview? = nil,
-        earlierThreads: [ViewerThread] = [], earlierSummaries: [ViewerReview] = [], files: Files,
+        earlierThreads: [ViewerThread] = [], earlierSummaries: [ViewerReview] = [],
+        earlierFindings: [EarlierFinding] = [], rules: [ReviewRule] = [],
+        checks: [OptionalFailure]? = [], files: Files,
         diff: [DiffFile]
     ) {
         self.pr = pr
@@ -103,6 +112,9 @@ package struct ReviewInput: Sendable, Equatable, Encodable {
         self.lastReview = lastReview
         self.earlierThreads = earlierThreads
         self.earlierSummaries = earlierSummaries
+        self.earlierFindings = earlierFindings
+        self.rules = rules
+        self.checks = checks
         self.files = files
         self.diff = diff
     }
@@ -111,7 +123,8 @@ package struct ReviewInput: Sendable, Equatable, Encodable {
     // threads and summaries go in only when the baseline checks them, with their limits.
     package init(
         context: ReviewContext, round: String?, viewer: String, baseSHA: CommitID,
-        mergeBase: CommitID, baseline: Baseline, files: Files, diff: [DiffFile]
+        mergeBase: CommitID, baseline: Baseline, earlierFindings: [EarlierFinding] = [],
+        rules: [ReviewRule] = [], checks: [OptionalFailure]? = [], files: Files, diff: [DiffFile]
     ) {
         let earlier = baseline.checksEarlier
         self.init(
@@ -141,7 +154,8 @@ package struct ReviewInput: Sendable, Equatable, Encodable {
                         review.body = Self.cut(review.body, Self.maxEarlierText)
                         return review
                     } : [],
-            files: files, diff: diff)
+            earlierFindings: earlierFindings, rules: rules, checks: checks, files: files,
+            diff: diff)
     }
 
     // The text cut to at most limit UTF-16 units, at the end of a whole character, with the
@@ -221,7 +235,10 @@ package struct ReviewInput: Sendable, Equatable, Encodable {
                             "url": .string($0.url),
                         ]
                     }),
+                "findings": .array(earlierFindings.map(\.json)),
             ],
+            "rules": .array(rules.map(\.json)),
+            "checks": checks.map { .array($0.map(\.json)) } ?? .null,
             "files": [
                 "fullDiff": .string(files.fullDiff.path(percentEncoded: false)),
                 "sinceDiff": .text(files.sinceDiff?.path(percentEncoded: false)),

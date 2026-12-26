@@ -26,6 +26,14 @@ package enum UpdatesRows {
 
     // The text under Check for updates while a check runs.
     package static let checkingLine = "Checking for updates…"
+    // The text under Last checked when that check failed.
+    package static let checkFailed = "Couldn't check for updates."
+    // The text under Version for an update that's been downloaded. Check now shows Sparkle's window
+    // for that one, the only place to put it in at once or to keep it off.
+    package static func waitingLine(_ version: String) -> String {
+        "\(version) installs on quit. Check now to install or skip."
+    }
+
     // The text of the Version row.
     package static func versionText(_ version: String?) -> String {
         guard let version, !version.isEmpty else { return noVersion }

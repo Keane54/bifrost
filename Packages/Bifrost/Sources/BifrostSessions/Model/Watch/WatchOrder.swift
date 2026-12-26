@@ -43,6 +43,5 @@ package enum WatchOrder {
 
     // The text of an empty Watchlist. It names the menu item by its label.
     package static let emptyText =
-        "Nothing on your watchlist yet. Right-click a session and choose "
-        + "\(ActionID.watchAdd.label)."
+        "No sessions. Right-click a session, then \(ActionID.watchAdd.label)."
 }

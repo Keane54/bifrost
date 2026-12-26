@@ -5,21 +5,21 @@
 //   review that requests changes or comments) and from the threads of the first Copilot review.
 //   The Copilot summary, the other bots and the outsiders are never work.
 // - A handled item is work again only after a newer trusted comment. An item from before fixFrom
-//   (or from the first turn-on) waits for Address now. A held item of a failed round waits for Try
-//   again, Address now or a newer trusted comment. A newer trusted comment from before fixFrom
-//   never makes work by itself: the item waits for Address now. So an item that the take-over held
-//   or that the Electron app handled never starts an automatic round from an old comment. A later
-//   Copilot thread waits for Address Copilot comments. An answered question is work, unless its
-//   conversation was resolved and reopened since. A thread where the user has the last word on
-//   GitHub waits for Address now too (ThreadNeed.answered).
-// - A click counts only through the trigger of its round. A saved Address now or Address Copilot
-//   comments mark in the state never makes work by itself, so a stale mark (one that the Electron
-//   app kept, or one that a stopped round left) never starts or widens an automatic round.
+//   (or from the first turn-on) waits for Address comments. A held item of a failed round waits for
+//   Try again, Address comments or a newer trusted comment. A newer trusted comment from before
+//   fixFrom never makes work by itself: the item waits for Address comments. So an item that the
+//   take-over held or that the Electron app handled never starts an automatic round from an old
+//   comment. A later Copilot thread waits for Address Copilot comments. An answered question is
+//   work, unless its conversation was resolved and reopened since. A thread where the user has the
+//   last word on GitHub waits for Address comments too (ThreadNeed.answered).
+// - A click counts only through the trigger of its round. A saved Address comments or Address
+//   Copilot comments mark in the state never makes work by itself, so a stale mark (one that the
+//   Electron app kept, or one that a stopped round left) never starts or widens an automatic round.
 // - With the automatic rounds off (or no consent yet), a round takes only the items of its click
-//   or of an answer: all the work after Address now or Try again, the later Copilot threads after
-//   Address Copilot comments, and the answered questions. So a round that an answer starts takes no
-//   other new comment.
-// - A rework round (Ask for changes or Redo it on a proposal) takes only the answered items, with
+//   or of an answer: all the work after Address comments or Try again, the later Copilot threads
+//   after Address Copilot comments, and the answered questions. So a round that an answer starts
+//   takes no other new comment.
+// - A rework round (Revise or Redo on a proposal) takes only the answered items, with
 //   the automatic rounds on or off, so the user's notes get a short round of their own.
 // - A round takes at most maxItems items, the oldest first by the time of their first comment. A
 //   PR from a fork has no work: Bifrost can't push there.
@@ -36,6 +36,12 @@ package struct WorkItem: Sendable, Equatable {
         self.kind = kind
         self.since = since
     }
+}
+
+// Why a request round starts. A review round has no trigger. rework is Revise or Redo
+// on a proposal, a short round that only takes the items the user answered.
+package enum RoundTrigger: Sendable, Equatable {
+    case newWork, handleNow, copilot, tryAgain, answer, rework
 }
 
 package enum WorkRule {
@@ -110,10 +116,11 @@ package enum WorkRule {
     // poll shows work, or a cut thread list with an update after the last full read (the full
     // read can find work that the poll does not show). The caller checks the gate of the
     // automatic rounds. The state counts with no click: the poll looks only at a PR with no entry
-    // in the queue, so a click mark there is stale.
+    // in the queue, so a click mark there is stale. held: the conversations that the user's own
+    // submission still has a reply for, which a round leaves out.
     package static func startsRound(
         _ pr: PullRequest, _ state: PRState, fixFrom: Date?, viewer: String,
-        baseline: Set<NodeID> = [], posted: Set<NodeID> = []
+        baseline: Set<NodeID> = [], posted: Set<NodeID> = [], held: Set<NodeID> = []
     ) -> Bool {
         guard !pr.isCrossRepository else { return false }
         var plain = state
@@ -123,7 +130,7 @@ package enum WorkRule {
             threads: pr.threads, reviews: pr.reviews, comments: pr.comments, viewer: viewer,
             state: plain, baseline: baseline, since: fixFrom, posted: posted,
             reviewsCut: pr.truncatedReviews)
-        if !open.work.isEmpty { return true }
+        if open.work.contains(where: { !held.contains($0.id) }) { return true }
         return pr.truncatedThreads && pr.updatedAt > (state.checkedAt ?? .distantPast)
     }
 }

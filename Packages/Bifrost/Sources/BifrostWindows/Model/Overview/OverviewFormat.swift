@@ -21,6 +21,11 @@ package enum OverviewFormat {
         return parts.suffix(2).map { String($0) }.joined(separator: "/")
     }
 
+    // The last part of the repository path, where there's no room for two.
+    package static func projectName(_ cwd: String) -> String {
+        projectLabel(cwd).split(separator: "/").last.map(String.init) ?? projectLabel(cwd)
+    }
+
     // The cost from Claude Code is a simulated cost: the token counts times the public API
     // prices, which it gives in US dollars. So the text starts with the mark "≈", as the status
     // line of the user does (user decision, 2026-11-10). A cost above 0 and below one cent gives

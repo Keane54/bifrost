@@ -1,6 +1,6 @@
 // The CI fix that Bifrost holds for the user rather than pushing it (docs/behaviour/reviews.md,
 // "CI"). It's one more question of the PR, under its own item, with the held change as its ask,
-// so the Proposals panel shows it as a held-change card and Apply pushes it the way it pushes a
+// so it gets a card like any held change (ProposalCards) and Apply pushes it the way it pushes a
 // comment's change. A PR has one at most, and a newer held fix takes its place.
 import Foundation
 
@@ -153,7 +153,7 @@ package enum CIHold {
         return .madeAgain
     }
 
-    // No round starts by itself on the head any more, as after I'll handle it. The job IDs of the
+    // No round starts by itself on the head any more, as after Dismiss. The job IDs of the
     // failure alone wouldn't do, since a re-run changes them. With asks, the CI question of the PR
     // says why, so the row counts it, and an answer starts a round (CIRounds.answerCI). It takes
     // the place of an open question, but not of one that keeps a finished fix.
@@ -214,7 +214,7 @@ package enum CIHold {
         return pr.headSHA != change.base.hex && mayBeThere ? .look : .outOfDate
     }
 
-    // What Ask for changes does by a fresh read of the head, or by nil when the read failed.
+    // What Revise does by a fresh read of the head, or by nil when the read failed.
     enum SendBack: Sendable, Equatable {
         // A round makes the fix again with the notes.
         case redo
@@ -234,7 +234,7 @@ package enum CIHold {
         }
     }
 
-    // The CI question that Ask for changes turns the held fix into, answered with the user's
+    // The CI question that Revise turns the held fix into, answered with the user's
     // notes, so the CI round that takes it gets them and one more fix. Only the session reads its
     // text, which says the fix never reached the branch.
     package static func sentBack(

@@ -54,20 +54,22 @@ struct StoreRecordTests {
         try fixture.write(to: file)
         let log = Recorder<StoreEvent>()
         let opened = StoreFile.open(path: file.path, log: log)
-        #expect(opened.store == fixtureStore)
+        expectEqual(opened.store, fixtureStore)
         // The store goes through the registry, as in the app.
         let store = registry(opened.store).store()
-        #expect(store == fixtureStore)
+        expectEqual(store, fixtureStore)
         try opened.saver.save(store)
         let saved = try Data(contentsOf: file)
-        #expect(String(decoding: saved, as: UTF8.self) == String(decoding: fixture, as: UTF8.self))
+        expectEqual(
+            String(decoding: saved, as: UTF8.self), String(decoding: fixture, as: UTF8.self))
         #expect(log.values.isEmpty)
     }
 
     @Test("each row keeps its stored values in one record")
     func oneRecordForEachRow() {
-        #expect(
-            fixtureStore.rows == [
+        expectEqual(
+            fixtureStore.rows,
+            [
                 job: RowRecord(
                     name: "fix-login-flow", alias: "Login fix", priority: .p2, watch: .amber,
                     worktree: "\(worktrees)/fix-login", job: "2f493bf0",
@@ -80,8 +82,8 @@ struct StoreRecordTests {
                 nightly: RowRecord(name: "nightly-tests", job: "c3b2a190", lastActive: true),
             ])
         // A deferred row ID and a PR name are not rows.
-        #expect(fixtureStore.deferred.count == 2)
-        #expect(fixtureStore.prNames.count == 2)
+        expectEqual(fixtureStore.deferred.count, 2)
+        expectEqual(fixtureStore.prNames.count, 2)
     }
 
     @Test("a record with no value goes")
@@ -93,21 +95,21 @@ struct StoreRecordTests {
         store[row: "c"].watch = nil
         #expect(store.rows.isEmpty)
         #expect(store.watch.isEmpty)
-        #expect(store == RegistryStore())
-        #expect(store[row: "a"] == RowRecord())
+        expectEqual(store, RegistryStore())
+        expectEqual(store[row: "a"], RowRecord())
     }
 
     @Test("a watch colour puts the row at the end of the watchlist, and a new colour keeps it")
     func watchlistOrder() {
         // A repeated row keeps its first colour.
         var store = RegistryStore(watch: [.init("b", .red), .init("a", .amber), .init("b", .green)])
-        #expect(store.watch == [.init("b", .red), .init("a", .amber)])
+        expectEqual(store.watch, [.init("b", .red), .init("a", .amber)])
         store[row: "c"].watch = .white
         store[row: "b"].watch = .green
-        #expect(store.watch == [.init("b", .green), .init("a", .amber), .init("c", .white)])
+        expectEqual(store.watch, [.init("b", .green), .init("a", .amber), .init("c", .white)])
         store[row: "a"].watch = nil
-        #expect(store.watch == [.init("b", .green), .init("c", .white)])
+        expectEqual(store.watch, [.init("b", .green), .init("c", .white)])
         store[row: "a"].watch = .yellow
-        #expect(store.watch.map(\.sessionId) == ["b", "c", "a"])
+        expectEqual(store.watch.map(\.sessionId), ["b", "c", "a"])
     }
 }

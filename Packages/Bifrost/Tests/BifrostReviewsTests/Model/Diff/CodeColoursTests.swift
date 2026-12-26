@@ -133,35 +133,41 @@ struct CodeColoursTests {
     @Test(arguments: samples.indices)
     func aLineOfEachLanguage(_ index: Int) {
         let (path, text, expected) = Self.samples[index]
-        #expect(shown(text, path) == [expected])
+        expectEqual(shown(text, path), [expected])
     }
 
     @Test func aScriptWithNoEndingGoesByItsFirstLine() {
-        #expect(
-            shown("#!/usr/bin/env python3\nNone", "run") == [
+        expectEqual(
+            shown("#!/usr/bin/env python3\nNone", "run"),
+            [
                 ["comment #!/usr/bin/env python3"], ["keyword None"],
             ])
     }
 
     @Test func whatStartsOnAnEarlierLineIsKnown() {
-        #expect(
-            shown("/* a\n it's */ let b", "a.swift") == [
+        expectEqual(
+            shown("/* a\n it's */ let b", "a.swift"),
+            [
                 ["comment /* a"], ["comment  it's */", "keyword let"],
             ])
-        #expect(
-            shown("/* /* */\n*/ let b", "a.swift") == [
+        expectEqual(
+            shown("/* /* */\n*/ let b", "a.swift"),
+            [
                 ["comment /* /* */"], ["comment */", "keyword let"],
             ])
-        #expect(
-            shown("`a\n${`b`}\nc` + 1", "a.js") == [
+        expectEqual(
+            shown("`a\n${`b`}\nc` + 1", "a.js"),
+            [
                 ["string `a"], ["string ${", "string `b`", "string }"], ["string c`", "number 1"],
             ])
-        #expect(
-            shown("cat <<'EOF' | x\nit's\nEOF\nfi", "a.sh") == [
+        expectEqual(
+            shown("cat <<'EOF' | x\nit's\nEOF\nfi", "a.sh"),
+            [
                 [], ["string it's"], [], ["keyword fi"],
             ])
-        #expect(
-            shown("run: |\n  it's\n\n  # b\nc: 1", "a.yaml") == [
+        expectEqual(
+            shown("run: |\n  it's\n\n  # b\nc: 1", "a.yaml"),
+            [
                 ["keyword run"], ["string it's"], [], ["string # b"], ["keyword c", "number 1"],
             ])
     }
@@ -181,11 +187,11 @@ struct CodeColoursTests {
     }
 
     @Test func placesCountInUTF16() {
-        #expect(
-            shown("\"é🙂\" + 1 // 🙂", "a.go") == [["string \"é🙂\"", "number 1", "comment // 🙂"]])
+        expectEqual(
+            shown("\"é🙂\" + 1 // 🙂", "a.go"), [["string \"é🙂\"", "number 1", "comment // 🙂"]])
         // The ending isn't part of a line.
         let windows = CodeColours(Data("// a\r\n/* b\r\n*/".utf8), path: "a.go")
-        #expect((1...3).map { windows.line($0).map(\.range) } == [[0..<4], [0..<4], [0..<2]])
+        expectEqual((1...3).map { windows.line($0).map(\.range) }, [[0..<4], [0..<4], [0..<2]])
         // A bad byte is one character in the text, and its line stays plain.
         let bad = CodeColours(Data("// a".utf8) + [0xFF, 0x0A] + Data("// b".utf8), path: "a.go")
         #expect(bad.line(1).isEmpty && bad.line(2).map(\.range) == [0..<4])
@@ -194,9 +200,9 @@ struct CodeColoursTests {
     @Test func aLargeFileAndALongLineStayPlain() {
         let line = "let a = 1\n"
         let file = String(repeating: line, count: CodeColours.maxBytes / line.utf8.count + 1)
-        #expect(CodeColours(Data(file.utf8), path: "a.swift") == .plain)
+        expectEqual(CodeColours(Data(file.utf8), path: "a.swift"), .plain)
         let long = "\"" + String(repeating: "a", count: CodeColours.maxLine) + "\"\nlet a"
-        #expect(shown(long, "a.swift") == [[], ["keyword let"]])
+        expectEqual(shown(long, "a.swift"), [[], ["keyword let"]])
     }
 
     // Real code cut at any place, with something added that opens or closes: every place is in its
@@ -246,9 +252,9 @@ struct CodeColoursTests {
             FileDiff(
                 old: ["let a = 1"], new: ["None"],
                 changes: [LineChange(old: 1..<2, new: 1..<2)]))
-        #expect(
-            await diff.colours(.left, path: "a.swift").line(1).map(\.kind) == [.keyword, .number])
-        #expect(await diff.colours(.right, path: "a.py").line(1).map(\.kind) == [.keyword])
-        #expect(await FileDiff(.binary).colours(.left, path: "a.swift") == .plain)
+        await expectEqual(
+            diff.colours(.left, path: "a.swift").line(1).map(\.kind), [.keyword, .number])
+        await expectEqual(diff.colours(.right, path: "a.py").line(1).map(\.kind), [.keyword])
+        await expectEqual(FileDiff(.binary).colours(.left, path: "a.swift"), .plain)
     }
 }

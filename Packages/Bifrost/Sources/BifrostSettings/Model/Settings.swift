@@ -2,23 +2,11 @@ import BifrostDailyUpdate
 import BifrostFoundation
 import BifrostKeyboard
 import BifrostLook
-import BifrostReviews
 import BifrostSessions
 
 // The settings (docs/behaviour/stores.md, "settings.json"). The app keeps them in settings.json,
 // with the field names and the meaning of the file of the Electron app, so the two apps share the
 // file format.
-
-// The encode writes the family and the size. The decode of the settings reads each part alone.
-public struct TerminalFont: Sendable, Equatable, Encodable {
-    package var family: String
-    package var size: Int
-
-    package init(family: String, size: Int) {
-        self.family = family
-        self.size = size
-    }
-}
 
 // Why the settings refuse an edit or a text. message is the friendly text. The settings window
 // shows the text of a refused text field to the user.
@@ -108,7 +96,7 @@ public struct Settings: Sendable, Equatable {
     package var reviewsIgnore: [String] = []
     // Folders of the user that the rounds of Reviews may read, such as "~/.foo".
     package var reviewsFolders: [String] = []
-    public var terminalFont = TerminalFont(family: "SF Mono", size: 13)
+    public var terminalFont = TerminalFont.standard
     // The settings of the Daily update. nil: no block in the file. A block that is not an object
     // is no block. In an object, a bad field gets its default (DailySettings).
     package var dailyUpdate: DailySettings?
@@ -375,7 +363,7 @@ private struct StoredFont: Decodable {
 
     // Each bad part gets its default alone. whole is true when both parts pass.
     var font: (value: TerminalFont, whole: Bool) {
-        let standard = Settings().terminalFont
+        let standard = TerminalFont.standard
         let family = family.flatMap { try? SettingsText.checkFontFamily($0) }
         let size = size.flatMap { Settings.fontSizeRange.contains($0) ? $0 : nil }
         let font = TerminalFont(family: family ?? standard.family, size: size ?? standard.size)
@@ -471,6 +459,9 @@ package enum SettingsText {
     package static let maxFontFamily = 64
     package static let maxReviewsIgnore = IgnoreRule.maxEntries
 
+    package static let savesOff =
+        "Settings can't be saved, so changes are lost when Bifrost quits. The Event log has the "
+        + "reason."
     package static let reasonSlashStart = "Start the command with \"/\", with no space after it."
     package static let reasonSlashLine = "Keep the command on one line."
     package static let reasonSlashLong =

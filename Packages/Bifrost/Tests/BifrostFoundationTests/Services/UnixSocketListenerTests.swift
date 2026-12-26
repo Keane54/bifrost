@@ -52,12 +52,12 @@ struct UnixSocketListenerTests {
         let path = folder.appending("run/l.sock")
         let listener = makeListener(path)
         #expect(await listenError(listener, echo) == nil)
-        #expect(mode(path) == 0o600)
-        #expect(mode(folder.appending("run")) == 0o700)
+        expectEqual(mode(path), 0o600)
+        expectEqual(mode(folder.appending("run")), 0o700)
         for text in ["one", "two"] {
             let client = try UnixClient(path: path)
             _ = await client.write(Array(text.utf8))
-            #expect(await client.readToEnd() == Array("\(text)!".utf8))
+            await expectEqual(client.readToEnd(), Array("\(text)!".utf8))
             client.close()
         }
         #expect(listener.close())
@@ -74,11 +74,11 @@ struct UnixSocketListenerTests {
         let path = folder.appending("l.sock")
         let listener = makeListener(path)
         let listen = Task.immediate { await listenError(listener) }
-        #expect(listener.close() == false)
-        #expect(await listenError(listener) == .startedBefore(path))
-        #expect(await listen.value == .closedBeforeListen(path))
+        expectEqual(listener.close(), false)
+        await expectEqual(listenError(listener), .startedBefore(path))
+        await expectEqual(listen.value, .closedBeforeListen(path))
         #expect(!fileExists(path))
-        #expect(await listenError(listener) == .startedBefore(path))
+        await expectEqual(listenError(listener), .startedBefore(path))
     }
 
     // A close when the listen made the socket file, but before the listen is ready. The bound
@@ -96,9 +96,9 @@ struct UnixSocketListenerTests {
         try #require(await bound.waitUntilHolding())
         #expect(fileExists(path))
         #expect(mode(path) != 0o600)
-        #expect(listener.close() == false)
+        expectEqual(listener.close(), false)
         bound.open()
-        #expect(await listen.value == .closedBeforeListen(path))
+        await expectEqual(listen.value, .closedBeforeListen(path))
         #expect(!fileExists(path))
     }
 
@@ -111,12 +111,12 @@ struct UnixSocketListenerTests {
         let other = try UnixGreeter(path: path, text: "busy")
         defer { other.close() }
         let listener = makeListener(path)
-        #expect(await listenError(listener) == .inUse(path))
-        #expect(listener.close() == false)
+        await expectEqual(listenError(listener), .inUse(path))
+        expectEqual(listener.close(), false)
         #expect(fileExists(path))
         let client = try UnixClient(path: path)
         defer { client.close() }
-        #expect(await client.readToEnd() == Array("busy".utf8))
+        await expectEqual(client.readToEnd(), Array("busy".utf8))
     }
 
     // A stale socket of an earlier run goes, and the listener listens on its path.
@@ -127,7 +127,7 @@ struct UnixSocketListenerTests {
         try makeStaleSocket(path)
         let listener = makeListener(path)
         #expect(await listenError(listener) == nil)
-        #expect(mode(path) == 0o600)
+        expectEqual(mode(path), 0o600)
         #expect(listener.close())
         unlink(path)
     }
@@ -142,8 +142,8 @@ struct UnixSocketListenerTests {
         symlink(real, folder.appending("run"))
         let path = folder.appending("run/l.sock")
         let listener = makeListener(path)
-        #expect(await listenError(listener) == .unsafeFolder(folder.appending("run")))
-        #expect(mode(real) == 0o755)
+        await expectEqual(listenError(listener), .unsafeFolder(folder.appending("run")))
+        expectEqual(mode(real), 0o755)
         #expect(!fileExists(folder.appending("real/l.sock")))
     }
 
@@ -158,33 +158,33 @@ struct UnixSocketListenerTests {
         let end = Task.immediate { await listener.stopped() }
         #expect(listener.close())
         #expect(await end.value == nil)
-        #expect(listener.close() == false)
+        expectEqual(listener.close(), false)
         #expect(!fileExists(path))
     }
 
     @Test func eachErrorHasItsText() {
         let path = "/tmp/a"
-        #expect(
-            ListenError.unsafeSocket(path).message
-                == "The socket /tmp/a is not a socket of this user with mode 0600. "
+        expectEqual(
+            ListenError.unsafeSocket(path).message,
+            "The socket /tmp/a is not a socket of this user with mode 0600. "
                 + "Bifrost closed it.")
-        #expect(
-            ListenError.notALockFile(path).message
-                == "/tmp/a is not a regular file of this user with one link. "
+        expectEqual(
+            ListenError.notALockFile(path).message,
+            "/tmp/a is not a regular file of this user with one link. "
                 + "Bifrost did not change it.")
-        #expect(ListenError.pathTooLong(path).message == "The socket path is too long: /tmp/a")
-        #expect(
-            ListenError.notASocket(path).message
-                == "/tmp/a exists and is not a socket. Bifrost did not change it.")
-        #expect(ListenError.inUse(path).message == "Another program listens on /tmp/a.")
-        #expect(
-            ListenError.noAnswer(path).message == "The socket /tmp/a did not answer in 500 ms.")
-        #expect(
-            ListenError.system(.listen, path: path, code: EADDRINUSE).message
-                == "Cannot listen on /tmp/a: Address already in use.")
-        #expect(
-            ListenError.listen(POSIXError(.EIO), path: path)
-                == .system(.listen, path: path, code: EIO))
-        #expect(ErrorText.of(ListenError.inUse(path)) == "Another program listens on /tmp/a.")
+        expectEqual(ListenError.pathTooLong(path).message, "The socket path is too long: /tmp/a")
+        expectEqual(
+            ListenError.notASocket(path).message,
+            "/tmp/a exists and is not a socket. Bifrost did not change it.")
+        expectEqual(ListenError.inUse(path).message, "Another program listens on /tmp/a.")
+        expectEqual(
+            ListenError.noAnswer(path).message, "The socket /tmp/a did not answer in 500 ms.")
+        expectEqual(
+            ListenError.system(.listen, path: path, code: EADDRINUSE).message,
+            "Cannot listen on /tmp/a: Address already in use.")
+        expectEqual(
+            ListenError.listen(POSIXError(.EIO), path: path),
+            .system(.listen, path: path, code: EIO))
+        expectEqual(ErrorText.of(ListenError.inUse(path)), "Another program listens on /tmp/a.")
     }
 }

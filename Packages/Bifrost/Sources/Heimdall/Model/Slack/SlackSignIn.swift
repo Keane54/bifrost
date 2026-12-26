@@ -127,6 +127,8 @@ package enum SignInProblem: Error, Equatable, Sendable {
     case unexpectedScopes
     // The keychain wouldn't keep the tokens, so Bifrost revoked them.
     case keychain
+    // The user's own app has token rotation off, so Bifrost revoked its token.
+    case noRotation
     // Slack refused, with its error code.
     case slack(String)
 }

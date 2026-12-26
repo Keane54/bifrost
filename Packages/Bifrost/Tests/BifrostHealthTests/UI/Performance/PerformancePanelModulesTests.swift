@@ -86,13 +86,13 @@ struct PerformancePanelModulesTests {
     }
 
     @Test func theModuleTextsAreTheApprovedOnes() {
-        #expect(PerformanceText.modules(2) == "Modules (2)")
-        #expect(
-            PerformanceText.largest(ModuleProcessUse(name: "Ideas", memory: mb(120)))
-                == "Largest: Ideas, 120 MB")
-        #expect(
-            PerformanceText.largest(ModuleProcessUse(name: "Ideas", memory: mb(1536)))
-                == "Largest: Ideas, 1.5 GB")
-        #expect(PerformanceText.moduleJobs(1) == "Module jobs (1)")
+        expectEqual(PerformanceText.modules(2), "Modules (2)")
+        expectEqual(
+            PerformanceText.largest(ModuleProcessUse(name: "Ideas", memory: mb(120))),
+            "Largest: Ideas, 120 MB")
+        expectEqual(
+            PerformanceText.largest(ModuleProcessUse(name: "Ideas", memory: mb(1536))),
+            "Largest: Ideas, 1.5 GB")
+        expectEqual(PerformanceText.moduleJobs(1), "Module jobs (1)")
     }
 }

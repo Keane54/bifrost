@@ -1,6 +1,7 @@
 // The --settings value of a request session (docs/behaviour/reviews.md, "Request rounds"): the
 // sandbox, the network allow list, the read rules and the deny list.
 import BifrostFoundation
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -19,7 +20,7 @@ struct RequestSandboxTests {
     static func settings() throws -> [String: JSONValue] {
         let text = try #require(RequestSandbox.settings(paths))
         let value = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
-        #expect(value == RequestSandbox.value(paths))
+        expectEqual(value, RequestSandbox.value(paths))
         return try #require(value.object)
     }
 
@@ -38,17 +39,17 @@ struct RequestSandboxTests {
         let settings = try Self.settings()
         let sandbox = try #require(settings["sandbox"]?.object)
         #expect(sandbox["enabled"] == true && sandbox["autoAllowBashIfSandboxed"] == true)
-        #expect(sandbox["allowUnsandboxedCommands"] == false)
+        expectEqual(sandbox["allowUnsandboxedCommands"], false)
         // Without it, Claude Code runs the commands with no sandbox when the sandbox can't start.
-        #expect(sandbox["failIfUnavailable"] == true)
+        expectEqual(sandbox["failIfUnavailable"], true)
         let network = try #require(sandbox["network"]?.object)
-        #expect(network["strictAllowlist"] == true)
+        expectEqual(network["strictAllowlist"], true)
         let hosts = try Self.strings(network["allowedDomains"])
         #expect(hosts.isEmpty)
         let gitFolder = Self.clone + "/.git"
-        #expect(sandbox["filesystem"]?.object?["denyWrite"] == [.string(gitFolder)])
+        expectEqual(sandbox["filesystem"]?.object?["denyWrite"], [.string(gitFolder)])
         let permissions = try #require(settings["permissions"]?.object)
-        #expect(permissions["blockWritesOutsideWorkingDirectories"] == true)
+        expectEqual(permissions["blockWritesOutsideWorkingDirectories"], true)
         let deny = try Self.strings(permissions["deny"])
         for rule in [
             "Bash(git push:*)", "Bash(git commit:*)", "Bash(gh:*)", "WebFetch", "WebSearch",
@@ -56,26 +57,26 @@ struct RequestSandboxTests {
         ] {
             #expect(deny.contains(rule), "\(rule)")
         }
-        #expect(settings["disableAllHooks"] == true)
-        #expect(settings["statusLine"] == ["type": "command", "command": "true"])
+        expectEqual(settings["disableAllHooks"], true)
+        expectEqual(settings["statusLine"], ["type": "command", "command": "true"])
         // A "/" at the end of a path gives the same rules.
         let slash = SessionPaths(
             clone: Self.clone + "/", worktree: Self.paths.worktree + "/",
             inputFolder: Self.paths.inputFolder + "/", reviews: Self.reviews + "/",
             home: Self.home + "/")
-        #expect(RequestSandbox.value(slash) == RequestSandbox.value(Self.paths))
+        expectEqual(RequestSandbox.value(slash), RequestSandbox.value(Self.paths))
     }
 
     // Each PR builds in its own input folder, which a round can write already, so no rule opens
     // anything for it.
     @Test func eachPRHasItsOwnBuildFolder() throws {
         let folder = Self.paths.inputFolder + "/build"
-        #expect(try Self.settings()["env"] == ["SWIFTPM_BUILD_DIR": .string(folder)])
+        try expectEqual(Self.settings()["env"], ["SWIFTPM_BUILD_DIR": .string(folder)])
         var other = Self.paths
         other.inputFolder = Self.clone + "/.bifrost-io/8"
-        #expect(
-            RequestSandbox.value(other).object?["env"]
-                == ["SWIFTPM_BUILD_DIR": .string(other.inputFolder + "/build")])
+        expectEqual(
+            RequestSandbox.value(other).object?["env"],
+            ["SWIFTPM_BUILD_DIR": .string(other.inputFolder + "/build")])
         #expect(try Self.filesystem()["allowWrite"] == nil)
     }
 
@@ -83,9 +84,9 @@ struct RequestSandboxTests {
     // the .git folder of the clone, which git needs. The folders of the other PRs, the Reviews
     // folder and each secret path are closed by name too.
     @Test func bashReadsOnlyItsOwnFoldersInTheHome() throws {
-        #expect(
-            try Self.settings()["permissions"]?.object?["blockReadsOutsideWorkingDirectories"]
-                == true)
+        try expectEqual(
+            Self.settings()["permissions"]?.object?["blockReadsOutsideWorkingDirectories"],
+            true)
         let filesystem = try Self.filesystem()
         let denyRead = try Self.strings(filesystem["denyRead"])
         for path in [
@@ -98,10 +99,10 @@ struct RequestSandboxTests {
         ] {
             #expect(denyRead.contains(path), "\(path)")
         }
-        #expect(denyRead.count == 3 + SecretPath.allCases.count)
-        #expect(
-            try Self.strings(filesystem["allowRead"])
-                == [Self.paths.worktree, Self.paths.inputFolder, Self.clone + "/.git"])
+        expectEqual(denyRead.count, 3 + SecretPath.allCases.count)
+        try expectEqual(
+            Self.strings(filesystem["allowRead"]),
+            [Self.paths.worktree, Self.paths.inputFolder, Self.clone + "/.git"])
         // The home itself is never in the list: an exact rule would also close the git settings
         // that Claude Code opens.
         #expect(!denyRead.contains(Self.home))
@@ -115,7 +116,7 @@ struct RequestSandboxTests {
             RequestSandbox.settings(Self.paths, access: RoundAccess(folders: [tools])))
         let value = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
         let filesystem = try #require(value.object?["sandbox"]?.object?["filesystem"]?.object)
-        #expect(try Self.strings(filesystem["allowRead"]).last == tools)
+        try expectEqual(Self.strings(filesystem["allowRead"]).last, tools)
         #expect(try Self.strings(filesystem["denyRead"]).contains(tools + "/credentials"))
         #expect(filesystem["allowWrite"] == nil)
     }
@@ -128,10 +129,10 @@ struct RequestSandboxTests {
         let text = try #require(RequestSandbox.settings(Self.paths, access: access))
         let value = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
         let files = value.object?["sandbox"]?.object?["filesystem"]?.object
-        #expect(files?["denyRead"]?.array?.contains("/opt/homebrew/bin/npm") == true)
-        #expect(files?["denyRead"]?.array?.contains("/Users/me/.nvm/a/etc/npmrc") == true)
+        expectEqual(files?["denyRead"]?.array?.contains("/opt/homebrew/bin/npm"), true)
+        expectEqual(files?["denyRead"]?.array?.contains("/Users/me/.nvm/a/etc/npmrc"), true)
         let deny = value.object?["permissions"]?.object?["deny"]?.array
-        #expect(deny?.contains("Bash(npm:*)") == true)
+        expectEqual(deny?.contains("Bash(npm:*)"), true)
     }
 
     // The commands don't get the secret variables, and the settings hold only their names, since
@@ -143,9 +144,9 @@ struct RequestSandboxTests {
         let text = try #require(RequestSandbox.settings(Self.paths, access: access))
         #expect(!text.contains("made-up-value"))
         let value = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
-        #expect(
-            value.object?["sandbox"]?.object?["credentials"]
-                == ["envVars": [["name": "DEPLOY_TOKEN", "mode": "deny"]]])
+        expectEqual(
+            value.object?["sandbox"]?.object?["credentials"],
+            ["envVars": [["name": "DEPLOY_TOKEN", "mode": "deny"]]])
     }
 
     // Claude Code leaves the home open to commands when the path a session starts in has a
@@ -174,22 +175,22 @@ struct RequestSandboxTests {
             #expect(deny.contains("Read(//Users/someone/\(secret.rawValue))"), "\(secret)")
         }
         #expect(!deny.contains { $0.hasPrefix("Read(") && $0.contains("/.bifrost") })
-        #expect(
-            Set(SecretPath.allCases.map(\.rawValue))
-                == [
-                    ".bifrost", ".ssh", ".gnupg", ".aws", ".config/gh", ".netrc",
-                    ".git-credentials", ".docker", ".npmrc", ".gem/credentials", ".kube",
-                    "Library/Keychains", ".config/gcloud", ".azure", ".vault-token",
-                    ".cargo/credentials.toml", ".cargo/credentials", ".m2/settings.xml",
-                    ".gradle/gradle.properties", ".composer/auth.json", ".bundle/config",
-                    ".pypirc", ".yarnrc.yml", ".pub-cache/credentials.json",
-                    "Library/Application Support/gh",
-                    "Library/Application Support/dart/pub-credentials.json",
-                    ".local/share/uv/credentials", ".local/share/gem/credentials",
-                    ".config/mise/age.txt", ".config/mise/github_tokens.toml",
-                    ".m2/settings-security.xml", ".config/composer/auth.json",
-                    ".nuget/NuGet/NuGet.Config", "miniconda3/.condarc", "miniforge3/.condarc",
-                    "anaconda3/.condarc",
-                ])
+        expectEqual(
+            Set(SecretPath.allCases.map(\.rawValue)),
+            [
+                ".bifrost", ".ssh", ".gnupg", ".aws", ".config/gh", ".netrc",
+                ".git-credentials", ".docker", ".npmrc", ".gem/credentials", ".kube",
+                "Library/Keychains", ".config/gcloud", ".azure", ".vault-token",
+                ".cargo/credentials.toml", ".cargo/credentials", ".m2/settings.xml",
+                ".gradle/gradle.properties", ".composer/auth.json", ".bundle/config",
+                ".pypirc", ".yarnrc.yml", ".pub-cache/credentials.json",
+                "Library/Application Support/gh",
+                "Library/Application Support/dart/pub-credentials.json",
+                ".local/share/uv/credentials", ".local/share/gem/credentials",
+                ".config/mise/age.txt", ".config/mise/github_tokens.toml",
+                ".m2/settings-security.xml", ".config/composer/auth.json",
+                ".nuget/NuGet/NuGet.Config", "miniconda3/.condarc", "miniforge3/.condarc",
+                "anaconda3/.condarc",
+            ])
     }
 }

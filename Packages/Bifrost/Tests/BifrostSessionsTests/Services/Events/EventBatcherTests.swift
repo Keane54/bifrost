@@ -32,10 +32,10 @@ private struct Batching {
 @Suite("event batcher")
 struct EventBatcherTests {
     @Test func theBatcherSendsAtOnceThenAtMostOnceEach250ms() async {
-        #expect(EventBatcher.gap == .milliseconds(250))
+        expectEqual(EventBatcher.gap, .milliseconds(250))
         let test = Batching()
         test.batcher.push([entry(1)])
-        #expect(test.sent.values == [[entry(1)]])
+        expectEqual(test.sent.values, [[entry(1)]])
         await test.clock.waitForSleepers(1)
         test.clock.advance(by: .milliseconds(100))
         test.batcher.push([entry(2)])
@@ -43,11 +43,11 @@ struct EventBatcherTests {
         test.batcher.push([entry(3)])
         test.clock.advance(by: .milliseconds(49))
         // The timer of the gap still sleeps: 249 ms passed.
-        #expect(test.clock.sleeperCount == 1)
-        #expect(test.sent.values.count == 1)
+        expectEqual(test.clock.sleeperCount, 1)
+        expectEqual(test.sent.values.count, 1)
         test.clock.advance(by: .milliseconds(1))
         await test.clock.waitForSleepers(1)
-        #expect(test.sent.values == [[entry(1)], [entry(2), entry(3)]])
+        expectEqual(test.sent.values, [[entry(1)], [entry(2), entry(3)]])
     }
 
     @Test func aPushAfterAQuietGapSendsAtOnceAgain() async {
@@ -57,7 +57,7 @@ struct EventBatcherTests {
         await test.advance(.milliseconds(300))
         #expect(test.batcher.timer == nil)
         test.batcher.push([entry(2)])
-        #expect(test.sent.values == [[entry(1)], [entry(2)]])
+        expectEqual(test.sent.values, [[entry(1)], [entry(2)]])
     }
 
     @Test func stopDropsTheWaitingEntries() async {
@@ -67,7 +67,7 @@ struct EventBatcherTests {
         test.batcher.stop()
         await test.advance(.seconds(1))
         test.batcher.push([entry(3)])
-        #expect(test.sent.values == [[entry(1)]])
+        expectEqual(test.sent.values, [[entry(1)]])
         #expect(test.batcher.timer == nil)
     }
 
@@ -82,11 +82,11 @@ struct EventBatcherTests {
     @Test func aFloodInOneGapGivesOneBatch() async {
         let test = Batching()
         for seq in 1...20_000 { test.batcher.push([entry(seq)]) }
-        #expect(test.sent.values.count == 1)
+        expectEqual(test.sent.values.count, 1)
         await test.clock.waitForSleepers(1)
         test.clock.advance(by: EventBatcher.gap)
         await test.clock.waitForSleepers(1)
-        #expect(test.sent.values.count == 2)
-        #expect(test.sent.values.last?.map(\.seq) == Array(2...20_000))
+        expectEqual(test.sent.values.count, 2)
+        expectEqual(test.sent.values.last?.map(\.seq), Array(2...20_000))
     }
 }

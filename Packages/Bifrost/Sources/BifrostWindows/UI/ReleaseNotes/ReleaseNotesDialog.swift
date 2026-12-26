@@ -1,7 +1,7 @@
 // The release notes dialog (docs/behaviour/updates.md, "Release notes"). It opens by itself after
 // an update as "What's new", with the releases since the last seen version, and Updates in Settings
-// opens it as "Release notes", with the last 10 releases. The source reads GitHub only when the
-// dialog opens. What somebody wrote about a release shows as Markdown, and the items made from the
+// opens it as "Release notes", with the last 10 releases. The source reads GitHub only for the
+// dialog. What somebody wrote about a release shows as Markdown, and the items made from the
 // commits as plain text with only bold and code. Esc, the Close button and a click on the backdrop
 // close it. The buttons only open the page of a release of the answer or the Releases page, in the
 // default browser, where a link in the Markdown goes too when you click it.
@@ -68,9 +68,18 @@ package final class ReleaseNotesDialogModel {
         return false
     }
 
-    // Load the list. The source keeps a good answer ten minutes, and two dialogs share one load.
+    // True when every release the app keeps is newer than the version last seen, so there can be
+    // more of them on GitHub.
+    package var hasMore: Bool {
+        guard case .whatsNew = view else { return false }
+        return shown.count >= ReleaseNotes.maxReleases
+    }
+
+    // Load the list, or load it once more after a failure (Try again). The source keeps a good
+    // answer ten minutes, and two dialogs share one load.
     package func start() {
-        guard loading == nil else { return }
+        guard loading == nil || load == .failed else { return }
+        load = .loading
         loading = Task {
             let releases = await source.list()
             guard !Task.isCancelled else { return }
@@ -109,10 +118,17 @@ struct ReleaseNotesDialogView: View {
             .frame(height: min(contentHeight, style.points(420)))
             HStack {
                 Spacer(minLength: 0)
+                // On the left, so Close stays where it is when this comes and goes.
+                if model.load == .failed {
+                    Button(ReleaseNotesText.tryAgain) { model.start() }
+                        .buttonStyle(DialogButtonStyle(style: style, strong: true))
+                }
                 Button(ReleaseNotesText.close) { model.close() }
                     .buttonStyle(DialogButtonStyle(style: style))
             }
         }
+        // Without this, every button in the dialog would take the title as its label.
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(model.title)
     }
 
@@ -131,6 +147,7 @@ struct ReleaseNotesDialogView: View {
                 ForEach(model.shown, id: \.version) { release in
                     ReleaseBlock(model: model, style: style, release: release)
                 }
+                if model.hasMore { ReleasesPageButton(model: model, style: style) }
             }
         }
         .font(style.font(12))
@@ -146,10 +163,17 @@ private struct ReleasesPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: style.points(8)) {
             Text(text).textSelection(.enabled)
-            PageButton(style: style, title: ReleaseNotesText.releasesPage) {
-                model.openPage(of: nil)
-            }
+            ReleasesPageButton(model: model, style: style)
         }
+    }
+}
+
+private struct ReleasesPageButton: View {
+    let model: ReleaseNotesDialogModel
+    let style: PanelStyle
+
+    var body: some View {
+        PageButton(style: style, title: ReleaseNotesText.releasesPage) { model.openPage(of: nil) }
     }
 }
 

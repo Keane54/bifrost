@@ -6,8 +6,8 @@
 //
 // - The runner's store of unsent text has the drafts, so they're there after a restart.
 // - The draft of each session stays when the selection changes. A good send clears the draft of
-//   its session. A failed send keeps it, and its text shows as the failure of that session until
-//   the next change of that draft or the next send.
+//   its session once the text is written. A failed send keeps it, and its text shows as the
+//   failure of that session until the next change of that draft or the next send.
 // - The box is off while Send message is off for the row of now, and read-only while a send of
 //   its session runs.
 import BifrostFoundation
@@ -40,7 +40,7 @@ package final class SendBoxModel {
     // A change of the text in the box. It clears a failed send of the session.
     package func setDraft(_ sessionId: String, _ text: String) {
         runner.unsent.setMessage(sessionId, text)
-        runner.clearSendFailure(sessionId)
+        runner.messages.clearSendFailure(sessionId)
     }
 
     // True while a send of the session runs. The box is then read-only.
@@ -78,18 +78,25 @@ package final class SendBoxModel {
         guard state(sessionId).enabled, !sending.contains(sessionId) else { return nil }
         let text = draft(sessionId)
         guard !text.trimmed().isEmpty else { return nil }
-        runner.clearSendFailure(sessionId)
+        runner.messages.clearSendFailure(sessionId)
         sending.insert(sessionId)
         return text
     }
 
+    // The draft goes as soon as the session has the text and its Return, as after a crash a second
+    // Enter would send it again. A send that can't tell whether the text got there gives it back.
     private func send(_ sessionId: String, _ text: String) async {
         defer { sending.remove(sessionId) }
+        let start = runner.messages.sendStarts(sessionId)
         do throws(ActionRefusal) {
-            try await runner.send(sessionId, text)
-            runner.unsent.removeMessage(sessionId)
+            try await runner.send(sessionId, text) { [runner] in
+                runner.unsent.removeMessage(sessionId)
+            }
         } catch {
-            runner.sendFailed(sessionId, error)
+            if error == .input(.unconfirmed), runner.row(sessionId) != nil {
+                runner.unsent.setMessage(sessionId, text)
+            }
+            runner.messages.sendFailed(start, error)
         }
     }
 
@@ -100,7 +107,7 @@ package final class SendBoxModel {
         let state = state(sessionId)
         if !state.enabled, let reason = state.reason { return (reason, false) }
         if sending.contains(sessionId) { return (Self.sendingLine, false) }
-        if let failure = runner.sendFailure(sessionId) { return (failure, true) }
+        if let failure = runner.messages.sendFailure(sessionId) { return (failure, true) }
         if draft(sessionId).drop(while: \.isWhitespace).hasPrefix("/") {
             return (Self.slashHint, false)
         }

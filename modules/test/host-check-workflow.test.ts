@@ -65,6 +65,20 @@ test('theSignedRunOnlyStartsByHandOnMain', () => {
   assert.deepEqual(under(on, 'workflow_dispatch', 0), [])
 })
 
+// A Mac job that gets no runner in time is re-run by hand, maybe days later, and needs the files of
+// the job before it.
+test('theHostChecksFilesStayForSevenDays', () => {
+  const kept = [...readJobs(workflow)].flatMap(([name, body]) =>
+    steps(body)
+      .filter(each => each.uses?.startsWith('actions/upload-artifact@'))
+      .map(each => [name, each.with.filter(line => line.startsWith('retention-days'))]),
+  )
+  assert.deepEqual(
+    kept,
+    ['build', 'sign', 'check'].map(name => [name, ['retention-days: 7']]),
+  )
+})
+
 // The renderer contract is a step of check.sh, which CI runs on every pull request and
 // push to main (ci-workflow.test.ts), so a failure stops a release and there's no second macOS
 // runner to wait for.

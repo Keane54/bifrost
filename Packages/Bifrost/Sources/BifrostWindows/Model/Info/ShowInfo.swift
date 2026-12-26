@@ -182,12 +182,14 @@ package enum ShowInfo {
     }
 
     // After the reset time, the use of the new window is not known until the next message. Then
-    // the limit shows "-" and the reset time, as in the Usage HUD. A percent that is not finite
-    // also shows "-".
+    // the limit shows how long ago the reset was, as in the Usage HUD. A percent that is not finite
+    // shows "-".
     private static func limit(_ window: RateWindow?, now: Int, zone: TimeZone) -> String {
         guard let window else { return "-" }
+        if window.resetsAt <= now {
+            return "Reset \(TimeText.age(since: window.resetsAt, now: now)) ago"
+        }
         let when = TimeText.when(window.resetsAt, now: now, zone: zone)
-        if window.resetsAt <= now { return "-, reset at \(when)" }
         return "\(dash(OverviewFormat.percent(window.usedPercent))), resets \(when)"
     }
 

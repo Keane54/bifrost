@@ -10,6 +10,8 @@ struct LoadingBlock: View {
     let node: MirrorNode
     @Environment(\.blockLook) private var look
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    // Off under a module panel's notice, when nothing is loading any more.
+    @Environment(\.isEnabled) private var allowed
 
     var body: some View {
         let style = look.style
@@ -26,7 +28,7 @@ struct LoadingBlock: View {
     // A turn ends at 360 degrees, which looks the same as the start, so the repeat has no jump.
     @ViewBuilder
     private func loader(_ icon: ButtonIcon) -> some View {
-        if reduceMotion {
+        if reduceMotion || !allowed {
             icon
         } else {
             icon.keyframeAnimator(initialValue: Angle.zero, repeating: true) { view, angle in

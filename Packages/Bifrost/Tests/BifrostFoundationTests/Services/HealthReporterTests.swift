@@ -23,7 +23,7 @@ struct HealthReporterTests {
         let (reporter, events) = HealthReporter.make()
         reporter.record(.poll(.reviews, .ok))
         reporter.record(.stopped(.updates))
-        #expect(await next(2, of: events) == [.poll(.reviews, .ok), .stopped(.updates)])
+        await expectEqual(next(2, of: events), [.poll(.reviews, .ok), .stopped(.updates)])
     }
 
     // The stream has the newest 256 events: of 300 events, the first that a late reader gets is
@@ -32,9 +32,9 @@ struct HealthReporterTests {
         let (reporter, events) = HealthReporter.make()
         for number in 1...300 { reporter.record(.saveFailed(what: "data \(number)")) }
         let read = await next(HealthReporter.kept, of: events)
-        #expect(read.count == 256)
-        #expect(read.first == .saveFailed(what: "data 45"))
-        #expect(read.last == .saveFailed(what: "data 300"))
+        expectEqual(read.count, 256)
+        expectEqual(read.first, .saveFailed(what: "data 45"))
+        expectEqual(read.last, .saveFailed(what: "data 300"))
     }
 
     @Test func theNoneReporterDropsEachEvent() {
@@ -56,15 +56,15 @@ struct HealthReporterTests {
             .defaulted(file: "a", keys: ["k"]),
         ]
         for event in all { log.record(event) }
-        #expect(base.values == all)
-        #expect(await next(1, of: events) == [.saveFailed(what: "the data")])
+        expectEqual(base.values, all)
+        await expectEqual(next(1, of: events), [.saveFailed(what: "the data")])
     }
 
     @Test func onlyTheSessionsPollUsesNoNetwork() {
         for part in PollPart.allCases {
-            #expect(part.usesNetwork == (part != .sessions))
+            expectEqual(part.usesNetwork, (part != .sessions))
         }
-        #expect(PollPart.accountUsage.rawValue == "account-usage")
-        #expect(PollPart.serviceStatus.rawValue == "service-status")
+        expectEqual(PollPart.accountUsage.rawValue, "account-usage")
+        expectEqual(PollPart.serviceStatus.rawValue, "service-status")
     }
 }

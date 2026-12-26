@@ -2,7 +2,7 @@
 // loader"). The loader shows while Take control runs, and after a good Take control until the
 // terminal shows Claude. The loaders are keyed by the row ID of the session: a /clear gives the row
 // a new current ID, but its row ID and its chat window stay. Pure value code.
-import BifrostSessions
+import BifrostFoundation
 
 package struct TakeControlLoader: Sendable, Equatable {
     // The time limit of a loader that waits only for the first output, after a good Take

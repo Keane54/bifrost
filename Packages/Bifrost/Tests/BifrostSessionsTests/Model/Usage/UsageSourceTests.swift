@@ -22,29 +22,29 @@ private func account(age: Int) -> AccountUsage {
 @Suite("usage source")
 struct UsageSourceTests {
     @Test func theLimitsAre70And90PercentAnd15Minutes() {
-        #expect(UsageSource.raisedAbovePercent == 70)
-        #expect(UsageSource.highPercent == 90)
-        #expect(UsageSource.accountMaxAge == .seconds(15 * 60))
+        expectEqual(UsageSource.raisedAbovePercent, 70)
+        expectEqual(UsageSource.highPercent, 90)
+        expectEqual(UsageSource.accountMaxAge, .seconds(15 * 60))
     }
 
     @Test func theAccountValuesWinWhileTheyAre15MinutesOldOrLess() {
         let fresh = account(age: 15 * minute)
-        #expect(UsageSource.pick(snapshot, now: now, fresh) == .account(fresh))
-        #expect(UsageSource.pick(snapshot, now: now, fresh)?.limits == fresh.limits)
+        expectEqual(UsageSource.pick(snapshot, now: now, fresh), .account(fresh))
+        expectEqual(UsageSource.pick(snapshot, now: now, fresh)?.limits, fresh.limits)
         // The account values win also when they lack a window that the session values have.
         #expect(UsageSource.pick(snapshot, now: now, account(age: 0))?.limits.fiveHour == nil)
     }
 
     @Test func accountValuesFromAfterNowWin() {
         let ahead = account(age: -5 * minute)
-        #expect(UsageSource.pick(snapshot, now: now, ahead) == .account(ahead))
+        expectEqual(UsageSource.pick(snapshot, now: now, ahead), .account(ahead))
     }
 
     @Test func olderAccountValuesFallBackToTheSessionValues() {
         let source = UsageSource.pick(snapshot, now: now, account(age: 15 * minute + 1))
-        #expect(source == .session(snapshot))
-        #expect(source?.limits == snapshot.limits)
-        #expect(UsageSource.pick(snapshot, now: now, nil) == .session(snapshot))
+        expectEqual(source, .session(snapshot))
+        expectEqual(source?.limits, snapshot.limits)
+        expectEqual(UsageSource.pick(snapshot, now: now, nil), .session(snapshot))
     }
 
     @Test func noValuesGiveNoSource() {
@@ -55,15 +55,15 @@ struct UsageSourceTests {
     // The age of the account values never overflows: values from the far past are old.
     @Test func accountValuesFromTheFarPastAreOld() {
         let ancient = AccountUsage(fetchedAt: Int.min, limits: RateLimits())
-        #expect(UsageSource.pick(snapshot, now: Int.max, ancient) == .session(snapshot))
+        expectEqual(UsageSource.pick(snapshot, now: Int.max, ancient), .session(snapshot))
         let future = AccountUsage(fetchedAt: Int.max, limits: RateLimits())
-        #expect(UsageSource.pick(snapshot, now: Int.min, future) == .account(future))
+        expectEqual(UsageSource.pick(snapshot, now: Int.min, future), .account(future))
     }
 
     @Test func theExtraUsageFlagIsUnknownUntilTheAnswerGivesIt() {
         let usage = AccountUsage(fetchedAt: now, limits: RateLimits())
         #expect(usage.extraUsage == nil)
         let on = AccountUsage(fetchedAt: now, limits: RateLimits(), extraUsage: true)
-        #expect(on.extraUsage == true)
+        expectEqual(on.extraUsage, true)
     }
 }

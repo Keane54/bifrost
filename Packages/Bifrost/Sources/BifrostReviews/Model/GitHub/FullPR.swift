@@ -5,7 +5,6 @@
 // so one bad item is left out. An answer with GraphQL errors fails, also when it has data, so a
 // part of the data never looks whole.
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 
 // A thread with the fields that only a round reads.
@@ -19,11 +18,10 @@ package struct FullThread: Sendable, Equatable {
     // The side its line is on, or nil when GitHub didn't say. Only the review window uses these.
     package var side: DiffSide?
     package var viewerCanResolve: Bool
-    package var viewerCanReopen: Bool
 
     package init(
         thread: PRThread, isOutdated: Bool, diffHunk: String, viewerCanReply: Bool,
-        side: DiffSide? = nil, viewerCanResolve: Bool = false, viewerCanReopen: Bool = false
+        side: DiffSide? = nil, viewerCanResolve: Bool = false
     ) {
         self.thread = thread
         self.isOutdated = isOutdated
@@ -31,7 +29,6 @@ package struct FullThread: Sendable, Equatable {
         self.viewerCanReply = viewerCanReply
         self.side = side
         self.viewerCanResolve = viewerCanResolve
-        self.viewerCanReopen = viewerCanReopen
     }
 }
 
@@ -410,7 +407,6 @@ private struct FullThreadWire: Decodable {
     var viewerCanReply: Bool?
     var diffSide: String?
     var viewerCanResolve: Bool?
-    var viewerCanUnresolve: Bool?
     var comments: CursorPage<ThreadCommentWire>?
 
     init(from decoder: any Decoder) throws {
@@ -423,7 +419,6 @@ private struct FullThreadWire: Decodable {
         viewerCanReply = fields.lenient("viewerCanReply")
         diffSide = fields.lenient("diffSide")
         viewerCanResolve = fields.lenient("viewerCanResolve")
-        viewerCanUnresolve = fields.lenient("viewerCanUnresolve")
         comments = fields.lenient("comments")
     }
 
@@ -439,8 +434,7 @@ private struct FullThreadWire: Decodable {
             thread: thread, isOutdated: isOutdated ?? false, diffHunk: first?.diffHunk ?? "",
             viewerCanReply: viewerCanReply ?? false,
             side: diffSide.flatMap(DiffSide.init(rawValue:)),
-            viewerCanResolve: viewerCanResolve ?? false,
-            viewerCanReopen: viewerCanUnresolve ?? false)
+            viewerCanResolve: viewerCanResolve ?? false)
     }
 }
 

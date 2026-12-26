@@ -55,13 +55,13 @@ struct BifrostDataSamplesTests {
     @Test func answersComeFromTheFile() async {
         let data = SampleData(sessions: [session], usage: .some(usage), serviceStatus: [service])
         let rig = SampleRig(data: data)
-        #expect(await rig.call("sessions.list") == .value(.array([session.wire])))
-        #expect(await rig.call("usage.get") == .value(usage.wire))
-        #expect(await rig.call("serviceStatus.get") == .value(.array([service.wire])))
+        await expectEqual(rig.call("sessions.list"), .value(.array([session.wire])))
+        await expectEqual(rig.call("usage.get"), .value(usage.wire))
+        await expectEqual(rig.call("serviceStatus.get"), .value(.array([service.wire])))
 
         // The file's null is usage.get's answer before Bifrost has read any usage.
         let none = SampleRig(data: SampleData(usage: .some(nil)))
-        #expect(await none.call("usage.get") == .value(.null))
+        await expectEqual(none.call("usage.get"), .value(.null))
     }
 
     // Sample mode gives what the manifest asks for and nothing more, so a read it doesn't ask
@@ -70,9 +70,9 @@ struct BifrostDataSamplesTests {
         let data = SampleData(sessions: [session], usage: .some(usage), serviceStatus: [service])
         let rig = SampleRig(asks: [], data: data)
         let refused = CallRefusal.notAllowed.outcome
-        #expect(await rig.call("sessions.list") == refused)
-        #expect(await rig.call("usage.get") == refused)
-        #expect(await rig.call("serviceStatus.get") == refused)
+        await expectEqual(rig.call("sessions.list"), refused)
+        await expectEqual(rig.call("usage.get"), refused)
+        await expectEqual(rig.call("serviceStatus.get"), refused)
         #expect(rig.log.values.isEmpty)
     }
 
@@ -80,8 +80,8 @@ struct BifrostDataSamplesTests {
     @Test func aMissingAnswerIsNoSampleData() async {
         let rig = SampleRig()
         let missing = CallRefusal.noSampleData.outcome
-        #expect(await rig.call("sessions.list") == missing)
-        #expect(await rig.call("usage.get") == missing)
-        #expect(await rig.call("serviceStatus.get") == missing)
+        await expectEqual(rig.call("sessions.list"), missing)
+        await expectEqual(rig.call("usage.get"), missing)
+        await expectEqual(rig.call("serviceStatus.get"), missing)
     }
 }

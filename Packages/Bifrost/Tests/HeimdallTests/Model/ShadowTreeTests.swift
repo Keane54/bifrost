@@ -1,4 +1,5 @@
 import BifrostModuleHostCore
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -23,6 +24,10 @@ private func text(_ id: Int, _ value: String) -> WireValue {
 
 private func append(_ parent: Int, _ child: Int) -> WireValue {
     .array([.string("append"), number(parent), number(child)])
+}
+
+private func remove(_ parent: Int, _ child: Int) -> WireValue {
+    .array([.string("remove"), number(parent), number(child)])
 }
 
 private func hide(_ id: Int) -> WireValue {
@@ -150,8 +155,8 @@ struct ShadowTreeTests {
         ops.append(append(0, panel))
         var tree = ShadowTree(panels: ["main"], limits: .standard)
         let checked = try tree.apply(ops).get()
-        #expect(checked.ops.count == ops.count)
-        #expect(tree.nodeCount == 806)
+        expectEqual(checked.ops.count, ops.count)
+        expectEqual(tree.nodeCount, 806)
     }
 
     // Each row runs on its own copy of the base tree. A nil refusal means the batch passes.
@@ -295,13 +300,29 @@ struct ShadowTreeTests {
             let result = tree.apply(ops)
             switch (result, refusal) {
             case (.failure(let got), let want?):
-                #expect(got == want, "\(label)")
+                expectEqual(got, want, "\(label)")
             case (.success, nil):
                 break
             default:
                 Issue.record("\(label): \(result)")
             }
         }
+    }
+
+    // React makes the rows again when they move to another list, and it gets to the upper list
+    // first, so for a moment the tree holds them twice. Only what the batch leaves behind counts.
+    @Test func rowsThatMoveBetweenListsCountOnce() throws {
+        var tree = try baseTree()
+        let rows = 10..<10 + 3_000
+        _ = try tree.apply(rows.flatMap { [create($0, "Toolbar"), append(2, $0)] }).get()
+        let before = tree.nodeCount
+        let made = rows.flatMap { [create($0 + 5_000, "Toolbar"), append(2, $0 + 5_000)] }
+        _ = try tree.apply(made + rows.map { remove(2, $0) }).get()
+        expectEqual(tree.nodeCount, before)
+        // One that keeps both is still refused, and leaves the tree as it was.
+        let kept = rows.flatMap { [create($0, "Toolbar"), append(2, $0)] }
+        expectEqual(tree.apply(kept), .failure(.tooManyNodes))
+        expectEqual(tree.nodeCount, before)
     }
 
     // The deepest a tree can go, depth 24, passes both ways.
@@ -315,7 +336,7 @@ struct ShadowTreeTests {
         for ops in [fromTheTop, fromTheBottom] {
             var tree = try baseTree()
             _ = try tree.apply(ops).get()
-            #expect(tree.nodeCount == 27)
+            expectEqual(tree.nodeCount, 27)
         }
     }
 
@@ -331,7 +352,7 @@ struct ShadowTreeTests {
             let over = tree.apply([
                 create(11, "TextField", [key: .string(full + "a")]), append(2, 11),
             ])
-            #expect(over == .failure(.badProp(11, key)), "\(key)")
+            expectEqual(over, .failure(.badProp(11, key)), "\(key)")
         }
     }
 
@@ -340,12 +361,12 @@ struct ShadowTreeTests {
         let emoji = String(repeating: "🚀", count: 8_000)
         var tree = try baseTree()
         let node = tree.apply([text(10, emoji), append(3, 10)])
-        #expect(node == .failure(.badOp(index: 0)))
+        expectEqual(node, .failure(.badOp(index: 0)))
         let detail = tree.apply([
             create(10, "EmptyState", ["title": .string("None"), "detail": .string(emoji)]),
             append(2, 10),
         ])
-        #expect(detail == .failure(.badProp(10, "detail")))
+        expectEqual(detail, .failure(.badProp(10, "detail")))
         let plain = tree.apply([text(10, String(repeating: "a", count: 8_000)), append(3, 10)])
         #expect((try? plain.get()) != nil)
     }
@@ -360,16 +381,16 @@ struct ShadowTreeTests {
         _ = try tree.apply(panelWithText).get()
         _ = try tree.apply([text(3, String(repeating: "a", count: 60)), append(2, 3)]).get()
         _ = try tree.apply([text(4, String(repeating: "b", count: 40)), append(2, 4)]).get()
-        #expect(tree.textUnits == 104)
+        expectEqual(tree.textUnits, 104)
         let before = tree.snapshot()
-        #expect(tree.apply([text(5, "c"), append(2, 5)]) == .failure(.tooMuchText))
+        expectEqual(tree.apply([text(5, "c"), append(2, 5)]), .failure(.tooMuchText))
         let longer = setText(4, String(repeating: "b", count: 41))
-        #expect(tree.apply([longer]) == .failure(.tooMuchText))
-        #expect(tree.snapshot() == before)
-        #expect(tree.textUnits == 104)
+        expectEqual(tree.apply([longer]), .failure(.tooMuchText))
+        expectEqual(tree.snapshot(), before)
+        expectEqual(tree.textUnits, 104)
         let shorter = setText(4, String(repeating: "b", count: 39))
         _ = try tree.apply([shorter, text(5, "c"), append(2, 5)]).get()
-        #expect(tree.textUnits == 104)
+        expectEqual(tree.textUnits, 104)
     }
 
     // Every string a prop holds counts, nested ones such as an option's value and label
@@ -378,7 +399,7 @@ struct ShadowTreeTests {
     @Test func theBudgetCountsPropsAndFreesOnRemove() throws {
         var tree = try baseTree()
         // "main", "hi", "Runs" and "3".
-        #expect(tree.textUnits == 11)
+        expectEqual(tree.textUnits, 11)
         _ = try tree.apply(
             batch(
                 #"""
@@ -388,19 +409,19 @@ struct ShadowTreeTests {
                 ["append",10,11],["append",10,12],["append",2,10]]
                 """#)
         ).get()
-        #expect(tree.textUnits == 11 + 5 + 4 + 3 + 1 + 5)
+        expectEqual(tree.textUnits, 11 + 5 + 4 + 3 + 1 + 5)
         let edits = try batch(#"[["update",10,{"title":"Plan"}],["update",11,{"value":null}]]"#)
         _ = try tree.apply(edits).get()
-        #expect(tree.textUnits == 11 + 4 + 4 + 1 + 5)
+        expectEqual(tree.textUnits, 11 + 4 + 4 + 1 + 5)
         _ = try tree.apply(batch(#"[["remove",2,10]]"#)).get()
-        #expect(tree.textUnits == 11)
+        expectEqual(tree.textUnits, 11)
         let refused = try batch(
             #"""
             [["create",10,"Card",{"title":"Again"}],["append",2,10],["setText",4,"a longer text"],
             ["update",5,{"label":"Runs today"}],["remove",2,3],["create",13,"Marquee",{}]]
             """#)
-        #expect(tree.apply(refused) == .failure(.unknownBlock("Marquee")))
-        #expect(tree.textUnits == 11)
+        expectEqual(tree.apply(refused), .failure(.unknownBlock("Marquee")))
+        expectEqual(tree.textUnits, 11)
     }
 
     // A tree of 5,000 nodes of 8,000 units each would be 40 million units for the panels to lay
@@ -419,9 +440,9 @@ struct ShadowTreeTests {
             }
             if refusal != nil { break }
         }
-        #expect(placed == 49)
-        #expect(refusal == .tooMuchText)
-        #expect(tree.textUnits == 4 + 49 * 8_000)
+        expectEqual(placed, 49)
+        expectEqual(refusal, .tooMuchText)
+        expectEqual(tree.textUnits, 4 + 49 * 8_000)
     }
 
     @Test func aRefusedBatchLeavesTheTreeAsItWas() throws {
@@ -437,17 +458,17 @@ struct ShadowTreeTests {
             ["create",11,"Panel",{"id":"main"}],["append",0,11],["create",12,"Marquee",{}]]
             """#)
         let result = tree.apply(ops)
-        #expect(result == .failure(.unknownBlock("Marquee")))
-        #expect(tree.snapshot() == before)
-        #expect(tree.nodeCount == 5)
+        expectEqual(result, .failure(.unknownBlock("Marquee")))
+        expectEqual(tree.snapshot(), before)
+        expectEqual(tree.nodeCount, 5)
         // Nothing of the refused batch is left: its IDs are free, node 13 isn't loose any more,
         // Panel 1 still draws "main" and "side" is free again.
         _ = try tree.apply(batch(#"[["create",10,"Card",{}],["append",2,10]]"#)).get()
-        #expect(tree.nodeCount == 6)
+        expectEqual(tree.nodeCount, 6)
         let again = try tree.apply(batch(#"[["create",11,"Panel",{"id":"main"}]]"#))
-        #expect(again == .failure(.badPanel("main")))
+        expectEqual(again, .failure(.badPanel("main")))
         _ = try tree.apply(batch(#"[["create",14,"Panel",{"id":"side"}],["append",0,14]]"#)).get()
-        #expect(tree.nodeCount == 7)
+        expectEqual(tree.nodeCount, 7)
     }
 
     // A batch refused only at its end, for a node left loose, is undone the same way.
@@ -460,9 +481,9 @@ struct ShadowTreeTests {
             ["create",10,"Stack",{}]]
             """#)
         let result = tree.apply(ops)
-        #expect(result == .failure(.detached(10)))
-        #expect(tree.snapshot() == before)
-        #expect(tree.nodeCount == 5)
+        expectEqual(result, .failure(.detached(10)))
+        expectEqual(tree.snapshot(), before)
+        expectEqual(tree.nodeCount, 5)
         // An unhide of a node an earlier batch hid, a prop set to null, and an ID removed and made
         // again are undone as well.
         _ = try tree.apply(batch(#"[["hide",3]]"#)).get()
@@ -473,9 +494,9 @@ struct ShadowTreeTests {
             ["create",5,"Stat",{"label":"New","value":"1"}],["append",2,5],
             ["create",11,"Stack",{}]]
             """#)
-        #expect(tree.apply(more) == .failure(.detached(11)))
-        #expect(tree.snapshot() == hidden)
-        #expect(tree.nodeCount == 5)
+        expectEqual(tree.apply(more), .failure(.detached(11)))
+        expectEqual(tree.snapshot(), hidden)
+        expectEqual(tree.nodeCount, 5)
     }
 
     @Test func anUpdateMovesAPanelAndFreesItsOldID() throws {
@@ -483,8 +504,8 @@ struct ShadowTreeTests {
         _ = try tree.apply(batch(#"[["update",1,{"id":"side"}]]"#)).get()
         _ = try tree.apply(batch(#"[["create",9,"Panel",{"id":"main"}],["append",0,9]]"#)).get()
         let taken = try tree.apply(batch(#"[["create",10,"Panel",{"id":"side"}]]"#))
-        #expect(taken == .failure(.badPanel("side")))
-        #expect(tree.nodeCount == 6)
+        expectEqual(taken, .failure(.badPanel("side")))
+        expectEqual(tree.nodeCount, 6)
     }
 
     // A renderer never reuses an ID, but a removed node's ID is free at once, even later in the
@@ -497,14 +518,14 @@ struct ShadowTreeTests {
                 [["remove",2,5],["create",5,"Stat",{"label":"New","value":"1"}],["append",2,5]]
                 """#)
         ).get()
-        #expect(stat.ops.count == 3)
-        #expect(tree.nodeCount == 5)
+        expectEqual(stat.ops.count, 3)
+        expectEqual(tree.nodeCount, 5)
         let fresh: ScreenOp = .create(5, .stat, ["label": .string("New"), "value": .string("1")])
         #expect(tree.snapshot().ops.contains(fresh))
         _ = try tree.apply(
             batch(#"[["remove",0,1],["create",1,"Panel",{"id":"main"}],["append",0,1]]"#)
         ).get()
-        #expect(tree.nodeCount == 1)
+        expectEqual(tree.nodeCount, 1)
     }
 
     // A refusal carries at most 64 Unicode scalars of a module's name, however few characters
@@ -515,16 +536,16 @@ struct ShadowTreeTests {
         let result = tree.apply([create(10, marks)])
         var name = ""
         if case .failure(.unknownBlock(let cut)) = result { name = cut }
-        #expect(name.unicodeScalars.count == 64)
-        #expect(name.unicodeScalars.first == "a")
-        #expect(shown("Mar\u{202E}quee") == "Marquee")
+        expectEqual(name.unicodeScalars.count, 64)
+        expectEqual(name.unicodeScalars.first, "a")
+        expectEqual(shown("Mar\u{202E}quee"), "Marquee")
     }
 
     @Test func removeFreesTheSubtree() throws {
         var tree = try baseTree()
         let removed = try tree.apply(batch(#"[["remove",1,2]]"#)).get()
-        #expect(removed.ops == [.remove(parent: 1, child: 2)])
-        #expect(tree.nodeCount == 1)
+        expectEqual(removed.ops, [.remove(parent: 1, child: 2)])
+        expectEqual(tree.nodeCount, 1)
         _ = try tree.apply(
             batch(
                 #"""
@@ -532,29 +553,29 @@ struct ShadowTreeTests {
                 ["append",3,4],["append",2,3],["append",1,2]]
                 """#)
         ).get()
-        #expect(tree.nodeCount == 4)
+        expectEqual(tree.nodeCount, 4)
         // Removing a Panel frees its manifest panel for another Panel node.
         _ = try tree.apply(batch(#"[["remove",0,1]]"#)).get()
-        #expect(tree.nodeCount == 0)
+        expectEqual(tree.nodeCount, 0)
         _ = try tree.apply(batch(#"[["create",9,"Panel",{"id":"main"}],["append",0,9]]"#)).get()
-        #expect(tree.nodeCount == 1)
+        expectEqual(tree.nodeCount, 1)
     }
 
     // A renderer reorders by placing a child again, before another child or at the end.
     @Test func aMoveInsideAParentKeepsTheNode() throws {
         var tree = try baseTree()
         let moved = try tree.apply(batch(#"[["insert",2,5,3]]"#)).get()
-        #expect(moved.ops == [.place(parent: 2, child: 5, before: 3)])
-        #expect(children(of: 2, in: tree) == [5, 3])
+        expectEqual(moved.ops, [.place(parent: 2, child: 5, before: 3)])
+        expectEqual(children(of: 2, in: tree), [5, 3])
         _ = try tree.apply(batch(#"[["append",2,5]]"#)).get()
-        #expect(children(of: 2, in: tree) == [3, 5])
-        #expect(tree.nodeCount == 5)
+        expectEqual(children(of: 2, in: tree), [3, 5])
+        expectEqual(tree.nodeCount, 5)
     }
 
     @Test func hideAndUnhideAreRecorded() throws {
         var tree = try baseTree()
         let hidden = try tree.apply(batch(#"[["hide",3],["hide",4]]"#)).get()
-        #expect(hidden.ops == [.hide(3), .hide(4)])
+        expectEqual(hidden.ops, [.hide(3), .hide(4)])
         #expect(tree.snapshot().ops.contains(.hide(3)))
         #expect(tree.snapshot().ops.contains(.hide(4)))
         _ = try tree.apply(batch(#"[["unhide",3]]"#)).get()
@@ -574,8 +595,8 @@ struct ShadowTreeTests {
         ).get()
         var copy = ShadowTree(panels: ["main", "side"], limits: .standard)
         _ = try copy.apply(tree.snapshot().ops.map(wire)).get()
-        #expect(copy.snapshot() == tree.snapshot())
-        #expect(copy.nodeCount == tree.nodeCount)
+        expectEqual(copy.snapshot(), tree.snapshot())
+        expectEqual(copy.nodeCount, tree.nodeCount)
     }
 
     // MARK: The DiscussButton
@@ -591,7 +612,7 @@ struct ShadowTreeTests {
             "disabled": .bool(false),
         ]
         let checked = try tree.apply([create(10, "DiscussButton", props), append(2, 10)]).get()
-        #expect(checked.ops.first == .create(10, .discussButton, props))
+        expectEqual(checked.ops.first, .create(10, .discussButton, props))
         let title = String(repeating: "a", count: 80)
         let plain = create(11, "DiscussButton", ["title": .string(title)])
         #expect((try? tree.apply([plain, append(2, 11)]).get()) != nil)
@@ -643,7 +664,7 @@ struct ShadowTreeTests {
             var tree = try baseTree()
             let props = ["title": WireValue.string("Look")].merging(change) { $1 }
             let result = tree.apply([create(10, "DiscussButton", props), append(2, 10)])
-            #expect(result == .failure(refusal), "\(label)")
+            expectEqual(result, .failure(refusal), "\(label)")
         }
         // It holds nothing, not even text.
         var tree = try baseTree()
@@ -651,7 +672,7 @@ struct ShadowTreeTests {
             create(10, "DiscussButton", ["title": .string("Look")]), text(11, "x"),
             append(10, 11), append(2, 10),
         ]
-        #expect(tree.apply(holding) == .failure(.badChild(parent: 10, child: 11)))
+        expectEqual(tree.apply(holding), .failure(.badChild(parent: 10, child: 11)))
     }
 
     // MARK: The SourceLink
@@ -670,7 +691,7 @@ struct ShadowTreeTests {
         let web = create(10, "SourceLink", ["label": label, "href": href, "disabled": .bool(true)])
         let checked = try tree.apply([web, append(2, 10)]).get()
         let kept: [String: WireValue] = ["label": label, "href": href, "disabled": .bool(true)]
-        #expect(checked.ops.first == .create(10, .sourceLink, kept))
+        expectEqual(checked.ops.first, .create(10, .sourceLink, kept))
         let message = create(11, "SourceLink", ["label": label, "slack": slack])
         #expect((try? tree.apply([message, append(2, 11)]).get()) != nil)
 
@@ -679,15 +700,15 @@ struct ShadowTreeTests {
             ["label": label, "href": .null, "slack": .null],
         ] {
             var fresh = try baseTree()
-            #expect(
-                fresh.apply([create(12, "SourceLink", props), append(2, 12)])
-                    == .failure(.badProp(12, "href")), "\(props)")
+            expectEqual(
+                fresh.apply([create(12, "SourceLink", props), append(2, 12)]),
+                .failure(.badProp(12, "href")), "\(props)")
         }
         func update(_ id: Int, _ changes: [String: WireValue]) -> WireValue {
             .array([.string("update"), number(id), .object(changes)])
         }
-        #expect(tree.apply([update(10, ["href": .null])]) == .failure(.badProp(10, "href")))
-        #expect(tree.apply([update(10, ["slack": slack])]) == .failure(.badProp(10, "href")))
+        expectEqual(tree.apply([update(10, ["href": .null])]), .failure(.badProp(10, "href")))
+        expectEqual(tree.apply([update(10, ["slack": slack])]), .failure(.badProp(10, "href")))
         #expect((try? tree.apply([update(10, ["href": .null, "slack": slack])]).get()) != nil)
         // A label is needed, with something in it and on one line.
         let labels: [(WireValue, BatchRefusal)] = [
@@ -697,7 +718,7 @@ struct ShadowTreeTests {
         for (bad, refusal) in labels {
             var fresh = try baseTree()
             let link = create(12, "SourceLink", ["label": bad, "href": href])
-            #expect(fresh.apply([link, append(2, 12)]) == .failure(refusal), "\(bad)")
+            expectEqual(fresh.apply([link, append(2, 12)]), .failure(refusal), "\(bad)")
         }
     }
 
@@ -741,8 +762,8 @@ struct ShadowTreeTests {
         for (name, props, refusal) in rows {
             var tree = try baseTree()
             let all = ["label": WireValue.string("Open")].merging(props) { $1 }
-            #expect(
-                tree.apply([create(10, "SourceLink", all), append(2, 10)]) == .failure(refusal),
+            expectEqual(
+                tree.apply([create(10, "SourceLink", all), append(2, 10)]), .failure(refusal),
                 "\(name)")
         }
         // It holds nothing, not even text.
@@ -751,7 +772,7 @@ struct ShadowTreeTests {
             create(10, "SourceLink", ["label": .string("Open"), "slack": .object(ref)]),
             text(11, "x"), append(10, 11), append(2, 10),
         ]
-        #expect(tree.apply(holding) == .failure(.badChild(parent: 10, child: 11)))
+        expectEqual(tree.apply(holding), .failure(.badChild(parent: 10, child: 11)))
     }
 
     // R4: the title, the label and each card's label and text all count towards the text
@@ -766,7 +787,7 @@ struct ShadowTreeTests {
                 "cards": .array([card("Idea", "abc"), card("Notes", "de\nf")]),
             ])
         _ = try tree.apply([button, append(2, 10)]).get()
-        #expect(tree.textUnits == 11 + 4 + 4 + 4 + 3 + 5 + 4)
+        expectEqual(tree.textUnits, 11 + 4 + 4 + 4 + 3 + 5 + 4)
 
         var limits = ModuleLimits.standard
         limits.textBudget = 104
@@ -777,9 +798,9 @@ struct ShadowTreeTests {
         }
         let full = create(3, "DiscussButton", ["title": .string("Look"), "cards": cards(92)])
         _ = try small.apply([full, append(1, 3)]).get()
-        #expect(small.textUnits == 104)
+        expectEqual(small.textUnits, 104)
         let over = WireValue.array([.string("update"), number(3), .object(["cards": cards(93)])])
-        #expect(small.apply([over]) == .failure(.tooMuchText))
-        #expect(small.textUnits == 104)
+        expectEqual(small.apply([over]), .failure(.tooMuchText))
+        expectEqual(small.textUnits, 104)
     }
 }

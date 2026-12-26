@@ -46,6 +46,15 @@ package final class BifrostMenu {
             case .below(let button, _): NSPoint(x: button.midX, y: button.midY)
             }
         }
+
+        // True where the press that opened the menu started, or a slip away from it. The menu can
+        // lie right there, and nobody chose a row by letting go.
+        func isStart(_ point: NSPoint) -> Bool {
+            switch self {
+            case .point(let start): hypot(point.x - start.x, point.y - start.y) < 6
+            case .below(let button, _): button.contains(point)
+            }
+        }
     }
 
     // What a press outside the open menu, in the app, does after it closes the menu. A press in
@@ -76,11 +85,11 @@ package final class BifrostMenu {
     // app, a menu of the menu bar that opens and an item of the menu bar that acts. A test gives
     // a center of its own, so the menu bar of a test that runs at the same time does not close
     // its menu. The notifications of the windows always come from the default center.
-    var appNotifications = NotificationCenter.default
+    package var appNotifications = NotificationCenter.default
 
     // The visible frame of the screen of an anchor point (screen coordinates): the menu stays
     // inside it. A test gives a fixed frame.
-    var visibleFrame: (NSPoint) -> NSRect = { point in
+    package var visibleFrame: (NSPoint) -> NSRect = { point in
         let screen = NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) }
         return (screen ?? NSScreen.main)?.visibleFrame ?? .zero
     }
@@ -102,7 +111,7 @@ package final class BifrostMenu {
 
     // The panels of the open menu: the root menu, then each open submenu, the outer first. Empty
     // while the menu is closed.
-    var panels: [MenuPanel] { shown?.panels ?? [] }
+    package var panels: [MenuPanel] { shown?.panels ?? [] }
 
     // The window of the open menu, or nil.
     var parentWindow: NSWindow? { shown?.parent }
@@ -363,7 +372,7 @@ package final class BifrostMenu {
     // below a button: that press only closes the menu, so the button does not open it again. A
     // drag and a release outside come from the press that opened the menu (for example on its
     // button): they move the highlight, and a release on a row chooses the row.
-    func handleMouse(_ event: NSEvent) -> NSEvent? {
+    package func handleMouse(_ event: NSEvent) -> NSEvent? {
         guard let shown else { return event }
         if let window = event.window, shown.panels.contains(where: { $0 === window }) {
             return event
@@ -375,7 +384,7 @@ package final class BifrostMenu {
             dragged(to: point)
             return event
         case .leftMouseUp, .rightMouseUp:
-            released(at: point)
+            if !shown.placement.isStart(point) { released(at: point) }
             return event
         default:
             var stops = shown.outsidePress == .closesOnly

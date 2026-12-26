@@ -3,11 +3,10 @@ import BifrostReviews
 import BifrostTestSupport
 import Foundation
 
-// The answers of GitHub for the tests of the Approve button, the Review panel and the Answer
-// panel, for FakeGitHub: the fresh read of a PR (DraftQueries.fresh), the read of a draft review
-// (DraftQueries.draft), your own reviews on a PR (DraftQueries.ownReviews) and the answer of a
-// write. The answer of a write takes the field of
-// its GraphQL write from GitHubWrite.mutation, so this file names no mutation.
+// The answers of GitHub for the tests of Approve and of a submission, for FakeGitHub: the fresh
+// read of a PR (DraftQueries.fresh), your own reviews on a PR (DraftQueries.ownReviews) and the
+// answer of a write. The answer of a write takes the field of its GraphQL write from
+// GitHubWrite.mutation, so this file names no mutation.
 package enum DraftAnswers {
     // A pending review in the fresh read.
     package struct Pending {
@@ -214,34 +213,6 @@ package enum DraftAnswers {
         default:
             return nil
         }
-    }
-
-    // One page of the read of a draft review: pending, by the viewer, on the commit.
-    package static func draft(
-        _ id: String, state: String = "PENDING", body: String, commit: CommitID?, mine: Bool = true,
-        comments: [DraftRead.Comment], next: String? = nil
-    ) -> Data {
-        let nodes: [JSONValue] = comments.map { comment in
-            [
-                "id": .string(comment.id.text), "path": .string(comment.path),
-                "line": comment.line.map(JSONValue.int) ?? .null,
-                "startLine": comment.startLine.map(JSONValue.int) ?? .null,
-                "originalLine": .null, "originalStartLine": .null,
-                "diffHunk": .string(comment.hunk), "body": .string(comment.body),
-            ]
-        }
-        let pageInfo: JSONValue =
-            next.map { ["hasNextPage": true, "endCursor": .string($0)] } ?? ["hasNextPage": false]
-        return json([
-            "data": [
-                "node": [
-                    "id": .string(id), "state": .string(state), "body": .string(body),
-                    "viewerDidAuthor": .bool(mine),
-                    "commit": commit.map { ["oid": .string($0.hex)] } ?? .null,
-                    "comments": ["pageInfo": pageInfo, "nodes": .array(nodes)],
-                ]
-            ]
-        ])
     }
 
     // The answer of a write that GitHub made: its review with the state (or no state) and the

@@ -5,9 +5,11 @@
 // the close, the old first responder gets the focus back. A dialog that opens closes a Bifrost
 // menu of the window first.
 import AppKit
+import BifrostChatTestSupport
 import BifrostKeyboard
 import BifrostSessions
 import BifrostTestSupport
+import SwiftUI
 import Testing
 
 @testable import BifrostLayout
@@ -18,7 +20,7 @@ import Testing
 @MainActor
 private final class Parts {
     let h: ActionsHarness
-    let fixture = CanvasFixture(bifrostWindow: true)
+    let fixture = CanvasFixture.inBifrostWindow()
     let body: NSView
 
     init(active: [AgentEntry]) async throws {
@@ -148,6 +150,75 @@ struct DialogFocusTests {
         #expect(model.reason != nil)
         model.cancel()
         #expect(p.window.firstResponder === p.body)
+    }
+
+    // The fields of a window share one text editor, which the dialog's own field takes. The field
+    // from before gets the keyboard back, with its cursor where it was.
+    @Test func aFieldGetsTheKeyboardBackAfterADialogWithAField() async throws {
+        let p = try await Parts(active: [Entry.running(s1)])
+        defer { p.close() }
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 22))
+        field.stringValue = "forge"
+        p.body.addSubview(field)
+        #expect(p.window.makeFirstResponder(field))
+        field.currentEditor()?.selectedRange = NSRange(location: 2, length: 1)
+        p.h.runner.run(.rename, s1)
+        await waitUntil { p.fieldHasFocus() }
+        try p.h.renameDialog().cancel()
+        let editor = try #require(field.currentEditor())
+        #expect(p.window.firstResponder === editor)
+        expectEqual(editor.selectedRange, NSRange(location: 2, length: 1))
+    }
+
+    // The title is the name of the dialog's box. Without a box of its own it was the name of each
+    // button in it.
+    @Test(arguments: LabelledDialog.allCases)
+    func theButtonsOfADialogHaveTheirOwnLabels(_ dialog: LabelledDialog) async throws {
+        let h = try await ActionsHarness(active: [Entry.running(s1, status: .busy)])
+        let (window, layer) = Self.labelledLayer(h.dialogs)
+        defer { window.close() }
+        switch dialog {
+        case .confirm:
+            h.runner.run(.stop, s1)
+            _ = try await h.confirmation()
+        case .rename: h.runner.run(.rename, s1)
+        case .newSession: h.runner.runGlobal(.newSession)
+        }
+        layer.layoutSubtreeIfNeeded()
+        await waitUntil { Self.buttonLabels(layer).contains("Cancel") }
+        h.dialogs.escape()
+        await h.settle()
+    }
+
+    enum LabelledDialog: CaseIterable {
+        case confirm, rename, newSession
+    }
+
+    // The layer with SwiftUI's accessibility on, which it otherwise builds only for VoiceOver.
+    private static func labelledLayer(_ host: DialogHost) -> (NSWindow, NSView) {
+        let layer = NSHostingView(
+            rootView: DialogLayer(ref: DialogHostRef(host))
+                .environment(\.accessibilityEnabled, true))
+        layer.frame = NSRect(x: 0, y: 0, width: 700, height: 500)
+        let window = NSWindow(
+            contentRect: layer.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView?.addSubview(layer)
+        return (window, layer)
+    }
+
+    private static func buttonLabels(_ view: NSView) -> [String] {
+        var labels: [String] = []
+        var next: [AnyObject] = [view]
+        while let item = next.popLast() {
+            if (item.accessibilityRole?() ?? nil) == .button,
+                let label = item.accessibilityLabel?() ?? nil
+            {
+                labels.append(label)
+            }
+            next += ((item.accessibilityChildren?() ?? nil) ?? []).map { $0 as AnyObject }
+        }
+        return labels
     }
 
     // While the layer itself has the focus, as after the open or a click on the box, a request

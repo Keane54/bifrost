@@ -55,19 +55,19 @@ extension HeimdallDeskTests {
         let rig = ClearDesk()
         let ideas = await rig.offer("ideas")
         let notes = await rig.offer("notes")
-        #expect(rig.events == ["open"])
-        #expect(rig.shows == ask("ideas"))
+        expectEqual(rig.events, ["open"])
+        expectEqual(rig.shows, ask("ideas"))
         let first = try #require(rig.desk.current?.id)
 
         rig.desk.answerClear(true, item: first)
         #expect(await ended(ideas))
-        #expect(rig.shows == ask("notes"))
+        expectEqual(rig.shows, ask("notes"))
         rig.desk.answerClear(true, item: first)
-        #expect(rig.shows == ask("notes"))
+        expectEqual(rig.shows, ask("notes"))
         rig.desk.answerClear(false, item: try #require(rig.desk.current?.id))
         #expect(!(await ended(notes)))
         #expect(rig.desk.current == nil)
-        #expect(rig.events == ["open", "close"])
+        expectEqual(rig.events, ["open", "close"])
     }
 
     // Only an offer's own buttons answer it: an approval's, a picker's or a link's answer for
@@ -79,7 +79,7 @@ extension HeimdallDeskTests {
         rig.desk.answer(true, item: item)
         rig.desk.savePick(["C0123ABCD"], item: item)
         rig.desk.answerLink(true, item: item)
-        #expect(rig.shows == ask("ideas"))
+        expectEqual(rig.shows, ask("ideas"))
         rig.desk.answerClear(false, item: item)
         #expect(!(await ended(offer)))
     }
@@ -92,7 +92,7 @@ extension HeimdallDeskTests {
         let dropped = await rig.offer("ideas")
         rig.desk.drop(module: "ideas", only: .channels)
         rig.desk.drop(module: "notes")
-        #expect(rig.shows == ask("ideas"))
+        expectEqual(rig.shows, ask("ideas"))
         rig.desk.drop(module: "ideas", only: .clearData)
         #expect(!(await ended(dropped)))
 
@@ -104,7 +104,7 @@ extension HeimdallDeskTests {
         let notes = await rig.offer("notes")
         rig.desk.clear(modules: ["ideas"])
         #expect(!(await ended(devOff)))
-        #expect(rig.shows == ask("notes"))
+        expectEqual(rig.shows, ask("notes"))
 
         let closed = await rig.offer("ideas")
         rig.desk.panelClosed()

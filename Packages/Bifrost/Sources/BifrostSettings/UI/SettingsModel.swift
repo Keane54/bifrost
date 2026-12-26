@@ -33,6 +33,7 @@
 // Live details and Skills read their state from the live model (LiveModel), and the next open of
 // Settings reads each status again.
 import AppKit
+import BifrostDailyUpdate
 import BifrostFoundation
 import BifrostKeyboard
 import BifrostLayout
@@ -164,6 +165,8 @@ package final class SettingsModel {
     package private(set) var draftTexts: [Int: String] = [:]
     // The reason of the failed save of each row.
     private var errors: [SettingsRowID: String] = [:]
+    // The folders the last refusal of a row is about, which its error can show.
+    private var errorFolders: [SettingsRowID: [URL]] = [:]
     // The rows whose last refused text is still in its field.
     private var keptTexts: Set<SettingsRowID> = []
     // The state of Settings > Daily update that the settings file does not keep: the servers of
@@ -208,8 +211,10 @@ package final class SettingsModel {
     // The runs of keys that are open, by their names (KeyTable).
     package var openRuns: Set<String> = []
 
-    // The work area that was removed last, until it's put back or Settings closes.
-    package var removedArea: RemovedArea?
+    // The work area and the example that were removed last, until they're put back or Settings
+    // closes.
+    package var removedArea: RemovedItem<WorkArea>?
+    package var removedExample: RemovedItem<String>?
 
     // What's typed in the text fields and isn't saved, by row and field.
     @ObservationIgnored private var typedTexts: [TypedField: DraftText] = [:]
@@ -227,6 +232,15 @@ package final class SettingsModel {
         return text
     }
 
+    // The field of the row that still has a refused text, or nil.
+    func refusedField(in row: SettingsRowID) -> String? {
+        typedTexts.filter { $0.key.row == row && $0.value.isRefused }.map(\.key.field).min()
+    }
+
+    private func refusal(in row: SettingsRowID) -> String? {
+        refusedField(in: row).flatMap { typed(row, $0).refusal }
+    }
+
     @ObservationIgnored private var tracker = SaveTracker<SettingsRowID>()
     @ObservationIgnored private var drafts: [Int: DraftSaver] = [:]
     // The waits of the close for the end of a save.
@@ -240,6 +254,8 @@ package final class SettingsModel {
     @ObservationIgnored private var settingsFollow: Task<Void, Never>?
     // The number of the last find of the installed apps. Only the last find sets apps.
     @ObservationIgnored private var appFinds = 0
+    // The Terminal app that the last find was for.
+    @ObservationIgnored private var foundFor: TerminalAppID?
 
     package init(
         store: SettingsStore, live: LiveModel = LiveModel(),
@@ -286,6 +302,8 @@ package final class SettingsModel {
     package func windowOpened() {
         opens += 1
         links.onOpen()
+        live.settingsOpened()
+        Task { await findApps() }
     }
 
     // The window closed. What's typed and not valid yet stays in its field with the reason, for the
@@ -293,28 +311,41 @@ package final class SettingsModel {
     package func windowClosed() {
         recording = nil
         removedArea = nil
-        // These say why a button did nothing, which is old news at the next open.
+        removedExample = nil
+        // These say why a button did nothing or what it did, which is old news at the next open.
         modules.loadError = nil
         modules.installError = nil
         modules.refusals = [:]
         dailyUpdate.readError = nil
+        dailyUpdate.sourceNote = nil
+        // A client ID only counts once Use this app has taken it, and the field shows the one
+        // that's in use otherwise.
+        modules.ownClientIDDraft = nil
+        modules.ownAppRefusal = nil
         navigator.closed()
         live.settingsClosed()
     }
 
     // MARK: - Settings > General
 
-    // Find the installed apps for the Terminal app setting of now. General finds them when it
-    // shows and after each change of the Terminal app. A find that ends after a later find
-    // changes nothing.
+    // Find the installed apps for the Terminal app setting of now: at each open of the window and
+    // after each change of the Terminal app, as a search can show the menus on any page. A find
+    // that ends after a later find changes nothing.
     package func findApps() async {
         guard let finder = links.appFinder else { return }
         appFinds += 1
         let number = appFinds
         let terminal = store.settings.terminalApp
+        foundFor = terminal
         let found = await BlockingExecutor.run { finder(terminal) }
         guard number == appFinds, found != apps else { return }
         apps = found
+    }
+
+    // Find the apps again when the last find was for another Terminal app.
+    private func findAppsAgain() async {
+        guard appFinds > 0, foundFor != store.settings.terminalApp else { return }
+        await findApps()
     }
 
     // MARK: - The rows
@@ -322,6 +353,11 @@ package final class SettingsModel {
     // The reason of the failed save of the row, or nil.
     package func error(of row: SettingsRowID) -> String? {
         errors[row]
+    }
+
+    // The folders that the error of the row is about, while it shows.
+    package func errorFolders(of row: SettingsRowID) -> [URL] {
+        errors[row] == nil ? [] : errorFolders[row] ?? []
     }
 
     // The user closed the error of the row.
@@ -347,6 +383,7 @@ package final class SettingsModel {
     package func reset(_ row: SettingsRow) {
         guard let value = row.value, let id = row.ids.first else { return }
         resets[id, default: 0] += 1
+        while let field = refusedField(in: id) { giveUp(id, field) }
         if let reason = value.refusal(store.settings) {
             refuse(id, reason: reason)
         } else {
@@ -356,10 +393,39 @@ package final class SettingsModel {
 
     // A save of the row that is refused before it starts, for example a text that is not a
     // number. The row shows the reason, and a close counts the failure.
-    // keepsText: the refused text is still in its field.
-    package func refuse(_ row: SettingsRowID, reason: String, keepsText: Bool = false) {
+    // keepsText: the refused text is still in its field. folders: the ones to look at.
+    package func refuse(
+        _ row: SettingsRowID, reason: String, keepsText: Bool = false, folders: [URL] = []
+    ) {
         end(begin(row), row: row, .failed(reason))
+        errorFolders[row] = folders
         if keepsText { keptTexts.insert(row) }
+    }
+
+    // The edit of a field ended with a text that can't be saved. The field keeps it, and the row
+    // keeps the reason until the text is put right or given up, also when another field of the row
+    // saves.
+    func refuse(_ row: SettingsRowID, _ field: String, reason: String) {
+        typed(row, field).refusal = reason
+        refuse(row, reason: reason, keepsText: true)
+    }
+
+    // The save of the text of a field failed. The field still has the text, so it counts as a
+    // refused one, and shows which field of the row it is.
+    func saveFailed(_ row: SettingsRowID, _ field: String) {
+        guard let reason = errors[row] else { return }
+        typed(row, field).refusal = reason
+        keptTexts.insert(row)
+    }
+
+    // The field shows the saved value again, so the reason for its own text goes. One that another
+    // field of the row gave stays.
+    func giveUp(_ row: SettingsRowID, _ field: String) {
+        let text = typed(row, field)
+        let reason = text.refusal
+        text.clear()
+        guard let reason, errors[row] == reason else { return }
+        if let left = refusal(in: row) { errors[row] = left } else { closeError(row) }
     }
 
     // What a row says about a text it still has and couldn't save.
@@ -390,6 +456,14 @@ package final class SettingsModel {
         shownProblems = [:]
         tracker.addDraft(id, row: row, text: text)
         if errors[row] != nil { errors[row] = nil }
+    }
+
+    // Esc in a draft field gives its text up, as the close would save it. False with nothing typed,
+    // so that Esc goes on and closes the window.
+    package func giveUpDraft(_ id: Int) -> Bool {
+        guard let saver = drafts[id], !draftText(id).isEmpty else { return false }
+        editDraft(id, row: saver.row, text: "", save: saver.save)
+        return true
     }
 
     // Save the text of a draft now, for example at Enter. A good save empties the field. While
@@ -447,8 +521,7 @@ package final class SettingsModel {
     // MARK: - The saves
 
     private func begin(_ row: SettingsRowID) -> Int {
-        if keptTexts.contains(row) { keptTexts.remove(row) }
-        return tracker.started(row: row)
+        tracker.started(row: row)
     }
 
     private func finish(
@@ -526,8 +599,15 @@ package final class SettingsModel {
     // The end of a save. The row shows the result only when the tracker says that the save
     // gives the state of the row. The close waits for this end.
     private func end(_ number: Int, row: SettingsRowID, _ outcome: SaveOutcome) {
-        if tracker.ended(save: number, ok: outcome == .saved) {
+        // Another field of the row can still have a refused text. A reason that the user closed
+        // doesn't come back.
+        let left = outcome == .saved && errors[row] != nil ? refusal(in: row) : nil
+        if tracker.ended(save: number, ok: outcome == .saved && left == nil) {
+            if left == nil, keptTexts.contains(row) { keptTexts.remove(row) }
             switch outcome {
+            case .saved where left != nil:
+                errors[row] = left
+                keptTexts.insert(row)
             case .saved: if errors[row] != nil { errors[row] = nil }
             case .failed(let reason):
                 errors[row] = reason
@@ -551,10 +631,15 @@ package final class SettingsModel {
         for waiter in list { waiter.resume() }
     }
 
-    // Developer mode going off also drops the reason of a refused load, which only shows while
+    // A new Terminal app changes the choices of the menus. Developer mode going off also drops the
+    // reason of a refused load and the refused caps of the loaded modules, which only show while
     // it's on.
     private func settingsChanged() {
-        if !store.settings.developerMode, modules.loadError != nil { modules.loadError = nil }
+        Task { await findAppsAgain() }
+        guard !store.settings.developerMode else { return }
+        if modules.loadError != nil { modules.loadError = nil }
+        let caps = ModulesSection.loadedCapRow
+        while let field = refusedField(in: caps) { giveUp(caps, field) }
     }
 
     private static func announceToVoiceOver(_ text: String) {

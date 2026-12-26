@@ -232,7 +232,8 @@ package enum DiscussStart: Sendable, Equatable {
 // Holds what Heimdall's panel shows, one item at a time. Approvals, channel pickers and offers to
 // clear a module's data queue and each one answers the code that asked, and a module's Discuss
 // request, a link confirm and a refused link's notice only come when nothing else shows or waits.
-// The panel opens when the first item arrives and closes once the last one's gone, and current
+// The panel opens when the first item arrives, comes to the front again when the user's press adds
+// one behind it or is refused because of it, and closes once the last one's gone, and current
 // moves on before close is called, so the panelClosed that comes back finds nothing to answer.
 //
 // A Discuss session gets only what the user gave it: their prompt and the folder they picked.
@@ -331,8 +332,9 @@ package final class HeimdallDesk {
 
     // The same, telling the user's Don't allow apart from an approval Bifrost cancelled. One with
     // nothing to ask is allowed at once without showing, and a cancel of the asking task cancels
-    // it and takes it off the desk.
-    func outcome(of approval: ApprovalRequest) async -> ApprovalOutcome {
+    // it and takes it off the desk. pressed is whether the user's press asked for it, which a
+    // start's ask never is.
+    func outcome(of approval: ApprovalRequest, pressed: Bool = true) async -> ApprovalOutcome {
         guard approval.asksForSomething else { return .allowed(PermissionChoice()) }
         guard !Task.isCancelled else { return .cancelled }
         nextID += 1
@@ -340,7 +342,9 @@ package final class HeimdallDesk {
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (asker: CheckedContinuation<ApprovalOutcome, Never>) in
                 askers[id] = asker
-                add(DeskItem(id: id, kind: .approval(approval)))
+                add(
+                    DeskItem(id: id, kind: .approval(approval)),
+                    pressed: pressed && !approval.kind.isAtStart)
             }
         } onCancel: {
             Task { @MainActor [weak self] in self?.settle(id, .cancelled) }
@@ -388,7 +392,7 @@ package final class HeimdallDesk {
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (picker: CheckedContinuation<PickedChannels?, Never>) in
                 pickers[id] = picker
-                add(DeskItem(id: id, kind: .channels(pick)))
+                add(DeskItem(id: id, kind: .channels(pick)), pressed: true)
             }
         } onCancel: {
             Task { @MainActor [weak self] in self?.endPick(id, nil) }
@@ -434,9 +438,13 @@ package final class HeimdallDesk {
     // Shows the confirm for the user's press of a module's SourceLink, but only while nothing
     // else shows or waits and no Discuss start is under way, as a DiscussButton's press does, so
     // a press can't queue a confirm behind anything. open runs with the ask if the user presses
-    // Open link while it still shows. False when the desk was busy and nothing showed.
+    // Open link while it still shows. False when the desk was busy, and then what shows comes to
+    // the front.
     package func confirmLink(_ ask: LinkAsk, open: @escaping @MainActor (LinkAsk) -> Void) -> Bool {
-        guard items.isEmpty, starting == nil else { return false }
+        guard items.isEmpty, starting == nil else {
+            showAgain()
+            return false
+        }
         nextID += 1
         linkOpens[nextID] = open
         add(DeskItem(id: nextID, kind: .link(ask)))
@@ -444,9 +452,12 @@ package final class HeimdallDesk {
     }
 
     // Says the module's link wasn't opened, as it looked like it held a secret, while nothing
-    // else shows or waits. False when the desk was busy.
+    // else shows or waits. False when the desk was busy, and then what shows comes to the front.
     package func refuseLink(moduleName: String) -> Bool {
-        guard items.isEmpty, starting == nil else { return false }
+        guard items.isEmpty, starting == nil else {
+            showAgain()
+            return false
+        }
         nextID += 1
         add(DeskItem(id: nextID, kind: .linkRefused(moduleName: moduleName)))
         return true
@@ -477,9 +488,12 @@ package final class HeimdallDesk {
     // for each cancel in a row before it, up to discussCooldownMost, so a module can't keep
     // putting the same request back in front of the user. The cooldown is there to stop a
     // module asking again, so a request the user pressed a DiscussButton for skips it, but a
-    // busy desk still refuses it.
+    // busy desk still refuses it and brings what shows to the front.
     package func discuss(_ ask: DiscussAsk, pressed: Bool = false) -> Result<Void, CallRefusal> {
-        guard items.isEmpty, starting == nil else { return .failure(.discussOpen) }
+        guard items.isEmpty, starting == nil else {
+            if pressed { showAgain() }
+            return .failure(.discussOpen)
+        }
         let now = timeline.now()
         cancelled = cancelled.filter { now - $0.value.at < $0.value.wait }
         guard pressed || cancelled[ask.module] == nil else { return .failure(.discussTooSoon) }
@@ -666,9 +680,17 @@ package final class HeimdallDesk {
         recordSession(shortID)
     }
 
-    private func add(_ item: DeskItem) {
+    // An item the user's press asked for, or one a module or a start did.
+    private func add(_ item: DeskItem, pressed: Bool = false) {
+        if pressed { showAgain() }
         items.append(item)
         show()
+    }
+
+    // The user pressed something while the panel shows another item, perhaps in the side bar or
+    // under another panel, so it comes to the front for them to see why nothing else came up.
+    private func showAgain() {
+        if current != nil { open() }
     }
 
     private func settle(_ id: Int, _ outcome: ApprovalOutcome) {

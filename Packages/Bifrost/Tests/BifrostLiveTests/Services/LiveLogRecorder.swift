@@ -1,5 +1,5 @@
+import BifrostFoundation
 import BifrostLive
-import BifrostSessions
 import Synchronization
 
 // A Live details log that records each event and what went well, each in their order.

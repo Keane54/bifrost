@@ -5,7 +5,7 @@ under each other, with its header, its lines and the comments between them. What
 ones differ comes from Git and is in `docs/behaviour/review-diff.md`. This page says how it's drawn
 and what happens when anything around it changes. The code is read-only.
 
-`DiffViewer` in `BifrostWindows/UI/Reviews/Workspace` is what the window fills and hears from.
+`DiffViewer` in `BifrostReviewsUI/UI/Workspace` is what the window fills and hears from.
 `CodeView` draws it, `CodeRows` knows where every row is, `CodeText` cuts and measures the lines,
 and every size and colour is in `CodeLook`. `CodeSelection` is the caret and what's selected, and
 `CodeView+Text` has the keys and the pointer.
@@ -28,8 +28,10 @@ thin lines across it.
   that it says what the lines below it are in, such as a class or a function, when Git knows.
 - A character that would start a new line inside of one, such as a lone carriage return, has a small
   sign in its place, as the rest of the line would be cut off otherwise. So have the other control
-  characters, and the ones that turn the reading direction round (⇄), which can make code read as
-  something it isn't. What you copy has the characters themselves.
+  characters, the ones that turn the reading direction round (⇄) and the ones that show as nothing
+  (U+FFFD), such as a zero-width space, which can all make code read as something it isn't. A joiner
+  only has one after a Latin letter, a digit or a sign, as emoji and some scripts need it. What you
+  copy has the characters themselves.
 - When a file doesn't end with a newline, its last line says "No newline at end of file" behind the
   text. When only the ending of a line changed, both lines read the same, so each says "CRLF" or
   "LF".

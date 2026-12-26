@@ -63,7 +63,7 @@ extension HubRig {
     fileprivate func countReads() -> TestGate {
         let reads = TestGate()
         reads.openAll()
-        hub.folderRead = { folder, limits, inventory in
+        hub.dev.folderRead = { folder, limits, inventory in
             await reads.pass()
             return await DevFolder.read(folder, limits: limits, inventory: inventory)
         }
@@ -84,10 +84,11 @@ struct ModuleHubWatchTests {
         defer { rig.remove() }
         let hub = rig.hub
         let folder = try rig.moduleFolder("ideas", code: "draw()")
-        #expect(await hub.load(folder: folder) == nil)
-        #expect(watcher.folders == [ModuleFolder.path(of: folder)])
-        #expect(
-            watcher.names == [
+        #expect(await hub.dev.load(folder: folder) == nil)
+        expectEqual(watcher.folders, [ModuleFolder.path(of: folder)])
+        expectEqual(
+            watcher.names,
+            [
                 "bifrost-module.json", "module.js", "sample-data.json", "bifrost-publication.json",
             ])
         hub.panelOpened(mainPanel)
@@ -96,22 +97,22 @@ struct ModuleHubWatchTests {
         // The module isn't in sample mode, so sample-data.json alone reloads nothing
         // (aSampleFileChangeReloadsOnlyInSampleMode).
         watcher.change("sample-data.json", in: folder)
-        #expect(hub.reloadTimers["ideas"] == nil)
+        #expect(hub.dev.reloadTimers["ideas"] == nil)
 
         try rig.writeCode("draw(2)", in: folder)
         watcher.change("module.js", in: folder)
         rig.clock.advance(by: .milliseconds(299))
         // Let the debounce's task run if its time has come, so a debounce that's too short fires.
-        #expect(await waitUntil { hub.reloadTimers["ideas"]?.isDue != true })
-        #expect(hub.reloadTimers["ideas"]?.isPending == true)
+        #expect(await waitUntil { hub.dev.reloadTimers["ideas"]?.isDue != true })
+        expectEqual(hub.dev.reloadTimers["ideas"]?.isPending, true)
         rig.clock.advance(by: .milliseconds(1))
         #expect(await waitUntil { rig.reloads == 1 })
-        #expect(hub.entry("ideas")?.codeSha256 == hash("draw(2)"))
+        expectEqual(hub.entry("ideas")?.codeSha256, hash("draw(2)"))
         #expect(await waitUntil { rig.pids.count == 2 })
         #expect(rig.received(codeLine("draw(2)")))
         #expect(hub.notice(of: "ideas") == nil)
         // The reload kept the folder, so the watch didn't start again.
-        #expect(watcher.watches == 1)
+        expectEqual(watcher.watches, 1)
     }
 
     // Changes to both files, each before the last has been quiet for 300 ms, give one reload
@@ -122,24 +123,24 @@ struct ModuleHubWatchTests {
         defer { rig.remove() }
         let hub = rig.hub
         let folder = try rig.moduleFolder("ideas", code: "draw()")
-        #expect(await hub.load(folder: folder) == nil)
+        #expect(await hub.dev.load(folder: folder) == nil)
         let reads = rig.countReads()
         for step in 0..<3 {
             try rig.writeCode("draw(\(step))", in: folder)
             watcher.change("module.js", in: folder)
             watcher.change("bifrost-module.json", in: folder)
             rig.clock.advance(by: .milliseconds(200))
-            #expect(await waitUntil { hub.reloadTimers["ideas"]?.isDue != true })
+            #expect(await waitUntil { hub.dev.reloadTimers["ideas"]?.isDue != true })
         }
-        #expect(hub.reloadTimers["ideas"]?.isPending == true)
-        #expect(reads.arrivals == 0)
+        expectEqual(hub.dev.reloadTimers["ideas"]?.isPending, true)
+        expectEqual(reads.arrivals, 0)
 
         rig.clock.advance(by: .milliseconds(100))
         #expect(await waitUntil { rig.reloads == 1 })
-        #expect(await waitUntil { hub.reloadingAfterChange.isEmpty })
-        #expect(reads.arrivals == 1)
-        #expect(rig.reloads == 1)
-        #expect(hub.entry("ideas")?.codeSha256 == hash("draw(2)"))
+        #expect(await waitUntil { hub.dev.reloadingAfterChange.isEmpty })
+        expectEqual(reads.arrivals, 1)
+        expectEqual(rig.reloads, 1)
+        expectEqual(hub.entry("ideas")?.codeSha256, hash("draw(2)"))
     }
 
     // The real watcher may report one change twice (FolderReconciler). Twice before the files go
@@ -151,7 +152,7 @@ struct ModuleHubWatchTests {
         defer { rig.remove() }
         let hub = rig.hub
         let folder = try rig.moduleFolder("ideas", code: "draw()")
-        #expect(await hub.load(folder: folder) == nil)
+        #expect(await hub.dev.load(folder: folder) == nil)
         hub.panelOpened(mainPanel)
         #expect(await waitUntil { rig.pids.count == 1 })
         let reads = rig.countReads()
@@ -160,8 +161,8 @@ struct ModuleHubWatchTests {
             rig.clock.advance(by: .milliseconds(300))
             #expect(
                 await waitUntil {
-                    reads.arrivals == read && hub.reloadingAfterChange.isEmpty
-                        && hub.reloadTimers["ideas"]?.isPending != true
+                    reads.arrivals == read && hub.dev.reloadingAfterChange.isEmpty
+                        && hub.dev.reloadTimers["ideas"]?.isPending != true
                 })
         }
 
@@ -169,14 +170,14 @@ struct ModuleHubWatchTests {
         watcher.change("module.js", in: folder)
         watcher.change("module.js", in: folder)
         await quiet(1)
-        #expect(rig.reloads == 1)
+        expectEqual(rig.reloads, 1)
         #expect(await waitUntil { rig.pids.count == 2 })
 
         watcher.change("module.js", in: folder)
         await quiet(2)
-        #expect(rig.reloads == 1)
+        expectEqual(rig.reloads, 1)
         #expect(rig.received(codeLine("draw(2)")))
-        #expect(rig.pids.count == 2)
+        expectEqual(rig.pids.count, 2)
         #expect(hub.notice(of: "ideas") == nil)
     }
 
@@ -188,10 +189,10 @@ struct ModuleHubWatchTests {
         defer { rig.remove() }
         let hub = rig.hub
         let folder = try rig.moduleFolder("ideas", code: "draw()")
-        #expect(await hub.load(folder: folder) == nil)
+        #expect(await hub.dev.load(folder: folder) == nil)
         let gate = TestGate()
         defer { gate.openAll() }
-        hub.folderRead = { folder, limits, inventory in
+        hub.dev.folderRead = { folder, limits, inventory in
             let read = await DevFolder.read(folder, limits: limits, inventory: inventory)
             await gate.pass()
             return read
@@ -203,17 +204,17 @@ struct ModuleHubWatchTests {
 
         try rig.writeCode("draw(3)", in: folder)
         watcher.change("module.js", in: folder)
-        let wait = try #require(hub.reloadTimers["ideas"]).task
+        let wait = try #require(hub.dev.reloadTimers["ideas"]).task
         rig.clock.advance(by: .milliseconds(300))
         await ended(wait)
-        #expect(gate.arrivals == 1)
-        #expect(hub.reloadingAfterChange == ["ideas"])
+        expectEqual(gate.arrivals, 1)
+        expectEqual(hub.dev.reloadingAfterChange, ["ideas"])
 
         gate.openAll()
-        #expect(await waitUntil { hub.reloadingAfterChange.isEmpty })
-        #expect(gate.arrivals == 2)
-        #expect(rig.reloads == 2)
-        #expect(hub.entry("ideas")?.codeSha256 == hash("draw(3)"))
+        #expect(await waitUntil { hub.dev.reloadingAfterChange.isEmpty })
+        expectEqual(gate.arrivals, 2)
+        expectEqual(rig.reloads, 2)
+        expectEqual(hub.entry("ideas")?.codeSha256, hash("draw(3)"))
     }
 
     // A reload with no panel open records the new code's hash, so the next open runs it rather
@@ -224,12 +225,12 @@ struct ModuleHubWatchTests {
         defer { rig.remove() }
         let hub = rig.hub
         let folder = try rig.moduleFolder("ideas", code: "draw()")
-        #expect(await hub.load(folder: folder) == nil)
+        #expect(await hub.dev.load(folder: folder) == nil)
         try rig.writeCode("draw(2)", in: folder)
         watcher.change("module.js", in: folder)
         rig.clock.advance(by: .milliseconds(300))
         #expect(await waitUntil { rig.reloads == 1 })
-        #expect(hub.entry("ideas")?.codeSha256 == hash("draw(2)"))
+        expectEqual(hub.entry("ideas")?.codeSha256, hash("draw(2)"))
         #expect(!rig.fake.started)
 
         hub.panelOpened(mainPanel)
@@ -259,14 +260,14 @@ struct ModuleHubWatchTests {
             Issue.record("Heimdall's panel shows something other than an approval.")
             return
         }
-        #expect(approval.kind == .reload)
-        #expect(approval.new == [.readUsage])
-        #expect(rig.pids.count == 1)
-        #expect(rig.reloads == 0)
+        expectEqual(approval.kind, .reload)
+        expectEqual(approval.new, [.readUsage])
+        expectEqual(rig.pids.count, 1)
+        expectEqual(rig.reloads, 0)
 
         core.desk.answer(true, item: item.id)
         #expect(await waitUntil { rig.reloads == 1 })
-        #expect(core.record("ideas").grants.allowed == [.notify, .readUsage])
+        expectEqual(core.record("ideas").grants.allowed, [.notify, .readUsage])
         #expect(await waitUntil { rig.pids.count == 2 })
     }
 
@@ -280,31 +281,29 @@ struct ModuleHubWatchTests {
         defer { rig.remove() }
         let hub = rig.hub
         let told = { (id: String) in
-            rig.log.values.filter { $0 == "\(id): \(ModuleHub.grantsNote)" }.count
+            rig.log.values.filter { $0 == "\(id): \(DevModules.grantsNote)" }.count
         }
         let folder = try rig.moduleFolder("ideas", asks: [.notify], code: "draw()")
         #expect(try await rig.loadAllowing(folder) == nil)
-        #expect(told("ideas") == 1)
+        expectEqual(told("ideas"), 1)
 
         try rig.writeCode("draw(2)", in: folder)
-        #expect(await hub.reload("ideas") == nil)
+        #expect(await hub.dev.reload("ideas") == nil)
         try rig.writeCode("draw(3)", in: folder)
         watcher.change("module.js", in: folder)
         rig.clock.advance(by: .milliseconds(300))
         #expect(await waitUntil { rig.reloads == 1 })
-        // As a quit does, so the next launch finds the list on disk.
-        await hub.waitForWrites()
         let next = rig.anotherHub()
         defer { next.stopAll() }
         await next.waitForOpen()
-        #expect(next.modules.map(\.id) == ["ideas"])
-        #expect(told("ideas") == 1)
+        expectEqual(next.lists.modules.map(\.id), ["ideas"])
+        expectEqual(told("ideas"), 1)
 
         try rig.writeManifest(id: "notes", in: folder)
-        #expect(await hub.reload("ideas") == nil)
-        #expect(hub.modules.map(\.id) == ["notes"])
-        #expect(told("notes") == 1)
-        #expect(told("ideas") == 1)
+        #expect(await hub.dev.reload("ideas") == nil)
+        expectEqual(hub.lists.modules.map(\.id), ["notes"])
+        expectEqual(told("notes"), 1)
+        expectEqual(told("ideas"), 1)
     }
 
     // Developer mode going off stops the watch and drops a change still waiting for its files
@@ -315,29 +314,29 @@ struct ModuleHubWatchTests {
         defer { rig.remove() }
         let hub = rig.hub
         let folder = try rig.moduleFolder("ideas", code: "draw()")
-        #expect(await hub.load(folder: folder) == nil)
+        #expect(await hub.dev.load(folder: folder) == nil)
         let reads = rig.countReads()
         let path = ModuleFolder.path(of: folder)
-        #expect(watcher.folders == [path])
+        expectEqual(watcher.folders, [path])
         watcher.change("module.js", in: folder)
-        let wait = hub.reloadTimers["ideas"]?.task
+        let wait = hub.dev.reloadTimers["ideas"]?.task
         #expect(wait != nil)
 
         rig.calls.developerMode = false
         hub.setDeveloperMode(false)
         #expect(watcher.folders.isEmpty)
-        #expect(hub.reloadTimers.isEmpty)
+        #expect(hub.dev.reloadTimers.isEmpty)
         rig.clock.advance(by: .milliseconds(300))
         await ended(wait)
         watcher.change("module.js", in: folder)
-        #expect(hub.reloadTimers.isEmpty)
-        #expect(reads.arrivals == 0)
-        #expect(rig.reloads == 0)
+        #expect(hub.dev.reloadTimers.isEmpty)
+        expectEqual(reads.arrivals, 0)
+        expectEqual(rig.reloads, 0)
 
         rig.calls.developerMode = true
         hub.setDeveloperMode(true)
-        #expect(watcher.folders == [path])
-        #expect(watcher.watches == 2)
+        expectEqual(watcher.folders, [path])
+        expectEqual(watcher.watches, 2)
     }
 
     // Neither an installed module's own copy nor the folder it was installed from is watched,
@@ -349,17 +348,17 @@ struct ModuleHubWatchTests {
         let (hub, installed) = (rig.hub, try rig.installs)
         let source = try installFolder("demo-source", in: rig.folder, bytes: moduleBytes())
         #expect(try await rig.answering { await installed.installFromFolder(source) } == nil)
-        #expect(hub.modules.map(\.id) == ["demo"])
-        #expect(watcher.watches == 0)
+        expectEqual(hub.lists.modules.map(\.id), ["demo"])
+        expectEqual(watcher.watches, 0)
 
         rig.calls.developerMode = true
         hub.setDeveloperMode(true)
-        #expect(watcher.watches == 0)
+        expectEqual(watcher.watches, 0)
         let ideas = try rig.moduleFolder("ideas", code: "draw()")
-        #expect(await hub.load(folder: ideas) == nil)
-        #expect(watcher.folders == [ModuleFolder.path(of: ideas)])
+        #expect(await hub.dev.load(folder: ideas) == nil)
+        expectEqual(watcher.folders, [ModuleFolder.path(of: ideas)])
         watcher.change("module.js", in: try rig.versionFolder("demo"))
         watcher.change("module.js", in: source)
-        #expect(hub.reloadTimers.isEmpty)
+        #expect(hub.dev.reloadTimers.isEmpty)
     }
 }

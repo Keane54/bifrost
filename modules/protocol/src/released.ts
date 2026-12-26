@@ -40,7 +40,8 @@ export const nothingReleased: Released = { core: [], capabilities: {} }
 export const shippedBy = (released: Released, name: string): readonly Shipped<LockEntry>[] =>
   Object.hasOwn(released.capabilities, name) ? released.capabilities[name] : []
 
-// The files in released/, each by its path in there, such as slack/1.json, with its text.
+// The files in released/, each by its path in there, such as slack/1.json, with its text, and with
+// none of Finder's.
 export type Snapshots = ReadonlyMap<string, string>
 
 const pathOf = (name: string, revision: number) => `${name}/${revision}.json`
@@ -50,7 +51,7 @@ export function loadSnapshots(protocol: string): Map<string, string> {
   const root = join(protocol, releasedFolder)
   if (!existsSync(root)) return new Map()
   const files = readdirSync(root, { recursive: true, withFileTypes: true })
-    .filter(each => !each.isDirectory())
+    .filter(each => !each.isDirectory() && each.name !== '.DS_Store')
     .map(each => join(each.parentPath, each.name))
     .sort()
   return new Map(

@@ -45,14 +45,14 @@ struct ModuleSignalTests {
     // Every signal and every field the specs list is one Swift sends.
     @Test func theSpecsListNothingSwiftDoesntSend() throws {
         let shapes = try Self.shapes()
-        #expect(Set(shapes.keys) == Set(Self.sent.map(\.name)))
+        expectEqual(Set(shapes.keys), Set(Self.sent.map(\.name)))
         for (name, shape) in shapes {
             guard case .object(let fields) = shape, fields["list"] == nil else { continue }
             var sent: Set<String> = []
             for signal in Self.sent where signal.name == name {
                 if case .object(let value) = signal.value { sent.formUnion(value.keys) }
             }
-            #expect(sent == Set(fields.keys), "\(name)")
+            expectEqual(sent, Set(fields.keys), "\(name)")
         }
     }
 

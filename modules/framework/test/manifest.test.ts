@@ -324,7 +324,7 @@ test('theReservedNamesMatchHeimdall', () => {
   withField('name', 'resume ALL', 'reservedName', 'Resume all')
   // A side bar name with a space and then a dash after it reads as that button's dot tooltip, and
   // a blank letter counts as the space, but a dash straight after the name doesn't.
-  withField('name', 'Daily update - Not sent yet', 'reservedName', 'Daily update')
+  withField('name', 'Daily update - not sent', 'reservedName', 'Daily update')
   withField('name', 'reviews \u{2013} a pull request waits', 'reservedName', 'Reviews')
   withField('name', 'PERFORMANCE \u{2014}Warning', 'reservedName', 'Performance')
   withField('name', 'Settings\u{200C} \u{2212} sync', 'reservedName', 'Settings')

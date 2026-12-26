@@ -98,6 +98,7 @@ struct ConfirmDialogView: View {
                     .buttonStyle(DialogButtonStyle(style: style, strong: model.step == .again))
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(model.text.title)
     }
 

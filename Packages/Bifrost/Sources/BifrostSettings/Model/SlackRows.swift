@@ -1,9 +1,8 @@
 // Where Slack's connection stands, as the Slack group at the top of Settings > Modules shows it,
 // and the group's texts, as the user approved them with the 1D plan on 2026-12-09. Settings knows
 // nothing of Heimdall's account, so the shell maps the account's state to a SlackRow
-// (Shell.slackRow), with the text of why the last Connect didn't work already filled in.
+// (HeimdallRows.slackRow), with the text of why the last Connect didn't work already filled in.
 import BifrostFoundation
-import BifrostSessions
 
 package enum SlackRow: Equatable, Sendable {
     // No connection, with why the last Connect didn't work, or nil.
@@ -45,6 +44,8 @@ package enum SlackRows {
         "Slack gave Bifrost more access than it asked for, so Bifrost disconnected straight away."
     package static let keychain =
         "Bifrost couldn't save the Slack sign-in in your keychain, so it didn't connect."
+    package static let noRotation =
+        "Token rotation is off in your Slack app, so turn it on and connect again."
     // Why the last Disconnect didn't go through: the keychain wouldn't hand over the sign-in, so
     // Bifrost couldn't cancel it at Slack and stays connected until a Disconnect can.
     package static let disconnectFailed =

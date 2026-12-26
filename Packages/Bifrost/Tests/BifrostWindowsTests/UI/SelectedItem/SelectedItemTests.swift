@@ -35,10 +35,14 @@ private func context(chatOpen: Bool = false) -> ActionContext {
 
 private func details(
     _ row: SessionRow, chatOpen: Bool = false,
-    status: StatusTexts = StatusTexts(lines: [], kind: nil)
+    status: StatusTexts = StatusTexts(lines: [], kind: nil), sharing: [String] = []
 ) -> SelectedItemDetails {
-    .of(row, context(chatOpen: chatOpen), status: status, appIcon: nil, rowFlash: true)
+    .of(
+        row, context(chatOpen: chatOpen), status: status, appIcon: nil, rowFlash: true, now: now,
+        sharing: sharing)
 }
+
+private let now = 1_800_000_000_000
 
 private func usage(_ percent: Double?) -> LiveUsage {
     LiveUsage(model: "claude-opus-4-1", contextPercent: percent, costUsd: 1.5)
@@ -106,23 +110,73 @@ private final class PanelParts {
 @Suite("the Selected Item panel", .serialized, .testTimeLimit, .tags(.window))
 @MainActor
 struct SelectedItemTests {
-    // The name line: the row icon, the name, the state label in its tone. A row with no priority
-    // shows no priority (no "-").
-    @Test func aRowWithNoPriorityShowsNoPriority() {
+    // Without the plugin only the word of the session list shows, with no time and nothing made up.
+    @Test func withoutThePluginOnlyTheStateShows() {
         let plain = details(row())
-        #expect(plain.priority == nil)
         expectEqual(plain.name, "fix-a")
-        expectEqual(plain.state, "Idle")
-        expectEqual(plain.stateColour, ThemeTokens.textDim)
+        expectEqual(plain.state.words.text, "Idle")
+        #expect(plain.state.time == nil)
+        #expect(plain.prompt == nil && plain.last == nil && plain.agents == nil)
         expectEqual(plain.icon, SessionIconLook(row: row(), appIcon: nil, rowFlash: true))
-        let p3 = details(row { $0.priority = .p3 })
-        expectEqual(p3.priority, PriorityMark(text: "3", colour: ThemeTokens.priority(3)))
-        let working = details(row(state: .working))
-        expectEqual(working.state, "Working")
-        expectEqual(working.stateColour, ThemeTokens.textStrong)
+        expectEqual(details(row(state: .working)).state.words.text, "Working...")
     }
 
-    // The bar of the Model row has the three band fills of the shown percent, and the strong text
+    // The state line has the time of the whole turn, and says so when the tool has a time of its
+    // own. A tool that has run for a while gets a line, as its words can be cut in a list.
+    @Test func theStateLineHasTheTimeOfTheTurn() {
+        let working = details(row(state: .working) { $0.activity = .testWorking(now: now) }).state
+        expectEqual(working.words.text, "Working, npm test -- basket, 2 min")
+        expectEqual(working.time, "6 min total")
+        #expect(working.lastTool == nil)
+        let long = details(row(state: .working) { $0.activity = .testLongTool(now: now) }).state
+        expectEqual(long.time, "52 min total")
+        expectEqual(long.lastTool, "npm run e2e")
+        let finished = details(row { $0.activity = .testFinished(now: now) }).state
+        expectEqual(finished.time, "6 min")
+    }
+
+    // The prompt box shows a command only when it's the only one that waits. With several, or with
+    // nothing known, it never picks one.
+    @Test func thePromptShowsOnlyWhatItKnows() {
+        func prompt(_ activity: SessionActivity) -> PromptBox? {
+            details(row(state: .needsYou) { $0.activity = activity }).prompt
+        }
+        let open = PromptBox.Way(action: .open, label: "Open")
+        let answer = PromptBox.Way(action: .open, label: "Open and answer")
+        let command = "psql \"$LEDGER_URL\" -f migrations/0042_fix_rounding.sql"
+        expectEqual(
+            prompt(.testApproval(now: now, agent: "Check the ledger")),
+            PromptBox(
+                ask: .approval(label: "Command, from Check the ledger", text: command), way: open))
+        expectEqual(
+            prompt(.testSeveralApprovals(now: now)), PromptBox(ask: .several, way: open))
+        expectEqual(prompt(.testUnknownApproval), PromptBox(ask: nil, way: open))
+        expectEqual(prompt(.testUnknownQuestion), PromptBox(ask: nil, way: answer))
+        #expect(prompt(.testWorking(now: now)) == nil)
+        #expect(prompt(SessionActivity()) == nil)
+        let boxed = details(row(state: .needsYou) { $0.alert = .red(.prompt, since: now) })
+        expectEqual(boxed.prompt, PromptBox(ask: nil, way: open))
+        expectEqual(boxed.state.words.text, OverviewFormat.stateLabel(.needsYou))
+        if case .questions(let questions)? = prompt(.testTwoQuestions(now: now))?.ask {
+            expectEqual(questions.count, 2)
+        } else {
+            Issue.record("The questions don't show.")
+        }
+    }
+
+    // The last response shows after a turn, the reason after an error, and neither beside a prompt.
+    @Test func theLastResponseOrTheErrorShows() {
+        func last(_ activity: SessionActivity) -> LastWords? {
+            details(row { $0.activity = activity }).last
+        }
+        expectEqual(last(.testInterrupted(now: now))?.heading, "Last response")
+        expectEqual(
+            last(.testError(now: now)),
+            LastWords(heading: "Error", text: "5-hour limit reached, resets at 16:20."))
+        #expect(last(.testQuestion(now: now)) == nil)
+    }
+
+    // The bar of the Context row has the three band fills of the shown percent, and the strong text
     // colour with no band. With no percent, the bar is empty and the text is "-".
     @Test func theContextBarHasTheThreeBandFills() {
         expectEqual(SelectedItemDetails.bandColour(.low), ThemeTokens.ctxLow)
@@ -130,37 +184,48 @@ struct SelectedItemTests {
         expectEqual(SelectedItemDetails.bandColour(.high), ThemeTokens.ctxHigh)
         expectEqual(SelectedItemDetails.bandColour(nil), ThemeTokens.textStrong)
         let low = details(row { $0.usage = usage(12) }).context
-        expectEqual(low, ContextBar(fill: 12, colour: ThemeTokens.ctxLow, text: "12% context"))
+        expectEqual(low, ContextBar(fill: 12, colour: ThemeTokens.ctxLow, text: "12%"))
         // 39.6 shows 40 %, so the bar has the mid band.
         let mid = details(row { $0.usage = usage(39.6) }).context
-        expectEqual(mid, ContextBar(fill: 39.6, colour: ThemeTokens.ctxMid, text: "40% context"))
+        expectEqual(mid, ContextBar(fill: 39.6, colour: ThemeTokens.ctxMid, text: "40%"))
         let high = details(row { $0.usage = usage(120) }).context
-        expectEqual(high, ContextBar(fill: 100, colour: ThemeTokens.ctxHigh, text: "120% context"))
+        expectEqual(high, ContextBar(fill: 100, colour: ThemeTokens.ctxHigh, text: "120%"))
         let none = details(row { $0.usage = usage(nil) }).context
         expectEqual(none, ContextBar(fill: 0, colour: ThemeTokens.textStrong, text: "-"))
     }
 
-    // The facts are Project, Branch, Model and Cost, with "-" for no value. The panel shows no
-    // preview of the last reply.
-    @Test func noPreviewOfTheLastReply() {
+    // The facts keep everything 2.0 has, with "-" for no value. Background commands and an external
+    // session have a row only when there are any.
+    @Test func theFactsOfASession() {
         let shown = details(
             row {
-                $0.lastMessage = "the last reply of Claude"
                 $0.branch = "fix/a"
                 $0.usage = usage(50)
-            })
+                $0.priority = .p3
+                $0.startedAt = 0
+            }, sharing: ["fix-b", "docs"])
         expectEqual(
             shown.facts,
             [
                 FactRow(label: "Project", value: "code/app", tip: "/Users/me/code/app"),
-                FactRow(label: "Branch", value: "fix/a"),
+                FactRow(label: "Branch", value: "fix/a", warning: "Same folder as fix-b, docs"),
+                FactRow(label: "Priority", value: "3", colour: ThemeTokens.priority(3)),
                 FactRow(label: "Model", value: "Opus 4.1", tip: "Opus 4.1"),
+                FactRow(label: "Context", value: ""),
                 FactRow(label: "Cost", value: OverviewFormat.cost(1.5)),
+                FactRow(label: "Started", value: "-"),
             ])
-        #expect(!String(describing: shown).contains("the last reply"))
-        let empty = details(row { $0.cwd = "" })
-        expectEqual(empty.facts.map(\.value), ["-", "-", "-", "-"])
-        #expect(empty.facts[0].tip == nil)
+        let external = details(
+            row {
+                $0.kind = .external
+                $0.terminalApp = "Ghostty"
+                $0.activity = .testBackground(now: now)
+            }
+        ).facts
+        #expect(external.contains { $0.label == "Kind" && $0.value == "External (Ghostty)" })
+        #expect(external.contains { $0.label == "Background" && $0.value == "npm run dev" })
+        let empty = details(row { $0.cwd = "" }).facts
+        expectEqual(empty[0], FactRow(label: "Project", value: "-"))
     }
 
     @Test func theNameTooltipIsTheAliasTip() {
@@ -241,14 +306,19 @@ struct SelectedItemTests {
         p.h.selection.selectedId = s1
         func height() -> CGFloat {
             let box = SendBoxView(model: p.model.sendBox) { p.h.selection.selectedRow?.sessionId }
-            let view = SelectedItemView(model: p.model, sendBox: box)
-            return NSHostingView(rootView: view.content(PanelStyle(look: p.model.look)))
-                .fittingSize.height
+            let view = SelectedItemView(
+                model: p.model, sendBox: box, agents: AgentsFocusView(model: p.model))
+            let size = CGSize(width: 360, height: 600)
+            return NSHostingView(
+                rootView: view.content(PanelStyle(look: p.model.look), size: size)
+                    .frame(width: size.width)
+            ).fittingSize.height
         }
         let plain = height()
-        p.h.runner.notify("Done.")
+        p.h.runner.messages.notify("Done.")
         expectEqual(height(), plain)
-        p.h.runner.sendFailed(s2, .noMessages)
+        let messages = p.h.runner.messages
+        messages.sendFailed(messages.sendStarts(s2), .noMessages)
         #expect(height() > plain)
         p.model.closeErrors()
         expectEqual(height(), plain)
@@ -259,7 +329,7 @@ struct SelectedItemTests {
     @Test func theSelectedRowShowsNoNoticeLine() async throws {
         let p = try await PanelParts()
         defer { p.close() }
-        p.h.runner.notify("Done.")
+        p.h.runner.messages.notify("Done.")
         #expect(p.model.content == .none(notice: "Done.", error: nil))
         p.h.selection.selectedId = s1
         let shown = try p.details()
@@ -286,8 +356,9 @@ struct SelectedItemTests {
         let texts = "\(ActionRefusal.unknownApp.message)\nA slash command has one line."
         expectEqual(failed.status, StatusMark(kind: .error, text: texts))
         p.model.closeErrors()
-        #expect(p.h.runner.error == nil)
-        try expectEqual(p.details().status, StatusMark(kind: .info, text: SendBoxModel.slashHint))
+        #expect(p.h.runner.messages.error == nil)
+        #expect(try p.details().status == nil)
+        expectEqual(p.model.sendHint(s1), SendBoxModel.slashHint)
     }
 
     // A button runs its action on the row of now.
@@ -354,8 +425,9 @@ struct SelectedItemTests {
         let p = try await PanelParts()
         defer { p.close() }
         p.h.selection.selectedId = s1
-        p.h.runner.notify("Done.")
-        let panel = try p.panel()
+        p.h.runner.messages.notify("Done.")
+        // High enough for all of it, as AppKit's scroll bar takes the focus when it can scroll.
+        let panel = try p.panel(height: 700)
         await waitUntil {
             panel.layoutSubtreeIfNeeded()
             return panel.sendBox.window != nil
@@ -377,8 +449,8 @@ struct SelectedItemTests {
         #expect(panel.sendBox.isDescendant(of: host))
     }
 
-    // The send box shows under the facts, inside the padding of 12 at each side, and goes with
-    // no selected row.
+    // The send box stays at the bottom, inside the padding of 16 at each side, and goes with no
+    // selected row.
     @Test func theSendBoxShowsOnlyForASelectedRow() async throws {
         let p = try await PanelParts()
         defer { p.close() }
@@ -388,12 +460,12 @@ struct SelectedItemTests {
         let place = { panel.sendBox.convert(panel.sendBox.bounds, to: panel) }
         await waitUntil {
             panel.layoutSubtreeIfNeeded()
-            return panel.sendBox.window != nil && Int(place().width.rounded()) == 336
+            return panel.sendBox.window != nil && Int(place().width.rounded()) == 328
         }
         let frame = place()
         #expect(frame.minY > 60)
         expectEqual(frame.height.rounded(), SendBoxView.height(metrics: p.h.look.metrics))
-        expectEqual(Int(frame.minX.rounded()), 12)
+        expectEqual(Int(frame.minX.rounded()), 16)
         p.h.selection.selectedId = nil
         await waitUntil {
             panel.layoutSubtreeIfNeeded()
@@ -473,7 +545,8 @@ struct SelectedItemTests {
         p.model.closeErrors()
         #expect(try p.details().status == nil)
         p.h.selection.selectedId = s1
-        try expectEqual(p.details().status?.text, SendBoxModel.slashHint)
+        #expect(try p.details().status == nil)
+        expectEqual(p.model.sendHint(s1), SendBoxModel.slashHint)
     }
 
     // The drafts live in the part: a new body after a release shows the draft of the old one.

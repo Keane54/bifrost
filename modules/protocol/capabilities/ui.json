@@ -251,13 +251,14 @@
     },
     "DiscussButton": {
       "doc": ["A button that suggests a session for the user to start, with cards they can",
-              "copy from: `<DiscussButton title=\"Fix the build\" cards={[{ label: 'Log',",
-              "text: log }]} />`. Needs `discuss`, and it's off without it.",
+              "copy from: `<DiscussButton title=\"Fix the build\" cards={log ? [{ label: 'Log',",
+              "text: log.slice(0, limits.discussText) }] : []} />`. Needs `discuss`, and it's off",
+              "without it.",
               "",
               "It has no `onPress`, as a press goes to Bifrost and your module never hears of",
               "it. The user writes the prompt themselves, and the cards aren't sent with it.",
-              "The cards aren't cut, so one that's too long pauses the module: up to 8, each",
-              "with a label of up to 40 units and a text of 1 to 4,000."],
+              "The cards aren't cut, so one that's empty or too long pauses the module: up to 8,",
+              "each with a label of 1 to 40 units and a text of 1 to 4,000."],
       "props": {
         "label": { "text": "shortText", "cut": true,
           "doc": ["The words on the button, Discuss when you leave it out."] },

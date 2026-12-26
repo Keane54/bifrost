@@ -1,15 +1,13 @@
-// The reads of the Approve button and of the Review panel (docs/behaviour/reviews.md, "Approve" and
-// "The Review panel"). Each read is a GitHubQuery: a GraphQL query with its values in variables,
-// never in the text. The fresh read gives the PR just before a write (FreshPR), and the draft read
-// gives the draft review an older Bifrost left with its comments, at most DraftEdits.maxComments.
-// The own reviews read tells whether a review that Bifrost sent is there, and as it was sent.
+// The reads of the Approve button and of a submission (docs/behaviour/reviews.md, "Approve" and "A
+// submission"). Each read is a GitHubQuery: a GraphQL query with its values in variables, never in
+// the text. The fresh read gives the PR just before a write (FreshPR). The own reviews read tells
+// whether a review that Bifrost sent is there, and as it was sent.
 import BifrostFoundation
 import Foundation
 
 @MainActor
 package enum DraftQueries {
     package static let freshName = "draftContext"
-    package static let draftName = "draftReview"
     package static let ownReviewsName = "ownReviews"
 
     // The most checks the fresh read lists, which is all GitHub gives at once. An approval looks
@@ -49,8 +47,9 @@ package enum DraftQueries {
         """
     }
 
-    // How many of your own reviews one read gives.
-    nonisolated static let ownReviewsLimit = 20
+    // How many of your own reviews one read gives, which is all GitHub gives at once. Each reply is
+    // one too, so your last real one can be far behind.
+    nonisolated static let ownReviewsLimit = 100
 
     // The latest finished reviews of the viewer on the PR, with all that Bifrost compares.
     static let ownReviewsText = """
@@ -68,21 +67,6 @@ package enum DraftQueries {
                     nodes { path originalLine originalStartLine body replyTo { id } }
                   }
                 }
-              }
-            }
-          }
-        }
-        """
-
-    static let draftText = """
-        query DraftReview($id: ID!, $after: String) {
-          node(id: $id) {
-            ... on PullRequestReview {
-              id state body viewerDidAuthor
-              commit { oid }
-              comments(first: \(DraftEdits.pageSize), after: $after) {
-                pageInfo { hasNextPage endCursor }
-                nodes { id path line startLine originalLine originalStartLine diffHunk body }
               }
             }
           }
@@ -113,34 +97,5 @@ package enum DraftQueries {
                 "number": .int(pr.number), "login": .string(viewer),
             ])
         return try FindingsPlan.ownReviews(await github.read(query)).get()
-    }
-
-    // The draft review with its comments, page by page. A review with more comments than
-    // DraftEdits.maxComments is marked truncated.
-    package static func draft(
-        _ review: NodeID, on github: GitHubClient
-    ) async throws(GitHubError) -> DraftRead {
-        var draft: DraftRead?
-        var after: String?
-        let pages = DraftEdits.maxComments / DraftEdits.pageSize
-        for page in 1...pages {
-            let query = GitHubQuery(
-                name: draftName, text: draftText,
-                variables: [
-                    "id": .string(review.text), "after": after.map(GraphQLValue.string) ?? .null,
-                ])
-            let answer = try DraftRead.page(await github.read(query)).get()
-            if var whole = draft {
-                whole.comments += answer.draft.comments
-                draft = whole
-            } else {
-                draft = answer.draft
-            }
-            after = answer.next
-            if after == nil { break }
-            if page == pages { draft?.truncated = true }
-        }
-        guard let draft else { throw .badAnswer }
-        return draft
     }
 }

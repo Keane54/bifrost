@@ -10,7 +10,7 @@ import Testing
 
 private let head = ciCommit("a"), fix = ciCommit("f"), older = ciCommit("d")
 private let key = [JobID(11)!, JobID(12)!]
-private let taken: CIRound.SavedKey = (head: head, key: key, before: (older, [JobID(9)!]))
+private let taken = CISavedKey(head: head, key: key, before: (older, [JobID(9)!]))
 
 private func change(_ commit: CommitID = fix) -> HeldChange {
     HeldChange(
@@ -59,32 +59,33 @@ struct CIRoundEndTests {
         var state = running(question("Yes."), fixes: 1)
         state.waiting = WaitsForYou(reason: "An old reason.")
         let mark = CIMark(chain: [head, fix], fixes: 1, handledHead: head, handled: key)
-        #expect(ended(.pushed(fix), from: state).ci == mark)
+        expectEqual(ended(.pushed(fix), from: state).ci, mark)
         #expect(ended(.pushed(fix), from: state).waiting == nil)
         // One that joined already, as after a restart, isn't in there twice.
         state.ci?.chain = [head, fix]
-        #expect(ended(.pushed(fix), from: state).ci == mark)
+        expectEqual(ended(.pushed(fix), from: state).ci, mark)
         // A question that nobody answered stays.
-        #expect(ended(.pushed(fix), from: running(question())).ci?.question == question())
+        expectEqual(ended(.pushed(fix), from: running(question())).ci?.question, question())
     }
 
     @Test func aRerunEndsOnlyTheAnsweredQuestion() {
-        #expect(ended(.retried).ci == running().ci)
-        #expect(ended(.retried, from: running(question())).ci == running(question()).ci)
+        expectEqual(ended(.retried).ci, running().ci)
+        expectEqual(ended(.retried, from: running(question())).ci, running(question()).ci)
     }
 
     @Test func aQuestionTakesThePlaceOfTheOldOne() {
         var mark = running().ci
         mark?.question = asks("Is the disk full?", byClaude: true)
-        #expect(ended(.asked("Is the disk full?")).ci == mark)
+        expectEqual(ended(.asked("Is the disk full?")).ci, mark)
     }
 
     // With no session the failure still counts as taken, so Bifrost asks once.
     @Test func aRoundWithNoTurnAsksOnce() {
         let spent = CIMark(chain: [head], fixes: 2, retries: 1)
         let state = ended(.noTurn(spent, key: key, text: "Two fixes didn't do it."))
-        #expect(
-            state.ci == CIMark(
+        expectEqual(
+            state.ci,
+            CIMark(
                 chain: [head], fixes: 2, retries: 1, handledHead: head, handled: key,
                 question: asks("Two fixes didn't do it.")))
     }
@@ -94,20 +95,20 @@ struct CIRoundEndTests {
         var mark = running(question("Yes.")).ci
         mark?.handledHead = older
         mark?.handled = [JobID(9)!]
-        #expect(ended(.quiet(taken)).ci == mark)
-        #expect(ended(.quiet(taken, begun: fix)).ci?.chain == [head, fix])
+        expectEqual(ended(.quiet(taken)).ci, mark)
+        expectEqual(ended(.quiet(taken, begun: fix)).ci?.chain, [head, fix])
         let waits = WaitsForYou(reason: "Your changes.", files: ["a.txt"])
-        #expect(ended(.forYou(taken, waits)).ci == mark)
-        #expect(ended(.forYou(taken, waits)).waiting == waits)
+        expectEqual(ended(.forYou(taken, waits)).ci, mark)
+        expectEqual(ended(.forYou(taken, waits)).waiting, waits)
         // Another round took another failure since, so its key stays.
         var later = running()
         later.ci?.handled = [JobID(21)!]
-        #expect(ended(.quiet(taken), from: later).ci == later.ci)
+        expectEqual(ended(.quiet(taken), from: later).ci, later.ci)
         // A re-run that was saved and never went isn't one to wait for.
         var saved = running()
         saved.ci?.retrying = head
         #expect(ended(.quiet(taken, unsentRerun: head), from: saved).ci?.retrying == nil)
-        #expect(ended(.quiet(taken), from: saved).ci?.retrying == head)
+        expectEqual(ended(.quiet(taken), from: saved).ci?.retrying, head)
     }
 
     // The reason goes to the card, never to the row's error, and what the user typed isn't lost.
@@ -115,25 +116,31 @@ struct CIRoundEndTests {
         let stop = CIStop.session(.timeout)
         let typed = CIQuestion.Answered(text: "Is it down?", byClaude: true, answer: "Yes.")
         let state = ended(.failed(stop, mayBeThere: nil, unread: nil))
-        #expect(state.ci?.question == asks(stop.question, step: stop.step, answered: typed))
+        expectEqual(state.ci?.question, asks(stop.question, step: stop.step, answered: typed))
         #expect(state.ci?.handled == key && state.lastError == nil)
-        #expect(ended(.failed(stop, mayBeThere: fix, unread: nil)).ci?.chain == [head, fix])
+        expectEqual(ended(.failed(stop, mayBeThere: fix, unread: nil)).ci?.chain, [head, fix])
+        // The row waits for no re-run that didn't go.
+        var saved = running()
+        saved.ci?.retrying = head
+        let rerun = CIStop.rerun(.refused("No."))
+        let refused = ended(.failed(rerun, mayBeThere: nil, unread: nil), from: saved).ci
+        #expect(refused?.retrying == nil && refused?.question != nil)
         // A branch that moved asks nothing.
         let moved = CIStop.push(.moved)
         #expect(ended(.failed(moved, mayBeThere: nil, unread: nil)).ci?.question == nil)
         let open = running(question())
-        #expect(
-            ended(.failed(moved, mayBeThere: nil, unread: nil), from: open).ci?.question
-                == question())
+        expectEqual(
+            ended(.failed(moved, mayBeThere: nil, unread: nil), from: open).ci?.question,
+            question())
     }
 
     // The question keeps a finished fix that git can't read, until a round has it in hand.
     @Test func aFixGitCantReadStaysInTheQuestion() {
         let state = ended(.failed(.unread("bad object"), mayBeThere: nil, unread: fix))
         #expect(state.ci?.question?.fix == fix && state.ci?.question?.step == nil)
-        #expect(state.ci?.chain == [head, fix])
+        expectEqual(state.ci?.chain, [head, fix])
         let kept = question(fix: fix)
-        #expect(ended(.stillUnread(kept), from: running(kept)).ci?.question == kept)
+        expectEqual(ended(.stillUnread(kept), from: running(kept)).ci?.question, kept)
         #expect(ended(.retried, from: running(kept)).ci?.question == nil)
     }
 
@@ -159,16 +166,17 @@ struct CIRoundEndTests {
         var state = running(question("Yes."))
         state.waiting = WaitsForYou(reason: "An old reason.")
         state = kept(.waiting(app), from: state)
-        #expect(state.ci == CIMark(chain: [head], fixes: 1, handledHead: head, handled: key))
+        expectEqual(state.ci, CIMark(chain: [head], fixes: 1, handledHead: head, handled: key))
         let card = state.questions[CIHold.item]
         #expect(card?.ask == .change(change()) && card?.checks == .passed && card?.text == "Why.")
         #expect(card?.line == ProposalTexts.ciHeld(app, and: nil) && card?.outOfDate == false)
-        #expect(kept(.waiting(app), from: running(fixes: 1), counted: true).ci?.fixes == 1)
+        expectEqual(kept(.waiting(app), from: running(fixes: 1), counted: true).ci?.fixes, 1)
         // The newest fix takes the card, which says that another one went.
         var before = running()
         before.questions[CIHold.item] = CIHold.unused(change(older), summary: "Old.", at: Rows.now)
         let replaced = kept(.waiting(app), from: before).questions[CIHold.item]
-        #expect(replaced?.ask == .change(change()) && replaced?.line != card?.line)
+        expectEqual(replaced?.ask, .change(change()))
+        expectEqual(replaced?.line, ProposalTexts.replacingUnused(card?.line))
         // No round, so nothing to keep it for.
         var none = PRState()
         let made = CIRoundRule.MadeFix(
@@ -176,7 +184,7 @@ struct CIRoundEndTests {
         let keeps = none.keepCIFix(
             change(), made, as: .unused(.passed), jobs: [], taken: nil, at: Rows.now)
         #expect(!keeps)
-        #expect(none == PRState())
+        expectEqual(none, PRState())
     }
 
     // A fix that may have been on the branch is in the chain, so nothing makes it again when
@@ -190,14 +198,14 @@ struct CIRoundEndTests {
         ]
         for (way, counted, joins) in ways {
             let state = kept(way, counted: counted)
-            #expect(state.ci?.chain == (joins ? [head, fix] : [head]), "\(way)")
-            #expect(state.questions[CIHold.item]?.outOfDate == (way == .unused(.moved)), "\(way)")
+            expectEqual(state.ci?.chain, (joins ? [head, fix] : [head]), "\(way)")
+            expectEqual(state.questions[CIHold.item]?.outOfDate, (way == .unused(.moved)), "\(way)")
             #expect(state.ci?.question == nil && state.ci?.handled == key, "\(way)")
         }
         let asked = kept(.maybePushed(question: "Bifrost can't read it."), counted: true)
-        #expect(asked.ci?.question?.text == "Bifrost can't read it.")
+        expectEqual(asked.ci?.question?.text, "Bifrost can't read it.")
         // A closed PR can open again with the same failure, which gets a round then.
-        #expect(kept(.unused(.closed)).ci?.handledHead == older)
+        expectEqual(kept(.unused(.closed)).ci?.handledHead, older)
     }
 
     // MARK: - The clicks
@@ -238,19 +246,19 @@ struct CIRoundEndTests {
             CIMark(chain: [head], fixes: 1, retrying: head, question: question)
                 .afterPass(on: head.hex, roundWaits: roundWaits)
         }
-        #expect(after(question()) == CIMark(chain: [head], fixes: 1))
+        expectEqual(after(question()), CIMark(chain: [head], fixes: 1))
         #expect(after(question("Yes.")).question == nil)
-        #expect(after(question("Yes."), roundWaits: true).question?.answer == "Yes.")
-        #expect(after(question(fix: fix)).question?.fix == fix)
+        expectEqual(after(question("Yes."), roundWaits: true).question?.answer, "Yes.")
+        expectEqual(after(question(fix: fix)).question?.fix, fix)
         let elsewhere = CIMark(chain: [head], retrying: older, question: question(on: older))
-        #expect(elsewhere.afterPass(on: head.hex, roundWaits: false) == elsewhere)
+        expectEqual(elsewhere.afterPass(on: head.hex, roundWaits: false), elsewhere)
     }
 
     @Test func whatAStartMakesOfARoundThatWasCutOff() {
         func start(
             _ phase: RoundPhase, fix: CommitID? = nil, stopped: Bool = false,
             at head: CommitID? = head
-        ) -> (PRState.CITakeOver, PRState) {
+        ) -> (PRState.TakeOver, PRState) {
             var state = running(question("Yes."))
             state.ci?.retrying = head
             let round = ActiveRound(
@@ -266,17 +274,53 @@ struct CIRoundEndTests {
         // A re-run that may have gone never goes again.
         let (over, posting) = start(.posting)
         #expect(over == .over && posting.round == nil && posting.ci?.retrying == nil)
-        #expect(posting.ci?.question?.text == CIStop.unknownRerun.question)
+        expectEqual(posting.ci?.question?.text, CIStop.unknownRerun.question)
         for phase in [RoundPhase.preparing, .running] {
             let (over, stopped) = start(phase, stopped: true)
             #expect(over == .over && stopped.round == nil && stopped.lastError == nil)
-            #expect(stopped.ci?.question?.text == CIStop.session(.stopped).question)
-            #expect(stopped.ci?.question?.answered?.answer == "Yes.")
+            expectEqual(stopped.ci?.question?.text, CIStop.session(.stopped).question)
+            expectEqual(stopped.ci?.question?.answered?.answer, "Yes.")
         }
-        #expect(start(.preparing, stopped: true, at: nil).1.ci?.question == question("Yes."))
+        expectEqual(start(.preparing, stopped: true, at: nil).1.ci?.question, question("Yes."))
     }
 
-    // MARK: - The held fix at a poll and at Ask for changes
+    // MARK: - An Apply that Bifrost ended in the middle of
+
+    // The fix goes back to its card, which says what's known now, and one whose push had begun is
+    // in the chain, as GitHub may have it.
+    @Test func aKeptApplyThatComesBackSaysWhatsKnown() {
+        let app = CIHoldReason.notTestsOnly(first: "src/app.ts", others: 0)
+        let rows: [(PostState, CIHoldReason?, looked: Bool, says: [CIHoldReason], joins: Bool)] = [
+            (.todo, .running, true, [.running], false), (.todo, nil, false, [.cantTell], false),
+            (.sending, nil, true, [.notOnBranch], true),
+            (.sending, nil, false, [.maybePushed], true),
+            (.sending, .running, true, [.notOnBranch, .running], true),
+        ]
+        for (push, why, looked, says, joins) in rows {
+            let name: Comment = "\(push), \(says)"
+            var state = PRState()
+            state.ci = CIMark(chain: [head], fixes: 1)
+            let card = CIHold.question(change(), why: app, summary: "Why.", at: Rows.at(-5))
+            state.questions[CIHold.item] = card
+            state.outbox = Outbox(
+                headSHA: head, mergeBase: head, startedAt: Rows.at(-2),
+                seen: [CIHold.item: Rows.at(-5)],
+                posts: [
+                    OutboxPost(
+                        id: OutboxRules.pushID, state: push,
+                        write: .push(commit: fix, signed: false))
+                ], applying: true)
+            let said = CIHold.takeBack(&state, why: why, looked: looked)
+            expectEqual(said, says, name)
+            #expect(state.outbox == nil, name)
+            let line = says.reduce(card.line) { ProposalTexts.ciHeld($0, now: $1) }
+            #expect(line != card.line, name)
+            expectEqual(state.questions[CIHold.item]?.line, line, name)
+            expectEqual(state.ci, CIMark(chain: joins ? [head, fix] : [head], fixes: 1), name)
+        }
+    }
+
+    // MARK: - The held fix at a poll and at Revise
 
     @Test func whatAPollMeansForAHeldFix() throws {
         func polled(
@@ -293,26 +337,26 @@ struct CIRoundEndTests {
         }
         let passed = ciChecks(.passed, ciJob(11)), other = ciCommit("c")
         #expect(try polled() == .nothing && polled(passed) == .outOfDate)
-        #expect(try polled(at: other) == .outOfDate)
-        #expect(try polled(at: other, mayBeThere: true) == .look)
-        #expect(try polled(passed, mayBeThere: true) == .outOfDate)
+        try expectEqual(polled(at: other), .outOfDate)
+        try expectEqual(polled(at: other, mayBeThere: true), .look)
+        try expectEqual(polled(passed, mayBeThere: true), .outOfDate)
         #expect(try polled(at: fix) == .landed(fix) && polled(at: fix, old: true) == .landed(fix))
-        #expect(try polled(passed, old: true) == .nothing)
+        try expectEqual(polled(passed, old: true), .nothing)
         for now in [fix, other] {
-            #expect(try polled(passed, at: now, applying: [CIHold.item]) == .nothing)
+            try expectEqual(polled(passed, at: now, applying: [CIHold.item]), .nothing)
         }
         let pull = try Rows.pull("owner-a/repo-a#1")
-        #expect(CIHold.polled(pull, PRState(), applying: []) == .nothing)
+        expectEqual(CIHold.polled(pull, PRState(), applying: []), .nothing)
     }
 
     @Test func aFixIsOnlyRedoneWhileItsHeadFails() {
         func answer(_ read: HeadRead?) -> CIHold.SendBack { CIHold.sendBack(read, base: head) }
         #expect(answer(ciRead()) == .redo && answer(nil) == .say(.cantTell))
-        #expect(answer(ciRead(ciChecks(.failing, ciJob(21)))) == .redo)
-        #expect(answer(ciRead { $0.head = older }) == .outOfDate)
-        #expect(answer(ciRead(ciChecks(.passed, ciJob(11)))) == .outOfDate)
-        #expect(answer(ciRead(ciChecks(.running, ciJob(11)))) == .say(.running))
-        #expect(answer(ciRead(ciChecks(.unread, ciJob(11)))) == .say(.cantTell))
-        #expect(answer(ciRead(ciChecks(.failing, ciJob(11, .passed)))) == .say(.cantTell))
+        expectEqual(answer(ciRead(ciChecks(.failing, ciJob(21)))), .redo)
+        expectEqual(answer(ciRead { $0.head = older }), .outOfDate)
+        expectEqual(answer(ciRead(ciChecks(.passed, ciJob(11)))), .outOfDate)
+        expectEqual(answer(ciRead(ciChecks(.running, ciJob(11)))), .say(.running))
+        expectEqual(answer(ciRead(ciChecks(.unread, ciJob(11)))), .say(.cantTell))
+        expectEqual(answer(ciRead(ciChecks(.failing, ciJob(11, .passed)))), .say(.cantTell))
     }
 }

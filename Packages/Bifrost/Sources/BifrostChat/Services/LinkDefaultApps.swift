@@ -65,12 +65,19 @@ package final class OpenerLookup: Sendable {
 extension LinkRules {
     // The action of the text of a link, from the facts of the file and the app that opens it.
     // Launch Services has a time limit (openerTimeLimit on clock): with no answer in that time,
-    // Finder shows the file. The read of the file facts has no time limit. The reads can wait,
-    // so this runs off the main actor.
+    // Finder shows the file. The read of the file facts has the same limit, and a file whose drive
+    // gives no answer does nothing. That read can hang, so it holds a thread of the blocking
+    // executor and never one of the shared threads. A test gives a read that hangs, and its clock.
     @concurrent package static func action(
-        forLink link: String, localHost: String, lookup: OpenerLookup, clock: any Clock<Duration>
+        forLink link: String, localHost: String, lookup: OpenerLookup, clock: any Clock<Duration>,
+        readClock: any Clock<Duration> = ContinuousClock(),
+        facts: @escaping @Sendable (String) -> FileFacts? = { FileFacts(atPath: $0) }
     ) async -> LinkAction {
-        switch check(target(link, localHost: localHost), facts: FileFacts.init(atPath:)) {
+        let target = target(link, localHost: localHost)
+        let first = await BlockingExecutor.run(
+            within: openerTimeLimit, on: readClock, else: .done(.nothing)
+        ) { check(target, facts: facts) }
+        switch first {
         case .done(let action):
             return action
         case .askOpener(let file):

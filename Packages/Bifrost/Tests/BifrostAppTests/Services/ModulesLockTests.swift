@@ -8,8 +8,8 @@ import Testing
 @testable import BifrostFoundation
 
 // The lock over the modules' files, on test folders. A second take in this process is refused as
-// another copy's is, and OtherCopy is a real one in a process of its own. ShellTests has what a
-// copy that's refused opens, which is nothing.
+// another copy's is, and OtherCopy is a real one in a process of its own. ShellModulesTests has
+// what a copy that's refused opens, which is nothing.
 @MainActor
 @Suite("the modules' lock", .serialized, .testTimeLimit, .tags(.realProcess))
 struct ModulesLockTests {
@@ -42,7 +42,7 @@ struct ModulesLockTests {
             return end.ended
         }
         await #expect(throws: FileLock.Failure.held) { try await taking.value.get() }
-        #expect(clock.now.offset == .seconds(4))
+        expectEqual(clock.now.offset, .seconds(4))
         held.release()
     }
 
@@ -85,13 +85,13 @@ struct ModulesLockTests {
                 return
             }
             #expect(failure.message.contains(folder.appending("Modules")))
-            #expect(
-                HostProblem(error).text
-                    == "Modules are off, because Bifrost couldn't check whether another copy is "
+            expectEqual(
+                HostProblem(error).text,
+                "Modules are off, because Bifrost couldn't check whether another copy is "
                     + "running them. Quit any other copy, then open this one again. "
                     + failure.message)
         }
-        #expect(clock.sleeperCount == 0)
+        expectEqual(clock.sleeperCount, 0)
         #expect(
             try FileManager.default.contentsOfDirectory(atPath: folder.appending("elsewhere"))
                 .isEmpty)

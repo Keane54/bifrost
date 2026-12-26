@@ -18,8 +18,8 @@ struct TimerSlotTests {
         await clock.waitForSleepers(1)
         clock.advance(by: .milliseconds(499))
         // The timer still sleeps, so its action did not run.
-        #expect(clock.sleeperCount == 1)
-        #expect(fired == 0)
+        expectEqual(clock.sleeperCount, 1)
+        expectEqual(fired, 0)
         clock.advance(by: .milliseconds(1))
         await waitUntil { fired == 1 }
         #expect(!slot.isRunning)
@@ -39,7 +39,7 @@ struct TimerSlotTests {
         await clock.waitForSleepers(1)
         clock.advance(by: .milliseconds(300))
         await first?.value
-        #expect(clock.sleeperCount == 1)
+        expectEqual(clock.sleeperCount, 1)
         #expect(fired.isEmpty)
         clock.advance(by: .milliseconds(200))
         await waitUntil { fired == ["second"] }
@@ -56,7 +56,7 @@ struct TimerSlotTests {
         #expect(!slot.isRunning)
         clock.advance(by: .seconds(1))
         await task?.value
-        #expect(fired == 0)
+        expectEqual(fired, 0)
     }
 
     // Carried item 4: the sleep of a timer ended (the clock woke it), and the timer stopped
@@ -109,7 +109,7 @@ struct TimerSlotTests {
             clock.advance(by: .milliseconds(10))
             await task?.value
         }
-        #expect(fired == 3)
+        expectEqual(fired, 3)
         #expect(!slot.isRunning)
     }
 }

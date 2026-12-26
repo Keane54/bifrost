@@ -114,27 +114,28 @@ struct LinksServiceTests {
         rig.service.open(.web(allowed), module: entry)
         rig.service.open(message, module: entry)
         rig.service.open(.web(other), module: entry)
-        #expect(rig.asked?.url == other)
+        expectEqual(rig.asked?.url, other)
         rig.desk.answerLink(false, item: try #require(rig.desk.current?.id))
         rig.service.open(.web(held), module: entry)
-        #expect(rig.desk.current?.kind == .linkRefused(moduleName: "Demo"))
+        expectEqual(rig.desk.current?.kind, .linkRefused(moduleName: "Demo"))
         await rig.service.waitForBrowser()
         let stamp = SlackFixtures.ts(5).filter { $0 != "." }
-        #expect(
-            rig.calls.opened.values.map(\.absoluteString) == [
+        expectEqual(
+            rig.calls.opened.values.map(\.absoluteString),
+            [
                 "https://example.com/a",
                 "\(SlackFixtures.teamURL)archives/\(SlackFixtures.channel)/p\(stamp)",
             ])
         // Sorted rather than a set, so a line written twice fails.
-        #expect(
-            rig.lines.sorted()
-                == [
-                    "demo: opened a link to example.com.",
-                    "demo: opened a Slack message in \(SlackFixtures.channel).",
-                    "demo: asked to open a link to other.example.",
-                    "demo: a link to example.com wasn't opened, as it held what looks like a "
-                        + "secret.",
-                ].sorted())
+        expectEqual(
+            rig.lines.sorted(),
+            [
+                "demo: opened a link to example.com.",
+                "demo: opened a Slack message in \(SlackFixtures.channel).",
+                "demo: asked to open a link to other.example.",
+                "demo: a link to example.com wasn't opened, as it held what looks like a "
+                    + "secret.",
+            ].sorted())
     }
 
     // The user's Open link in a confirm that went up while the module held open-links opens
@@ -151,19 +152,19 @@ struct LinksServiceTests {
         for (name, change) in changes {
             let rig = Rig()
             rig.service.open(.web(link), module: entry)
-            #expect(
-                rig.asked
-                    == LinkAsk(module: "demo", moduleName: "Demo", source: entry.source, url: link))
+            expectEqual(
+                rig.asked,
+                LinkAsk(module: "demo", moduleName: "Demo", source: entry.source, url: link))
             change(rig.switches)
             rig.desk.answerLink(true, item: try #require(rig.desk.current?.id))
             await rig.service.waitForBrowser()
             #expect(rig.desk.current == nil, "\(name)")
             if name == "nothing" {
-                #expect(rig.calls.opened.values == [link])
-                #expect(rig.lines == [asked, "demo: opened a link to other.example."])
+                expectEqual(rig.calls.opened.values, [link])
+                expectEqual(rig.lines, [asked, "demo: opened a link to other.example."])
             } else {
                 #expect(rig.calls.opened.values.isEmpty, "\(name)")
-                #expect(rig.lines == [asked], "\(name)")
+                expectEqual(rig.lines, [asked], "\(name)")
             }
         }
     }
@@ -188,7 +189,7 @@ struct LinksServiceTests {
             rig.core.linksService.open(.web(link), module: demo)
         }
         #expect(await waitUntil { rig.links.opened.values.count == 2 })
-        #expect(rig.links.opened.values == links)
+        expectEqual(rig.links.opened.values, links)
         #expect(rig.core.desk.current == nil)
         #expect(
             await waitUntil {
@@ -218,8 +219,8 @@ struct LinksServiceTests {
             rig.core.linksService.open(.web(link), module: module)
             let want = LinkAsk(
                 module: module.id, moduleName: "Demo", source: module.source, url: link)
-            #expect(rig.core.desk.current?.kind == .link(want))
-            #expect(rig.links.opened.values == opened)
+            expectEqual(rig.core.desk.current?.kind, .link(want))
+            expectEqual(rig.links.opened.values, opened)
             rig.core.desk.answerLink(true, item: try #require(rig.core.desk.current?.id))
             opened.append(link)
             #expect(await waitUntil { rig.links.opened.values == opened })
@@ -275,7 +276,7 @@ struct LinksServiceTests {
         #expect(rig.core.desk.current == nil)
         await rig.core.waitForWrites()
         #expect(rig.links.opened.values.isEmpty)
-        #expect(linkLines(rig.lines) == ["demo: asked to open a link to other.example."])
+        expectEqual(linkLines(rig.lines), ["demo: asked to open a link to other.example."])
     }
 
     // A Reload whose manifest no longer asks for open-links takes the module's waiting link
@@ -302,10 +303,10 @@ struct LinksServiceTests {
         rig.list(narrower)
         rig.core.allow(narrower)
         #expect(rig.core.desk.current?.id != confirm.id)
-        #expect(rig.core.desk.held == 1)
+        expectEqual(rig.core.desk.held, 1)
         rig.core.desk.answerLink(true, item: confirm.id)
         rig.core.desk.answer(false, item: try #require(rig.core.desk.current?.id))
-        #expect(await ended(other) == false)
+        await expectEqual(ended(other), false)
         await rig.core.linksService.waitForBrowser()
         #expect(rig.links.opened.values.isEmpty)
         #expect(!rig.core.record("demo").grants.allowed.contains(.openLinks))
@@ -326,13 +327,14 @@ struct LinksServiceTests {
         let token = "ghp_" + String(repeating: "a1B2", count: 9)
         for text in ["https://example.com/?t=\(token)", "https://example.com/?k=\(own)"] {
             rig.core.linksService.open(.web(try #require(LinkRule.web(text))), module: demo)
-            #expect(rig.core.desk.current?.kind == .linkRefused(moduleName: "Demo"))
+            expectEqual(rig.core.desk.current?.kind, .linkRefused(moduleName: "Demo"))
             rig.core.desk.answerLink(true, item: try #require(rig.core.desk.current?.id))
         }
         await rig.core.waitForWrites()
         #expect(rig.links.opened.values.isEmpty)
-        #expect(
-            linkLines(rig.lines) == [
+        expectEqual(
+            linkLines(rig.lines),
+            [
                 "demo: a link to example.com wasn't opened, as it held what looks like a secret."
             ])
         #expect(rig.lines.values.allSatisfy { !$0.contains(token) && !$0.contains(own) })
@@ -352,12 +354,12 @@ struct LinksServiceTests {
         rig.core.linksService.open(.web(link), module: demo)
         rig.links.secretList.set(["bifrost-new-secret-1"])
         rig.core.desk.answerLink(true, item: try #require(rig.core.desk.current?.id))
-        #expect(rig.core.desk.current?.kind == .linkRefused(moduleName: "Demo"))
+        expectEqual(rig.core.desk.current?.kind, .linkRefused(moduleName: "Demo"))
         rig.core.desk.answerLink(true, item: try #require(rig.core.desk.current?.id))
 
         rig.links.secretList.set([])
         rig.core.linksService.open(.web(link), module: demo)
-        rig.core.listed = { _ in nil }
+        rig.core.lists.list([])
         rig.core.desk.answerLink(true, item: try #require(rig.core.desk.current?.id))
         #expect(rig.core.desk.current == nil)
         await rig.core.waitForWrites()
@@ -382,14 +384,14 @@ struct LinksServiceTests {
         let busy = try #require(rig.core.desk.current)
         rig.core.linksService.open(
             .web(try #require(LinkRule.web("https://other.example/"))), module: demo)
-        #expect(rig.core.desk.current == busy)
-        #expect(rig.core.desk.held == 1)
+        expectEqual(rig.core.desk.current, busy)
+        expectEqual(rig.core.desk.held, 1)
         let allowed = try #require(LinkRule.web("https://example.com/"))
         rig.core.linksService.open(.web(allowed), module: demo)
         #expect(await waitUntil { rig.links.opened.values == [allowed] })
         #expect(await waitUntil { linkLines(rig.lines) == ["demo: opened a link to example.com."] })
         rig.core.desk.answer(false, item: busy.id)
-        #expect(await ended(waiting) == false)
+        await expectEqual(ended(waiting), false)
     }
 
     // A link to a Slack message opens straight away, built by Heimdall from the workspace's own
@@ -407,8 +409,9 @@ struct LinksServiceTests {
         bed.core.linksService.open(reply, module: bed.demo)
         #expect(await waitUntil { rig.links.opened.values.count == 2 })
         let stamp = { (n: Int) in ts(n).filter { $0 != "." } }
-        #expect(
-            rig.links.opened.values.map(\.absoluteString) == [
+        expectEqual(
+            rig.links.opened.values.map(\.absoluteString),
+            [
                 "\(SlackFixtures.teamURL)archives/\(channel)/p\(stamp(5))",
                 "\(SlackFixtures.teamURL)archives/\(channel)/p\(stamp(6))"
                     + "?thread_ts=\(ts(5))&cid=\(channel)",
@@ -488,7 +491,7 @@ struct LinksServiceTests {
             rig.core.desk.answerLink(false, item: try #require(rig.core.desk.current?.id))
         }
         await rig.core.linksService.waitForBrowser()
-        #expect(rig.links.opened.values.count == 2)
+        expectEqual(rig.links.opened.values.count, 2)
         // The ask and the refusal write theirs in the press's turn, and the open once the
         // browser has it.
         let lines = [
@@ -496,17 +499,17 @@ struct LinksServiceTests {
             "demo: a link to example.com wasn't opened, as it held what looks like a secret.",
             "demo: opened a link to example.com.",
         ]
-        #expect(linkLines(rig.lines) == lines)
+        expectEqual(linkLines(rig.lines), lines)
         rig.clock.advance(by: .seconds(61))
         rig.links.browserOpens = false
         rig.core.linksService.open(.web(open), module: demo)
         await rig.core.linksService.waitForBrowser()
-        #expect(rig.links.opened.values.count == 3)
-        #expect(linkLines(rig.lines) == lines)
+        expectEqual(rig.links.opened.values.count, 3)
+        expectEqual(linkLines(rig.lines), lines)
         rig.links.browserOpens = true
         rig.core.linksService.open(.web(open), module: demo)
         await rig.core.linksService.waitForBrowser()
-        #expect(linkLines(rig.lines) == lines + ["demo: opened a link to example.com."])
+        expectEqual(linkLines(rig.lines), lines + ["demo: opened a link to example.com."])
     }
 
     // The core's closures read its own state in the press's turn, so a module being removed opens
@@ -525,7 +528,7 @@ struct LinksServiceTests {
         let links = rig.core.linksService
         let forget = rig.core.startForget("demo")
         rig.core.allow(demo)
-        #expect(rig.core.record("demo").allowedHosts(in: demo.manifest) == ["example.com"])
+        expectEqual(rig.core.record("demo").allowedHosts(in: demo.manifest), ["example.com"])
         #expect(!links.canOpen(.web(allowed), module: demo))
         #expect(!links.canOpen(.web(other), module: demo))
         links.open(.web(allowed), module: demo)
@@ -578,13 +581,13 @@ struct LinksServiceTests {
         let other = try #require(LinkRule.web("https://other.example/"))
         let links = rig.core.linksService
         links.open(.web(other), module: demo)
-        rig.core.canAsk = { _ in false }
+        rig.core.lists.developerOn = false
         rig.core.desk.answerLink(true, item: try #require(rig.core.desk.current?.id))
         #expect(rig.core.desk.current == nil)
         await links.waitForBrowser()
         #expect(rig.links.opened.values.isEmpty)
 
-        rig.core.canAsk = { _ in true }
+        rig.core.lists.developerOn = true
         links.open(.web(other), module: demo)
         rig.core.desk.answerLink(true, item: try #require(rig.core.desk.current?.id))
         #expect(await waitUntil { rig.links.opened.values == [other] })

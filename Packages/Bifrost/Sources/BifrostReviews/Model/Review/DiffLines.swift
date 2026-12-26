@@ -1,7 +1,7 @@
 // The lines that a unified diff shows, for each file and each side (docs/behaviour/reviews.md,
 // "Review rounds"). GitHub refuses a whole pending review when one comment is on a line that the
 // diff does not show, so Bifrost checks each comment of Claude against the hunks of the diff of the
-// round first.
+// round first. The agent gets the diff with the place of each line written out (numbered).
 import Foundation
 
 // The lines of one hunk on each side, as closed ranges. A side with no lines has an empty range.
@@ -105,6 +105,47 @@ package enum DiffLines {
             }
         }
         return nil
+    }
+
+    // The diff for the agent, with "<path>:<R or L><number>| " before each line of code, so it
+    // never counts from the head of a hunk. The head says how many lines follow, so a line of code
+    // that begins with "---" or "@@" is still one. Bifrost itself only ever reads the plain diff.
+    package static func numbered(_ text: String) -> String {
+        var path = ""
+        // The next line of each side, and how many the hunk still has.
+        var (left, right) = (0, 0)
+        var (oldLeft, newLeft) = (0, 0)
+        return lines(text).map { line -> String in
+            guard oldLeft > 0 || newLeft > 0 else {
+                if let hunk = hunk(line) {
+                    (left, oldLeft) = (hunk.left?.lowerBound ?? 0, hunk.left?.count ?? 0)
+                    (right, newLeft) = (hunk.right?.lowerBound ?? 0, hunk.right?.count ?? 0)
+                } else if line.hasPrefix("diff --git ") {
+                    path = placeable(headerPath(line.dropFirst(11)))
+                } else if line.hasPrefix("+++ "), let new = markerPath(line.dropFirst(4)) {
+                    path = placeable(new)
+                }
+                return String(line)
+            }
+            let mark = line.utf8.first
+            if mark == UInt8(ascii: "\\") { return String(line) }
+            if mark == UInt8(ascii: "-") {
+                defer { (left, oldLeft) = (left + 1, oldLeft - 1) }
+                return "\(path):L\(left)| \(line)"
+            }
+            defer {
+                (right, newLeft) = (right + 1, newLeft - 1)
+                if mark != UInt8(ascii: "+") { (left, oldLeft) = (left + 1, oldLeft - 1) }
+            }
+            return "\(path):R\(right)| \(line)"
+        }.joined(separator: "\n")
+    }
+
+    // A path can hold a line break, and that would start a line of the diff.
+    private static func placeable(_ path: String) -> String {
+        path.unicodeScalars.map {
+            $0.properties.generalCategory == .control ? $0.escaped(asASCII: true) : String($0)
+        }.joined()
     }
 
     // MARK: - The parts of a line

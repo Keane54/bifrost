@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Synchronization
@@ -57,7 +56,7 @@ struct WorkReaderTests {
         settings.repos = [DailyRepo(path: shop.path)]
         let runner = CountingRunner()
         let reading = try await read(home, settings, runner: runner)
-        #expect(reading.pieces.map(\.commits) == [["Hold the basket"]])
+        expectEqual(reading.pieces.map(\.commits), [["Hold the basket"]])
         #expect(!runner.commands.isEmpty)
         #expect(runner.commands.allSatisfy { !$0.arguments.joined().contains("fern") })
         let asked = home.gh.commands.compactMap(\.input).map { String(decoding: $0, as: UTF8.self) }
@@ -65,9 +64,28 @@ struct WorkReaderTests {
         #expect(!asked[0].contains("fern"))
         #expect(!String(describing: reading).contains("ferns"))
         // GitHub didn't answer, so the draft goes on with what this Mac knows and says so.
-        #expect(reading.notices == [DailyNotice(.pullRequestsMissing)])
+        expectEqual(reading.notices, [DailyNotice(.pullRequestsMissing)])
         #expect(reading.pieces.first?.facts.merged.state != .yes)
-        #expect(home.events == [.reposRead, .pullRequestsMissing(.failed("HTTP 502"))])
+        expectEqual(home.events, [.reposRead, .pullRequestsMissing(.failed("HTTP 502"))])
+    }
+
+    // A repository that the login can't see is left out by GitHub without an error, so the draft
+    // has to say it.
+    @Test func aRepoThatGitHubLeavesOutIsNamed() async throws {
+        let answer = """
+            {"data":{"viewer":{"login":"me"},"mine":{"issueCount":0,"nodes":[]},
+            "given":{"issueCount":0,"nodes":[]},"r0":null}}
+            """
+        let home = try RunHome(ghResult: ExecResult(.exited(0), stdout: answer))
+        defer { home.finish() }
+        let shop = try ThrowawayRepo("shop", in: home.folder)
+        try shop.git("remote", "add", "origin", "https://github.com/example/shop.git")
+        try shop.commit("Hold the basket", at: day(1, 12))
+        var settings = settings()
+        settings.repos = [DailyRepo(path: shop.path)]
+        let reading = try await read(home, settings)
+        expectEqual(reading.notices, [DailyNotice(.pullRequestsMissing, detail: "example/shop")])
+        expectEqual(reading.notices.first?.text.contains("example/shop"), true)
     }
 
     // With merged PRs off, GitHub isn't asked. An area that's off keeps its repositories closed.
@@ -128,9 +146,9 @@ struct WorkReaderTests {
         var settings = boardSettings()
         settings.repos = [DailyRepo(path: shop.path)]
         let reading = try await read(home, settings)
-        #expect(reading.pieces.count == 1)
-        #expect(reading.notices == [DailyNotice(.boardMissing)])
-        #expect(home.events == [.reposRead, .boardMissing(.badResult)])
+        expectEqual(reading.pieces.count, 1)
+        expectEqual(reading.notices, [DailyNotice(.boardMissing)])
+        expectEqual(home.events, [.reposRead, .boardMissing(.badResult)])
     }
 
     // A repository that's gone is said once. With all of them gone, an empty day would be a lie.
@@ -143,7 +161,7 @@ struct WorkReaderTests {
         let gone = DailyRepo(path: "/nonexistent-bifrost-test/old-shop")
         settings.repos = [gone, DailyRepo(path: shop.path)]
         let reading = try await read(home, settings)
-        #expect(reading.notices == [DailyNotice(.repoMissing, detail: "old-shop")])
+        expectEqual(reading.notices, [DailyNotice(.repoMissing, detail: "old-shop")])
         #expect(reading.pieces.count == 1 && home.events == [.repoMissing("old-shop")])
         settings.repos = [gone]
         await #expect(throws: RunFailure.reposMissing) { try await read(home, settings) }
@@ -159,7 +177,7 @@ struct WorkReaderTests {
         try shop.git("worktree", "add", "-q", "-b", "other", tree)
         var settings = settings()
         settings.repos = [DailyRepo(path: shop.path), DailyRepo(path: tree)]
-        #expect(try await read(home, settings).pieces.count == 1)
+        try await expectEqual(read(home, settings).pieces.count, 1)
     }
 }
 

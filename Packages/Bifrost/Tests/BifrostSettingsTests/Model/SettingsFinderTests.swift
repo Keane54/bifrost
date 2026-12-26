@@ -1,5 +1,6 @@
 // The search of the new Settings (docs/behaviour/settings.md, "Finding a setting"). The first test
 // has the searches that found nothing, or the wrong row, in the old panel.
+import BifrostTestSupport
 import Testing
 
 @testable import BifrostKeyboard
@@ -40,6 +41,7 @@ struct SettingsFinderTests {
         ("ghostty", .general(.terminalApp)),
         ("notificatons", .general(.notifications)),
         ("disk space", .reviews(.savedCopies)),
+        ("user.email", .reviews(.identity)),
         ("opus", .reviews(.requestModel)),
         ("co-author", .reviews(.aiCoAuthor)),
         ("stop sending notifications", .general(.notifications)),
@@ -52,21 +54,28 @@ struct SettingsFinderTests {
         ("remove all clones", .reviews(.removeClones)),
     ])
     func whatSomebodyTypesFindsTheRow(query: String, row: SettingsRow) {
-        #expect(rows(query).first == row, "\(query) gave \(rows(query).prefix(4).map(\.name))")
+        expectEqual(rows(query).first, row, "\(query) gave \(rows(query).prefix(4).map(\.name))")
     }
 
     // The Event log isn't a setting, and it's still what "error" was after.
     @Test func whatLivesElsewhereIsFoundToo() {
         for query in ["error", "errors", "error history", "log"] {
-            #expect(results(query).first?.lead == .elsewhere(.eventLog), "\(query)")
+            expectEqual(results(query).first?.lead, .elsewhere(.eventLog), "\(query)")
         }
-        #expect(results("ram").first?.lead == .elsewhere(.performance))
-        #expect(results("event log").first?.place == "Elsewhere in Bifrost")
+        expectEqual(results("ram").first?.lead, .elsewhere(.performance))
+        expectEqual(results("event log").first?.place, "Elsewhere in Bifrost")
     }
 
     @Test func aWordForSeveralRowsFindsThemAll() {
         for query in ["review permissions", "automation", "trust"] {
             for row in [ReviewsSettingsRow.autoFix, .resolveConflicts, .pushMerges, .fixCI] {
+                #expect(rows(query).contains(.reviews(row)), "\(query), \(row)")
+            }
+        }
+        for query in ["huginn", "agent", "claude"] {
+            for row in [
+                ReviewsSettingsRow.requestModel, .reviewModel, .maxSessions, .ticketEdits, .folders,
+            ] {
                 #expect(rows(query).contains(.reviews(row)), "\(query), \(row)")
             }
         }
@@ -79,7 +88,7 @@ struct SettingsFinderTests {
             #expect(rows("colour").contains(.general(row)))
         }
         #expect(rows("jira").contains(.dailyUpdate(.source)))
-        #expect(results("standup").first?.target == SettingsTarget(SettingsPage.dailyUpdate))
+        expectEqual(results("standup").first?.target, SettingsTarget(SettingsPage.dailyUpdate))
     }
 
     // Every row comes up by its own name, wherever it is and whatever it's called.
@@ -103,13 +112,13 @@ struct SettingsFinderTests {
                 results(query).contains { $0.target?.row == .keys && $0.target?.item == slot },
                 "\(query)")
         }
-        #expect(results("take control").first?.place == "Keyboard › Sessions")
+        expectEqual(results("take control").first?.place, "Keyboard › Sessions")
         // Each key of an action finds it, also the one for a single key.
         #expect(results("⇧⌫").contains { $0.target?.item == "delete:mod" })
         let dictation = results("dictation")
         #expect(dictation.contains { $0.target?.item == KeySlot.dictation.text })
         // The name of the page alone brings the page, not its 84 keys.
-        #expect(results("keys").first?.target == SettingsTarget(SettingsPage.keyboard))
+        expectEqual(results("keys").first?.target, SettingsTarget(SettingsPage.keyboard))
         #expect(results("keys").filter { $0.target?.item != nil }.count < 10)
     }
 
@@ -122,21 +131,21 @@ struct SettingsFinderTests {
             modules: [Item(id: "stand-in", name: "Stand-in")],
             loaded: [Item(id: "half-built", name: "Half built")])
         let command = try #require(results("compact", in: entries).first)
-        #expect(command.target == SettingsTarget(SettingsRow.slash, item: "/compact"))
-        #expect(command.place == "Sessions › \(SettingsRow.slash.name)")
+        expectEqual(command.target, SettingsTarget(SettingsRow.slash, item: "/compact"))
+        expectEqual(command.place, "Sessions › \(SettingsRow.slash.name)")
         #expect(
             results("hand-over", in: entries).contains {
                 $0.target == SettingsTarget(SettingsRow.skills, item: "hand-over")
             })
         let module = results("stand-in", in: entries).first { $0.target?.item != nil }
-        #expect(module?.target == SettingsTarget(.modules(.installed), item: "stand-in"))
+        expectEqual(module?.target, SettingsTarget(.modules(.installed), item: "stand-in"))
         #expect(results("enabled", in: entries).contains { $0.target?.row == .live })
         // A module from a folder only shows with Developer mode on.
         #expect(!results("half built", in: entries).contains { $0.target?.item == "half-built" })
         settings.developerMode = true
         let developer = SettingsEntries.all(
             settings, loaded: [Item(id: "half-built", name: "Half built")])
-        #expect(results("half built", in: developer).first?.target?.item == "half-built")
+        expectEqual(results("half built", in: developer).first?.target?.item, "half-built")
     }
 
     @Test func aRowThatIsNotThereIsNotFound() {
@@ -162,17 +171,17 @@ struct SettingsFinderTests {
 
     @Test func aResultSaysWhereItLives() {
         let pause = results("pause time").first { $0.target?.row == .reviews(.pauseTime) }
-        #expect(pause?.place == "Pull requests › Review requests")
-        #expect(results("appearance").first?.place == "")
+        expectEqual(pause?.place, "Pull requests › Review requests")
+        expectEqual(results("appearance").first?.place, "")
     }
 
     @Test func noSearchAndNoMatchAreDifferent() {
         let entries = SettingsEntries.all(Settings())
         #expect(SettingsFinder.results("   ", in: entries) == nil)
-        #expect(SettingsFinder.results("xyzzy", in: entries) == [])
-        #expect(SettingsFinder.countText(nil, "") == "")
-        #expect(SettingsFinder.countText([], " xyzzy ") == #"No settings match "xyzzy"."#)
-        #expect(SettingsFinder.countText(Array(entries.prefix(1)), "a") == "1 result.")
-        #expect(SettingsFinder.countText(Array(entries.prefix(3)), "a") == "3 results.")
+        expectEqual(SettingsFinder.results("xyzzy", in: entries), [])
+        expectEqual(SettingsFinder.countText(nil, ""), "")
+        expectEqual(SettingsFinder.countText([], " xyzzy "), #"No settings match "xyzzy"."#)
+        expectEqual(SettingsFinder.countText(Array(entries.prefix(1)), "a"), "1 result.")
+        expectEqual(SettingsFinder.countText(Array(entries.prefix(3)), "a"), "3 results.")
     }
 }

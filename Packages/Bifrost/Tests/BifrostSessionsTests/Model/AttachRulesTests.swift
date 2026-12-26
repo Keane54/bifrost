@@ -32,8 +32,8 @@ struct ShortIDTests {
         ])
     func form(text: String, expected: Bool) {
         // A String value, not a literal: the test support makes a literal a ShortID at once.
-        #expect((ShortID(text) != nil) == expected)
-        #expect(ShortID(text)?.text == (expected ? text : nil))
+        expectEqual((ShortID(text) != nil), expected)
+        expectEqual(ShortID(text)?.text, (expected ? text : nil))
     }
 
     // A short ID is the only argument of claude attach after "attach". An id of claude agents
@@ -48,7 +48,7 @@ struct ShortIDTests {
         registry.applyAgents(list.entries, sampledAt: 1)
         let item = registry.rows().first
         #expect(item?.shortId == nil)
-        #expect(AttachRules.target(item, loaded: true) == .refused(.waitingForID))
+        expectEqual(AttachRules.target(item, loaded: true), .refused(.waitingForID))
     }
 }
 
@@ -59,18 +59,16 @@ struct AttachCheckTests {
         row(sessionId: sessionT, shortId: "ef567890"),
     ]
 
-    @Test func aChatAttachesToItsOwnSessionInTheFolderOfTheRow() throws {
+    @Test func aChatAttachesToItsOwnSession() throws {
         let checked = try AttachRules.check(rows, view: .chat(sessionID), shortId: "abcd1234")
-        #expect(checked.view == .chat(sessionID))
-        #expect(checked.shortId == "abcd1234")
-        #expect(checked.directory == "/p")
+        expectEqual(checked.view, .chat(sessionID))
+        expectEqual(checked.shortId, "abcd1234")
     }
 
-    // The hidden attach of the session input opens in the root folder.
-    @Test func theHiddenAttachOfTheSessionInputOpensInTheRootFolder() throws {
+    @Test func theHiddenAttachOfTheSessionInputIsForItsSession() throws {
         let checked = try AttachRules.check(rows, view: .input(sessionS), shortId: "abcd1234")
-        #expect(checked.view == .input(sessionS))
-        #expect(checked.directory == "/")
+        expectEqual(checked.view, .input(sessionS))
+        expectEqual(checked.shortId, "abcd1234")
     }
 
     @Test func theShortIDOfAnotherSessionIsRefused() {
@@ -110,7 +108,7 @@ struct AttachCheckTests {
         for state in [SessionState.idle, .working, .needsYou, .error] {
             let item = row(sessionId: sessionS, cwd: "/wt/a", state: state)
             let checked = try AttachRules.check([item], view: .chat(sessionID), shortId: "aaaaaaaa")
-            #expect(checked.directory == "/wt/a")
+            expectEqual(checked.shortId, "aaaaaaaa")
         }
         let parked = row(sessionId: sessionS, state: .parked)
         #expect(throws: AttachRefusal.notOwnedAttach) {
@@ -118,60 +116,39 @@ struct AttachCheckTests {
         }
     }
 
-    @Test("a row without a cwd attaches in the root folder")
-    func theRootFolder() throws {
-        let item = row(sessionId: sessionS, cwd: "")
-        let checked = try AttachRules.check([item], view: .chat(sessionID), shortId: "aaaaaaaa")
-        #expect(checked.directory == "/")
-    }
-
-    // The folder of a PR session holds the files of the PR's author, and claude attach runs with no
-    // --restricted, so a chat of one never attaches there. Any other session keeps its own folder.
-    @Test func aPRSessionAttachesInTheRootFolder() throws {
-        for (prSession, folder) in [(true, "/"), (false, "/wt/7")] {
-            let item = row(sessionId: sessionS, cwd: "/wt/7", prSession: prSession)
-            let checked = try AttachRules.check([item], view: .chat(sessionID), shortId: "aaaaaaaa")
-            #expect(checked.directory == folder)
-            #expect(
-                AttachRules.target(item, loaded: true)
-                    == .ready(shortId: "aaaaaaaa", directory: folder))
-        }
-    }
 }
 
 @Suite("the attach target of a chat window")
 struct AttachTargetTests {
     @Test func aWindowWaitsForTheList() {
-        #expect(AttachRules.target(nil, loaded: false) == .refused(.waitingForList))
+        expectEqual(AttachRules.target(nil, loaded: false), .refused(.waitingForList))
     }
 
     @Test("each row that cannot attach gives its own reason")
     func theReasons() {
         let fail = { (row: SessionRow?) in AttachRules.target(row, loaded: true) }
-        #expect(fail(nil) == .refused(.gone))
-        #expect(fail(row(sessionId: "x", kind: .external)) == .refused(.external))
-        #expect(fail(row(sessionId: "x", state: .parked)) == .refused(.parked))
-        #expect(fail(row(sessionId: "x", shortId: nil)) == .refused(.waitingForID))
+        expectEqual(fail(nil), .refused(.gone))
+        expectEqual(fail(row(sessionId: "x", kind: .external)), .refused(.external))
+        expectEqual(fail(row(sessionId: "x", state: .parked)), .refused(.parked))
+        expectEqual(fail(row(sessionId: "x", shortId: nil)), .refused(.waitingForID))
     }
 
-    @Test func theShortIDAndTheFolderOfTheRow() {
+    @Test func theShortIDOfTheRow() {
         let ready = AttachRules.target(row(sessionId: "x", cwd: "/p"), loaded: true)
-        #expect(ready == .ready(shortId: "aaaaaaaa", directory: "/p"))
-        let root = AttachRules.target(row(sessionId: "x", cwd: ""), loaded: true)
-        #expect(root == .ready(shortId: "aaaaaaaa", directory: "/"))
+        expectEqual(ready, .ready(shortId: "aaaaaaaa"))
     }
 
     // A chat window shows these texts.
     @Test func theTextsOfTheReasons() {
-        #expect(AttachRefusal.waitingForList.message == "Waiting for the session list.")
-        #expect(AttachRefusal.gone.message == "This session isn't in the list any more.")
-        #expect(
-            AttachRefusal.external.message
-                == "This session runs in another terminal, so Bifrost can only show its status.")
-        #expect(AttachRefusal.parked.message == "This session is parked. Resume it first.")
-        #expect(AttachRefusal.waitingForID.message == "Waiting for the session ID.")
-        #expect(
-            AttachRefusal.claudeNotFound.message
-                == "Bifrost can't find Claude Code. Install it, then open Bifrost again.")
+        expectEqual(AttachRefusal.waitingForList.message, "Waiting for the session list.")
+        expectEqual(AttachRefusal.gone.message, "This session isn't in the list any more.")
+        expectEqual(
+            AttachRefusal.external.message,
+            "Runs in another terminal, only the status is available.")
+        expectEqual(AttachRefusal.parked.message, "This session is parked. Resume it first.")
+        expectEqual(AttachRefusal.waitingForID.message, "Waiting for the session ID.")
+        expectEqual(
+            AttachRefusal.claudeNotFound.message,
+            "Bifrost can't find Claude Code. Install it, then open Bifrost again.")
     }
 }

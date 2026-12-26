@@ -1,4 +1,5 @@
 import BifrostSessions
+import BifrostTestSupport
 import Testing
 
 // The parse of the environment of the login shell (docs/behaviour/process.md). The app reads the
@@ -22,7 +23,7 @@ struct LoginEnvironmentTextTests {
     @Test("only the text between the markers is read")
     func betweenMarkers() {
         let out = "banner text\n\(marker)\(pathAndHome)\(marker)\nmore"
-        #expect(LoginEnvironmentText.parse(out) == ["HOME": "/h", "PATH": "/a"])
+        expectEqual(LoginEnvironmentText.parse(out), ["HOME": "/h", "PATH": "/a"])
     }
 
     // An entry with no "=" is the Swift form of bad JSON.
@@ -48,27 +49,27 @@ struct LoginEnvironmentTextTests {
     // of the output gives no entry.
     @Test func aValueKeepsItsEqualsSignsAndLineFeeds() {
         let env = LoginEnvironmentText.parse("\(marker)\(equalsAndLineFeed)\(marker)")
-        #expect(env == ["NL": "one\ntwo", "PATH": "/a", "X": "a=b"])
+        expectEqual(env, ["NL": "one\ntwo", "PATH": "/a", "X": "a=b"])
     }
 
     // The script prints the path of claude between two claude markers, then the env with NUL
     // ends between two env markers.
     @Test func theScriptPrintsThePathAndTheEnvBetweenTheirMarkers() {
-        #expect(
-            LoginEnvironmentText.script
-                == "printf '%s' '__BIFROST_CLAUDE__'; command -v claude; "
+        expectEqual(
+            LoginEnvironmentText.script,
+            "printf '%s' '__BIFROST_CLAUDE__'; command -v claude; "
                 + "printf '%s' '__BIFROST_CLAUDE__'; "
                 + "printf '%s' '__BIFROST_ENV__'; /usr/bin/env -0; printf '%s' '__BIFROST_ENV__'")
-        #expect(marker == "__BIFROST_ENV__")
-        #expect(LoginEnvironmentText.claudeMarker == "__BIFROST_CLAUDE__")
+        expectEqual(marker, "__BIFROST_ENV__")
+        expectEqual(LoginEnvironmentText.claudeMarker, "__BIFROST_CLAUDE__")
     }
 
     // The path of claude is the last line between the claude markers, when it is absolute.
     @Test func thePathOfClaudeIsTheLastLineBetweenItsMarkers() {
         let mark = LoginEnvironmentText.claudeMarker
         let path = { (text: String) in LoginEnvironmentText.claudePath(text) }
-        #expect(path("banner\n\(mark)/opt/bin/claude\n\(mark)") == "/opt/bin/claude")
-        #expect(path("\(mark)note\n  /a/claude  \n\(mark)x") == "/a/claude")
+        expectEqual(path("banner\n\(mark)/opt/bin/claude\n\(mark)"), "/opt/bin/claude")
+        expectEqual(path("\(mark)note\n  /a/claude  \n\(mark)x"), "/a/claude")
         #expect(path("\(mark)claude: aliased\n\(mark)") == nil)
         #expect(path("\(mark)\(mark)") == nil)
         #expect(path("/a/claude") == nil)

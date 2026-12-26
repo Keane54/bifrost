@@ -1,6 +1,7 @@
 // The rows of the Reviews panel (docs/behaviour/reviews.md, "The rows"). A pure function of the
 // last poll answer, the Reviews state, the settings and the time makes the rows of each tab:
 // ToReviewRules, MyPRRules and ReviewedRules hold the rules, and RowText holds the texts.
+import BifrostFoundation
 import Foundation
 
 // Reviewed holds the open PRs you've reviewed and Closed the ones that merged or closed since,
@@ -63,7 +64,7 @@ package enum ClaudeState: Sendable, Equatable {
     case waitsForYou(String)
     // Like waitsForYou, with a short text and a tip of its own (RowText): the safety net stopped
     // a conflict round for changes that are not on GitHub (Unpushed changes), or the user asked
-    // for a change while Claude resolved conflicts (Ask again).
+    // for a change while Claude resolved conflicts (Change not applied).
     case unpushedChanges
     // The same for a request round: the tip names new comments, not the base branch.
     case unpushedComments
@@ -150,13 +151,30 @@ package struct WaitingMerge: Sendable, Equatable {
     }
 }
 
+// What a waiting merge looks like against your branch (OpenPRReader.merge).
+package struct MergeShown: Sendable, Equatable {
+    // Only the files that had conflicts. Of a merge from before 2.0 nobody knows which those were,
+    // so it has them all.
+    package var comparison: Comparison
+    // The files that came in from the other branch with no conflict.
+    package var others: Int
+    // The files that are exactly as one side had them.
+    package var oneSided: [OneSided]
+
+    package init(comparison: Comparison, others: Int = 0, oneSided: [OneSided] = []) {
+        self.comparison = comparison
+        self.others = others
+        self.oneSided = oneSided
+    }
+}
+
 // The colour of a text, a dot or a name of a row. The panel gives each one a colour of the look.
 package enum RowTone: Sendable, Equatable {
     // The soft green of an approval.
     case green
     // The amber of a comment.
     case amber
-    // The red of a change request, a failure, failing CI or Needs you.
+    // The red of a change request, a failure, failing CI or Requires attention.
     case red
     // The blue of the Comments status.
     case blue
@@ -216,6 +234,8 @@ package enum ApproveOffer: Sendable, Equatable {
 package enum ApproveCheck: Sendable, Equatable {
     // Claude found something above a nit: the Review panel on Claude's findings.
     case findings
+    // Claude wrote something for the author, which you see before it goes.
+    case summary
     // Claude's Approve draft from before the findings: the Review panel on that draft.
     case draft
 }
@@ -319,6 +339,8 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     package var ci: CIState?
     // For review: failed checks are why no review can start (PullRequest.checksStopReview).
     package var isStoppedByChecks = false
+    // For review: GitHub couldn't give the checks (Rollup.unread).
+    package var hasUnreadChecks = false
     // For review: PullRequest.failsOnlyOptional.
     package var failsOnlyOptional: Bool?
     // My PRs: the start of the commit that the mark of the checks is about, for its tip once the
@@ -328,11 +350,12 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     // (RowText.oldTarget), or nil when none did. It shows with the checks, by Approve and in the
     // confirm of a merge, and stops nothing.
     package var checksNote: String?
-    // My PRs: the items that wait for Address now, the threads of the later Copilot reviews, and
-    // the proposals and questions that wait for the user, where a CI question the row shows
+    // My PRs: the items that wait for Address comments, the threads of the later Copilot reviews,
+    // and the proposals and questions that wait for the user, where a CI question the row shows
     // counts as one. The row menu reads them.
     package var waiting: Int
-    // Who said the ones that wait for Address now, the newest first, and when the last of them was.
+    // Who said the ones that wait for Address comments, the newest first, and when the last of them
+    // was.
     package var waitingFrom: [String] = []
     package var waitingAt: Date?
     package var laterCopilot: Int
@@ -353,7 +376,7 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     package var unsentUpdates: Bool
     // My PRs: the count of the files that Bifrost found in the copy of the PR, not on GitHub,
     // when the work started to wait for the user (WaitsForYou.files). The row menu offers
-    // Discard these changes for them.
+    // Discard changes for them.
     package var unsavedFiles: Int
     // What can help after the failure that the row shows (PRState.next).
     package var next: NextStep
@@ -362,9 +385,9 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     // My PRs: true when the reason of the row is the one of changes that wait in the copy, and no
     // round or Apply failed. A new round would stop at once on the same changes.
     package var copyWaits: Bool
-    // My PRs: true when a click can start a conflict round (Resolve now): GitHub says that the PR
-    // has conflicts, the PR does not come from a fork, and no round runs or waits and no writes
-    // wait for the PR. The setting of the conflict rounds does not change it.
+    // My PRs: true when a click can start a conflict round (Resolve conflicts): GitHub says that
+    // the PR has conflicts, the PR does not come from a fork, and no round runs or waits and no
+    // writes wait for the PR. The setting of the conflict rounds does not change it.
     package var resolvable: Bool
     // My PRs: the resolved merge that waits for Push merge or Discard. It's there next to
     // proposals too, while the row's text is about those.
@@ -439,7 +462,22 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     // Row flash setting is off.
     package var flash: Bool { state == .toReview(.newRequest) && !isStoppedByChecks && !isDraft }
 
-    // True when the Proposals panel has a card of the PR to show, also one that needs nothing.
+    // For review: nobody has given a review of the head and you haven't put it off, so a draft of
+    // it that's ready now is news.
+    var isStillOpen: Bool {
+        switch state {
+        case .toReview(let state):
+            switch state {
+            case .newRequest, .waitingForYou, .reviewed, .newCommits, .draftReady, .failed: true
+            case .trustNeeded, .reviewing, .queued, .paused, .youApproved, .youRequestedChanges,
+                .youCommented, .approvedByOthers, .teamRequest:
+                false
+            }
+        case .mine, .reviewed, .closed: false
+        }
+    }
+
+    // True when the agent has a card of the PR to show, also one that needs nothing.
     package var opensProposals: Bool { questions + unusedFixes + unusedProposals > 0 }
 
     // The tip of a note, for the one that needs a word more.

@@ -145,4 +145,6 @@ length=$(wc -c <"$zip" | tr -d ' ')
 address="https://github.com/$GITHUB_REPOSITORY/releases/download/v$version/$zip_name"
 "$here/appcast.sh" "$version" "$address" "$length" "$signature" "$dist/notes.md" \
     >"$dist/appcast.xml" || exit 1
+# Sparkle refuses a feed it can't parse, and then no copy can update until the next release.
+xmllint --noout "$dist/appcast.xml" || fail "appcast.xml isn't well-formed XML."
 echo "The files of version $version are in $dist."

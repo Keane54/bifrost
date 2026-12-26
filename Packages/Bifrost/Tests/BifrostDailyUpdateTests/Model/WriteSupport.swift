@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import BifrostTestSupport
 import Foundation
 
@@ -33,14 +32,11 @@ let threeHeadings = DraftTemplate(
 // The CLI with no process: it answers each sealed run with the next of its replies, and keeps the
 // commands.
 final class MadeUpAgent: CommandRunner {
-    static let start =
-        #"{"type":"system","subtype":"init","tools":[],"mcp_servers":[],"plugins":[]}"#
-
     let commands = Recorder<Command>()
     private let replies: [String]
     private let start: String
 
-    init(_ replies: [String], start: String = MadeUpAgent.start) {
+    init(_ replies: [String], start: String = SealedEvents.start) {
         self.replies = replies
         self.start = start
     }

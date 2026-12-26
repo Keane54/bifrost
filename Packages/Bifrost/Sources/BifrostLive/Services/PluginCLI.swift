@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 
 // The IDs of one plugin of Bifrost and of the marketplace that holds it.

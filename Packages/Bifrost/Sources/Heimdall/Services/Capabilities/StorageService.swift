@@ -34,7 +34,7 @@ package final class StorageService: StorageCalls {
     private var checking: [Int: Task<Void, Never>] = [:]
     private var checksMade = 0
     // Each module's clear while it runs, which a call, a check and a forget wait for.
-    private var clears: [String: Task<Void, Never>] = [:]
+    private var clears: [String: Task<Bool, Never>] = [:]
     // Runs with the module's id in a forget just before it deletes the folder. Only the tests set
     // it, to see whether a clear under way had ended by then.
     var willRemove: @MainActor (String) -> Void = { _ in }
@@ -75,17 +75,17 @@ package final class StorageService: StorageCalls {
     package func forget(module id: String) async {
         checks[id] = nil
         let storage = storages.removeValue(forKey: id)
-        await clears[id]?.value
+        _ = await clears[id]?.value
         await storage?.close()
         if let folder = ModuleStorage.folder(for: id, in: supportFolder) {
             willRemove(id)
-            await ModuleStorage.remove(folder: folder)
+            await ModuleStorage.remove(folder: folder, log: log)
         }
     }
 
     // A clear that's under way ends first, so a quit never leaves a folder half deleted.
     package func flush() async {
-        for clear in Array(clears.values) { await clear.value }
+        for clear in Array(clears.values) { _ = await clear.value }
         for storage in storages.values { await storage.flush() }
     }
 
@@ -122,7 +122,7 @@ package final class StorageService: StorageCalls {
     // one's open, or else its file on disk, read without making the folder. Both reads run off
     // the main actor, and a clear that's under way ends first.
     package func hasData(module id: String) async -> Bool {
-        await clears[id]?.value
+        _ = await clears[id]?.value
         if let storage = storages[id] { return !(await storage.isEmpty) }
         guard let folder = ModuleStorage.folder(for: id, in: supportFolder) else { return false }
         return await ModuleStorage.holdsValues(in: folder)
@@ -132,22 +132,23 @@ package final class StorageService: StorageCalls {
     // next call makes a fresh one, and it's closed before its folder goes, so a set that was
     // already on its way is refused rather than written back. A call that comes meanwhile waits
     // for the clear, so nothing reads the old file before it's gone. With no storage open, the
-    // folder goes all the same.
-    package func clear(module id: String) async {
+    // folder goes all the same. False when it couldn't be deleted, and the module then still has
+    // what it stored.
+    @discardableResult
+    package func clear(module id: String) async -> Bool {
         let storage = storages.removeValue(forKey: id)
         let previous = clears[id]
         let folder = ModuleStorage.folder(for: id, in: supportFolder)
         let work = Task {
-            await previous?.value
-            if let storage {
-                await storage.clear()
-            } else if let folder {
-                await ModuleStorage.remove(folder: folder)
-            }
+            _ = await previous?.value
+            if let storage { return await storage.clear() }
+            guard let folder else { return true }
+            return await ModuleStorage.remove(folder: folder, log: log)
         }
         clears[id] = work
-        await work.value
+        let cleared = await work.value
         if clears[id] == work { clears[id] = nil }
+        return cleared
     }
 
     // The module's storage, made at its first call. A call that comes while the module's being
@@ -159,7 +160,7 @@ package final class StorageService: StorageCalls {
             guard isOn() else { return nil }
         }
         if let clear = clears[id] {
-            await clear.value
+            _ = await clear.value
             guard isOn() else { return nil }
         }
         if let storage = storages[id] { return storage }

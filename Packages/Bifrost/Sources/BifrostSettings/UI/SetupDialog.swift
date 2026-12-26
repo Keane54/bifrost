@@ -41,9 +41,7 @@ package enum SetupMode: Sendable {
 package enum SetupRow: Sendable, CaseIterable {
     case live, skills, usage
 
-    package static let intro =
-        "Make the most of Bifrost with these optional features. You can change them at any time "
-        + "in Settings."
+    package static let intro = "Optional features. Can be changed in Settings at any time."
 
     // The plugin behind the row, or nil for account usage, which is a setting.
     var part: LiveModel.Part? {
@@ -64,15 +62,9 @@ package enum SetupRow: Sendable, CaseIterable {
 
     package var about: String {
         switch self {
-        case .live:
-            "See when Claude finishes or needs your attention, alongside live model, context usage "
-                + "and cost information."
-        case .skills:
-            "Give Claude additional skills for reviewing pull requests, resolving comments, "
-                + "refining plans and handing over sessions."
-        case .usage:
-            "Track your Claude plan usage across all your devices, even when you have no active "
-                + "sessions."
+        case .live: "Alerts as they happen, with model, context and cost."
+        case .skills: "Skills for reviews, comments, plans and handing over sessions."
+        case .usage: "Plan usage from all your devices, even with no active sessions."
         }
     }
 
@@ -89,15 +81,12 @@ package enum SetupRow: Sendable, CaseIterable {
     }
 
     static let usageDetails = [
-        "Bifrost uses your Claude Code access token to request usage information directly from "
-            + "Anthropic approximately every five minutes, and when you open the Usage HUD. Your "
-            + "credentials are never saved or logged by Bifrost.",
-        "Bifrost reads the login with Apple's security tool, so that's the name macOS shows if it "
-            + "asks. Allow covers one read, so macOS can ask again at the next. Always Allow stops "
-            + "the question by giving that tool lasting access, which isn't limited to Bifrost.",
-        "Claude Code renews this token, so updates may pause if you haven't used it for a while.",
-        "When disabled, Bifrost uses the usage information reported by your sessions through Live "
-            + "details.",
+        "Asks Anthropic for your usage about every five minutes, and when the Usage HUD opens, "
+            + "with your Claude Code access token. The token is never saved or logged.",
+        "macOS shows the name of Apple's security tool when it asks. Allow covers one read. Always "
+            + "Allow gives that tool lasting access, which isn't limited to Bifrost.",
+        "Updates pause while the token is expired. Claude Code renews it.",
+        "When off, usage comes from your sessions through Live details.",
     ]
 }
 
@@ -169,7 +158,7 @@ package final class SetupDialogModel {
     // order, or how account usage works.
     package func details(_ row: SetupRow) -> [String] {
         switch row {
-        case .live: LiveRules.steps(live.status)
+        case .live: LiveRules.steps
         case .skills: SkillsNotice.steps
         case .usage: SetupRow.usageDetails
         }

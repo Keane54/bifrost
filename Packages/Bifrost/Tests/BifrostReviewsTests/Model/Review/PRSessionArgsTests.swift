@@ -19,8 +19,9 @@ struct PRSessionArgsTests {
         let args = PRSessionArgs.review(
             name: "repo-7-review", model: .standard, inputFolder: input, skills: skills,
             prompt: "/bifrost-review bifrost-input=/r/repos/o/r/.bifrost-io/7/input.json")
-        #expect(
-            args == [
+        expectEqual(
+            args,
+            [
                 "--bg", "--restricted", "--strict-mcp-config", "--tools", "Read", "Glob", "Grep",
                 "Write", "Skill", "--permission-mode", "auto", "--add-dir",
                 "/r/repos/o/r/.bifrost-io/7", "--plugin-dir", "/App/bifrost-skills",
@@ -39,14 +40,17 @@ struct PRSessionArgsTests {
         let review = PRSessionArgs.review(
             name: "repo-7-review", model: .haiku, inputFolder: input, skills: skills,
             prompt: "/bifrost-review bifrost-input=/x")
-        #expect(Array(review.suffix(5)) == [
-            "--model", "haiku", "--name", "repo-7-review", "/bifrost-review bifrost-input=/x",
-        ])
+        expectEqual(
+            Array(review.suffix(5)),
+            [
+                "--model", "haiku", "--name", "repo-7-review", "/bifrost-review bifrost-input=/x",
+            ])
         let request = PRSessionArgs.request(
             name: "repo-7-request", model: .opus, inputFolder: input, skills: skills,
             settings: "{}", prompt: "/bifrost-resolve-comments")
-        #expect(
-            request == [
+        expectEqual(
+            request,
+            [
                 "--bg", "--restricted", "--strict-mcp-config", "--tools", "Bash",
                 "Read", "Glob", "Grep", "Edit", "Write", "Skill", "--permission-mode", "auto",
                 "--add-dir", "/r/repos/o/r/.bifrost-io/7", "--plugin-dir", "/App/bifrost-skills",
@@ -61,12 +65,12 @@ struct PRSessionArgsTests {
     // new session ID. The session restores the flags of its start (its saved options) by itself.
     @Test func theResumeArgsHoldNoStartFlag() {
         let id: SessionID = "dc56b1af-ac1e-45bc-b23d-369b4a25f190"
-        #expect(
-            PRSessionArgs.resume(id, prompt: "/bifrost-resolve-comments bifrost-input=/x")
-                == [
-                    "--bg", "--resume", "dc56b1af-ac1e-45bc-b23d-369b4a25f190",
-                    "/bifrost-resolve-comments bifrost-input=/x",
-                ])
+        expectEqual(
+            PRSessionArgs.resume(id, prompt: "/bifrost-resolve-comments bifrost-input=/x"),
+            [
+                "--bg", "--resume", "dc56b1af-ac1e-45bc-b23d-369b4a25f190",
+                "/bifrost-resolve-comments bifrost-input=/x",
+            ])
     }
 
     // The profile is the same for each name, resume ID and prompt, and changes with each flag
@@ -81,13 +85,13 @@ struct PRSessionArgsTests {
                 prompt: prompt)
         }
         let profile = PRSessionArgs.profile(args())
-        #expect(profile.count == 64)
+        expectEqual(profile.count, 64)
         #expect(profile.allSatisfy { "0123456789abcdef".contains($0) })
-        #expect(PRSessionArgs.profile(args(name: "repo-7-request-owner")) == profile)
-        #expect(PRSessionArgs.profile(args(prompt: "/bifrost-resolve-comments b")) == profile)
+        expectEqual(PRSessionArgs.profile(args(name: "repo-7-request-owner")), profile)
+        expectEqual(PRSessionArgs.profile(args(prompt: "/bifrost-resolve-comments b")), profile)
         var resumed = args()
         resumed.insert(contentsOf: ["--resume", "dc56b1af-ac1e-45bc-b23d-369b4a25f190"], at: 1)
-        #expect(PRSessionArgs.profile(resumed) == profile)
+        expectEqual(PRSessionArgs.profile(resumed), profile)
         #expect(PRSessionArgs.profile(args(model: .opus)) != profile)
         #expect(PRSessionArgs.profile(args(settings: #"{"a":1}"#)) != profile)
         // The arguments join with NUL, so two arguments never read as one.
@@ -103,34 +107,34 @@ struct PRSessionArgsTests {
             "note: woke session dc56b1af with its saved options (--restricted, "
             + "--strict-mcp-config, --tools, --permission-mode, --settings, --add-dir, "
             + "--plugin-dir, --name, --model).\nbackgrounded \u{B7} dc56b1af (idle)\n"
-        #expect(PRSessionArgs.resumeNote(note, session: session) == .kept)
+        expectEqual(PRSessionArgs.resumeNote(note, session: session), .kept)
 
         let fewer =
             "note: woke session dc56b1af with its saved options (--restricted, "
             + "--strict-mcp-config, --tools, --permission-mode, --settings, --name, --model)."
-        #expect(
-            PRSessionArgs.resumeNote(fewer, session: session)
-                == .missing(["--add-dir", "--plugin-dir"]))
+        expectEqual(
+            PRSessionArgs.resumeNote(fewer, session: session),
+            .missing(["--add-dir", "--plugin-dir"]))
 
         let other: ShortID = "4101c621"
-        #expect(PRSessionArgs.resumeNote(note, session: other) == .otherSession(session))
+        expectEqual(PRSessionArgs.resumeNote(note, session: other), .otherSession(session))
 
         let copy =
             "background session c4dab742 keeps its own saved options, so the flags you passed "
             + "started a copy as 6840b5e4.\nbackgrounded \u{B7} 6840b5e4 (idle)\n"
-        #expect(PRSessionArgs.resumeNote(copy, session: session) == .noNote)
-        #expect(PRSessionArgs.resumeNote("", session: session) == .noNote)
+        expectEqual(PRSessionArgs.resumeNote(copy, session: session), .noNote)
+        expectEqual(PRSessionArgs.resumeNote("", session: session), .noNote)
     }
 
     // The prompt names the input file, also a path with a space.
     @Test func thePromptNamesTheInputFile() {
         let file = URL(filePath: "/r/my repos/input.json", directoryHint: .notDirectory)
-        #expect(
-            PRSessionArgs.reviewPrompt(file)
-                == "/bifrost-review bifrost-input=/r/my repos/input.json")
-        #expect(
-            PRSessionArgs.requestPrompt(file)
-                == "/bifrost-resolve-comments bifrost-input=/r/my repos/input.json")
+        expectEqual(
+            PRSessionArgs.reviewPrompt(file),
+            "/bifrost-review bifrost-input=/r/my repos/input.json")
+        expectEqual(
+            PRSessionArgs.requestPrompt(file),
+            "/bifrost-resolve-comments bifrost-input=/r/my repos/input.json")
     }
 
     // A conflict round types its prompt into the request session of the PR: the conflict skill
@@ -138,9 +142,9 @@ struct PRSessionArgsTests {
     @Test func theConflictPromptNamesTheSkillAndTheInput() {
         let file = URL(
             filePath: "/r/my repos/input-7c1e0f8a2b5d.json", directoryHint: .notDirectory)
-        #expect(
-            PRSessionArgs.conflictPrompt(file)
-                == "/bifrost-resolve-conflicts bifrost-input=/r/my repos/input-7c1e0f8a2b5d.json")
+        expectEqual(
+            PRSessionArgs.conflictPrompt(file),
+            "/bifrost-resolve-conflicts bifrost-input=/r/my repos/input-7c1e0f8a2b5d.json")
     }
 
     // A CI round types its prompt into the request session of the PR: the CI skill and the input
@@ -148,8 +152,8 @@ struct PRSessionArgsTests {
     @Test func theCIPromptNamesTheSkillAndTheInput() {
         let file = URL(
             filePath: "/r/my repos/input-7c1e0f8a2b5d.json", directoryHint: .notDirectory)
-        #expect(
-            PRSessionArgs.ciPrompt(file)
-                == "/bifrost-fix-ci bifrost-input=/r/my repos/input-7c1e0f8a2b5d.json")
+        expectEqual(
+            PRSessionArgs.ciPrompt(file),
+            "/bifrost-fix-ci bifrost-input=/r/my repos/input-7c1e0f8a2b5d.json")
     }
 }

@@ -1,7 +1,8 @@
 // The fixed texts of the writes of a request round (docs/behaviour/reviews.md, "The push and the
 // writes"): the "Fixed by" reply, the quote of a top-level request, and the break of each
 // mention. Bifrost puts a zero-width space after each @ that can start a mention, in the quote
-// and in the reply, so GitHub sends no new mention notification. The space shows nothing.
+// and in the reply, so GitHub sends no new mention notification. The space shows nothing. The code
+// in a reply stays as it is (ReplyCode).
 import BifrostFoundation
 import Foundation
 
@@ -36,7 +37,8 @@ package enum ReplyText {
     // broken. request: the comment it quotes, or nil in a conversation (OutboxRules.body).
     package static func posted(_ reply: String, quoting request: String?) -> String {
         comment(
-            quote: request.map(quoted) ?? "", reply: breakMentions(Attribution.strip(reply)))
+            quote: request.map(quoted) ?? "",
+            reply: breakMentions(inReply: Attribution.strip(reply)))
     }
 
     // Put a zero-width space after each @ that can start a mention. An HTML entity that makes an
@@ -45,15 +47,44 @@ package enum ReplyText {
     // from a bare address (GitHub sends no notification there). A text with an HTML tag keeps no
     // link, because GitHub makes no link in an HTML block. A second pass changes nothing.
     package static func breakMentions(_ text: String) -> String {
-        let plain = text.replacing(/&(?:#0*64|#[xX]0*40|commat);?/, with: "@\u{200B}")
-        let scalars = Array(plain.unicodeScalars)
+        breakMentions(text, besides: [])
+    }
+
+    // The same with the code in it as it is.
+    package static func breakMentions(inReply text: String) -> String {
+        breakMentions(text, besides: ReplyCode.ranges(in: Array(text.unicodeScalars)))
+    }
+
+    private static func breakMentions(_ text: String, besides code: [Range<Int>]) -> String {
+        // An entity gets shorter, so the code is somewhere else after it.
+        var scalars: [Unicode.Scalar] = []
+        var kept: [Range<Int>] = []
+        let all = Array(text.unicodeScalars)
+        func add(_ range: Range<Int>) {
+            var part = String.UnicodeScalarView()
+            part.append(contentsOf: all[range])
+            scalars += String(part).replacing(
+                /&(?:#0*64|#[xX]0*40|commat);?/, with: "@\u{200B}"
+            ).unicodeScalars
+        }
+        var end = 0
+        for range in code {
+            add(end..<range.lowerBound)
+            kept.append(scalars.count..<scalars.count + range.count)
+            scalars += all[range]
+            end = range.upperBound
+        }
+        add(end..<all.count)
+        var view = String.UnicodeScalarView()
+        view.append(contentsOf: scalars)
+        let plain = String(view)
         let links = plain.contains(/<[A-Za-z\/!?]/) ? [] : linkRanges(plain)
         var out = String.UnicodeScalarView()
         for (index, scalar) in scalars.enumerated() {
             out.append(scalar)
             guard scalar == "@", index + 1 < scalars.count,
                 !scalars[index + 1].properties.isWhitespace, scalars[index + 1] != mentionBreak,
-                !afterWord(scalars, index),
+                !afterWord(scalars, index), !kept.contains(where: { $0.contains(index) }),
                 !links.contains(where: { index > $0.lowerBound && index < $0.upperBound })
             else { continue }
             out.append(mentionBreak)

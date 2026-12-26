@@ -156,6 +156,7 @@ struct FakeJobClaude {
                 /bin/cat > /dev/null
                 echo $$ > "$folder/claude-pid"
                 [ -e "$folder/claude-sleeps" ] && exec /bin/sleep 60
+                printf '%s\\n' '\(SealedEvents.start)'
                 printf '%s' '{"type":"result","is_error":false,"result":"hi"}'
 
                 """, warm: ["--warm"])
@@ -194,6 +195,7 @@ struct CoreRig {
             supportFolder: Self.support(of: folder), jobsRoot: Self.jobsRoot(of: folder),
             links: links.links, slack: account.map { SlackParts(account: $0) }, clock: clock,
             log: { lines.record($0) })
+        core.lists.developerOn = true
         work = folder.url.appending(path: "work", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
     }
@@ -213,6 +215,7 @@ struct CoreRig {
             supportFolder: Self.support(of: folder), jobsRoot: Self.jobsRoot(of: folder),
             links: links.links, clock: clock, log: { _ in })
         others.record(made)
+        made.lists.developerOn = true
         return made
     }
 
@@ -241,7 +244,7 @@ struct CoreRig {
 
     // Lists the modules as the hub would, so the core finds them by id.
     func list(_ entries: ModuleEntry...) {
-        core.listed = { id in entries.first { $0.id == id } }
+        core.lists.list(entries)
     }
 
     // The approval that shows, or nil.
@@ -321,6 +324,7 @@ struct CoreRig {
             jobsRoot: folder.url.appending(path: "jobs/connected", directoryHint: .isDirectory),
             links: links.links, slack: parts, clock: clock, log: { _ in })
         others.record(made)
+        made.lists.developerOn = true
         return made
     }
 
@@ -349,7 +353,7 @@ struct CoreRig {
     // Allows the module on the core, pressing Allow, and gives the desk item that shows after,
     // which for a module with slack-read and no channels is its picker.
     func allowing(_ module: ModuleEntry, on core: HeimdallCore) async throws -> DeskItem? {
-        core.listed = { $0 == module.id ? module : nil }
+        core.lists.list(module)
         let approval = Task { await core.approve(module, kind: .load) }
         #expect(await waitUntil { core.desk.current != nil })
         core.desk.answer(true, item: try #require(core.desk.current?.id))
@@ -416,7 +420,7 @@ struct SlackBed {
         core.slackService.onConnection = { connections.record($0) }
         let demo = rig.module("demo", asks: [.slackRead])
         self.demo = demo
-        core.listed = { $0 == "demo" ? demo : nil }
+        core.lists.list(demo)
         await core.waitForOpen()
         core.setChannels(chosen, module: "demo")
         core.allow(demo)
@@ -451,7 +455,8 @@ struct HeimdallCoreTests {
                 + FakeModuleHost.waitForLine(#""id":1,"type":"result""#)
                 + FakeModuleHost.lines([get]))
         defer { rig.remove() }
-        #expect(await rig.hub.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
+        #expect(
+            await rig.hub.dev.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
         rig.hub.panelOpened(.module(id: "ideas", panel: "main"))
         #expect(await waitUntil { rig.received(#"{"id":2,"type":"result","value":1}"#) })
         #expect(rig.received(#"{"id":1,"type":"result","value":null}"#))
@@ -476,9 +481,9 @@ struct HeimdallCoreTests {
             Issue.record("The desk shows \(shown.kind)")
             return
         }
-        #expect(approval.kind == .switchedOn)
-        #expect(approval.new == [.notify])
-        #expect(approval.permissions.map(\.permission) == [.notify, .readUsage])
+        expectEqual(approval.kind, .switchedOn)
+        expectEqual(approval.new, [.notify])
+        expectEqual(approval.permissions.map(\.permission), [.notify, .readUsage])
         #expect(rig.answer(false))
         await ended(denied)
         #expect(!rig.core.granted(.notify, to: demo))
@@ -506,7 +511,7 @@ struct HeimdallCoreTests {
         let first = rig.core.setPermission(.notify, on: true, module: "demo")
         #expect(await waitUntil { rig.core.desk.current != nil })
         let second = rig.core.setPermission(.notify, on: true, module: "demo")
-        #expect(second == first)
+        expectEqual(second, first)
         let other = rig.core.setPermission(.readUsage, on: true, module: "demo")
         #expect(other != first)
         #expect(await waitUntil { rig.core.desk.held == 2 })
@@ -520,10 +525,10 @@ struct HeimdallCoreTests {
             Issue.record("The desk shows \(shown.kind)")
             return
         }
-        #expect(approval.new == [.readUsage])
+        expectEqual(approval.new, [.readUsage])
         #expect(rig.answer(false))
         await ended(other)
-        #expect(rig.core.desk.held == 0)
+        expectEqual(rig.core.desk.held, 0)
         #expect(!rig.core.granted(.readUsage, to: demo))
 
         let again = rig.core.setPermission(.readUsage, on: true, module: "demo")
@@ -532,6 +537,64 @@ struct HeimdallCoreTests {
         #expect(rig.answer(true))
         await ended(again)
         #expect(rig.core.granted(.readUsage, to: demo))
+    }
+
+    // A Reload while the approval waits can bring a version that has stopped asking for the
+    // permission. The Allow gives nothing then, or a later version would have it without asking.
+    @Test func aSwitchGivesNothingTheModuleStoppedAskingFor() async throws {
+        let rig = try CoreRig()
+        defer { rig.remove() }
+        let demo = rig.module("demo", asks: [.notify, .readUsage])
+        #expect(await rig.allow(demo))
+        _ = rig.core.router(for: demo, isOn: { true })
+        rig.core.setPermission(.notify, on: false, module: "demo")
+        let switched = rig.core.setPermission(.notify, on: true, module: "demo")
+        #expect(await waitUntil { rig.approval != nil })
+        let without = rig.module("demo", asks: [.readUsage])
+        #expect(await rig.core.approve(without, kind: .reload))
+        _ = rig.core.router(for: without, isOn: { true })
+        #expect(rig.answer(true))
+        await ended(switched)
+        expectEqual(rig.core.record("demo").grants.allowed, [.readUsage])
+        #expect(!rig.core.granted(.notify, to: demo))
+    }
+
+    // A Reload while the approval waits can bring other job terms or other hosts than the ones it
+    // shows. Its Allow gives nothing yet: the switch asks again with those of now.
+    @Test(arguments: [ModulePermission.jobs, .openLinks])
+    func aSwitchAsksAgainWhenItsTermsChange(_ permission: ModulePermission) async throws {
+        let rig = try CoreRig()
+        defer { rig.remove() }
+        let core = rig.core
+        func version(cap: Int, host: String) -> ModuleEntry {
+            rig.module(
+                "demo", asks: [permission],
+                suggests: permission == .jobs ? JobSuggestion(dailyCap: cap) : nil, hosts: [host])
+        }
+        let old = version(cap: 5, host: "example.com")
+        #expect(await rig.allow(old))
+        _ = core.router(for: old, isOn: { true })
+        core.setPermission(permission, on: false, module: "demo")
+        let switched = core.setPermission(permission, on: true, module: "demo")
+        #expect(await waitUntil { rig.approval != nil })
+        let new = version(cap: 400, host: "c.example")
+        #expect(await core.approve(new, kind: .reload))
+        _ = core.router(for: new, isOn: { true })
+        #expect(rig.answer(true))
+        #expect(await waitUntil { rig.approval != nil })
+        #expect(!core.granted(permission, to: new))
+        let shown = try #require(rig.approval)
+        #expect(shown.kind == .switchedOn && shown.new == [permission])
+        expectEqual(shown.permissions, new.manifest.permissions)
+        #expect(rig.answer(true))
+        await ended(switched)
+        #expect(core.granted(permission, to: new))
+        if permission == .jobs {
+            expectEqual(shown.jobs?.cap, 400)
+            expectEqual(core.policy(new).cap, 400)
+        } else {
+            expectEqual(core.record("demo").hosts, ["c.example"])
+        }
     }
 
     // MARK: Fix round 1
@@ -550,7 +613,7 @@ struct HeimdallCoreTests {
         let forget = rig.core.startForget("demo")
         await ended(switched)
         await ended(forget)
-        #expect(rig.core.record("demo") == ModuleRecord())
+        expectEqual(rig.core.record("demo"), ModuleRecord())
     }
 
     // Removing a module answers No to the approval its switch is waiting on.
@@ -566,7 +629,7 @@ struct HeimdallCoreTests {
         await rig.core.forget("demo")
         #expect(rig.core.desk.current == nil)
         await ended(switched)
-        #expect(rig.core.record("demo") == ModuleRecord())
+        expectEqual(rig.core.record("demo"), ModuleRecord())
     }
 
     @Test func turningDiscussOffDropsItsRequest() async throws {
@@ -576,7 +639,7 @@ struct HeimdallCoreTests {
         #expect(await rig.allow(demo))
         let router = rig.core.router(for: demo, isOn: { true })
         let asked = await rig.call(router, "discuss.request", ["title": .string("Look")])
-        #expect(asked == .value(.null))
+        expectEqual(asked, .value(.null))
         #expect(rig.core.desk.current != nil)
         rig.core.setPermission(.discuss, on: false, module: "demo")
         #expect(rig.core.desk.current == nil)
@@ -594,18 +657,18 @@ struct HeimdallCoreTests {
         let next = rig.anotherCore()
         defer { next.stopAll() }
         // The store opens in a task, so it can't be open yet in this turn.
-        #expect(next.record("demo") == ModuleRecord())
+        expectEqual(next.record("demo"), ModuleRecord())
         next.setPermission(.notify, on: false, module: "demo")
         let router = next.router(for: demo, isOn: { true })
         let answer = await rig.call(router, "notify", ["title": .string("Hello")])
-        #expect(answer == CallRefusal.notAllowed.outcome)
+        expectEqual(answer, CallRefusal.notAllowed.outcome)
         #expect(rig.links.notes.isEmpty)
         await next.waitForWrites()
 
         let third = rig.anotherCore()
         defer { third.stopAll() }
-        #expect(await third.has(.notify, in: demo) == false)
-        #expect(third.record("demo").grants.removed == [.notify])
+        await expectEqual(third.has(.notify, in: demo), false)
+        expectEqual(third.record("demo").grants.removed, [.notify])
     }
 
     // MARK: Final fix
@@ -631,14 +694,14 @@ struct HeimdallCoreTests {
             return
         }
         #expect(approval.kind == .reload && approval.new == [.jobs])
-        #expect(ApprovalView.rows(approval).first?.new == true)
-        #expect(ApprovalView.rows(approval).first?.note == "Up to 500 jobs a day, with Opus.")
+        expectEqual(ApprovalView.rows(approval).first?.new, true)
+        expectEqual(ApprovalView.rows(approval).first?.note, "Up to 500 jobs a day, with Opus.")
         // While it asks, and after Don't allow, the jobs keep what the user allowed.
         #expect(core.policy(raised).cap == 5 && core.policy(raised).model == .haiku)
         #expect(rig.answer(false))
-        #expect(await ended(denied) == .denied)
+        await expectEqual(ended(denied), .denied)
         #expect(core.policy(first).cap == 5 && core.policy(first).model == .haiku)
-        #expect(core.record("demo").suggests == JobSuggestion(model: .haiku, dailyCap: 5))
+        expectEqual(core.record("demo").suggests, JobSuggestion(model: .haiku, dailyCap: 5))
 
         let allowed = Task { await core.approve(raised, kind: .reload) }
         #expect(await waitUntil { core.desk.current != nil })
@@ -648,14 +711,14 @@ struct HeimdallCoreTests {
 
         let lower = rig.module(
             "demo", asks: [.jobs], suggests: JobSuggestion(model: .opus, dailyCap: 20))
-        #expect(await core.ask(lower, kind: .reload) == .allowed(PermissionChoice()))
+        await expectEqual(core.ask(lower, kind: .reload), .allowed(PermissionChoice()))
         #expect(core.desk.current == nil)
         // Another model asks, even the default one.
         let other = rig.module("demo", asks: [.jobs], suggests: JobSuggestion(dailyCap: 20))
         let asked = Task { await core.ask(other, kind: .reload) }
         #expect(await waitUntil { core.desk.current != nil })
         #expect(rig.answer(false))
-        #expect(await ended(asked) == .denied)
+        await expectEqual(ended(asked), .denied)
     }
 
     // Every update asks to be confirmed, even one that asks for nothing new, and its approval
@@ -685,33 +748,33 @@ struct HeimdallCoreTests {
         }
         #expect(approval.kind == .update && approval.new.isEmpty)
         #expect(approval.version == "1.3.0" && approval.fromVersion == "1.2.0")
-        #expect(approval.notes == "Fixes the due date.")
+        expectEqual(approval.notes, "Fixes the due date.")
         #expect(rig.answer(false))
-        #expect(await ended(update) == .denied)
+        await expectEqual(ended(update), .denied)
 
         let plain = Task {
             await core.ask(version(rig.module("plain")), kind: .update, update: notes)
         }
         #expect(await waitUntil { core.desk.current != nil })
         #expect(rig.answer(true))
-        #expect(await ended(plain) == .allowed(PermissionChoice()))
+        await expectEqual(ended(plain), .allowed(PermissionChoice()))
         // A Reload that asks for nothing new still never shows.
-        #expect(await core.ask(old, kind: .reload) == .allowed(PermissionChoice()))
+        await expectEqual(core.ask(old, kind: .reload), .allowed(PermissionChoice()))
         #expect(core.desk.current == nil)
     }
 
     // I2: the cap and model under llm-jobs, with the standard cap and the default model for what
     // the manifest leaves out.
     @Test func theJobTermsReadAsALine() {
-        #expect(
-            ApprovalView.jobTerms(JobTerms(nil, standardCap: 50))
-                == "Up to 50 jobs a day, with the default model.")
-        #expect(
-            ApprovalView.jobTerms(JobTerms(JobSuggestion(model: .haiku), standardCap: 50))
-                == "Up to 50 jobs a day, with Haiku.")
-        #expect(
-            ApprovalView.jobTerms(JobTerms(JobSuggestion(dailyCap: 1), standardCap: 50))
-                == "Up to 1 job a day, with the default model.")
+        expectEqual(
+            ApprovalView.jobTerms(JobTerms(nil, standardCap: 50)),
+            "Up to 50 jobs a day, with the default model.")
+        expectEqual(
+            ApprovalView.jobTerms(JobTerms(JobSuggestion(model: .haiku), standardCap: 50)),
+            "Up to 50 jobs a day, with Haiku.")
+        expectEqual(
+            ApprovalView.jobTerms(JobTerms(JobSuggestion(dailyCap: 1), standardCap: 50)),
+            "Up to 1 job a day, with the default model.")
     }
 
     // I2: with llm-jobs turned off a Reload's new suggestion asks nothing and isn't taken, and
@@ -725,7 +788,7 @@ struct HeimdallCoreTests {
         core.setPermission(.jobs, on: false, module: "demo")
         let raised = rig.module("demo", asks: [.jobs], suggests: JobSuggestion(dailyCap: 400))
         #expect(await core.approve(raised, kind: .reload))
-        #expect(core.record("demo").suggests == JobSuggestion(dailyCap: 5))
+        expectEqual(core.record("demo").suggests, JobSuggestion(dailyCap: 5))
         _ = core.router(for: raised, isOn: { true })
         let switched = core.setPermission(.jobs, on: true, module: "demo")
         #expect(await waitUntil { core.desk.current != nil })
@@ -734,10 +797,10 @@ struct HeimdallCoreTests {
             return
         }
         let terms = ApprovalView.rows(approval).first?.note
-        #expect(terms == "Up to 400 jobs a day, with the default model.")
+        expectEqual(terms, "Up to 400 jobs a day, with the default model.")
         #expect(rig.answer(true))
         await ended(switched)
-        #expect(core.policy(raised).cap == 400)
+        expectEqual(core.policy(raised).cap, 400)
     }
 
     // Turning llm-jobs back on gives what its approval shows, as an Allow does, so a higher cap or
@@ -759,7 +822,7 @@ struct HeimdallCoreTests {
             core.setPermission(.jobs, on: false, module: "demo")
             let switched = core.setPermission(.jobs, on: true, module: "demo")
             #expect(await waitUntil { rig.approval != nil })
-            #expect(rig.approval?.jobs == JobTerms(demo.manifest.suggests, standardCap: 20))
+            expectEqual(rig.approval?.jobs, JobTerms(demo.manifest.suggests, standardCap: 20))
             #expect(rig.answer(true))
             await ended(switched)
             let policy = core.policy(demo)
@@ -779,20 +842,20 @@ struct HeimdallCoreTests {
         let allowed = Task { await rig.core.approve(links, kind: .load) }
         #expect(await waitUntil { rig.approval != nil })
         let shown = try #require(rig.approval)
-        #expect(shown.tier == .permissive)
-        #expect(
-            ApprovalView.rows(shown).last?.note
-                == "Links to example.com and *.example.org open straight away, and any other "
+        expectEqual(shown.tier, .permissive)
+        expectEqual(
+            ApprovalView.rows(shown).last?.note,
+            "Links to example.com and *.example.org open straight away, and any other "
                 + "link asks you first. *.example.org includes any subdomain of example.org. "
                 + PermissionNotes.bestEffort)
         #expect(rig.answer(true))
         #expect(await ended(allowed))
-        #expect(rig.core.record("links").hosts == hosts)
-        #expect(rig.core.record("links").allowedHosts(in: links.manifest) == hosts)
+        expectEqual(rig.core.record("links").hosts, hosts)
+        expectEqual(rig.core.record("links").allowedHosts(in: links.manifest), hosts)
 
         let bare = rig.module("bare", asks: [.openLinks])
         #expect(await rig.allow(bare))
-        #expect(rig.core.record("bare").hosts == [])
+        expectEqual(rig.core.record("bare").hosts, [])
         let quiet = rig.module("quiet", asks: [.notify])
         #expect(await rig.allow(quiet))
         #expect(rig.core.record("quiet").hosts == nil)
@@ -814,22 +877,22 @@ struct HeimdallCoreTests {
         let approval = try #require(rig.approval)
         #expect(approval.kind == .reload && approval.new == [.openLinks])
         let rows = ApprovalView.rows(approval)
-        #expect(rows.map(\.new) == [true, false])
-        #expect(rows.first?.title == ModulePermission.openLinks.title)
-        #expect(
-            rows.first?.note
-                == "Links to example.com and b.example open straight away, and any other link "
+        expectEqual(rows.map(\.new), [true, false])
+        expectEqual(rows.first?.title, ModulePermission.openLinks.title)
+        expectEqual(
+            rows.first?.note,
+            "Links to example.com and b.example open straight away, and any other link "
                 + "asks you first. \(PermissionNotes.bestEffort)")
         #expect(rig.answer(false))
-        #expect(await ended(denied) == .denied)
-        #expect(core.record("demo").hosts == ["example.com"])
-        #expect(core.record("demo").allowedHosts(in: wider.manifest) == ["example.com"])
+        await expectEqual(ended(denied), .denied)
+        expectEqual(core.record("demo").hosts, ["example.com"])
+        expectEqual(core.record("demo").allowedHosts(in: wider.manifest), ["example.com"])
 
         let allowed = Task { await core.approve(wider, kind: .reload) }
         #expect(await waitUntil { rig.approval != nil })
         #expect(rig.answer(true))
         #expect(await ended(allowed))
-        #expect(core.record("demo").hosts == ["example.com", "b.example"])
+        expectEqual(core.record("demo").hosts, ["example.com", "b.example"])
     }
 
     // A Reload that names fewer hosts asks nothing and keeps only those, so one that brings a
@@ -843,12 +906,12 @@ struct HeimdallCoreTests {
         let fewer = rig.module("demo", asks: [.openLinks], hosts: ["b.example"])
         #expect(await core.approve(fewer, kind: .reload))
         #expect(core.desk.current == nil)
-        #expect(core.record("demo").hosts == ["b.example"])
+        expectEqual(core.record("demo").hosts, ["b.example"])
         let back = Task { await core.ask(both, kind: .reload) }
         #expect(await waitUntil { rig.approval != nil })
-        #expect(rig.approval?.new == [.openLinks])
+        expectEqual(rig.approval?.new, [.openLinks])
         #expect(rig.answer(false))
-        #expect(await ended(back) == .denied)
+        await expectEqual(ended(back), .denied)
     }
 
     // open-links turned off keeps its hosts in the record but none count, and a Reload meanwhile
@@ -862,26 +925,26 @@ struct HeimdallCoreTests {
         let first = rig.module("demo", asks: [.openLinks], hosts: ["example.com"])
         #expect(await rig.allow(first))
         core.setPermission(.openLinks, on: false, module: "demo")
-        #expect(core.record("demo").hosts == ["example.com"])
+        expectEqual(core.record("demo").hosts, ["example.com"])
         #expect(core.record("demo").allowedHosts(in: first.manifest) == nil)
 
         let moved = rig.module("demo", asks: [.openLinks], hosts: ["c.example"])
         #expect(await core.approve(moved, kind: .reload))
         #expect(core.desk.current == nil)
-        #expect(core.record("demo").hosts == ["example.com"])
+        expectEqual(core.record("demo").hosts, ["example.com"])
         _ = core.router(for: moved, isOn: { true })
         let switched = core.setPermission(.openLinks, on: true, module: "demo")
         #expect(await waitUntil { rig.approval != nil })
         let approval = try #require(rig.approval)
         #expect(approval.kind == .switchedOn && approval.new == [.openLinks])
-        #expect(
-            ApprovalView.rows(approval).first?.note
-                == "Links to c.example open straight away, and any other link asks you first. "
+        expectEqual(
+            ApprovalView.rows(approval).first?.note,
+            "Links to c.example open straight away, and any other link asks you first. "
                 + PermissionNotes.bestEffort)
         #expect(rig.answer(true))
         await ended(switched)
-        #expect(core.record("demo").hosts == ["c.example"])
-        #expect(core.record("demo").allowedHosts(in: moved.manifest) == ["c.example"])
+        expectEqual(core.record("demo").hosts, ["c.example"])
+        expectEqual(core.record("demo").allowedHosts(in: moved.manifest), ["c.example"])
     }
 
     // setChannels keeps channel ids only, each once, and the first 20 in the order given.
@@ -894,11 +957,11 @@ struct HeimdallCoreTests {
         let valid = (0..<23).map { String(format: "C0TEST%04d", $0) }
         let given = ["D0123ABCD", valid[2], "G0123ABCD", "c0123abcd", valid[2], "#general"] + valid
         core.setChannels(given, module: "demo")
-        #expect(core.kept("demo") == [valid[2], valid[0], valid[1]] + valid[3..<20])
-        #expect(core.kept("demo").count == 20)
+        expectEqual(core.kept("demo"), [valid[2], valid[0], valid[1]] + valid[3..<20])
+        expectEqual(core.kept("demo").count, 20)
         core.setChannels([], module: "demo")
-        #expect(core.kept("demo") == [])
-        #expect(core.kept("other") == [])
+        expectEqual(core.kept("demo"), [])
+        expectEqual(core.kept("other"), [])
     }
 
     // heimdall.json holds each module's channels as ids under their workspace's, with nothing else
@@ -917,15 +980,16 @@ struct HeimdallCoreTests {
         let modules = (object as? [String: Any])?["modules"] as? [String: Any]
         let record = try #require(modules?["demo"] as? [String: Any])
         let settings = try #require(record["settings"] as? [String: [String: [String: [String]]]])
-        #expect(
-            settings == [
+        expectEqual(
+            settings,
+            [
                 "slack-read": ["workspaces": ["T0EXAMPLE1": ["C0TEST0001", "C0TEST0002"]]]
             ])
-        #expect(Set(record.keys) == ["grants", "settings", "jobDay", "jobsToday"])
+        expectEqual(Set(record.keys), ["grants", "settings", "jobDay", "jobsToday"])
         let next = rig.anotherCore()
         defer { next.stopAll() }
         await next.waitForOpen()
-        #expect(next.kept("demo") == ["C0TEST0001", "C0TEST0002"])
+        expectEqual(next.kept("demo"), ["C0TEST0001", "C0TEST0002"])
     }
 
     // A version that no longer asks for slack-read loses its channels with the grant, so a
@@ -941,12 +1005,12 @@ struct HeimdallCoreTests {
         core.setChannels(["C0TEST0001"], module: "demo")
         core.setPermission(.slackRead, on: false, module: "demo")
         #expect(await core.approve(rig.module("demo", asks: [.notify]), kind: .reload))
-        #expect(core.kept("demo") == ["C0TEST0001"])
+        expectEqual(core.kept("demo"), ["C0TEST0001"])
 
         #expect(await rig.allow(other))
         core.setChannels(["C0TEST0002"], module: "other")
         #expect(await core.approve(rig.module("other", asks: [.notify]), kind: .reload))
-        #expect(core.kept("other") == [])
+        expectEqual(core.kept("other"), [])
     }
 
     // Only a module that's listed or running and asks for slack-read gets channels, so a picker's
@@ -963,7 +1027,7 @@ struct HeimdallCoreTests {
         core.setChannels(["C0TEST0001"], module: "quiet")
         #expect(await rig.allow(demo))
         core.setChannels(["C0TEST0001"], module: "demo")
-        #expect(core.kept("demo") == ["C0TEST0001"])
+        expectEqual(core.kept("demo"), ["C0TEST0001"])
         let forgetting = core.startForget("demo")
         core.setChannels(["C0TEST0002"], module: "demo")
         await forgetting.value
@@ -999,7 +1063,7 @@ struct HeimdallCoreTests {
             Task { _ = await core.ask(module, kind: .load) }
         }
         let fresh = rig.module("fresh", asks: [.slackRead])
-        #expect(try #require(await shown(load(fresh))).slackConnected == false)
+        try expectEqual(#require(await shown(load(fresh))).slackConnected, false)
 
         let demo = rig.module("demo", asks: [.notify, .slackRead])
         rig.list(demo)
@@ -1020,9 +1084,9 @@ struct HeimdallCoreTests {
         let empty = try #require(
             await shown(core.setPermission(.slackRead, on: true, module: "demo")))
         #expect(empty.kind == .switchedOn && empty.slackConnected == false)
-        #expect(
-            ApprovalView.rows(empty).first?.note
-                == "Connect Slack in Settings > Modules, then choose the channels.")
+        expectEqual(
+            ApprovalView.rows(empty).first?.note,
+            "Connect Slack in Settings > Modules, then choose the channels.")
     }
 
     // MARK: The channel picker
@@ -1043,14 +1107,14 @@ struct HeimdallCoreTests {
         #expect(rig.answer(true))
         #expect(await ended(approval))
         let pick = try #require(rig.picker)
-        #expect(
-            pick
-                == ChannelPick(
-                    module: "demo", moduleName: "Demo", source: demo.source, ownApp: false))
-        #expect(core.desk.held == 1)
+        expectEqual(
+            pick,
+            ChannelPick(
+                module: "demo", moduleName: "Demo", source: demo.source, ownApp: false))
+        expectEqual(core.desk.held, 1)
         #expect(rig.save(["C0TEST0002", "C0TEST0001"]))
         #expect(await waitUntil { core.kept("demo") == ["C0TEST0002", "C0TEST0001"] })
-        #expect(told.values == ["demo: C0TEST0002,C0TEST0001"])
+        expectEqual(told.values, ["demo: C0TEST0002,C0TEST0001"])
         #expect(core.desk.current == nil)
     }
 
@@ -1072,7 +1136,7 @@ struct HeimdallCoreTests {
         let picking = core.chooseChannels(for: "demo")
         #expect(rig.save(nil))
         await ended(picking)
-        #expect(core.kept("demo") == [])
+        expectEqual(core.kept("demo"), [])
         #expect(await core.approve(demo, kind: .reload))
         #expect(core.desk.current == nil)
         let asked = Task { await core.approve(more, kind: .reload) }
@@ -1084,7 +1148,7 @@ struct HeimdallCoreTests {
 
         let late = rig.module("late", asks: [.slackRead])
         rig.list(demo, late)
-        core.canAsk = { $0 != .dev }
+        core.lists.developerOn = false
         core.allow(late)
         #expect(core.record("late").grants.has(.slackRead, in: late.manifest))
         #expect(core.desk.current == nil)
@@ -1107,10 +1171,10 @@ struct HeimdallCoreTests {
         #expect(core.desk.current == nil)
         let told = rig.told()
         let choosing = core.chooseChannels(for: "demo")
-        #expect(rig.picker?.module == "demo")
+        expectEqual(rig.picker?.module, "demo")
         #expect(rig.save(nil))
         await ended(choosing)
-        #expect(core.kept("demo") == ["C0TEST0001"])
+        expectEqual(core.kept("demo"), ["C0TEST0001"])
         #expect(told.values.isEmpty)
     }
 
@@ -1130,13 +1194,13 @@ struct HeimdallCoreTests {
         #expect(await waitUntil { core.kept("demo") == ["C0TEST0001"] })
         let first = core.chooseChannels(for: "demo")
         let second = core.chooseChannels(for: "demo")
-        #expect(first == second)
-        #expect(core.desk.held == 1)
+        expectEqual(first, second)
+        expectEqual(core.desk.held, 1)
         #expect(rig.save(nil))
         await ended(first)
         let third = core.chooseChannels(for: "demo")
         #expect(third != first)
-        #expect(core.desk.held == 1)
+        expectEqual(core.desk.held, 1)
         #expect(rig.save(nil))
         await ended(third)
         await ended(core.chooseChannels(for: "quiet"))
@@ -1188,8 +1252,8 @@ struct HeimdallCoreTests {
         #expect(core.desk.current == nil)
         await ended(choosing)
         core.desk.savePick(["C0TEST0001"], item: item)
-        #expect(core.kept("demo") == [])
-        #expect(core.record("demo") == ModuleRecord())
+        expectEqual(core.kept("demo"), [])
+        expectEqual(core.record("demo"), ModuleRecord())
     }
 
     // slack-read turned off takes the module's picker off the desk and tells the module the
@@ -1207,18 +1271,18 @@ struct HeimdallCoreTests {
         #expect(await waitUntil { core.kept("demo") == ["C0TEST0001"] })
         let told = rig.told()
         let choosing = core.chooseChannels(for: "demo")
-        #expect(rig.picker?.module == "demo")
+        expectEqual(rig.picker?.module, "demo")
         core.setPermission(.slackRead, on: false, module: "demo")
         #expect(core.desk.current == nil)
         await ended(choosing)
-        #expect(told.values == ["demo: C0TEST0001"])
+        expectEqual(told.values, ["demo: C0TEST0001"])
 
         let kept = core.setPermission(.slackRead, on: true, module: "demo")
         #expect(await waitUntil { rig.approval != nil })
         #expect(rig.answer(true))
         await ended(kept)
         #expect(core.desk.current == nil)
-        #expect(told.values == ["demo: C0TEST0001", "demo: C0TEST0001"])
+        expectEqual(told.values, ["demo: C0TEST0001", "demo: C0TEST0001"])
 
         core.setPermission(.slackRead, on: false, module: "demo")
         core.setChannels([], module: "demo")
@@ -1226,7 +1290,7 @@ struct HeimdallCoreTests {
         #expect(await waitUntil { rig.approval != nil })
         #expect(rig.answer(true))
         await ended(empty)
-        #expect(rig.picker?.module == "demo")
+        expectEqual(rig.picker?.module, "demo")
     }
 
     // Settings names the channels the user saved in the picker this run, while Slack's
@@ -1250,7 +1314,7 @@ struct HeimdallCoreTests {
         let core = rig.slackCore(SlackParts(account: account, reader: reader))
         defer { core.stopAll() }
         let demo = rig.module("demo", asks: [.slackRead])
-        core.listed = { $0 == "demo" ? demo : nil }
+        core.lists.list(demo)
         let approval = Task { await core.approve(demo, kind: .load) }
         #expect(await waitUntil { core.desk.current != nil })
         core.desk.answer(true, item: try #require(core.desk.current?.id))
@@ -1262,13 +1326,13 @@ struct HeimdallCoreTests {
             SlackChannel(id: "C0TEST0001", name: "general"),
             SlackChannel(id: "C0TEST0002", name: "random"),
         ]
-        #expect(
-            list
-                == .success(
-                    ChannelChoices(
-                        workspace: SlackWorkspace(
-                            id: SlackFixtures.teamID, name: SlackFixtures.teamName),
-                        channels: listed, chosen: [])))
+        expectEqual(
+            list,
+            .success(
+                ChannelChoices(
+                    workspace: SlackWorkspace(
+                        id: SlackFixtures.teamID, name: SlackFixtures.teamName),
+                    channels: listed, chosen: [])))
         core.desk.savePick(["C0TEST0001"], item: item)
         #expect(await waitUntil { core.channelName("C0TEST0001") == "general" })
         #expect(core.channelName("C0TEST0002") == nil)
@@ -1279,10 +1343,10 @@ struct HeimdallCoreTests {
         let next = rig.slackCore(SlackParts(account: account, reader: reader))
         defer { next.stopAll() }
         await next.waitForOpen()
-        #expect(next.kept("demo") == ["C0TEST0001"])
+        expectEqual(next.kept("demo"), ["C0TEST0001"])
         #expect(next.channelName("C0TEST0001") == nil)
-        #expect(await rig.core.channelChoices(for: "demo") == .failure(.notConnected))
-        #expect(web.calls(.conversationsList).count == 1)
+        await expectEqual(rig.core.channelChoices(for: "demo"), .failure(.notConnected))
+        expectEqual(web.calls(.conversationsList).count, 1)
     }
 
     // A channel the user unticked whose save failed doesn't come back with the Allow after the
@@ -1305,7 +1369,7 @@ struct HeimdallCoreTests {
             ], in: support)
         let store = await HeimdallStore.open(folder: support, steps: FailingSaves().steps)
         await ended(store.update("demo") { $0.channels = [kept] })
-        #expect(store.taken["demo"]?.state == .unsaved)
+        expectEqual(store.taken["demo"]?.state, .unsaved)
 
         let web = FakeSlackWeb()
         web.always(.conversationsHistory, SlackFixtures.page([SlackFixtures.message(3)]))
@@ -1315,7 +1379,7 @@ struct HeimdallCoreTests {
         let demo = rig.module(
             "demo", asks: [.jobs, .openLinks, .slackRead], suggests: JobSuggestion(dailyCap: 5),
             hosts: ["example.com"])
-        core.listed = { $0 == "demo" ? demo : nil }
+        core.lists.list(demo)
         await core.waitForOpen()
         let ask = Task { await core.askAtStart(demo) }
         #expect(await waitUntil { core.desk.current != nil })
@@ -1323,8 +1387,8 @@ struct HeimdallCoreTests {
             Issue.record("The start didn't ask.")
             return
         }
-        #expect(approval.slackConnected == true)
-        #expect(approval.jobs == JobTerms(demo.manifest.suggests, standardCap: 20))
+        expectEqual(approval.slackConnected, true)
+        expectEqual(approval.jobs, JobTerms(demo.manifest.suggests, standardCap: 20))
         core.desk.answer(true, item: item.id)
         #expect(await ended(ask))
         guard let picker = core.desk.current, case .channels = picker.kind else {
@@ -1336,12 +1400,12 @@ struct HeimdallCoreTests {
         let read = { (channel: String) in
             await rig.call(router, "slack.history", ["channel": .string(channel)])
         }
-        #expect(await read(kept) == CallRefusal.channelNotChosen.outcome)
-        #expect(await read(unticked) == CallRefusal.channelNotChosen.outcome)
+        await expectEqual(read(kept), CallRefusal.channelNotChosen.outcome)
+        await expectEqual(read(unticked), CallRefusal.channelNotChosen.outcome)
         #expect(web.calls(.conversationsHistory).isEmpty)
         let policy = core.policy(demo)
         #expect(policy.cap == 5 && policy.model == .standard)
-        #expect(core.record("demo").allowedHosts(in: demo.manifest) == ["example.com"])
+        expectEqual(core.record("demo").allowedHosts(in: demo.manifest), ["example.com"])
 
         core.desk.savePick([kept], item: picker.id)
         #expect(await waitUntil { core.kept("demo") == [kept] })
@@ -1349,7 +1413,7 @@ struct HeimdallCoreTests {
             Issue.record("The channel that was ticked can't be read.")
             return
         }
-        #expect(await read(unticked) == CallRefusal.channelNotChosen.outcome)
+        await expectEqual(read(unticked), CallRefusal.channelNotChosen.outcome)
     }
 
     // A Disconnect or a sign-out forgets the list the picker loaded as well as the names, so a
@@ -1393,9 +1457,9 @@ struct HeimdallCoreTests {
         #expect(await gate.waitUntilHolding(1))
         await account.onDisconnect()
         gate.open()
-        #expect(await ended(loading) == .failure(.notConnected))
-        #expect(await core.channelChoices(for: "demo") == .failure(.notConnected))
-        #expect(web.calls(.conversationsList).count == 1)
+        await expectEqual(ended(loading), .failure(.notConnected))
+        await expectEqual(core.channelChoices(for: "demo"), .failure(.notConnected))
+        expectEqual(web.calls(.conversationsList).count, 1)
         core.desk.savePick(["C0TEST0001"], item: item.id)
         #expect(await waitUntil { core.kept("demo") == ["C0TEST0001"] })
         account.onConnect()
@@ -1411,7 +1475,7 @@ struct HeimdallCoreTests {
         let (core, _) = try await rig.readingCore(CoreRig.listingWeb())
         defer { core.stopAll() }
         let demo = rig.module("demo", asks: [.slackRead])
-        core.listed = { $0 == "demo" ? demo : nil }
+        core.lists.list(demo)
         await core.waitForOpen()
         core.setChannels(["C0TEST0001"], module: "demo")
         #expect(try await rig.allowing(demo, on: core) == nil)
@@ -1422,12 +1486,12 @@ struct HeimdallCoreTests {
             Issue.record("The picker's list didn't load.")
             return
         }
-        #expect(core.channelName("C0TEST0001") == "general")
+        expectEqual(core.channelName("C0TEST0001"), "general")
         #expect(core.channelName("C0TEST0002") == nil)
         core.desk.answerPick(nil, item: item)
         await ended(choosing)
-        #expect(core.channelName("C0TEST0001") == "general")
-        #expect(core.kept("demo") == ["C0TEST0001"])
+        expectEqual(core.channelName("C0TEST0001"), "general")
+        expectEqual(core.kept("demo"), ["C0TEST0001"])
     }
 
     // An approval that asks for slack-read says whether Slack's connected, so it can say what
@@ -1447,18 +1511,18 @@ struct HeimdallCoreTests {
         let reads = rig.module("reads", asks: [.slackRead])
         let quiet = rig.module("quiet", asks: [.notify])
         let notConnected = try #require(await shown(rig.core, reads))
-        #expect(notConnected.slackConnected == false)
-        #expect(
-            ApprovalView.rows(notConnected).first?.note
-                == "Connect Slack in Settings > Modules, then choose the channels.")
+        expectEqual(notConnected.slackConnected, false)
+        expectEqual(
+            ApprovalView.rows(notConnected).first?.note,
+            "Connect Slack in Settings > Modules, then choose the channels.")
         #expect(try #require(await shown(rig.core, quiet)).slackConnected == nil)
 
         let account = try await rig.connectedAccount()
         let connected = rig.slackCore(SlackParts(account: account))
         defer { connected.stopAll() }
         let approval = try #require(await shown(connected, reads))
-        #expect(approval.slackConnected == true)
-        #expect(ApprovalView.rows(approval).first?.note == "You'll choose the channels next.")
+        expectEqual(approval.slackConnected, true)
+        expectEqual(ApprovalView.rows(approval).first?.note, "You'll choose the channels next.")
     }
 
     // MARK: The cap for all modules
@@ -1480,19 +1544,19 @@ struct HeimdallCoreTests {
         let otherRouter = rig.core.router(for: other, isOn: { true })
         let job: [String: WireValue] = ["prompt": .string("Sum up")]
         let hi = CallOutcome.value(.object(["text": .string("hi")]))
-        #expect(await rig.call(demoRouter, "llm.job", job) == hi)
-        #expect(await rig.call(otherRouter, "llm.job", job) == hi)
+        await expectEqual(rig.call(demoRouter, "llm.job", job), hi)
+        await expectEqual(rig.call(otherRouter, "llm.job", job), hi)
         #expect(rig.core.jobsInAll() == (used: 2, cap: 2))
         let policy = rig.core.policy(demo)
         #expect(policy.usedToday == 1 && policy.cap == 50)
         #expect(policy.usedTodayInAll == 2 && policy.capInAll == 2)
         let refused = CallRefusal.bifrostJobCapReached.outcome
-        #expect(await rig.call(demoRouter, "llm.job", job) == refused)
-        #expect(await rig.call(otherRouter, "llm.job", job) == refused)
-        #expect(rig.core.record("demo").jobsToday == 1)
-        #expect(rig.core.record("other").jobsToday == 1)
+        await expectEqual(rig.call(demoRouter, "llm.job", job), refused)
+        await expectEqual(rig.call(otherRouter, "llm.job", job), refused)
+        expectEqual(rig.core.record("demo").jobsToday, 1)
+        expectEqual(rig.core.record("other").jobsToday, 1)
         rig.core.setDailyCapInAll(3)
-        #expect(await rig.call(otherRouter, "llm.job", job) == hi)
+        await expectEqual(rig.call(otherRouter, "llm.job", job), hi)
         #expect(rig.core.jobsInAll() == (used: 3, cap: 3))
     }
 
@@ -1508,15 +1572,15 @@ struct HeimdallCoreTests {
         let job: [String: WireValue] = ["prompt": .string("Sum up")]
         let router = rig.core.router(for: demo, isOn: { true })
         let hi = CallOutcome.value(.object(["text": .string("hi")]))
-        #expect(await rig.call(router, "llm.job", job) == hi)
+        await expectEqual(rig.call(router, "llm.job", job), hi)
         await rig.core.forget("demo")
-        #expect(rig.core.record("demo") == ModuleRecord())
+        expectEqual(rig.core.record("demo"), ModuleRecord())
         #expect(rig.core.jobsInAll() == (used: 1, cap: 1))
 
         #expect(await rig.allow(demo))
         let again = rig.core.router(for: demo, isOn: { true })
-        #expect(rig.core.policy(demo).usedToday == 0)
-        #expect(await rig.call(again, "llm.job", job) == CallRefusal.bifrostJobCapReached.outcome)
+        expectEqual(rig.core.policy(demo).usedToday, 0)
+        await expectEqual(rig.call(again, "llm.job", job), CallRefusal.bifrostJobCapReached.outcome)
         await rig.core.waitForWrites()
         let next = rig.anotherCore()
         defer { next.stopAll() }
@@ -1531,18 +1595,18 @@ struct HeimdallCoreTests {
         let rig = try CoreRig()
         defer { rig.remove() }
         await rig.core.waitForOpen()
-        #expect(rig.core.jobsInAll().cap == 200)
+        expectEqual(rig.core.jobsInAll().cap, 200)
         for cap in [0, -1, 1_001, Int.max] {
             rig.core.setDailyCapInAll(cap)
-            #expect(rig.core.jobsInAll().cap == 200, "\(cap)")
+            expectEqual(rig.core.jobsInAll().cap, 200, "\(cap)")
         }
         rig.core.setDailyCapInAll(1_000)
-        #expect(rig.core.jobsInAll().cap == 1_000)
+        expectEqual(rig.core.jobsInAll().cap, 1_000)
         rig.core.setDailyCapInAll(1)
         rig.core.setDailyCapInAll(1_001)
-        #expect(rig.core.jobsInAll().cap == 1)
+        expectEqual(rig.core.jobsInAll().cap, 1)
         rig.core.setDailyCapInAll(nil)
-        #expect(rig.core.jobsInAll().cap == 200)
+        expectEqual(rig.core.jobsInAll().cap, 200)
         await rig.core.waitForWrites()
 
         let next = rig.anotherCore()
@@ -1551,11 +1615,11 @@ struct HeimdallCoreTests {
         next.setDailyCapInAll(7)
         next.setDailyCapInAll(0)
         await next.waitForOpen()
-        #expect(next.jobsInAll().cap == 7)
+        expectEqual(next.jobsInAll().cap, 7)
         await next.waitForWrites()
         let file = HeimdallStore.file(in: CoreRig.support(of: rig.folder))
         let object = try JSONSerialization.jsonObject(with: Data(contentsOf: file))
-        #expect((object as? [String: Any])?["dailyCapInAll"] as? Int == 7)
+        expectEqual((object as? [String: Any])?["dailyCapInAll"] as? Int, 7)
     }
 
     // Yesterday's count doesn't hold today's jobs back: with yesterday at the cap, today's first
@@ -1580,12 +1644,12 @@ struct HeimdallCoreTests {
         let demo = rig.module("demo", asks: [.jobs, .jobsAuto])
         let router = next.router(for: demo, isOn: { true })
         let answer = await rig.call(router, "llm.job", ["prompt": .string("Sum up")])
-        #expect(answer == .value(.object(["text": .string("hi")])))
+        expectEqual(answer, .value(.object(["text": .string("hi")])))
         #expect(next.jobsInAll() == (used: 1, cap: 3))
         await next.waitForWrites()
         let object = try JSONSerialization.jsonObject(with: Data(contentsOf: file))
         let inAll = (object as? [String: Any])?["jobsInAll"] as? [String: Any]
-        #expect(inAll?["day"] as? String == JobsService.today())
-        #expect(inAll?["count"] as? Int == 1)
+        expectEqual(inAll?["day"] as? String, JobsService.today())
+        expectEqual(inAll?["count"] as? Int, 1)
     }
 }

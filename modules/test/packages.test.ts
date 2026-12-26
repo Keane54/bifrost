@@ -313,10 +313,8 @@ test('thePackedScaffoldHoldsItsBuildAndEveryTemplateFile', () => {
     path => `package/template/${path}`,
   )
   // The starters aren't in git here, as the build copies them from their recipes.
-  const starters = ['minimal', 'notes'].flatMap(name =>
-    trackedUnder(join(workspace, 'framework', 'recipes', name)).map(
-      path => `package/template/starters/${name}/${path}`,
-    ),
+  const starters = trackedUnder(join(workspace, 'framework', 'recipes')).map(
+    path => `package/template/starters/${path}`,
   )
   assert.deepEqual(
     create.files,
@@ -328,10 +326,7 @@ test('thePackedScaffoldHoldsItsBuildAndEveryTemplateFile', () => {
   }
   assert.deepEqual(
     create.files.filter(file => file.includes('.test.')),
-    [
-      'package/template/starters/minimal/test/module.test.ts',
-      'package/template/starters/notes/test/module.test.ts',
-    ],
+    starters.filter(file => file.endsWith('/test/module.test.ts')),
   )
   assert.ok(create.files.includes('package/lib/main.js'))
 })

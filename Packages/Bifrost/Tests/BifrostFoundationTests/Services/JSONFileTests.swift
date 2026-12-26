@@ -22,11 +22,11 @@ struct JSONFileTests {
         let dir = folder.url
         let file = dir.appending(path: "sub/a.json")
         try JSONFile.write(try JSONFile.encode(["a": 1]), to: file)
-        #expect(try readValue(file) == ["a": 1])
+        try expectEqual(readValue(file), ["a": 1])
         let attributes = try FileManager.default.attributesOfItem(
             atPath: file.path(percentEncoded: false))
-        #expect((attributes[.posixPermissions] as? Int).map { $0 & 0o777 } == 0o600)
-        #expect(try names(dir.appending(path: "sub")) == ["a.json"])
+        expectEqual((attributes[.posixPermissions] as? Int).map { $0 & 0o777 }, 0o600)
+        try expectEqual(names(dir.appending(path: "sub")), ["a.json"])
     }
 
     @Test
@@ -37,7 +37,7 @@ struct JSONFileTests {
         let target = dir.appending(path: "target")
         try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
         #expect(throws: (any Error).self) { try JSONFile.write(Data("{}".utf8), to: target) }
-        #expect(try names(dir) == ["target"])
+        try expectEqual(names(dir), ["target"])
     }
 
     // JSONFile.read gives the bytes. The caller decodes them, so bad JSON is a decode error.
@@ -52,7 +52,7 @@ struct JSONFileTests {
         #expect(throws: DecodingError.self) { try readValue(bad) }
         let good = dir.appending(path: "good.json")
         try Data(#"{"a":[1]}"#.utf8).write(to: good)
-        #expect(try readValue(good) == ["a": [1]])
+        try expectEqual(readValue(good), ["a": [1]])
     }
 
     @Test
@@ -84,8 +84,8 @@ struct JSONFileTests {
                 try WriteSteps.system.rename(from, to)
             })
         try JSONFile.write(data, to: file, steps: steps)
-        #expect(calls.withLock { $0 } == ["sync full", "rename"])
-        #expect(try readValue(file) == ["a": 1])
+        expectEqual(calls.withLock { $0 }, ["sync full", "rename"])
+        try expectEqual(readValue(file), ["a": 1])
     }
 
     // The temporary file opens with O_EXCL. The test gives the write a fixed temporary path
@@ -105,9 +105,9 @@ struct JSONFileTests {
         let error = #expect(throws: POSIXError.self) {
             try JSONFile.write(Data("new".utf8), to: file, steps: steps)
         }
-        #expect(error?.code == .EEXIST)
-        #expect(try JSONFile.read(other) == Data("other".utf8))
-        #expect(try JSONFile.read(file) == Data("old".utf8))
+        expectEqual(error?.code, .EEXIST)
+        try expectEqual(JSONFile.read(other), Data("other".utf8))
+        try expectEqual(JSONFile.read(file), Data("old".utf8))
     }
 
     @Test func aFailedSyncRemovesTheTempFileAndThrowsItsError() async throws {
@@ -121,9 +121,9 @@ struct JSONFileTests {
                 try JSONFile.write(
                     Data("{}".utf8), to: dir.appending(path: "a.json"), steps: steps)
             }
-            #expect(error?.code == .EIO)
+            expectEqual(error?.code, .EIO)
         }
-        #expect(try names(dir) == [])
+        try expectEqual(names(dir), [])
     }
 
     @Test func aFailedSyncKeepsTheOldFile() async throws {
@@ -139,8 +139,8 @@ struct JSONFileTests {
                 try JSONFile.write(Data("new".utf8), to: file, steps: steps)
             }
         }
-        #expect(try JSONFile.read(file) == Data("old".utf8))
-        #expect(try names(dir) == ["a.json"])
+        try expectEqual(JSONFile.read(file), Data("old".utf8))
+        try expectEqual(names(dir), ["a.json"])
     }
 
     // The order of libuv on macOS: F_FULLFSYNC, then F_BARRIERFSYNC, then fsync. A call stops
@@ -166,11 +166,12 @@ struct JSONFileTests {
             }
             return calls.withLock { $0 }
         }
-        #expect(run(failing: []) == ["full 7"])
-        #expect(run(failing: ["full"]) == ["full 7", "barrier 7"])
-        #expect(run(failing: ["full", "barrier"]) == ["full 7", "barrier 7", "fsync 7"])
-        #expect(
-            run(failing: ["full", "barrier", "fsync"]) == [
+        expectEqual(run(failing: []), ["full 7"])
+        expectEqual(run(failing: ["full"]), ["full 7", "barrier 7"])
+        expectEqual(run(failing: ["full", "barrier"]), ["full 7", "barrier 7", "fsync 7"])
+        expectEqual(
+            run(failing: ["full", "barrier", "fsync"]),
+            [
                 "full 7", "barrier 7", "fsync 7", "error EIO",
             ])
     }
@@ -193,8 +194,8 @@ struct JSONFileTests {
                 return fsync(descriptor)
             })
         try JSONFile.write(Data("data".utf8), to: file, steps: steps)
-        #expect(calls.withLock { $0 } == ["full"])
-        #expect(try JSONFile.read(file) == Data("data".utf8))
+        expectEqual(calls.withLock { $0 }, ["full"])
+        try expectEqual(JSONFile.read(file), Data("data".utf8))
     }
 
     // Steps that sync the folder do it after the rename, when the new file is already in place, and
@@ -221,15 +222,15 @@ struct JSONFileTests {
             }, flush: { _ in -1 })
         try JSONFile.write(Data("one".utf8), to: file, steps: steps)
         try JSONFile.write(Data("two".utf8), to: file, steps: steps.syncingFolder())
-        #expect(
-            calls.withLock { $0 } == ["file, nothing there", "file, one there", "folder, two there"]
+        expectEqual(
+            calls.withLock { $0 }, ["file, nothing there", "file, one there", "folder, two there"]
         )
         failing.withLock { $0 = true }
         let error = #expect(throws: POSIXError.self) {
             try JSONFile.write(Data("three".utf8), to: file, steps: steps.syncingFolder())
         }
-        #expect(error?.code == .EIO)
-        #expect(try names(folder.url) == ["a.json"])
+        expectEqual(error?.code, .EIO)
+        try expectEqual(names(folder.url), ["a.json"])
     }
 
     // A volume that can't sync a folder at all has nothing better to give, so a save there works
@@ -254,8 +255,8 @@ struct JSONFileTests {
                 return (error as? POSIXError)?.code
             }
         }
-        #expect(sync(path(folder.url)) == throwing)
-        #expect(sync(path(folder.url) + "/missing") == .ENOENT)
+        expectEqual(sync(path(folder.url)), throwing)
+        expectEqual(sync(path(folder.url) + "/missing"), .ENOENT)
     }
 
     @Test func aWriteReplacesTheOldFile() throws {
@@ -265,8 +266,8 @@ struct JSONFileTests {
         let file = dir.appending(path: "a.json")
         try JSONFile.write(Data("old".utf8), to: file)
         try JSONFile.write(Data("new".utf8), to: file)
-        #expect(try JSONFile.read(file) == Data("new".utf8))
-        #expect(try names(dir) == ["a.json"])
+        try expectEqual(JSONFile.read(file), Data("new".utf8))
+        try expectEqual(names(dir), ["a.json"])
     }
 
     // The form of the registry pilot: two spaces, sorted keys, "/" not escaped, a newline at the
@@ -274,19 +275,20 @@ struct JSONFileTests {
     @Test func encodeGivesPrettySortedJSONWithANewline() throws {
         let value: JSONValue = ["b": "a/b", "a": [1, 2.5, .null, true]]
         let text = String(decoding: try JSONFile.encode(value), as: UTF8.self)
-        #expect(
-            text == """
-                {
-                  "a" : [
-                    1,
-                    2.5,
-                    null,
-                    true
-                  ],
-                  "b" : "a/b"
-                }
+        expectEqual(
+            text,
+            """
+            {
+              "a" : [
+                1,
+                2.5,
+                null,
+                true
+              ],
+              "b" : "a/b"
+            }
 
-                """)
+            """)
     }
 
     @Test func encodeThrowsForANumberThatJSONCannotHold() {
@@ -302,16 +304,16 @@ struct JSONFileTests {
         let dir = folder.url
         let copy = dir.appending(path: "state.json.before-native")
         #expect(try JSONFile.keepFirstCopy(Data("first".utf8), at: copy))
-        #expect(try JSONFile.keepFirstCopy(Data("second".utf8), at: copy) == false)
-        #expect(try JSONFile.read(copy) == Data("first".utf8))
+        try expectEqual(JSONFile.keepFirstCopy(Data("second".utf8), at: copy), false)
+        try expectEqual(JSONFile.read(copy), Data("first".utf8))
         let attributes = try FileManager.default.attributesOfItem(
             atPath: copy.path(percentEncoded: false))
-        #expect((attributes[.posixPermissions] as? Int).map { $0 & 0o777 } == 0o600)
+        expectEqual((attributes[.posixPermissions] as? Int).map { $0 & 0o777 }, 0o600)
         let link = dir.appending(path: "link.before-native")
         try FileManager.default.createSymbolicLink(
             atPath: link.path(percentEncoded: false), withDestinationPath: "missing")
-        #expect(try JSONFile.keepFirstCopy(Data("x".utf8), at: link) == false)
-        #expect(try names(dir) == ["link.before-native", "state.json.before-native"])
+        try expectEqual(JSONFile.keepFirstCopy(Data("x".utf8), at: link), false)
+        try expectEqual(names(dir), ["link.before-native", "state.json.before-native"])
     }
 
     // A copy that another write made between the check and the rename stays: the rename of the
@@ -327,8 +329,8 @@ struct JSONFileTests {
                 try system.sync(handle)
                 try Data("other".utf8).write(to: copy)
             }, rename: system.rename)
-        #expect(try JSONFile.keepFirstCopy(Data("mine".utf8), at: copy, steps: steps) == false)
-        #expect(try JSONFile.read(copy) == Data("other".utf8))
-        #expect(try names(dir) == ["state.json.before-native"])
+        try expectEqual(JSONFile.keepFirstCopy(Data("mine".utf8), at: copy, steps: steps), false)
+        try expectEqual(JSONFile.read(copy), Data("other".utf8))
+        try expectEqual(names(dir), ["state.json.before-native"])
     }
 }

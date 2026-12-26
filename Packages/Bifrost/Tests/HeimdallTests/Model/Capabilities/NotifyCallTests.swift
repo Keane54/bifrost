@@ -1,4 +1,5 @@
 import BifrostModuleHostCore
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -31,7 +32,7 @@ struct NotifyCallTests {
             ),
         ]
         for (name, json, call) in rows {
-            #expect(try parse(name, json) == .success(call), "\(name) \(json)")
+            try expectEqual(parse(name, json), .success(call), "\(name) \(json)")
         }
     }
 
@@ -41,7 +42,7 @@ struct NotifyCallTests {
             ("notify", #"{"title":"Hello","subtitle":"Hi"}"#)
         ]
         for (name, json) in rows {
-            #expect(try parse(name, json) == .failure(.badInput), "\(name) \(json)")
+            try expectEqual(parse(name, json), .failure(.badInput), "\(name) \(json)")
         }
     }
 
@@ -57,7 +58,7 @@ struct NotifyCallTests {
             ("notify", #"{"title":"Hello","body":null}"#),
         ]
         for (name, json) in rows {
-            #expect(try parse(name, json) == .failure(.badInput), "\(name) \(json.prefix(80))")
+            try expectEqual(parse(name, json), .failure(.badInput), "\(name) \(json.prefix(80))")
         }
     }
 
@@ -67,7 +68,7 @@ struct NotifyCallTests {
             ("notify", #"{"title":"\#(repeated(80))","body":"\#(repeated(300))"}"#)
         ]
         for (name, json) in rows {
-            #expect(try parse(name, json).map { _ in true } == .success(true), "\(name)")
+            try expectEqual(parse(name, json).map { _ in true }, .success(true), "\(name)")
         }
     }
 
@@ -78,7 +79,7 @@ struct NotifyCallTests {
             ("notify", #"{"title":"\#(five)"}"#)
         ]
         for (name, json) in rows {
-            #expect(try parse(name, json) == .failure(.badInput), "\(json)")
+            try expectEqual(parse(name, json), .failure(.badInput), "\(json)")
         }
     }
 }

@@ -17,9 +17,9 @@ struct SetupSeenTests {
             }
             return await group.reduce(into: []) { $0.append($1) }
         }
-        #expect(claims.count(where: { $0 == .first }) == 1)
-        #expect(claims.count(where: { $0 == .seen }) == 19)
-        #expect(await SetupSeen(folder: folder.url).claim() == .seen)
+        expectEqual(claims.count(where: { $0 == .first }), 1)
+        expectEqual(claims.count(where: { $0 == .seen }), 19)
+        await expectEqual(SetupSeen(folder: folder.url).claim(), .seen)
     }
 
     @Test func aFolderThatIsNotThereGivesTheError() async throws {
@@ -27,8 +27,8 @@ struct SetupSeenTests {
         defer { folder.remove() }
         let missing = folder.url.appending(path: "missing")
         let path = missing.appending(path: SetupSeen.fileName).path(percentEncoded: false)
-        #expect(
-            await SetupSeen(folder: missing).claim()
-                == .failed(.system(.save, path: path, code: ENOENT)))
+        await expectEqual(
+            SetupSeen(folder: missing).claim(),
+            .failed(.system(.save, path: path, code: ENOENT)))
     }
 }

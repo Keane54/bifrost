@@ -8,7 +8,7 @@ package struct FolderImage: Sendable {
         package var description: String
     }
 
-    private struct File: Sendable {
+    private struct File: Sendable, Equatable {
         var path: String
         var data: Data
         var mode: Int
@@ -45,6 +45,11 @@ package struct FolderImage: Sendable {
     // The same image with each plain file that edit changes, for example a config that names
     // the root it came from. edit gets the path below the root and the bytes, and gives nil to
     // keep the bytes as they are.
+    // The same folders and files, with the same bytes.
+    package func isSame(as other: FolderImage) -> Bool {
+        files == other.files && folders.elementsEqual(other.folders, by: ==)
+    }
+
     package func editing(_ edit: (String, Data) -> Data?) -> FolderImage {
         var copy = self
         for index in copy.files.indices {

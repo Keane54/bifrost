@@ -289,15 +289,15 @@ struct ModuleRuntimeTests {
     @Test func theFirstBatchReachesTheRelay() async throws {
         let rig = try Rig(afterCode: FakeModuleHost.lines([panelBatch]))
         defer { rig.folder.remove() }
-        #expect(await rig.runtime.attach().generation == 1)
+        await expectEqual(rig.runtime.attach().generation, 1)
         let run = rig.start()
         #expect(await waitUntil { rig.relay.hasPending })
         let taken = rig.relay.take()
-        #expect(taken.map { $0.generation } == [1])
-        #expect(taken.map { $0.batch } == [CheckedBatch(ops: panelOps)])
-        #expect(try rig.fake.received().first == FakeModuleHost.codeLine("render()"))
+        expectEqual(taken.map { $0.generation }, [1])
+        expectEqual(taken.map { $0.batch }, [CheckedBatch(ops: panelOps)])
+        try expectEqual(rig.fake.received().first, FakeModuleHost.codeLine("render()"))
         await rig.runtime.stop()
-        #expect(await ended(run) == .stopped)
+        await expectEqual(ended(run), .stopped)
     }
 
     @Test func codeThatDoesntMatchItsHashNeverStarts() async throws {
@@ -305,7 +305,7 @@ struct ModuleRuntimeTests {
             code: ModuleCode(
                 bytes: Data("render()".utf8), sha256: ModuleCode.sha256(of: Data("old()".utf8))))
         defer { rig.folder.remove() }
-        #expect(await ended(rig.start()) == .failedToStart(.codeChanged))
+        await expectEqual(ended(rig.start()), .failedToStart(.codeChanged))
         #expect(!rig.fake.started)
     }
 
@@ -315,7 +315,7 @@ struct ModuleRuntimeTests {
         for bytes in [Data([0x61, 0xff, 0x62]), Data()] {
             let rig = try Rig(code: moduleCode(bytes))
             defer { rig.folder.remove() }
-            #expect(await ended(rig.start()) == .failedToStart(.codeChanged))
+            await expectEqual(ended(rig.start()), .failedToStart(.codeChanged))
             #expect(!rig.fake.started)
         }
     }
@@ -327,7 +327,7 @@ struct ModuleRuntimeTests {
         for bytes in [quotes, tooBig] {
             let rig = try Rig(code: moduleCode(bytes))
             defer { rig.folder.remove() }
-            #expect(await ended(rig.start()) == .failedToStart(.codeTooLarge))
+            await expectEqual(ended(rig.start()), .failedToStart(.codeTooLarge))
             #expect(!rig.fake.started)
         }
     }
@@ -336,8 +336,8 @@ struct ModuleRuntimeTests {
     @Test func aHelloOfAnotherProtocolStopsBeforeTheCode() async throws {
         let rig = try Rig(protocol: 1)
         defer { rig.folder.remove() }
-        #expect(await ended(rig.start()) == .failedToStart(.protocolMismatch(1)))
-        #expect(try rig.fake.received() == [])
+        await expectEqual(ended(rig.start()), .failedToStart(.protocolMismatch(1)))
+        try expectEqual(rig.fake.received(), [])
     }
 
     @Test func aFailedSelfTestStopsBeforeTheCode() async throws {
@@ -346,8 +346,8 @@ struct ModuleRuntimeTests {
         let probes = SelfTestResult(
             fds: .closed, read: .allowed, socket: .denied, spawn: .denied, write: .denied,
             lookup: .denied)
-        #expect(await ended(rig.start()) == .failedToStart(.selfTest(probes)))
-        #expect(try rig.fake.received() == [])
+        await expectEqual(ended(rig.start()), .failedToStart(.selfTest(probes)))
+        try expectEqual(rig.fake.received(), [])
     }
 
     @Test func noHelloWithinFiveSecondsFails() async throws {
@@ -356,8 +356,8 @@ struct ModuleRuntimeTests {
         let run = rig.start()
         #expect(await rig.clock.waitForSleepers(1))
         rig.clock.advance(by: .seconds(5))
-        #expect(await ended(run) == .failedToStart(.noHello))
-        #expect(try rig.fake.received() == [])
+        await expectEqual(ended(run), .failedToStart(.noHello))
+        try expectEqual(rig.fake.received(), [])
     }
 
     // Only the sandbox and the engine have exit codes of their own before the hello.
@@ -368,7 +368,7 @@ struct ModuleRuntimeTests {
         for (code, failure) in cases {
             let runtime = try scriptHost(
                 "#!/bin/sh\nexit \(code)\n", named: "host-\(code)", in: folder)
-            #expect(await ended(Task { await runtime.run() }) == .failedToStart(failure))
+            await expectEqual(ended(Task { await runtime.run() }), .failedToStart(failure))
         }
     }
 
@@ -382,7 +382,7 @@ struct ModuleRuntimeTests {
         ]
         for (index, script) in scripts.enumerated() {
             let runtime = try scriptHost(script, named: "host-\(index)", in: folder)
-            #expect(await ended(Task { await runtime.run() }) == .failedToStart(.badHello))
+            await expectEqual(ended(Task { await runtime.run() }), .failedToStart(.badHello))
         }
     }
 
@@ -393,7 +393,7 @@ struct ModuleRuntimeTests {
             manifest: manifest, code: moduleCode(Data("render()".utf8)),
             hostPath: folder.appending("missing"), environment: .current, limits: .standard,
             relay: ScreenRelay(wake: {}), clock: ManualClock(), log: { _ in })
-        #expect(await ended(Task { await runtime.run() }) == .failedToStart(.spawn(ENOENT)))
+        await expectEqual(ended(Task { await runtime.run() }), .failedToStart(.spawn(ENOENT)))
     }
 
     // I1, through the real spawn: a descriptor Bifrost left open on exec doesn't reach the host,
@@ -406,8 +406,8 @@ struct ModuleRuntimeTests {
         let canary = open(rig.folder.appending("canary"), O_CREAT | O_RDWR, 0o600)
         try #require(canary >= 0)
         defer { close(canary) }
-        #expect(fcntl(canary, F_GETFD) & FD_CLOEXEC == 0)
-        #expect(await ended(rig.start()) == .crashed(.exited(0)))
+        expectEqual(fcntl(canary, F_GETFD) & FD_CLOEXEC, 0)
+        await expectEqual(ended(rig.start()), .crashed(.exited(0)))
         #expect(rig.log.values.contains("ran"))
     }
 
@@ -417,7 +417,7 @@ struct ModuleRuntimeTests {
         let script = #"{"ops":[["create",1,"Script",{}]],"type":"batch"}"#
         let rig = try Rig(afterCode: FakeModuleHost.lines([script]))
         defer { rig.folder.remove() }
-        #expect(await ended(rig.start()) == .paused(.unknownBlock("Script")))
+        await expectEqual(ended(rig.start()), .paused(.unknownBlock("Script")))
         let pid = try #require(try rig.fake.pid())
         #expect(isGone(pid))
     }
@@ -429,7 +429,7 @@ struct ModuleRuntimeTests {
             #"{"ops":[["create",1,"Panel",{"id":"main","x":"# + deep + #"}]],"type":"batch"}"#
         let rig = try Rig(afterCode: FakeModuleHost.lines([line]))
         defer { rig.folder.remove() }
-        #expect(await ended(rig.start()) == .paused(.nestedTooDeep))
+        await expectEqual(ended(rig.start()), .paused(.nestedTooDeep))
     }
 
     @Test func aLineOverTheCapPauses() async throws {
@@ -437,7 +437,7 @@ struct ModuleRuntimeTests {
             afterCode: FakeModuleHost.raw(
                 String(repeating: "x", count: 2 * 1_048_576), newline: false))
         defer { rig.folder.remove() }
-        #expect(await ended(rig.start()) == .paused(.lineTooLong))
+        await expectEqual(ended(rig.start()), .paused(.lineTooLong))
     }
 
     // A line that isn't JSON at all is refused like a bad batch, while JSON that isn't a reply is
@@ -450,7 +450,7 @@ struct ModuleRuntimeTests {
         for (line, end) in cases {
             let rig = try Rig(afterCode: FakeModuleHost.lines([line]))
             defer { rig.folder.remove() }
-            #expect(await ended(rig.start()) == end)
+            await expectEqual(ended(rig.start()), end)
         }
     }
 
@@ -464,7 +464,7 @@ struct ModuleRuntimeTests {
         let rig = try Rig(
             afterCode: FakeModuleHost.lines([panelBatch] + Array(repeating: flood, count: 300)))
         defer { rig.folder.remove() }
-        #expect(await ended(rig.start()) == .paused(.tooFast))
+        await expectEqual(ended(rig.start()), .paused(.tooFast))
     }
 
     // T1e
@@ -473,7 +473,7 @@ struct ModuleRuntimeTests {
             afterCode: FakeModuleHost.raw(panelBatch, newline: false) + FakeModuleHost.exit(0))
         defer { rig.folder.remove() }
         _ = await rig.runtime.attach()
-        #expect(await ended(rig.start()) == .crashed(.exited(0)))
+        await expectEqual(ended(rig.start()), .crashed(.exited(0)))
         #expect(!rig.relay.hasPending)
     }
 
@@ -487,10 +487,10 @@ struct ModuleRuntimeTests {
         #expect(await waitUntil { rig.log.values.contains("sent") })
         #expect(!rig.relay.hasPending)
         let attach = await rig.runtime.attach()
-        #expect(attach.generation == 2)
-        #expect(attach.snapshot == CheckedBatch(ops: panelOps))
+        expectEqual(attach.generation, 2)
+        expectEqual(attach.snapshot, CheckedBatch(ops: panelOps))
         await rig.runtime.stop()
-        #expect(await ended(run) == .stopped)
+        await expectEqual(ended(run), .stopped)
     }
 
     // MARK: Calls and events
@@ -504,7 +504,7 @@ struct ModuleRuntimeTests {
             + #"this version of Bifrost."},"id":1,"type":"result"}"#
         #expect(await waitUntil { rig.received(refusal) })
         await rig.runtime.stop()
-        #expect(await ended(run) == .stopped)
+        await expectEqual(ended(run), .stopped)
     }
 
     @Test func thirtyTwoCallsCanWait() async throws {
@@ -516,7 +516,7 @@ struct ModuleRuntimeTests {
         let run = rig.start()
         #expect(await waitUntil { rig.log.values.contains("sent") })
         await rig.runtime.stop()
-        #expect(await ended(run) == .stopped)
+        await expectEqual(ended(run), .stopped)
     }
 
     // A host never sends an id that's still waiting, or one outside the protocol's range.
@@ -525,7 +525,7 @@ struct ModuleRuntimeTests {
         for lines in cases {
             let rig = try Rig(afterCode: FakeModuleHost.lines(lines), router: SilentCalls())
             defer { rig.folder.remove() }
-            #expect(await ended(rig.start()) == .protocolFault("bad-call-id"))
+            await expectEqual(ended(rig.start()), .protocolFault("bad-call-id"))
         }
     }
 
@@ -549,8 +549,8 @@ struct ModuleRuntimeTests {
             let router = RecordedCalls()
             let rig = try Rig(afterCode: FakeModuleHost.lines([call]), router: router)
             defer { rig.folder.remove() }
-            #expect(await ended(rig.start()) == .protocolFault("bad-call"), "case \(index)")
-            #expect(router.calls.values == [], "case \(index)")
+            await expectEqual(ended(rig.start()), .protocolFault("bad-call"), "case \(index)")
+            expectEqual(router.calls.values, [], "case \(index)")
         }
         let router = RecordedCalls()
         let name = String(repeating: "n", count: HostLimits.callNameCharacters)
@@ -561,13 +561,13 @@ struct ModuleRuntimeTests {
         let run = rig.start()
         #expect(await waitUntil { router.calls.values == [name] })
         await rig.runtime.stop()
-        #expect(await ended(run) == .stopped)
+        await expectEqual(ended(run), .stopped)
     }
 
     @Test func aSecondHelloIsAFault() async throws {
         let rig = try Rig(afterCode: FakeModuleHost.lines([helloLine]))
         defer { rig.folder.remove() }
-        #expect(await ended(rig.start()) == .protocolFault("second-hello"))
+        await expectEqual(ended(rig.start()), .protocolFault("second-hello"))
     }
 
     // An answer whose line the host would refuse, for its length or its depth, goes out as a
@@ -585,7 +585,7 @@ struct ModuleRuntimeTests {
             let run = rig.start()
             #expect(await waitUntil { rig.received(refusal) })
             await rig.runtime.stop()
-            #expect(await ended(run) == .stopped)
+            await expectEqual(ended(run), .stopped)
         }
     }
 
@@ -602,7 +602,7 @@ struct ModuleRuntimeTests {
             + #"sent to the module."},"id":1,"type":"result"}"#
         #expect(await waitUntil { rig.received(refusal) })
         await rig.runtime.stop()
-        #expect(await ended(run) == .stopped)
+        await expectEqual(ended(run), .stopped)
     }
 
     // The run waits for its router, and an answer that comes once the run has ended is dropped,
@@ -618,15 +618,15 @@ struct ModuleRuntimeTests {
         router.gate.send()
         #expect(await router.answered.wait(for: "the answer"))
         #expect(rig.make("go"))
-        #expect(await ended(run) == .stopped)
-        #expect(rig.fake.late() == [])
+        await expectEqual(ended(run), .stopped)
+        expectEqual(rig.fake.late(), [])
     }
 
     @Test func aHostPastTheCallCapIsStopped() async throws {
         let rig = try Rig(
             afterCode: FakeModuleHost.lines((1...33).map(callLine)), router: SilentCalls())
         defer { rig.folder.remove() }
-        #expect(await ended(rig.start()) == .protocolFault("too-many-calls"))
+        await expectEqual(ended(rig.start()), .protocolFault("too-many-calls"))
     }
 
     // A module's storage calls are handled in the order they came, whatever the first one waits
@@ -660,11 +660,11 @@ struct ModuleRuntimeTests {
         #expect(await waitUntil { (1...5).allSatisfy { id in
             (try? rig.fake.received())?.contains { $0.hasPrefix(#"{"id":\#(id),"#) } == true
         } })
-        #expect(try rig.fake.received().filter { $0.contains(#""type":"result""#) } == results)
+        try expectEqual(rig.fake.received().filter { $0.contains(#""type":"result""#) }, results)
         let kept = try #require(await storage.service.storage(for: manifest.id, while: { true }))
-        #expect(await kept.get("draft") == .string("abc"))
+        await expectEqual(kept.get("draft"), .string("abc"))
         await rig.runtime.stop()
-        #expect(await ended(run) == .stopped)
+        await expectEqual(ended(run), .stopped)
     }
 
     // A stop ends the run however many storage calls wait behind a held one, and none of them
@@ -684,8 +684,8 @@ struct ModuleRuntimeTests {
         storage.isOn = false
         await rig.runtime.stop()
         storage.gate.open()
-        #expect(await ended(run) == .stopped)
-        #expect(await storage.service.hasData(module: manifest.id) == false)
+        await expectEqual(ended(run), .stopped)
+        await expectEqual(storage.service.hasData(module: manifest.id), false)
     }
 
     // Only the first storage call reaches the router until it's answered, and once the run has
@@ -703,8 +703,8 @@ struct ModuleRuntimeTests {
         #expect(await waitUntil { rig.log.values.contains("sent") })
         await rig.runtime.stop()
         router.gate.openAll()
-        #expect(await ended(run) == .stopped)
-        #expect(router.calls.values == ["storage.get"])
+        await expectEqual(ended(run), .stopped)
+        expectEqual(router.calls.values, ["storage.get"])
     }
 
     @Test func anEventGoesOutWithItsHandlerAndSeq() async throws {
@@ -718,7 +718,7 @@ struct ModuleRuntimeTests {
         let line = #"{"handler":3,"seq":2,"type":"event","value":"ab"}"#
         #expect(await waitUntil { rig.received(line) })
         await rig.runtime.stop()
-        #expect(await ended(run) == .stopped)
+        await expectEqual(ended(run), .stopped)
         #expect(!rig.runtime.send(event))
     }
 
@@ -737,7 +737,7 @@ struct ModuleRuntimeTests {
         #expect(await waitUntil { rig.received(#"{"handler":4,"type":"event","value":null}"#) })
         #expect(try rig.fake.received().allSatisfy { !$0.contains(#""handler":3"#) })
         await rig.runtime.stop()
-        #expect(await ended(run) == .stopped)
+        await expectEqual(ended(run), .stopped)
     }
 
     // A signal whose line the host would refuse, for its length or its depth, is dropped here
@@ -755,9 +755,9 @@ struct ModuleRuntimeTests {
         #expect(rig.runtime.signal("refresh"))
         let line = #"{"name":"refresh","type":"signal","value":null}"#
         #expect(await waitUntil { rig.received(line) })
-        #expect(try rig.fake.received().filter { $0.contains(#""type":"signal""#) } == [line])
+        try expectEqual(rig.fake.received().filter { $0.contains(#""type":"signal""#) }, [line])
         await rig.runtime.stop()
-        #expect(await ended(run) == .stopped)
+        await expectEqual(ended(run), .stopped)
         #expect(!rig.runtime.signal("refresh"))
     }
 
@@ -772,8 +772,8 @@ struct ModuleRuntimeTests {
         #expect(!rig.runtime.signal("refresh"))
         #expect(await rig.clock.waitForSleepers(1))
         rig.clock.advance(by: .seconds(5))
-        #expect(await ended(run) == .failedToStart(.noHello))
-        #expect(try rig.fake.received() == [])
+        await expectEqual(ended(run), .failedToStart(.noHello))
+        try expectEqual(rig.fake.received(), [])
     }
 
     // MARK: Panels and focus
@@ -787,11 +787,11 @@ struct ModuleRuntimeTests {
         let run = rig.start()
         #expect(await waitUntil { rig.received(panelsLine(["main"])) })
         let codeLine = FakeModuleHost.codeLine("render()")
-        #expect(try rig.fake.received() == [codeLine, panelsLine(["main"])])
+        try expectEqual(rig.fake.received(), [codeLine, panelsLine(["main"])])
         rig.runtime.setPanels([])
         #expect(await waitUntil { rig.received(panelsLine([])) })
         await rig.runtime.stop()
-        #expect(await ended(run) == .stopped)
+        await expectEqual(ended(run), .stopped)
     }
 
     // A hundred lists from four tasks race the start. Each one is numbered as it's set, so the
@@ -821,9 +821,9 @@ struct ModuleRuntimeTests {
         let heard = try rig.fake.received().compactMap { lists.firstIndex(of: $0) }
         #expect(!heard.isEmpty)
         #expect(zip(heard, heard.dropFirst()).allSatisfy { $0 < $1 })
-        #expect(heard.last == 99)
+        expectEqual(heard.last, 99)
         await runtime.stop()
-        #expect(await ended(run) == .stopped)
+        await expectEqual(ended(run), .stopped)
     }
 
     // A host that stops reading fills the outbox, which turns the list away, so the runtime owes
@@ -863,10 +863,10 @@ struct ModuleRuntimeTests {
         } else {
             #expect(rig.runtime.signal("refresh"))
             #expect(await waitUntil { rig.received(refreshLine) })
-            #expect(try rig.fake.received().suffix(2) == [panelsLine(["main"]), refreshLine])
+            try expectEqual(rig.fake.received().suffix(2), [panelsLine(["main"]), refreshLine])
         }
         await rig.runtime.stop()
-        #expect(await ended(run) == .stopped)
+        await expectEqual(ended(run), .stopped)
     }
 
     // A module that stops reading its answers still has every save it sent stored, as only the
@@ -897,16 +897,16 @@ struct ModuleRuntimeTests {
         #expect(rig.make("go"))
         #expect(await waitUntil { storage.asked == 3 })
         let kept = try #require(await storage.service.storage(for: manifest.id, while: { true }))
-        #expect(await kept.get("draft") == .number(3))
+        await expectEqual(kept.get("draft"), .number(3))
         #expect(try rig.fake.received().filter { $0.contains(#""type":"result""#) }.isEmpty)
 
         #expect(rig.make("read"))
         #expect(await waitUntil { rig.received(resultLine(3)) })
-        #expect(
-            try rig.fake.received().filter { $0.contains(#""type":"result""#) }
-                == (1...3).map { resultLine($0) })
+        try expectEqual(
+            rig.fake.received().filter { $0.contains(#""type":"result""#) },
+            (1...3).map { resultLine($0) })
         await rig.runtime.stop()
-        #expect(await ended(run) == .stopped)
+        await expectEqual(ended(run), .stopped)
     }
 
     @Test func theFocusSignalNamesThePanel() async throws {
@@ -919,7 +919,7 @@ struct ModuleRuntimeTests {
         let line = #"{"name":"focus","type":"signal","value":"main"}"#
         #expect(await waitUntil { rig.received(line) })
         await rig.runtime.stop()
-        #expect(await ended(run) == .stopped)
+        await expectEqual(ended(run), .stopped)
         #expect(!rig.runtime.focus("main"))
     }
 
@@ -931,9 +931,9 @@ struct ModuleRuntimeTests {
         defer { rig.folder.remove() }
         let run = rig.start()
         #expect(await waitUntil { !rig.log.values.isEmpty })
-        #expect(rig.log.values == [String(repeating: "\u{20AC}", count: 1_365)])
+        expectEqual(rig.log.values, [String(repeating: "\u{20AC}", count: 1_365)])
         await rig.runtime.stop()
-        #expect(await ended(run) == .stopped)
+        await expectEqual(ended(run), .stopped)
     }
 
     // The clock stands still, so three lines get through and two are dropped. A second later
@@ -952,15 +952,15 @@ struct ModuleRuntimeTests {
         _ = await rig.runtime.attach()
         let run = rig.start()
         #expect(await waitUntil { rig.relay.hasPending })
-        #expect(rig.log.values == ["one", "two", "three"])
+        expectEqual(rig.log.values, ["one", "two", "three"])
         #expect(await rig.clock.waitForSleepers(1))
         rig.clock.advance(by: .seconds(1))
         #expect(rig.make("go"))
         #expect(await waitUntil { rig.log.values.count == 5 })
         let dropped = "Dropped 2 log lines because the module sent them too fast."
-        #expect(rig.log.values == ["one", "two", "three", dropped, "six"])
+        expectEqual(rig.log.values, ["one", "two", "three", dropped, "six"])
         await rig.runtime.stop()
-        #expect(await ended(run) == .stopped)
+        await expectEqual(ended(run), .stopped)
     }
 
     // A count goes ahead of a line that gets through, but no sooner than a second after the last
@@ -996,10 +996,10 @@ struct ModuleRuntimeTests {
             }
             #expect(await waitUntil { rig.relay.hasPending })
             _ = rig.relay.take()
-            #expect(rig.log.values == step.log, "step \(index)")
+            expectEqual(rig.log.values, step.log, "step \(index)")
         }
         await rig.runtime.stop()
-        #expect(await ended(run) == .stopped)
+        await expectEqual(ended(run), .stopped)
     }
 
     // A count still waiting when the run ends goes to the log then, ahead of the line that says
@@ -1010,12 +1010,12 @@ struct ModuleRuntimeTests {
             afterCode: FakeModuleHost.lines(lines)
                 + FakeModuleHost.crash(signal: SIGSEGV, stderr: "boom\n"))
         defer { rig.folder.remove() }
-        #expect(await ended(rig.start()) == .crashed(.signalled(SIGSEGV)))
-        #expect(rig.log.values.count == 103)
+        await expectEqual(ended(rig.start()), .crashed(.signalled(SIGSEGV)))
+        expectEqual(rig.log.values.count, 103)
         let dropped = "Dropped 400 log lines because the module sent them too fast."
-        #expect(
-            rig.log.values.suffix(3)
-                == [dropped, "Stopped unexpectedly with signal 11.", "Host stderr:\nboom"])
+        expectEqual(
+            rig.log.values.suffix(3),
+            [dropped, "Stopped unexpectedly with signal 11.", "Host stderr:\nboom"])
     }
 
     // MARK: How a run ends
@@ -1046,24 +1046,24 @@ struct ModuleRuntimeTests {
         for (line, end, logged) in cases {
             let rig = try Rig(afterCode: FakeModuleHost.lines([line]))
             defer { rig.folder.remove() }
-            #expect(await ended(rig.start()) == end)
-            #expect(rig.log.values == [logged])
+            await expectEqual(ended(rig.start()), end)
+            expectEqual(rig.log.values, [logged])
         }
         let changed = try Rig(
             code: ModuleCode(
                 bytes: Data("render()".utf8), sha256: ModuleCode.sha256(of: Data("old()".utf8))))
         defer { changed.folder.remove() }
-        #expect(await ended(changed.start()) == .failedToStart(.codeChanged))
-        #expect(changed.log.values == ["Couldn't start: code-changed."])
+        await expectEqual(ended(changed.start()), .failedToStart(.codeChanged))
+        expectEqual(changed.log.values, ["Couldn't start: code-changed."])
         let probes = SelfTestResult(
             fds: .closed, read: .allowed, socket: .denied, spawn: .denied, write: .denied,
             lookup: .denied)
-        #expect(
-            RuntimeEnd.failedToStart(.selfTest(probes)).logLine
-                == "Couldn't start: self-test fds=closed read=allowed socket=denied spawn=denied "
+        expectEqual(
+            RuntimeEnd.failedToStart(.selfTest(probes)).logLine,
+            "Couldn't start: self-test fds=closed read=allowed socket=denied spawn=denied "
                 + "write=denied lookup=denied.")
         #expect(RuntimeEnd.stopped.logLine == nil)
-        for end in [RuntimeEnd.crashed(.exited(1)), .overMemory(1), .hung] {
+        for end in [RuntimeEnd.crashed(.exited(1)), .overMemory(1), .hung, .busy] {
             #expect(end.logLine != nil, "\(end)")
         }
     }
@@ -1072,7 +1072,7 @@ struct ModuleRuntimeTests {
         let rig = try Rig(
             afterCode: FakeModuleHost.crash(signal: SIGSEGV, stderr: "the host fell over\n"))
         defer { rig.folder.remove() }
-        #expect(await ended(rig.start()) == .crashed(.signalled(SIGSEGV)))
+        await expectEqual(ended(rig.start()), .crashed(.signalled(SIGSEGV)))
         #expect(rig.log.values.contains { $0.contains("the host fell over") })
     }
 
@@ -1084,7 +1084,7 @@ struct ModuleRuntimeTests {
         for (code, end) in cases {
             let rig = try Rig(afterCode: FakeModuleHost.exit(code))
             defer { rig.folder.remove() }
-            #expect(await ended(rig.start()) == end, "exit \(code)")
+            await expectEqual(ended(rig.start()), end, "exit \(code)")
         }
     }
 
@@ -1124,7 +1124,7 @@ struct ModuleRuntimeTests {
             return
         }
         let usage = try #require(rig.runtime.hostUsage)
-        #expect(usage.footprint == footprint)
+        expectEqual(usage.footprint, footprint)
         #expect(usage.cpuTime > .zero)
         #expect(rig.runtime.pid == nil)
     }
@@ -1140,7 +1140,7 @@ struct ModuleRuntimeTests {
             #expect(await rig.clock.waitForSleepers(1))
             rig.clock.advance(by: .seconds(1))
         }
-        #expect(await ended(run) == .hung)
+        await expectEqual(ended(run), .hung)
     }
 
     // Real hosts answer every ping, so ten seconds of ticks leave the host running. Each step
@@ -1156,7 +1156,7 @@ struct ModuleRuntimeTests {
             guard await waitUntil({ rig.received(#"{"id":\#(id),"type":"ping"}"#) }) else { break }
         }
         await rig.runtime.stop()
-        #expect(await ended(run) == .stopped)
+        await expectEqual(ended(run), .stopped)
     }
 
     @Test func stopKillsAndReapsTheHost() async throws {
@@ -1166,7 +1166,7 @@ struct ModuleRuntimeTests {
         #expect(await waitUntil { rig.fake.hasCode })
         let pid = try #require(rig.runtime.pid)
         await rig.runtime.stop()
-        #expect(await ended(run) == .stopped)
+        await expectEqual(ended(run), .stopped)
         #expect(rig.runtime.pid == nil)
         #expect(isGone(pid))
     }
@@ -1179,10 +1179,10 @@ struct ModuleRuntimeTests {
         #expect(await waitUntil { rig.fake.hasCode })
         let pid = try #require(rig.runtime.pid)
         rig.runtime.pause(.screenBacklog)
-        #expect(await ended(run) == .paused(.screenBacklog))
+        await expectEqual(ended(run), .paused(.screenBacklog))
         #expect(isGone(pid))
-        #expect(
-            rig.log.values == ["Paused because Bifrost refused a change it sent: screen-backlog."])
+        expectEqual(
+            rig.log.values, ["Paused because Bifrost refused a change it sent: screen-backlog."])
     }
 
     // A pause that lands before the run gets to the spawn ends it there, and it's logged the
@@ -1191,10 +1191,10 @@ struct ModuleRuntimeTests {
         let rig = try Rig()
         defer { rig.folder.remove() }
         rig.runtime.pause(.screenBacklog)
-        #expect(await ended(rig.start()) == .paused(.screenBacklog))
+        await expectEqual(ended(rig.start()), .paused(.screenBacklog))
         #expect(!rig.fake.started)
-        #expect(
-            rig.log.values == ["Paused because Bifrost refused a change it sent: screen-backlog."])
+        expectEqual(
+            rig.log.values, ["Paused because Bifrost refused a change it sent: screen-backlog."])
     }
 
     // Task 11 stops every module at once from the main actor, with no wait for the actors.
@@ -1205,7 +1205,7 @@ struct ModuleRuntimeTests {
         #expect(await waitUntil { rig.fake.hasCode })
         let pid = try #require(rig.runtime.pid)
         rig.runtime.kill()
-        #expect(await ended(run) == .stopped)
+        await expectEqual(ended(run), .stopped)
         #expect(isGone(pid))
     }
 
@@ -1219,8 +1219,8 @@ struct ModuleRuntimeTests {
         let run = rig.start()
         #expect(await waitUntil { rig.log.values.contains("ready") })
         await rig.runtime.stop()
-        #expect(await ended(run) == .stopped)
-        #expect(rig.log.values == ["ready"])
+        await expectEqual(ended(run), .stopped)
+        expectEqual(rig.log.values, ["ready"])
     }
 
     // The read can be waiting when the run ends, and the line that then wakes it reaches neither
@@ -1239,8 +1239,8 @@ struct ModuleRuntimeTests {
         #expect(await waitUntil { rig.log.values.contains("handed over") })
         rig.runtime.kill()
         #expect(rig.make("go"))
-        #expect(await ended(run) == .stopped)
-        #expect(router.calls.values == [])
+        await expectEqual(ended(run), .stopped)
+        expectEqual(router.calls.values, [])
         #expect(!rig.relay.hasPending)
     }
 
@@ -1251,9 +1251,9 @@ struct ModuleRuntimeTests {
         #expect(await waitUntil { rig.fake.hasCode })
         let pid = try #require(rig.runtime.pid)
         run.cancel()
-        #expect(await ended(run) == .stopped)
+        await expectEqual(ended(run), .stopped)
         #expect(isGone(pid))
-        #expect(rig.log.values == [])
+        expectEqual(rig.log.values, [])
     }
 }
 
@@ -1500,7 +1500,7 @@ struct ModuleRuntimeRealHostTests {
         // Stops the module, which has to have run until now.
         func stop(sourceLocation: SourceLocation = #_sourceLocation) async {
             await runtime.stop()
-            #expect(await ended(run) == .stopped, sourceLocation: sourceLocation)
+            await expectEqual(ended(run), .stopped, sourceLocation: sourceLocation)
         }
     }
 
@@ -1547,14 +1547,14 @@ struct ModuleRuntimeRealHostTests {
     @Test func theModulesFirstLineSeesTheInventory() async throws {
         let seen = try await firstLine(inventory: .current)
         let keys: WireValue = .array([.string("locale"), .string("timeZone"), .string("inventory")])
-        #expect(seen["keys"] == keys)
-        #expect(seen["frozen"] == .bool(true))
-        #expect(seen["inventory"] == HostInventory.current.wire)
+        expectEqual(seen["keys"], keys)
+        expectEqual(seen["frozen"], .bool(true))
+        expectEqual(seen["inventory"], HostInventory.current.wire)
 
         let older = try await firstLine(inventory: nil)
-        #expect(older["keys"] == .array([.string("locale"), .string("timeZone")]))
-        #expect(older["frozen"] == .bool(true))
-        #expect(older["inventory"] == .null)
+        expectEqual(older["keys"], .array([.string("locale"), .string("timeZone")]))
+        expectEqual(older["frozen"], .bool(true))
+        expectEqual(older["inventory"], .null)
     }
 
     // Dates, times, numbers and sorts come out in the user's locale when the module gives none, or
@@ -1563,17 +1563,17 @@ struct ModuleRuntimeRealHostTests {
     @Test(arguments: LocaleCase.all)
     fileprivate func theUsersLocaleIsTheDefault(_ user: LocaleCase) async throws {
         let seen = try await line("locale ", from: localeProbe, locale: user.locale)
-        #expect(seen["locale"] == .string(user.locale))
-        #expect(seen["intl"] == .string(user.locale))
+        expectEqual(seen["locale"], .string(user.locale))
+        expectEqual(seen["intl"], .string(user.locale))
         guard case .object(let given)? = seen["given"] else { throw Unreadable() }
         for way in ["plain", "empty", "holes"] {
             guard case .object(let left)? = seen[way] else { throw Unreadable() }
-            for (name, value) in given { #expect(left[name] == value, "\(way) \(name)") }
-            #expect(left["date"] == .string(user.date), "\(way)")
-            if let number = user.number { #expect(left["number"] == .string(number), "\(way)") }
-            if let time = user.time { #expect(left["time"] == .string(time), "\(way)") }
-            if user.locale == "sv-SE" { #expect(left["sorted"] == .string("ae\u{E9}ozZ\u{E4}")) }
-            if user.locale == "tr-TR" { #expect(left["upper"] == .string("\u{130}")) }
+            for (name, value) in given { expectEqual(left[name], value, "\(way) \(name)") }
+            expectEqual(left["date"], .string(user.date), "\(way)")
+            if let number = user.number { expectEqual(left["number"], .string(number), "\(way)") }
+            if let time = user.time { expectEqual(left["time"], .string(time), "\(way)") }
+            if user.locale == "sv-SE" { expectEqual(left["sorted"], .string("ae\u{E9}ozZ\u{E4}")) }
+            if user.locale == "tr-TR" { expectEqual(left["upper"], .string("\u{130}")) }
         }
     }
 
@@ -1583,10 +1583,10 @@ struct ModuleRuntimeRealHostTests {
     @Test(arguments: ["", "not a locale!", "zz-ZZ", "en_GB", "e\u{301}n-GB", "x-private"])
     func aLocaleTheHostCantUseStillStartsTheModule(_ locale: String) async throws {
         let seen = try await line("locale ", from: localeProbe, locale: locale)
-        #expect(seen["locale"] == .string(locale))
+        expectEqual(seen["locale"], .string(locale))
         guard case .object(let plain)? = seen["plain"] else { throw Unreadable() }
-        #expect(plain["date"] == .string("12/21/2026"))
-        #expect(plain["number"] == .string("1,234,567.891"))
+        expectEqual(plain["date"], .string("12/21/2026"))
+        expectEqual(plain["number"], .string("1,234,567.891"))
     }
 
     // A module can put its own function where Intl's is, and the plain calls still go to the one
@@ -1608,8 +1608,8 @@ struct ModuleRuntimeRealHostTests {
             """.utf8)
         let seen = try await line("patched ", from: probe, locale: "de-DE")
         let expected = WireValue.array([.string("1.234,5"), .number(-1)])
-        #expect(seen["during"] == expected)
-        #expect(seen["after"] == expected)
+        expectEqual(seen["during"], expected)
+        expectEqual(seen["after"], expected)
     }
 
     // Everything in this macOS's JavaScriptCore that takes a locale, found by trying each function
@@ -1633,7 +1633,7 @@ struct ModuleRuntimeRealHostTests {
         let walked = try await line("walk ", from: localeWalk, locale: "en-NZ")
         guard case .array(let found)? = walked["found"] else { throw Unreadable() }
         let known = (methods + others + intl).sorted().map(WireValue.string)
-        #expect(found.sorted { "\($0)" < "\($1)" } == known.sorted { "\($0)" < "\($1)" })
+        expectEqual(found.sorted { "\($0)" < "\($1)" }, known.sorted { "\($0)" < "\($1)" })
         let probe = Data(
             """
             const options = { DisplayNames: { type: 'region' } };
@@ -1643,7 +1643,7 @@ struct ModuleRuntimeRealHostTests {
                   new Intl[name](locale, options[name]).resolvedOptions().locale)]))));
             """.utf8)
         let seen = try await line("intl ", from: probe, locale: "en-NZ")
-        #expect(seen.keys.sorted() == formats)
+        expectEqual(seen.keys.sorted(), formats)
         for (name, locales) in seen {
             guard case .array(let ways) = locales else { throw Unreadable() }
             #expect(ways.count == 3 && ways.allSatisfy { $0 == ways.last }, "\(name) \(ways)")
@@ -1655,8 +1655,8 @@ struct ModuleRuntimeRealHostTests {
     @Test func theBuiltInsStillLookLikeThemselves() async throws {
         let own = try await shapes(locale: "")
         let host = try await shapes(locale: "en-NZ")
-        #expect(own.count == 26)
-        #expect(host == own)
+        expectEqual(own.count, 26)
+        expectEqual(host, own)
         let format = try #require(host.first { $0.hasPrefix("shape DateTimeFormat ") })
         for part in [
             #""called":"object""#, #""constructorIsIt":true"#, #""german":["de","de"]"#,
@@ -1683,12 +1683,12 @@ struct ModuleRuntimeRealHostTests {
         #expect(module.runtime.send(ModuleEvent(handler: 1, value: .string("ali"), seq: 8)))
         #expect(module.runtime.send(ModuleEvent(handler: 2, value: .null)))
         await waitUntil { log.values.count >= 4 }
-        #expect(log.values == ["drawn", #"1 "al" 7"#, #"1 "ali" 8"#, "2 null undefined"])
+        expectEqual(log.values, ["drawn", #"1 "al" 7"#, #"1 "ali" 8"#, "2 null undefined"])
         let fields = await module.runtime.attach().snapshot.ops.compactMap { op in
             if case .create(_, .textField, let props) = op { props } else { nil }
         }
-        #expect(fields.map { $0["value"] } == [.string("ALI")])
-        #expect(fields.map { $0["valueSeq"] } == [.number(8)])
+        expectEqual(fields.map { $0["value"] }, [.string("ALI")])
+        expectEqual(fields.map { $0["valueSeq"] }, [.number(8)])
         await module.stop()
     }
 
@@ -1733,9 +1733,10 @@ struct ModuleRuntimeRealHostTests {
             let seen = try await line(
                 "bodies ", from: probe, inventory: HostInventory(capabilities: capabilities),
                 router: router)
-            #expect(seen["notifyBody"] == .number(Double(most)))
-            #expect(seen["answers"] == .array(answers.map(WireValue.string)), "\(most)")
-            #expect(shown.values.count == answers.filter { $0 == "sent" }.count, "\(shown.values)")
+            expectEqual(seen["notifyBody"], .number(Double(most)))
+            expectEqual(seen["answers"], .array(answers.map(WireValue.string)), "\(most)")
+            expectEqual(
+                shown.values.count, answers.filter { $0 == "sent" }.count, "\(shown.values)")
         }
     }
 
@@ -1751,9 +1752,9 @@ struct ModuleRuntimeRealHostTests {
         #expect(await storage.gate.waitUntilHolding())
         storage.gate.open()
         #expect(await waitUntil { log.values.count == 2 })
-        #expect(
-            log.values.last
-                == #"saves {"settled":["set \"ab\"","got \"ab\"","set null","got null","#
+        expectEqual(
+            log.values.last,
+            #"saves {"settled":["set \"ab\"","got \"ab\"","set null","got null","#
                 + #""set \"abc\"","got \"abc\""]}"#)
         await module.stop()
     }
@@ -1768,8 +1769,8 @@ struct ModuleRuntimeRealHostTests {
         await router.gate.waitUntilHolding(32)
         router.gate.openAll()
         await waitUntil { log.values.contains { $0.hasPrefix("settled") } }
-        #expect(log.values == ["refused 33 too-many-calls", "settled 32 answered, 1 refused"])
-        #expect(router.calls.values == Array(repeating: "sessions.list", count: 32))
+        expectEqual(log.values, ["refused 33 too-many-calls", "settled 32 answered, 1 refused"])
+        expectEqual(router.calls.values, Array(repeating: "sessions.list", count: 32))
         await module.stop()
     }
 
@@ -1792,11 +1793,11 @@ struct ModuleRuntimeRealHostTests {
             """.utf8)
         let router = RecordedCalls()
         let seen = try await line("sizes ", from: probe, router: router)
-        #expect(
-            seen["answers"]
-                == .array(["went", "call-too-large", "call-too-large"].map(WireValue.string)))
+        expectEqual(
+            seen["answers"],
+            .array(["went", "call-too-large", "call-too-large"].map(WireValue.string)))
         guard case .number(let own)? = seen["own"] else { throw Unreadable() }
         #expect(own < Double(most))
-        #expect(router.calls.values == ["storage.set"])
+        expectEqual(router.calls.values, ["storage.set"])
     }
 }

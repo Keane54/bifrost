@@ -43,12 +43,26 @@ package struct SessionGroup: Sendable, Equatable {
     }
 }
 
-// The Claude sessions of the panel: all of them together, the three with the most memory, and
-// the others in one group.
+// The Claude sessions of the panel: all of them together, and each of them, the one with the most
+// memory first. The three at the top get a row, and the others are one group.
 package struct SessionsUse: Sendable, Equatable {
     package var total: Use
-    package var top: [SessionUse]
-    package var more: SessionGroup
+    package var all: [SessionUse]
+
+    package var top: [SessionUse] { Array(all.prefix(AppUsage.topCount)) }
+
+    // The sessions in these places, whatever their memory is now. One that's gone leaves its place
+    // empty, so no other one moves up into it.
+    package func places(_ ids: [String]) -> [SessionUse?] {
+        ids.map { id in all.first { $0.row.sessionId == id } }
+    }
+
+    // The ones without a row, when these have one.
+    package func more(than shown: [SessionUse?]) -> SessionGroup {
+        let ids = Set(shown.compactMap { $0?.row.sessionId })
+        let rest = all.filter { !ids.contains($0.row.sessionId) }
+        return SessionGroup(count: rest.count, use: rest.map(\.use).reduce(.zero, +))
+    }
 }
 
 // The sources of the use of Bifrost and of the Claude sessions (docs/behaviour/health.md,
@@ -143,10 +157,7 @@ package struct AppUsage: Sendable {
             if found { list.append(SessionUse(row: row, use: use)) }
         }
         list.sort { $0.use.memory > $1.use.memory }
-        let rest = list.dropFirst(topCount)
-        return SessionsUse(
-            total: list.map(\.use).reduce(.zero, +), top: Array(list.prefix(topCount)),
-            more: SessionGroup(count: rest.count, use: rest.map(\.use).reduce(.zero, +)))
+        return SessionsUse(total: list.map(\.use).reduce(.zero, +), all: list)
     }
 
     // The process and all its child processes. Each pid is in the list one time.

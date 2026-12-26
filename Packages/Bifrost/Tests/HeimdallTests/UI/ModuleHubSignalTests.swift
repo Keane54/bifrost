@@ -140,12 +140,12 @@ struct ModuleHubSignalTests {
         defer { rig.remove() }
         let hub = rig.hub
         let folder = try rig.moduleFolder("ideas", panels: twoPanels, code: "draw()")
-        #expect(await hub.load(folder: folder) == nil)
+        #expect(await hub.dev.load(folder: folder) == nil)
         hub.panelOpened(sidePanel)
         #expect(await waitUntil { rig.received(panelsLine(["side"])) })
         hub.panelOpened(mainPanel)
         #expect(await waitUntil { rig.received(panelsLine(["main", "side"])) })
-        #expect(rig.signals() == [panelsLine(["side"]), panelsLine(["main", "side"])])
+        expectEqual(rig.signals(), [panelsLine(["side"]), panelsLine(["main", "side"])])
     }
 
     // Both panels open in one turn, so the start sends the two of them once.
@@ -154,13 +154,13 @@ struct ModuleHubSignalTests {
         defer { rig.remove() }
         let hub = rig.hub
         let folder = try rig.moduleFolder("ideas", panels: twoPanels, code: "draw()")
-        #expect(await hub.load(folder: folder) == nil)
+        #expect(await hub.dev.load(folder: folder) == nil)
         hub.panelOpened(mainPanel)
         hub.panelOpened(sidePanel)
         #expect(await waitUntil { rig.received(panelsLine(["main", "side"])) })
         hub.panelClosed(mainPanel)
         #expect(await waitUntil { rig.received(panelsLine(["side"])) })
-        #expect(rig.signals() == [panelsLine(["main", "side"]), panelsLine(["side"])])
+        expectEqual(rig.signals(), [panelsLine(["main", "side"]), panelsLine(["side"])])
     }
 
     // A minimised panel keeps its body, so it's still open, before the start and after it.
@@ -169,7 +169,7 @@ struct ModuleHubSignalTests {
         defer { rig.remove() }
         let hub = rig.hub
         let folder = try rig.moduleFolder("ideas", panels: twoPanels, code: "draw()")
-        #expect(await hub.load(folder: folder) == nil)
+        #expect(await hub.dev.load(folder: folder) == nil)
         hub.panelOpened(mainPanel)
         hub.panelOpened(sidePanel)
         hub.panelShown(mainPanel, true)
@@ -177,7 +177,7 @@ struct ModuleHubSignalTests {
         #expect(await waitUntil { rig.received(panelsLine(["main", "side"])) })
         hub.panelShown(mainPanel, false)
         #expect(await rig.barrier())
-        #expect(rig.signals() == [panelsLine(["main", "side"])])
+        expectEqual(rig.signals(), [panelsLine(["main", "side"])])
     }
 
     // Two modules with a panel of the same name, so only the host a line reached tells which
@@ -187,9 +187,9 @@ struct ModuleHubSignalTests {
         defer { rig.remove() }
         let hub = rig.hub
         let notesPanel = PanelID.module(id: "notes", panel: "main")
-        #expect(await hub.load(folder: try rig.moduleFolder("ideas", code: "ideas()")) == nil)
+        #expect(await hub.dev.load(folder: try rig.moduleFolder("ideas", code: "ideas()")) == nil)
         let notes = try rig.moduleFolder("notes", id: "notes", code: "notes()")
-        #expect(await hub.load(folder: notes) == nil)
+        #expect(await hub.dev.load(folder: notes) == nil)
         hub.panelOpened(mainPanel)
         hub.panelOpened(notesPanel)
         #expect(await waitUntil { rig.received(panelsLine(["main"])) })
@@ -204,21 +204,21 @@ struct ModuleHubSignalTests {
         #expect(await waitUntil { rig.received(focusLine("main")) })
         #expect(await rig.barrier())
         #expect(await rig.barrier("notes", file: "notes.jsonl"))
-        #expect(rig.signals() == [panelsLine(["main"]), focusLine("main")])
-        #expect(rig.signals("notes.jsonl") == [panelsLine(["main"]), focusLine("main")])
+        expectEqual(rig.signals(), [panelsLine(["main"]), focusLine("main")])
+        expectEqual(rig.signals("notes.jsonl"), [panelsLine(["main"]), focusLine("main")])
     }
 
     @Test func theSameFocusTwiceSendsOnce() async throws {
         let rig = try HubRig()
         defer { rig.remove() }
         let hub = rig.hub
-        #expect(await hub.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
+        #expect(await hub.dev.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
         hub.panelOpened(mainPanel)
         #expect(await waitUntil { rig.received(panelsLine(["main"])) })
         hub.panelFocused(mainPanel)
         hub.panelFocused(mainPanel)
         #expect(await rig.barrier())
-        #expect(rig.signals() == [panelsLine(["main"]), focusLine("main")])
+        expectEqual(rig.signals(), [panelsLine(["main"]), focusLine("main")])
     }
 
     // A closed panel can't keep the focus, so the same panel opened and focused again tells the
@@ -228,7 +228,7 @@ struct ModuleHubSignalTests {
         defer { rig.remove() }
         let hub = rig.hub
         let folder = try rig.moduleFolder("ideas", panels: twoPanels, code: "draw()")
-        #expect(await hub.load(folder: folder) == nil)
+        #expect(await hub.dev.load(folder: folder) == nil)
         hub.panelOpened(mainPanel)
         hub.panelOpened(sidePanel)
         #expect(await waitUntil { rig.received(panelsLine(["main", "side"])) })
@@ -237,8 +237,9 @@ struct ModuleHubSignalTests {
         hub.panelOpened(sidePanel)
         hub.panelFocused(sidePanel)
         #expect(await rig.barrier())
-        #expect(
-            rig.signals() == [
+        expectEqual(
+            rig.signals(),
+            [
                 panelsLine(["main", "side"]), focusLine("side"), panelsLine(["main"]),
                 panelsLine(["main", "side"]), focusLine("side"),
             ])
@@ -250,13 +251,13 @@ struct ModuleHubSignalTests {
         let rig = try HubRig(afterCode: FakeModuleHost.lines([HubRig.badLine]))
         defer { rig.remove() }
         let hub = rig.hub
-        #expect(await hub.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
+        #expect(await hub.dev.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
         hub.panelOpened(mainPanel)
         #expect(await waitUntil { hub.notice(of: "ideas") == .paused })
         hub.panelFocused(mainPanel)
         hub.windowKey(false)
         hub.windowKey(true)
-        #expect(hub.notice(of: "ideas") == .paused)
+        expectEqual(hub.notice(of: "ideas"), .paused)
         // The bad batch can end the host before it reads the panels line, so only the focus is
         // looked for.
         #expect(!rig.signals().contains(focusLine("main")))
@@ -268,12 +269,12 @@ struct ModuleHubSignalTests {
         let rig = try HubRig()
         defer { rig.remove() }
         let hub = rig.hub
-        #expect(await hub.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
+        #expect(await hub.dev.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
         hub.panelOpened(mainPanel)
         hub.panelFocused(mainPanel)
         #expect(await waitUntil { rig.received(focusLine("main")) })
         #expect(await rig.barrier())
-        #expect(rig.signals() == [panelsLine(["main"]), focusLine("main")])
+        expectEqual(rig.signals(), [panelsLine(["main"]), focusLine("main")])
     }
 
     // A Reload makes a new runtime for the same focused panel, which hears the focus again.
@@ -282,16 +283,17 @@ struct ModuleHubSignalTests {
         defer { rig.remove() }
         let hub = rig.hub
         let folder = try rig.moduleFolder("ideas", code: "draw()")
-        #expect(await hub.load(folder: folder) == nil)
+        #expect(await hub.dev.load(folder: folder) == nil)
         hub.panelOpened(mainPanel)
         hub.panelFocused(mainPanel)
         #expect(await waitUntil { rig.received(focusLine("main")) })
         try rig.writeCode("draw(2)", in: folder)
-        #expect(await hub.reload("ideas") == nil)
+        #expect(await hub.dev.reload("ideas") == nil)
         #expect(await waitUntil { rig.signals().count == 4 })
         #expect(await rig.barrier())
-        #expect(
-            rig.signals() == [
+        expectEqual(
+            rig.signals(),
+            [
                 panelsLine(["main"]), focusLine("main"), panelsLine(["main"]), focusLine("main"),
             ])
     }
@@ -306,7 +308,7 @@ struct ModuleHubSignalTests {
         let rig = try HubRig(afterCode: FakeModuleHost.waitForFile("go"), limits: limits)
         defer { rig.remove() }
         let hub = rig.hub
-        #expect(await hub.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
+        #expect(await hub.dev.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
         hub.panelOpened(mainPanel)
         #expect(await waitUntil { rig.fake.hasCode })
         let runtime = try #require(hub.sessions["ideas"]?.runtime)
@@ -320,8 +322,8 @@ struct ModuleHubSignalTests {
         #expect(rig.make("go"))
         #expect(await waitUntil { rig.lines().count >= 2 + sent })
         #expect(await rig.barrier())
-        #expect(rig.signals() == [panelsLine(["main"])] + (focusGone ? [] : [focusLine("main")]))
-        if !focusGone { #expect(rig.lines().suffix(2) == [focusLine("main"), refreshLine]) }
+        expectEqual(rig.signals(), [panelsLine(["main"])] + (focusGone ? [] : [focusLine("main")]))
+        if !focusGone { expectEqual(rig.lines().suffix(2), [focusLine("main"), refreshLine]) }
     }
 
     // While the window isn't key a new focus waits, and the window coming back sends it, as it
@@ -331,7 +333,7 @@ struct ModuleHubSignalTests {
         defer { rig.remove() }
         let hub = rig.hub
         let folder = try rig.moduleFolder("ideas", panels: twoPanels, code: "draw()")
-        #expect(await hub.load(folder: folder) == nil)
+        #expect(await hub.dev.load(folder: folder) == nil)
         hub.panelOpened(mainPanel)
         hub.panelOpened(sidePanel)
         #expect(await waitUntil { rig.received(panelsLine(["main", "side"])) })
@@ -339,14 +341,15 @@ struct ModuleHubSignalTests {
         hub.windowKey(false)
         hub.panelFocused(sidePanel)
         #expect(await rig.barrier())
-        #expect(rig.signals() == [panelsLine(["main", "side"]), focusLine("main")])
+        expectEqual(rig.signals(), [panelsLine(["main", "side"]), focusLine("main")])
         hub.windowKey(true)
         hub.windowKey(true)
         hub.windowKey(false)
         hub.windowKey(true)
         #expect(await rig.barrier())
-        #expect(
-            rig.signals() == [
+        expectEqual(
+            rig.signals(),
+            [
                 panelsLine(["main", "side"]), focusLine("main"), focusLine("side"),
                 focusLine("side"),
             ])
@@ -389,9 +392,9 @@ struct ModuleHubSignalTests {
         #expect(await waitUntil { rig.updates("notes.jsonl").count == 2 })
         hub.slackUpdated([random])
         #expect(await waitUntil { rig.updates().count == 4 })
-        #expect(rig.updates().last == updateLine([random]))
+        expectEqual(rig.updates().last, updateLine([random]))
         #expect(await rig.barrier("notes", file: "notes.jsonl"))
-        #expect(rig.updates("notes.jsonl") == [updateLine([random]), chosenLine([random])])
+        expectEqual(rig.updates("notes.jsonl"), [updateLine([random]), chosenLine([random])])
     }
 
     // Right after Slack connects, and as a Disconnect or a sign-out drops what the reader held,
@@ -420,7 +423,7 @@ struct ModuleHubSignalTests {
         #expect(await waitUntil { rig.updates("notes.jsonl") == [none] })
         core.setChannels([general], in: "T0EXAMPLE2", module: "notes")
         #expect(await rig.barrier("notes", file: "notes.jsonl"))
-        #expect(rig.updates("notes.jsonl") == [none])
+        expectEqual(rig.updates("notes.jsonl"), [none])
         hub.slackUpdated([general])
         #expect(await waitUntil { rig.updates() == [connected, updateLine([general])] })
         await account.onDisconnect()
@@ -459,7 +462,7 @@ struct ModuleHubSignalTests {
         #expect(try await rig.loadAllowing(folder) == nil)
         try await rig.cancelPicker("ideas")
         core.setChannels([general, random], module: "ideas")
-        hub.setSampleData(true, for: "ideas")
+        hub.dev.setSampleData(true, for: "ideas")
         hub.panelOpened(mainPanel)
 
         // The calls run side by side and each answer goes out as its call ends, so the quick
@@ -497,13 +500,13 @@ struct ModuleHubSignalTests {
         core.setChannels([general, random], module: "ideas")
         hub.panelOpened(mainPanel)
         #expect(await waitUntil { rig.answered(1) && rig.answered(2) })
-        #expect(web.calls(.conversationsHistory).count == 1)
+        expectEqual(web.calls(.conversationsHistory).count, 1)
 
         hub.panelClosed(mainPanel)
         await core.slackService.waitForReader()
         rig.clock.advance(by: .seconds(61))
         #expect(await readerSettles(reader))
-        #expect(web.calls(.conversationsHistory).count == 1)
+        expectEqual(web.calls(.conversationsHistory).count, 1)
     }
 
     // R8: a run that ends by itself, as a host that exits does, stops the reader working for the
@@ -527,12 +530,12 @@ struct ModuleHubSignalTests {
         hub.panelOpened(mainPanel)
         #expect(await waitUntil { rig.answered(2) })
         #expect(await waitUntil { hub.sessions["ideas"]?.run == nil })
-        #expect(web.calls(.conversationsHistory).count == 1)
+        expectEqual(web.calls(.conversationsHistory).count, 1)
 
         await core.slackService.waitForReader()
         rig.clock.advance(by: .seconds(61))
         #expect(await readerSettles(reader))
-        #expect(web.calls(.conversationsHistory).count == 1)
+        expectEqual(web.calls(.conversationsHistory).count, 1)
     }
 
     // Sample mode only changes where the calls go, so the signals reach the module as ever.
@@ -542,9 +545,9 @@ struct ModuleHubSignalTests {
         let hub = rig.hub
         let folder = try rig.moduleFolder("ideas", code: "draw()")
         try Data(#"{"version":1}"#.utf8).write(to: folder.appending(path: SampleData.fileName))
-        #expect(await hub.load(folder: folder) == nil)
-        hub.setSampleData(true, for: "ideas")
-        #expect(hub.entry("ideas")?.sampleData == true)
+        #expect(await hub.dev.load(folder: folder) == nil)
+        hub.dev.setSampleData(true, for: "ideas")
+        expectEqual(hub.entry("ideas")?.sampleData, true)
         hub.panelOpened(mainPanel)
         #expect(await waitUntil { rig.received(panelsLine(["main"])) })
         hub.panelFocused(mainPanel)

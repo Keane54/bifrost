@@ -25,6 +25,8 @@ package struct ModuleLimits: Sendable, Equatable {
     // The memory a host can use, and how often the watchdog reads it.
     package var footprintBytes: Int
     package var footprintPoll: Duration
+    // How long a host can keep a processor core mostly busy.
+    package var busyFor: Duration
     // The watchdog pings the host this often, and kills it after this many missed pongs.
     package var pingEvery: Duration
     package var missedPongs: Int
@@ -62,8 +64,9 @@ package struct ModuleLimits: Sendable, Equatable {
         rateBurst: 20_000, ratePerSecond: 5_000, longText: UILimits.longText,
         shortText: UILimits.shortText, fieldDefaultMax: 2_000, fieldMax: UILimits.fieldMax,
         outboxLines: 64, footprintBytes: 256 * 1_048_576, footprintPoll: .milliseconds(250),
-        pingEvery: .seconds(1), missedPongs: 5, helloWait: .seconds(5), againSoon: .seconds(120),
-        codeBytes: UILimits.codeBytes, stderrTail: 8 * 1_024, logBurst: 100, logPerSecond: 20,
-        screenBacklog: 2 * 1_048_576, overflowAgain: .seconds(5), textBudget: UILimits.textBudget,
+        busyFor: .seconds(60), pingEvery: .seconds(1), missedPongs: 5, helloWait: .seconds(5),
+        againSoon: .seconds(120), codeBytes: UILimits.codeBytes, stderrTail: 8 * 1_024,
+        logBurst: 100, logPerSecond: 20, screenBacklog: 2 * 1_048_576,
+        overflowAgain: .seconds(5), textBudget: UILimits.textBudget,
         reloadDebounce: .milliseconds(300))
 }

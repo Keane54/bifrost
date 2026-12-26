@@ -11,7 +11,7 @@ declare module 'react-reconciler' {
 
   export type ErrorHandler = (
     error: unknown,
-    info: { readonly componentStack?: string | null },
+    info: { readonly componentStack?: string | null; readonly errorBoundary?: unknown },
   ) => void
 
   export interface Reconciler {

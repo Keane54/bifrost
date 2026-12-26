@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -14,18 +15,18 @@ struct GitHubRepoTests {
         ]
         for form in forms {
             let repo = try #require(GitHubRepo.parse(form), "\(form)")
-            #expect(repo.owner == "owner", "\(form)")
-            #expect(repo.name == "name", "\(form)")
-            #expect(repo.path == "owner/name", "\(form)")
-            #expect(repo.shown == "github.com/owner/name", "\(form)")
-            #expect(repo == GitHubRepo.parse("owner/name"), "\(form)")
+            expectEqual(repo.owner, "owner", "\(form)")
+            expectEqual(repo.name, "name", "\(form)")
+            expectEqual(repo.path, "owner/name", "\(form)")
+            expectEqual(repo.shown, "github.com/owner/name", "\(form)")
+            expectEqual(repo, GitHubRepo.parse("owner/name"), "\(form)")
         }
         // The longest owner and name pass, with every character each can hold.
-        let owner = "Ab-" + String(repeating: "9", count: 36)
+        let owner = "Ab-c_d" + String(repeating: "9", count: 33)
         let name = "N.a_m-e" + String(repeating: "x", count: 93)
         let longest = try #require(GitHubRepo.parse("\(owner)/\(name)"))
-        #expect(longest.owner == owner)
-        #expect(longest.name == name)
+        expectEqual(longest.owner, owner)
+        expectEqual(longest.name, name)
     }
 
     @Test func eachBadRepoIsRefused() {
@@ -34,7 +35,7 @@ struct GitHubRepoTests {
             "http://github.com/owner/name", "owner/..", "owner/.", "-owner/name",
             String(repeating: "o", count: 40) + "/name", "owner/na me", "owner/name?tab=1",
             "git@github.com:owner/name", "owner/name\u{202E}", "", "/name", "owner/",
-            "owner/" + String(repeating: "n", count: 101), "owner/name//", "own_er/name",
+            "owner/" + String(repeating: "n", count: 101), "owner/name//",
             "github.com/owner", "owner/.git", "owner/.git/", "owner/name/.git",
         ]
         for input in rows {
@@ -47,8 +48,8 @@ struct GitHubRepoTests {
     @Test func aStoredRepoIsCheckedAsItDecodes() throws {
         let repo = try #require(GitHubRepo.parse("https://github.com/owner/name"))
         let data = try JSONEncoder().encode(repo)
-        #expect(try JSONDecoder().decode(String.self, from: data) == "owner/name")
-        #expect(try JSONDecoder().decode(GitHubRepo.self, from: data) == repo)
+        try expectEqual(JSONDecoder().decode(String.self, from: data), "owner/name")
+        try expectEqual(JSONDecoder().decode(GitHubRepo.self, from: data), repo)
         let bad = [
             #""owner/../name""#, #""example.com/owner/name""#, #""owner/name\#u{202E}""#,
             #""owner/name?x=1""#, "1", "null",

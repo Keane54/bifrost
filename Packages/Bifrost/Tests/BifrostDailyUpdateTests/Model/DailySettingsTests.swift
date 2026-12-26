@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -16,25 +15,25 @@ struct DailySettingsTests {
     @Test func theElectronBlockOpensWithEveryValue() throws {
         let json = try fixtureJSON("settings-block.json")
         let block = try #require(DailySettings(json: json))
-        #expect(
-            block.source
-                == DailySource(
-                    server: "board-one",
-                    tools: ["mcp__board-one__list_items", "mcp__board-one__get_item"]))
-        #expect(block.you == "person@example.test")
+        expectEqual(
+            block.source,
+            DailySource(
+                server: "board-one",
+                tools: ["mcp__board-one__list_items", "mcp__board-one__get_item"]))
+        expectEqual(block.you, "person@example.test")
         #expect(!block.mergedPrs)
-        #expect(block.draftTime == ClockTime(hour: 8, minute: 45))
-        #expect(block.deadline == ClockTime(hour: 11, minute: 15))
-        #expect(block.days == [1, 3, 5])
-        #expect(block.model == .sonnet)
-        #expect(block.format.template == "**Update**\n**Done**\n**Next**")
-        #expect(block.format.examples == ["Example one", "Example two"])
-        #expect(block.areas.map(\.id) == ["area-1", "area-2"])
-        #expect(
-            block.areas[0]
-                == WorkArea(
-                    id: "area-1", on: true, name: "Alpha", channel: "team-alpha",
-                    description: "Work on the alpha project.", takesRest: false))
+        expectEqual(block.draftTime, ClockTime(hour: 8, minute: 45))
+        expectEqual(block.deadline, ClockTime(hour: 11, minute: 15))
+        expectEqual(block.days, [1, 3, 5])
+        expectEqual(block.model, .sonnet)
+        expectEqual(block.format.template, "**Update**\n**Done**\n**Next**")
+        expectEqual(block.format.examples, ["Example one", "Example two"])
+        expectEqual(block.areas.map(\.id), ["area-1", "area-2"])
+        expectEqual(
+            block.areas[0],
+            WorkArea(
+                id: "area-1", on: true, name: "Alpha", channel: "team-alpha",
+                description: "Work on the alpha project.", takesRest: false))
         #expect(block.areas[1].takesRest)
         #expect(!block.areas[1].on)
         #expect(block.unknown.values["futureField"] != nil)
@@ -42,45 +41,46 @@ struct DailySettingsTests {
         // The save gives the same block, with the unknown field and "server": null kept.
         let saved = try JSONDecoder().decode(
             JSONValue.self, from: JSONEncoder().encode(block))
-        #expect(saved == json)
+        expectEqual(saved, json)
     }
 
     @Test func theDefaultsNameNoBoardNoCompanyAndNoPerson() throws {
         let defaults = DailySettings.defaults
-        #expect(defaults.source == DailySource(server: nil, tools: []))
+        expectEqual(defaults.source, DailySource(server: nil, tools: []))
         #expect(defaults.you.isEmpty)
         #expect(defaults.areas.isEmpty)
-        #expect(defaults.days == [1, 2, 3, 4, 5])
-        #expect(defaults.draftTime.text == "09:30")
-        #expect(defaults.deadline.text == "10:00")
-        #expect(defaults.model == .standard)
-        #expect(
-            DraftTemplate(defaults.format.template).headings == [
+        expectEqual(defaults.days, [1, 2, 3, 4, 5])
+        expectEqual(defaults.draftTime.text, "09:30")
+        expectEqual(defaults.deadline.text, "10:00")
+        expectEqual(defaults.model, .standard)
+        expectEqual(
+            DraftTemplate(defaults.format.template).headings,
+            [
                 "What's moved", "What's blocked or at risk?",
                 "Does what I'm working on move us closer to the outcome?",
             ])
         #expect(defaults.isValid)
         let saved = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(defaults))
-        #expect(saved.fields?["source"] == ["server": .null, "tools": []])
-        #expect(saved.fields?["days"] == [1, 2, 3, 4, 5])
+        expectEqual(saved.fields?["source"], ["server": .null, "tools": []])
+        expectEqual(saved.fields?["days"], [1, 2, 3, 4, 5])
     }
 
     @Test func aBadFieldCostsOnlyThatField() {
         let block = read([
             "you": 5, "mergedPrs": "yes", "draftTime": "9:30", "deadline": "10:30",
-            "days": [1, 9], "model": "fable", "source": ["server": 3, "tools": ["x"]],
+            "days": [1, 9], "model": "gpt", "source": ["server": 3, "tools": ["x"]],
             "format": ["template": "", "examples": "no"], "areas": "none",
         ])
         var expected = DailySettings.defaults
         expected.deadline = ClockTime(hour: 10, minute: 30)
         expected.format.template = DailySettings.olderTemplate
-        #expect(block == expected)
+        expectEqual(block, expected)
         // The good fields next to the bad ones stay.
         let mixed = read(["you": "me", "days": [], "model": "haiku", "draftTime": "07:00"])
-        #expect(mixed.you == "me")
-        #expect(mixed.model == .haiku)
-        #expect(mixed.days == DailySettings.defaults.days)
-        #expect(mixed.draftTime == ClockTime(hour: 7, minute: 0))
+        expectEqual(mixed.you, "me")
+        expectEqual(mixed.model, .haiku)
+        expectEqual(mixed.days, DailySettings.defaults.days)
+        expectEqual(mixed.draftTime, ClockTime(hour: 7, minute: 0))
     }
 
     // New users start with other headings than before. Somebody who saved settings has the format
@@ -89,25 +89,25 @@ struct DailySettingsTests {
         let old = DailySettings.olderTemplate
         for kept in [old, "**Mine**\n**Done**"] {
             let block = read(["format": ["template": .string(kept)], "you": "me"])
-            #expect(block.format.template == kept)
+            expectEqual(block.format.template, kept)
             let again = try JSONDecoder().decode(
                 JSONValue.self, from: JSONEncoder().encode(block))
-            #expect(DailySettings(json: again)?.format.template == kept)
+            expectEqual(DailySettings(json: again)?.format.template, kept)
         }
-        #expect(read(["areas": [["id": "a", "name": "Alpha"]]]).format.template == old)
-        #expect(read(["format": ["examples": ["One"]]]).format.template == old)
+        expectEqual(read(["areas": [["id": "a", "name": "Alpha"]]]).format.template, old)
+        expectEqual(read(["format": ["examples": ["One"]]]).format.template, old)
         // Every save has the format, so a new user's is never taken for an old one.
         var new = DailySettings.defaults
         new.areas = [areaOne]
         let saved = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(new))
-        #expect(DailySettings(json: saved)?.format.template == DailySettings.defaultTemplate)
+        expectEqual(DailySettings(json: saved)?.format.template, DailySettings.defaultTemplate)
     }
 
     @Test func aDeadlineTooNearTheDraftTimeGivesBothTheirDefaults() {
         let block = read(["draftTime": "08:00", "deadline": "08:09"])
-        #expect(block.draftTime == DailySettings.defaults.draftTime)
-        #expect(block.deadline == DailySettings.defaults.deadline)
-        #expect(read(["draftTime": "08:00", "deadline": "08:10"]).deadline.text == "08:10")
+        expectEqual(block.draftTime, DailySettings.defaults.draftTime)
+        expectEqual(block.deadline, DailySettings.defaults.deadline)
+        expectEqual(read(["draftTime": "08:00", "deadline": "08:10"]).deadline.text, "08:10")
     }
 
     @Test func aToolListWithABadToolIsDropped() {
@@ -115,16 +115,16 @@ struct DailySettingsTests {
         func tools(_ list: [JSONValue], server: String = "board-one") -> [String] {
             read(["source": ["server": .string(server), "tools": .array(list)]]).source.tools
         }
-        #expect(tools([.string(good)]) == [good])
+        expectEqual(tools([.string(good)]), [good])
         #expect(tools([.string(good), "mcp__other__get"]).isEmpty)
         #expect(tools([.string(good), "mcp__board-one__"]).isEmpty)
         #expect(tools([.string(good), 4]).isEmpty)
         // The prefix follows the name rule: each other character becomes an underscore.
-        #expect(DailySource.toolPrefix(of: "my board.1") == "mcp__my_board_1__")
-        #expect(tools(["mcp__my_board_1__get"], server: "my board.1") == ["mcp__my_board_1__get"])
+        expectEqual(DailySource.toolPrefix(of: "my board.1"), "mcp__my_board_1__")
+        expectEqual(tools(["mcp__my_board_1__get"], server: "my board.1"), ["mcp__my_board_1__get"])
         // The server stays when the tools are bad.
-        #expect(
-            read(["source": ["server": "board-one", "tools": [4]]]).source.server == "board-one")
+        expectEqual(
+            read(["source": ["server": "board-one", "tools": [4]]]).source.server, "board-one")
     }
 
     @Test func atMostOneAreaTakesAllOtherWork() {
@@ -138,7 +138,7 @@ struct DailySettingsTests {
         let block = read([
             "areas": [area("a", rest: true), area("b", rest: true), area("c", rest: false)]
         ])
-        #expect(block.areas.map(\.takesRest) == [true, false, false])
+        expectEqual(block.areas.map(\.takesRest), [true, false, false])
         var edit = block
         edit.areas[1].takesRest = true
         #expect(!edit.isValid)
@@ -152,9 +152,9 @@ struct DailySettingsTests {
                 "takesRest": false,
             ]
         }
-        #expect(read(["areas": .array(areas)]).areas.count == 10)
+        expectEqual(read(["areas": .array(areas)]).areas.count, 10)
         let repeated = [areas[0], areas[0]]
-        #expect(read(["areas": .array(repeated)]).areas.count == 1)
+        expectEqual(read(["areas": .array(repeated)]).areas.count, 1)
         let noName: JSONValue = [
             "id": "x", "on": true, "name": "", "channel": "", "description": "",
             "takesRest": false,
@@ -184,14 +184,14 @@ struct DailySettingsTests {
             "style": "Short and friendly.", "moreExamples": ["Four", 5],
             "format": ["template": "**Update**", "examples": ["One", "Two", "Three"]],
         ])
-        #expect(
-            block.repos
-                == [DailyRepo(path: "/work/shop", area: "area-1"), DailyRepo(path: "/work/api")])
+        expectEqual(
+            block.repos,
+            [DailyRepo(path: "/work/shop", area: "area-1"), DailyRepo(path: "/work/api")])
         #expect(block.emails == ["me@example.com"] && block.doneStates == ["Shipped"])
         #expect(block.allExamples == ["One", "Two", "Three", "Four"] && block.isValid)
         let again = try JSONDecoder().decode(
             DailySettings.self, from: JSONEncoder().encode(block))
-        #expect(again == block)
+        expectEqual(again, block)
         // The first three stay where an older Bifrost looks for them.
         var fewer = block
         fewer.allExamples.removeFirst()
@@ -201,12 +201,12 @@ struct DailySettingsTests {
     }
 
     @Test func aTimeIsTwoDigitsEach() {
-        #expect(ClockTime("00:00") == ClockTime(hour: 0, minute: 0))
-        #expect(ClockTime("23:59")?.minutes == 23 * 60 + 59)
+        expectEqual(ClockTime("00:00"), ClockTime(hour: 0, minute: 0))
+        expectEqual(ClockTime("23:59")?.minutes, 23 * 60 + 59)
         for text in ["24:00", "9:30", "09:60", "0930", "09:3", "aa:bb", "", "09:30:00", "٠٩:٣٠"] {
             #expect(ClockTime(text) == nil, "\(text)")
         }
-        #expect(ClockTime(hour: 9, minute: 5).text == "09:05")
+        expectEqual(ClockTime(hour: 9, minute: 5).text, "09:05")
     }
 
     @Test func aBlockThatIsNotAnObjectIsNoBlock() {
@@ -220,16 +220,16 @@ struct DailySettingsTests {
     // once it's ticked, and no field has a write tool until the user picks one.
     @Test func ticketEditsDefaultToTheCriteriaAndTheDescription() {
         let edits = DailySettings.defaults.ticketEdits
-        #expect(edits == TicketEdits.defaults)
-        #expect(edits.fields == [.criteria, .description])
+        expectEqual(edits, TicketEdits.defaults)
+        expectEqual(edits.fields, [.criteria, .description])
         #expect(!edits.fields.contains(.title))
         #expect(edits.tools.isEmpty)
         #expect(BoardField.allCases.allSatisfy { edits.tool(for: $0) == nil })
-        #expect(read(["you": "me"]).ticketEdits == .defaults)
+        expectEqual(read(["you": "me"]).ticketEdits, .defaults)
         // A tool counts only for a ticked field.
         let picked = TicketEdits(
             fields: [.criteria], tools: [.criteria: "mcp__b__set_ac", .title: "mcp__b__set"])
-        #expect(picked.tool(for: .criteria) == "mcp__b__set_ac")
+        expectEqual(picked.tool(for: .criteria), "mcp__b__set_ac")
         #expect(picked.tool(for: .title) == nil)
     }
 
@@ -241,16 +241,16 @@ struct DailySettingsTests {
                 "ticketEdits": ["fields": ["criteria", "title"], "tools": tools],
             ]).ticketEdits
         }
-        #expect(edits(["criteria": .string(update)]).tools == [.criteria: update])
+        expectEqual(edits(["criteria": .string(update)]).tools, [.criteria: update])
         let other: JSONValue = "mcp__other__update_item"
-        #expect(edits(["criteria": .string(update), "title": other]).tools == [:])
-        #expect(edits(["criteria": .string(update), "status": .string(update)]).tools == [:])
-        #expect(edits(["criteria": .string(update), "title": 4]).tools == [:])
-        #expect(edits(["criteria": "mcp__board-one__"]).tools == [:])
+        expectEqual(edits(["criteria": .string(update), "title": other]).tools, [:])
+        expectEqual(edits(["criteria": .string(update), "status": .string(update)]).tools, [:])
+        expectEqual(edits(["criteria": .string(update), "title": 4]).tools, [:])
+        expectEqual(edits(["criteria": "mcp__board-one__"]).tools, [:])
         // With no board there's nothing to write with.
-        #expect(edits(["criteria": .string(update)], server: .null).tools == [:])
+        expectEqual(edits(["criteria": .string(update)], server: .null).tools, [:])
         // The ticked fields stay when the tools go.
-        #expect(edits(["title": "mcp__other__x"]).fields == [.criteria, .title])
+        expectEqual(edits(["title": "mcp__other__x"]).fields, [.criteria, .title])
         // An edit can't give a field the tool of another server, or a tool with no board.
         var edit = read(["source": ["server": "board-one", "tools": []]])
         edit.ticketEdits.tools[.criteria] = update
@@ -266,12 +266,12 @@ struct DailySettingsTests {
         func fields(_ list: JSONValue) -> Set<BoardField> {
             read(["ticketEdits": ["fields": list]]).ticketEdits.fields
         }
-        #expect(fields(["title"]) == [.title])
-        #expect(fields([]) == [])
-        #expect(fields(["criteria", "status"]) == TicketEdits.defaults.fields)
-        #expect(fields(["criteria", 3]) == TicketEdits.defaults.fields)
-        #expect(fields("criteria") == TicketEdits.defaults.fields)
-        #expect(read(["ticketEdits": 7]).ticketEdits == .defaults)
+        expectEqual(fields(["title"]), [.title])
+        expectEqual(fields([]), [])
+        expectEqual(fields(["criteria", "status"]), TicketEdits.defaults.fields)
+        expectEqual(fields(["criteria", 3]), TicketEdits.defaults.fields)
+        expectEqual(fields("criteria"), TicketEdits.defaults.fields)
+        expectEqual(read(["ticketEdits": 7]).ticketEdits, .defaults)
     }
 
     @Test func ticketEditsSurviveASave() throws {
@@ -281,19 +281,19 @@ struct DailySettingsTests {
             tools: [.criteria: "mcp__board-one__set_ac", .title: "mcp__board-one__update_item"])
         #expect(block.isValid)
         let saved = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(block))
-        #expect(
-            saved.fields?["ticketEdits"]
-                == [
-                    "fields": ["criteria", "title"],
-                    "tools": [
-                        "criteria": "mcp__board-one__set_ac",
-                        "title": "mcp__board-one__update_item",
-                    ],
-                ])
-        #expect(DailySettings(json: saved) == block)
+        expectEqual(
+            saved.fields?["ticketEdits"],
+            [
+                "fields": ["criteria", "title"],
+                "tools": [
+                    "criteria": "mcp__board-one__set_ac",
+                    "title": "mcp__board-one__update_item",
+                ],
+            ])
+        expectEqual(DailySettings(json: saved), block)
         let alone = try JSONDecoder().decode(
             TicketEdits.self, from: JSONEncoder().encode(block.ticketEdits))
-        #expect(alone == block.ticketEdits)
+        expectEqual(alone, block.ticketEdits)
         // The defaults write no ticketEdits, so a block from before keeps its form on a save.
         let plain = try JSONDecoder().decode(
             JSONValue.self, from: JSONEncoder().encode(DailySettings.defaults))

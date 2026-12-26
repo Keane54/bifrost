@@ -1,6 +1,6 @@
+import BifrostFoundation
 import BifrostLayout
 import BifrostModuleHostCore
-import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -69,9 +69,9 @@ struct ManifestTests {
             permissions: [PermissionRequest(permission: .notify, reason: "Says when it's done.")],
             suggests: JobSuggestion(model: .haiku, dailyCap: 20),
             version: ModuleVersion.parse("0.1.0-beta.2")!, codeSha256: hash)
-        #expect(parse(json) == .success(expected))
+        expectEqual(parse(json), .success(expected))
         let plain = try? parse(manifest()).get()
-        #expect(plain?.version == one)
+        expectEqual(plain?.version, one)
         #expect(plain?.codeSha256 == nil)
         #expect(plain?.panels.first?.icon == nil)
     }
@@ -110,7 +110,7 @@ struct ManifestTests {
             ("no panels key", manifest(["panels": nil]), .badPanels),
         ]
         for (label, json, refusal) in rows {
-            #expect(parse(json) == .failure(refusal), "\(label)")
+            expectEqual(parse(json), .failure(refusal), "\(label)")
         }
     }
 
@@ -119,23 +119,23 @@ struct ManifestTests {
         let id = "a" + String(repeating: "b", count: 39)
         let name = String(repeating: "n", count: 40)
         let json = manifest(["id": quoted(id), "name": quoted(name), "panels": panels(8)])
-        #expect((try? parse(json).get())?.panels.count == 8)
+        expectEqual((try? parse(json).get())?.panels.count, 8)
         let hostCheck = #"""
             {"framework":1,"id":"host-check","name":"Host check",
             "panels":[{"id":"main","title":"Host check","icon":"check"}],"version":"0.1.0",
             "codeSha256":"\#(hash)"}
             """#
-        #expect((try? parse(hostCheck).get())?.id == "host-check")
+        expectEqual((try? parse(hostCheck).get())?.id, "host-check")
         // A reason caps at 200 UTF-16 units, here 100 emoji, and every permission can be asked
         // for at once.
         let reason = String(repeating: "\u{1F600}", count: 100)
         let all = asks(ModulePermission.allCases.map(\.rawValue), reason: reason)
         let most = try? parse(manifest(["permissions": all, "suggests": #"{"dailyCap":500}"#]))
             .get()
-        #expect(most?.permissions.count == ModulePermission.allCases.count)
-        #expect(most?.suggests?.dailyCap == 500)
+        expectEqual(most?.permissions.count, ModulePermission.allCases.count)
+        expectEqual(most?.suggests?.dailyCap, 500)
         let least = try? parse(manifest(["suggests": #"{"dailyCap":1}"#])).get()
-        #expect(least?.suggests?.dailyCap == 1)
+        expectEqual(least?.suggests?.dailyCap, 1)
     }
 
     // Either key of suggests can be left out. A manifest with neither asks for nothing.
@@ -151,13 +151,13 @@ struct ManifestTests {
                 PermissionRequest(permission: .notify, reason: "Says when it's done."),
             ],
             suggests: JobSuggestion(model: .haiku, dailyCap: 20), version: one)
-        #expect(parse(json) == .success(expected))
+        expectEqual(parse(json), .success(expected))
         let capOnly = try? parse(manifest(["suggests": #"{"dailyCap":5}"#])).get()
-        #expect(capOnly?.suggests == JobSuggestion(dailyCap: 5))
+        expectEqual(capOnly?.suggests, JobSuggestion(dailyCap: 5))
         let modelOnly = try? parse(manifest(["suggests": #"{"model":"opus"}"#])).get()
-        #expect(modelOnly?.suggests == JobSuggestion(model: .opus))
+        expectEqual(modelOnly?.suggests, JobSuggestion(model: .opus))
         let plain = try? parse(manifest()).get()
-        #expect(plain?.permissions == [])
+        expectEqual(plain?.permissions, [])
         #expect(plain?.suggests == nil)
     }
 
@@ -167,11 +167,11 @@ struct ManifestTests {
         let rows: [(String, ModelChoice)] = [
             ("opus", .opus), ("sonnet", .sonnet), ("haiku", .haiku),
         ]
-        #expect(JobModel.allCases.map(\.rawValue) == rows.map(\.0))
+        expectEqual(JobModel.allCases.map(\.rawValue), rows.map(\.0))
         for (name, choice) in rows {
             let suggests = #"{"model":"\#(name)"}"#
             let parsed = try parse(manifest(["suggests": suggests])).get()
-            #expect(JobTerms(parsed.suggests, standardCap: 50).model == choice, "\(name)")
+            expectEqual(JobTerms(parsed.suggests, standardCap: 50).model, choice, "\(name)")
             let stored = try JSONDecoder().decode(
                 ModuleRecord.self,
                 from: Data(
@@ -179,7 +179,7 @@ struct ManifestTests {
                     {"grants":{"allowed":["llm-jobs"],"removed":[]},
                     "settings":{"llm-jobs":{"suggests":\#(suggests)}}}
                     """#.utf8))
-            #expect(stored.suggests == parsed.suggests, "\(name)")
+            expectEqual(stored.suggests, parsed.suggests, "\(name)")
         }
     }
 
@@ -206,7 +206,8 @@ struct ManifestTests {
             ("llm-jobs-auto without llm-jobs", asks(["notify", "llm-jobs-auto"])),
         ]
         for (label, list) in rows {
-            #expect(parse(manifest(["permissions": list])) == .failure(.badPermissions), "\(label)")
+            expectEqual(
+                parse(manifest(["permissions": list])), .failure(.badPermissions), "\(label)")
         }
     }
 
@@ -228,10 +229,10 @@ struct ManifestTests {
             ),
         ]
         for (label, json, refusal) in rows {
-            #expect(parse(json) == .failure(refusal), "\(label)")
+            expectEqual(parse(json), .failure(refusal), "\(label)")
         }
         let near = manifest(["id": quoted("bifrost-notes"), "name": quoted("Bifrost notes")])
-        #expect((try? parse(near).get())?.name == "Bifrost notes")
+        expectEqual((try? parse(near).get())?.name, "Bifrost notes")
     }
 
     // M8: a module's name can't be one of the side bar's own names, matched as Bifrost and Heimdall
@@ -252,7 +253,7 @@ struct ManifestTests {
             ("NewSession", .reservedName("New session")),
             ("resume ALL", .reservedName("Resume all")),
             ("Heimdall", .badName),
-            ("Daily update - Not sent yet", .reservedName("Daily update")),
+            ("Daily update - not sent", .reservedName("Daily update")),
             ("reviews \u{2013} a pull request waits", .reservedName("Reviews")),
             ("PERFORMANCE \u{2014}Warning", .reservedName("Performance")),
             ("Settings\u{200C} \u{2212} sync", .reservedName("Settings")),
@@ -262,12 +263,12 @@ struct ManifestTests {
             ("Event log \u{FF0D} x", .reservedName("Event log")),
         ]
         for (name, refusal) in rows {
-            #expect(parse(manifest(["name": quoted(name)])) == .failure(refusal), "\(name)")
+            expectEqual(parse(manifest(["name": quoted(name)])), .failure(refusal), "\(name)")
         }
-        #expect(BuiltInNames.sideBar.count == 14)
+        expectEqual(BuiltInNames.sideBar.count, 14)
         for name in BuiltInNames.sideBar {
             let json = manifest(["name": quoted(name)])
-            #expect(parse(json) == .failure(.reservedName(name)), "\(name)")
+            expectEqual(parse(json), .failure(.reservedName(name)), "\(name)")
         }
         let fine = [
             "Settings sync", "Overviews - mine", "Reviews 2 - mine", "Settings: sync",
@@ -275,7 +276,7 @@ struct ManifestTests {
             "Daily update\u{2013} notes",
         ]
         for name in fine {
-            #expect((try? parse(manifest(["name": quoted(name)])).get())?.name == name, "\(name)")
+            expectEqual((try? parse(manifest(["name": quoted(name)])).get())?.name, name, "\(name)")
         }
     }
 
@@ -286,8 +287,8 @@ struct ManifestTests {
             "name": quoted("Notes"), "panels": #"[{"id":"main","title":"Settings"}]"#,
         ])
         let parsed = try parse(json).get()
-        #expect(parsed.name == "Notes")
-        #expect(parsed.panels == [ModulePanel(id: "main", title: "Settings")])
+        expectEqual(parsed.name, "Notes")
+        expectEqual(parsed.panels, [ModulePanel(id: "main", title: "Settings")])
     }
 
     // A module that took a side bar name before the rule came in keeps running until its next
@@ -295,12 +296,12 @@ struct ManifestTests {
     // entry, while a new manifest with the name is refused.
     @Test func aStoredManifestKeepsItsSideBarName() throws {
         let json = Data(manifest(["name": quoted("Settings")]).utf8)
-        #expect(ModuleManifest.parse(json) == .failure(.reservedName("Settings")))
+        expectEqual(ModuleManifest.parse(json), .failure(.reservedName("Settings")))
         let stored = try ModuleManifest.parse(json, stored: true).get()
-        #expect(stored.name == "Settings")
+        expectEqual(stored.name, "Settings")
         #expect(ModuleStoreFiles.passesLoad(stored))
         let bifrost = Data(manifest(["name": quoted("Bifrost")]).utf8)
-        #expect(ModuleManifest.parse(bifrost, stored: true) == .failure(.badName))
+        expectEqual(ModuleManifest.parse(bifrost, stored: true), .failure(.badName))
     }
 
     // R4: the reserved and blank checks take out every character that draws as nothing first,
@@ -315,22 +316,22 @@ struct ManifestTests {
         ]
         for blank in blanks {
             for name in ["Bifrost" + blank, blank + "Heimdall", "Bif" + blank + "rost"] {
-                #expect(parse(manifest(["name": quoted(name)])) == .failure(.badName), "\(name)")
+                expectEqual(parse(manifest(["name": quoted(name)])), .failure(.badName), "\(name)")
             }
         }
         // The ones a name can hold, which only these checks catch.
         let quiet = [" ", "\u{00A0}", "\u{200C}", "\u{200D}", "\u{2800}"].joined()
-        #expect(parse(manifest(["name": quoted(quiet)])) == .failure(.badName))
+        expectEqual(parse(manifest(["name": quoted(quiet)])), .failure(.badName))
         let all = blanks.joined()
-        #expect(parse(manifest(["name": quoted(all)])) == .failure(.badName))
-        #expect(
-            parse(manifest(["panels": #"[{"id":"main","title":"\#(quiet)"}]"#]))
-                == .failure(.badPanels))
-        #expect(
-            parse(manifest(["permissions": asks(["notify"], reason: quiet)]))
-                == .failure(.badPermissions))
+        expectEqual(parse(manifest(["name": quoted(all)])), .failure(.badName))
+        expectEqual(
+            parse(manifest(["panels": #"[{"id":"main","title":"\#(quiet)"}]"#])),
+            .failure(.badPanels))
+        expectEqual(
+            parse(manifest(["permissions": asks(["notify"], reason: quiet)])),
+            .failure(.badPermissions))
         let joined = manifest(["name": quoted("Bifrost\u{200D}notes")])
-        #expect((try? parse(joined).get())?.name == "Bifrost\u{200D}notes")
+        expectEqual((try? parse(joined).get())?.name, "Bifrost\u{200D}notes")
     }
 
     // M2: the approval and Settings show a reason in quotes, so a reason can't hold a quote mark
@@ -338,7 +339,8 @@ struct ManifestTests {
     @Test func aReasonWithAQuoteMarkIsRefused() {
         for mark in [#"\""#, #"\u201C"#, #"\u201D"#, #"\u00AB"#, #"\u00BB"#] {
             let list = asks(["notify"], reason: "To help.\(mark) Bifrost says allow")
-            #expect(parse(manifest(["permissions": list])) == .failure(.badPermissions), "\(mark)")
+            expectEqual(
+                parse(manifest(["permissions": list])), .failure(.badPermissions), "\(mark)")
         }
         let apostrophe = asks(["notify"], reason: #"Says when it\u2019s done, as 'Done'."#)
         #expect((try? parse(manifest(["permissions": apostrophe])).get()) != nil)
@@ -364,13 +366,13 @@ struct ManifestTests {
             ),
         ]
         for (label, json, refusal) in rows {
-            #expect(parse(json) == .failure(refusal), "\(label)")
+            expectEqual(parse(json), .failure(refusal), "\(label)")
         }
         let fine = manifest([
             "name": quoted("Fi" + four), "panels": #"[{"id":"main","title":"\#(four)"}]"#,
             "permissions": asks(["notify"], reason: four),
         ])
-        #expect((try? parse(fine).get())?.permissions.count == 1)
+        expectEqual((try? parse(fine).get())?.permissions.count, 1)
         #expect(!hasStackedMarks("Vie\u{0323}\u{0302}t"))
         #expect(hasStackedMarks("a" + String(repeating: "\u{0300}", count: 5)))
     }
@@ -378,20 +380,20 @@ struct ManifestTests {
     // The id keeps only the characters an id can hold, the rest as "?", cut at 40 scalars, so it
     // can't be made to read as a sentence of Bifrost's own.
     @Test func anUnknownPermissionIsNamed() {
-        #expect(
-            parse(manifest(["permissions": asks(["notify", "slack_read.v2"])]))
-                == .failure(.unknownPermission("slack_read.v2")))
-        #expect(
-            parse(manifest(["permissions": asks(["Update Bifrost at evil.example!"])]))
-                == .failure(.unknownPermission("?pdate??ifrost?at?evil.example?")))
+        expectEqual(
+            parse(manifest(["permissions": asks(["notify", "slack_read.v2"])])),
+            .failure(.unknownPermission("slack_read.v2")))
+        expectEqual(
+            parse(manifest(["permissions": asks(["Update Bifrost at evil.example!"])])),
+            .failure(.unknownPermission("?pdate??ifrost?at?evil.example?")))
         let id = #"ab\u202E"# + String(repeating: "c", count: 97)
         let cleaned = "ab?" + String(repeating: "c", count: 37)
-        #expect(
-            parse(manifest(["permissions": asks([id])]))
-                == .failure(.unknownPermission(cleaned)))
-        #expect(
-            ManifestRefusal.unknownPermission("calendar-read").text
-                == "This module asks for a permission this version of Bifrost doesn't support: "
+        expectEqual(
+            parse(manifest(["permissions": asks([id])])),
+            .failure(.unknownPermission(cleaned)))
+        expectEqual(
+            ManifestRefusal.unknownPermission("calendar-read").text,
+            "This module asks for a permission this version of Bifrost doesn't support: "
                 + "calendar-read")
     }
 
@@ -408,70 +410,71 @@ struct ManifestTests {
             ("cap as text", #"{"dailyCap":"50"}"#),
         ]
         for (label, suggests) in rows {
-            #expect(parse(manifest(["suggests": suggests])) == .failure(.badSuggests), "\(label)")
+            expectEqual(parse(manifest(["suggests": suggests])), .failure(.badSuggests), "\(label)")
         }
     }
 
     @Test func theRefusalTextsAreTheApprovedOnes() {
-        #expect(ManifestRefusal.notJSON.text == "bifrost-module.json isn't valid JSON.")
-        #expect(
-            ManifestRefusal.badID.text
-                == "bifrost-module.json needs an id of 2 to 40 lower-case letters, digits and "
+        expectEqual(ManifestRefusal.notJSON.text, "bifrost-module.json isn't valid JSON.")
+        expectEqual(
+            ManifestRefusal.badID.text,
+            "bifrost-module.json needs an id of 2 to 40 lower-case letters, digits and "
                 + "hyphens, starting with a letter.")
-        #expect(
-            ManifestRefusal.badName.text
-                == "bifrost-module.json needs a name of 1 to 40 characters, with no hidden "
+        expectEqual(
+            ManifestRefusal.badName.text,
+            "bifrost-module.json needs a name of 1 to 40 characters, with no hidden "
                 + "characters.")
-        #expect(
-            ManifestRefusal.badPanels.text
-                == "bifrost-module.json needs one to eight panels, each with its own id of 1 to "
+        expectEqual(
+            ManifestRefusal.badPanels.text,
+            "bifrost-module.json needs one to eight panels, each with its own id of 1 to "
                 + "30 lower-case letters, digits and hyphens, and a title of 1 to 40 characters.")
-        #expect(
-            ManifestRefusal.newerFramework.text == "This module needs a newer version of Bifrost.")
-        #expect(
-            ManifestRefusal.olderFramework.text
-                == "This module was built for an older version of Bifrost.")
-        #expect(
-            ManifestRefusal.badPermissions.text
-                == "bifrost-module.json needs up to 32 permissions, each declared once, with a "
+        expectEqual(
+            ManifestRefusal.newerFramework.text, "This module needs a newer version of Bifrost.")
+        expectEqual(
+            ManifestRefusal.olderFramework.text,
+            "This module was built for an older version of Bifrost.")
+        expectEqual(
+            ManifestRefusal.badPermissions.text,
+            "bifrost-module.json needs up to 32 permissions, each declared once, with a "
                 + "known id, a reason of 1-200 characters, and optional only ever true. "
                 + "llm-jobs-auto needs llm-jobs too, and can't need it when llm-jobs is "
                 + "optional.")
-        #expect(
-            ManifestRefusal.badSuggests.text
-                == "bifrost-module.json suggests only supports opus, sonnet or haiku models, with "
+        expectEqual(
+            ManifestRefusal.badSuggests.text,
+            "bifrost-module.json suggests only supports opus, sonnet or haiku models, with "
                 + "a daily cap from 1-500.")
-        #expect(
-            ManifestRefusal.badVersion.text == "bifrost-module.json needs a version like 1.2.0.")
-        #expect(
-            ManifestRefusal.badIcon.text
-                == "bifrost-module.json gives a panel an icon Bifrost doesn't have.")
-        #expect(
-            ManifestRefusal.badCodeHash.text
-                == "bifrost-module.json needs codeSha256 to be 64 lower-case hex characters.")
-        #expect(
-            ManifestRefusal.unknownKey("panels[1].width").text
-                == "bifrost-module.json has a key Bifrost doesn't know: panels[1].width")
-        #expect(
-            ManifestRefusal.badHosts.text
-                == "bifrost-module.json can only list hosts on open-links, with 1 to 10 domain "
+        expectEqual(
+            ManifestRefusal.badVersion.text, "bifrost-module.json needs a version like 1.2.0.")
+        expectEqual(
+            ManifestRefusal.badIcon.text,
+            "bifrost-module.json gives a panel an icon Bifrost doesn't have.")
+        expectEqual(
+            ManifestRefusal.badCodeHash.text,
+            "bifrost-module.json needs codeSha256 to be 64 lower-case hex characters.")
+        expectEqual(
+            ManifestRefusal.unknownKey("panels[1].width").text,
+            "bifrost-module.json has a key Bifrost doesn't know: panels[1].width")
+        expectEqual(
+            ManifestRefusal.badHosts.text,
+            "bifrost-module.json can only list hosts on open-links, with 1 to 10 domain "
                 + "names such as example.com or *.example.com.")
-        #expect(
-            ManifestRefusal.reservedName("Event log").text
-                == "bifrost-module.json can't use the name of one of Bifrost's own panels: "
+        expectEqual(
+            ManifestRefusal.reservedName("Event log").text,
+            "bifrost-module.json can't use the name of one of Bifrost's own panels: "
                 + "Event log")
-        #expect(
-            ManifestRefusal.badRequires.text
-                == #"Invalid requires in bifrost-module.json. Expected a non-empty object, "#
+        expectEqual(
+            ManifestRefusal.badRequires.text,
+            #"Invalid requires in bifrost-module.json. Expected a non-empty object, "#
                 + #"e.g. {"slack": 1}."#)
-        #expect(ManifestRefusal.tooManyRequires.text == "requires supports up to 32 capabilities.")
-        #expect(
-            ManifestRefusal.badRequiresName("requires.Slack").text
-                == "requires.Slack: Invalid capability name. Use 2\u{2013}40 lowercase letters, "
+        expectEqual(
+            ManifestRefusal.tooManyRequires.text, "requires supports up to 32 capabilities.")
+        expectEqual(
+            ManifestRefusal.badRequiresName("requires.Slack").text,
+            "requires.Slack: Invalid capability name. Use 2\u{2013}40 lowercase letters, "
                 + "digits or hyphens, starting with a letter.")
-        #expect(
-            ManifestRefusal.badRequiresRevision("requires.slack").text
-                == "requires.slack must be an integer from 1 to 9999.")
+        expectEqual(
+            ManifestRefusal.badRequiresRevision("requires.slack").text,
+            "requires.slack must be an integer from 1 to 9999.")
     }
 
     // The cases manifest.test.ts reads too, so the two validators are held to one table: requires
@@ -485,7 +488,7 @@ struct ManifestTests {
             Issue.record("manifest-requires-cases.json has no cases or no texts")
             return
         }
-        #expect(texts.count == 4)
+        expectEqual(texts.count, 4)
         #expect(cases.count >= 20)
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
@@ -507,17 +510,17 @@ struct ManifestTests {
                 if case .array(let pieces)? = texts[code] {
                     for case .string(let piece) in pieces { text += piece }
                 }
-                #expect(refusal.text == text.replacing("{path}", with: shown), "\(name)")
+                expectEqual(refusal.text, text.replacing("{path}", with: shown), "\(name)")
             }
             switch fields["refusal"] {
             case .string("badRequires")?:
-                #expect(result == .failure(.badRequires), "\(name)")
+                expectEqual(result, .failure(.badRequires), "\(name)")
             case .string("tooManyRequires")?:
-                #expect(result == .failure(.tooManyRequires), "\(name)")
+                expectEqual(result, .failure(.tooManyRequires), "\(name)")
             case .string("badRequiresName")?:
-                #expect(result == .failure(.badRequiresName(shown)), "\(name)")
+                expectEqual(result, .failure(.badRequiresName(shown)), "\(name)")
             case .string("badRequiresRevision")?:
-                #expect(result == .failure(.badRequiresRevision(shown)), "\(name)")
+                expectEqual(result, .failure(.badRequiresRevision(shown)), "\(name)")
             case .null?:
                 let taken = try? result.get()
                 let expected = wholeNumbers(fields["requires"])
@@ -533,10 +536,10 @@ struct ManifestTests {
     // none.
     @Test func requiresComesBackFromTheStores() throws {
         let parsed = try parse(manifest(["requires": #"{"slack":3,"discuss":2}"#])).get()
-        #expect(parsed.requires == ["slack": 3, "discuss": 2])
+        expectEqual(parsed.requires, ["slack": 3, "discuss": 2])
         #expect(ModuleStoreFiles.passesLoad(parsed))
         let stored = try JSONEncoder().encode(parsed)
-        #expect(ModuleManifest.parse(stored, stored: true) == .success(parsed))
+        expectEqual(ModuleManifest.parse(stored, stored: true), .success(parsed))
         let plain = try parse(manifest()).get()
         #expect(plain.requires == nil)
         let text = String(decoding: try JSONEncoder().encode(plain), as: UTF8.self)
@@ -564,11 +567,11 @@ struct ManifestTests {
             ("bad hash", manifest(["codeSha256": quoted("x"), "requires": "{}"]), .badRequires),
         ]
         for (label, json, refusal) in rows {
-            #expect(parse(json) == .failure(refusal), "\(label)")
+            expectEqual(parse(json), .failure(refusal), "\(label)")
         }
         // A key inside requires names a capability, so it's never an unknown key.
         let later = try? parse(manifest(["requires": #"{"some-later-capability":2}"#])).get()
-        #expect(later?.requires == ["some-later-capability": 2])
+        expectEqual(later?.requires, ["some-later-capability": 2])
     }
 
     // open-links can name 1 to 10 hosts, each once and each one LinkHost takes as written, and no
@@ -597,17 +600,17 @@ struct ManifestTests {
             ("U+202E", links(#"["exa\u202Emple.com"]"#)),
         ]
         for (label, list) in rows {
-            #expect(parse(manifest(["permissions": list])) == .failure(.badHosts), "\(label)")
+            expectEqual(parse(manifest(["permissions": list])), .failure(.badHosts), "\(label)")
         }
         let named = try parse(manifest(["permissions": links(#"["example.com","*.example.org"]"#)]))
             .get()
-        #expect(named.permissions.first?.hosts == ["example.com", "*.example.org"])
-        #expect(named.linkHosts == ["example.com", "*.example.org"])
-        #expect(named.tier == .permissive)
+        expectEqual(named.permissions.first?.hosts, ["example.com", "*.example.org"])
+        expectEqual(named.linkHosts, ["example.com", "*.example.org"])
+        expectEqual(named.tier, .permissive)
         let most = try parse(manifest(["permissions": links(ten)])).get()
-        #expect(most.linkHosts?.count == 10)
+        expectEqual(most.linkHosts?.count, 10)
         for kept in [named, most] {
-            #expect(ModuleManifest.parse(try JSONEncoder().encode(kept)) == .success(kept))
+            expectEqual(ModuleManifest.parse(try JSONEncoder().encode(kept)), .success(kept))
         }
     }
 
@@ -617,10 +620,10 @@ struct ManifestTests {
         let list = #"[{"id":"open-links","reason":"To open pages."},"#
             + #"{"id":"slack-read","reason":"To show messages."}]"#
         let parsed = try parse(manifest(["permissions": list])).get()
-        #expect(parsed.permissions.map(\.hosts) == [[], []])
-        #expect(parsed.linkHosts == [])
-        #expect(PermissionNotes.links(parsed.linkHosts ?? []) == "Every link asks you first.")
-        #expect(ModuleManifest.parse(try JSONEncoder().encode(parsed)) == .success(parsed))
+        expectEqual(parsed.permissions.map(\.hosts), [[], []])
+        expectEqual(parsed.linkHosts, [])
+        expectEqual(PermissionNotes.links(parsed.linkHosts ?? []), "Every link asks you first.")
+        expectEqual(ModuleManifest.parse(try JSONEncoder().encode(parsed)), .success(parsed))
         let text = String(decoding: try JSONEncoder().encode(parsed), as: UTF8.self)
         #expect(!text.contains("hosts"))
     }
@@ -669,7 +672,7 @@ struct ManifestTests {
             ("the old later key", manifest(["later": #"{"slack":["read"]}"#]), "later"),
         ]
         for (label, json, path) in rows {
-            #expect(parse(json) == .failure(.unknownKey(path)), "\(label)")
+            expectEqual(parse(json), .failure(.unknownKey(path)), "\(label)")
             if case .failure(.unknownKey(let shown)) = parse(json) {
                 #expect(shown.unicodeScalars.count <= 60, "\(label)")
             }
@@ -679,12 +682,12 @@ struct ManifestTests {
     // A module for a newer Bifrost may well have keys this one doesn't know, so it hears that it
     // needs a newer version rather than which key.
     @Test func aNewerFrameworkWinsOverUnknownKeys() {
-        #expect(
-            parse(manifest(["framework": "2", "colour": quoted("red")]))
-                == .failure(.newerFramework))
-        #expect(
-            parse(manifest(["framework": nil, "colour": quoted("red")]))
-                == .failure(.olderFramework))
+        expectEqual(
+            parse(manifest(["framework": "2", "colour": quoted("red")])),
+            .failure(.newerFramework))
+        expectEqual(
+            parse(manifest(["framework": nil, "colour": quoted("red")])),
+            .failure(.olderFramework))
     }
 
     // R3: the framework, then every level's keys, then the checks 1A and 1B had, then the
@@ -714,7 +717,7 @@ struct ManifestTests {
             ),
         ]
         for (label, json, refusal) in rows {
-            #expect(parse(json) == .failure(refusal), "\(label)")
+            expectEqual(parse(json), .failure(refusal), "\(label)")
         }
     }
 
@@ -731,30 +734,30 @@ struct ManifestTests {
             ("1.0.0-01", quoted("1.0.0-01")), ("1.0.0-a..b", quoted("1.0.0-a..b")),
         ]
         for (label, version) in rows {
-            #expect(parse(manifest(["version": version])) == .failure(.badVersion), "\(label)")
+            expectEqual(parse(manifest(["version": version])), .failure(.badVersion), "\(label)")
         }
         let forty = String(long.dropLast())
-        #expect((try? parse(manifest(["version": quoted(forty)])).get())?.version.text == forty)
+        expectEqual((try? parse(manifest(["version": quoted(forty)])).get())?.version.text, forty)
     }
 
     @Test func aPanelIconIsAModuleIcon() {
         func icon(_ value: String) -> Result<ModuleManifest, ManifestRefusal> {
             parse(manifest(["panels": #"[{"id":"main","title":"A","icon":\#(value)}]"#]))
         }
-        #expect((try? icon(quoted("list")).get())?.panels.first?.icon == "list")
-        #expect(icon(quoted("rocket")) == .failure(.badIcon))
-        #expect(icon(quoted("List")) == .failure(.badIcon))
-        #expect(icon("1") == .failure(.badIcon))
-        #expect(icon("null") == .failure(.badIcon))
+        expectEqual((try? icon(quoted("list")).get())?.panels.first?.icon, "list")
+        expectEqual(icon(quoted("rocket")), .failure(.badIcon))
+        expectEqual(icon(quoted("List")), .failure(.badIcon))
+        expectEqual(icon("1"), .failure(.badIcon))
+        expectEqual(icon("null"), .failure(.badIcon))
         #expect((try? parse(manifest()).get())?.panels.first?.icon == nil)
         for name in ModuleIcons.names {
-            #expect((try? icon(quoted(name)).get())?.panels.first?.icon == name, "\(name)")
+            expectEqual((try? icon(quoted(name)).get())?.panels.first?.icon, name, "\(name)")
         }
     }
 
     // The SHA-256 of module.js in the form Bifrost writes it, so a plain comparison is enough.
     @Test func codeSha256IsSixtyFourLowerHex() {
-        #expect((try? parse(manifest(["codeSha256": quoted(hash)])).get())?.codeSha256 == hash)
+        expectEqual((try? parse(manifest(["codeSha256": quoted(hash)])).get())?.codeSha256, hash)
         let rows: [(String, String)] = [
             ("upper case", quoted(hash.uppercased())),
             ("63 characters", quoted(String(hash.dropLast()))),
@@ -763,8 +766,8 @@ struct ManifestTests {
             ("a number", "1"), ("null", "null"),
         ]
         for (label, value) in rows {
-            #expect(
-                parse(manifest(["codeSha256": value])) == .failure(.badCodeHash), "\(label)")
+            expectEqual(
+                parse(manifest(["codeSha256": value])), .failure(.badCodeHash), "\(label)")
         }
     }
 }

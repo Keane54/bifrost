@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 
 // Reads the user's commits from the repositories they picked (docs/behaviour/daily-update.md,
@@ -16,7 +15,10 @@ package struct WorkGit: Sendable {
     static let timeout = Duration.seconds(20)
     static let maxCommits = 5000
     // The patches of more commits than this aren't read. The rest go by the time they were written.
-    static let maxPatches = 200
+    // A day that's read again after a failed read makes the period longer, and a commit that was
+    // told by its patch has to be known by it then too.
+    static let maxPatches = 1000
+    static let patchesAtOnce = 200
     static let outputLimit = 32 * 1_048_576
 
     private let path: String
@@ -58,8 +60,7 @@ package struct WorkGit: Sendable {
                 ["rev-parse", "--path-format=absolute", "--git-common-dir"], in: repo.path)
         else { return nil }
         var work = RepoWork(path: repo.path, gitFolder: folder.trimmed(), area: repo.area)
-        let remotes = await text(["config", "--get-regexp", #"^remote\..*\.url$"#], in: repo.path)
-        work.gitHub = GitWork.gitHub(remotes ?? "")
+        work.gitHub = await gitHub(await text(Self.remotes, in: repo.path) ?? "")
         guard
             let refText = await text(
                 ["for-each-ref", GitRef.format, "refs/heads", "refs/remotes"], in: repo.path)
@@ -96,10 +97,55 @@ package struct WorkGit: Sendable {
         return work
     }
 
-    // The patch of each commit goes from one git to the other and nowhere else.
+    // True when a remote of the repository in the folder is on GitHub, or nil when git can't read
+    // them.
+    @concurrent package func isOnGitHub(_ folder: String) async -> Bool? {
+        guard !(await skipRoots.contains(folder, realPath: RealPath.of)),
+            let remotes = await text(Self.remotes, in: folder)
+        else { return nil }
+        return await gitHub(remotes) != nil
+    }
+
+    // This gives the addresses as git uses them, after any insteadOf of the user's.
+    private static let remotes = ["remote", "-v"]
+
+    // The name on GitHub of a repository with these remotes.
+    private func gitHub(_ remotes: String) async -> String? {
+        let remotes = GitRemote.parse(remotes)
+        return GitWork.gitHub(remotes, hosts: await hosts(behind: remotes))
+    }
+
+    // The real host of each name that can be from the user's SSH config, as with one name for each
+    // of two accounts. ssh prints its settings for it and connects to nothing.
+    private func hosts(behind remotes: [GitRemote]) async -> [String: String] {
+        var hosts: [String: String] = [:]
+        for name in Set(remotes.compactMap(\.alias)) {
+            let result = await runner.run(
+                Command(
+                    "/usr/bin/ssh", ["-G", "--", name], directory: "/", environment: environment,
+                    timeout: .seconds(5), waitsForEnd: true, priority: .utility))
+            guard result.succeeded else { continue }
+            hosts[name] = result.stdout.split(separator: "\n")
+                .first { $0.hasPrefix("hostname ") }.map { String($0.dropFirst(9)).trimmed() }
+        }
+        return hosts
+    }
+
     private func patches(of commits: [String], in folder: String) async -> [String: String] {
-        guard !commits.isEmpty else { return [:] }
-        let list = commits.prefix(Self.maxPatches).joined(separator: "\n") + "\n"
+        var patches: [String: String] = [:]
+        let commits = Array(commits.prefix(Self.maxPatches))
+        for start in stride(from: 0, to: commits.count, by: Self.patchesAtOnce) {
+            let part = commits[start..<min(commits.count, start + Self.patchesAtOnce)]
+            patches.merge(await readPatches(of: part, in: folder)) { first, _ in first }
+        }
+        return patches
+    }
+
+    // The patch of each commit goes from one git to the other and nowhere else.
+    private func readPatches(
+        of commits: ArraySlice<String>, in folder: String
+    ) async -> [String: String] {
+        let list = commits.joined(separator: "\n") + "\n"
         let diffs = await run(
             ["diff-tree", "--stdin", "--root", "-p", "-r", "--no-ext-diff", "--no-textconv"],
             in: folder, input: Data(list.utf8), keepsBytes: true)

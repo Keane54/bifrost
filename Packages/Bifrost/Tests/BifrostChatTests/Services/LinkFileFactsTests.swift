@@ -138,45 +138,45 @@ struct LinkRealPathTests {
     @Test func aTrailingSlashShowsTheAppInFinder() async throws {
         let tree = try Tree.usual()
         defer { tree.remove() }
-        #expect(await tree.action("/Tool.app/") == .showInFinder("\(tree.real)/Tool.app"))
+        await expectEqual(tree.action("/Tool.app/"), .showInFinder("\(tree.real)/Tool.app"))
     }
 
     @Test func aDotSegmentShowsTheAppInFinder() async throws {
         let tree = try Tree.usual()
         defer { tree.remove() }
-        #expect(await tree.action("/Tool.app/.") == .showInFinder("\(tree.real)/Tool.app"))
+        await expectEqual(tree.action("/Tool.app/."), .showInFinder("\(tree.real)/Tool.app"))
     }
 
     @Test func anEncodedDotSegmentShowsTheAppInFinder() async throws {
         let tree = try Tree.usual()
         defer { tree.remove() }
-        #expect(await tree.action("/Tool.app/%2e") == .showInFinder("\(tree.real)/Tool.app"))
+        await expectEqual(tree.action("/Tool.app/%2e"), .showInFinder("\(tree.real)/Tool.app"))
     }
 
     @Test func aParentSegmentShowsTheAppInFinder() async throws {
         let tree = try Tree.usual()
         defer { tree.remove() }
         let action = await tree.action("/Tool.app/Contents/..")
-        #expect(action == .showInFinder("\(tree.real)/Tool.app"))
+        expectEqual(action, .showInFinder("\(tree.real)/Tool.app"))
     }
 
     @Test func anEncodedParentSegmentShowsTheAppInFinder() async throws {
         let tree = try Tree.usual()
         defer { tree.remove() }
         let action = await tree.action("/Tool.app/Contents/%2e%2e")
-        #expect(action == .showInFinder("\(tree.real)/Tool.app"))
+        expectEqual(action, .showInFinder("\(tree.real)/Tool.app"))
     }
 
     @Test func aLinkWithAPlainNameToAnAppShowsTheAppInFinder() async throws {
         let tree = try Tree.usual()
         defer { tree.remove() }
-        #expect(await tree.action("/tool") == .showInFinder("\(tree.real)/Tool.app"))
+        await expectEqual(tree.action("/tool"), .showInFinder("\(tree.real)/Tool.app"))
     }
 
     @Test func aLinkWithAPlainNameToACommandFileShowsTheFileInFinder() async throws {
         let tree = try Tree.usual()
         defer { tree.remove() }
-        #expect(await tree.action("/go") == .showInFinder("\(tree.real)/go.command"))
+        await expectEqual(tree.action("/go"), .showInFinder("\(tree.real)/go.command"))
     }
 
     // Only this test makes an alias file: the bookmark of an app registers the app with
@@ -193,14 +193,14 @@ struct LinkRealPathTests {
         #expect(!facts.isFolder)
         #expect(!facts.executable)
         #expect(facts.contentType.conforms(to: .aliasFile))
-        #expect(await tree.action("/shortcut") == .showInFinder("\(tree.real)/shortcut"))
+        await expectEqual(tree.action("/shortcut"), .showInFinder("\(tree.real)/shortcut"))
     }
 
     @Test func aNulShowsNothing() async throws {
         let tree = try Tree.usual()
         defer { tree.remove() }
-        #expect(await tree.action("/Tool.app%00") == .nothing)
-        #expect(await tree.action("/Tool.app%00.txt") == .nothing)
+        await expectEqual(tree.action("/Tool.app%00"), .nothing)
+        await expectEqual(tree.action("/Tool.app%00.txt"), .nothing)
         #expect(FileFacts(atPath: tree.temp.appending("Tool.app\u{0}")) == nil)
     }
 
@@ -209,14 +209,14 @@ struct LinkRealPathTests {
     @Test func aDocumentALinkToItAndWebLinksActAsBefore() async throws {
         let tree = try Tree.usual()
         defer { tree.remove() }
-        #expect(await tree.action("/notes.txt") == .openFile("\(tree.real)/notes.txt", app: nil))
-        #expect(await tree.action("/doc") == .openFile("\(tree.real)/notes.txt", app: nil))
-        #expect(await tree.action("/missing.txt") == .nothing)
+        await expectEqual(tree.action("/notes.txt"), .openFile("\(tree.real)/notes.txt", app: nil))
+        await expectEqual(tree.action("/doc"), .openFile("\(tree.real)/notes.txt", app: nil))
+        await expectEqual(tree.action("/missing.txt"), .nothing)
         for link in ["https://example.com/a", "http://localhost:5173/"] {
             let action = await LinkRules.action(
                 forLink: link, localHost: host, lookup: OpenerLookup(apps: FakeApps()),
                 clock: ManualClock())
-            #expect(action == .openWeb(try #require(URL(string: link))))
+            expectEqual(action, .openWeb(try #require(URL(string: link))))
         }
     }
 
@@ -226,14 +226,14 @@ struct LinkRealPathTests {
         let tree = try Tree.usual()
         defer { tree.remove() }
         let app = try #require(FileFacts(atPath: tree.temp.appending("tool")))
-        #expect(
-            app
-                == FileFacts(
-                    realPath: "\(tree.real)/Tool.app", contentType: .applicationBundle,
-                    isFolder: true, executable: true, isPackage: true))
+        expectEqual(
+            app,
+            FileFacts(
+                realPath: "\(tree.real)/Tool.app", contentType: .applicationBundle,
+                isFolder: true, executable: true, isPackage: true))
         let document = try #require(FileFacts(atPath: tree.temp.appending("doc")))
-        #expect(
-            document == FileFacts(realPath: "\(tree.real)/notes.txt", contentType: .plainText))
+        expectEqual(
+            document, FileFacts(realPath: "\(tree.real)/notes.txt", contentType: .plainText))
     }
 }
 
@@ -257,7 +257,7 @@ struct LinkFileTypeTests {
     ])
     func aScriptOrAProgramShowsInFinder(name: String) async throws {
         let (action, real) = try await fileAction(name)
-        #expect(action == .showInFinder(real))
+        expectEqual(action, .showInFinder(real))
     }
 
     // Source code and the parts of a program open, also when macOS marks their type as a
@@ -267,7 +267,7 @@ struct LinkFileTypeTests {
     ])
     func sourceCodeOpens(name: String) async throws {
         let (action, real) = try await fileAction(name)
-        #expect(action == .openFile(real, app: nil))
+        expectEqual(action, .openFile(real, app: nil))
     }
 
     // macOS does not mark these types as runnable, but their app installs the file or starts
@@ -279,7 +279,7 @@ struct LinkFileTypeTests {
     ])
     func aFileThatMacOSInstallsOrStartsFromShowsInFinder(name: String) async throws {
         let (action, real) = try await fileAction(name)
-        #expect(action == .showInFinder(real))
+        expectEqual(action, .showInFinder(real))
     }
 
     // A plain file with the name of a bundle type. macOS gives it to the app of that bundle
@@ -290,7 +290,7 @@ struct LinkFileTypeTests {
     ])
     func aFileWithTheNameOfABundleShowsInFinder(name: String) async throws {
         let (action, real) = try await fileAction(name)
-        #expect(action == .showInFinder(real))
+        expectEqual(action, .showInFinder(real))
     }
 
     @Test(arguments: [
@@ -299,7 +299,7 @@ struct LinkFileTypeTests {
     ])
     func aDocumentOpens(name: String) async throws {
         let (action, real) = try await fileAction(name)
-        #expect(action == .openFile(real, app: nil))
+        expectEqual(action, .openFile(real, app: nil))
     }
 
     // A bundle folder shows in Finder. A plain folder opens, also with the extension of a script.
@@ -313,9 +313,9 @@ struct LinkFileTypeTests {
         try tree.folder(name)
         try tree.folder("src")
         try tree.folder("tools.sh")
-        #expect(await tree.action("/\(name)") == .showInFinder("\(tree.real)/\(name)"))
-        #expect(await tree.action("/src") == .openFile("\(tree.real)/src", app: nil))
-        #expect(await tree.action("/tools.sh") == .openFile("\(tree.real)/tools.sh", app: nil))
+        await expectEqual(tree.action("/\(name)"), .showInFinder("\(tree.real)/\(name)"))
+        await expectEqual(tree.action("/src"), .openFile("\(tree.real)/src", app: nil))
+        await expectEqual(tree.action("/tools.sh"), .openFile("\(tree.real)/tools.sh", app: nil))
     }
 }
 
@@ -341,11 +341,11 @@ struct LinkDefaultAppTests {
     @Test(arguments: ["a.js", "a.mjs", "a.tsx", "a.dylib", "a.php"])
     func aSourceFileShowsInFinderOnlyWhenATerminalOpensIt(name: String) async throws {
         let (inTerminal, path) = try await fileAction(name, FakeApps(byName: [name: terminal]))
-        #expect(inTerminal == .showInFinder(path))
+        expectEqual(inTerminal, .showInFinder(path))
         let (inEditor, editorPath) = try await fileAction(name, FakeApps(byName: [name: editor]))
-        #expect(inEditor == .openFile(editorPath, app: fakeApp(editor).url))
+        expectEqual(inEditor, .openFile(editorPath, app: fakeApp(editor).url))
         let (noApp, noAppPath) = try await fileAction(name, FakeApps())
-        #expect(noApp == .openFile(noAppPath, app: nil))
+        expectEqual(noApp, .openFile(noAppPath, app: nil))
     }
 
     // A launcher runs or installs the file that it opens, so the file shows in Finder: Java
@@ -357,7 +357,7 @@ struct LinkDefaultAppTests {
     ])
     func aFileThatALauncherOpensShowsInFinder(name: String, launcher: String) async throws {
         let (action, real) = try await fileAction(name, FakeApps(byName: [name: launcher]))
-        #expect(action == .showInFinder(real))
+        expectEqual(action, .showInFinder(real))
     }
 
     // A per-file Open With binding: the app of the file is not the default app of its type. The
@@ -367,10 +367,10 @@ struct LinkDefaultAppTests {
         for bound in ["com.tcltk.wish", "dev.example.tool", editor] {
             let apps = FakeApps(byName: [name: bound], typeByName: [name: xcode])
             let (action, real) = try await fileAction(name, apps)
-            #expect(action == .showInFinder(real), "\(bound)")
+            expectEqual(action, .showInFinder(real), "\(bound)")
         }
         let (action, real) = try await fileAction(name, FakeApps(byName: [name: xcode]))
-        #expect(action == .openFile(real, app: fakeApp(xcode).url))
+        expectEqual(action, .openFile(real, app: fakeApp(xcode).url))
     }
 
     // With no terminal, Launch Services did not answer, so the rules cannot check the app.
@@ -379,14 +379,14 @@ struct LinkDefaultAppTests {
             FakeApps(byName: ["notes.txt": editor], terminals: []), FakeApps(terminals: []),
         ] {
             let (action, real) = try await fileAction("notes.txt", apps)
-            #expect(action == .showInFinder(real))
+            expectEqual(action, .showInFinder(real))
         }
     }
 
     // The type rules stay: a script shows in Finder also when an editor is its default app.
     @Test func aScriptShowsInFinderAlsoWithAnEditor() async throws {
         let (action, real) = try await fileAction("a.sh", FakeApps(byName: ["a.sh": editor]))
-        #expect(action == .showInFinder(real))
+        expectEqual(action, .showInFinder(real))
     }
 
     // The app is the app of the real path: here of the target of a symbolic link.
@@ -394,11 +394,11 @@ struct LinkDefaultAppTests {
         let tree = try Tree.usual()
         defer { tree.remove() }
         let apps = FakeApps(byName: ["notes.txt": terminal])
-        #expect(await tree.action("/doc", apps: apps) == .showInFinder("\(tree.real)/notes.txt"))
+        await expectEqual(tree.action("/doc", apps: apps), .showInFinder("\(tree.real)/notes.txt"))
         let inEditor = FakeApps(byName: ["notes.txt": editor])
-        #expect(
-            await tree.action("/doc", apps: inEditor)
-                == .openFile("\(tree.real)/notes.txt", app: fakeApp(editor).url))
+        await expectEqual(
+            tree.action("/doc", apps: inEditor),
+            .openFile("\(tree.real)/notes.txt", app: fakeApp(editor).url))
     }
 }
 
@@ -419,9 +419,27 @@ struct LinkTimeLimitTests {
             forLink: "file://\(tree.temp.path)/notes.txt", localHost: host,
             lookup: OpenerLookup(apps: WaitingApps(gate: gate)), clock: clock)
         await clock.waitForSleepers(1)
-        #expect(clock.nextDeadline == ManualClock.Instant(offset: .seconds(5)))
+        expectEqual(clock.nextDeadline, ManualClock.Instant(offset: .seconds(5)))
         clock.advance(by: .seconds(5))
-        #expect(await action == .showInFinder("\(tree.real)/notes.txt"))
+        await expectEqual(action, .showInFinder("\(tree.real)/notes.txt"))
+    }
+
+    // A file on a drive that doesn't answer: the read hangs, and the link does nothing after the
+    // same limit.
+    @Test func aReadThatHangsDoesNothing() async throws {
+        let gate = TestGate()
+        defer { gate.openAll() }
+        let clock = ManualClock()
+        async let action = LinkRules.action(
+            forLink: "file:///Volumes/away/notes.txt", localHost: host,
+            lookup: OpenerLookup(apps: FakeApps()), clock: ManualClock(), readClock: clock,
+            facts: { _ in
+                gate.passBlocking()
+                return nil
+            })
+        await clock.waitForSleepers(1)
+        clock.advance(by: LinkRules.openerTimeLimit)
+        await expectEqual(action, .nothing)
     }
 
     // An answer in the time limit decides the action.
@@ -437,11 +455,11 @@ struct LinkTimeLimitTests {
             lookup: OpenerLookup(apps: WaitingApps(gate: gate)), clock: clock)
         await clock.waitForSleepers(1)
         gate.open()
-        #expect(
-            await action
-                == .openFile(
-                    "\(tree.real)/notes.txt", app: fakeApp("dev.example.editor").url))
-        #expect(clock.sleeperCount == 0)
+        await expectEqual(
+            action,
+            .openFile(
+                "\(tree.real)/notes.txt", app: fakeApp("dev.example.editor").url))
+        expectEqual(clock.sleeperCount, 0)
     }
 
     // A second link waits for the running lookup, then makes its own lookup. Two lookups never
@@ -467,10 +485,10 @@ struct LinkTimeLimitTests {
         gate.open()
         gate.open()
         let editor = fakeApp("dev.example.editor").url
-        #expect(await first == .openFile("\(tree.real)/a.txt", app: editor))
-        #expect(await second == .openFile("\(tree.real)/b.txt", app: editor))
-        #expect(apps.names == ["a.txt", "b.txt"])
-        #expect(apps.most == 1)
+        await expectEqual(first, .openFile("\(tree.real)/a.txt", app: editor))
+        await expectEqual(second, .openFile("\(tree.real)/b.txt", app: editor))
+        expectEqual(apps.names, ["a.txt", "b.txt"])
+        expectEqual(apps.most, 1)
     }
 
     // A link that waits for a lookup with no answer gets the result of its time limit, and makes
@@ -493,8 +511,8 @@ struct LinkTimeLimitTests {
             clock: clock)
         await clock.waitForSleepers(2)
         clock.advance(by: LinkRules.openerTimeLimit)
-        #expect(await first == .showInFinder("\(tree.real)/a.txt"))
-        #expect(await second == .showInFinder("\(tree.real)/b.txt"))
+        await expectEqual(first, .showInFinder("\(tree.real)/a.txt"))
+        await expectEqual(second, .showInFinder("\(tree.real)/b.txt"))
         // The late answer comes. The next link waits for the end of the chain, then asks.
         gate.open()
         async let third = LinkRules.action(
@@ -503,7 +521,7 @@ struct LinkTimeLimitTests {
         await waitUntil { apps.names.count == 2 }
         gate.open()
         let editor = fakeApp("dev.example.editor").url
-        #expect(await third == .openFile("\(tree.real)/c.txt", app: editor))
-        #expect(apps.names == ["a.txt", "c.txt"])
+        await expectEqual(third, .openFile("\(tree.real)/c.txt", app: editor))
+        expectEqual(apps.names, ["a.txt", "c.txt"])
     }
 }

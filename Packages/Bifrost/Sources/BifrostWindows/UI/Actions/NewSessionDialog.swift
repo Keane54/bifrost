@@ -4,10 +4,10 @@
 // folder check runs checkDelay after the last change of an absolute folder. While the checks of
 // the start run, the fields and the buttons are off, the dialog stays open and shows "Starting
 // the session...". A failed check shows its reason in the dialog. When claude --bg starts, the
-// dialog closes at once, and the action runner runs the rest of the start
-// (ActionRunner.beginSession). The prompt is kept as it's typed (UnsentTextStore), so Esc, a click
-// beside the dialog, a failed start or a restart brings it back in the next dialog. Cancel drops
-// it.
+// dialog closes at once, and the rest of the start runs without it (SessionStarter.beginSession).
+// The prompt is kept as it's typed (UnsentTextStore), so Esc, a click beside the dialog, a failed
+// start or a restart brings it back in the next dialog. After a failed start the other fields are
+// as they were for it. Cancel drops all of that.
 import AppKit
 import BifrostFoundation
 import BifrostKeyboard
@@ -67,7 +67,8 @@ package final class NewSessionDialogModel {
         pickFolder: @escaping (String?) async -> String?, holdFocus: @escaping () -> Void,
         close: @escaping (NewSessionDialogModel) -> Void
     ) {
-        var form = NewSessionForm.initial(runner.history, suffix: NewSessionForm.newSuffix())
+        var form = NewSessionForm.initial(
+            runner.history, failed: runner.starter.failed, suffix: NewSessionForm.newSuffix())
         form.apply(.prompt(runner.unsent.promptToShow()))
         self.form = form
         folders = runner.recentDirectories
@@ -136,7 +137,7 @@ package final class NewSessionDialogModel {
         reason = nil
         holdFocus()
         do throws(ActionRefusal) {
-            try await runner.beginSession(spec)
+            try await runner.starter.beginSession(spec)
         } catch {
             reason = error.message
             busy = false
@@ -160,6 +161,7 @@ package final class NewSessionDialogModel {
     package func cancel() {
         guard !busy else { return }
         runner?.unsent.setPrompt("")
+        runner?.starter.failed = nil
         dismiss()
     }
 
@@ -228,6 +230,7 @@ struct NewSessionDialogView: View {
             }
             .disabled(model.busy)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(model.title)
         .focusOnAppear { focus = .folder }
         // While a start runs, the fields are off and the layer holds the focus, so the focus

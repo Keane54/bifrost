@@ -393,9 +393,11 @@ public final class PTYManager {
     // fake claude.
     public var claudePath: String { claude.path }
 
-    // Open a PTY of "claude attach <short id>" for the view of the check, in its folder. nil: the
-    // open was cancelled, and the manager closed the new child. A spawn error throws, and the
-    // view has no attach.
+    // Open a PTY of "claude attach <short id>" for the view of the check. It runs in the root
+    // folder: the session has a folder of its own, which can be gone while the session runs on,
+    // and the one of a PR session holds the files of the author of the PR. nil: the open was
+    // cancelled, and the manager closed the new child. A spawn error throws, and the view has no
+    // attach.
     package func open(_ checked: CheckedAttach, size: TerminalSize) async throws(PTYError)
         -> PTYAttach?
     {
@@ -406,7 +408,7 @@ public final class PTYManager {
         attaches[view] = attach
         try await start(
             attach.channel, arguments: ["attach", checked.shortId.text],
-            directory: checked.directory, size: size)
+            directory: "/", size: size)
         return attach.isOpen ? attach : nil
     }
 

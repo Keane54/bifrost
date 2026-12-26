@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Testing
 
 @testable import BifrostDailyUpdate
@@ -8,7 +9,8 @@ struct ToolProposalTests {
     private let prefix = "mcp__board__"
 
     @Test func aWriteWordRemovesAReadTool() {
-        #expect(ToolProposal.proposed(board) == ["mcp__board__list_items", "mcp__board__get_item"])
+        expectEqual(
+            ToolProposal.proposed(board), ["mcp__board__list_items", "mcp__board__get_item"])
         let markRead = "mcp__board__work_items_mark_comment_read"
         #expect(ToolProposal.hasWriteWord(markRead, prefix: prefix))
     }
@@ -23,7 +25,7 @@ struct ToolProposalTests {
         let reads = ["work_items_list_comment_reactors", "getIssueLinkTypes", "list_runs"]
             .map { prefix + $0 }
         let server = MCPServer(name: "board", status: "connected", tools: writes + reads)
-        #expect(ToolProposal.proposed(server) == reads)
+        expectEqual(ToolProposal.proposed(server), reads)
     }
 
     @Test func aToolWithNoReadWordIsNotProposed() {
@@ -34,14 +36,17 @@ struct ToolProposalTests {
 
     // The words split at "_", at "-" and at each camelCase boundary.
     @Test func theWordsOfAToolName() {
-        #expect(ToolProposal.words(of: "mcp__board__getIssueID", prefix: prefix)
-            == ["get", "issue", "id"])
-        #expect(ToolProposal.words(of: "mcp__board__HTMLParser", prefix: prefix)
-            == ["html", "parser"])
-        #expect(ToolProposal.words(of: "mcp__board__list-work_items", prefix: prefix)
-            == ["list", "work", "items"])
+        expectEqual(
+            ToolProposal.words(of: "mcp__board__getIssueID", prefix: prefix),
+            ["get", "issue", "id"])
+        expectEqual(
+            ToolProposal.words(of: "mcp__board__HTMLParser", prefix: prefix),
+            ["html", "parser"])
+        expectEqual(
+            ToolProposal.words(of: "mcp__board__list-work_items", prefix: prefix),
+            ["list", "work", "items"])
         let tools = ["mcp__board__searchIssues", "mcp__board__createIssue"]
         let server = MCPServer(name: "board", status: "", tools: tools)
-        #expect(ToolProposal.proposed(server) == ["mcp__board__searchIssues"])
+        expectEqual(ToolProposal.proposed(server), ["mcp__board__searchIssues"])
     }
 }

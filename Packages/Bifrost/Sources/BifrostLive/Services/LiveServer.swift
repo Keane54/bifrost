@@ -76,6 +76,8 @@ package final class LiveServer {
     private let requestTimeout: Duration
     private let batchWindow: Duration
     private let onEvents: ([LiveEvent]) -> Void
+    // Gets the reason when the listener fails after a good start. The control sets it.
+    var onFailure: ((String) -> Void)?
     private let log: any ListenerLog
     // The start that runs. A second start waits for it.
     private var starting: Task<LiveServerState, Never>?
@@ -235,6 +237,7 @@ package final class LiveServer {
         endStart()
         closeListener()
         state = LiveServerState(error: error.message)
+        onFailure?(error.message)
     }
 
     // Close the listener and each connection. A listener that listened made the socket file, so

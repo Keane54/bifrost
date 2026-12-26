@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -32,14 +33,14 @@ struct DraftPlaceTests {
     }
 
     @Test func aSentenceOfBifrostsAndOneOfTheUsers() throws {
-        #expect(
-            try place("Renewals")
-                == DraftPlace(heading: 0, sentences: [work.sentences[0]], isChanged: false))
+        try expectEqual(
+            place("Renewals"),
+            DraftPlace(heading: 0, sentences: [work.sentences[0]], isChanged: false))
         // The one that isn't there as it was written is what the user's words came from.
-        #expect(
-            try place("My own")
-                == DraftPlace(heading: 0, sentences: [work.sentences[1]], isChanged: true))
-        #expect(try place("Nothing", last: true)?.sentences.map(\.id) == ["next"])
+        try expectEqual(
+            place("My own"),
+            DraftPlace(heading: 0, sentences: [work.sentences[1]], isChanged: true))
+        try expectEqual(place("Nothing", last: true)?.sentences.map(\.id), ["next"])
         #expect(try place("What's moved") == nil && place("Todays") == nil)
     }
 }

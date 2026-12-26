@@ -16,7 +16,7 @@ import { cleanText, hiddenRanges, isHidden } from '../src/text.ts'
 import type { SwiftFile } from './swift-source.ts'
 import { readCases, readModuleLimits, readSwift, readTrueCases, swiftFile } from './swift-source.ts'
 
-const rulesSwift = readSwift('BifrostSessions/Model/Rules.swift')
+const rulesSwift = readSwift('BifrostFoundation/Model/HiddenCharacters.swift')
 
 // JSX checks the props, but what reaches the renderer is still the block's name.
 // One that came after the framework baseline isn't there with no Bifrost to have it, and

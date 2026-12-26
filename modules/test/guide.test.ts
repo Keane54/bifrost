@@ -2,7 +2,7 @@
 // pass the build's own checks, and the steps from 1.7.0 name the versions, the Node and the
 // settings a new module has, so an author who follows them ends up where the scaffold starts.
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -40,6 +40,24 @@ test('theManifestsAndSampleDataTheGuidesShowPassTheBuildsChecks', () => {
   for (const manifest of manifests) checkManifest(manifest)
   for (const each of permissions) checkManifest({ ...base, permissions: each })
   for (const sample of samples) checkSampleData(sample)
+})
+
+// Bifrost Dev is only there for somebody who builds Bifrost, so an author who's told to try a
+// module in it has nowhere to go.
+test('nothingAnAuthorReadsSendsThemToBifrostDev', () => {
+  const workspace = join(import.meta.dirname, '..')
+  const places = [
+    ...['README.md', 'AGENTS.md', 'guides', 'recipes', 'src'].map(each => `framework/${each}`),
+    ...['README.md', 'template', 'src'].map(each => `create-module/${each}`),
+  ]
+  const files = places.flatMap(place => {
+    const path = join(workspace, place)
+    if (statSync(path).isFile()) return [path]
+    const entries = readdirSync(path, { recursive: true, withFileTypes: true })
+    return entries.filter(each => each.isFile()).map(each => join(each.parentPath, each.name))
+  })
+  const naming = files.filter(path => /Bifrost\s+Dev\b/.test(readFileSync(path, 'utf8')))
+  assert.deepEqual(naming, [])
 })
 
 // Somebody adding a module by hand copies this one, so it has to be the scaffold's own.

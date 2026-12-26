@@ -3,6 +3,7 @@
 // these a project's tests couldn't find node, cargo or their packages. Only what a tool needs to
 // run is here: a folder that also keeps a login in a file is opened in parts (~/.cargo/registry
 // and not ~/.cargo), and Xcode's DerivedData stays out, as it holds pieces of other projects.
+import BifrostFoundation
 
 package struct ToolFolder: Sendable, Equatable {
     // The folder in the home, and the variable that can move it.

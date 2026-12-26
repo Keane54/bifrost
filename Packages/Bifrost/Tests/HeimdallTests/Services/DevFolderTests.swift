@@ -42,7 +42,7 @@ struct DevFolderTests {
         let expected = DevModule(
             manifest: ideas, folder: parent.appending("ideas"),
             sha256: ModuleCode.sha256(of: goodCode))
-        #expect(await load(folder) == .success(expected))
+        await expectEqual(load(folder), .success(expected))
     }
 
     @Test func eachBadFolderIsRefused() async throws {

@@ -17,7 +17,7 @@ package enum SizeEffect: Sendable, Equatable {
     case send(TerminalSize, bump: TerminalSize?)
     // Zoom the terminal (1: no zoom). blocksPointer: a clear cover over the terminal takes the
     // pointer, because a zoomed terminal gives wrong mouse cells. The first click on such a
-    // window only focuses it (D8).
+    // window only focuses it (D8), or takes the size back when it is focused already.
     case scale(Double, blocksPointer: Bool)
     // Give the keyboard focus to the terminal after the pointer down of the frame ends, unless
     // a menu or a dialog has the keyboard focus.
@@ -85,6 +85,14 @@ package struct SizeSync: Sendable {
         takeFocus()
     }
 
+    // Somebody uses the window. When it is focused and has the size of another client, it takes
+    // the size back as on a focus gain, because no focus change comes for that.
+    package mutating func used(attached: Bool, now: ContinuousClock.Instant) {
+        guard hasForeignSize else { return }
+        focusGained = true
+        update(attached: attached, now: now)
+    }
+
     // The size of the session (SessionSizeWatcher), or nil when it is not known.
     package mutating func setSessionSize(
         _ size: TerminalSize?, attached: Bool, now: ContinuousClock.Instant
@@ -149,6 +157,12 @@ package struct SizeSync: Sendable {
         view.visible && panel != nil ? fit : nil
     }
 
+    // True when the window is focused, but its terminal has the size of another client.
+    private var hasForeignSize: Bool {
+        guard view.focused, let fit = currentFit else { return false }
+        return terminal != fit
+    }
+
     // Apply the size rule after a change of the view, the panel or the session size.
     private mutating func update(attached: Bool, now: ContinuousClock.Instant) {
         let fit = currentFit
@@ -177,7 +191,7 @@ package struct SizeSync: Sendable {
     // Zoom the terminal to fit its panel. The zoom is never above 1 (D8).
     private mutating func applyScale() {
         let scale = screen.map { SizeRule.fitScale(screen: $0, panel: panel) } ?? 1
-        let blocker = !view.focused && scale < 1
+        let blocker = scale < 1 && (!view.focused || hasForeignSize)
         guard scale != shownScale || blocker != shownBlocker else { return }
         shownScale = scale
         shownBlocker = blocker

@@ -13,15 +13,16 @@ struct GitHubClientTests {
     @Test func thePollAsksOnceForBothLists() async throws {
         let github = FakeGitHub(answers: ["poll": .success(try FixtureFiles.data("poll-basic"))])
         let answer = try await GitHubClient(access: github).poll()
-        #expect(github.calls == [.read("poll")])
+        expectEqual(github.calls, [.read("poll")])
         #expect(answer.toReview.count == 3 && answer.mine.count == 2)
     }
 
     @Test func thePollQueryIsAReadWithTheFourSearchesAndTheLimits() {
         let query = PollQuery.query
         #expect(query.isRead)
-        #expect(
-            query.variables == [
+        expectEqual(
+            query.variables,
+            [
                 "toReview": .string(
                     "is:pr is:open review-requested:@me -author:@me archived:false"),
                 "mine": .string("is:pr is:open author:@me archived:false"),
@@ -69,10 +70,10 @@ struct GitHubClientTests {
     @Test func eachFaultGoesToTheLogOneTime() {
         let client = GitHubClient(access: FakeGitHub())
         let first: [WireFault] = [.jobID, .mergeable]
-        #expect(client.newFaults(first) == first)
+        expectEqual(client.newFaults(first), first)
         // The next poll or head read with the same faults logs nothing, and a new fault only.
         #expect(client.newFaults(first).isEmpty)
-        #expect(client.newFaults([.baseRefOid, .mergeable]) == [.baseRefOid])
+        expectEqual(client.newFaults([.baseRefOid, .mergeable]), [.baseRefOid])
         #expect(client.newFaults([]).isEmpty)
     }
 
@@ -83,6 +84,6 @@ struct GitHubClientTests {
         let github = FakeGitHub(answers: ["poll": .success(odd)])
         let client = GitHubClient(access: github)
         _ = try await client.poll()
-        #expect(client.loggedFaults == [.mergeable])
+        expectEqual(client.loggedFaults, [.mergeable])
     }
 }

@@ -1,6 +1,7 @@
 import BifrostFoundation
 import BifrostLive
 import BifrostSessions
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -43,8 +44,8 @@ struct AnswersTests {
     @Test func everyFileIsInTheIndex() throws {
         let files = try FileManager.default.contentsOfDirectory(atPath: Self.folder().path)
         let answers = try Self.answers()
-        #expect(
-            Set(files).subtracting(["index.json", "README.md"]) == Set(answers.map(\.file)))
+        expectEqual(
+            Set(files).subtracting(["index.json", "README.md"]), Set(answers.map(\.file)))
         // A recording without its version can't say when the answer changed.
         for answer in answers where answer.how == .recorded {
             #expect(!answer.version.isEmpty, "\(answer.file)")
@@ -57,7 +58,7 @@ struct AnswersTests {
             let read = try #require(Self.readers[answer.name], "no parser for \(answer.file)")
             // An answer that a parser refuses is a finding of its own, not the end of the test.
             let result = Result { try read(data) }.mapError { Refused(why: "\($0)") }
-            #expect(result == .success(answer.reads), "\(answer.file) from \(answer.from)")
+            expectEqual(result, .success(answer.reads), "\(answer.file) from \(answer.from)")
         }
     }
 

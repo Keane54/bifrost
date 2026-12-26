@@ -129,19 +129,19 @@ struct ChannelPickerTests {
             channel(2, "random"), channel(1, "general"), channel(3, "eng-alerts"),
         ])
         let (task, item) = try await rig.pick(chosen: ["C0GONE0001", "C0TEST0001"])
-        #expect(rig.panels.channelForm(for: item).list == .loading)
+        expectEqual(rig.panels.channelForm(for: item).list, .loading)
         #expect(!rig.panels.canSave(item: item))
         await rig.panels.loadChannels(item: item)
         #expect(rig.panels.channelsLoaded)
-        #expect(rig.labels(item) == ["#C0GONE0001", "#eng-alerts", "#general", "#random"])
-        #expect(rig.panels.channelRows(item: item).map(\.ticked) == [true, false, true, false])
+        expectEqual(rig.labels(item), ["#C0GONE0001", "#eng-alerts", "#general", "#random"])
+        expectEqual(rig.panels.channelRows(item: item).map(\.ticked), [true, false, true, false])
 
         rig.panels.toggle("C0TEST0001", item: item)
         rig.panels.toggle("C0TEST0002", item: item)
         rig.panels.toggle("C0TEST0009", item: item)
-        #expect(rig.panels.channelForm(for: item).ticked == ["C0GONE0001", "C0TEST0002"])
+        expectEqual(rig.panels.channelForm(for: item).ticked, ["C0GONE0001", "C0TEST0002"])
         rig.panels.savePick(item: item)
-        #expect(rig.desk.current?.id == item)
+        expectEqual(rig.desk.current?.id, item)
 
         let shown = ShownBlocks([])
         defer { shown.close() }
@@ -152,7 +152,7 @@ struct ChannelPickerTests {
         }
         rig.clock.advance(by: HeimdallPanels.settle)
         #expect(try #require(shown.element(ChannelPickerView.save)).press())
-        #expect(await ended(task) == PickedChannels(["C0GONE0001", "C0TEST0002"]))
+        await expectEqual(ended(task), PickedChannels(["C0GONE0001", "C0TEST0002"]))
         #expect(rig.desk.current == nil)
     }
 
@@ -169,21 +169,21 @@ struct ChannelPickerTests {
         rig.panels.toggle("C0TEST0002", item: item)
         await rig.panels.loadChannels(item: item)
         let ticked = ["C0TEST0001", "C0GONE0001", "C0TEST0002"]
-        #expect(rig.panels.channelForm(for: item).ticked == ticked)
+        expectEqual(rig.panels.channelForm(for: item).ticked, ticked)
 
         rig.slack.workspace = elsewhere
         rig.slack.chosen = ["C0TEST0003"]
         await rig.panels.loadChannels(item: item)
-        #expect(rig.panels.channelForm(for: item).ticked == ["C0TEST0003"])
-        #expect(rig.labels(item) == ["#eng-alerts", "#general", "#random"])
+        expectEqual(rig.panels.channelForm(for: item).ticked, ["C0TEST0003"])
+        expectEqual(rig.labels(item), ["#eng-alerts", "#general", "#random"])
         rig.panels.toggle("C0GONE0001", item: item)
         rig.panels.toggle("C0TEST0001", item: item)
         rig.settle()
         rig.panels.savePick(item: item)
-        #expect(
-            await ended(task)
-                == PickedChannels(
-                    workspace: "T0EXAMPLE2", channels: ["C0TEST0003", "C0TEST0001"]))
+        await expectEqual(
+            ended(task),
+            PickedChannels(
+                workspace: "T0EXAMPLE2", channels: ["C0TEST0003", "C0TEST0001"]))
     }
 
     // The workspace's name shows over its channels and only with them, so not while a list loads,
@@ -248,24 +248,24 @@ struct ChannelPickerTests {
         await ended(late)
         let list = [channel(1, "general"), channel(3, "releases")]
         let expected = ChannelChoices(workspace: elsewhere, channels: list, chosen: [])
-        #expect(rig.panels.channelForm(for: item).list == .loaded(expected))
+        expectEqual(rig.panels.channelForm(for: item).list, .loaded(expected))
         #expect(rig.panels.channelForm(for: item).ticked.isEmpty)
         rig.panels.toggle("C0TEST0003", item: item)
         rig.settle()
         rig.panels.savePick(item: item)
-        #expect(
-            await ended(task)
-                == PickedChannels(workspace: elsewhere.id, channels: ["C0TEST0003"]))
+        await expectEqual(
+            ended(task),
+            PickedChannels(workspace: elsewhere.id, channels: ["C0TEST0003"]))
     }
 
     // The name is Slack's text, so it shows cleaned and on one line, and a workspace with no name
     // that shows goes by its id.
     @Test func aWorkspaceWithNoNameGoesByItsID() {
         let label = { ChannelPickerView.workspace(SlackWorkspace(id: "T0EXAMPLE1", name: $0)) }
-        #expect(label("example-team") == "Workspace: example-team")
-        #expect(label(" exam\u{202E}ple\nteam ") == "Workspace: exampleteam")
+        expectEqual(label("example-team"), "Workspace: example-team")
+        expectEqual(label(" exam\u{202E}ple\nteam "), "Workspace: exampleteam")
         for name in ["", "  ", "\u{200B}\u{202E}\n"] {
-            #expect(label(name) == "Workspace: T0EXAMPLE1")
+            expectEqual(label(name), "Workspace: T0EXAMPLE1")
         }
     }
 
@@ -279,13 +279,13 @@ struct ChannelPickerTests {
         rig.panels.toggle("C0TEST0002", item: item)
         rig.slack.answer = .success([channel(3, "releases")])
         await rig.panels.loadChannels(item: item)
-        #expect(rig.labels(item) == ["#C0TEST0001", "#C0TEST0002", "#releases"])
-        #expect(rig.panels.channelRows(item: item).map(\.ticked) == [true, true, false])
+        expectEqual(rig.labels(item), ["#C0TEST0001", "#C0TEST0002", "#releases"])
+        expectEqual(rig.panels.channelRows(item: item).map(\.ticked), [true, true, false])
         rig.panels.toggle("C0TEST0001", item: item)
         rig.panels.toggle("C0TEST0002", item: item)
         rig.settle()
         rig.panels.savePick(item: item)
-        #expect(await ended(task) == PickedChannels([]))
+        await expectEqual(ended(task), PickedChannels([]))
     }
 
     // Once 20 are ticked, no other channel can be, and its line is off, while a ticked one can
@@ -296,7 +296,7 @@ struct ChannelPickerTests {
         let (task, item) = try await rig.pick()
         await rig.panels.loadChannels(item: item)
         for number in 1...21 { rig.panels.toggle(String(format: "C0TEST%04d", number), item: item) }
-        #expect(rig.panels.channelForm(for: item).ticked.count == 20)
+        expectEqual(rig.panels.channelForm(for: item).ticked.count, 20)
         #expect(!rig.panels.channelForm(for: item).ticked.contains("C0TEST0021"))
         #expect(!rig.panels.canTickMore(item: item))
 
@@ -307,12 +307,12 @@ struct ChannelPickerTests {
             ChannelPickerDetails(panels: rig.panels, item: item, pick: pick, style: pickerStyle()))
         await shown.render { shown.element("#c21") != nil }
         #expect(shown.element(ChannelPickerView.count(20)) != nil)
-        #expect(shown.active("#c21") == false)
-        #expect(shown.active("#c01") == true)
+        expectEqual(shown.active("#c21"), false)
+        expectEqual(shown.active("#c01"), true)
 
         rig.panels.toggle("C0TEST0001", item: item)
         rig.panels.toggle("C0TEST0021", item: item)
-        #expect(rig.panels.channelForm(for: item).ticked.last == "C0TEST0021")
+        expectEqual(rig.panels.channelForm(for: item).ticked.last, "C0TEST0021")
         await shown.render { shown.active("#c21") == true }
         rig.settle()
         rig.panels.cancelPick(item: item)
@@ -329,17 +329,18 @@ struct ChannelPickerTests {
         ])
         let (task, item) = try await rig.pick(chosen: ["C0GONE0001"])
         await rig.panels.loadChannels(item: item)
-        #expect(
-            rig.labels(item) == [
+        expectEqual(
+            rig.labels(item),
+            [
                 "#C0GONE0001", "#dev-eng", "#Engineering", "#general", "#newsroom", "#random",
             ])
         rig.panels.setSearch("ENG", item: item)
-        #expect(rig.labels(item) == ["#dev-eng", "#Engineering"])
+        expectEqual(rig.labels(item), ["#dev-eng", "#Engineering"])
         rig.panels.setSearch(" #gin\n", item: item)
-        #expect(rig.panels.channelForm(for: item).search == " #gin")
-        #expect(rig.labels(item) == ["#Engineering"])
+        expectEqual(rig.panels.channelForm(for: item).search, " #gin")
+        expectEqual(rig.labels(item), ["#Engineering"])
         rig.panels.setSearch("gone", item: item)
-        #expect(rig.labels(item) == ["#C0GONE0001"])
+        expectEqual(rig.labels(item), ["#C0GONE0001"])
         rig.panels.setSearch("nothing like it", item: item)
         #expect(rig.labels(item).isEmpty)
 
@@ -373,21 +374,21 @@ struct ChannelPickerTests {
         shown.show(
             ChannelPickerDetails(panels: rig.panels, item: item, pick: pick, style: pickerStyle()))
         await shown.render { shown.element(ChannelPickerView.notConnected) != nil }
-        #expect(rig.slack.asks == 0)
+        expectEqual(rig.slack.asks, 0)
         #expect(!rig.panels.canSave(item: item))
         #expect(try #require(shown.element(ChannelPickerView.openSettings)).press())
-        #expect(rig.slack.settingsOpened == 1)
-        #expect(rig.desk.current?.id == item)
+        expectEqual(rig.slack.settingsOpened, 1)
+        expectEqual(rig.desk.current?.id, item)
 
         rig.slack.connected = true
         await shown.render { shown.element("#general") != nil }
-        #expect(rig.slack.asks == 1)
+        expectEqual(rig.slack.asks, 1)
         #expect(rig.panels.canSave(item: item))
 
         for problem in [SlackProblem.notConnected, .needsConnect] {
             rig.slack.answer = .failure(problem)
             await rig.panels.loadChannels(item: item)
-            #expect(rig.panels.channelForm(for: item).list == .notConnected)
+            expectEqual(rig.panels.channelForm(for: item).list, .notConnected)
         }
         rig.settle()
         rig.panels.cancelPick(item: item)
@@ -409,13 +410,13 @@ struct ChannelPickerTests {
         for problem in [SlackProblem.rateLimited(.seconds(30)), .slack("internal_error")] {
             rig.slack.answer = .failure(problem)
             await rig.panels.loadChannels(item: item)
-            #expect(rig.panels.channelForm(for: item).list == .failed)
+            expectEqual(rig.panels.channelForm(for: item).list, .failed)
         }
         rig.slack.answer = .success([channel(1, "general")])
         await shown.render { shown.element(ChannelPickerView.tryAgain) != nil }
         #expect(try #require(shown.element(ChannelPickerView.tryAgain)).press())
         await shown.render { shown.element("#general") != nil }
-        #expect(rig.slack.asks == 4)
+        expectEqual(rig.slack.asks, 4)
         rig.settle()
         rig.panels.cancelPick(item: item)
         #expect(await ended(task) == nil)
@@ -443,8 +444,8 @@ struct ChannelPickerTests {
             let hint =
                 "Until Bifrost is on the Slack Marketplace, Slack lets it read one channel a "
                 + "minute, so a few channels work best."
-            #expect(ChannelPickerView.ownAppHint == hint)
-            #expect((shown.element(hint) != nil) == !ownApp)
+            expectEqual(ChannelPickerView.ownAppHint, hint)
+            expectEqual((shown.element(hint) != nil), !ownApp)
             rig.settle()
             rig.panels.cancelPick(item: item)
             #expect(await ended(task) == nil)

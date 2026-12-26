@@ -8,6 +8,8 @@
 // - The list depends on the Terminal app setting, so a find runs at the start and after each
 //   change of that setting (follow(_:)). A change of another setting gives the same value of the
 //   Terminal app setting, and it runs no search.
+// - You install and remove apps outside Bifrost, so a find also runs each time Bifrost becomes
+//   active (findAgain()).
 // - A find that ends after a later find changes nothing.
 import BifrostFoundation
 import BifrostSessions
@@ -65,6 +67,17 @@ package final class InstalledAppList {
     package func find(_ terminal: TerminalAppID?) async {
         if searched == .some(terminal) { return }
         searched = .some(terminal)
+        await search(for: terminal)
+    }
+
+    // Find the apps once more, for the setting of the last search. Before the first one there's
+    // nothing to do, as that's still to come.
+    package func findAgain() async {
+        guard let searched else { return }
+        await search(for: searched)
+    }
+
+    private func search(for terminal: TerminalAppID?) async {
         finds += 1
         let number = finds
         let search = search

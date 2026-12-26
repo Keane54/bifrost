@@ -1,6 +1,6 @@
 // Why a CI round ended with no fix, no re-run and no question of Claude (docs/behaviour/
 // reviews.md, "My PRs"). A CI round never writes lastError: each stop becomes the CI question of
-// the PR for the Proposals panel, so the user can tell Claude what to try next. The question names
+// the PR, so the user can tell Claude what to try next. The question names
 // no path and holds no text of git: the Event log has the line of git or GitHub (record).
 // An empty question is a quiet end (a branch that moved or that someone rewrote: the new head is
 // a new chain). A re-run that GitHub may have made has no text that asks for a new try, because
@@ -31,13 +31,13 @@ package enum CIStop: Error, Sendable, Equatable {
         let next = advice.map { " " + $0 } ?? ""
         switch self {
         case .limits:
-            return "The agent has already made two fixes and Bifrost has re-run the failed jobs "
+            return "Huginn has already made two fixes and Bifrost has re-run the failed jobs "
                 + "once for this commit, but the checks still fail." + next
         case .session(let failure): return Self.question(failure, next)
         case .commit(.refused(let refusal)):
-            return "Bifrost didn't commit the agent's fix: \(refusal.message)" + next
+            return "Bifrost didn't commit Huginn's fix: \(refusal.message)" + next
         case .commit(.git), .commit(.uncommitFailed):
-            return "Bifrost couldn't commit the agent's fix, the Event log has the details." + next
+            return "Bifrost couldn't commit Huginn's fix, the Event log has the details." + next
         case .push(let refusal): return Self.question(refusal, next)
         case .rerun(let error) where error.writeMayHaveHappened:
             return "Bifrost can't tell whether GitHub re-ran the failed jobs, so check the pull "
@@ -55,7 +55,7 @@ package enum CIStop: Error, Sendable, Equatable {
     // The last sentence of the question, and what the Event log says to do.
     package var advice: String? {
         switch step {
-        case nil: "Tell the agent what to try next, or fix it yourself."
+        case nil: "Tell Huginn what to try next, or fix it yourself."
         case .byHand?: "You'll need to fix them yourself."
         case let step?: step.sentence(for: .ci)
         }
@@ -74,12 +74,12 @@ package enum CIStop: Error, Sendable, Equatable {
 
     private static func question(_ failure: RoundFailure, _ next: String) -> String {
         switch failure {
-        case .stopped: "You stopped the agent, so nothing was pushed." + next
+        case .stopped: "You stopped Huginn, so nothing was pushed." + next
         case .timeout:
-            "The agent spent over 30 minutes on the failed checks, so Bifrost stopped it before "
+            "Huginn spent over 30 minutes on the failed checks, so Bifrost stopped it before "
                 + "anything was pushed." + next
         case .noResult:
-            "The agent finished without a result, so nothing was pushed. Its session may say "
+            "Huginn finished without a result, so nothing was pushed. Its session may say "
                 + "why." + next
         case .sessionNeedsYou:
             "The session needs something from you, such as a sign-in, so nothing was pushed. Open "
@@ -88,10 +88,10 @@ package enum CIStop: Error, Sendable, Equatable {
             "The session ran into an error, so nothing was pushed. Open it to see what happened."
                 + next
         case .badResult(let refusal):
-            "The agent wrote a result Bifrost couldn't use (\(refusal.message)), so nothing was "
+            "Huginn wrote a result Bifrost couldn't use (\(refusal.message)), so nothing was "
                 + "pushed." + next
         case .blocked:
-            "The agent stopped to ask for approval, for example to change a settings, git or tool "
+            "Huginn stopped to ask for approval, for example to change a settings, git or tool "
                 + "file, so Bifrost stopped it before anything was pushed." + next
         case .sessionBusy:
             "A session is still working in Bifrost's copy of this pull request, so Bifrost didn't "
@@ -107,39 +107,39 @@ package enum CIStop: Error, Sendable, Equatable {
             "Bifrost can't fix these checks, because it never commits in a repository that has a "
                 + "submodule. You'll need to fix them yourself."
         case .prepareFailed(let why), .inputFailed(let why), .startFailed(let why):
-            "Bifrost couldn't get the agent started on the failed checks."
+            "Bifrost couldn't get Huginn started on the failed checks."
                 + RoundFailure.said(why) + next
-        default: "Bifrost couldn't get the agent started on the failed checks." + next
+        default: "Bifrost couldn't get Huginn started on the failed checks." + next
         }
     }
 
     private static func question(_ refusal: PushRefusal, _ next: String) -> String {
         let unsigned = ", so turn off Sign commits through GitHub or make the change yourself."
         if case .git(let line) = refusal, let why = StepReason.words(line) {
-            return "Bifrost couldn't push the agent's fix. \(why)" + next
+            return "Bifrost couldn't push Huginn's fix. \(why)" + next
         }
         return switch refusal {
         case .moved, .rewritten: ""
         case .refused:
-            "GitHub didn't accept the agent's fix, so the branch may be protected - the Event log "
+            "GitHub didn't accept Huginn's fix, so the branch may be protected - the Event log "
                 + "has GitHub's reason." + next
         case .workflowScope:
-            "GitHub refused the agent's fix because it changes a workflow file and your GitHub "
+            "GitHub refused Huginn's fix because it changes a workflow file and your GitHub "
                 + "login can't push workflow changes, so run \(PushRefusal.refreshCommand) in a "
                 + "terminal."
                 + next
         case .git, .conflict:
-            "Bifrost couldn't push the agent's fix, the Event log has the details." + next
+            "Bifrost couldn't push Huginn's fix, the Event log has the details." + next
         case .unknown:
-            "Bifrost can't tell whether the agent's fix reached GitHub, so check the pull request "
+            "Bifrost can't tell whether Huginn's fix reached GitHub, so check the pull request "
                 + "there." + next
         case .target, .fork: "Bifrost won't push to this branch." + next
         case .deleted: "This branch has been deleted from GitHub." + next
         case .tooLarge:
-            "The agent's fix is over 4 MB, which is too large for a commit that GitHub signs"
+            "Huginn's fix is over 4 MB, which is too large for a commit that GitHub signs"
                 + unsigned
         case .fileMode:
-            "The agent's fix changes a link or an executable file, which a commit that GitHub "
+            "Huginn's fix changes a link or an executable file, which a commit that GitHub "
                 + "signs can't keep" + unsigned
         }
     }

@@ -177,12 +177,12 @@ struct FolderWatcherTests {
 
         try writeInPlace("two()", to: dist.appending(code))
         #expect(await waitUntil(within: limit) { !reports.all.isEmpty })
-        #expect(reports.all == [Report(folder: dist.path, name: code)])
+        expectEqual(reports.all, [Report(folder: dist.path, name: code)])
 
         try safeSave("two()", to: dist.appending("other.js"))
         #expect(await waitUntil(within: limit) { reports.count("other.js") > 0 })
         await settle(watcher)
-        #expect(reports.count(code) == 1)
+        expectEqual(reports.count(code), 1)
         #expect(reports.all.allSatisfy { $0.folder == dist.path })
     }
 
@@ -203,7 +203,7 @@ struct FolderWatcherTests {
         #expect(await waitUntil(within: limit) { !reports.all.isEmpty })
         watcher.hint()
         await settle(watcher)
-        #expect(reports.all == [Report(folder: dist.path, name: manifest)])
+        expectEqual(reports.all, [Report(folder: dist.path, name: manifest)])
     }
 
     // The report has reached the main actor's queue by the stop, and hasn't run.
@@ -247,7 +247,7 @@ struct FolderWatcherTests {
         #expect(await waitUntil(within: limit) { !second.all.isEmpty })
         await settle(watcher)
         #expect(first.all.isEmpty)
-        #expect(second.all == [Report(folder: new.path, name: code)])
+        expectEqual(second.all, [Report(folder: new.path, name: code)])
     }
 
     // A change found but not yet reported when the watch is set again for the same folder isn't
@@ -267,7 +267,7 @@ struct FolderWatcherTests {
         #expect(await waitUntil(within: limit) { !second.all.isEmpty })
         await settle(watcher)
         #expect(first.all.isEmpty)
-        #expect(second.all == [Report(folder: dist.path, name: code)])
+        expectEqual(second.all, [Report(folder: dist.path, name: code)])
     }
 
     // A folder that's new to the watch starts from how it is, so a write before the watch isn't
@@ -290,7 +290,7 @@ struct FolderWatcherTests {
         #expect(await waitUntil(within: limit) { !reports.all.isEmpty })
         watcher.hint()
         await settle(watcher)
-        #expect(reports.all == [Report(folder: a.path, name: code)])
+        expectEqual(reports.all, [Report(folder: a.path, name: code)])
 
         try writeInPlace("three()", to: b.appending(code))
         #expect(await waitUntil(within: limit) { reports.all.contains { $0.folder == b.path } })
@@ -320,7 +320,7 @@ struct FolderWatcherTests {
             try writeInPlace("\(name) 2", to: "\(staging)/\(name)")
         }
         for name in [code, manifest, record] {
-            #expect(rename("\(staging)/\(name)", dist.appending(name)) == 0)
+            expectEqual(rename("\(staging)/\(name)", dist.appending(name)), 0)
         }
         try FileManager.default.removeItem(atPath: dist.appending(".bifrost-publishing"))
         try FileManager.default.removeItem(atPath: staging)
@@ -328,7 +328,7 @@ struct FolderWatcherTests {
         #expect(await waitUntil(within: limit) { reports.count(record) > 0 })
         watcher.hint()
         await settle(watcher)
-        #expect(Set(reports.names) == [manifest, record, code])
+        expectEqual(Set(reports.names), [manifest, record, code])
     }
 
     // Today's bifrost-module build removes the output folder, makes it again and writes each file
@@ -357,7 +357,7 @@ struct FolderWatcherTests {
             let counted = reports.all.count
             watcher.hint()
             await settle(watcher)
-            #expect(reports.all.count == counted, "a look found what kqueue didn't")
+            expectEqual(reports.all.count, counted, "a look found what kqueue didn't")
         }
 
         try FileManager.default.removeItem(atPath: dist.path)
@@ -387,7 +387,7 @@ struct FolderWatcherTests {
         #expect(await waitUntil(within: limit) { !reports.all.isEmpty })
         watcher.hint()
         await settle(watcher)
-        #expect(Set(reports.names) == [sample])
+        expectEqual(Set(reports.names), [sample])
         #expect(reports.all.allSatisfy { $0.folder == dist.path })
     }
 
@@ -412,8 +412,8 @@ struct FolderWatcherTests {
         #expect(await waitUntil(within: limit) { reports.count(code) > renames })
         watcher.hint()
         await settle(watcher)
-        #expect(reports.count(code) == renames + 1)
-        #expect(Set(reports.names) == [code])
+        expectEqual(reports.count(code), renames + 1)
+        expectEqual(Set(reports.names), [code])
     }
 
     // A write in place changes no entry of the folder, so only the file's own watch sees it.
@@ -431,7 +431,7 @@ struct FolderWatcherTests {
         try writeInPlace("three(3)", to: dist.appending(code))
         #expect(await waitUntil(within: limit) { reports.count(code) == 2 })
         await settle(watcher)
-        #expect(reports.names == [code, code])
+        expectEqual(reports.names, [code, code])
     }
 
     // One write that every source tells of, kqueue at once, then the poll, an FSEvents event and
@@ -454,7 +454,7 @@ struct FolderWatcherTests {
         watcher.hint()
         #expect(await waitUntil(within: limit) { poll.ticks >= ticks + 3 })
         await settle(watcher)
-        #expect(reports.all == [Report(folder: dist.path, name: code)])
+        expectEqual(reports.all, [Report(folder: dist.path, name: code)])
     }
 
     // A write while a look runs, after its snapshot, fires the file's watch, which can't run until
@@ -478,8 +478,8 @@ struct FolderWatcherTests {
         // A look that would wrongly come after the second one would come straight away.
         try await Task.sleep(for: .milliseconds(300))
         await settle(watcher)
-        #expect(watcher.counts.looks == 2)
-        #expect(reports.names == [code])
+        expectEqual(watcher.counts.looks, 2)
+        expectEqual(reports.names, [code])
     }
 
     // However many hints come while a look runs, they start one more look between them.
@@ -507,8 +507,8 @@ struct FolderWatcherTests {
         #expect(await waitUntil(within: limit) { reports.count(code) == 1 })
         try await Task.sleep(for: .milliseconds(300))
         await settle(watcher)
-        #expect(watcher.counts.looks == 2)
-        #expect(reports.names == [code])
+        expectEqual(watcher.counts.looks, 2)
+        expectEqual(reports.names, [code])
     }
 
     // A change kqueue and FSEvents never tell of, as when both miss one, is found by the first
@@ -526,7 +526,7 @@ struct FolderWatcherTests {
         let looks = watcher.counts.looks
         try writeInPlace("two()", to: dist.appending(code))
         #expect(await waitUntil(within: limit) { !reports.all.isEmpty })
-        #expect(reports.all == [Report(folder: dist.path, name: code)])
+        expectEqual(reports.all, [Report(folder: dist.path, name: code)])
         // The look running as the write came may have missed it; the next one can't have.
         #expect(watcher.counts.lastFinding <= looks + 1)
     }
@@ -553,12 +553,12 @@ struct FolderWatcherTests {
         watcher.receive([a.realPath + "/other.js"], flags: [0])
         #expect(await waitUntil(within: limit) { !reports.all.isEmpty })
         await settle(watcher)
-        #expect(reports.all == [Report(folder: a.path, name: code)])
+        expectEqual(reports.all, [Report(folder: a.path, name: code)])
 
         watcher.receive([a.realPath], flags: [FSEventStreamEventFlags(flag)])
         #expect(await waitUntil(within: limit) { reports.all.count == 2 })
         await settle(watcher)
-        #expect(reports.all.last == Report(folder: b.path, name: code))
+        expectEqual(reports.all.last, Report(folder: b.path, name: code))
     }
 
     // A watched folder's path changing under the stream, or the event ids wrapping, gets a new
@@ -574,13 +574,13 @@ struct FolderWatcherTests {
         defer { watcher.stop() }
         let reports = Reports()
         watcher.watch([dist.path], names: watched) { reports.record($0, $1) }
-        #expect(watcher.counts.streams == 1)
+        expectEqual(watcher.counts.streams, 1)
 
         try writeInPlace("two()", to: dist.appending(code))
         watcher.receive([dist.realPath], flags: [FSEventStreamEventFlags(flag)])
         #expect(await waitUntil(within: limit) { watcher.counts.streams == 2 })
         #expect(await waitUntil(within: limit) { !reports.all.isEmpty })
-        #expect(reports.all.first == Report(folder: dist.path, name: code))
+        expectEqual(reports.all.first, Report(folder: dist.path, name: code))
     }
 
     // A folder made again is armed before its snapshot, so a file made in it straight after the
@@ -617,17 +617,17 @@ struct FolderWatcherTests {
         defer { root.remove() }
         for name in ["one", "two"] { try makeFolder(root.appending(name)) }
         let link = root.appending("dist")
-        #expect(symlink(root.appending("one"), link) == 0)
+        expectEqual(symlink(root.appending("one"), link), 0)
         let watcher = makeWatcher(.fsEvents)
         defer { watcher.stop() }
         watcher.watch([link], names: watched) { _, _ in }
-        #expect(watcher.counts.roots == [root.realPath + "/one"])
+        expectEqual(watcher.counts.roots, [root.realPath + "/one"])
 
-        #expect(unlink(link) == 0)
-        #expect(symlink(root.appending("two"), link) == 0)
+        expectEqual(unlink(link), 0)
+        expectEqual(symlink(root.appending("two"), link), 0)
         watcher.hint()
         watcher.drain()
-        #expect(watcher.counts.roots == [root.realPath + "/two"])
+        expectEqual(watcher.counts.roots, [root.realPath + "/two"])
         #expect(watcher.counts.streams >= 2)
     }
 
@@ -652,9 +652,9 @@ struct FolderWatcherTests {
 
         // The first folder becomes a FIFO, and so does the second one's parent.
         try FileManager.default.removeItem(atPath: a.path)
-        #expect(mkfifo(a.path, 0o600) == 0)
+        expectEqual(mkfifo(a.path, 0o600), 0)
         try FileManager.default.removeItem(atPath: inner)
-        #expect(mkfifo(inner, 0o600) == 0)
+        expectEqual(mkfifo(inner, 0o600), 0)
         watcher.hint()
         let ticks = poll.ticks
         guard await waitUntil(within: .seconds(10), { poll.ticks >= ticks + 5 }) else {

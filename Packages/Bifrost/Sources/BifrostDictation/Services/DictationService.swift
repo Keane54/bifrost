@@ -34,7 +34,8 @@ import BifrostFoundation
 //   chat gets mic-asked at once. The begin never waits for the answer.
 // - A failure of a session or of its begin ends the dictation with the error in place of the end. A
 //   failed engine gives the error failed.
-// - A dictation stops after 2 minutes.
+// - A dictation stops after 2 minutes. Its chat gets time-limit before the end, so it can type the
+//   final text and tell the user, whose key is still down.
 // - After its end or its error, a chat gets no more events of that dictation. A new start of the
 //   same chat before the end drops that end.
 @MainActor
@@ -304,8 +305,8 @@ public final class DictationService {
     }
 
     // The engine goes, with its timers and its sessions. Each later result of the boot does
-    // nothing. The cancel of a session is synchronous, so the microphone is closed before a
-    // window close and a quit go on.
+    // nothing. The engine goes first: it takes the microphone from the sessions without a wait, so
+    // their cancel, which is on the main actor here, has no audio call to wait for.
     private func release(_ boot: Boot) {
         self.boot = nil
         boot.task?.cancel()
@@ -313,8 +314,8 @@ public final class DictationService {
         hold.stop()
         engineWait.stop()
         downloadWait.stop()
-        for dictation in boot.dictations { dictation.session?.cancel() }
         engine.release()
+        for dictation in boot.dictations { dictation.session?.cancel() }
     }
 
     private func armEngineWait() {
@@ -350,6 +351,7 @@ public final class DictationService {
 
     private func holdPassed() {
         guard let boot, let owner = boot.owner else { return }
+        give(owner, .timeLimit)
         stop(owner, in: boot)
     }
 

@@ -170,12 +170,39 @@ struct SelectMenu: NSViewRepresentable {
     func updateNSView(_ button: NSPopUpButton, context: Context) {
         let choice = context.coordinator
         choice.choose = choose
-        choice.value = value
         button.font = font
         button.menu?.font = font
+        button.menu?.delegate = choice
         button.setAccessibilityLabel(label)
-        if choice.options != options, let menu = button.menu {
-            choice.options = options
+        choice.take(options, value: value, in: button)
+    }
+}
+
+// The Select's link back from AppKit: it sends the option picked and keeps the module's value on
+// show, so the menu only moves once the module sends its new value, as a Segmented does. Whatever
+// the module sends while the menu is open waits until it has closed, so a click always picks the
+// option under the pointer.
+@MainActor
+final class SelectChoice: NSObject, NSMenuDelegate {
+    private var options: [BlockOption] = []
+    private var value: String?
+    // The options the menu's items were made from.
+    private var filled: [BlockOption] = []
+    private var isOpen = false
+    private weak var button: NSPopUpButton?
+    var choose: (@MainActor (String) -> Void)?
+
+    func take(_ options: [BlockOption], value: String?, in button: NSPopUpButton) {
+        self.options = options
+        self.value = value
+        self.button = button
+        if !isOpen { fill() }
+    }
+
+    private func fill() {
+        guard let button, let menu = button.menu else { return }
+        if filled != options {
+            filled = options
             // The items go in through the menu, as the button's own add drops an item whose title
             // is already there, and two options can share a label.
             menu.removeAllItems()
@@ -184,27 +211,26 @@ struct SelectMenu: NSViewRepresentable {
                 item.representedObject = option.value
             }
         }
-        choice.show(value, in: button)
-    }
-}
-
-// The Select's link back from AppKit: it sends the option picked and keeps the module's value on
-// show, so the menu only moves once the module sends its new value, as a Segmented does.
-@MainActor
-final class SelectChoice: NSObject {
-    var options: [BlockOption] = []
-    var value: String?
-    var choose: (@MainActor (String) -> Void)?
-
-    // Shows the option with the value, or none when no option has it.
-    func show(_ value: String?, in button: NSPopUpButton) {
+        // The option with the value, or none when no option has it.
         let index = button.itemArray.firstIndex { $0.representedObject as? String == value }
         button.selectItem(at: index ?? -1)
     }
 
+    func menuWillOpen(_ menu: NSMenu) { isOpen = true }
+
+    // AppKit sends the pick just after the menu closes, so the new options wait for the turn
+    // after it.
+    func menuDidClose(_ menu: NSMenu) {
+        isOpen = false
+        Task { [weak self] in
+            guard let self, !isOpen else { return }
+            fill()
+        }
+    }
+
     @objc func chose(_ sender: NSPopUpButton) {
         let picked = sender.selectedItem?.representedObject as? String
-        show(value, in: sender)
+        fill()
         guard let picked, picked != value else { return }
         choose?(picked)
     }

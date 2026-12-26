@@ -103,15 +103,15 @@ package enum RoundFailure: Error, Sendable, Equatable {
     case ownRequestWaits
     // Request rounds: the worktree has changes that no round made, for example a change that the
     // user asked for in the session with no own request file. The changes stay, and the round
-    // does not start. The row shows Needs you (waitsForYou).
+    // does not start. The row shows Requires attention (waitsForYou).
     case changesNotOnGitHub
     // Request rounds: a listed file of the fix has an edit that no round made (a request that
     // the user typed in the turn, or an edit before the commit). Bifrost made no fix commit, so
-    // no edit of the user goes into it. The other writes went. The row shows Needs you.
+    // no edit of the user goes into it. The other writes went. The row shows Requires attention.
     case fixHadEdits
     // Request rounds: Bifrost made no commit of the fix, for the rule that a file broke or for a
     // failure of git (nil). Its files stay in the worktree, and the other writes went. The row
-    // shows Needs you.
+    // shows Requires attention.
     case fixNotCommitted(CommitFileRefusal?)
     // Own requests: a listed file changed while Bifrost made the commit. The commit went back to
     // changes, and the next turn end sends it again.
@@ -120,6 +120,16 @@ package enum RoundFailure: Error, Sendable, Equatable {
     // is what the outgoing check found, or nil when Bifrost can't tell who asked for the change.
     case ownWaits(OutgoingCheck.Hit?)
 
+    // A read, the clone or a fetch before the session was cut off, so the round can start again
+    // later with nobody doing anything.
+    var passes: Bool {
+        switch self {
+        case .readFailed(let error): error.passes
+        case .prepareFailed(let why): why.passes
+        default: false
+        }
+    }
+
     // GitHub gave a base branch that git can't use.
     static let badBase = RoundFailure.prepareFailed(
         StepReason("GitHub gave a base branch that isn't a branch name."))
@@ -127,8 +137,8 @@ package enum RoundFailure: Error, Sendable, Equatable {
     static let skillsMissing = RoundFailure.inputFailed(
         StepReason("Bifrost couldn't read its own instructions for the session."))
 
-    // True when the row shows the failure as Needs you (PRState.waitsForYou), not as an error:
-    // only the user can clear it.
+    // True when the row shows the failure as Requires attention (PRState.waitsForYou), not as an
+    // error: only the user can clear it.
     package var waitsForYou: Bool {
         switch self {
         case .changesNotOnGitHub, .fixHadEdits, .fixNotCommitted: true
@@ -178,43 +188,44 @@ package enum RoundFailure: Error, Sendable, Equatable {
     package func message(for kind: PRSessionKind) -> String {
         let next = next(for: kind).ending(for: kind)
         // A conflict round keeps its failures in its mark (ConflictFailure), and a CI round in its
-        // CI question (CIStop). Only the safety net gives them a reason of the row (Needs you).
+        // CI question (CIStop). Only the safety net gives them a reason of the row (Requires
+        // attention).
         if kind == .conflict, self == .changesNotOnGitHub {
             return "Bifrost's copy of this pull request has changes that aren't on GitHub yet, so "
-                + "Bifrost didn't push a merge of the base branch. Ask the agent in its session to "
-                + "commit or undo them, then choose Resolve now."
+                + "Bifrost didn't push a merge of the base branch. Ask Huginn in its session to "
+                + "commit or undo them, then choose Resolve conflicts."
         }
         if kind == .ci, self == .changesNotOnGitHub {
             return "Bifrost's copy of this pull request has changes that aren't on GitHub yet, so "
-                + "the agent didn't start on the failed checks. Ask the agent in its session to "
+                + "Huginn didn't start on the failed checks. Ask Huginn in its session to "
                 + "commit or undo them."
         }
         guard kind == .request else { return message }
         switch self {
         case .stopped:
-            return "You stopped the agent, so Bifrost posted nothing. Choose Try again to start "
+            return "You stopped Huginn, so Bifrost posted nothing. Choose Try again to start "
                 + "over."
         case .sessionEnded:
-            return "The agent's session ended before it finished, so Bifrost posted "
+            return "Huginn's session ended before it finished, so Bifrost posted "
                 + "nothing. Choose Try again to start over."
         case .timeout:
-            return "The agent took more than 30 minutes, so Bifrost stopped it and posted nothing."
+            return "Huginn took more than 30 minutes, so Bifrost stopped it and posted nothing."
                 + " Choose Try again to start over."
         case .noResult:
-            return "The agent finished without a result, so Bifrost posted nothing. Its session "
+            return "Huginn finished without a result, so Bifrost posted nothing. Its session "
                 + "may say why." + next
         case .badResult(let refusal):
-            return "The agent wrote a result Bifrost couldn't use (\(refusal.message)), so Bifrost "
+            return "Huginn wrote a result Bifrost couldn't use (\(refusal.message)), so Bifrost "
                 + "posted nothing." + next
         case .blocked:
-            return "The agent stopped to ask for approval, for example to change a settings, git "
+            return "Huginn stopped to ask for approval, for example to change a settings, git "
                 + "or tool file, which it can't do here. Bifrost stopped it and posted "
                 + "nothing. Make that change yourself."
         case .prepareFailed(let why), .inputFailed(let why):
-            return "Bifrost couldn't get this pull request ready for the agent, so it posted "
+            return "Bifrost couldn't get this pull request ready for Huginn, so it posted "
                 + "nothing.\(Self.said(why))" + next
         case .startFailed(let why):
-            return "Bifrost couldn't start the agent's session, so it posted nothing."
+            return "Bifrost couldn't start Huginn's session, so it posted nothing."
                 + Self.said(why) + next
         case .closedWhilePosting, .endFailed:
             return "Bifrost couldn't finish this. Check the pull request on GitHub, then "
@@ -247,9 +258,9 @@ package enum RoundFailure: Error, Sendable, Equatable {
         case .stopped:
             "You stopped the review. Nothing was posted."
         case .sessionEnded:
-            "The agent's session ended before the review finished. Nothing was posted." + next
+            "Huginn's session ended before the review finished. Nothing was posted." + next
         case .stoppedAfterEarlierWrites:
-            "You stopped this after Bifrost sent the rest of the earlier updates, so the agent "
+            "You stopped this after Bifrost sent the rest of the earlier updates, so Huginn "
                 + "didn't start. Choose Try again to start over."
         case .timeout:
             "The review took more than 30 minutes, so Bifrost stopped it. Nothing was posted."
@@ -271,8 +282,8 @@ package enum RoundFailure: Error, Sendable, Equatable {
             "Bifrost couldn't start the review session.\(Self.said(why)) Nothing was posted."
                 + next
         case .homeStaysOpen:
-            "Bifrost couldn't close your home folder to the agent, as the path of its copy has a "
-                + "character such as * or [ in it. The agent didn't start."
+            "Bifrost couldn't close your home folder to Huginn, as the path of its copy has a "
+                + "character such as * or [ in it. Huginn didn't start."
         case .notTrusted:
             "Claude Code doesn't trust Bifrost's copy of this repository yet. Click Trust at "
                 + "the top of the panel."
@@ -296,9 +307,9 @@ package enum RoundFailure: Error, Sendable, Equatable {
         case .fork: RowText.forkReason
         case .endFailed: "Bifrost couldn't finish the review. Check the pull request on GitHub."
         case .commitRefused(let refusal):
-            "Bifrost didn't commit the agent's fix. \(refusal.message) Nothing was posted."
+            "Bifrost didn't commit Huginn's fix. \(refusal.message) Nothing was posted."
         case .commitFailed:
-            "Bifrost couldn't commit the agent's fix, so it posted nothing. The Event log has the "
+            "Bifrost couldn't commit Huginn's fix, so it posted nothing. The Event log has the "
                 + "details."
         case .pushFailed(let refusal): refusal.message
         case .writesStopped(let done, let total, let error):
@@ -306,7 +317,8 @@ package enum RoundFailure: Error, Sendable, Equatable {
                 + Self.sendsRest(error.next)
         case .writesRefused(let done, let total, let error):
             "GitHub stopped after \(done) of \(total) updates. \(Self.sentence(error.message)) "
-                + "Bifrost dropped the rest. Once that's sorted, choose Address now to start over."
+                + "Bifrost dropped the rest. Once that's sorted, choose Address comments to start "
+                + "over."
         case .ownPending:
             "You have a pending review on this pull request, and Bifrost's replies would go into "
                 + "it. Submit or delete it on GitHub, then choose Try again."
@@ -325,22 +337,22 @@ package enum RoundFailure: Error, Sendable, Equatable {
         case .newComment(let comment, _, let isEdit):
             ProposalTexts.newComment(comment, isEdit: isEdit)
         case .sessionBusy:
-            "A session is still working in Bifrost's copy of this pull request, so the agent "
+            "A session is still working in Bifrost's copy of this pull request, so Huginn "
                 + "didn't start. Choose Try again when it's finished."
         case .ownRequestWaits:
-            "Bifrost is sending the change you asked the agent for first, then the agent starts."
+            "Bifrost is sending the change you asked Huginn for first, then Huginn starts."
         case .changesNotOnGitHub:
             "Bifrost's copy of this pull request has changes that aren't on GitHub yet, so "
-                + "the agent didn't start on the new comments. Ask the agent in its session to "
-                + "commit or undo them, then choose Address now."
+                + "Huginn didn't start on the new comments. Ask Huginn in its session to "
+                + "commit or undo them, then choose Address comments."
         case .fixHadEdits:
-            "A file of the agent's fix changed in Bifrost's copy while it worked, so Bifrost "
-                + "didn't commit the fix. Replies that need no fix went. Ask the agent in its "
-                + "session to commit or undo the changes, then choose Address now."
+            "A file of Huginn's fix changed in Bifrost's copy while it worked, so Bifrost "
+                + "didn't commit the fix. Replies that need no fix went. Ask Huginn in its "
+                + "session to commit or undo the changes, then choose Address comments."
         case .fixNotCommitted(let refusal):
-            "Bifrost couldn't commit the agent's fix, but its files are still in Bifrost's copy. "
+            "Bifrost couldn't commit Huginn's fix, but its files are still in Bifrost's copy. "
                 + "\(refusal?.message ?? ProposalTexts.eventLogDetails) Replies that need no fix "
-                + "went. Ask the agent in its session to finish it, or discard the changes."
+                + "went. Ask Huginn in its session to finish it, or discard the changes."
         case .ownFilesChanged:
             "A file of your change changed while Bifrost made the commit, so Bifrost will send "
                 + "it again at the end of the next turn."

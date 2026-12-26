@@ -55,7 +55,8 @@ package enum ReviewQueries {
                 pageInfo { hasNextPage endCursor }
                 nodes {
                   isResolved isOutdated path line
-                  comments(first: 30) { nodes { author { login } body url } }
+                  first: comments(first: 1) { nodes { author { login } body url } }
+                  comments(last: 29) { totalCount nodes { author { login } body url } }
                 }
               }
             }
@@ -104,6 +105,7 @@ package enum ReviewQueries {
         _ pr: PRKey, viewer: String, on github: GitHubClient
     ) async throws(GitHubError) -> (threads: [ViewerThread], truncated: Bool) {
         var threads: [ViewerThread] = []
+        var isCut = false
         var after: String?
         for page in 1...maxPages {
             let query = GitHubQuery(
@@ -114,11 +116,12 @@ package enum ReviewQueries {
             let answer = try ReviewAnswer.threadsPage(await github.read(query), viewer: viewer)
                 .get()
             threads += answer.threads
+            isCut = isCut || answer.isCut
             after = answer.next
-            if after == nil { return (threads, false) }
+            if after == nil { return (threads, isCut) }
             if page == maxPages { return (threads, true) }
         }
-        return (threads, false)
+        return (threads, isCut)
     }
 
     private static func variables(_ pr: PRKey) -> [String: GraphQLValue] {

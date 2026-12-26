@@ -27,7 +27,7 @@ package struct SkillsStatus: Sendable, Equatable {
 
 // The skills control (docs/behaviour/skills.md, The skills control): the start rule, the four
 // actions (Install, Turn on, Turn off and Remove) and the status of the Bifrost skills plugin. It
-// follows the Live details control (LiveControl), with no server and no old hook data, and it
+// follows the Live details control (LiveControl), with no server, and it
 // shares the one lock of the plugin changes with that control.
 //
 // Bifrost changes only its own marketplace. A marketplace with the name of the marketplace of

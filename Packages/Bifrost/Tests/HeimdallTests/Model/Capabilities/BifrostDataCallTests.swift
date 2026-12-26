@@ -1,4 +1,5 @@
 import BifrostModuleHostCore
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -25,7 +26,7 @@ struct BifrostDataCallTests {
             ("serviceStatus.get", "{}", .bifrostData(.serviceStatus)),
         ]
         for (name, json, call) in rows {
-            #expect(try parse(name, json) == .success(call), "\(name) \(json)")
+            try expectEqual(parse(name, json), .success(call), "\(name) \(json)")
         }
     }
 
@@ -40,7 +41,7 @@ struct BifrostDataCallTests {
             ("sessions.list", "null"),
         ]
         for (name, json) in rows {
-            #expect(try parse(name, json) == .failure(.badInput), "\(name) \(json)")
+            try expectEqual(parse(name, json), .failure(.badInput), "\(name) \(json)")
         }
     }
 }

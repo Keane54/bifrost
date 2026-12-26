@@ -1,9 +1,9 @@
+import BifrostFoundation
 import Foundation
 
 // The vim mode check that a hold runs (docs/behaviour/dictation.md, Vim mode). It reads
-// <home>/.claude.json and <home>/.claude/settings.json of the home that the launch code gives, so
-// a test home uses its own files. It only reads: it never writes a file and never logs the
-// content of a file.
+// .claude.json and settings.json of Claude Code where ClaudeFiles says they are, so a test home
+// uses its own files. It only reads: it never writes a file and never logs the content of a file.
 //
 // ~/.claude.json can be many MB, so the check parses a file only when its stamp (the size and the
 // modification time) changes. Claude writes the file often, so a read can see a part of it. A parse
@@ -59,15 +59,28 @@ package enum VimModeFile {
 }
 
 @MainActor public final class VimModeReader {
-    private let json: String
-    private let settings: String
+    private var json: String
+    private var settings: String
     // The stamp and the vim mode of each file after its last read.
     private var known: [String: VimModeFile.Known] = [:]
 
     // home: the home folder that the launch code gives.
     package init(home: URL) {
-        json = home.appending(path: ".claude.json").path(percentEncoded: false)
-        settings = home.appending(path: ".claude/settings.json").path(percentEncoded: false)
+        let files = ClaudeFiles(home: home, environment: [:])
+        (json, settings) = Self.paths(files)
+    }
+
+    // Read these files from now on. The start calls it once it knows the environment that claude
+    // runs in.
+    package func read(_ files: ClaudeFiles) {
+        (json, settings) = Self.paths(files)
+    }
+
+    private static func paths(_ files: ClaudeFiles) -> (json: String, settings: String) {
+        (
+            files.jsonFolder.appending(path: ".claude.json").path(percentEncoded: false),
+            files.folder.appending(path: "settings.json").path(percentEncoded: false)
+        )
     }
 
     // True when the settings of Claude turn vim mode on. A file that is not there, or that

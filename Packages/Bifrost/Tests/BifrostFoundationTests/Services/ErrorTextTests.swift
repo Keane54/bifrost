@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -31,12 +32,12 @@ private func hasErrorName(_ text: String) -> Bool {
 struct ErrorTextTests {
     @Test func aPOSIXErrorGivesTheActionThePathAndTheReason() {
         let text = ErrorText.of(POSIXError(.EACCES), call: .read, path: "/tmp/a")
-        #expect(text == "Cannot read /tmp/a: Permission denied.")
+        expectEqual(text, "Cannot read /tmp/a: Permission denied.")
         // An NSError in the POSIX domain is the same error.
         let bridged = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOENT))
-        #expect(
-            ErrorText.of(bridged, call: .read, path: "/tmp/a")
-                == "Cannot read /tmp/a: No such file or directory.")
+        expectEqual(
+            ErrorText.of(bridged, call: .read, path: "/tmp/a"),
+            "Cannot read /tmp/a: No such file or directory.")
     }
 
     // Data(contentsOf:) gives a Cocoa error with the POSIX error EISDIR for a folder.
@@ -47,70 +48,71 @@ struct ErrorTextTests {
         }
         let cocoa = try #require(error)
         let text = ErrorText.of(cocoa, call: .read, path: "/x/settings.json")
-        #expect(text == "Cannot read /x/settings.json: Is a directory.")
+        expectEqual(text, "Cannot read /x/settings.json: Is a directory.")
         #expect(!hasDebugText(text))
     }
 
     @Test func anotherErrorGivesItsLocalizedDescription() {
-        #expect(ErrorText.of(DiskFull(), call: .save, path: "/tmp/a") == "The disk is full.")
-        #expect(ErrorText.of(DiskFull()) == "The disk is full.")
+        expectEqual(ErrorText.of(DiskFull(), call: .save, path: "/tmp/a"), "The disk is full.")
+        expectEqual(ErrorText.of(DiskFull()), "The disk is full.")
         // A Cocoa error with no POSIX error gives the text of Foundation, with no debug text.
         let cocoa = CocoaError(.fileWriteOutOfSpace)
         let text = ErrorText.of(cocoa, call: .save, path: "/tmp/a")
-        #expect(text == cocoa.localizedDescription)
+        expectEqual(text, cocoa.localizedDescription)
         #expect(!hasDebugText(text))
     }
 
     @Test func aSystemErrorWithNoCallGivesTheReasonOfTheSystem() {
-        #expect(ErrorText.of(POSIXError(.EACCES)) == "Permission denied.")
-        #expect(ErrorText.of(POSIXError(.EIO)) == "Input/output error.")
+        expectEqual(ErrorText.of(POSIXError(.EACCES)), "Permission denied.")
+        expectEqual(ErrorText.of(POSIXError(.EIO)), "Input/output error.")
     }
 
     @Test func aCallWithTwoPathsGivesBothPaths() {
-        #expect(
-            ErrorText.of(POSIXError(.EISDIR), call: .copy(to: "/b"), path: "/a")
-                == "Cannot copy /a to /b: Is a directory.")
-        #expect(
-            ErrorText.system(EIO, call: .copy(to: "/b"), path: "/a")
-                == "Cannot copy /a to /b: Input/output error.")
-        #expect(
-            ErrorText.system(EACCES, call: .rename(to: "/b"), path: "/a")
-                == "Cannot rename /a to /b: Permission denied.")
+        expectEqual(
+            ErrorText.of(POSIXError(.EISDIR), call: .copy(to: "/b"), path: "/a"),
+            "Cannot copy /a to /b: Is a directory.")
+        expectEqual(
+            ErrorText.system(EIO, call: .copy(to: "/b"), path: "/a"),
+            "Cannot copy /a to /b: Input/output error.")
+        expectEqual(
+            ErrorText.system(EACCES, call: .rename(to: "/b"), path: "/a"),
+            "Cannot rename /a to /b: Permission denied.")
     }
 
     // A program that fails: an exit code, a signal, or a start that fails. A start error with
     // no POSIX error gives the text of the error, with one full stop.
     @Test func aProgramTextNamesTheProgram() {
-        #expect(ErrorText.stopped("claude", code: 2) == "claude stopped with code 2.")
-        #expect(ErrorText.stopped("/bin/sh", signal: SIGTERM) == "/bin/sh stopped with signal 15.")
-        #expect(
-            ErrorText.notStarted("/x/claude", code: ENOENT)
-                == "Cannot start /x/claude: No such file or directory.")
-        #expect(
-            ErrorText.notStarted("/bin/sh", in: "/nowhere", code: ENOTDIR)
-                == "Cannot start /bin/sh in /nowhere: Not a directory.")
-        #expect(
-            ErrorText.notStarted("/x/claude", error: POSIXError(.ETXTBSY))
-                == "Cannot start /x/claude: Text file busy.")
-        #expect(
-            ErrorText.notStarted("/x/claude", error: DiskFull())
-                == "Cannot start /x/claude: The disk is full.")
+        expectEqual(ErrorText.stopped("claude", code: 2), "claude stopped with code 2.")
+        expectEqual(
+            ErrorText.stopped("/bin/sh", signal: SIGTERM), "/bin/sh stopped with signal 15.")
+        expectEqual(
+            ErrorText.notStarted("/x/claude", code: ENOENT),
+            "Cannot start /x/claude: No such file or directory.")
+        expectEqual(
+            ErrorText.notStarted("/bin/sh", in: "/nowhere", code: ENOTDIR),
+            "Cannot start /bin/sh in /nowhere: Not a directory.")
+        expectEqual(
+            ErrorText.notStarted("/x/claude", error: POSIXError(.ETXTBSY)),
+            "Cannot start /x/claude: Text file busy.")
+        expectEqual(
+            ErrorText.notStarted("/x/claude", error: DiskFull()),
+            "Cannot start /x/claude: The disk is full.")
     }
 
     // The time limit stopped the program. The limit is in
     // seconds, with at most three decimals and no zero at the end.
     @Test func aTimedOutProgramNamesTheLimit() {
-        #expect(
-            ErrorText.timedOut("/x/claude", limit: .seconds(5))
-                == "/x/claude did not finish within 5 s.")
-        #expect(
-            ErrorText.timedOut("/bin/sleep", limit: .milliseconds(100))
-                == "/bin/sleep did not finish within 0.1 s.")
-        #expect(ErrorText.seconds(.milliseconds(2500)) == "2.5")
-        #expect(ErrorText.seconds(.milliseconds(1250)) == "1.25")
-        #expect(ErrorText.seconds(.milliseconds(30_005)) == "30.005")
-        #expect(ErrorText.seconds(.seconds(30)) == "30")
-        #expect(ErrorText.seconds(.zero) == "0")
+        expectEqual(
+            ErrorText.timedOut("/x/claude", limit: .seconds(5)),
+            "/x/claude did not finish within 5 s.")
+        expectEqual(
+            ErrorText.timedOut("/bin/sleep", limit: .milliseconds(100)),
+            "/bin/sleep did not finish within 0.1 s.")
+        expectEqual(ErrorText.seconds(.milliseconds(2500)), "2.5")
+        expectEqual(ErrorText.seconds(.milliseconds(1250)), "1.25")
+        expectEqual(ErrorText.seconds(.milliseconds(30_005)), "30.005")
+        expectEqual(ErrorText.seconds(.seconds(30)), "30")
+        expectEqual(ErrorText.seconds(.zero), "0")
     }
 
     // The one native form (user decision, 2026-11-15): for each call and each error number, the
@@ -132,19 +134,19 @@ struct ErrorTextTests {
                 if !form || hasErrorName(String(added)) { bad.append(text) }
             }
         }
-        #expect(bad == [])
+        expectEqual(bad, [])
     }
 
     // The reason comes from strerror_r with a local buffer, so many threads can ask at once.
     @Test func theReasonIsTheTextOfTheSystemAlsoOnManyThreads() async {
-        #expect(ErrorText.reason(EACCES) == "Permission denied")
-        #expect(ErrorText.reason(9999) == "Unknown error: 9999")
+        expectEqual(ErrorText.reason(EACCES), "Permission denied")
+        expectEqual(ErrorText.reason(9999), "Unknown error: 9999")
         let texts = await withTaskGroup(of: String.self) { group in
             for index in 0..<64 {
                 group.addTask { ErrorText.reason(index.isMultiple(of: 2) ? ENOENT : 9998) }
             }
             return await group.reduce(into: Set<String>()) { $0.insert($1) }
         }
-        #expect(texts == ["No such file or directory", "Unknown error: 9998"])
+        expectEqual(texts, ["No such file or directory", "Unknown error: 9998"])
     }
 }

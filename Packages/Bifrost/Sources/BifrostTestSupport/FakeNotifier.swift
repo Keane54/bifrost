@@ -1,4 +1,4 @@
-import BifrostSessions
+import BifrostFoundation
 
 // A notifier that records each notification and keeps its callbacks, so a test can click it or
 // refuse it as macOS does. It shows no notification.

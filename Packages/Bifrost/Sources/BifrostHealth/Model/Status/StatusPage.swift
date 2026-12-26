@@ -229,7 +229,8 @@ package enum StatusPage {
 
     // MARK: - The level
 
-    // The worse of the indicator and the incidents, and the start of the oldest incident at it.
+    // The worse of the indicator and the incidents, and the start of the oldest incident at it. A
+    // level that only the page gives has no start, as a milder incident can be from long before.
     private static func combine(_ indicator: ServiceLevel, _ incidents: [Incident])
         -> (level: ServiceLevel, since: Date?)
     {
@@ -238,7 +239,7 @@ package enum StatusPage {
         let weight = level.rank
         let since =
             oldest(incidents.filter { $0.rank >= weight })
-            ?? oldest(incidents.filter { $0.impact.rank >= weight }) ?? oldest(incidents)
+            ?? oldest(incidents.filter { $0.impact.rank >= weight })
         return (level, since)
     }
 

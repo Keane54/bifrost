@@ -17,6 +17,10 @@ public final class UpdaterState {
     public var phase: UpdaterPhase
     // The time of the last check, or nil before the first check.
     public var lastCheck: Date?
+    // Whether that check failed, as Sparkle notes its time either way.
+    public var lastCheckFailed = false
+    // The version that's downloaded and goes in when Bifrost quits, or nil.
+    public var waiting: String?
 
     public init(phase: UpdaterPhase = .off, lastCheck: Date? = nil) {
         self.phase = phase

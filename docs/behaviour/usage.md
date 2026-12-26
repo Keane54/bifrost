@@ -293,11 +293,10 @@ the amount would be out by a hundred. These three can each have their own curren
 
 ### The notification
 
-The first rise of a stretch of use gives one notification, "Claude has used extra credits", with
-"Your account has used $0.42 in extra credits since 14:05." under it. The amount is the rise since
-that time and never the total of the billing period. Without an amount it says "Your account has
-used extra credits since 14:05.". A click opens the Usage HUD. It follows the Notifications setting,
-and it's separate from the warnings for a limit that gets close (below).
+The first rise of a stretch of use gives one notification, "Extra credits used", with "$0.42 since
+14:05." under it. The amount is the rise since that time and never the total of the billing period.
+Without an amount it says "Since 14:05.". A click opens the Usage HUD. It follows the Notifications
+setting, and it's separate from the warnings for a limit that gets close (below).
 
 One stretch gives one notification, however many sessions there are and however long it lasts. A
 stretch is over once the spend hasn't gone up for an hour, and the next rise then notifies again,
@@ -334,8 +333,8 @@ strip and the bars, and "Extra usage" above has the rest.
 - Under each bar is the time until the reset and the reset time, such as
   "Resets in 2 h 05 min (14:05)" or "Resets in less than 1 min (12:00)".
 - Once the reset time has passed, including the exact moment of the reset, the old percent is
-  wrong and the new one isn't known until the next message. The bar then shows "-" and the time
-  of the reset, such as "Reset at 11:00." or "Reset at Wed 12:00.", as Show Info does.
+  wrong and the new one isn't known until the next message. The bar then shows "-" and how long
+  ago the reset was, such as "Reset 3 min ago", as Show Info does.
 - The strip has the source on the left and the age of its values on the right: "Anthropic account"
   and "3 min ago", or the session and the age of its usage line, as in "From storefront" and
   "2 min ago". A session name that's too long for the strip is cut with "…", so the age always
@@ -399,7 +398,10 @@ the same values as the Usage HUD.
   minutes after the one Bifrost remembers still counts as the same period. Bifrost also moves the
   remembered time forward whenever a later reset time in the same period comes in, so small steps
   can't add up to a new period. A reset time more than 15 minutes later is a new period, and it
-  notifies again.
+  notifies again. So does one more than 15 minutes earlier, as that's another account or plan.
+- When macOS refuses the notification, nobody saw it, so its period stays open. Bifrost leaves the
+  limits alone for 5 minutes, and the next value after that tries again. If you allow notifications
+  in the meantime, you still get the warning.
 - The Notifications setting turns the notification off. While it's off, Bifrost still follows the
   reset time of a period it has already notified, but it doesn't mark new periods as notified, so
   after you turn the setting back on the next value in that period can notify.
@@ -411,8 +413,8 @@ the same values as the Usage HUD.
 | Extra usage | Title | Body |
 | --- | --- | --- |
 | Off | `5-hour limit at 92%` | `Claude Code stops at 100% until the limit resets at 14:05.` |
-| On | `Warning: extra usage is on` | `Your 5-hour limit is at 92%. After 100%, Claude Code spends your extra usage credits, which costs real money. It resets at 14:05.` |
-| Not known | `5-hour limit at 92%` | `After 100%, Claude Code stops, or spends your extra usage credits if extra usage is on. The limit resets at 14:05.` |
+| On | `Extra usage is on` | `5-hour limit at 92%. After 100%, extra usage costs real money. Resets at 14:05.` |
+| Not known | `5-hour limit at 92%` | `After 100%, sessions stop, or cost real money if extra usage is on. Resets at 14:05.` |
 
 The window is either the "5-hour limit" or the "7-day limit", and the percent is rounded and never
 goes above 100. The reset time is a `clockOrDay` text, so a reset on another day reads like

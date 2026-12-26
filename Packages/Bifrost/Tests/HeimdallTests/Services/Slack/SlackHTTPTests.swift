@@ -122,16 +122,16 @@ struct SlackHTTPTests {
         let token = SlackFixtures.access[0]
         let reply = await slack(ok()).call(
             .conversationsHistory, [("channel", "C0EXAMPLE1"), ("limit", "15")], token: token)
-        #expect(reply == .body(Data(#"{"ok":true}"#.utf8)))
+        expectEqual(reply, .body(Data(#"{"ok":true}"#.utf8)))
         let seen = try #require(StubProtocol.seen.first)
-        #expect(StubProtocol.seen.count == 1)
-        #expect(seen.url.absoluteString == "https://slack.com/api/conversations.history")
+        expectEqual(StubProtocol.seen.count, 1)
+        expectEqual(seen.url.absoluteString, "https://slack.com/api/conversations.history")
         #expect(seen.url.query == nil)
-        #expect(seen.method == "POST")
-        #expect(seen.headers["Authorization"] == "Bearer \(token)")
+        expectEqual(seen.method, "POST")
+        expectEqual(seen.headers["Authorization"], "Bearer \(token)")
         #expect(seen.headers["Cookie"] == nil)
         #expect(!String(decoding: seen.body, as: UTF8.self).contains(token))
-        #expect(form(seen.body).map(\.0) == ["channel", "limit"])
+        expectEqual(form(seen.body).map(\.0), ["channel", "limit"])
     }
 
     @Test func theExchangePostsAFormWithNoSecret() async throws {
@@ -140,45 +140,46 @@ struct SlackHTTPTests {
             ("code_verifier", "test-verifier"), ("redirect_uri", "bifrost-dev://slack-auth"),
         ]
         let reply = await slack(ok(SlackFixtures.grant())).call(.oauthAccess, args, token: nil)
-        #expect(reply == .body(SlackFixtures.grant()))
+        expectEqual(reply, .body(SlackFixtures.grant()))
         let seen = try #require(StubProtocol.seen.first)
-        #expect(seen.url.absoluteString == "https://slack.com/api/oauth.v2.access")
+        expectEqual(seen.url.absoluteString, "https://slack.com/api/oauth.v2.access")
         #expect(seen.headers["Authorization"] == nil)
-        #expect(seen.headers["Content-Type"] == "application/x-www-form-urlencoded")
+        expectEqual(seen.headers["Content-Type"], "application/x-www-form-urlencoded")
         let sent = form(seen.body)
-        #expect(sent.map(\.0) == ["client_id", "code", "code_verifier", "redirect_uri"])
-        #expect(sent.map(\.1) == args.map(\.1))
+        expectEqual(sent.map(\.0), ["client_id", "code", "code_verifier", "redirect_uri"])
+        expectEqual(sent.map(\.1), args.map(\.1))
         #expect(!String(decoding: seen.body, as: UTF8.self).contains("secret"))
     }
 
     @Test func a429GivesRetryAfter() async {
         let limited = StubAnswer.answer(
             status: 429, headers: ["Retry-After": "30"], body: SlackFixtures.error("ratelimited"))
-        #expect(await slack(limited).call(.usersInfo, [], token: "t") == .rateLimited(.seconds(30)))
+        await expectEqual(
+            slack(limited).call(.usersInfo, [], token: "t"), .rateLimited(.seconds(30)))
         let bare = StubAnswer.answer(status: 429, headers: [:], body: Data())
-        #expect(await slack(bare).call(.usersInfo, [], token: "t") == .rateLimited(.seconds(60)))
+        await expectEqual(slack(bare).call(.usersInfo, [], token: "t"), .rateLimited(.seconds(60)))
     }
 
     @Test func aRedirectIsRefused() async {
         let reply = await slack(.redirect(to: "https://example.invalid/api/auth.test")).call(
             .authTest, [], token: SlackFixtures.access[0])
-        #expect(reply == .failed(302))
-        #expect(StubProtocol.seen.map(\.url.host) == ["slack.com"])
+        expectEqual(reply, .failed(302))
+        expectEqual(StubProtocol.seen.map(\.url.host), ["slack.com"])
     }
 
     @Test func noAnswerIsOfflineAndAnotherStatusFails() async {
-        #expect(await slack(.failure).call(.authTest, [], token: "t") == .offline)
+        await expectEqual(slack(.failure).call(.authTest, [], token: "t"), .offline)
         let broken = StubAnswer.answer(status: 500, headers: [:], body: Data())
-        #expect(await slack(broken).call(.authTest, [], token: "t") == .failed(500))
+        await expectEqual(slack(broken).call(.authTest, [], token: "t"), .failed(500))
     }
 
     @Test func onlySlackComIsCalled() async {
         for method in SlackMethod.allCases {
             _ = await slack(ok()).call(method, [], token: "t")
             let url = StubProtocol.seen.first?.url
-            #expect(url?.scheme == "https")
-            #expect(url?.host == "slack.com")
-            #expect(url?.path == "/api/\(method.rawValue)")
+            expectEqual(url?.scheme, "https")
+            expectEqual(url?.host, "slack.com")
+            expectEqual(url?.path, "/api/\(method.rawValue)")
             #expect(url?.query == nil)
         }
     }

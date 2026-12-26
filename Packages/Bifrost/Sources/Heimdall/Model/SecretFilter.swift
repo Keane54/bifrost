@@ -1,6 +1,5 @@
 import BifrostFoundation
 import BifrostModuleHostCore
-import BifrostSessions
 
 // The filter Bifrost's own data goes through before a module gets it, and the prompt and input
 // of a module job go through before they leave: every token of a known form and every one of

@@ -1,5 +1,6 @@
 // The read of the process table through libproc. Safety: the read only looks at the processes of
 // the user. The test checks its own process and its parent, and starts or signals no process.
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -10,13 +11,13 @@ struct ProcessTableTests {
     @Test func theTableHasThisTestProcessAndItsParent() async throws {
         let table = await ProcessTable().read()
         let me = try #require(table.first { $0.pid == getpid() })
-        #expect(me.parent == getppid())
+        expectEqual(me.parent, getppid())
         #expect(me.footprint > 0)
         #expect(me.cpuTime > .zero)
         let parent = try #require(table.first { $0.pid == getppid() })
         #expect(parent.footprint > 0)
         // Each process is in the table one time.
-        #expect(Set(table.map(\.pid)).count == table.count)
+        expectEqual(Set(table.map(\.pid)).count, table.count)
     }
 
     @Test func theCPUTimeOfThisProcessGrows() async throws {

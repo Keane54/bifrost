@@ -2,7 +2,6 @@
 // it's offered and why not, and what became of a click. GitHub does the merge, and only when the
 // branch still has the commit that was on the screen.
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 
 // The PR as GitHub gives it (BranchQueries.now): for the sheet, right after its button, and again

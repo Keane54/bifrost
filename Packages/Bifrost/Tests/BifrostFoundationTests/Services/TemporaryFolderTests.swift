@@ -45,7 +45,7 @@ struct TemporaryFolderTests {
             ProcessInfo.processInfo.environment[TemporaryFolder.runVariable])
         let folder = try TemporaryFolder()
         defer { folder.remove() }
-        #expect(realPath(of: parentPath(of: folder.path)) == realPath(of: run))
+        expectEqual(realPath(of: parentPath(of: folder.path)), realPath(of: run))
     }
 
     // The one copy of a fake program's script is in the run's folder too, and not under a name that
@@ -55,7 +55,7 @@ struct TemporaryFolderTests {
             ProcessInfo.processInfo.environment[TemporaryFolder.runVariable])
         let script = try SharedScript("script", text: "#!/bin/sh\nexit 0\n", warm: [])
         let folder = parentPath(of: script.path)
-        #expect(realPath(of: parentPath(of: folder)) == realPath(of: run))
+        expectEqual(realPath(of: parentPath(of: folder)), realPath(of: run))
         #expect(!folder.contains(TemporaryFolder.goneMark))
     }
 
@@ -81,8 +81,8 @@ struct TemporaryFolderTests {
         defer { base.remove() }
         let name = (base.path as NSString).lastPathComponent
         let folder = try TemporaryFolder(in: TemporaryFolder.parent(for: "\(spelling)/\(name)"))
-        #expect(realPath(of: parentPath(of: folder.path)) == base.realPath)
-        #expect(parentPath(of: folder.path) == "/tmp/\(name)")
+        expectEqual(realPath(of: parentPath(of: folder.path)), base.realPath)
+        expectEqual(parentPath(of: folder.path), "/tmp/\(name)")
     }
 
     // A folder with no link anywhere in its path, outside /private, so no other spelling stands in
@@ -91,7 +91,7 @@ struct TemporaryFolderTests {
     // temp folder instead, while a folder in the run's own can't show it, as its real path
     // is under /private and standardises back to /tmp/... or /var/....
     @Test func aFolderWithNoLinkInItsPathIsTakenAsItIs() throws {
-        #expect(TemporaryFolder.parent(for: "/usr") == "/usr")
+        expectEqual(TemporaryFolder.parent(for: "/usr"), "/usr")
         let package = URL(filePath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let builds = package.appending(path: ".build/temporary-folder-tests").path(
@@ -100,10 +100,10 @@ struct TemporaryFolderTests {
         let base = try TemporaryFolder(in: realPath(of: builds))
         defer { base.remove() }
         let given = base.path
-        #expect(realPath(of: given) == given)
+        expectEqual(realPath(of: given), given)
         let folder = try TemporaryFolder(in: TemporaryFolder.parent(for: given))
-        #expect(realPath(of: parentPath(of: folder.path)) == given)
-        #expect(parentPath(of: folder.path) == (given as NSString).standardizingPath)
+        expectEqual(realPath(of: parentPath(of: folder.path)), given)
+        expectEqual(parentPath(of: folder.path), (given as NSString).standardizingPath)
     }
 
     // A second remove, or a remove of a folder that is gone, does nothing.

@@ -2,6 +2,7 @@
 // come from the PRs Bifrost keeps until you clear them (ReviewedMarks.swift), not from the poll
 // answer, so a PR stays after GitHub's search stops listing it. A kept PR that merged or closed
 // goes to Closed and an open one to Reviewed, where it sits in the group of your verdict.
+import BifrostFoundation
 import Foundation
 
 // One group of the Reviewed tab: the rows of one verdict, which the panel can fold.

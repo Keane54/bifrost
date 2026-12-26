@@ -18,7 +18,8 @@ import Testing
 // The skills of the bundled skills folder of the repo, by name.
 private let bundledSkills = [
     "bifrost-daily-update", "bifrost-fix-ci", "bifrost-grill", "bifrost-hand-over",
-    "bifrost-humanise", "bifrost-resolve-comments", "bifrost-resolve-conflicts", "bifrost-review",
+    "bifrost-humanise", "bifrost-release-notes", "bifrost-resolve-comments",
+    "bifrost-resolve-conflicts", "bifrost-review",
 ]
 
 @MainActor
@@ -27,9 +28,9 @@ struct SkillsSectionTests {
     @Test func beforeTheControlsTheSectionChecks() async throws {
         let p = try await SettingsParts()
         let section = SkillsSection(model: p.model)
-        #expect(section.content.stateLine == "Checking the skills...")
-        #expect(section.content.buttons == [])
-        #expect(section.skills == [])
+        expectEqual(section.content.stateLine, "Checking the skills...")
+        expectEqual(section.content.buttons, [])
+        expectEqual(section.skills, [])
         #expect(section.groupHint == nil)
     }
 
@@ -41,14 +42,14 @@ struct SkillsSectionTests {
         let p = try await SettingsParts(live: l.model)
         await l.attach()
         let section = SkillsSection(model: p.model)
-        #expect(section.content.stateLine == "Not installed.")
-        #expect(section.content.without == SkillsNotice.withoutSkills)
-        #expect(section.content.buttons == [.install])
-        #expect(section.skills.map(\.name) == bundledSkills)
-        #expect(section.groupHint == SkillsNotice.groupHint)
+        expectEqual(section.content.stateLine, "Not installed.")
+        expectEqual(section.content.without, SkillsNotice.withoutSkills)
+        expectEqual(section.content.buttons, [.install])
+        expectEqual(section.skills.map(\.name), bundledSkills)
+        expectEqual(section.groupHint, SkillsNotice.groupHint)
         // Both groups are in the list of the app, each with its label.
         let groups = Set(section.skills.map(\.group))
-        #expect(groups == [.listed, .calledByName])
+        expectEqual(groups, [.listed, .calledByName])
         #expect(section.skills.allSatisfy { !$0.description.isEmpty })
     }
 
@@ -59,19 +60,19 @@ struct SkillsSectionTests {
         let folder = try Repo.root().appending(path: "App/Bifrost/Resources/bifrost-skills")
         p.model.live.attach(nil, skillsFolder: folder)
         let section = SkillsSection(model: p.model)
-        #expect(section.content.stateLine == "claude was not found.")
+        expectEqual(section.content.stateLine, "claude was not found.")
         await p.model.live.firstReads?.value
-        #expect(section.content.stateLine == "claude was not found.")
-        #expect(section.content.buttons == [.retry])
-        #expect(section.skills.map(\.name) == bundledSkills)
-        #expect(section.groupHint == SkillsNotice.groupHint)
+        expectEqual(section.content.stateLine, "claude was not found.")
+        expectEqual(section.content.buttons, [.retry])
+        expectEqual(section.skills.map(\.name), bundledSkills)
+        expectEqual(section.groupHint, SkillsNotice.groupHint)
         let other = try await SettingsParts()
         other.model.live.attach(
             nil, skillsFolder: URL(fileURLWithPath: "/nonexistent-bifrost-test/bifrost-skills"))
         await other.model.live.firstReads?.value
         let line = SkillsSection(model: other.model).content.stateLine
         #expect(line.hasPrefix("claude was not found. Bifrost couldn't read its skills. "))
-        #expect(SkillsSection(model: other.model).skills == [])
+        expectEqual(SkillsSection(model: other.model).skills, [])
     }
 
     // The view draws the list of the skills when the status has them.
@@ -93,17 +94,17 @@ struct SkillsSectionTests {
         await l.attach()
         let section = SkillsSection(model: p.model)
         await section.press(.install).value
-        #expect(section.content.steps == SkillsNotice.steps)
-        #expect(section.content.buttons == [])
+        expectEqual(section.content.steps, SkillsNotice.steps)
+        expectEqual(section.content.buttons, [])
         section.cancelInstall()
         #expect(section.content.steps == nil)
         await section.press(.install).value
         await section.install().value
-        #expect(l.skillsPlugins.writes.first?.hasPrefix("marketplace add ") == true)
+        expectEqual(l.skillsPlugins.writes.first?.hasPrefix("marketplace add "), true)
         #expect(l.skillsPlugins.writes.contains("install bifrost@bifrost-skills"))
-        #expect(section.content.stateLine == "On.")
-        #expect(section.content.notes == [LiveTexts.reloadNote])
-        #expect(section.content.buttons == [.disable, .remove])
+        expectEqual(section.content.stateLine, "On.")
+        expectEqual(section.content.notes, [LiveTexts.reloadNote])
+        expectEqual(section.content.buttons, [.disable, .remove])
     }
 
     @Test func removeAsksFirstWithTheRemoveText() async throws {
@@ -112,7 +113,7 @@ struct SkillsSectionTests {
         let p = try await SettingsParts(live: l.model)
         await l.attach()
         let section = SkillsSection(model: p.model)
-        #expect(section.content.buttons == [.enable, .remove])
+        expectEqual(section.content.buttons, [.enable, .remove])
         #expect(PluginBlock.isOff(p.model, .skills, .remove))
         let asked = Asked()
         p.model.links.confirm = { text in
@@ -120,33 +121,37 @@ struct SkillsSectionTests {
             return asked.answer
         }
         await section.press(.remove).value
-        #expect(asked.texts == [SkillsNotice.removeConfirm])
-        #expect(l.skillsPlugins.writes == [])
+        expectEqual(asked.texts, [SkillsNotice.removeConfirm])
+        expectEqual(l.skillsPlugins.writes, [])
         asked.answer = true
         await section.press(.remove).value
-        #expect(l.skillsPlugins.writes == ["uninstall bifrost@bifrost-skills"])
-        #expect(section.content.stateLine == "Not installed.")
+        expectEqual(l.skillsPlugins.writes, ["uninstall bifrost@bifrost-skills"])
+        expectEqual(section.content.stateLine, "Not installed.")
     }
 
-    // One plugin change runs at a time, so the Skills buttons are off while Live details is
-    // busy.
-    @Test func theButtonsAreOffWhileLiveDetailsIsBusy() async throws {
+    // One plugin change runs at a time, so the buttons of both sections are off while either one
+    // is busy.
+    @Test(arguments: [LiveModel.Part.live, .skills])
+    func theButtonsAreOffWhileEitherSectionIsBusy(part: LiveModel.Part) async throws {
         let live = FakePlugins(.live, installed: true, enabled: false)
-        let l = try LiveParts(live: live, skills: FakePlugins(.skills, installed: true))
+        let skills = FakePlugins(.skills, installed: true, enabled: false)
+        let l = try LiveParts(live: live, skills: skills)
+        let busy = part == .live ? live : skills
         defer { l.finish() }
         let p = try await SettingsParts(live: l.model)
         await l.attach()
-        live.hold(true)
-        defer { live.hold(false) }
-        let enable = LiveSection(model: p.model).press(.enable)
-        #expect(await live.gate.waitUntilHolding(1))
-        #expect(l.model.isBusy(.live))
-        #expect(l.model.isBusy(.skills))
-        #expect(PluginBlock.isOff(p.model, .skills, .enable))
-        live.hold(false)
+        busy.hold(true)
+        defer { busy.hold(false) }
+        let enable = PluginBlock.press(p.model, part, .enable)
+        #expect(await busy.gate.waitUntilHolding(1))
+        for other in LiveModel.Part.allCases {
+            #expect(PluginBlock.isOff(p.model, other, .enable))
+        }
+        busy.hold(false)
         await enable.value
-        #expect(!l.model.isBusy(.skills))
-        #expect(!PluginBlock.isOff(p.model, .skills, .enable))
+        for other in LiveModel.Part.allCases {
+            #expect(!PluginBlock.isOff(p.model, other, .enable))
+        }
     }
 
     @Test func theSkillsStatusReadsOncePerOpenOfSettings() async throws {
@@ -154,15 +159,16 @@ struct SkillsSectionTests {
         defer { l.finish() }
         let p = try await SettingsParts(live: l.model)
         await l.attach()
-        #expect(l.skillsPlugins.lists == 1)
+        expectEqual(l.skillsPlugins.lists, 1)
         await l.model.readOnce(.skills)?.value
-        #expect(l.skillsPlugins.lists == 2)
+        expectEqual(l.skillsPlugins.lists, 2)
         #expect(l.model.readOnce(.skills) == nil)
         p.model.windowClosed()
+        p.model.windowOpened()
         await l.model.readOnce(.skills)?.value
-        #expect(l.skillsPlugins.lists == 3)
+        expectEqual(l.skillsPlugins.lists, 3)
         // The read of Skills does not read Live details.
-        #expect(l.livePlugins.lists == 1)
+        expectEqual(l.livePlugins.lists, 1)
     }
 
     @Test func theSearchFindsTheSkillsByTheNameOfASkill() async throws {
@@ -170,12 +176,12 @@ struct SkillsSectionTests {
         defer { l.finish() }
         let p = try await SettingsParts(live: l.model)
         await l.attach()
-        #expect(
-            l.model.words(.skills)
-                == ["Skills", "plugin", "Not installed.", "Install"] + bundledSkills)
+        expectEqual(
+            l.model.words(.skills),
+            ["Skills", "plugin", "Not installed.", "Install"] + bundledSkills)
         p.model.navigator.search("hand-over")
-        #expect(p.model.navigator.results?.first?.target?.row == .skills)
+        expectEqual(p.model.navigator.results?.first?.target?.row, .skills)
         p.model.navigator.search("skills")
-        #expect(p.model.navigator.results?.first?.target?.row == .skills)
+        expectEqual(p.model.navigator.results?.first?.target?.row, .skills)
     }
 }

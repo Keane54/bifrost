@@ -44,6 +44,8 @@ nonisolated enum BlockSize {
     static let emptyIcon = 20.0
     // The height of a field, a Segmented and a Select.
     static let control = 20.0
+    // The width a view that can shrink counts for as a Toolbar's rows fill up.
+    static let toolbarLeast = 80.0
     static let border = 1.0
 }
 

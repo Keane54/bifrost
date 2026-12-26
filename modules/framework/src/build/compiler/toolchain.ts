@@ -3,7 +3,9 @@
 // pnpm only warns about one that doesn't match. TypeScript is checked before the adapter loads it
 // and Vite before the bundle step does, and React once the bundle says which copy it read. A
 // module without one of the tools, or with one too old or too new, gets a reason it can act on
-// rather than a failure from deep inside the build, or a build that draws nothing.
+// rather than a failure from deep inside the build, or a build that draws nothing. dev keeps the
+// tools it started with, and an install can give the framework itself another folder in pnpm's
+// store, so the reasons for the first two say to start it again.
 import { readFileSync } from 'node:fs'
 import { createRequire, findPackageJSON } from 'node:module'
 import { join } from 'node:path'
@@ -38,10 +40,12 @@ export function isCompatible(version: string, pin = requiredTypeScript): boolean
   return found[3] > needed[3]
 }
 
+const thenDev = ", then start dev again if it's running."
+
 // Throws when the TypeScript that a file in the folder would import is missing or incompatible,
 // and gives its version when it's fine.
 export function checkTypeScript(folder: string): string {
-  const fix = `Run pnpm add -D typescript@${requiredTypeScript}.`
+  const fix = `Run pnpm add -D typescript@${requiredTypeScript}${thenDev}`
   const needs = `The module compiler needs TypeScript ${requiredTypeScript}`
   const find = (from: string) => createRequire(from).resolve('typescript/package.json')
   return checkInstalled(folder, find, requiredTypeScript, needs, fix)
@@ -50,7 +54,7 @@ export function checkTypeScript(folder: string): string {
 // The same for Vite, whose private behaviour some of the build's guards rest on, so another one
 // could let through what they refuse and say nothing.
 export function checkVite(folder: string): string {
-  const fix = `Run pnpm add -D vite@${requiredVite}.`
+  const fix = `Run pnpm add -D vite@${requiredVite}${thenDev}`
   // Found as an import finds it, which is how it's loaded. require also looks in NODE_PATH, which
   // pnpm sets for the tools it runs, and could name a copy that isn't the one that loads.
   const find = (from: string) => findPackageJSON('vite', pathToFileURL(from))

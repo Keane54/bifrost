@@ -20,8 +20,8 @@
 //   Bifrost key took comes to the rows view: the scroll keys scroll the rows (RowsScroll), and
 //   each other key goes on to the next responder.
 // - One TimerSlot changes the age texts of the Activity column at the earliest step of the rows.
-//   It stops while the panel is in no window. When the panel comes back, the texts show the time
-//   of now and the timer starts again.
+//   It stops while nobody can see the panel (Sight). When the panel comes back, the texts show the
+//   time of now and the timer starts again.
 // - The panel gives a new TableInput at each change of a value that the table shows. A value
 //   equal to the last one does nothing, so the table does no work when nothing changes.
 // - After the rows of the tab come the Starting rows of the New session starts (StartingSession).
@@ -49,7 +49,12 @@ package struct TableInput: Equatable, Sendable {
     package var listHasRows: Bool
     // True until the session list has loaded.
     package var listStarts: Bool
+    // The selected row, or nil while a line above the table is selected (spot).
     package var selected: String?
+    package var spot: OverviewSpot?
+    // What stands above the header, and the sessions there whose events show.
+    package var top: OverviewTop
+    package var openRecent: Set<String>
     package var openChats: Set<SessionID>
     package var rowFlash: Bool
     // The icon of the app that shows each row that has one, by row ID.
@@ -70,7 +75,10 @@ package struct TableInput: Equatable, Sendable {
         starting = model.startingRows
         listHasRows = !all.isEmpty
         listStarts = model.sessions.status == .starting
-        selected = model.selection.selectedId
+        top = model.top
+        spot = model.spot
+        selected = spot == nil ? model.selection.selectedId : nil
+        openRecent = model.openRecent
         openChats = model.openChats
         rowFlash = model.rowFlash
         appIcons = model.appIcons(rows)
@@ -95,19 +103,23 @@ package final class OverviewRowsView: NSView, NSTableViewDataSource, NSTableView
     // the filters of the tab show.
     package static let looking = "Looking for your sessions…"
     package static let noSessions = "No sessions."
-    package static let noMatch = "No sessions match the filters of this tab."
+    package static let noMatch = "No matching sessions."
     private static let rowViewID = NSUserInterfaceItemIdentifier("overview-row")
 
     package let panel: PanelID
     private let model: OverviewModel
     // The key filter of the window, for the hold keys of a row click (D8).
     private let filter: () -> WindowKeyFilter?
-    package let scrollView = NSScrollView()
+    package let scrollView = OverviewScrollView()
+    package let topView: OverviewTopView
     package let table = OverviewTable()
     package let header = OverviewHeaderView()
     package let emptyText = PassiveLabel(labelWithString: "")
     package private(set) var input: TableInput?
     private let ageTimer: TimerSlot
+    private lazy var sight = Sight(of: self) { [weak self] seen in
+        if seen { self?.ageTick() } else { self?.ageTimer.stop() }
+    }
     // The row under the pointer, and the row with the primary button down, by row ID.
     private var hoveredRow: String?
     private var pressedRow: String?
@@ -120,6 +132,10 @@ package final class OverviewRowsView: NSView, NSTableViewDataSource, NSTableView
         self.model = model
         self.filter = filter
         ageTimer = TimerSlot(clock: model.clock)
+        topView = OverviewTopView(
+            actions: OverviewTopActions(
+                select: { model.select($0) }, open: { model.open($0) },
+                toggle: { model.toggleRecent($0) }, dismissAll: { model.dismissAll() }))
         super.init(frame: .zero)
         identifier = FocusMark.overviewRows(panel)
         table.rows = self
@@ -136,6 +152,7 @@ package final class OverviewRowsView: NSView, NSTableViewDataSource, NSTableView
         scrollView.drawsBackground = false
         scrollView.contentView.drawsBackground = false
         scrollView.borderType = .noBorder
+        scrollView.addTop(topView)
         addSubview(scrollView)
         emptyText.textColor = ThemeTokens.textDim.nsColor
         emptyText.isHidden = true
@@ -162,6 +179,19 @@ package final class OverviewRowsView: NSView, NSTableViewDataSource, NSTableView
         scroll(move)
     }
 
+    // Tells the line at the bottom whether the keys act on these rows.
+    var onFocus: (Bool) -> Void = { _ in }
+
+    override package func becomeFirstResponder() -> Bool {
+        onFocus(true)
+        return super.becomeFirstResponder()
+    }
+
+    override package func resignFirstResponder() -> Bool {
+        onFocus(false)
+        return super.resignFirstResponder()
+    }
+
     // Make the rows view the first responder, so the Bifrost keys act on this Overview.
     package func focus() {
         guard let window, window.firstResponder !== self else { return }
@@ -170,13 +200,16 @@ package final class OverviewRowsView: NSView, NSTableViewDataSource, NSTableView
 
     override package func layout() {
         super.layout()
-        scrollView.frame = bounds
+        if scrollView.frame != bounds {
+            scrollView.frame = bounds
+            showTop()
+        }
         guard let metrics = input?.metrics else { return }
         let padding = metrics.points(8)
         let height = emptyText.intrinsicContentSize.height
         emptyText.frame = NSRect(
             x: padding,
-            y: metrics.points(OverviewSizes.headerHeight) + metrics.points(2),
+            y: scrollView.topHeight + metrics.points(OverviewSizes.headerHeight + 2),
             width: max(0, bounds.width - 2 * padding), height: height)
     }
 
@@ -191,10 +224,19 @@ package final class OverviewRowsView: NSView, NSTableViewDataSource, NSTableView
         header.stop()
     }
 
-    // The panel is in a window again: the age texts show the time of now, and the age timer
-    // starts again.
-    package func resume() {
-        ageTick()
+    override package func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        sight.followWindow()
+    }
+
+    override package func viewDidHide() {
+        super.viewDidHide()
+        sight.look()
+    }
+
+    override package func viewDidUnhide() {
+        super.viewDidUnhide()
+        sight.look()
     }
 
     // MARK: - The values
@@ -225,21 +267,40 @@ package final class OverviewRowsView: NSView, NSTableViewDataSource, NSTableView
         if let added = new.starting.last,
             old?.starting.contains(where: { $0.id == added.id }) != true
         {
-            table.scrollRowToVisible(new.rows.count + new.starting.count - 1)
+            scrollView.show(row: new.rows.count + new.starting.count - 1)
         }
         table.showSelection(new.selected, in: new.rows)
         hoveredRow = pointerRow()
         refreshRowLooks()
-        if new.selected != old?.selected, let selected = new.selected,
+        if old?.top != new.top || old?.spot != new.spot || old?.openRecent != new.openRecent
+            || scaleChanged
+        {
+            showTop()
+        }
+        // Only a selection that moved scrolls. What arrives never does.
+        if new.spot != old?.spot, let spot = new.spot {
+            if let place = topView.place(of: spot) {
+                scrollView.show(top: place, isFirst: spot == new.top.spots.first)
+            }
+        } else if new.selected != old?.selected, let selected = new.selected,
             let index = new.rows.firstIndex(where: { $0.sessionId == selected })
         {
-            table.scrollRowToVisible(index)
+            scrollView.show(row: index)
         }
         emptyText.isHidden = !new.rows.isEmpty || !new.starting.isEmpty
         emptyText.stringValue =
             new.listHasRows ? Self.noMatch : new.listStarts ? Self.looking : Self.noSessions
         needsLayout = true
         scheduleAge()
+    }
+
+    // Draw the lines above the header again, with the ages of now.
+    private func showTop() {
+        guard let input else { return }
+        let items = OverviewTopItem.items(
+            input.top, spot: input.spot, open: input.openRecent, now: model.nowMilliseconds)
+        scrollView.setTopHeight(
+            topView.show(items, width: scrollView.shownWidth, metrics: input.metrics))
     }
 
     private func applyMetrics(_ metrics: CanvasMetrics) {
@@ -287,27 +348,44 @@ package final class OverviewRowsView: NSView, NSTableViewDataSource, NSTableView
 
     // MARK: - The age texts
 
-    // Start the age timer at the earliest step of the rows. With no Activity column, or with no
-    // rows, no timer runs.
+    // Start the age timer at the earliest step of a text with a time: the Activity column, the
+    // State column, which counts minutes, and the lines above the header. With none, it stops.
     private func scheduleAge() {
-        guard let input, input.columns.contains(.activity), window != nil else {
+        guard let input, sight.isSeen else {
             ageTimer.stop()
             return
         }
         let now = model.nowMilliseconds
-        guard
-            let step = input.rows.map({ TimeText.ageStep(since: $0.lastActivity, now: now) }).min()
-        else {
+        var steps: [Duration] = []
+        if input.columns.contains(.activity) {
+            steps = input.rows.map { TimeText.ageStep(since: $0.lastActivity, now: now) }
+        }
+        if input.columns.contains(.state) {
+            steps += input.rows.compactMap { CellContent.stateStart($0) }
+                .map { Self.minuteStep(since: $0, now: now) }
+        }
+        steps += input.top.asks.compactMap(\.since).map { Self.minuteStep(since: $0, now: now) }
+        guard let step = steps.min() else {
             ageTimer.stop()
             return
         }
         ageTimer.start(after: step) { [weak self] in self?.ageTick() }
     }
 
+    // The time until the next whole minute since then.
+    static func minuteStep(since: Int, now: Int) -> Duration {
+        .milliseconds(60_000 - max(0, now - since) % 60_000)
+    }
+
     private func ageTick() {
-        guard let input, let column = input.columns.firstIndex(of: .activity) else { return }
+        guard let input else { return }
+        let columns = IndexSet(
+            [.activity, .state].compactMap { (column: OverviewColumn) in
+                input.columns.firstIndex(of: column)
+            })
         table.reloadData(
-            forRowIndexes: IndexSet(integersIn: 0..<input.rows.count), columnIndexes: [column])
+            forRowIndexes: IndexSet(integersIn: 0..<input.rows.count), columnIndexes: columns)
+        showTop()
         scheduleAge()
     }
 

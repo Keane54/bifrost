@@ -38,7 +38,7 @@ extension SettingsModel {
         return value
     }
 
-    // What isn't on its default, in the order of the pages, for the list at the foot of the
+    // Changed settings, in the order of the pages, for the list at the foot of the
     // sidebar. A row that can't do anything yet is left out, as in change(of:). kept: the rows that
     // stay in the list, also once they're back on their default.
     package func changes(keeping kept: Set<SettingsEntry.Lead> = []) -> [SettingsEntry] {
@@ -71,7 +71,10 @@ extension SettingsModel {
     func revealProblem() {
         let rows = SettingsPage.allCases.lazy.flatMap(SettingsTable.rows)
         guard let row = rows.first(where: { problem(of: $0) != nil }) else { return }
-        navigator.reveal(row)
+        // A module's cap is folded under the module, and its field has the module's ID.
+        let hasCaps = row == .modules(.installed) || row == .modules(.developerMode)
+        let item = hasCaps ? row.ids.compactMap(refusedField).first : nil
+        navigator.reveal(row, item: item)
     }
 
     // A module's permissions and jobs are folded under it, and what a link was after may be there.

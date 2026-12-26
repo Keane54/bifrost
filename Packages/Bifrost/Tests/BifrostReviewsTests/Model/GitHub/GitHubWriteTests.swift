@@ -11,13 +11,13 @@ import Testing
 
 private let head = "f7698d38614ba22b41f996fab73124361d2fe389"
 
-// The 12 mutations that Bifrost may send. Only the Merge button's write merges a PR and only Update
+// The 11 mutations that Bifrost may send. Only the Merge button's write merges a PR and only Update
 // branch's updates one, each with the click of the user. So do Ready for review and the edit or
 // the delete of a comment of your own.
 private let allowed: Set<String> = [
     "addPullRequestReviewThreadReply", "resolveReviewThread", "addComment", "requestReviews",
-    "createCommitOnBranch", "addPullRequestReview", "deletePullRequestReview", "mergePullRequest",
-    "updatePullRequestBranch", "markPullRequestReadyForReview", "updatePullRequestReviewComment",
+    "createCommitOnBranch", "addPullRequestReview", "mergePullRequest", "updatePullRequestBranch",
+    "markPullRequestReadyForReview", "updatePullRequestReviewComment",
     "deletePullRequestReviewComment",
 ]
 
@@ -32,7 +32,7 @@ private let never: Set<String> = [
     "convertPullRequestToDraft", "requestReviewsByLogin",
     "createRef", "updateRef", "deleteRef",
     "addPullRequestReviewThread", "addPullRequestReviewComment", "updatePullRequestReview",
-    "submitPullRequestReview",
+    "submitPullRequestReview", "deletePullRequestReview",
 ]
 
 private func node(_ text: String) throws -> NodeID { try #require(NodeID(text)) }
@@ -69,7 +69,6 @@ private func samples() throws -> [GitHubWrite] {
         .requestReviews(pr: try node("PR_1"), users: [try node("U_1"), try node("U_2")]),
         .createSignedCommit(try signedCommit()),
         .approveCommit(pr: try node("PR_1"), commit: try commit(), click: click),
-        .discardDraft(review: try node("PRR_1"), click: click),
         .reviewCommit(
             pr: try node("PR_1"), commit: try commit(), event: .approve, body: "Summary.",
             threads: [comment], click: click),
@@ -79,7 +78,7 @@ private func samples() throws -> [GitHubWrite] {
         .reviewCommit(
             pr: try node("PR_1"), commit: try commit(), event: .requestChanges, body: "Summary.",
             threads: [], click: click),
-        .rerunFailedJobs(try repo(), try #require(RunID(55)), consent: try consent()),
+        .rerunFailedJobs(try repo(), try #require(RunID(55)), by: .setting(try consent())),
         .mergePR(pr: try node("PR_1"), head: try commit(), method: .squash, click: click),
         .updateBranch(pr: try node("PR_1"), head: try commit(), click: click),
         .readyForReview(pr: try node("PR_1"), click: click),
@@ -98,7 +97,6 @@ private func caseName(_ write: GitHubWrite) -> String {
     case .requestReviews: "requestReviews"
     case .createSignedCommit: "createSignedCommit"
     case .approveCommit: "approveCommit"
-    case .discardDraft: "discardDraft"
     case .reviewCommit: "reviewCommit"
     case .rerunFailedJobs: "rerunFailedJobs"
     case .mergePR: "mergePR"
@@ -176,56 +174,56 @@ struct GitHubWriteTests {
                 case .updateBranch, .readyForReview: ("PullRequest", true)
                 case .reviewCommit(_, _, let event, _, _, _): ("PullRequest", event == .comment)
                 case .addPRComment, .requestReviews, .createSignedCommit, .approveCommit,
-                    .discardDraft, .rerunFailedJobs, .mergePR:
+                    .rerunFailedJobs, .mergePR:
                     ("PullRequest", false)
                 }
             for number in [8, 7] {
                 let answer = TrialAnswer(type: type).with("number", .int(number))
                 try put(answer.text, "fake-trial-target.json")
                 let isSent = (try? await gh.write(write)) != nil
-                #expect(isSent == (isAllowed && number == 7), "\(caseName(write)) to \(number)")
+                expectEqual(isSent, (isAllowed && number == 7), "\(caseName(write)) to \(number)")
             }
             if isAllowed { arrived.append(String(decoding: write.input, as: UTF8.self)) }
         }
         let kept = try String(contentsOfFile: home.appending("gh-writes.jsonl"), encoding: .utf8)
-        #expect(arrived.count == 7)
-        #expect(
-            kept.split(separator: "\n").map(String.init)
-                == arrived.map {
-                    #"{"args":["api","graphql","--input","-"],"input":"# + $0 + "}"
-                })
+        expectEqual(arrived.count, 7)
+        expectEqual(
+            kept.split(separator: "\n").map(String.init),
+            arrived.map {
+                #"{"args":["api","graphql","--input","-"],"input":"# + $0 + "}"
+            })
     }
 
     @Test func eachWriteNamesOnlyItsOwnMutation() throws {
         let writes = try samples()
-        #expect(Set(writes.map(caseName)).count == 14)
+        expectEqual(Set(writes.map(caseName)).count, 13)
         for write in writes {
             guard let mutation = write.mutation else {
-                #expect(caseName(write) == "rerunFailedJobs")
+                expectEqual(caseName(write), "rerunFailedJobs")
                 #expect(try stdin(write)["query"] == nil)
                 #expect(!write.arguments.contains("graphql"))
                 continue
             }
-            #expect(write.arguments == ["api", "graphql", "--input", "-"])
+            expectEqual(write.arguments, ["api", "graphql", "--input", "-"])
             let words = names(try query(write))
-            #expect(words.filter { $0 == "mutation" }.count == 1, "\(caseName(write))")
+            expectEqual(words.filter { $0 == "mutation" }.count, 1, "\(caseName(write))")
             let named = Set(words).intersection(allowed.union(never))
-            #expect(named == [mutation], "\(caseName(write))")
+            expectEqual(named, [mutation], "\(caseName(write))")
         }
-        #expect(Set(writes.compactMap(\.mutation)) == allowed)
+        expectEqual(Set(writes.compactMap(\.mutation)), allowed)
     }
 
     // Each names one node and nothing else that GitHub could change.
     @Test func theSmallChangesNameOneThing() throws {
         let click = UserClick()
         let ready = GitHubWrite.readyForReview(pr: try node("PR_1"), click: click)
-        #expect(try variables(ready) == ["pr": "PR_1"])
+        try expectEqual(variables(ready), ["pr": "PR_1"])
         #expect(try query(ready).contains("(input: { pullRequestId: $pr })"))
         let edit = GitHubWrite.editComment(try node("PRRC_1"), body: "\"Hi\"\n", click: click)
-        #expect(try variables(edit) == ["comment": "PRRC_1", "body": "\"Hi\"\n"])
+        try expectEqual(variables(edit), ["comment": "PRRC_1", "body": "\"Hi\"\n"])
         #expect(try query(edit).contains("pullRequestReviewCommentId: $comment, body: $body"))
         let delete = GitHubWrite.deleteComment(try node("PRRC_1"), click: click)
-        #expect(try variables(delete) == ["comment": "PRRC_1"])
+        try expectEqual(variables(delete), ["comment": "PRRC_1"])
         #expect(try query(delete).contains("(input: { id: $comment })"))
     }
 
@@ -236,14 +234,16 @@ struct GitHubWriteTests {
         #expect(state.ciConsent(false) == nil)
         #expect(state.ciConsent(true) != nil)
         let write = GitHubWrite.rerunFailedJobs(
-            try repo(), try #require(RunID(55)), consent: try #require(state.ciConsent(true)))
+            try repo(), try #require(RunID(55)),
+            by: .setting(try #require(state.ciConsent(true))))
         #expect(write.mutation == nil)
-        #expect(
-            write.arguments == [
+        expectEqual(
+            write.arguments,
+            [
                 "api", "--method", "POST", "repos/Owner-A/Repo-A/actions/runs/55/rerun-failed-jobs",
                 "--input", "-",
             ])
-        #expect(write.input == Data("{}".utf8))
+        expectEqual(write.input, Data("{}".utf8))
     }
 
     // Only the merge of the Merge button merges, and no write dismisses, unresolves or closes.
@@ -254,22 +254,22 @@ struct GitHubWriteTests {
             let found = Set(names(text)).intersection(never.union(["DISMISS", "merge", "force"]))
             #expect(found.isEmpty, "\(caseName(write)): \(found)")
             let merges = names(text).contains("mergePullRequest")
-            #expect(merges == (caseName(write) == "mergePR"), "\(caseName(write))")
+            expectEqual(merges, (caseName(write) == "mergePR"), "\(caseName(write))")
         }
     }
 
     // The merge sends the method the user chose and the head the row showed, which GitHub must
-    // still have, so a PR that moved isn't merged. It leaves the headline and the body to GitHub's
-    // default message, and asks for nothing that deletes the branch.
+    // still have, so a PR that moved isn't merged. With no message it leaves the headline and the
+    // body to GitHub, and it asks for nothing that deletes the branch.
     @Test func theMergeExpectsTheHeadAndKeepsGitHubsMessage() throws {
         for method in MergeMethod.allCases {
             let write = GitHubWrite.mergePR(
                 pr: try node("PR_1"), head: try commit(), method: method, click: UserClick())
-            #expect(write.mutation == "mergePullRequest")
-            #expect(write.arguments == ["api", "graphql", "--input", "-"])
-            #expect(
-                try variables(write)
-                    == ["pr": "PR_1", "head": .string(head), "method": .string(method.rawValue)])
+            expectEqual(write.mutation, "mergePullRequest")
+            expectEqual(write.arguments, ["api", "graphql", "--input", "-"])
+            try expectEqual(
+                variables(write),
+                ["pr": "PR_1", "head": .string(head), "method": .string(method.rawValue)])
             let text = try query(write)
             #expect(text.contains("pullRequestId: $pr") && text.contains("expectedHeadOid: $head"))
             #expect(text.contains("mergeMethod: $method"))
@@ -277,7 +277,33 @@ struct GitHubWriteTests {
             #expect(words.isDisjoint(with: ["commitHeadline", "commitBody", "deleteRef"]))
             #expect(!words.contains(method.rawValue))
         }
-        #expect(MergeMethod.allCases.map(\.rawValue) == ["MERGE", "SQUASH", "REBASE"])
+        expectEqual(MergeMethod.allCases.map(\.rawValue), ["MERGE", "SQUASH", "REBASE"])
+    }
+
+    // Only what the user changed goes along, as it is, and an empty description is one too. What
+    // they typed is never in the text of the mutation.
+    @Test func theMergeSendsOnlyTheWordsItWasGiven() throws {
+        let title = "Say \"hi\" (#12)"
+        for (message, given) in [
+            (MergeMessage(title: title), ["title": title]),
+            (MergeMessage(body: ""), ["body": ""]),
+            (MergeMessage(title: title, body: "1\n\n2"), ["title": title, "body": "1\n\n2"]),
+        ] {
+            let write = GitHubWrite.mergePR(
+                pr: try node("PR_1"), head: try commit(), method: .squash, message: message,
+                click: UserClick())
+            var all: [String: JSONValue] = [
+                "pr": "PR_1", "head": .string(head), "method": "SQUASH",
+            ]
+            all.merge(given.mapValues(JSONValue.string)) { $1 }
+            try expectEqual(variables(write), all)
+            let text = try query(write)
+            expectEqual(text.contains("commitHeadline: $title"), given["title"] != nil)
+            expectEqual(text.contains("$title: String!"), given["title"] != nil)
+            expectEqual(text.contains("commitBody: $body"), given["body"] != nil)
+            expectEqual(text.contains("$body: String!"), given["body"] != nil)
+            #expect(!text.contains("hi") && text.contains("expectedHeadOid: $head"))
+        }
     }
 
     // Update branch sends the head that was on the screen, and the text itself says it's a merge.
@@ -285,7 +311,7 @@ struct GitHubWriteTests {
     @Test func theUpdateIsAlwaysAMergeOfTheHeadOnTheScreen() throws {
         let write = GitHubWrite.updateBranch(
             pr: try node("PR_1"), head: try commit(), click: UserClick())
-        #expect(try variables(write) == ["pr": "PR_1", "head": .string(head)])
+        try expectEqual(variables(write), ["pr": "PR_1", "head": .string(head)])
         let text = try query(write)
         #expect(text.contains("expectedHeadOid: $head, updateMethod: MERGE\n"))
         #expect(!text.uppercased().contains("REBASE"))
@@ -296,7 +322,7 @@ struct GitHubWriteTests {
     @Test func noWriteLeavesAPendingReview() throws {
         for write in try samples() where try stdin(write)["query"] != nil {
             let text = try query(write)
-            #expect(text.contains("addPullRequestReview(") == text.contains("event: "))
+            expectEqual(text.contains("addPullRequestReview("), text.contains("event: "))
         }
     }
 
@@ -311,8 +337,8 @@ struct GitHubWriteTests {
             #expect(!text.contains("$event"))
             #expect(try variables(write)["event"] == nil)
         }
-        #expect(
-            try variables(approvals[0]) == ["pr": "PR_1", "commit": .string(head)])
+        try expectEqual(
+            variables(approvals[0]), ["pr": "PR_1", "commit": .string(head)])
     }
 
     // A review of the reviewed commit fixes its event in the text of its one mutation. No
@@ -325,19 +351,19 @@ struct GitHubWriteTests {
             let write = GitHubWrite.reviewCommit(
                 pr: try node("PR_1"), commit: try commit(), event: event, body: "Summary.",
                 threads: [comment], click: UserClick())
-            #expect(write.mutation == "addPullRequestReview")
-            #expect(write.arguments == ["api", "graphql", "--input", "-"])
+            expectEqual(write.mutation, "addPullRequestReview")
+            expectEqual(write.arguments, ["api", "graphql", "--input", "-"])
             let text = try query(write)
             let used = Set(names(text)).intersection(["APPROVE", "COMMENT", "REQUEST_CHANGES"])
-            #expect(used == [word])
+            expectEqual(used, [word])
             #expect(text.contains("event: \(word)"))
             let named = Set(names(text)).intersection(allowed.union(never))
-            #expect(named == ["addPullRequestReview"])
+            expectEqual(named, ["addPullRequestReview"])
             #expect(!text.contains("$event"))
             #expect(try variables(write)["event"] == nil)
         }
-        #expect(ReviewEvent(DraftEvent.comment) == .comment)
-        #expect(ReviewEvent(DraftEvent.requestChanges) == .requestChanges)
+        expectEqual(ReviewEvent(DraftEvent.comment), .comment)
+        expectEqual(ReviewEvent(DraftEvent.requestChanges), .requestChanges)
     }
 
     // The review sends a review text and line comments only when it has them. A range comment
@@ -346,14 +372,15 @@ struct GitHubWriteTests {
         let bare = GitHubWrite.reviewCommit(
             pr: try node("PR_1"), commit: try commit(), event: .approve, body: " \n ",
             threads: [], click: UserClick())
-        #expect(try variables(bare) == ["pr": "PR_1", "commit": .string(head)])
+        try expectEqual(variables(bare), ["pr": "PR_1", "commit": .string(head)])
         let range = DraftComment(
             path: "src/b.swift", line: 12, side: .left, startLine: 10, body: "A range.")
         let full = GitHubWrite.reviewCommit(
             pr: try node("PR_1"), commit: try commit(), event: .comment, body: "Summary.",
             threads: [range, comment], click: UserClick())
-        #expect(
-            try variables(full) == [
+        try expectEqual(
+            variables(full),
+            [
                 "pr": "PR_1", "commit": .string(head), "body": "Summary.",
                 "threads": [
                     [
@@ -385,24 +412,26 @@ struct GitHubWriteTests {
             #expect(text.contains("pullRequestReview { id state submittedAt }"), "\(text)")
             let answer = DraftAnswers.written(
                 write, state: "APPROVED", submittedAt: "2026-12-14T10:00:05Z")
-            #expect(write.submittedAt(answer) == Date(timeIntervalSince1970: 1_797_242_405))
+            expectEqual(write.submittedAt(answer), Date(timeIntervalSince1970: 1_797_242_405))
             #expect(write.submittedAt(DraftAnswers.written(write, state: "APPROVED")) == nil)
         }
     }
 
     @Test func theSignedCommitExpectsTheHeadOfTheRound() throws {
         let write = GitHubWrite.createSignedCommit(try signedCommit())
-        #expect(write.mutation == "createCommitOnBranch")
+        expectEqual(write.mutation, "createCommitOnBranch")
         let input = try #require(try variables(write)["input"]?.object)
-        #expect(input["expectedHeadOid"] == .string(head))
-        #expect(
-            input["branch"] == [
+        expectEqual(input["expectedHeadOid"], .string(head))
+        expectEqual(
+            input["branch"],
+            [
                 "repositoryNameWithOwner": "Owner-A/Repo-A", "branchName": "fix/thing",
             ])
-        #expect(input["message"] == ["headline": "Fix the thing", "body": "The body."])
+        expectEqual(input["message"], ["headline": "Fix the thing", "body": "The body."])
         let encoded = Data("let a = 1\n".utf8).base64EncodedString()
-        #expect(
-            input["fileChanges"] == [
+        expectEqual(
+            input["fileChanges"],
+            [
                 "additions": [["path": "src/a.swift", "contents": .string(encoded)]],
                 "deletions": [["path": "old.txt"]],
             ])
@@ -412,11 +441,10 @@ struct GitHubWriteTests {
     // the GraphQL input that GitHub documents.
     @Test func eachValueGoesInAVariable() throws {
         let writes = try samples()
-        #expect(try variables(writes[0]) == ["thread": "PRRT_1", "body": "Fixed by f7698d3"])
-        #expect(try variables(writes[1]) == ["thread": "PRRT_1"])
-        #expect(try variables(writes[2]) == ["subject": "PR_1", "body": "> A request\n\nDone."])
-        #expect(try variables(writes[3]) == ["pr": "PR_1", "users": ["U_1", "U_2"]])
+        try expectEqual(variables(writes[0]), ["thread": "PRRT_1", "body": "Fixed by f7698d3"])
+        try expectEqual(variables(writes[1]), ["thread": "PRRT_1"])
+        try expectEqual(variables(writes[2]), ["subject": "PR_1", "body": "> A request\n\nDone."])
+        try expectEqual(variables(writes[3]), ["pr": "PR_1", "users": ["U_1", "U_2"]])
         #expect(try query(writes[3]).contains("union: true"))
-        #expect(try variables(writes[6]) == ["review": "PRR_1"])
     }
 }

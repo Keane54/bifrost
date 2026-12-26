@@ -123,24 +123,24 @@ struct ModuleCallGrantTests {
         for (name, call) in try calls() {
             let one = Always()
             let switches = Switches()
-            #expect(ModuleCall.permission(forName: name) == .some(call.permission), "\(name)")
+            expectEqual(ModuleCall.permission(forName: name), .some(call.permission), "\(name)")
             if let permission = call.permission {
                 needing += 1
                 switches.granted.remove(permission)
                 let refused = await call.serve(with: services(one), module: switches.module)
-                #expect(refused == .failure(.notAllowed), "\(name)")
+                expectEqual(refused, .failure(.notAllowed), "\(name)")
             } else {
                 switches.granted = []
                 let answer = await call.serve(with: services(one), module: switches.module)
                 #expect((try? answer.get()) != nil, "\(name)")
             }
-            #expect(one.calls == (call.permission == nil ? 1 : 0), "\(name)")
+            expectEqual(one.calls, (call.permission == nil ? 1 : 0), "\(name)")
 
             switches.granted = Set(ModulePermission.allCases)
             switches.isOn = false
             let off = await call.serve(with: services(one), module: switches.module)
-            #expect(off == .failure(.moduleOff), "\(name)")
-            #expect(one.calls == (call.permission == nil ? 1 : 0), "\(name)")
+            expectEqual(off, .failure(.moduleOff), "\(name)")
+            expectEqual(one.calls, (call.permission == nil ? 1 : 0), "\(name)")
         }
         #expect(needing >= 10)
     }
@@ -156,13 +156,13 @@ struct ModuleCallGrantTests {
                     if goesOff { switches.isOn = false } else { switches.granted = [] }
                 }
                 let answer = await call.serve(with: services(one), module: switches.module)
-                #expect(one.calls == 1, "\(name)")
+                expectEqual(one.calls, 1, "\(name)")
                 if silent.contains(name) {
-                    #expect(answer == .success(.null), "\(name)")
+                    expectEqual(answer, .success(.null), "\(name)")
                 } else if call.permission == nil {
-                    #expect(answer == .success(.string("kept")), "\(name)")
+                    expectEqual(answer, .success(.string("kept")), "\(name)")
                 } else {
-                    #expect(answer == .failure(goesOff ? .moduleOff : .notAllowed), "\(name)")
+                    expectEqual(answer, .failure(goesOff ? .moduleOff : .notAllowed), "\(name)")
                 }
             }
         }
@@ -175,14 +175,14 @@ struct ModuleCallGrantTests {
         let services = CapabilityServices(
             storage: each[0], notify: each[1], bifrostData: each[2], jobs: each[3],
             discuss: each[4], slack: each[5], links: each[6])
-        #expect(services.all.map(ObjectIdentifier.init) == each.map(ObjectIdentifier.init))
-        #expect(Mirror(reflecting: services).children.count == each.count)
+        expectEqual(services.all.map(ObjectIdentifier.init), each.map(ObjectIdentifier.init))
+        expectEqual(Mirror(reflecting: services).children.count, each.count)
 
         let file = try Repo.root().appending(path: "modules/protocol/core.json")
         let core = try JSONDecoder().decode(CoreList.self, from: Data(contentsOf: file))
         let served = core.capabilities.filter { $0 != "ui" }
         let fields = Mirror(reflecting: services).children.compactMap(\.label)
-        #expect(fields == served.map(camel))
+        expectEqual(fields, served.map(camel))
 
         for service in services.all {
             service.runEnded(module: "demo")
@@ -192,7 +192,7 @@ struct ModuleCallGrantTests {
             await service.flush()
         }
         for one in each {
-            #expect(one.heard == ["ended", "revoked", "forgotten", "stopped", "flushed"])
+            expectEqual(one.heard, ["ended", "revoked", "forgotten", "stopped", "flushed"])
         }
     }
 

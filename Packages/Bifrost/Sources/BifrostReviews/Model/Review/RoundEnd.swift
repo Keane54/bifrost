@@ -9,8 +9,10 @@
 //    goneGrace, as after a quit of Bifrost during the turn. A missing row with no result went by
 //    itself, and that isn't a timeout, however long Bifrost was closed. Else a timeout.
 // 3. A missing row for goneGrace: the session went.
-// 4. A working row waits.
-// 5. An idle row with a ready result: the turn ended, at once.
+// 4. A working row waits, and so does a row whose agents still work.
+// 5. An idle row with a ready result: the turn ended, at once. Also when a command that the session
+//    left running is still there, as that can be a server that never ends. With no ready result
+//    such a row waits like a working one: the command can wake the session to finish its work.
 // 6. An idle row that worked, with no ready result, for settle: the turn ended with no result.
 //    The settle time stands in for a signal that does not exist: Claude Code gives no "turn
 //    ended" event, and the registry samples the rows each 2 s, so an idle sample can come
@@ -21,7 +23,10 @@
 
 // What the session row shows for the rule.
 package enum SessionSignal: Sendable, Equatable {
+    // The session or one of its agents.
     case working
+    // The turn has ended, and only a command that it left running is still there.
+    case command
     // The red box of a prompt.
     case prompt
     // Idle, parked, a yellow box or an error box.
@@ -84,8 +89,9 @@ package enum RoundEnd {
             let gone = input.rowsSince + goneGrace
             return input.now >= gone ? .gone : .wait(next: min(gone, deadline))
         }
-        guard row == .idle else { return .wait(next: deadline) }
+        guard row == .idle || row == .command else { return .wait(next: deadline) }
         if input.resultReady { return .ended }
+        guard row == .idle else { return .wait(next: deadline) }
         guard let idleSince = input.idleSince else { return .wait(next: deadline) }
         // With no ready result: the settle time after work, else the time with no start. A
         // result that lands checks the rule again.

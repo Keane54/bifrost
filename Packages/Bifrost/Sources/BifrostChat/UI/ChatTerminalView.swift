@@ -3,7 +3,6 @@ import AppKit
 import BifrostKeyboard
 import BifrostLook
 import BifrostSessions
-import BifrostSettings
 import SwiftTerm
 
 // The renderer of the chat terminals: Metal (user decision, 2026-11-14), or Core Graphics. Core
@@ -174,7 +173,17 @@ package final class ChatTerminalView: TerminalView, ChatKeyTarget, TerminalViewD
     // The view went into a window or left it. Metal starts only in a window.
     package override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        let name = NSWindow.didChangeOcclusionStateNotification
+        NotificationCenter.default.removeObserver(self, name: name, object: nil)
+        if let window {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(occlusionChanged), name: name, object: window)
+        }
         chat?.windowChanged()
+    }
+
+    @objc private func occlusionChanged() {
+        chat?.occlusionChanged()
     }
 
     // MARK: - The scroll bar
@@ -224,7 +233,10 @@ package final class ChatTerminalView: TerminalView, ChatKeyTarget, TerminalViewD
         chat?.gridChanged()
     }
 
-    package func setTerminalTitle(source: TerminalView, title: String) {}
+    // The title says when the agent view opens.
+    package func setTerminalTitle(source: TerminalView, title: String) {
+        chat?.titleChanged(title)
+    }
 
     package func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
 

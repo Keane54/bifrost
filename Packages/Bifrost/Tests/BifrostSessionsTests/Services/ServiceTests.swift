@@ -229,18 +229,18 @@ struct RegistryPollTests {
     @Test func theNextActivePollStartsOneIntervalAfterTheEndOfThePollBefore() async {
         let h = RegistryHarness()
         await h.start()
-        #expect(h.deps.activeCalls == [0])
+        expectEqual(h.deps.activeCalls, [0])
         await h.run(for: .seconds(2))
-        #expect(h.deps.activeCalls == [0, 2000])
+        expectEqual(h.deps.activeCalls, [0, 2000])
         // The third poll runs from 4000 ms to 5000 ms.
         h.deps.held = [.active]
         await h.run(for: .seconds(3))
-        #expect(h.deps.activeCalls == [0, 2000, 4000])
+        expectEqual(h.deps.activeCalls, [0, 2000, 4000])
         await h.release(.active)
         await h.run(for: .seconds(1))
-        #expect(h.deps.activeCalls.count == 3)
+        expectEqual(h.deps.activeCalls.count, 3)
         await h.run(for: .seconds(1))
-        #expect(h.deps.activeCalls == [0, 2000, 4000, 7000])
+        expectEqual(h.deps.activeCalls, [0, 2000, 4000, 7000])
     }
 
     // Each run of claude agents takes the next turn, and only an active list that the registry
@@ -262,8 +262,8 @@ struct RegistryPollTests {
         let h = RegistryHarness()
         await h.start()
         await h.run(for: .seconds(60))
-        #expect(h.deps.allCalls == [0, 30_000, 60_000])
-        #expect(h.deps.mostLists == 1)
+        expectEqual(h.deps.allCalls, [0, 30_000, 60_000])
+        expectEqual(h.deps.mostLists, 1)
     }
 
     // The sample time of an active poll is the time when its run starts, after the wait for the
@@ -276,13 +276,13 @@ struct RegistryPollTests {
             $0.held = [.all]
         }
         await h.start()
-        #expect(h.service.rows.first?.alert.since == epoch)
+        expectEqual(h.service.rows.first?.alert.since, epoch)
         await h.run(for: .seconds(5))
-        #expect(h.deps.activeCalls == [0])
+        expectEqual(h.deps.activeCalls, [0])
         await h.release(.all)
-        #expect(h.deps.activeCalls == [0, 5000])
-        #expect(h.deps.mostLists == 1)
-        #expect(h.service.rows.first?.lastActivity == epoch + 5000)
+        expectEqual(h.deps.activeCalls, [0, 5000])
+        expectEqual(h.deps.mostLists, 1)
+        expectEqual(h.service.rows.first?.lastActivity, epoch + 5000)
     }
 
     // The full poll, the branches and the tick start when the first active poll ends. The first
@@ -302,7 +302,7 @@ struct RegistryPollTests {
         #expect(!h.service.loaded)
         await h.release(.active)
         #expect(h.deps.allCalls == [5000] && h.deps.branchCalls == ["/p"])
-        #expect(h.service.rows.first?.alert.colour == .red)
+        expectEqual(h.service.rows.first?.alert.colour, .red)
     }
 
     @Test func aFailedActivePollShowsItsErrorAndKeepsTheRows() async {
@@ -319,17 +319,33 @@ struct RegistryPollTests {
         await h.start()
         #expect(h.service.loaded)
         #expect(h.service.error == nil)
-        #expect(h.service.rows.map(\.sessionId) == ["s1"])
+        expectEqual(h.service.rows.map(\.sessionId), ["s1"])
         await h.run(for: .seconds(2))
-        #expect(h.service.error == .commandFailed(detail: "boom"))
-        #expect(h.service.rows.map(\.sessionId) == ["s1"])
+        expectEqual(h.service.error, .commandFailed(detail: "boom"))
+        expectEqual(h.service.rows.map(\.sessionId), ["s1"])
         await h.run(for: .seconds(2))
-        #expect(h.service.error == .commandFailed(detail: "spawn failed"))
-        #expect(h.service.rows.map(\.sessionId) == ["s1"])
+        expectEqual(h.service.error, .commandFailed(detail: "spawn failed"))
+        expectEqual(h.service.rows.map(\.sessionId), ["s1"])
         await h.run(for: .seconds(2))
         #expect(h.service.error == nil)
         await h.run(for: .seconds(30))
-        #expect(h.deps.allCalls.count == 2)
+        expectEqual(h.deps.allCalls.count, 2)
+    }
+
+    // A list with an entry that Bifrost couldn't read can lack a session that runs.
+    @Test func aListThatIsCutShortKeepsTheRowsForOnePoll() async {
+        let h = RegistryHarness {
+            $0.active = { n in
+                n == 1
+                    ? list(bg(), bg(id: "bbbbbbbb", sessionId: "s2"))
+                    : AgentList(entries: [bg()], partial: true)
+            }
+        }
+        await h.start()
+        await h.run(for: .seconds(2))
+        expectEqual(h.service.rows.map(\.sessionId), ["s1", "s2"])
+        await h.run(for: .seconds(2))
+        expectEqual(h.service.rows.map(\.sessionId), ["s1"])
     }
 
     // Each active poll tells the health log its result: ok for a list, failed for a failed list
@@ -350,10 +366,11 @@ struct RegistryPollTests {
         }
         await h.start()
         await h.run(for: .seconds(6))
-        #expect(h.deps.activeCalls.count == 4)
+        expectEqual(h.deps.activeCalls.count, 4)
         await waitUntil { seen.values.count >= 4 }
-        #expect(
-            seen.values == [
+        expectEqual(
+            seen.values,
+            [
                 .poll(.sessions, .ok), .poll(.sessions, .failed), .poll(.sessions, .failed),
                 .poll(.sessions, .ok),
             ])
@@ -366,19 +383,19 @@ struct RegistryPollTests {
         }
         await h.start()
         await h.run(for: .seconds(6))
-        #expect(h.deps.activeCalls.count == 4)
-        #expect(h.service.error == .badJSON(detail: "line 1"))
-        #expect(h.records.log.values == [.agentListFailed(.badJSON(detail: "line 1"))])
+        expectEqual(h.deps.activeCalls.count, 4)
+        expectEqual(h.service.error, .badJSON(detail: "line 1"))
+        expectEqual(h.records.log.values, [.agentListFailed(.badJSON(detail: "line 1"))])
     }
 
     @Test func aFirstPollThatFailsLoadsTheListWithItsError() async {
         let h = RegistryHarness { $0.active = { _ in throw RegistryFailure("spawn failed") } }
         await h.start()
         #expect(h.service.loaded)
-        #expect(h.service.error == .commandFailed(detail: "spawn failed"))
+        expectEqual(h.service.error, .commandFailed(detail: "spawn failed"))
         #expect(h.service.rows.isEmpty)
         await h.run(for: .seconds(2))
-        #expect(h.deps.activeCalls == [0, 2000])
+        expectEqual(h.deps.activeCalls, [0, 2000])
     }
 
     @Test func theListLoadsWhenTheFirstActivePollEnds() async {
@@ -392,7 +409,7 @@ struct RegistryPollTests {
         #expect(!h.service.loaded)
         await h.release(.active)
         #expect(h.service.loaded)
-        #expect(h.service.rows.map { "\($0.model ?? "") \($0.sessionId)" } == ["Opus 5.5 s1"])
+        expectEqual(h.service.rows.map { "\($0.model ?? "") \($0.sessionId)" }, ["Opus 5.5 s1"])
     }
 
     // A prompt line of the mod gives the row its newest prompt of a person (alerts.md, "A
@@ -406,17 +423,52 @@ struct RegistryPollTests {
         await h.start()
         await h.release(.active)
         #expect(h.service.loaded)
-        #expect(h.service.rows.map(\.personPrompt) == [1])
+        expectEqual(h.service.rows.map(\.personPrompt), [1])
+    }
+
+    // What a session does is for the screen only: the events that go on to the Event log don't
+    // have it.
+    @Test func whatASessionDoesStaysOutOfTheEventLog() async throws {
+        let h = await ready()
+        var heard = h.service.events.makeAsyncIterator()
+        let doing = LiveDoing(turn: epoch, tool: ToolRun("npm test", since: epoch))
+        h.service.pushLive(
+            .state(
+                HookEvent(
+                    .userPromptSubmit, "s1", at: epoch, answerEnd: "x", errorMessage: "x",
+                    doing: doing)))
+        expectEqual(h.service.rows.first?.activity.tool?.text, "npm test")
+        let event = try #require(await heard.next())
+        #expect(event.name == .userPromptSubmit && event.doing == nil)
+        #expect(event.answerEnd == nil && event.errorMessage == nil)
+    }
+
+    @Test func theRecentActivityStaysUntilTheUserDismissesIt() async {
+        let h = await ready()
+        h.service.hear(.screenDark)
+        h.service.pushLive(
+            .state(HookEvent(.stop, "s1", at: epoch + 1000, lastAssistantMessage: "Done.")))
+        await h.run(for: .seconds(1860), step: .seconds(60))
+        h.service.hear(.screenOn)
+        expectEqual(h.service.recent?.sessions.map(\.id), ["s1"])
+        expectEqual(h.service.recent?.sessions.first?.events.map(\.text), ["Done."])
+        // A quiet second time away doesn't take the first one's news.
+        h.service.hear(.screenDark)
+        await h.run(for: .seconds(1860), step: .seconds(60))
+        h.service.hear(.screenOn)
+        #expect(h.service.recent != nil)
+        h.service.dismissRecent("s1")
+        #expect(h.service.recent == nil)
     }
 
     @Test func aFailedFullPollKeepsTheLastFullList() async {
         let parked = bg(id: "f7f7f7f7", pid: nil, sessionId: "s7", status: .unknown)
         let h = RegistryHarness { $0.all = { n in n == 1 ? list(parked) : failed("boom") } }
         await h.start()
-        #expect(h.service.rows.map { "\($0.sessionId) \($0.state)" } == ["s7 parked"])
+        expectEqual(h.service.rows.map { "\($0.sessionId) \($0.state)" }, ["s7 parked"])
         await h.run(for: .seconds(30))
-        #expect(h.deps.allCalls.count == 2)
-        #expect(h.service.rows.map { "\($0.sessionId) \($0.state)" } == ["s7 parked"])
+        expectEqual(h.deps.allCalls.count, 2)
+        expectEqual(h.service.rows.map { "\($0.sessionId) \($0.state)" }, ["s7 parked"])
     }
 
     // A wait that runs keeps its time. The new interval applies to the next wait.
@@ -425,21 +477,21 @@ struct RegistryPollTests {
         await h.start()
         h.service.setActiveInterval(.seconds(5))
         await h.run(for: .seconds(2))
-        #expect(h.deps.activeCalls == [0, 2000])
+        expectEqual(h.deps.activeCalls, [0, 2000])
         await h.run(for: .seconds(4))
-        #expect(h.deps.activeCalls.count == 2)
+        expectEqual(h.deps.activeCalls.count, 2)
         await h.run(for: .seconds(1))
-        #expect(h.deps.activeCalls == [0, 2000, 7000])
+        expectEqual(h.deps.activeCalls, [0, 2000, 7000])
         h.service.setActiveInterval(.seconds(1))
         await h.run(for: .seconds(5))
-        #expect(h.deps.activeCalls == [0, 2000, 7000, 12_000])
+        expectEqual(h.deps.activeCalls, [0, 2000, 7000, 12_000])
         await h.run(for: .seconds(1))
-        #expect(h.deps.activeCalls == [0, 2000, 7000, 12_000, 13_000])
+        expectEqual(h.deps.activeCalls, [0, 2000, 7000, 12_000, 13_000])
     }
 
     @Test func theTimingHasNoUpdateGap() {
         let keys = Mirror(reflecting: RegistryTiming()).children.compactMap(\.label).sorted()
-        #expect(keys == ["active", "all", "branch", "tick"])
+        expectEqual(keys, ["active", "all", "branch", "tick"])
     }
 
     @Test func theServiceRunsOnTheRealClock() async {
@@ -452,7 +504,7 @@ struct RegistryPollTests {
             timing: timing, log: Recorder<SessionsLogEvent>())
         service.start()
         await waitUntil { deps.activeCalls.count >= 3 }
-        #expect(service.rows.map(\.sessionId) == ["s1"])
+        expectEqual(service.rows.map(\.sessionId), ["s1"])
         service.stop()
     }
 }
@@ -466,11 +518,11 @@ struct HiddenWindowPollTests {
         h.service.setWindowVisible(false)
         // The wait that runs keeps its 2 s. The next waits are 15 s.
         await h.run(for: .seconds(2))
-        #expect(h.deps.activeCalls == [0, 2000])
+        expectEqual(h.deps.activeCalls, [0, 2000])
         await h.run(for: .seconds(14))
-        #expect(h.deps.activeCalls.count == 2)
+        expectEqual(h.deps.activeCalls.count, 2)
         await h.run(for: .seconds(1))
-        #expect(h.deps.activeCalls == [0, 2000, 17_000])
+        expectEqual(h.deps.activeCalls, [0, 2000, 17_000])
     }
 
     @Test func aWindowThatShowsPollsAtOnceThenAtTheNormalInterval() async {
@@ -479,14 +531,14 @@ struct HiddenWindowPollTests {
         h.service.setWindowVisible(false)
         await h.run(for: .seconds(2))
         await h.run(for: .seconds(5))
-        #expect(h.deps.activeCalls == [0, 2000])
+        expectEqual(h.deps.activeCalls, [0, 2000])
         h.service.setWindowVisible(true)
         await h.idle()
-        #expect(h.deps.activeCalls == [0, 2000, 7000])
+        expectEqual(h.deps.activeCalls, [0, 2000, 7000])
         await h.run(for: .seconds(1))
-        #expect(h.deps.activeCalls.count == 3)
+        expectEqual(h.deps.activeCalls.count, 3)
         await h.run(for: .seconds(1))
-        #expect(h.deps.activeCalls == [0, 2000, 7000, 9000])
+        expectEqual(h.deps.activeCalls, [0, 2000, 7000, 9000])
     }
 
     @Test func theSameVisibleValueTwiceGivesNoPoll() async {
@@ -494,7 +546,7 @@ struct HiddenWindowPollTests {
         await h.start()
         h.service.setWindowVisible(true)
         await h.idle()
-        #expect(h.deps.activeCalls == [0])
+        expectEqual(h.deps.activeCalls, [0])
     }
 
     @Test func aLongerIntervalAppliesWhileTheWindowIsHidden() async {
@@ -503,11 +555,11 @@ struct HiddenWindowPollTests {
         h.service.setWindowVisible(false)
         h.service.setActiveInterval(.seconds(30))
         await h.run(for: .seconds(2))
-        #expect(h.deps.activeCalls == [0, 2000])
+        expectEqual(h.deps.activeCalls, [0, 2000])
         await h.run(for: .seconds(29))
-        #expect(h.deps.activeCalls.count == 2)
+        expectEqual(h.deps.activeCalls.count, 2)
         await h.run(for: .seconds(1))
-        #expect(h.deps.activeCalls == [0, 2000, 32_000])
+        expectEqual(h.deps.activeCalls, [0, 2000, 32_000])
     }
 
     // The time of the wait comes, and the window shows before the loop runs again. The wait
@@ -519,9 +571,9 @@ struct HiddenWindowPollTests {
         h.clock.advance(by: .seconds(15))
         h.service.setWindowVisible(true)
         await h.idle()
-        #expect(h.deps.activeCalls == [0, 15_000])
+        expectEqual(h.deps.activeCalls, [0, 15_000])
         await h.run(for: .seconds(2))
-        #expect(h.deps.activeCalls == [0, 15_000, 17_000])
+        expectEqual(h.deps.activeCalls, [0, 15_000, 17_000])
     }
 }
 
@@ -536,8 +588,8 @@ struct RegistryChangeTests {
         // The change of the priority is the marker: the rows of the polls before it gave no value.
         #expect(h.service.setPriority("s1", .p2))
         await waitUntil { rows.values.count >= 2 }
-        #expect(rows.values.count == 2)
-        #expect(rows.values.last?.first?.priority == .p2)
+        expectEqual(rows.values.count, 2)
+        expectEqual(rows.values.last?.first?.priority, .p2)
     }
 
     @Test func aBoxKeepsFlashingUntilTheUserAnswers() async {
@@ -551,16 +603,16 @@ struct RegistryChangeTests {
             h.service.rows.first?.alert.colour == .yellow
                 && h.service.rows.first?.alert.flashes == true)
         h.service.pushLive(.state(HookEvent(.userPromptSubmit, "s1", at: epoch + 6000)))
-        #expect(h.service.rows.first?.alert.colour == AlertColour.none)
-        #expect(h.service.rows.first?.alert.flashes == false)
+        expectEqual(h.service.rows.first?.alert.colour, AlertColour.none)
+        expectEqual(h.service.rows.first?.alert.flashes, false)
     }
 
     @Test func aPriorityShowsAtOnceAndIsSaved() async {
         let h = await ready()
         #expect(h.service.setPriority("s1", .p2))
-        #expect(h.service.rows.first?.priority == .p2)
+        expectEqual(h.service.rows.first?.priority, .p2)
         await h.idle()
-        #expect(h.deps.saves.last?.priorities == ["s1": .p2])
+        expectEqual(h.deps.saves.last?.priorities, ["s1": .p2])
         #expect(!h.service.setPriority("nope", .p2))
     }
 
@@ -568,13 +620,13 @@ struct RegistryChangeTests {
         let h = await ready()
         let limits = RateLimits(sevenDay: RateWindow(usedPercent: 15, resetsAt: 9_000_000))
         h.service.pushLive(.usage(sessionId: "s1", at: epoch, LiveUsage(rateLimits: limits)))
-        #expect(h.service.usage?.name == "alpha")
+        expectEqual(h.service.usage?.name, "alpha")
         #expect(h.service.setAlias("s1", "Work"))
-        #expect(h.service.rows.first?.claudeName == "alpha")
-        #expect(h.service.rows.first?.name == "Work")
-        #expect(h.service.usage?.name == "Work")
+        expectEqual(h.service.rows.first?.claudeName, "alpha")
+        expectEqual(h.service.rows.first?.name, "Work")
+        expectEqual(h.service.usage?.name, "Work")
         await h.idle()
-        #expect(h.deps.saves.last?.aliases == ["s1": "Work"])
+        expectEqual(h.deps.saves.last?.aliases, ["s1": "Work"])
         #expect(!h.service.setAlias("nope", "x"))
         // A quit just after a rename: the save that runs has the old name, and the wait ends when
         // the new one is saved.
@@ -585,16 +637,16 @@ struct RegistryChangeTests {
         let quit = Task { await h.service.waitForSave() }
         h.deps.release(.save)
         await quit.value
-        #expect(h.deps.saves.last?.aliases == ["s1": "Rest"])
+        expectEqual(h.deps.saves.last?.aliases, ["s1": "Rest"])
     }
 
     @Test func aRememberedWorktreeShowsAtOnceAndIsSaved() async {
         let worktree = "/r/.claude/worktrees/fix-a"
         let h = await ready()
         #expect(h.service.rememberWorktree("s1", worktree))
-        #expect(h.service.rows.first?.worktree == worktree)
+        expectEqual(h.service.rows.first?.worktree, worktree)
         await h.idle()
-        #expect(h.deps.saves.last?.worktrees == ["s1": worktree])
+        expectEqual(h.deps.saves.last?.worktrees, ["s1": worktree])
         #expect(!h.service.rememberWorktree("nope", worktree))
     }
 
@@ -605,12 +657,12 @@ struct RegistryChangeTests {
         await waitUntil { rows.values.count == 1 }
         #expect(h.service.carryOver(from: "s1", to: "s2"))
         await waitUntil { rows.values.count == 2 }
-        #expect(h.service.rows.first { $0.sessionId == "s2" }?.priority == .p2)
+        expectEqual(h.service.rows.first { $0.sessionId == "s2" }?.priority, .p2)
         #expect(!h.service.carryOver(from: "s1", to: "nope"))
         // The next change is the marker: the carry-over to no row gave no value.
         #expect(h.service.setPriority("s1", .p3))
         await waitUntil { rows.values.count >= 3 }
-        #expect(rows.values.count == 3)
+        expectEqual(rows.values.count, 3)
     }
 
     @Test func deferredDeletesSaveOnlyWhenTheStoreChanges() async {
@@ -623,40 +675,40 @@ struct RegistryChangeTests {
             }
         }
         await h.start()
-        #expect(h.service.rows.map(\.sessionId) == ["s1", "s2"])
+        expectEqual(h.service.rows.map(\.sessionId), ["s1", "s2"])
         let mark = h.deps.saves.count
         let saves = { h.deps.saves.count - mark }
         let lastDeferred = { h.deps.saves.last?.deferred ?? [] }
 
         // A defer removes the row and saves.
         h.service.defer(entry)
-        #expect(h.service.rows.map(\.sessionId) == ["s2"])
+        expectEqual(h.service.rows.map(\.sessionId), ["s2"])
         await h.idle()
-        #expect(saves() == 1)
-        #expect(lastDeferred() == [entry])
+        expectEqual(saves(), 1)
+        expectEqual(lastDeferred(), [entry])
 
         // No change gives no save.
         h.service.defer(entry)
         h.service.undefer("nope")
         h.service.dropDeferred("nope")
         await h.idle()
-        #expect(saves() == 1)
-        #expect(h.service.deferredIn(worktree) == [entry])
+        expectEqual(saves(), 1)
+        expectEqual(h.service.deferredIn(worktree), [entry])
 
         // undefer and dropDeferred change the store.
         h.service.undefer("s1")
         await h.idle()
-        #expect(saves() == 2)
+        expectEqual(saves(), 2)
         #expect(lastDeferred().isEmpty)
         h.service.defer(entry)
         await h.idle()
-        #expect(saves() == 3)
+        expectEqual(saves(), 3)
         h.service.dropDeferred("s1")
         await h.idle()
-        #expect(saves() == 4)
+        expectEqual(saves(), 4)
         #expect(lastDeferred().isEmpty)
-        #expect(h.service.deferredIn(worktree) == [])
-        #expect(h.service.rows.map(\.sessionId) == ["s2"])
+        expectEqual(h.service.deferredIn(worktree), [])
+        expectEqual(h.service.rows.map(\.sessionId), ["s2"])
     }
 
     @Test func watchlistChangesShowAtOnceAndAreSaved() async {
@@ -665,23 +717,24 @@ struct RegistryChangeTests {
 
         #expect(h.service.watchAdd("s1", .darkBlue))
         #expect(h.service.watchAdd("s2", .green))
-        #expect(watch("s1") == RowWatch(colour: .darkBlue, order: 0))
-        #expect(watch("s2") == RowWatch(colour: .green, order: 1))
+        expectEqual(watch("s1"), RowWatch(colour: .darkBlue, order: 0))
+        expectEqual(watch("s2"), RowWatch(colour: .green, order: 1))
         await h.idle()
-        #expect(h.deps.saves.last?.watch == [WatchEntry("s1", .darkBlue), WatchEntry("s2", .green)])
+        expectEqual(
+            h.deps.saves.last?.watch, [WatchEntry("s1", .darkBlue), WatchEntry("s2", .green)])
 
         #expect(h.service.watchColour("s1", .red))
-        #expect(watch("s1")?.colour == .red)
+        expectEqual(watch("s1")?.colour, .red)
         #expect(h.service.watchMove("s2", before: "s1"))
-        #expect(watch("s2")?.order == 0)
-        #expect(watch("s1")?.order == 1)
+        expectEqual(watch("s2")?.order, 0)
+        expectEqual(watch("s1")?.order, 1)
         await h.idle()
-        #expect(h.deps.saves.last?.watch == [WatchEntry("s2", .green), WatchEntry("s1", .red)])
+        expectEqual(h.deps.saves.last?.watch, [WatchEntry("s2", .green), WatchEntry("s1", .red)])
 
         #expect(h.service.watchRemove("s2"))
         #expect(watch("s2") == nil)
         await h.idle()
-        #expect(h.deps.saves.last?.watch == [WatchEntry("s1", .red)])
+        expectEqual(h.deps.saves.last?.watch, [WatchEntry("s1", .red)])
 
         let mark = h.deps.saves.count
         #expect(!h.service.watchAdd("nope", .darkBlue))
@@ -689,44 +742,45 @@ struct RegistryChangeTests {
         #expect(!h.service.watchColour("nope", .darkBlue))
         #expect(!h.service.watchMove("nope", before: nil))
         await h.idle()
-        #expect(h.deps.saves.count == mark)
+        expectEqual(h.deps.saves.count, mark)
     }
 
     @Test func theMarksAndAForgetAreSaved() async {
         let h = await ready()
         h.service.markStarted("s1")
         await h.idle()
-        #expect(h.deps.saves.last?.started == ["s1"])
+        expectEqual(h.deps.saves.last?.started, ["s1"])
         h.service.markStopped("s1")
         await h.idle()
-        #expect(h.deps.saves.last?.lastActive == [])
+        expectEqual(h.deps.saves.last?.lastActive, [])
         h.service.forget("s1")
-        #expect(h.service.rows == [])
+        expectEqual(h.service.rows, [])
         await h.idle()
-        #expect(h.deps.saves.last?.started == [])
+        expectEqual(h.deps.saves.last?.started, [])
     }
 
     @Test func thePrSessionCommandsAreSaved() async {
         let h = await ready()
         h.service.markPrSession("s1")
-        #expect(h.service.rows.first?.prSession == true)
+        expectEqual(h.service.rows.first?.prSession, true)
         h.service.expectPrSession("alpha-1-review")
         await h.idle()
-        #expect(h.deps.saves.last?.prSessions == ["s1"])
-        #expect(h.deps.saves.last?.prNames == ["alpha-1-review"])
+        expectEqual(h.deps.saves.last?.prSessions, ["s1"])
+        expectEqual(h.deps.saves.last?.prNames, ["alpha-1-review"])
         h.service.releasePrSession("alpha-1-review")
         await h.idle()
-        #expect(h.deps.saves.last?.prNames == [])
+        expectEqual(h.deps.saves.last?.prNames, [])
     }
 
     @Test func theFirstPollSavesTheStoreOneTime() async {
         let h = await ready()
-        #expect(
-            h.deps.saves == [
+        expectEqual(
+            h.deps.saves,
+            [
                 RegistryStore(jobs: ["s1": "aaaaaaaa"], lastActive: ["s1"], names: ["s1": "alpha"])
             ])
         await h.run(for: .seconds(10))
-        #expect(h.deps.saves.count == 1)
+        expectEqual(h.deps.saves.count, 1)
     }
 
     @Test func aFailedSaveIsLoggedOneTimeAndALaterChangeSavesAgain() async {
@@ -736,16 +790,16 @@ struct RegistryChangeTests {
         }
         await h.start()
         await h.run(for: .seconds(1))
-        #expect(h.deps.saves.count == 2)
-        #expect(
-            h.deps.saves.last
-                == RegistryStore(
-                    jobs: ["s1": "aaaaaaaa"], lastActive: ["s1"], names: ["s1": "alpha"]))
+        expectEqual(h.deps.saves.count, 2)
+        expectEqual(
+            h.deps.saves.last,
+            RegistryStore(
+                jobs: ["s1": "aaaaaaaa"], lastActive: ["s1"], names: ["s1": "alpha"]))
         await h.run(for: .seconds(10))
-        #expect(h.deps.saves.count == 2)
-        #expect(
-            h.records.log.values
-                == [.registryStoreSaveFailed(message: "disk full"), .registryStoreSavedAgain])
+        expectEqual(h.deps.saves.count, 2)
+        expectEqual(
+            h.records.log.values,
+            [.registryStoreSaveFailed(message: "disk full"), .registryStoreSavedAgain])
     }
 
     @Test func eachFailedSaveTriesAgainAndTheLogShowsTheFirstFailure() async {
@@ -755,10 +809,10 @@ struct RegistryChangeTests {
         }
         await h.start()
         await h.run(for: .seconds(10))
-        #expect(h.deps.saves.count == 3)
-        #expect(
-            h.records.log.values
-                == [.registryStoreSaveFailed(message: "disk full"), .registryStoreSavedAgain])
+        expectEqual(h.deps.saves.count, 3)
+        expectEqual(
+            h.records.log.values,
+            [.registryStoreSaveFailed(message: "disk full"), .registryStoreSavedAgain])
     }
 
     // The health log gets the first failed save of each series, with the name of the data of
@@ -780,7 +834,7 @@ struct RegistryChangeTests {
         #expect(h.deps.saves.count >= 6)
         await waitUntil { saves.values.count >= 2 }
         let failed = HealthEvent.saveFailed(what: "the registry store")
-        #expect(saves.values == [failed, failed])
+        expectEqual(saves.values, [failed, failed])
     }
 
     @Test func aChangeDuringASaveSavesTheNewestStoreWhenThatSaveEnds() async {
@@ -791,15 +845,15 @@ struct RegistryChangeTests {
         await h.start()
         // The second poll changes the name while the first save runs.
         await h.run(for: .seconds(2))
-        #expect(h.service.rows.first?.name == "beta")
-        #expect(h.deps.saves.count == 1)
+        expectEqual(h.service.rows.first?.name, "beta")
+        expectEqual(h.deps.saves.count, 1)
         #expect(h.service.isSaving)
         await h.release(.save)
-        #expect(h.deps.saves.count == 2)
-        #expect(
-            h.deps.saves.last
-                == RegistryStore(
-                    jobs: ["s1": "aaaaaaaa"], lastActive: ["s1"], names: ["s1": "beta"]))
+        expectEqual(h.deps.saves.count, 2)
+        expectEqual(
+            h.deps.saves.last,
+            RegistryStore(
+                jobs: ["s1": "aaaaaaaa"], lastActive: ["s1"], names: ["s1": "beta"]))
         #expect(!h.service.isSaving)
     }
 
@@ -810,9 +864,9 @@ struct RegistryChangeTests {
         }
         await h.start()
         await h.run(for: .seconds(30))
-        #expect(h.deps.branchCalls.count == 4)
-        #expect(
-            h.records.log.values == [.registryLoopFailed(message: "boom")])
+        expectEqual(h.deps.branchCalls.count, 4)
+        expectEqual(
+            h.records.log.values, [.registryLoopFailed(message: "boom")])
     }
 
     // What went wrong in the run before this one is over with the first save, and with a round of
@@ -846,9 +900,9 @@ struct RegistryChangeTests {
         }
         await h.start()
         await h.run(for: .seconds(25))
-        #expect(h.deps.branchCalls.count == 26)
-        #expect(h.records.log.values.count == 20)
-        #expect(h.records.log.values.last == .registryLoopFailed(message: "boom 20"))
+        expectEqual(h.deps.branchCalls.count, 26)
+        expectEqual(h.records.log.values.count, 20)
+        expectEqual(h.records.log.values.last, .registryLoopFailed(message: "boom 20"))
     }
 
     // A failed list counts in the log by its reason, not by its detail. So a stderr of claude
@@ -866,9 +920,10 @@ struct RegistryChangeTests {
         await h.start()
         await h.run(for: .seconds(55))
         #expect(h.deps.activeCalls.count > 21)
-        #expect(h.deps.branchCalls.count == 6)
-        #expect(
-            h.records.log.values == [
+        expectEqual(h.deps.branchCalls.count, 6)
+        expectEqual(
+            h.records.log.values,
+            [
                 .agentListFailed(.commandFailed(detail: "stderr 2")),
                 .registryLoopFailed(message: "boom"),
             ])
@@ -876,10 +931,10 @@ struct RegistryChangeTests {
 
     @Test func theBranchIsReadOneTimeForEachFolder() async {
         let h = await ready(bg(), bg(id: "bbbbbbbb", sessionId: "s2"))
-        #expect(h.deps.branchCalls == ["/p"])
-        #expect(h.service.rows.map(\.branch) == ["main", "main"])
+        expectEqual(h.deps.branchCalls, ["/p"])
+        expectEqual(h.service.rows.map(\.branch), ["main", "main"])
         await h.run(for: .seconds(10))
-        #expect(h.deps.branchCalls == ["/p", "/p"])
+        expectEqual(h.deps.branchCalls, ["/p", "/p"])
     }
 
     @Test func theTerminalAppIsReadOneTimeForANewExternalPID() async {
@@ -896,9 +951,9 @@ struct RegistryChangeTests {
         }
         await h.start()
         await h.run(for: .seconds(5))
-        #expect(h.deps.tableCalls == 1)
-        #expect(h.service.rows.first?.terminalApp == "Warp")
-        #expect(h.service.terminalOf("e1")?.bundle == "/Applications/Warp.app")
+        expectEqual(h.deps.tableCalls, 1)
+        expectEqual(h.service.rows.first?.terminalApp, "Warp")
+        expectEqual(h.service.terminalOf("e1")?.bundle, "/Applications/Warp.app")
     }
 
     // Only one read of the terminal apps runs at a time. A PID with no app is not read again.
@@ -910,11 +965,11 @@ struct RegistryChangeTests {
         }
         await h.start()
         await h.run(for: .seconds(4))
-        #expect(h.deps.tableCalls == 1)
+        expectEqual(h.deps.tableCalls, 1)
         await h.release(.table)
         #expect(h.service.rows.first?.terminalApp == nil)
         await h.run(for: .seconds(4))
-        #expect(h.deps.tableCalls == 1)
+        expectEqual(h.deps.tableCalls, 1)
     }
 
     // A "claude attach" client can start or end at any time, so the scan of the clients runs
@@ -929,13 +984,13 @@ struct RegistryChangeTests {
             $0.clients = { [inWarp] }
         }
         await h.start()
-        #expect(h.deps.clientCalls == 1)
-        #expect(h.deps.tableCalls == 0)
-        #expect(h.service.rows.first?.terminalApp == "Warp")
-        #expect(h.service.terminalOf("s1") == warp)
+        expectEqual(h.deps.clientCalls, 1)
+        expectEqual(h.deps.tableCalls, 0)
+        expectEqual(h.service.rows.first?.terminalApp, "Warp")
+        expectEqual(h.service.terminalOf("s1"), warp)
         h.deps.clients = { [] }
         await h.run(for: .seconds(2))
-        #expect(h.deps.clientCalls == 2)
+        expectEqual(h.deps.clientCalls, 2)
         #expect(h.service.rows.first?.terminalApp == nil)
         #expect(h.service.terminalOf("s1") == nil)
     }
@@ -945,8 +1000,8 @@ struct RegistryChangeTests {
         let h = RegistryHarness { $0.active = { _ in list(external) } }
         await h.start()
         await h.run(for: .seconds(4))
-        #expect(h.deps.tableCalls == 1)
-        #expect(h.deps.clientCalls == 0)
+        expectEqual(h.deps.tableCalls, 1)
+        expectEqual(h.deps.clientCalls, 0)
     }
 
     // A scan that waits holds the next polls: they start no second read.
@@ -957,11 +1012,11 @@ struct RegistryChangeTests {
         }
         await h.start()
         await h.run(for: .seconds(4))
-        #expect(h.deps.activeCalls.count == 3)
-        #expect(h.deps.clientCalls == 1)
+        expectEqual(h.deps.activeCalls.count, 3)
+        expectEqual(h.deps.clientCalls, 1)
         await h.release(.clients)
         await h.run(for: .seconds(2))
-        #expect(h.deps.clientCalls == 2)
+        expectEqual(h.deps.clientCalls, 2)
     }
 }
 
@@ -981,8 +1036,8 @@ struct RegistryStopTests {
         #expect(h.deps.allCalls.isEmpty)
         #expect(h.deps.branchCalls.isEmpty)
         // The first poll reads the clock one time. A tick would read it again.
-        #expect(h.nowCalls.count == 1)
-        #expect(h.clock.sleeperCount == 0)
+        expectEqual(h.nowCalls.count, 1)
+        expectEqual(h.clock.sleeperCount, 0)
     }
 
     @Test func aFailedSaveThatEndsAfterTheStopLogsNothing() async {
@@ -992,7 +1047,7 @@ struct RegistryStopTests {
             $0.held = [.save]
         }
         await h.start()
-        #expect(h.deps.saves.count == 1)
+        expectEqual(h.deps.saves.count, 1)
         h.service.stop()
         await h.release(.save)
         await waitUntil { !h.service.isSaving }
@@ -1007,18 +1062,18 @@ struct RegistryStopTests {
         await h.start()
         h.service.stop()
         await h.release(.active)
-        #expect(h.clock.sleeperCount == 0)
+        expectEqual(h.clock.sleeperCount, 0)
         #expect(!h.service.loaded)
         #expect(h.service.rows.isEmpty)
         await h.run(for: .seconds(60))
-        #expect(h.deps.activeCalls.count == 1)
+        expectEqual(h.deps.activeCalls.count, 1)
     }
 
     @Test func afterAStopNoCommandChangesTheRegistry() async {
         let h = await ready()
         h.service.stop()
         await h.idle()
-        #expect(h.clock.sleeperCount == 0)
+        expectEqual(h.clock.sleeperCount, 0)
         let rows = h.service.rows
         let saves = h.deps.saves.count
         h.service.pushLive(.usage(sessionId: "s1", at: epoch, LiveUsage(costUsd: 0.42)))
@@ -1027,14 +1082,14 @@ struct RegistryStopTests {
         h.service.markStarted("s1")
         #expect(!h.service.setAlias("s1", "Work"))
         await h.idle()
-        #expect(h.service.rows == rows)
+        expectEqual(h.service.rows, rows)
         #expect(h.service.usage == nil)
         #expect(h.service.forgotten.isEmpty)
-        #expect(h.deps.saves.count == saves)
+        expectEqual(h.deps.saves.count, saves)
         // A start after the stop starts nothing.
         h.service.start()
         await h.run(for: .seconds(5))
-        #expect(h.deps.activeCalls.count == 1)
+        expectEqual(h.deps.activeCalls.count, 1)
     }
 
     @Test func aBranchThatComesAfterTheStopChangesNothing() async {
@@ -1046,7 +1101,7 @@ struct RegistryStopTests {
         h.service.stop()
         await h.release(.branch)
         #expect(h.service.rows.first?.branch == nil)
-        #expect(h.clock.sleeperCount == 0)
+        expectEqual(h.clock.sleeperCount, 0)
     }
 }
 
@@ -1061,7 +1116,7 @@ struct RowWaitTests {
         }
         await h.waitForRowWaits(1)
         await h.run(for: .seconds(2))
-        #expect(try await found.value.sessionId == "s1")
+        try await expectEqual(found.value.sessionId, "s1")
     }
 
     @Test func aWaitThrowsTimeoutAtItsTimeAndStoppedAtTheStop() async {
@@ -1076,7 +1131,7 @@ struct RowWaitTests {
         h.service.stop()
         await #expect(throws: RowWaitError.stopped) { try await open.value }
         await h.idle()
-        #expect(h.clock.sleeperCount == 0)
+        expectEqual(h.clock.sleeperCount, 0)
     }
 
     @Test func aCancelledCallerEndsItsWaitAtOnceAndALaterRowResumesNothing() async {
@@ -1089,7 +1144,7 @@ struct RowWaitTests {
         // The clock does not move: the cancel alone ends the wait.
         await #expect(throws: RowWaitError.cancelled) { try await caller.value }
         await h.idle()
-        #expect(h.clock.sleeperCount == h.service.sleeps)
+        expectEqual(h.clock.sleeperCount, h.service.sleeps)
         // A row that matches later finds no wait, and the timeout of the wait does not come.
         h.deps.active = { _ in list(bg(), bg(id: "b2b2b2b2", sessionId: "s2")) }
         await h.run(for: .seconds(30))
@@ -1110,8 +1165,8 @@ struct RowWaitTests {
         let h = await ready()
         let sleeps = h.service.sleeps
         let row = try await h.service.waitForRow(timeout: .seconds(5)) { $0.sessionId == "s1" }
-        #expect(row.sessionId == "s1")
-        #expect(h.service.sleeps == sleeps)
+        expectEqual(row.sessionId, "s1")
+        expectEqual(h.service.sleeps, sleeps)
     }
 
     // The session list reads the rows from the registry, so a change of the registry is in the
@@ -1135,9 +1190,9 @@ struct RowWaitTests {
         await h.waitForRowWaits(1)
         await h.run(for: .seconds(2))
         _ = try await found.value
-        #expect(inList.values == [true])
+        expectEqual(inList.values, [true])
         #expect(h.service.setAlias("s1", "renamed"))
-        #expect(sessions.rows.map(\.name) == ["renamed"])
+        expectEqual(sessions.rows.map(\.name), ["renamed"])
     }
 
     @Test func aWaitAfterTheStopThrowsStopped() async {
@@ -1153,9 +1208,12 @@ struct RowWaitTests {
     @Test func aWaitForTheRowsEndsAtAChangeThatLeavesNoRow() async throws {
         let h = RegistryHarness { $0.active = { n in n == 1 ? list(bg()) : AgentList() } }
         await h.start()
-        #expect(h.service.rows.map(\.sessionId) == ["s1"])
+        expectEqual(h.service.rows.map(\.sessionId), ["s1"])
         let empty = Task { try await h.service.waitForRows(timeout: .seconds(10)) { $0.isEmpty } }
         await h.waitForRowWaits(1)
+        // The first empty list can be a mistake of Claude Code, so the row goes with the second.
+        await h.run(for: .seconds(2))
+        expectEqual(h.service.rows.map(\.sessionId), ["s1"])
         await h.run(for: .seconds(2))
         try await empty.value
         #expect(h.service.rows.isEmpty)
@@ -1165,7 +1223,7 @@ struct RowWaitTests {
         let h = await ready()
         let sleeps = h.service.sleeps
         try await h.service.waitForRows(timeout: .seconds(5)) { $0.count == 1 }
-        #expect(h.service.sleeps == sleeps)
+        expectEqual(h.service.sleeps, sleeps)
     }
 }
 
@@ -1201,10 +1259,10 @@ struct GoneSessionTests {
         await h.run(for: .seconds(30))
         #expect(h.service.rows.map(\.sessionId).contains("s9"))
         await h.run(for: .seconds(30))
-        #expect(h.deps.allCalls.count == 3)
-        #expect(h.service.rows.map(\.sessionId) == ["o1"])
-        #expect(h.service.forgotten == ["s9"])
-        #expect(h.deps.saves.last?.started == [])
+        expectEqual(h.deps.allCalls.count, 3)
+        expectEqual(h.service.rows.map(\.sessionId), ["o1"])
+        expectEqual(h.service.forgotten, ["s9"])
+        expectEqual(h.deps.saves.last?.started, [])
         #expect(h.deps.saves.last?.names["s9"] == nil)
     }
 
@@ -1220,7 +1278,7 @@ struct GoneSessionTests {
         }
         await h.start()
         await h.run(for: .seconds(120), step: .seconds(2))
-        #expect(h.deps.allCalls.count == 5)
+        expectEqual(h.deps.allCalls.count, 5)
         #expect(h.service.rows.map(\.sessionId).contains("s9"))
         #expect(h.service.forgotten.isEmpty)
     }
@@ -1232,7 +1290,7 @@ struct GoneSessionTests {
         }
         await h.start()
         await h.run(for: .seconds(90), step: .seconds(2))
-        #expect(h.deps.allCalls.count == 4)
+        expectEqual(h.deps.allCalls.count, 4)
         #expect(h.service.rows.map(\.sessionId).contains("s9"))
     }
 
@@ -1241,7 +1299,7 @@ struct GoneSessionTests {
         await h.start()
         h.deps.held = [.all]
         await h.run(for: .seconds(30))
-        #expect(h.deps.allCalls.count == 2)
+        expectEqual(h.deps.allCalls.count, 2)
         h.service.stop()
         await h.release(.all)
         #expect(h.service.rows.map(\.sessionId).contains("s9"))
@@ -1254,14 +1312,14 @@ struct GoneSessionTests {
         }
         await h.start()
         await h.run(for: .seconds(90), step: .seconds(2))
-        #expect(h.service.forgotten == ["s9"])
+        expectEqual(h.service.forgotten, ["s9"])
     }
 
     @Test func aDeleteIsForgotten() async {
         let h = RegistryHarness(registry(RegistryStore(started: ["s9"])))
         await h.start()
         h.service.forget("s9")
-        #expect(h.service.forgotten == ["s9"])
+        expectEqual(h.service.forgotten, ["s9"])
     }
 
     @Test func failedActiveListsForgetNothing() async {
@@ -1310,14 +1368,14 @@ struct UnconfirmedRowTests {
         }
         await h.start()
         await h.run(for: .seconds(5))
-        #expect(h.deps.allCalls == [0, 5_000])
-        #expect(h.deps.activeCalls == [0, 2_000, 4_000])
+        expectEqual(h.deps.allCalls, [0, 5_000])
+        expectEqual(h.deps.activeCalls, [0, 2_000, 4_000])
         let row = h.service.rows.first { $0.sessionId == "s1" }
-        #expect(row?.state == .parked)
-        #expect(row?.listedActive == true)
+        expectEqual(row?.state, .parked)
+        expectEqual(row?.listedActive, true)
         await h.run(for: .seconds(1))
-        #expect(h.deps.activeCalls == [0, 2_000, 4_000, 6_000])
-        #expect(h.service.rows.first { $0.sessionId == "s1" }?.listedActive == false)
+        expectEqual(h.deps.activeCalls, [0, 2_000, 4_000, 6_000])
+        expectEqual(h.service.rows.first { $0.sessionId == "s1" }?.listedActive, false)
     }
 
     // The start reads the active list one time: the new row of the first --all list stays
@@ -1327,14 +1385,14 @@ struct UnconfirmedRowTests {
     @Test func aCheckPollsTheActiveListOneTimeAndTheLoopKeepsItsTimes() async {
         let h = RegistryHarness { $0.all = { _ in list(bg(pid: nil, status: .unknown)) } }
         await h.start()
-        #expect(h.deps.activeCalls == [0])
-        #expect(h.deps.allCalls == [0])
-        #expect(h.service.rows.first?.listing == .unconfirmed)
-        #expect(await h.service.checkActive() == .applied)
-        #expect(h.deps.activeCalls == [0, 0])
-        #expect(h.service.rows.first?.listing == .notListed)
+        expectEqual(h.deps.activeCalls, [0])
+        expectEqual(h.deps.allCalls, [0])
+        expectEqual(h.service.rows.first?.listing, .unconfirmed)
+        await expectEqual(h.service.checkActive(), .applied)
+        expectEqual(h.deps.activeCalls, [0, 0])
+        expectEqual(h.service.rows.first?.listing, .notListed)
         await h.run(for: .seconds(2))
-        #expect(h.deps.activeCalls == [0, 0, 2_000])
+        expectEqual(h.deps.activeCalls, [0, 0, 2_000])
     }
 
     // A check whose poll fails keeps the rows and the mark, and gives the reason. The error of
@@ -1345,9 +1403,9 @@ struct UnconfirmedRowTests {
             $0.active = { count in count == 2 ? failed("boom") : list() }
         }
         await h.start()
-        #expect(await h.service.checkActive() == .failed(.commandFailed(detail: "boom")))
-        #expect(h.service.rows.first?.listing == .unconfirmed)
-        #expect(h.service.error == .commandFailed(detail: "boom"))
+        await expectEqual(h.service.checkActive(), .failed(.commandFailed(detail: "boom")))
+        expectEqual(h.service.rows.first?.listing, .unconfirmed)
+        expectEqual(h.service.error, .commandFailed(detail: "boom"))
     }
 
     // A check during a poll of the loop waits for its turn in the lock of the lists, so only one
@@ -1360,12 +1418,12 @@ struct UnconfirmedRowTests {
         await waitUntil { h.deps.waitingCalls == 1 }
         let check = Task { await h.service.checkActive() }
         await waitUntil { h.service.queuedLists == 1 }
-        #expect(h.deps.activeCalls == [0, 2_000])
+        expectEqual(h.deps.activeCalls, [0, 2_000])
         await h.release(.active)
-        #expect(await check.value == .applied)
-        #expect(h.deps.activeCalls == [0, 2_000, 2_000])
-        #expect(h.deps.mostLists == 1)
-        #expect(h.service.rows.first?.listing == .notListed)
+        await expectEqual(check.value, .applied)
+        expectEqual(h.deps.activeCalls, [0, 2_000, 2_000])
+        expectEqual(h.deps.mostLists, 1)
+        expectEqual(h.service.rows.first?.listing, .notListed)
     }
 
     // A stop also ends a check that waits for its turn in the lock of the lists. The check runs
@@ -1382,11 +1440,11 @@ struct UnconfirmedRowTests {
         let rows = h.service.rows
         h.service.stop()
         h.deps.release(.active)
-        #expect(await check.value == .ended)
+        await expectEqual(check.value, .ended)
         await waitUntil { h.service.awake == 0 }
-        #expect(h.deps.activeCalls == [0, 2_000])
-        #expect(h.service.rows == rows)
-        #expect(h.service.rows.first?.listing == .unconfirmed)
+        expectEqual(h.deps.activeCalls, [0, 2_000])
+        expectEqual(h.service.rows, rows)
+        expectEqual(h.service.rows.first?.listing, .unconfirmed)
         #expect(h.service.error == nil)
     }
 
@@ -1404,21 +1462,78 @@ struct UnconfirmedRowTests {
         let rows = h.service.rows
         h.service.stop()
         h.deps.release(.active)
-        #expect(await check.value == .ended)
-        #expect(h.deps.activeCalls == [0, 0])
-        #expect(h.service.rows == rows)
+        await expectEqual(check.value, .ended)
+        expectEqual(h.deps.activeCalls, [0, 0])
+        expectEqual(h.service.rows, rows)
         #expect(h.service.error == nil)
     }
 
     // No check runs before the start or after the stop of the registry.
     @Test func noCheckRunsBeforeTheStartOrAfterTheStop() async {
         let h = RegistryHarness()
-        #expect(await h.service.checkActive() == .ended)
+        await expectEqual(h.service.checkActive(), .ended)
         #expect(h.deps.activeCalls.isEmpty)
         await h.start()
         h.service.stop()
-        #expect(await h.service.checkActive() == .ended)
-        #expect(h.deps.activeCalls == [0])
+        await expectEqual(h.service.checkActive(), .ended)
+        expectEqual(h.deps.activeCalls, [0])
+    }
+}
+
+@MainActor
+@Suite("the registry service: a poll soon after a turn", .testTimeLimit)
+struct SoonPollTests {
+    private static func end(_ id: String = "s1", _ doing: LiveDoing? = nil) -> LiveEvent {
+        .state(HookEvent(.stop, id, at: epoch, doing: doing))
+    }
+
+    // The window is hidden, so the next poll would be 15 s away. A few ends share one poll, and
+    // after it the wait is the usual one.
+    @Test func theEndsOfTurnsBringOnePollForward() async {
+        let h = await ready(bg(), bg(id: "bbbbbbbb", sessionId: "s2"))
+        h.service.setWindowVisible(false)
+        await h.run(for: .seconds(3))
+        expectEqual(h.deps.activeCalls, [0, 2000])
+        h.service.pushLive([Self.end(), Self.end("s2")])
+        await h.idle()
+        await h.run(for: .milliseconds(300), step: .milliseconds(300))
+        h.service.pushLive(Self.end())
+        expectEqual(h.deps.activeCalls.count, 2)
+        await h.run(for: .milliseconds(200), step: .milliseconds(200))
+        expectEqual(h.deps.activeCalls, [0, 2000, 3500])
+        await h.run(for: .seconds(14))
+        expectEqual(h.deps.activeCalls.count, 3)
+        await h.run(for: .seconds(1))
+        expectEqual(h.deps.activeCalls, [0, 2000, 3500, 18_500])
+    }
+
+    // A poll that runs by then can have started before the end, so the next one follows it.
+    @Test func anEndDuringAPollGivesTheNextOneStraightAway() async {
+        let h = await ready()
+        h.deps.held = [.active]
+        await h.run(for: .seconds(2))
+        h.service.pushLive(Self.end())
+        await h.idle()
+        await h.run(for: .seconds(1))
+        expectEqual(h.deps.activeCalls, [0, 2000])
+        await h.release(.active)
+        expectEqual(h.deps.activeCalls, [0, 2000, 3000])
+        expectEqual(h.deps.mostLists, 1)
+        await h.run(for: .seconds(2))
+        expectEqual(h.deps.activeCalls, [0, 2000, 3000, 5000])
+    }
+
+    @Test func anEndThatCanAskNothingLeavesThePollsAlone() async {
+        let h = await ready(
+            bg(), bg(id: "bbbbbbbb", sessionId: "s2"),
+            bg(id: nil, background: false, sessionId: "s3"))
+        h.service.markPrSession("s2")
+        let agents = LiveDoing(
+            status: .busy, end: .init(at: epoch), agents: [SessionAgent(id: "a")])
+        h.service.pushLive([Self.end("s1", agents), Self.end("s2"), Self.end("s3")])
+        await h.idle()
+        await h.run(for: .milliseconds(1500), step: .milliseconds(500))
+        expectEqual(h.deps.activeCalls, [0])
     }
 }
 
@@ -1427,23 +1542,23 @@ struct UnconfirmedRowTests {
 struct RegistryLiveTests {
     @Test func aStateEventShowsAtOnce() async {
         let h = await ready()
-        #expect(h.service.rows.first?.alert.colour == AlertColour.none)
-        #expect(h.service.liveCount == 0)
+        expectEqual(h.service.rows.first?.alert.colour, AlertColour.none)
+        expectEqual(h.service.liveCount, 0)
         h.service.pushLive(.state(HookEvent(.stop, "s1", at: epoch)))
         let row = h.service.rows.first
-        #expect(row?.alert.colour == .yellow)
-        #expect(row?.alert.flashes == true)
-        #expect(row?.live == true)
-        #expect(h.service.liveCount == 1)
+        expectEqual(row?.alert.colour, .yellow)
+        expectEqual(row?.alert.flashes, true)
+        expectEqual(row?.live, true)
+        expectEqual(h.service.liveCount, 1)
     }
 
     @Test func aUsageLineShowsAtOnceAndIsNoActivity() async {
         let h = await ready()
         h.service.pushLive(.usage(sessionId: "s1", at: epoch, LiveUsage(costUsd: 0.42)))
         let row = h.service.rows.first
-        #expect(row?.usage?.costUsd == 0.42)
-        #expect(row?.live == true)
-        #expect(row?.lastActivity == 1)
+        expectEqual(row?.usage?.costUsd, 0.42)
+        expectEqual(row?.live, true)
+        expectEqual(row?.lastActivity, 1)
     }
 
     // Each state event goes to the stream after the registry applied it, with the row ID of its
@@ -1453,7 +1568,7 @@ struct RegistryLiveTests {
         let h = RegistryHarness { $0.active = { n in list(n == 1 ? bg() : bg(sessionId: "s2")) } }
         await h.start()
         await h.run(for: .seconds(2))
-        #expect(h.service.rows.map { "\($0.sessionId) \($0.currentId ?? "")" } == ["s1 s2"])
+        expectEqual(h.service.rows.map { "\($0.sessionId) \($0.currentId ?? "")" }, ["s1 s2"])
         var events = h.service.events.makeAsyncIterator()
         h.service.pushLive(.state(HookEvent(.stop, "s2", at: epoch)))
         h.service.pushLive(.usage(sessionId: "s2", at: epoch, LiveUsage(costUsd: 0.42)))
@@ -1462,31 +1577,31 @@ struct RegistryLiveTests {
         h.service.stop()
         var told = HookEvent(.stop, "s2", at: epoch)
         told.sessionId = "s1"
-        #expect(await events.next(isolation: #isolation) == told)
-        #expect(h.service.rows.first?.alert.colour == .yellow)
-        #expect(
-            await events.next(isolation: #isolation)
-                == HookEvent(.userPromptSubmit, "new", at: epoch))
+        await expectEqual(events.next(isolation: #isolation), told)
+        expectEqual(h.service.rows.first?.alert.colour, .yellow)
+        await expectEqual(
+            events.next(isolation: #isolation),
+            HookEvent(.userPromptSubmit, "new", at: epoch))
         #expect(await events.next(isolation: #isolation) == nil)
     }
 
     @Test func clearLiveEndsTheLiveFlagsAndKeepsTheUsage() async {
         let h = await ready()
         h.service.pushLive(.usage(sessionId: "s1", at: epoch, LiveUsage(costUsd: 0.42)))
-        #expect(h.service.liveCount == 1)
+        expectEqual(h.service.liveCount, 1)
         h.service.clearLive()
-        #expect(h.service.liveCount == 0)
-        #expect(h.service.rows.first?.live == false)
-        #expect(h.service.rows.first?.usage?.costUsd == 0.42)
+        expectEqual(h.service.liveCount, 0)
+        expectEqual(h.service.rows.first?.live, false)
+        expectEqual(h.service.rows.first?.usage?.costUsd, 0.42)
     }
 
     @Test func theLiveCountFollowsTheTick() async {
         let h = await ready()
         h.service.pushLive(.usage(sessionId: "s1", at: epoch, LiveUsage(costUsd: 0.42)))
-        #expect(h.service.liveCount == 1)
+        expectEqual(h.service.liveCount, 1)
         await h.run(for: .seconds(91), step: .seconds(7))
-        #expect(h.service.liveCount == 0)
-        #expect(h.service.rows.first?.live == false)
+        expectEqual(h.service.liveCount, 0)
+        expectEqual(h.service.rows.first?.live, false)
     }
 }
 
@@ -1501,9 +1616,9 @@ struct RegistryRateLimitTests {
         let usage = Recorder(following: Observations { h.service.usage })
         await waitUntil { usage.values.count == 1 }
         h.service.pushLive(.usage(sessionId: "s1", at: epoch, LiveUsage(rateLimits: limits)))
-        #expect(
-            h.service.usage
-                == UsageSnapshot(sessionId: "s1", name: "alpha", updatedAt: epoch, limits: limits))
+        expectEqual(
+            h.service.usage,
+            UsageSnapshot(sessionId: "s1", name: "alpha", updatedAt: epoch, limits: limits))
         await waitUntil { usage.values.count == 2 }
         // The same line again changes nothing. A line with no rate limits changes nothing.
         h.service.pushLive(.usage(sessionId: "s1", at: epoch, LiveUsage(rateLimits: limits)))
@@ -1513,9 +1628,9 @@ struct RegistryRateLimitTests {
         // before it gave no value.
         h.service.pushLive(
             .usage(sessionId: "s1", at: epoch + 30_000, LiveUsage(rateLimits: limits)))
-        #expect(h.service.usage?.updatedAt == epoch + 30_000)
+        expectEqual(h.service.usage?.updatedAt, epoch + 30_000)
         await waitUntil { usage.values.count >= 3 }
-        #expect(usage.values.count == 3)
+        expectEqual(usage.values.count, 3)
     }
 
     // Only a session of the session list gives rate limits, so a line of another program cannot
@@ -1529,7 +1644,7 @@ struct RegistryRateLimitTests {
         // The change of the priority is the marker: the rate limits gave no value of the rows.
         #expect(h.service.setPriority("s1", .p2))
         await waitUntil { rows.values.count >= 2 }
-        #expect(rows.values.count == 2)
+        expectEqual(rows.values.count, 2)
     }
 
     // A flood of lines in one batch makes one rebuild of the values. The lines of session IDs
@@ -1548,12 +1663,12 @@ struct RegistryRateLimitTests {
                 : .usage(sessionId: "x\(n)", at: epoch + n, LiveUsage(costUsd: 1))
         }
         h.service.pushLive(lines)
-        #expect(h.service.changes == before + 1)
-        #expect(h.service.rows.map(\.sessionId) == ["s1"])
-        #expect(h.service.liveCount == 0)
+        expectEqual(h.service.changes, before + 1)
+        expectEqual(h.service.rows.map(\.sessionId), ["s1"])
+        expectEqual(h.service.liveCount, 0)
         // A row that shows gets no line of a session that went out.
         h.service.pushLive(.state(HookEvent(.stop, "s1", at: epoch + 10_001)))
-        #expect(h.service.rows.first?.state == .needsYou)
+        expectEqual(h.service.rows.first?.state, .needsYou)
     }
 
     @Test func aForgetRemovesTheRateLimitsAtOnce() async {
@@ -1568,8 +1683,8 @@ struct RegistryRateLimitTests {
         let h = RegistryHarness { $0.active = { n in list(bg(name: n == 1 ? "alpha" : "beta")) } }
         await h.start()
         h.service.pushLive(.usage(sessionId: "s1", at: epoch, LiveUsage(rateLimits: limits)))
-        #expect(h.service.usage?.name == "alpha")
+        expectEqual(h.service.usage?.name, "alpha")
         await h.run(for: .seconds(2))
-        #expect(h.service.usage?.name == "beta")
+        expectEqual(h.service.usage?.name, "beta")
     }
 }

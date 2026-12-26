@@ -60,25 +60,25 @@ struct KeyEditorTests {
             ("Mod+1", "⌘ 1"),
         ])
     func aKeyShowsInTheFormOfTheMenus(_ binding: String, _ shown: String) {
-        #expect(chord(binding).shown == shown)
+        expectEqual(chord(binding).shown, shown)
     }
 
     // A key with no conflict gives its chord.
     @Test func aFreeKeyGivesItsChord() {
-        #expect(recorded("open:mod", "Mod+K") == .success("Mod+K"))
+        expectEqual(recorded("open:mod", "Mod+K"), .success("Mod+K"))
         // Option+O types ø, and the chord has the key at its place.
         let option = KeyEditor.checkRecorded(
             event(31, "ø", .option), slot: keySlot("open:key"), old: .defaults)
-        #expect(option.map(\.text) == .success("Alt+O"))
-        #expect(recorded("close-panel:mod", "Mod+Shift+W") == .success("Mod+Shift+W"))
+        expectEqual(option.map(\.text), .success("Alt+O"))
+        expectEqual(recorded("close-panel:mod", "Mod+Shift+W"), .success("Mod+Shift+W"))
         // The slot can take its own key again.
-        #expect(recorded("open:mod", "Mod+Enter") == .success("Mod+Enter"))
+        expectEqual(recorded("open:mod", "Mod+Enter"), .success("Mod+Enter"))
     }
 
     // A conflict names the other slot.
     @Test func aConflictNamesTheOtherSlot() {
         let eventLog = RecordRefusal.binding(.conflict(with: keySlot("event-log:mod")))
-        #expect(recorded("open:mod", "Mod+L") == .failure(eventLog))
+        expectEqual(recorded("open:mod", "Mod+L"), .failure(eventLog))
     }
 
     // The recorded key is the key that the layout types, when the key rules read it so. The
@@ -91,47 +91,47 @@ struct KeyEditorTests {
         // QWERTZ: the key labelled Y is at the place of the US Z.
         let shiftY = KeyEvent(
             keyCode: KeyCode(rawValue: 6), characters: "Y", modifiers: [.command, .shift])
-        #expect(check(shiftY, "open:mod") == .success("Mod+Shift+Y"))
+        expectEqual(check(shiftY, "open:mod"), .success("Mod+Shift+Y"))
         let undo = KeyEvent(keyCode: KeyCode(rawValue: 16), characters: "z", modifiers: .command)
-        #expect(check(undo, "open:mod") == .failure(.binding(.reservedByMenu)))
+        expectEqual(check(undo, "open:mod"), .failure(.binding(.reservedByMenu)))
         // AZERTY: Cmd+A is Select All, at the place of the US Q.
         let selectAll = event(12, "a", .command)
-        #expect(check(selectAll, "open:mod") == .failure(.binding(.reservedByMenu)))
-        #expect(check(event(12, "a"), "open:key") == .success("A"))
-        #expect(check(event(12, "a"), "dictation:hold") == .success("Q"))
+        expectEqual(check(selectAll, "open:mod"), .failure(.binding(.reservedByMenu)))
+        expectEqual(check(event(12, "a"), "open:key"), .success("A"))
+        expectEqual(check(event(12, "a"), "dictation:hold"), .success("Q"))
         // QWERTZ Ö: the key rules read no binding for it with no modifier, but it can be the
         // dictation key.
-        #expect(check(event(41, "ö"), "open:key") == .failure(.cannotRead))
-        #expect(check(event(41, "ö"), "dictation:hold") == .success(";"))
+        expectEqual(check(event(41, "ö"), "open:key"), .failure(.cannotRead))
+        expectEqual(check(event(41, "ö"), "dictation:hold"), .success(";"))
     }
 
     // The check reads the old keys: a changed slot has its new key, not its default.
     @Test func theCheckSeesTheChangedKeyOfAnotherSlot() {
         let keys = KeyMap(keyChanges(["event-log:mod": "Mod+K"]))
-        #expect(recorded("open:mod", "Mod+L", keys) == .success("Mod+L"))
-        #expect(
-            recorded("open:mod", "Mod+K", keys)
-                == .failure(.binding(.conflict(with: keySlot("event-log:mod")))))
+        expectEqual(recorded("open:mod", "Mod+L", keys), .success("Mod+L"))
+        expectEqual(
+            recorded("open:mod", "Mod+K", keys),
+            .failure(.binding(.conflict(with: keySlot("event-log:mod")))))
     }
 
     // The checks of the key map give their refusals.
     @Test func theKeyMapChecksGiveTheirRefusals() {
-        #expect(recorded("open:mod", "Mod+Q") == .failure(.binding(.reservedByMac)))
-        #expect(recorded("open:mod", "Mod+C") == .failure(.binding(.reservedByMenu)))
-        #expect(recorded("open:hold", "Shift+O") == .failure(.binding(.holdForm)))
-        #expect(recorded("close-panel:mod", "Shift+W") == .failure(.binding(.menuNeedsCommand)))
-        #expect(recorded("dictation:hold", "K") == .success("K"))
-        #expect(recorded("dictation:hold", "Shift+Space") == .failure(.binding(.dictationForm)))
-        #expect(recorded("dictation:hold", "Mod+Space") == .failure(.binding(.dictationForm)))
+        expectEqual(recorded("open:mod", "Mod+Q"), .failure(.binding(.reservedByMac)))
+        expectEqual(recorded("open:mod", "Mod+C"), .failure(.binding(.reservedByMenu)))
+        expectEqual(recorded("open:hold", "Shift+O"), .failure(.binding(.holdForm)))
+        expectEqual(recorded("close-panel:mod", "Shift+W"), .failure(.binding(.menuNeedsCommand)))
+        expectEqual(recorded("dictation:hold", "K"), .success("K"))
+        expectEqual(recorded("dictation:hold", "Shift+Space"), .failure(.binding(.dictationForm)))
+        expectEqual(recorded("dictation:hold", "Mod+Space"), .failure(.binding(.dictationForm)))
     }
 
     // Only the dictation key can be Space. Each other slot refuses a key on the space bar.
     @Test func onlyTheDictationKeyCanBeSpace() {
         let free = KeyMap(keyChanges(["dictation:hold": nil]))
-        #expect(recorded("dictation:hold", "Space", free) == .success("Space"))
+        expectEqual(recorded("dictation:hold", "Space", free), .success("Space"))
         for slot in ["open:hold", "copy-id:key", "open:mod", "escape:key"] {
             for binding in ["Space", "Shift+Space", "Alt+Space", "Mod+Shift+Space"] {
-                #expect(recorded(slot, binding) == .failure(.space), "\(slot) \(binding)")
+                expectEqual(recorded(slot, binding), .failure(.space), "\(slot) \(binding)")
             }
         }
     }
@@ -142,11 +142,11 @@ struct KeyEditorTests {
         for code in [83, 105, 10] as [UInt16] {
             let result = KeyEditor.checkRecorded(
                 event(code, "1"), slot: keySlot("open:mod"), old: .defaults)
-            #expect(result == .failure(.cannotRead), "\(code)")
+            expectEqual(result, .failure(.cannotRead), "\(code)")
         }
         let dead = KeyEditor.checkRecorded(
             event(14, "", .option), slot: keySlot("open:key"), old: .defaults)
-        #expect(dead == .failure(.typesCharacter))
+        expectEqual(dead, .failure(.typesCharacter))
     }
 
     // With Cmd or Ctrl a dead key types no accent, so it is a shortcut at its place.
@@ -156,7 +156,7 @@ struct KeyEditorTests {
         ] as [(KeyEvent.Modifiers, String)] {
             let result = KeyEditor.checkRecorded(
                 event(14, "", modifiers), slot: keySlot("open:mod"), old: .defaults)
-            #expect(result.map(\.text) == .success(binding))
+            expectEqual(result.map(\.text), .success(binding))
         }
     }
 
@@ -171,7 +171,7 @@ struct KeyEditorTests {
                 "Take control already uses this key."),
         ]
         for (refusal, text) in texts {
-            #expect(refusal.message == text)
+            expectEqual(refusal.message, text)
         }
         let editTexts: [(KeyEditRefusal, String)] = [
             (.notAnObject, "Bifrost can't use that value for keys."),
@@ -180,7 +180,7 @@ struct KeyEditorTests {
             (.newConflict, "Two actions can't share the same key."),
         ]
         for (refusal, text) in editTexts {
-            #expect(refusal.message == text)
+            expectEqual(refusal.message, text)
         }
     }
 
@@ -193,39 +193,41 @@ struct KeyEditorTests {
         ]
         let edit = try KeyEdit(
             patch: ["copy-id:mod": "Mod+Shift+K", "dictation:hold": .null], old: old)
-        #expect(
-            edit.stored(keeping: old) == [
+        expectEqual(
+            edit.stored(keeping: old),
+            [
                 "future:mod": "Mod+J", "open:mod": "Hyper+K", "stop:key": .null, "rename:key": 5,
                 "copy-id:mod": "Mod+Shift+K", "dictation:hold": .null,
             ])
         // A key in another spelling gets the standard form, and a default key has no entry.
         let spelled = try KeyEdit(patch: ["stop:key": "backspace", "open:key": "shift+o"], old: old)
-        #expect(
-            spelled.stored(keeping: old) == [
+        expectEqual(
+            spelled.stored(keeping: old),
+            [
                 "future:mod": "Mod+J", "open:mod": "Hyper+K", "rename:key": 5,
                 "open:key": "Shift+O",
             ])
         // An empty edit changes nothing.
-        #expect(try KeyEdit(patch: [:], old: old).stored(keeping: old) == old)
+        try expectEqual(KeyEdit(patch: [:], old: old).stored(keeping: old), old)
     }
 
     // The checks of each value: the slot must exist, and the value is null or a key that the
     // slot can take. The first bad entry refuses the edit.
     @Test func aKeyEditRefusesAnUnknownSlotABadValueAndANewConflict() {
-        #expect(editRefusal("Mod+K") == .notAnObject)
-        #expect(editRefusal(["nope:mod": "Mod+K"]) == .unknownSlot("nope:mod"))
+        expectEqual(editRefusal("Mod+K"), .notAnObject)
+        expectEqual(editRefusal(["nope:mod": "Mod+K"]), .unknownSlot("nope:mod"))
         let bad: [(String, JSONValue)] = [
             ("open:mod", 5), ("open:mod", "Hyper+K"), ("open:mod", "Mod+Q"), ("open:mod", true),
             ("open:hold", "Shift+O"), ("close-panel:mod", "W"), ("dictation:hold", "Mod+K"),
             ("open:mod", ["key": "K"]),
         ]
         for (id, value) in bad {
-            #expect(editRefusal([id: value]) == .badValue(keySlot(id)), "\(id) \(value)")
+            expectEqual(editRefusal([id: value]), .badValue(keySlot(id)), "\(id) \(value)")
         }
         // Mod+L is the key of the Event log.
-        #expect(editRefusal(["open:mod": "Mod+L"]) == .newConflict)
+        expectEqual(editRefusal(["open:mod": "Mod+L"]), .newConflict)
         // The edit sees the new keys of the edit: two named slots with one key conflict.
-        #expect(editRefusal(["open:mod": "Mod+K", "copy-id:mod": "Mod+K"]) == .newConflict)
+        expectEqual(editRefusal(["open:mod": "Mod+K", "copy-id:mod": "Mod+K"]), .newConflict)
         // A move of the Event log first frees its key.
         #expect(editRefusal(["open:mod": "Mod+L", "event-log:mod": "Mod+Shift+L"]) == nil)
         // Slots of two classes can share a key.
@@ -236,21 +238,21 @@ struct KeyEditorTests {
     // key again, is good. A new pair, or the same pair with another key, is a new conflict.
     @Test func aKeyEditKeepsAConflictOfTheOldKeys() throws {
         let old: JSONValue = ["event-log:mod": "Mod+N"]
-        #expect(KeyMap(stored: old).conflicts.count == 1)
+        expectEqual(KeyMap(stored: old).conflicts.count, 1)
         #expect(editRefusal(["open:mod": "Mod+K"], old: old) == nil)
         #expect(editRefusal(["event-log:mod": "Mod+N"], old: old) == nil)
         let moved: JSONValue = ["event-log:mod": "Mod+N", "new-session:mod": "Mod+K"]
         #expect(editRefusal(moved, old: old) == nil)
         // The pair moves to another key: a new conflict.
-        #expect(
-            editRefusal(["event-log:mod": "Mod+K", "new-session:mod": "Mod+K"], old: old)
-                == .newConflict)
+        expectEqual(
+            editRefusal(["event-log:mod": "Mod+K", "new-session:mod": "Mod+K"], old: old),
+            .newConflict)
         // A third slot joins the key.
-        #expect(editRefusal(["open:mod": "Mod+N"], old: old) == .newConflict)
+        expectEqual(editRefusal(["open:mod": "Mod+N"], old: old), .newConflict)
         let edit = try KeyEdit(patch: ["open:mod": "Mod+K"], old: old)
         let saved = edit.stored(keeping: old)
-        #expect(saved == ["event-log:mod": "Mod+N", "open:mod": "Mod+K"])
-        #expect(KeyMap(stored: saved).conflicts == KeyMap(stored: old).conflicts)
+        expectEqual(saved, ["event-log:mod": "Mod+N", "open:mod": "Mod+K"])
+        expectEqual(KeyMap(stored: saved).conflicts, KeyMap(stored: old).conflicts)
     }
 
     // MARK: - Reset all keys
@@ -264,19 +266,20 @@ struct KeyEditorTests {
             "event-log:mod": "Mod+N",
         ]
         let reset = KeyEditor.resetAll(keeping: old)
-        #expect(
-            reset == [
+        expectEqual(
+            reset,
+            [
                 "future:mod": "Mod+J", "open:mod": "Hyper+K", "rename:key": 5,
                 "close-panel:mod": "W",
             ])
-        #expect(KeyMap(stored: reset) == .defaults)
+        expectEqual(KeyMap(stored: reset), .defaults)
     }
 
     // A missing keys value, and a value that is not an object, stay as they are.
     @Test func resetAllKeysLeavesAMissingOrABadKeysValue() {
         #expect(KeyEditor.resetAll(keeping: nil) == nil)
         for value in ["x", 5, [], .null] as [JSONValue] {
-            #expect(KeyEditor.resetAll(keeping: value) == value)
+            expectEqual(KeyEditor.resetAll(keeping: value), value)
         }
     }
 }

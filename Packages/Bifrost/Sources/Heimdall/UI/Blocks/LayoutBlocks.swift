@@ -90,7 +90,8 @@ struct CardBlock: View {
     }
 }
 
-// A row of controls with the panel edge line under it, for the actions at the top of a panel.
+// A row of controls with the panel edge line under it, for the actions at the top of a panel. In a
+// narrow panel the ones that don't fit go on to a next row.
 @MainActor
 struct ToolbarBlock: View {
     let node: MirrorNode
@@ -100,11 +101,70 @@ struct ToolbarBlock: View {
 
     var body: some View {
         let style = look.style
-        HStack(spacing: style.points(BlockSize.gap)) {
+        ToolbarRows(gap: style.points(BlockSize.gap), least: style.points(BlockSize.toolbarLeast)) {
             ChildBlocks(node: node, depth: depth, limits: limits)
         }
         .padding(.bottom, style.points(BlockSize.listGap))
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .bottom) { EdgeLineView(metrics: look.metrics) }
+    }
+}
+
+// Lays its views out as an HStack does for as long as they fit, and starts a next row with the
+// one that doesn't. A view that can shrink, such as a text field, counts for its own width up to
+// least, so it isn't squeezed to nothing before the row breaks.
+struct ToolbarRows: Layout {
+    let gap: CGFloat
+    let least: CGFloat
+
+    private var stack: AnyLayout { AnyLayout(HStackLayout(spacing: gap)) }
+
+    func sizeThatFits(
+        proposal: ProposedViewSize, subviews: Subviews, cache: inout Void
+    ) -> CGSize {
+        let sizes = rows(proposal.width, subviews).map { size($0, width: proposal.width) }
+        return CGSize(
+            width: sizes.map(\.width).max() ?? 0,
+            height: sizes.map(\.height).reduce(0, +) + gap * CGFloat(max(sizes.count - 1, 0)))
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void
+    ) {
+        var y = bounds.minY
+        for row in rows(bounds.width, subviews) {
+            let size = size(row, width: bounds.width)
+            var kept = stack.makeCache(subviews: row)
+            stack.placeSubviews(
+                in: CGRect(origin: CGPoint(x: bounds.minX, y: y), size: size),
+                proposal: ProposedViewSize(size), subviews: row, cache: &kept)
+            y += size.height + gap
+        }
+    }
+
+    private func size(_ row: Subviews, width: CGFloat?) -> CGSize {
+        var kept = stack.makeCache(subviews: row)
+        return stack.sizeThatFits(
+            proposal: ProposedViewSize(width: width, height: nil), subviews: row, cache: &kept)
+    }
+
+    private func rows(_ width: CGFloat?, _ subviews: Subviews) -> [Subviews] {
+        var rows: [Subviews] = []
+        var start = subviews.startIndex
+        var used: CGFloat = 0
+        for index in subviews.indices {
+            let view = subviews[index]
+            let needs = max(
+                view.sizeThatFits(.zero).width, min(view.sizeThatFits(.unspecified).width, least))
+            if index > start, let width, used + gap + needs > width {
+                rows.append(subviews[start..<index])
+                start = index
+                used = needs
+            } else {
+                used += (index > start ? gap : 0) + needs
+            }
+        }
+        if start < subviews.endIndex { rows.append(subviews[start..<subviews.endIndex]) }
+        return rows
     }
 }

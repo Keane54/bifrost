@@ -43,25 +43,47 @@ package struct CIInput: Sendable, Equatable, Encodable {
         package static func log(_ files: RoundFiles, job: JobID) -> URL {
             files.file("log-\(job.value)", "txt")
         }
+
+        // The log of the whole job beside it: job-<job ID>-<round ID>.txt.
+        static func jobLog(_ files: RoundFiles, job: JobID) -> URL {
+            files.file("job-\(job.value)", "txt")
+        }
     }
 
     // A failed Actions job of the head and its log.
     package struct Failed: Sendable, Equatable {
+        // The reason that the window shows too, with its line in the log file.
+        struct Cause: Sendable, Equatable {
+            var reason: FailureReason
+            // Counted from 1, or nil when the file was cut, as the lines moved then.
+            var logLine: Int?
+        }
+
         package var name: String
         // nil only for a check that is not an Actions job. CILogs.read never gives one.
         package var job: JobID?
         // The conclusion of the check run, as GitHub gave it (for example FAILURE). Empty for a
         // check that did not fail: HeadChecks.failedJobs never gives one.
         package var conclusion: String
+        // The failed step that the log is of, or nil when it's of the whole job.
+        var step: String?
+        // What the log says went wrong, or else the file that it sends you to for that.
+        var cause: Cause?
+        var elsewhere: String?
         // The log file in the round folder, or nil when the log is missing.
         package var log: URL?
-        // True when Bifrost cut the start of the log (CILog.text).
+        // The log of the whole job, when the step's own says neither.
+        var jobLog: URL?
+        // True when Bifrost cut the start of the log (CILog.cut).
         package var logCut: Bool
         // Why the log is missing, for example "gone" or "not read" (CILogs.read), or nil.
         package var logMissing: String?
+        // Empty when GitHub couldn't say.
+        var history: JobHistory
 
-        // A job and its log, with the file that holds the log text.
-        package init(_ log: JobLog, file: URL?) {
+        // A job and its log, with a file of the round for each text that it has.
+        init(_ log: JobLog, _ files: RoundFiles, _ history: JobHistory = JobHistory()) {
+            self.history = history
             name = log.check.name
             job = log.check.job
             if case .failed(let conclusion) = log.check.outcome {
@@ -69,7 +91,15 @@ package struct CIInput: Sendable, Equatable, Encodable {
             } else {
                 conclusion = ""
             }
-            self.log = file
+            step = log.step
+            cause = log.reason.map {
+                Cause(reason: $0, logLine: log.cut ? nil : $0.lines.lowerBound + 1)
+            }
+            elsewhere = log.pointsTo
+            if let job = log.check.job {
+                self.log = log.text.map { _ in Files.log(files, job: job) }
+                jobLog = log.jobText.map { _ in Files.jobLog(files, job: job) }
+            }
             logCut = log.cut
             logMissing = log.missing
         }
@@ -214,8 +244,24 @@ extension CIInput.Failed {
     fileprivate var json: JSONValue {
         [
             "name": .string(name), "job": job.map { .int($0.value) } ?? .null,
-            "conclusion": .string(conclusion), "log": .text(log?.path(percentEncoded: false)),
-            "logCut": .bool(logCut), "logMissing": .text(logMissing),
+            "conclusion": .string(conclusion), "step": .text(step),
+            "cause": cause?.json ?? .null, "elsewhere": .text(elsewhere),
+            "log": .text(log?.path(percentEncoded: false)), "logCut": .bool(logCut),
+            "logMissing": .text(logMissing),
+            "jobLog": .text(jobLog?.path(percentEncoded: false)),
+            "passedAt": .text(history.passedAt?.hex),
+            "failedCommits": history.failedCommits.map(JSONValue.int) ?? .null,
+            "onTarget": .text(history.onTarget?.rawValue),
+        ]
+    }
+}
+
+extension CIInput.Failed.Cause {
+    fileprivate var json: JSONValue {
+        [
+            "test": .text(reason.test), "message": .string(reason.message),
+            "file": .text(reason.file), "line": reason.line.map(JSONValue.int) ?? .null,
+            "logLine": logLine.map(JSONValue.int) ?? .null,
         ]
     }
 }

@@ -50,12 +50,12 @@ struct JobsSamplesTests {
         let data = SampleData(
             jobText: "A sample answer.", jobJSON: .object(["items": .array([.number(1)])]))
         let rig = SampleRig(data: data)
-        #expect(
-            await rig.call("llm.job", textJob)
-                == .value(.object(["text": .string("A sample answer.")])))
-        #expect(
-            await rig.call("llm.job", jsonJob)
-                == .value(.object(["json": .object(["items": .array([.number(1)])])])))
+        await expectEqual(
+            rig.call("llm.job", textJob),
+            .value(.object(["text": .string("A sample answer.")])))
+        await expectEqual(
+            rig.call("llm.job", jsonJob),
+            .value(.object(["json": .object(["items": .array([.number(1)])])])))
     }
 
     // Sample mode gives what the manifest asks for and nothing more, so a job it doesn't ask for
@@ -63,7 +63,7 @@ struct JobsSamplesTests {
     @Test func callsTheManifestDoesntAskForAreRefused() async {
         let rig = SampleRig(asks: [], data: SampleData(jobText: "Hi"))
         let refused = CallRefusal.notAllowed.outcome
-        #expect(await rig.call("llm.job", textJob) == refused)
+        await expectEqual(rig.call("llm.job", textJob), refused)
         #expect(rig.log.values.isEmpty)
     }
 
@@ -71,18 +71,18 @@ struct JobsSamplesTests {
     @Test func aMissingAnswerIsNoSampleData() async {
         let rig = SampleRig()
         let missing = CallRefusal.noSampleData.outcome
-        #expect(
-            missing
-                == .refused(
-                    code: "no-sample-data",
-                    message: "sample-data.json has no answer for this call."))
-        #expect(await rig.call("llm.job", textJob) == missing)
-        #expect(await rig.call("llm.job", jsonJob) == missing)
+        expectEqual(
+            missing,
+            .refused(
+                code: "no-sample-data",
+                message: "sample-data.json has no answer for this call."))
+        await expectEqual(rig.call("llm.job", textJob), missing)
+        await expectEqual(rig.call("llm.job", jsonJob), missing)
 
         let textOnly = SampleRig(data: SampleData(jobText: "Hi"))
-        #expect(await textOnly.call("llm.job", jsonJob) == missing)
+        await expectEqual(textOnly.call("llm.job", jsonJob), missing)
         let jsonOnly = SampleRig(data: SampleData(jobJSON: .null))
-        #expect(await jsonOnly.call("llm.job", textJob) == missing)
-        #expect(await jsonOnly.call("llm.job", jsonJob) == .value(.object(["json": .null])))
+        await expectEqual(jsonOnly.call("llm.job", textJob), missing)
+        await expectEqual(jsonOnly.call("llm.job", jsonJob), .value(.object(["json": .null])))
     }
 }

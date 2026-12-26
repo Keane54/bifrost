@@ -1,10 +1,10 @@
 import BifrostLayout
 
-// The geometry of the Fixed layout (docs/specs/2026-11-20-fixed-layout.md): the sessions column,
-// the picked session's chat in the middle and the right column with Reviews, usage and service
-// status. Every value is in layout units, so the columns follow the Interface scale as the panels
-// do. The widths, the fold width and the box heights are the plan's proposal and wait for the
-// user's approval, so each is one constant.
+// The geometry of the Fixed layout (docs/behaviour/windows.md, "The fixed layout"): the sessions
+// column, the picked session's chat in the middle and the right column with Reviews, usage and
+// service status. Every value is in layout units, so the columns follow the Interface scale as the
+// panels do. The widths, the fold width and the box heights are the plan's proposal and wait for
+// the user's approval, so each is one constant.
 
 // The rects of the three columns. right is nil while the right column is folded.
 package struct FixedFrames: Sendable, Equatable {

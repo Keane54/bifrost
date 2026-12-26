@@ -174,19 +174,14 @@ extension UIState: Codable {
 
 extension LayoutSnapshot: Codable {
     private enum Key: String, CodingKey {
-        case frames, memory, sizes
+        case frames, memory
     }
-
-    // The panel sizes a snapshot has seen. At 2 the Proposals panel (the ID answer) opens at
-    // 780 x 560, so a snapshot with no sizes field, saved when it opened at 560 x 420, has each
-    // of its rects grown to at least that once, where it was. The save writes the 2 whenever the
-    // snapshot holds that panel, so a size the user sets after that stays as they left it, and a
-    // snapshot without the panel saves just as before.
-    private static let sizes = 2
 
     // The decode refuses a value that is not an object. A frames value that is not a list gives
     // no frames, and a memory value that is not an object gives no memory. A bad frame goes, and
-    // the other frames stay in z-order. A memory entry needs a panel ID and a good rect.
+    // the other frames stay in z-order. A memory entry needs a panel ID and a good rect. A panel
+    // that Bifrost no longer has goes the way a bad one does, such as the Proposals panel of 2.0
+    // (answer), and the sizes that 2.0 wrote with it isn't read.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: Key.self)
         let frames = (try? container.decode([Lenient<SavedFrame>].self, forKey: .frames)) ?? []
@@ -198,8 +193,6 @@ extension LayoutSnapshot: Codable {
             memory[id] = rect
         }
         self.init(frames: frames.compactMap(\.decoded), memory: memory)
-        let sizes = (try? container.decode(Int.self, forKey: .sizes)) ?? 1
-        if sizes < Self.sizes { grow(.answer) }
     }
 
     // The frames in z-order, and the memory as an object keyed by panel ID. A JSON object has no
@@ -212,27 +205,6 @@ extension LayoutSnapshot: Codable {
         // Two IDs that no parse gives can have one text. The save keeps one of them and goes on.
         let object = Dictionary(entries, uniquingKeysWith: { first, _ in first })
         try container.encode(object, forKey: .memory)
-        if holds(.answer) { try container.encode(Self.sizes, forKey: .sizes) }
-    }
-
-    // True when a frame or the memory holds a panel of the kind.
-    private func holds(_ kind: PanelKind) -> Bool {
-        memory.keys.contains { $0.kind == kind }
-            || frames.contains { $0.panels.contains { $0.kind == kind } }
-    }
-
-    // Grow each rect of the kind's panels, in the memory and in a frame that holds one, to at
-    // least the kind's default size, keeping its origin.
-    private mutating func grow(_ kind: PanelKind) {
-        let least = kind.defaultSize
-        func grown(_ rect: LayoutRect) -> LayoutRect {
-            LayoutRect(x: rect.x, y: rect.y, w: max(rect.w, least.w), h: max(rect.h, least.h))
-        }
-        for (panel, rect) in memory where panel.kind == kind { memory[panel] = grown(rect) }
-        for index in frames.indices {
-            guard frames[index].panels.contains(where: { $0.kind == kind }) else { continue }
-            frames[index].rect = grown(frames[index].rect)
-        }
     }
 }
 

@@ -8,7 +8,8 @@ export interface Boundary {
   readonly id: `boundary.${string}`
   // The names someone would ask for it by, which find reads too.
   readonly names: readonly string[]
-  // The words that ask for this rather than for what the SDK does have.
+  // The words that ask for this rather than for what the SDK does have. Two in one string are both
+  // needed, as start on its own is about a great deal else.
   readonly about: readonly string[]
   readonly summary: string
   readonly detail?: string
@@ -90,6 +91,55 @@ export const boundaries: readonly Boundary[] = [
       path: 'modules/framework/guides/permissions.md',
       heading: 'Permissions',
       says: 'access the network or local files directly',
+    },
+  },
+  {
+    id: 'boundary.session-control',
+    names: [
+      'sessions.start',
+      'sessions.create',
+      'sessions.send',
+      'sessions.messages',
+      'transcript',
+      'startSession',
+      'createSession',
+      'sendToSession',
+      'useStartSession',
+    ],
+    about: [
+      'start session',
+      'create session',
+      'launch session',
+      'type session',
+      'prompt session',
+      'stop session',
+      'transcript',
+    ],
+    summary: "A module can't start, read, type into or change a session.",
+    detail:
+      "With read-sessions it sees each session's name, state, folder and branch, and nothing " +
+      "that's said in it.",
+    instead: 'Suggest one with a DiscussButton, which the user starts with a prompt of their own.',
+    related: ['DiscussButton', 'useDiscuss', 'bifrost.sessions'],
+    settled: {
+      path: 'modules/framework/guides/permissions.md',
+      heading: 'Permissions',
+      says: 'start, read, type into or change a session',
+    },
+  },
+  {
+    id: 'boundary.clipboard',
+    names: ['clipboard', 'pasteboard', 'navigator.clipboard', 'copyToClipboard', 'useClipboard'],
+    about: ['clipboard', 'pasteboard', 'copy', 'paste'],
+    summary: "A module can't copy to the clipboard or read what's on it.",
+    instead:
+      'Give the text to a DiscussButton as a card, which has a Copy button for the user, or show ' +
+      'it in a TextField they can copy from.',
+    related: ['DiscussButton', 'TextField'],
+    settled: {
+      path: 'modules/framework/guides/permissions.md',
+      heading: 'Permissions',
+      says: 'access secrets or the clipboard',
     },
   },
   {

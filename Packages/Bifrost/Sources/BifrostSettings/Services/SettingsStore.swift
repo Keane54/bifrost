@@ -27,6 +27,9 @@ public enum SettingsError: Error, Sendable, Equatable {
 public final class SettingsStore {
     // The current settings, with the unknown fields of the file.
     public private(set) var settings: Settings
+    // True while a change only lasts until Bifrost quits: the file couldn't be read, or couldn't be
+    // copied before the first save over it.
+    package private(set) var savesOff: Bool
     // nil after a read error: the store does not save.
     @ObservationIgnored private let saver: FileSaver?
     // The log of the store. A failed write goes to it.
@@ -39,6 +42,7 @@ public final class SettingsStore {
 
     private init(_ settings: Settings, saver: FileSaver?, log: any StoreLog) {
         self.settings = settings
+        savesOff = saver == nil
         self.saver = saver
         self.log = log
     }
@@ -119,9 +123,14 @@ public final class SettingsStore {
             return .failure(.refused(error))
         }
         guard next != settings else { return .success(settings) }
-        if let saver, case .failed(let failure) = await saver.save(next) {
-            log.record(.saveFailed(what: Self.what, error: failure))
-            return .failure(.notSaved(failure))
+        if let saver {
+            switch await saver.save(next) {
+            case .saved: savesOff = false
+            case .skipped: savesOff = true
+            case .failed(let failure):
+                log.record(.saveFailed(what: Self.what, error: failure))
+                return .failure(.notSaved(failure))
+            }
         }
         settings = next
         return .success(next)

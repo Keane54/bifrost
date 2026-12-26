@@ -66,20 +66,20 @@ struct HeldEntriesTests {
             ["version": 1, "modules": .array(entries)], as: StoreText.installed, in: support)
         let before = try Data(contentsOf: StoreText.url(StoreText.installed, in: support))
         let store = await InstalledModuleStore.open(folder: support, log: Recorder<StoreEvent>())
-        #expect(store.modules.map(\.id) == ["demo", "trail"])
+        expectEqual(store.modules.map(\.id), ["demo", "trail"])
         #expect(store.modules.last?.previous == nil && store.modules.last?.olderVersion == nil)
-        #expect(store.held.map(\.id) == ["notes", "maps"])
-        #expect(store.held.map(\.name) == ["Demo", "Demo"])
-        #expect(store.held.map(\.version) == ["1.2.0", "1.2.0"])
-        #expect(store.held.first?.why == .unreadable)
+        expectEqual(store.held.map(\.id), ["notes", "maps"])
+        expectEqual(store.held.map(\.name), ["Demo", "Demo"])
+        expectEqual(store.held.map(\.version), ["1.2.0", "1.2.0"])
+        expectEqual(store.held.first?.why, .unreadable)
         guard case .incompatible(let found)? = store.held.last?.why else {
             Issue.record("The entry with an unmet requirement isn't incompatible")
             return
         }
-        #expect(found.logLine == "maps 1.2.0 incompatible. \(needsLaterSlack)")
+        expectEqual(found.logLine, "maps 1.2.0 incompatible. \(needsLaterSlack)")
         #expect(await store.save(store.modules).value)
-        #expect(
-            try Data(contentsOf: StoreText.url(StoreText.installed, in: support)) == before)
+        try expectEqual(
+            Data(contentsOf: StoreText.url(StoreText.installed, in: support)), before)
         #expect(await store.save(store.modules + [try installed("more")]).value)
         let saved = try StoreText.entries(StoreText.installed, in: support)
         #expect(Array(saved.prefix(4)) == entries && saved.count == 5)
@@ -88,20 +88,20 @@ struct HeldEntriesTests {
         try StoreText.write(
             ["version": 1, "modules": .array(dev)], as: StoreText.dev, in: support)
         let devStore = await DevModuleStore.open(folder: support, log: Recorder<StoreEvent>())
-        #expect(devStore.modules == [devModule("ideas")])
-        #expect(devStore.held.map(\.id) == ["board", "lists"])
-        #expect(devStore.held.first?.folder == "/Users/someone/modules/board")
+        expectEqual(devStore.modules, [devModule("ideas")])
+        expectEqual(devStore.held.map(\.id), ["board", "lists"])
+        expectEqual(devStore.held.first?.folder, "/Users/someone/modules/board")
         await ended(devStore.replace(devStore.modules + [devModule("more")]))
-        #expect(
-            try Array(StoreText.entries(StoreText.dev, in: support).prefix(3)) == dev)
+        try expectEqual(
+            Array(StoreText.entries(StoreText.dev, in: support).prefix(3)), dev)
 
         try StoreText.writeGrants(laterRecords, in: support)
         let grants = await HeimdallStore.open(folder: support, log: Recorder<StoreEvent>())
-        #expect(grants.record("demo").grants.allowed == [.notify])
-        #expect(grants.record("notes") == ModuleRecord())
+        expectEqual(grants.record("demo").grants.allowed, [.notify])
+        expectEqual(grants.record("notes"), ModuleRecord())
         await ended(grants.update("more") { $0.dailyCap = 5 })
         for (id, text) in laterRecords {
-            #expect(try StoreText.record(id, in: support) == StoreText.json(text), "\(id)")
+            try expectEqual(StoreText.record(id, in: support), StoreText.json(text), "\(id)")
         }
     }
 
@@ -122,12 +122,12 @@ struct HeldEntriesTests {
         let store = await InstalledModuleStore.open(
             folder: folder.url, log: Recorder<StoreEvent>())
         #expect(store.modules.isEmpty && store.held.map(\.id) == ["maps", "notes"])
-        #expect(store.held.first?.why == .unreadable)
+        expectEqual(store.held.first?.why, .unreadable)
         guard case .incompatible(let found)? = store.held.last?.why else {
             Issue.record("The entry with an unmet requirement isn't incompatible")
             return
         }
-        #expect(found.logLine == "notes 1.2.0 incompatible. \(needsLaterSlack)")
+        expectEqual(found.logLine, "notes 1.2.0 incompatible. \(needsLaterSlack)")
     }
 
     // Three launches of this build, each saving something of its own, leave a later Bifrost
@@ -158,19 +158,19 @@ struct HeldEntriesTests {
             await ended(grants.update("changing") { $0.jobsToday = launch })
         }
         let changed = try #require(try StoreText.record("changing", in: support)?.object)
-        #expect(changed["jobsToday"] == 3)
+        expectEqual(changed["jobsToday"], 3)
         for key in ["grants", "shares"] {
-            #expect(try changed[key] == StoreText.json(changing).object?[key], "\(key)")
+            try expectEqual(changed[key], StoreText.json(changing).object?[key], "\(key)")
         }
-        #expect(
-            try Array(StoreText.entries(StoreText.installed, in: support).prefix(4)) == entries)
-        #expect(try Array(StoreText.entries(StoreText.dev, in: support).prefix(3)) == dev)
+        try expectEqual(
+            Array(StoreText.entries(StoreText.installed, in: support).prefix(4)), entries)
+        try expectEqual(Array(StoreText.entries(StoreText.dev, in: support).prefix(3)), dev)
         for (id, text) in laterRecords {
-            #expect(try StoreText.record(id, in: support) == StoreText.json(text), "\(id)")
+            try expectEqual(StoreText.record(id, in: support), StoreText.json(text), "\(id)")
         }
         let later = await InstalledModuleStore.open(
             folder: support, inventory: laterInventory, log: Recorder<StoreEvent>())
-        #expect(later.held.map(\.id) == ["notes", "maps"])
+        expectEqual(later.held.map(\.id), ["notes", "maps"])
     }
 
     // An entry that changes, as when a check pins a repo's id, keeps the fields and the previous
@@ -192,11 +192,11 @@ struct HeldEntriesTests {
         pinned.repoID = 7
         #expect(await store.save([pinned]).value)
         var saved = try StoreText.entries(StoreText.installed, in: support)
-        #expect(saved == [entry.setting(["repoID"], to: 7)])
+        expectEqual(saved, [entry.setting(["repoID"], to: 7)])
 
         #expect(await store.save([]).value)
         #expect(await store.save([demo]).value)
-        #expect(try StoreText.entries(StoreText.installed, in: support) == [entry])
+        try expectEqual(StoreText.entries(StoreText.installed, in: support), [entry])
 
         #expect(await store.save([]).value)
         #expect(await store.save([try installed("demo", "1.3.0")]).value)
@@ -223,20 +223,21 @@ struct HeldEntriesTests {
             ["version": 1, "modules": .array(entries)], as: StoreText.installed, in: support)
         let log = Recorder<StoreEvent>()
         let store = await InstalledModuleStore.open(folder: support, log: log)
-        #expect(store.modules.map(\.current.version.text) == ["1.0.0"])
-        #expect(store.held.map(\.id) == ["notes"])
+        expectEqual(store.modules.map(\.current.version.text), ["1.0.0"])
+        expectEqual(store.held.map(\.id), ["notes"])
         guard case .defaulted(_, let keys)? = log.values.first else {
             Issue.record("Nothing was logged")
             return
         }
-        #expect(
-            keys == [
+        expectEqual(
+            keys,
+            [
                 "modules[0]", "modules[2] (demo)", "modules[3]", "modules[4]",
                 "modules[5] (..?maps)",
             ])
         #expect(await store.save(store.modules).value)
-        #expect(
-            try StoreText.entries(StoreText.installed, in: support) == [entries[1], entries[3]])
+        try expectEqual(
+            StoreText.entries(StoreText.installed, in: support), [entries[1], entries[3]])
     }
 
     // An unknown id answers to nothing here and goes back sorted, an id in both lists is off, an
@@ -246,11 +247,11 @@ struct HeldEntriesTests {
             + #""removed":["contacts","Bad id"]}"#
         var grants = try JSONDecoder().decode(ModuleGrants.self, from: Data(text.utf8))
         #expect(grants.allowed == [.notify] && grants.removed.isEmpty)
-        #expect(grants.unknownAllowed == ["calendar-read", "zoo"])
-        #expect(grants.unknownRemoved == ["contacts"])
+        expectEqual(grants.unknownAllowed, ["calendar-read", "zoo"])
+        expectEqual(grants.unknownRemoved, ["contacts"])
         let saved = try StoreText.json(grants)
-        #expect(saved.object?["allowed"] == ["notify", "calendar-read", "zoo"])
-        #expect(saved.object?["removed"] == ["contacts"])
+        expectEqual(saved.object?["allowed"], ["notify", "calendar-read", "zoo"])
+        expectEqual(saved.object?["removed"], ["contacts"])
         let list = "[\(PermissionCase.entry("calendar-read", PermissionCase.optional))]"
         let manifest = try ModuleManifest.parse(OptionalPermissionTests.json(permissions: list))
             .get()
@@ -279,7 +280,7 @@ struct HeldEntriesTests {
             .write(to: file)
         let up = await HeimdallStore.open(folder: support, log: Recorder<StoreEvent>())
         let grants = up.record("demo").grants
-        #expect(grants.removed == [.notify])
+        expectEqual(grants.removed, [.notify])
         let list = "[\(PermissionCase.entry("notify", PermissionCase.optional))]"
         let manifest = try ModuleManifest.parse(OptionalPermissionTests.json(permissions: list))
             .get()
@@ -299,7 +300,7 @@ struct HeldEntriesTests {
         await ended(store.update("demo") { $0.grants.allowed = [.notify] })
         await ended(store.forget("notes"))
         let next = await HeimdallStore.open(folder: support, log: Recorder<StoreEvent>())
-        #expect(next.record("demo").grants.allowed == [.notify])
+        expectEqual(next.record("demo").grants.allowed, [.notify])
         #expect(!next.knows("notes"))
     }
 
@@ -329,11 +330,12 @@ struct HeldEntriesTests {
         defer { rig.remove() }
         await rig.installed.waitForOpen()
         #expect(rig.installed.modules.isEmpty && rig.installed.held.map(\.id) == ["demo"])
-        #expect(rig.installed.claims("demo"))
-        #expect(rig.installed.entry("demo") == nil && rig.installed.entries.isEmpty)
-        #expect(await rig.installed.install(try prepared()) == .alreadyInstalled("demo"))
+        #expect(rig.core.lists.claims("demo"))
+        #expect(
+            rig.core.lists.installedEntry("demo") == nil && rig.core.lists.installedEntries.isEmpty)
+        await expectEqual(rig.installed.install(try prepared()), .alreadyInstalled("demo"))
         #expect(rig.core.desk.current == nil)
-        #expect(try StoreText.entries(StoreText.installed, in: rig.support) == [entry])
+        try expectEqual(StoreText.entries(StoreText.installed, in: rig.support), [entry])
     }
 
     // A Remove needs only the id: the entry, its folder and what the user allowed all go, and one
@@ -345,21 +347,21 @@ struct HeldEntriesTests {
         defer { rig.remove() }
         await rig.installed.waitForOpen()
         await rig.core.waitForOpen()
-        #expect(rig.installedFolders == ["demo", "demo/0123456789abcdef"])
+        expectEqual(rig.installedFolders, ["demo", "demo/0123456789abcdef"])
         #expect(rig.installed.remove("demo"))
         #expect(rig.installed.held.isEmpty)
         await rig.installed.waitForWrites()
-        #expect(rig.installed.held.map(\.id) == ["demo"])
-        #expect(rig.core.record("demo").grants.allowed == [.notify])
+        expectEqual(rig.installed.held.map(\.id), ["demo"])
+        expectEqual(rig.core.record("demo").grants.allowed, [.notify])
         #expect(!rig.installedFolders.isEmpty && rig.changes.isEmpty)
 
         saves.letThrough()
         #expect(rig.installed.remove("demo"))
         await rig.installed.waitForWrites()
         #expect(rig.installed.held.isEmpty && rig.installedFolders.isEmpty)
-        #expect(rig.changes == [.removed("demo")])
-        #expect(rig.core.record("demo") == ModuleRecord())
-        #expect(!rig.installed.claims("demo"))
+        expectEqual(rig.changes, [.removed("demo")])
+        expectEqual(rig.core.record("demo"), ModuleRecord())
+        #expect(!rig.core.lists.claims("demo"))
         #expect(try StoreText.entries(StoreText.installed, in: rig.support).isEmpty)
         #expect(try StoreText.record("demo", in: rig.support) == nil)
     }

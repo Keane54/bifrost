@@ -112,13 +112,16 @@ lines="importBifrostTestSupportimportTestingletx={expectEqual(a,b)expectEqual(a,
 [ "$(bare <"$tmp/Lines.swift")" = "$lines" ] ||
     fail "an == at the end of a line: $(cat "$tmp/Lines.swift")"
 
-# A build that says no to the word odd, on whatever line it's by then.
+# A build that says no to the word odd, on whatever line it's by then, in colours and with a link to
+# the documentation as Swift Build does.
 mkdir "$tmp/kit"
 cat >"$tmp/build" <<'SH'
 #!/bin/sh
 echo build >>"$1/builds"
+esc=$(printf '\033')
 grep -n 'expectEqual(odd' "$1"/kit/*.swift /dev/null |
-    sed 's/\([^:]*\):\([0-9]*\):.*/\1:\2:9: error: conflicting arguments/' | grep . && exit 1
+    sed 's/\([^:]*\):\([0-9]*\):.*/\1:\2:9: @[1;31merror: @[1;39mconflicting arguments@[0;0m/' |
+    sed 's/$/ [#@]8;;https:\/\/example.com\\Name]@]8;;\\]/' | sed "s/@/$esc/g" | grep . && exit 1
 exit 0
 SH
 chmod +x "$tmp/build"

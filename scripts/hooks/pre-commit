@@ -1,0 +1,40 @@
+#!/bin/sh
+# Runs the two rule checks on the files you're about to commit, so you hear of a broken rule now and
+# not from CI. It reads them as they're staged, from copies in a temporary folder, and never changes
+# a file of yours. CI still checks everything.
+#
+# Switch it on once, for a clone and all its worktrees: git config core.hooksPath scripts/hooks
+# Without that, run scripts/hooks/pre-commit yourself after git add.
+set -u
+root=$(git rev-parse --show-toplevel) && cd "$root" || exit 1
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+
+# Every staged file but the ones that go.
+git diff --cached --name-only --diff-filter=d -z >"$tmp/files" || exit 1
+[ -s "$tmp/files" ] || exit 0
+
+# The rules check also needs the file with the release's bundle ID, and all of the two Reviews
+# targets, as a rule in Model and the type it mustn't name are in different files.
+mkdir -p "$tmp/tree/App" "$tmp/tree/Packages" || exit 1
+sources=Packages/Bifrost/Sources
+{
+    cat "$tmp/files"
+    git ls-files -z -- Config/Base.xcconfig $sources/BifrostReviews $sources/BifrostReviewsUI
+} | git checkout-index -f -q -z --stdin --prefix="$tmp/tree/" || exit 1
+
+# Runs a check on the staged files, and shows what it says only when it finds something.
+failed=no
+check() {
+    if ! said=$(cd "$tmp/tree" && xargs -0 python3 -I "$root/scripts/$@" <"$tmp/files" 2>&1); then
+        printf '%s\n' "$said"
+        failed=yes
+    fi
+}
+check check_rules.py . --files
+check check_forbidden.py Packages App --files
+if [ "$failed" = yes ]; then
+    echo "Nothing is committed yet, as what's staged breaks a rule."
+    exit 1
+fi

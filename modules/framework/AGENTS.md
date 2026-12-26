@@ -41,14 +41,14 @@ hasn't got it, so don't declare it, cast to it or write a stand-in. When the ans
 
 `pnpm exec bifrost-module inspect project --check` says what the module asks for and what to fix
 first, and `pnpm exec bifrost-module analyze` shows what's in a bundle that's too big. Leave
-`bifrost-module dev` to the person, as it never exits. If a build is refused with BF-PUB-001, ask
-them to stop dev, and never end its process yourself. Don't edit `dist`, which each build writes.
+`pnpm dev` to the person, as it never exits. If a build is refused with BF-PUB-001, ask them to stop
+dev, and never end its process yourself. Don't edit `dist`, which each build writes.
 
 ## What's easy to get wrong
 
-- **Text is cut and data isn't.** A label, a title or a block's text that's too long is cut to fit.
-  An id, an option's value, a TextField's value or too many blocks pauses the module, and a call's
-  args that are too long are refused. Keep those within `limits` yourself.
+- **Text is cut and data isn't.** Text that's only shown is cut to fit. An id, a value, a `Select`'s
+  options, a `DiscussButton`'s cards or too many blocks outside `limits` pauses the module, and a
+  call's args are refused, so keep those within them yourself, as `inspect guide panels` lists.
 - **Any call can be refused.** The hooks put a refusal in `error`, and a call you make yourself
   rejects. Show something for loading, empty and refused, in your own words for each `error.code`.
 - **Nothing watches for you.** `useCall` reads when its component appears and on Refresh, and keeps
@@ -76,14 +76,13 @@ Ask before you add `llm-jobs-auto` too, as it runs jobs without the user pressin
 
 ## Tests
 
-`runModule` plays Bifrost and `sampleAnswers` answers from `sample-data.json`. Look both up. Give a
-state, press what the user would, and check `run.tree()`, `run.calls`, `run.errors` and
-`run.refusals`. Move the module's clock with `run.advance`, not Vitest's fake timers. For a refusal
-or a `pending` page, give an `answer` of your own, and for an older Bifrost, `inventoryAt`. Make the
-sample data up, with no real names or messages in it.
+`openModule()` opens the module in a test, with its calls answered from `sample-data.json`. Press
+what the user would, and check `run.tree()`, `run.calls` and `run.refusals`. For a refusal or a
+`pending` page name the call in `answers`, and for an older Bifrost use `inventoryAt`. Move the
+clock with `run.advance`, not Vitest's fake timers. Make the sample data up, with no real names.
 
 ## When you're done
 
 Lint, typecheck and test all pass. Then tell the person what changed, which permissions the module
-asks for now and why, and what to look at in Bifrost Dev, as a test can't show how a panel looks.
+asks for now and why, and what to look at in Bifrost, as a test can't show how a panel looks.
 Never tag, push a tag or run `bifrost-module release <tag>`. That's the person's to do.

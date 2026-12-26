@@ -1,7 +1,7 @@
 // The Event log's records in the tests of the rounds.
 @testable import BifrostReviews
+import BifrostFoundation
 import BifrostReviewsTestSupport
-import BifrostSessions
 import BifrostTestSupport
 
 extension LogWriter {

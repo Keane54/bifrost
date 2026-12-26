@@ -44,16 +44,30 @@ package enum AgentView {
     package static let maxReattach = 3
     package static let reattachWindow = Duration.seconds(60)
 
-    // The footer of the agent view, and the number of the last non-empty lines that can hold
-    // it. Text that a conversation quotes higher on the screen does not match.
-    private static let footer = "enter to return · space to reply"
+    // How the footer starts: with a session selected, with text typed, with none, and with the
+    // shortcuts open. What follows depends on the width and on the session. The footer is in the
+    // last non-empty lines, so text that a conversation quotes higher on the screen doesn't match.
+    private static let footers = [
+        "enter to return", "enter to open", "enter to create", "hold space to speak",
+        "ctrl+r to rename",
+    ]
     private static let footerLines = 3
 
-    // The counts line of the agent view. The digits are ASCII and the match is on Unicode
-    // scalars. A Regex is not Sendable, so this is a computed property.
+    // The counts of the agent view, which leaves out what's zero. The digits are ASCII and the
+    // match is on Unicode scalars. A Regex is not Sendable, so this is a computed property.
     private static var counts: Regex<Substring> {
-        /[0-9]+ awaiting input · [0-9]+ working · [0-9]+ completed/.matchingSemantics(
-            .unicodeScalar)
+        /[0-9]+ (?:awaiting input|working|completed)(?: · [0-9]+ [a-z]+(?: [a-z]+)*)*/
+            .matchingSemantics(.unicodeScalar)
+    }
+
+    // The window title of the agent view. Claude Code sets it before it draws the view, and goes
+    // back to the name of the session when the view closes, so it tells first and at any width.
+    private static var title: Regex<Substring> {
+        /(?:[0-9]+ awaiting input · )?claude agents/.matchingSemantics(.unicodeScalar)
+    }
+
+    package static func isTitle(_ text: String) -> Bool {
+        text.wholeMatch(of: title) != nil
     }
 
     // In the agent view, the footer is the last non-empty line. A footer line with a border
@@ -66,8 +80,19 @@ package enum AgentView {
         let footerShows = filled.indices.contains { i in
             i >= start && isFooterLine(filled[i]) && !filled[(i + 1)...].contains(where: isBorder)
         }
+        return footerShows && hasCounts(filled)
+    }
+
+    // True when the counts fill a line, or up to three lines that follow each other: a narrow
+    // agent view breaks them between two words with a new line, which is no wrapped row.
+    private static func hasCounts(_ lines: [String]) -> Bool {
         let pattern = counts
-        return footerShows && lines.contains { $0.contains(pattern) }
+        let texts = lines.map(unframed)
+        return texts.indices.contains { start in
+            (start..<min(start + 3, texts.count)).contains { end in
+                texts[start...end].joined(separator: " ").wholeMatch(of: pattern) != nil
+            }
+        }
     }
 
     // A narrow terminal wraps the footer into more than one row. This function joins the rows
@@ -125,12 +150,26 @@ package enum AgentView {
         }
     }
 
-    // The footer must fill its line. Text before it, such as a prompt mark, gives no match.
+    // The footer must start its line. Text before it, such as a prompt mark, gives no match.
     // White space and box-drawing characters can frame the line. The footer matches on Unicode
     // scalars, as Claude Code draws it.
     private static func isFooterLine(_ line: String) -> Bool {
-        guard let first = line.firstIndex(where: { !isFrame($0) }) else { return false }
-        return line[first...].unicodeScalars.starts(with: footer.unicodeScalars)
+        let text = unframed(line).unicodeScalars
+        return footers.contains { text.starts(with: $0.unicodeScalars) }
+    }
+
+    // The line without its frame, and without the logo that a wide agent view draws beside the
+    // counts (the block elements U+2580 to U+259F).
+    private static func unframed(_ line: String) -> String {
+        func isEdge(_ character: Character) -> Bool {
+            isFrame(character)
+                || character.unicodeScalars.first.map { (0x2580...0x259F).contains($0.value) }
+                    == true
+        }
+        guard let first = line.firstIndex(where: { !isEdge($0) }),
+            let last = line.lastIndex(where: { !isEdge($0) })
+        else { return "" }
+        return String(line[first...last])
     }
 
     // A border of the prompt box or a rule line: only box-drawing characters and white space,

@@ -3,7 +3,6 @@
 // it gives this closed value. RepoGit puts its items before the safe items, so it can never undo
 // one of them.
 import BifrostFoundation
-import BifrostSessions
 
 package struct CommitIdentity: Sendable, Equatable {
     package let name: String

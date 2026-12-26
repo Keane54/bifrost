@@ -107,10 +107,10 @@ struct InstalledUpdatesTests {
         #expect(await rig.install(try prepared("1.2.0")) == nil)
         try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0"))
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates == ["demo": .available(version: "1.3.0")])
+        expectEqual(rig.installed.updates, ["demo": .available(version: "1.3.0")])
         let repo = try releaseRepo()
-        #expect(rig.host.calls == [.latestRelease(repo), .repoID(repo)])
-        #expect(rig.log.values.count == 1)
+        expectEqual(rig.host.calls, [.latestRelease(repo), .repoID(repo)])
+        expectEqual(rig.log.values.count, 1)
     }
 
     // M4: GitHub gives the repo another id than the one the module was installed from, so it's
@@ -123,18 +123,18 @@ struct InstalledUpdatesTests {
         #expect(await rig.install(try prepared("1.2.0")) == nil)
         let (installed, folders) = (rig.installed.modules, rig.installedFolders)
         let changed = InstallRefusal.release(.repoChanged)
-        #expect(
-            changed.text
-                == "This repo isn't the one you installed from, as GitHub now gives it a "
+        expectEqual(
+            changed.text,
+            "This repo isn't the one you installed from, as GitHub now gives it a "
                 + "different id, so Bifrost won't update from it.")
         for tag in ["v1.3.0", "v1.2.0"] {
             let version = String(tag.dropFirst())
             try scriptRelease(rig.host, tag: tag, files: moduleBytes(version))
             rig.host.answer(repoID: .success(releaseRepoID + 1))
             await rig.installed.checkForUpdates()
-            #expect(rig.installed.updates["demo"] == .refused(changed), "\(tag)")
-            #expect(await rig.unasked(rig.updating()) == changed, "\(tag)")
-            #expect(rig.installed.updates["demo"] == .refused(changed), "\(tag)")
+            expectEqual(rig.installed.updates["demo"], .refused(changed), "\(tag)")
+            await expectEqual(rig.unasked(rig.updating()), changed, "\(tag)")
+            expectEqual(rig.installed.updates["demo"], .refused(changed), "\(tag)")
         }
         #expect(rig.downloads == 0 && rig.commitReads.isEmpty)
         #expect(rig.installed.modules == installed && rig.installedFolders == folders)
@@ -143,7 +143,7 @@ struct InstalledUpdatesTests {
 
         try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0"))
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .available(version: "1.3.0"))
+        expectEqual(rig.installed.updates["demo"], .available(version: "1.3.0"))
     }
 
     // Decision 8: a module installed before Bifrost kept the repo's id gets the one its next
@@ -159,25 +159,25 @@ struct InstalledUpdatesTests {
         try scriptRelease(rig.host, tag: "v1.2.0", files: moduleBytes("1.2.0"))
         rig.host.answer(commit: .success(movedCommit), for: "v1.2.0")
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .refused(.tagMoved("v1.2.0")))
+        expectEqual(rig.installed.updates["demo"], .refused(.tagMoved("v1.2.0")))
         try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0"))
         rig.host.answer(repoID: .failure(.offline))
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .failed(.release(.offline)))
+        expectEqual(rig.installed.updates["demo"], .failed(.release(.offline)))
         #expect(rig.demo?.repoID == nil)
 
         rig.host.answer(repoID: .success(releaseRepoID))
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .available(version: "1.3.0"))
-        #expect(rig.demo?.repoID == releaseRepoID)
+        expectEqual(rig.installed.updates["demo"], .available(version: "1.3.0"))
+        expectEqual(rig.demo?.repoID, releaseRepoID)
         await rig.installed.waitForWrites()
         let saved = await InstalledModuleStore.open(folder: rig.support).modules
-        #expect(saved.map(\.repoID) == [releaseRepoID])
-        #expect(rig.changes == [.added("demo")])
+        expectEqual(saved.map(\.repoID), [releaseRepoID])
+        expectEqual(rig.changes, [.added("demo")])
 
         rig.host.answer(repoID: .success(releaseRepoID + 1))
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .refused(.release(.repoChanged)))
+        expectEqual(rig.installed.updates["demo"], .refused(.release(.repoChanged)))
         #expect(rig.demo?.repoID == releaseRepoID && rig.downloads == 0)
 
         let other = try InstallRig()
@@ -185,8 +185,8 @@ struct InstalledUpdatesTests {
         #expect(await other.install(try prepared("1.2.0", repoID: nil)) == nil)
         try scriptRelease(other.host, tag: "v1.3.0", files: moduleBytes("1.3.0"))
         #expect(await other.answering(other.updating()) == nil)
-        #expect(other.demo?.current.version.text == "1.3.0")
-        #expect(other.demo?.repoID == releaseRepoID)
+        expectEqual(other.demo?.current.version.text, "1.3.0")
+        expectEqual(other.demo?.repoID, releaseRepoID)
     }
 
     // Pinning an older record's id holds the module's slot while the record saves, so an Update
@@ -205,15 +205,15 @@ struct InstalledUpdatesTests {
         let installed = rig.installed
         let check = Task { await installed.checkForUpdates() }
         #expect(await gate.waitUntilWriting())
-        #expect(await rig.unasked(rig.updating()) == .busy)
-        #expect(await rig.unasked(rig.goingBack()) == .busy)
+        await expectEqual(rig.unasked(rig.updating()), .busy)
+        await expectEqual(rig.unasked(rig.goingBack()), .busy)
         #expect(rig.downloads == 0 && rig.demo?.repoID == nil)
         gate.openAll()
         await ended(check)
-        #expect(rig.demo?.repoID == releaseRepoID)
+        expectEqual(rig.demo?.repoID, releaseRepoID)
         await rig.installed.waitForWrites()
         let saved = await InstalledModuleStore.open(folder: rig.support).modules
-        #expect(saved.map(\.repoID) == [releaseRepoID])
+        expectEqual(saved.map(\.repoID), [releaseRepoID])
         #expect(await rig.answering(rig.updating()) == nil)
         #expect(rig.demo?.current.version.text == "1.3.0" && rig.demo?.repoID == releaseRepoID)
     }
@@ -229,16 +229,16 @@ struct InstalledUpdatesTests {
         let update = rig.updating()
         _ = try #require(await rig.approval())
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .available(version: "1.3.0"))
+        expectEqual(rig.installed.updates["demo"], .available(version: "1.3.0"))
         #expect(rig.demo?.repoID == nil)
         await rig.installed.waitForWrites()
         let unpinned = await InstalledModuleStore.open(folder: rig.support).modules
-        #expect(unpinned.map(\.repoID) == [nil])
+        expectEqual(unpinned.map(\.repoID), [nil])
         #expect(rig.answer(false))
-        #expect(await ended(update) == .cancelled)
+        await expectEqual(ended(update), .cancelled)
         #expect(rig.demo?.repoID == nil)
         await rig.installed.checkForUpdates()
-        #expect(rig.demo?.repoID == releaseRepoID)
+        expectEqual(rig.demo?.repoID, releaseRepoID)
     }
 
     // A repo id GitHub couldn't give for a passing reason says nothing against the repo, so the
@@ -252,24 +252,24 @@ struct InstalledUpdatesTests {
         try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0"))
         await rig.installed.checkForUpdates()
         let offer = UpdateState.available(version: "1.3.0")
-        #expect(rig.installed.updates["demo"] == offer)
+        expectEqual(rig.installed.updates["demo"], offer)
 
         for refusal in [ReleaseRefusal.offline, .rateLimited, .badAnswer] {
             rig.host.answer(repoID: .failure(refusal))
             await rig.installed.checkForUpdates()
             let state = rig.installed.updates["demo"]
-            #expect(state == .retry(.release(refusal), offer: offer), "\(refusal)")
-            #expect(rig.log.values.last == refusal.text)
+            expectEqual(state, .retry(.release(refusal), offer: offer), "\(refusal)")
+            expectEqual(rig.log.values.last, refusal.text)
         }
         rig.host.answer(repoID: .failure(.offline))
-        #expect(await rig.unasked(rig.updating()) == .release(.offline))
-        #expect(rig.installed.updates["demo"] == .retry(.release(.offline), offer: offer))
+        await expectEqual(rig.unasked(rig.updating()), .release(.offline))
+        expectEqual(rig.installed.updates["demo"], .retry(.release(.offline), offer: offer))
         #expect(rig.downloads == 0 && rig.commitReads.isEmpty)
 
         rig.host.answer(repoID: .failure(.notFoundSignIn))
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .failed(.release(.notFoundSignIn)))
-        #expect(rig.demo?.repoID == releaseRepoID)
+        expectEqual(rig.installed.updates["demo"], .failed(.release(.notFoundSignIn)))
+        expectEqual(rig.demo?.repoID, releaseRepoID)
     }
 
     // The installed tag with the same files, or an older one, is up to date. The installed tag
@@ -280,11 +280,11 @@ struct InstalledUpdatesTests {
         #expect(await rig.install(try prepared("1.2.0")) == nil)
         try scriptRelease(rig.host, tag: "v1.2.0", files: moduleBytes("1.2.0"))
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .upToDate)
+        expectEqual(rig.installed.updates["demo"], .upToDate)
         try scriptRelease(rig.host, tag: "v1.1.0", files: moduleBytes("1.1.0"))
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .upToDate)
-        #expect(rig.commitReads == [.commit(tag: "v1.2.0", repo: try releaseRepo())])
+        expectEqual(rig.installed.updates["demo"], .upToDate)
+        expectEqual(rig.commitReads, [.commit(tag: "v1.2.0", repo: try releaseRepo())])
         #expect(rig.releaseReads == 2 && rig.downloads == 0)
     }
 
@@ -297,12 +297,12 @@ struct InstalledUpdatesTests {
         let (installed, folders) = (rig.installed.modules, rig.installedFolders)
         try scriptRelease(rig.host, tag: "v1.2.0", files: moduleBytes("1.2.0", asks: [.notify]))
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .refused(.filesChanged("v1.2.0")))
-        #expect(await rig.unasked(rig.updating()) == .filesChanged("v1.2.0"))
-        #expect(rig.installed.updates["demo"] == .refused(.filesChanged("v1.2.0")))
-        #expect(rig.downloads == 0)
+        expectEqual(rig.installed.updates["demo"], .refused(.filesChanged("v1.2.0")))
+        await expectEqual(rig.unasked(rig.updating()), .filesChanged("v1.2.0"))
+        expectEqual(rig.installed.updates["demo"], .refused(.filesChanged("v1.2.0")))
+        expectEqual(rig.downloads, 0)
         #expect(rig.installed.modules == installed && rig.installedFolders == folders)
-        #expect(rig.changes == [.added("demo")])
+        expectEqual(rig.changes, [.added("demo")])
     }
 
     // RF2: a tag Bifrost approved now points at another commit, so the check and an update
@@ -316,17 +316,17 @@ struct InstalledUpdatesTests {
         try scriptRelease(rig.host, tag: "v1.2.0", files: moduleBytes("1.2.0"))
         rig.host.answer(commit: .success(movedCommit), for: "v1.2.0")
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .refused(.tagMoved("v1.2.0")))
-        #expect(await rig.unasked(rig.updating()) == .tagMoved("v1.2.0"))
-        #expect(rig.downloads == 0)
+        expectEqual(rig.installed.updates["demo"], .refused(.tagMoved("v1.2.0")))
+        await expectEqual(rig.unasked(rig.updating()), .tagMoved("v1.2.0"))
+        expectEqual(rig.downloads, 0)
 
         try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0", asks: [.notify]))
         let update = rig.updating()
         _ = try #require(await rig.approval())
         rig.host.answer(commit: .success(movedCommit), for: "v1.3.0")
         #expect(rig.answer(true))
-        #expect(await ended(update) == .tagMoved("v1.3.0"))
-        #expect(rig.installed.updates["demo"] == .refused(.tagMoved("v1.3.0")))
+        await expectEqual(ended(update), .tagMoved("v1.3.0"))
+        expectEqual(rig.installed.updates["demo"], .refused(.tagMoved("v1.3.0")))
         #expect(rig.installed.modules == installed && rig.installedFolders == folders)
         #expect(rig.changes == [.added("demo")] && rig.log.values.count == 1)
         #expect(rig.core.record("demo").grants.allowed.isEmpty)
@@ -346,17 +346,19 @@ struct InstalledUpdatesTests {
         try scriptRelease(rig.host, tag: "v1.1.0", files: moduleBytes("1.1.0", id: "other"))
         await rig.installed.checkForUpdates()
         let offer = UpdateState.available(version: "1.1.0")
-        #expect(rig.installed.updates == ["demo": .upToDate, "other": offer])
+        expectEqual(rig.installed.updates, ["demo": .upToDate, "other": offer])
 
         rig.host.release = .failure(.offline)
         await rig.installed.checkForUpdates()
         let offline = InstallRefusal.release(.offline)
-        #expect(
-            rig.installed.updates == [
+        expectEqual(
+            rig.installed.updates,
+            [
                 "demo": .failed(offline), "other": .retry(offline, offer: offer),
             ])
-        #expect(
-            rig.log.values == [
+        expectEqual(
+            rig.log.values,
+            [
                 "demo: Installed 1.2.0 from github.com/example-owner/demo-module.",
                 "other: Installed 1.0.0 from github.com/example-owner/other-module.",
                 "Bifrost couldn't reach GitHub. Check your connection and try again.",
@@ -375,15 +377,15 @@ struct InstalledUpdatesTests {
         let offer = UpdateState.available(version: "1.3.0")
         try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0"))
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == offer)
+        expectEqual(rig.installed.updates["demo"], offer)
 
         let passing: [ReleaseRefusal] = [.offline, .rateLimited, .badAnswer]
         for refusal in passing {
             rig.host.release = .failure(refusal)
             await rig.installed.checkForUpdates()
-            #expect(rig.installed.updates["demo"] == .retry(.release(refusal), offer: offer))
-            #expect(rig.installed.updates["demo"]?.offeredVersion == "1.3.0")
-            #expect(rig.log.values.last == refusal.text)
+            expectEqual(rig.installed.updates["demo"], .retry(.release(refusal), offer: offer))
+            expectEqual(rig.installed.updates["demo"]?.offeredVersion, "1.3.0")
+            expectEqual(rig.log.values.last, refusal.text)
         }
 
         let content: [ReleaseRefusal] = [
@@ -393,23 +395,23 @@ struct InstalledUpdatesTests {
         for refusal in content {
             try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0"))
             await rig.installed.checkForUpdates()
-            #expect(rig.installed.updates["demo"] == offer)
+            expectEqual(rig.installed.updates["demo"], offer)
             rig.host.release = .failure(refusal)
             await rig.installed.checkForUpdates()
-            #expect(rig.installed.updates["demo"] == .failed(.release(refusal)))
+            expectEqual(rig.installed.updates["demo"], .failed(.release(refusal)))
             #expect(rig.installed.updates["demo"]?.offeredVersion == nil)
         }
 
         try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0"))
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == offer)
+        expectEqual(rig.installed.updates["demo"], offer)
         try scriptRelease(rig.host, tag: "v1.2.0", files: moduleBytes("1.2.0"))
         rig.host.answer(commit: .success(movedCommit), for: "v1.2.0")
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .refused(.tagMoved("v1.2.0")))
+        expectEqual(rig.installed.updates["demo"], .refused(.tagMoved("v1.2.0")))
         rig.host.release = .failure(.offline)
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .failed(.release(.offline)))
+        expectEqual(rig.installed.updates["demo"], .failed(.release(.offline)))
     }
 
     // An update that couldn't go ahead says why on the row, wherever Update was pressed, as the
@@ -425,50 +427,50 @@ struct InstalledUpdatesTests {
         #expect(await rig.install(try prepared("1.2.0")) == nil)
         let installed = rig.installed.modules
         rig.host.release = .failure(.offline)
-        #expect(await rig.unasked(rig.updating()) == .release(.offline))
-        #expect(rig.installed.updates["demo"] == .failed(.release(.offline)))
+        await expectEqual(rig.unasked(rig.updating()), .release(.offline))
+        expectEqual(rig.installed.updates["demo"], .failed(.release(.offline)))
         #expect(rig.installed.updates["demo"]?.offeredVersion == nil)
 
         try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0"))
         await rig.installed.checkForUpdates()
         let offer = UpdateState.available(version: "1.3.0")
-        #expect(rig.installed.updates["demo"] == offer)
+        expectEqual(rig.installed.updates["demo"], offer)
 
         rig.host.release = .failure(.offline)
-        #expect(await rig.unasked(rig.updating()) == .release(.offline))
-        #expect(rig.installed.updates["demo"] == .retry(.release(.offline), offer: offer))
-        #expect(rig.installed.updates["demo"]?.offeredVersion == "1.3.0")
+        await expectEqual(rig.unasked(rig.updating()), .release(.offline))
+        expectEqual(rig.installed.updates["demo"], .retry(.release(.offline), offer: offer))
+        expectEqual(rig.installed.updates["demo"]?.offeredVersion, "1.3.0")
 
         try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0"))
         let update = rig.updating()
         _ = try #require(await rig.approval())
         rig.host.answer(commit: .failure(.offline), for: "v1.3.0")
         #expect(rig.answer(true))
-        #expect(await ended(update) == .release(.offline))
-        #expect(rig.installed.updates["demo"] == .retry(.release(.offline), offer: offer))
+        await expectEqual(ended(update), .release(.offline))
+        expectEqual(rig.installed.updates["demo"], .retry(.release(.offline), offer: offer))
 
         try scriptRelease(
             rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0"), served: moduleBytes("1.3.1"))
-        #expect(await rig.unasked(rig.updating()) == .release(.checksumMismatch))
-        #expect(rig.installed.updates["demo"] == .failed(.release(.checksumMismatch)))
+        await expectEqual(rig.unasked(rig.updating()), .release(.checksumMismatch))
+        expectEqual(rig.installed.updates["demo"], .failed(.release(.checksumMismatch)))
         #expect(rig.installed.updates["demo"]?.offeredVersion == nil)
 
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == offer)
+        expectEqual(rig.installed.updates["demo"], offer)
         try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0", hash: .missing))
-        #expect(await rig.unasked(rig.updating()) == .needsCodeHash)
-        #expect(rig.installed.updates["demo"] == .failed(.needsCodeHash))
+        await expectEqual(rig.unasked(rig.updating()), .needsCodeHash)
+        expectEqual(rig.installed.updates["demo"], .failed(.needsCodeHash))
 
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == offer)
+        expectEqual(rig.installed.updates["demo"], offer)
         rig.host.release = .failure(.notFoundSignIn)
-        #expect(await rig.unasked(rig.updating()) == .release(.notFoundSignIn))
-        #expect(rig.installed.updates["demo"] == .failed(.release(.notFoundSignIn)))
+        await expectEqual(rig.unasked(rig.updating()), .release(.notFoundSignIn))
+        expectEqual(rig.installed.updates["demo"], .failed(.release(.notFoundSignIn)))
         #expect(rig.installed.modules == installed && rig.changes == [.added("demo")])
 
         try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0"))
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == offer)
+        expectEqual(rig.installed.updates["demo"], offer)
     }
 
     // A failed Review… keeps the version that asks for more, so the row still says how many
@@ -479,20 +481,20 @@ struct InstalledUpdatesTests {
         defer { rig.remove() }
         #expect(await rig.install(try prepared("1.2.0")) == nil)
         try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0", asks: [.notify]))
-        #expect(await rig.answering(rig.updating(), allow: false) == .cancelled)
+        await expectEqual(rig.answering(rig.updating(), allow: false), .cancelled)
         let waiting = UpdateState.needsAllow(version: "1.3.0", count: 1)
-        #expect(rig.installed.updates["demo"] == waiting)
+        expectEqual(rig.installed.updates["demo"], waiting)
 
         rig.host.release = .failure(.offline)
-        #expect(await rig.unasked(rig.updating()) == .release(.offline))
-        #expect(rig.installed.updates["demo"] == .retry(.release(.offline), offer: waiting))
-        #expect(rig.installed.updates["demo"]?.offeredVersion == "1.3.0")
+        await expectEqual(rig.unasked(rig.updating()), .release(.offline))
+        expectEqual(rig.installed.updates["demo"], .retry(.release(.offline), offer: waiting))
+        expectEqual(rig.installed.updates["demo"]?.offeredVersion, "1.3.0")
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .retry(.release(.offline), offer: waiting))
+        expectEqual(rig.installed.updates["demo"], .retry(.release(.offline), offer: waiting))
 
         try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0", asks: [.notify]))
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == waiting)
+        expectEqual(rig.installed.updates["demo"], waiting)
     }
 
     // While a check reads the source, the row says it's checking and the offer stays with it,
@@ -505,20 +507,20 @@ struct InstalledUpdatesTests {
         try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0"))
         await rig.installed.checkForUpdates()
         let offer = UpdateState.available(version: "1.3.0")
-        #expect(rig.installed.updates["demo"] == offer)
+        expectEqual(rig.installed.updates["demo"], offer)
 
         let gate = rig.host.hold(.latestRelease)
         defer { gate.openAll() }
         let installed = rig.installed
         let check = Task { await installed.checkForUpdates() }
         #expect(await gate.waitUntilHolding())
-        #expect(rig.installed.updates["demo"] == .checking(offer: offer))
-        #expect(rig.installed.updates["demo"]?.offeredVersion == "1.3.0")
+        expectEqual(rig.installed.updates["demo"], .checking(offer: offer))
+        expectEqual(rig.installed.updates["demo"]?.offeredVersion, "1.3.0")
         try scriptRelease(rig.host, tag: "v1.2.0", files: moduleBytes("1.2.0"))
         rig.host.answer(commit: .success(movedCommit), for: "v1.2.0")
         gate.openAll()
         await check.value
-        #expect(rig.installed.updates["demo"] == .refused(.tagMoved("v1.2.0")))
+        expectEqual(rig.installed.updates["demo"], .refused(.tagMoved("v1.2.0")))
         #expect(rig.installed.updates["demo"]?.offeredVersion == nil)
     }
 
@@ -530,9 +532,9 @@ struct InstalledUpdatesTests {
         defer { rig.remove() }
         #expect(await rig.install(try prepared("1.2.0")) == nil)
         try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0", id: "other"))
-        #expect(await rig.unasked(rig.updating()) == .differentID("other"))
-        #expect(rig.installed.updates["demo"] == .refused(.differentID("other")))
-        #expect(rig.demo?.current.version.text == "1.2.0")
+        await expectEqual(rig.unasked(rig.updating()), .differentID("other"))
+        expectEqual(rig.installed.updates["demo"], .refused(.differentID("other")))
+        expectEqual(rig.demo?.current.version.text, "1.2.0")
 
         let parent = try TemporaryFolder()
         defer { parent.remove() }
@@ -542,9 +544,9 @@ struct InstalledUpdatesTests {
         try rewrite(folder, with: moduleBytes("1.3.0", id: "notes"))
         try scriptRelease(rig.host, tag: "v1.2.0", files: moduleBytes("1.2.0"))
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["ideas"] == .refused(.differentID("notes")))
-        #expect(await rig.unasked(rig.updating("ideas")) == .differentID("notes"))
-        #expect(rig.changes == [.added("demo"), .added("ideas")])
+        expectEqual(rig.installed.updates["ideas"], .refused(.differentID("notes")))
+        await expectEqual(rig.unasked(rig.updating("ideas")), .differentID("notes"))
+        expectEqual(rig.changes, [.added("demo"), .added("ideas")])
     }
 
     // M8: a new version named after a side bar button, or after one's dot tooltip, is refused
@@ -557,9 +559,9 @@ struct InstalledUpdatesTests {
         let settings = InstallRefusal.load(.manifest(.reservedName("Settings")))
         try scriptRelease(
             rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0", name: "Settings"))
-        #expect(await rig.unasked(rig.updating()) == settings)
-        #expect(rig.installed.updates["demo"] == .failed(settings))
-        #expect(rig.demo?.current.version.text == "1.2.0")
+        await expectEqual(rig.unasked(rig.updating()), settings)
+        expectEqual(rig.installed.updates["demo"], .failed(settings))
+        expectEqual(rig.demo?.current.version.text, "1.2.0")
 
         let parent = try TemporaryFolder()
         defer { parent.remove() }
@@ -568,11 +570,11 @@ struct InstalledUpdatesTests {
         #expect(await rig.install(try await preparedFromFolder(folder, host: rig.host)) == nil)
         try rewrite(folder, with: moduleBytes("1.3.0", id: "ideas", name: "Daily update - Done"))
         let daily = InstallRefusal.load(.manifest(.reservedName("Daily update")))
-        #expect(await rig.unasked(rig.updating("ideas")) == daily)
-        #expect(rig.installed.updates["ideas"] == .failed(daily))
-        #expect(
-            rig.installed.modules.first { $0.id == "ideas" }?.current.version.text == "1.2.0")
-        #expect(rig.changes == [.added("demo"), .added("ideas")])
+        await expectEqual(rig.unasked(rig.updating("ideas")), daily)
+        expectEqual(rig.installed.updates["ideas"], .failed(daily))
+        expectEqual(
+            rig.installed.modules.first { $0.id == "ideas" }?.current.version.text, "1.2.0")
+        expectEqual(rig.changes, [.added("demo"), .added("ideas")])
     }
 
     // Decision 8: a folder install checks its folder, where the same version is up to date and
@@ -586,11 +588,11 @@ struct InstalledUpdatesTests {
         let ready = try await preparedFromFolder(folder, host: rig.host)
         #expect(await rig.install(ready) == nil)
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .upToDate)
+        expectEqual(rig.installed.updates["demo"], .upToDate)
 
         try rewrite(folder, with: moduleBytes("1.3.0"))
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .available(version: "1.3.0"))
+        expectEqual(rig.installed.updates["demo"], .available(version: "1.3.0"))
 
         let update = rig.updating()
         let approval = try #require(await rig.approval())
@@ -599,11 +601,11 @@ struct InstalledUpdatesTests {
         #expect(rig.answer(true))
         #expect(await ended(update) == nil)
         let module = try #require(rig.demo)
-        #expect(module.current.version.text == "1.3.0")
+        expectEqual(module.current.version.text, "1.3.0")
         #expect(module.current.tag == nil && module.current.commit == nil)
-        #expect(module.previous?.version.text == "1.2.0")
+        expectEqual(module.previous?.version.text, "1.2.0")
         #expect(module.source == ready.source && module.tags.isEmpty)
-        #expect(rig.log.values.last == "demo: Updated from 1.2.0 to 1.3.0.")
+        expectEqual(rig.log.values.last, "demo: Updated from 1.2.0 to 1.3.0.")
         #expect(rig.host.calls.isEmpty)
     }
 
@@ -630,26 +632,26 @@ struct InstalledUpdatesTests {
         let ways: [(String, () throws -> Void)] = [
             ("no code", { try files.removeItem(at: code) }),
             ("no manifest", { try files.removeItem(at: manifest) }),
-            ("unreadable", { #expect(chmod(path, 0) == 0) }),
+            ("unreadable", { expectEqual(chmod(path, 0), 0) }),
             ("gone", { try files.removeItem(at: folder) }),
         ]
         for (way, change) in ways {
             try rewrite(folder, with: moduleBytes("1.3.0"))
             await rig.installed.checkForUpdates()
-            #expect(rig.installed.updates["demo"] == offer, "\(way)")
+            expectEqual(rig.installed.updates["demo"], offer, "\(way)")
             try change()
             await rig.installed.checkForUpdates()
             #expect(rig.installed.updates["demo"] == nil, "\(way)")
-            if way == "unreadable" { #expect(chmod(path, 0o700) == 0) }
+            if way == "unreadable" { expectEqual(chmod(path, 0o700), 0) }
         }
         try files.createDirectory(at: folder, withIntermediateDirectories: false)
         try rewrite(folder, with: moduleBytes("1.3.0"))
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == offer)
+        expectEqual(rig.installed.updates["demo"], offer)
         try files.removeItem(at: folder)
-        #expect(await rig.unasked(rig.updating()) == .cancelled)
+        await expectEqual(rig.unasked(rig.updating()), .cancelled)
         #expect(rig.installed.updates["demo"] == nil)
-        #expect(rig.demo?.current.version.text == "1.2.0")
+        expectEqual(rig.demo?.current.version.text, "1.2.0")
         #expect(rig.log.values == logged && rig.changes == [.added("demo")])
         #expect(rig.host.calls.isEmpty)
     }
@@ -678,13 +680,13 @@ struct InstalledUpdatesTests {
         let checked: [String: UpdateState] = [
             "demo": .upToDate, "other": .available(version: "1.2.0"),
         ]
-        #expect(rig.installed.updates == checked)
+        expectEqual(rig.installed.updates, checked)
         await second.value
-        #expect(rig.installed.updates == checked)
+        expectEqual(rig.installed.updates, checked)
         #expect(rig.releaseReads == 3 && !installed.checkAgain)
 
         await rig.installed.checkForUpdates()
-        #expect(rig.releaseReads == 5)
+        expectEqual(rig.releaseReads, 5)
     }
 
     // R38: nothing's checked for the first minute after the schedule starts, then once, then
@@ -697,12 +699,12 @@ struct InstalledUpdatesTests {
         let day = Duration.seconds(24 * 60 * 60)
         rig.installed.startChecking()
         #expect(await rig.clock.waitForSleepers(exactly: 1))
-        #expect(rig.releaseReads == 0)
+        expectEqual(rig.releaseReads, 0)
         rig.clock.advance(by: .seconds(59))
         #expect(rig.clock.sleeperCount == 1 && rig.releaseReads == 0)
         rig.clock.advance(by: .seconds(1))
         #expect(await waitUntil { rig.releaseReads == 1 && rig.clock.sleeperCount == 1 })
-        #expect(rig.installed.updates["demo"] == .upToDate)
+        expectEqual(rig.installed.updates["demo"], .upToDate)
         rig.clock.advance(by: day - .seconds(1))
         #expect(rig.clock.sleeperCount == 1 && rig.releaseReads == 1)
         rig.clock.advance(by: .seconds(1))
@@ -712,7 +714,7 @@ struct InstalledUpdatesTests {
         #expect(await rig.clock.waitUntilNoSleepers())
         rig.clock.advance(by: day)
         await rig.installed.checkForUpdates()
-        #expect(rig.releaseReads == 2)
+        expectEqual(rig.releaseReads, 2)
     }
 
     // MARK: Updates this build can't run
@@ -731,37 +733,37 @@ struct InstalledUpdatesTests {
         let bytes = moduleBytes("1.3.0", asks: [.notify], requires: laterRequires)
         try scriptRelease(rig.host, tag: "v1.3.0", files: bytes)
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .available(version: "1.3.0"))
+        expectEqual(rig.installed.updates["demo"], .available(version: "1.3.0"))
 
         let refusal = await rig.unasked(rig.updating())
         guard case .updateNeedsNewerBifrost(let incompatibility, "1.2.0")? = refusal else {
             Issue.record("Not refused for its requires: \(String(describing: refusal))")
             return
         }
-        #expect(refusal?.text == "1.3.0 is incompatible. Keeping 1.2.0.")
-        #expect(incompatibility.version.text == "1.3.0")
+        expectEqual(refusal?.text, "1.3.0 is incompatible. Keeping 1.2.0.")
+        expectEqual(incompatibility.version.text, "1.3.0")
         #expect(rig.demo == before && rig.versionFolders() == folders)
-        #expect(rig.core.record("demo").grants.allowed == [.notify])
-        #expect(rig.changes == [.added("demo")])
-        #expect(rig.installed.updates["demo"] == .refused(refusal!))
+        expectEqual(rig.core.record("demo").grants.allowed, [.notify])
+        expectEqual(rig.changes, [.added("demo")])
+        expectEqual(rig.installed.updates["demo"], .refused(refusal!))
         #expect(rig.installed.updates["demo"]?.offeredVersion == nil)
-        #expect(rig.log.values.last == needsSlack("1.3.0"))
+        expectEqual(rig.log.values.last, needsSlack("1.3.0"))
 
         await rig.installed.checkForUpdates()
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .refused(refusal!))
-        #expect(rig.log.values.filter { $0 == needsSlack("1.3.0") }.count == 1)
+        expectEqual(rig.installed.updates["demo"], .refused(refusal!))
+        expectEqual(rig.log.values.filter { $0 == needsSlack("1.3.0") }.count, 1)
         await rig.installed.waitForWrites()
-        #expect(await InstalledModuleStore.open(folder: rig.support).modules == [before])
+        await expectEqual(InstalledModuleStore.open(folder: rig.support).modules, [before])
 
         let later = rig.relaunched(inventory: laterInventory)
         await later.installed.waitForOpen()
         try scriptRelease(later.host, tag: "v1.3.0", files: bytes)
         await later.installed.checkForUpdates()
-        #expect(later.installed.updates["demo"] == .available(version: "1.3.0"))
+        expectEqual(later.installed.updates["demo"], .available(version: "1.3.0"))
         #expect(await later.answering(later.updating()) == nil)
-        #expect(later.demo?.current.version.text == "1.3.0")
-        #expect(later.demo?.previous == before.current)
+        expectEqual(later.demo?.current.version.text, "1.3.0")
+        expectEqual(later.demo?.previous, before.current)
     }
 
     // The refusal is held for the module and the version on offer, not only on the row, which a
@@ -776,21 +778,21 @@ struct InstalledUpdatesTests {
         try scriptRelease(rig.host, tag: "v1.3.0", files: bytes)
         await rig.installed.checkForUpdates()
         let refusal = try #require(await rig.unasked(rig.updating()))
-        #expect(rig.installed.updates["demo"] == .refused(refusal))
+        expectEqual(rig.installed.updates["demo"], .refused(refusal))
 
         rig.host.release = .failure(.offline)
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .failed(.release(.offline)))
+        expectEqual(rig.installed.updates["demo"], .failed(.release(.offline)))
 
         try scriptRelease(rig.host, tag: "v1.3.0", files: bytes)
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .refused(refusal))
+        expectEqual(rig.installed.updates["demo"], .refused(refusal))
         #expect(rig.installed.updates["demo"]?.offeredVersion == nil)
-        #expect(rig.log.values.filter { $0 == needsSlack("1.3.0") }.count == 1)
+        expectEqual(rig.log.values.filter { $0 == needsSlack("1.3.0") }.count, 1)
 
         try scriptRelease(rig.host, tag: "v1.4.0", files: moduleBytes("1.4.0", asks: [.notify]))
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .available(version: "1.4.0"))
+        expectEqual(rig.installed.updates["demo"], .available(version: "1.4.0"))
     }
 
     // A folder install's check reads the folder, so it finds a newer version this build can't
@@ -807,7 +809,7 @@ struct InstalledUpdatesTests {
 
         try rewrite(folder, with: moduleBytes("1.2.0", requires: laterRequires))
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .upToDate)
+        expectEqual(rig.installed.updates["demo"], .upToDate)
 
         try rewrite(folder, with: moduleBytes("1.3.0", requires: laterRequires))
         await rig.installed.checkForUpdates()
@@ -816,11 +818,11 @@ struct InstalledUpdatesTests {
             Issue.record("The row doesn't hold the refusal")
             return
         }
-        #expect(refusal.text == "1.3.0 is incompatible. Keeping 1.2.0.")
-        #expect(rig.log.values.filter { $0 == needsSlack("1.3.0") }.count == 1)
+        expectEqual(refusal.text, "1.3.0 is incompatible. Keeping 1.2.0.")
+        expectEqual(rig.log.values.filter { $0 == needsSlack("1.3.0") }.count, 1)
         #expect(!rig.log.values.contains(refusal.text ?? ""))
-        #expect(await rig.unasked(rig.updating()) == refusal)
-        #expect(rig.demo == before)
+        await expectEqual(rig.unasked(rig.updating()), refusal)
+        expectEqual(rig.demo, before)
         #expect(rig.host.calls.isEmpty)
     }
 
@@ -837,31 +839,31 @@ struct InstalledUpdatesTests {
         let wrong = moduleBytes("1.3.0", asks: [.notify], requires: laterRequires)
         try scriptRelease(rig.host, tag: "v1.4.0", files: wrong)
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .available(version: "1.4.0"))
+        expectEqual(rig.installed.updates["demo"], .available(version: "1.4.0"))
         let mismatch = InstallRefusal.tagNotVersion(tag: "v1.4.0", version: "1.3.0")
-        #expect(await rig.unasked(rig.updating()) == mismatch)
-        #expect(rig.installed.updates["demo"] == .failed(mismatch))
+        await expectEqual(rig.unasked(rig.updating()), mismatch)
+        expectEqual(rig.installed.updates["demo"], .failed(mismatch))
         #expect(!rig.log.values.contains { $0.contains(" needs slack ") })
-        #expect(rig.demo == before)
+        expectEqual(rig.demo, before)
 
         let fixed = moduleBytes("1.4.0", asks: [.notify], requires: laterRequires)
         try scriptRelease(rig.host, tag: "v1.4.0", files: fixed)
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .available(version: "1.4.0"))
+        expectEqual(rig.installed.updates["demo"], .available(version: "1.4.0"))
         let refusal = await rig.unasked(rig.updating())
         guard case .updateNeedsNewerBifrost(let incompatibility, "1.2.0")? = refusal else {
             Issue.record("Not refused for its requires: \(String(describing: refusal))")
             return
         }
-        #expect(incompatibility.version.text == "1.4.0")
-        #expect(refusal?.text == "1.4.0 is incompatible. Keeping 1.2.0.")
+        expectEqual(incompatibility.version.text, "1.4.0")
+        expectEqual(refusal?.text, "1.4.0 is incompatible. Keeping 1.2.0.")
         let downloads = rig.downloads
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .refused(refusal!))
+        expectEqual(rig.installed.updates["demo"], .refused(refusal!))
         #expect(rig.installed.updates["demo"]?.offeredVersion == nil)
-        #expect(rig.downloads == downloads)
-        #expect(rig.log.values.filter { $0 == needsSlack("1.4.0") }.count == 1)
-        #expect(rig.demo == before)
+        expectEqual(rig.downloads, downloads)
+        expectEqual(rig.log.values.filter { $0 == needsSlack("1.4.0") }.count, 1)
+        expectEqual(rig.demo, before)
     }
 
     // MARK: Updates
@@ -876,7 +878,7 @@ struct InstalledUpdatesTests {
         try scriptRelease(rig.host, tag: "v1.2.0", files: moduleBytes("1.2.0", asks: [.notify]))
         #expect(await rig.answering(rig.updating()) == nil)
         let both = [folderName("1.1.0", asks: [.notify]), folderName("1.2.0", asks: [.notify])]
-        #expect(rig.versionFolders() == both.sorted())
+        expectEqual(rig.versionFolders(), both.sorted())
 
         let asks: [ModulePermission] = [.notify, .readUsage]
         let bytes = moduleBytes("1.3.0", asks: asks)
@@ -885,9 +887,9 @@ struct InstalledUpdatesTests {
         let approval = try #require(await rig.approval())
         #expect(approval.kind == .update && approval.module == "demo")
         #expect(approval.version == "1.3.0" && approval.fromVersion == "1.2.0")
-        #expect(approval.notes == "Adds a usage chart.")
+        expectEqual(approval.notes, "Adds a usage chart.")
         #expect(approval.permissions.map(\.permission) == asks && approval.new == [.readUsage])
-        #expect(rig.demo?.current.version.text == "1.2.0")
+        expectEqual(rig.demo?.current.version.text, "1.2.0")
         #expect(rig.answer(true))
         #expect(await ended(update) == nil)
 
@@ -895,24 +897,25 @@ struct InstalledUpdatesTests {
             manifest: bytes.manifest, code: bytes.code, limits: .standard, inventory: .current
         ).get()
         let module = try #require(rig.demo)
-        #expect(module.manifest == files.manifest)
+        expectEqual(module.manifest, files.manifest)
         #expect(module.current.version.text == "1.3.0" && module.current.tag == "v1.3.0")
-        #expect(module.current.commit == releaseCommit)
-        #expect(module.current.manifestSha256 == files.manifestSha256)
-        #expect(module.current.codeSha256 == files.codeSha256)
-        #expect(module.previous?.version.text == "1.2.0")
-        #expect(
-            module.tags == [
+        expectEqual(module.current.commit, releaseCommit)
+        expectEqual(module.current.manifestSha256, files.manifestSha256)
+        expectEqual(module.current.codeSha256, files.codeSha256)
+        expectEqual(module.previous?.version.text, "1.2.0")
+        expectEqual(
+            module.tags,
+            [
                 "v1.1.0": releaseCommit, "v1.2.0": releaseCommit, "v1.3.0": releaseCommit,
             ])
         let kept = [folderName("1.2.0", asks: [.notify]), folderName("1.3.0", asks: asks)]
-        #expect(rig.versionFolders() == kept.sorted())
-        #expect(rig.changes == [.added("demo"), .replaced("demo"), .replaced("demo")])
-        #expect(rig.core.record("demo").grants.allowed == [.notify, .readUsage])
-        #expect(rig.installed.updates["demo"] == .upToDate)
-        #expect(rig.log.values.last == "demo: Updated from 1.2.0 to 1.3.0.")
+        expectEqual(rig.versionFolders(), kept.sorted())
+        expectEqual(rig.changes, [.added("demo"), .replaced("demo"), .replaced("demo")])
+        expectEqual(rig.core.record("demo").grants.allowed, [.notify, .readUsage])
+        expectEqual(rig.installed.updates["demo"], .upToDate)
+        expectEqual(rig.log.values.last, "demo: Updated from 1.2.0 to 1.3.0.")
         await rig.installed.waitForWrites()
-        #expect(await InstalledModuleStore.open(folder: rig.support).modules == [module])
+        await expectEqual(InstalledModuleStore.open(folder: rig.support).modules, [module])
     }
 
     // Not now on a version that asks for more keeps the record as it was and says so on the
@@ -924,20 +927,20 @@ struct InstalledUpdatesTests {
         let (installed, folders) = (rig.installed.modules, rig.installedFolders)
         let bytes = moduleBytes("1.3.0", asks: [.notify, .readUsage])
         try scriptRelease(rig.host, tag: "v1.3.0", files: bytes)
-        #expect(await rig.answering(rig.updating(), allow: false) == .cancelled)
+        await expectEqual(rig.answering(rig.updating(), allow: false), .cancelled)
         #expect(rig.installed.modules == installed && rig.installedFolders == folders)
-        #expect(rig.installed.updates["demo"] == .needsAllow(version: "1.3.0", count: 1))
-        #expect(rig.core.record("demo").grants.allowed == [.notify])
+        expectEqual(rig.installed.updates["demo"], .needsAllow(version: "1.3.0", count: 1))
+        expectEqual(rig.core.record("demo").grants.allowed, [.notify])
         #expect(rig.changes == [.added("demo")] && rig.log.values.count == 1)
         await rig.installed.checkForUpdates()
-        #expect(rig.installed.updates["demo"] == .needsAllow(version: "1.3.0", count: 1))
+        expectEqual(rig.installed.updates["demo"], .needsAllow(version: "1.3.0", count: 1))
 
         let again = rig.updating()
         let approval = try #require(await rig.approval())
         #expect(approval.kind == .update && approval.new == [.readUsage])
         #expect(rig.answer(false))
-        #expect(await ended(again) == .cancelled)
-        #expect(rig.installed.modules == installed)
+        await expectEqual(ended(again), .cancelled)
+        expectEqual(rig.installed.modules, installed)
     }
 
     // R21: Not now on an update that asks for nothing new leaves it on offer.
@@ -946,9 +949,9 @@ struct InstalledUpdatesTests {
         defer { rig.remove() }
         #expect(await rig.install(try prepared("1.2.0", asks: [.notify])) == nil)
         try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0", asks: [.notify]))
-        #expect(await rig.answering(rig.updating(), allow: false) == .cancelled)
-        #expect(rig.installed.updates["demo"] == .available(version: "1.3.0"))
-        #expect(rig.demo?.current.version.text == "1.2.0")
+        await expectEqual(rig.answering(rig.updating(), allow: false), .cancelled)
+        expectEqual(rig.installed.updates["demo"], .available(version: "1.3.0"))
+        expectEqual(rig.demo?.current.version.text, "1.2.0")
     }
 
     // A version on offer that isn't newer than the installed one is refused before anything's
@@ -959,14 +962,14 @@ struct InstalledUpdatesTests {
         defer { rig.remove() }
         #expect(await rig.install(try prepared("1.2.0")) == nil)
         try scriptRelease(rig.host, tag: "v1.2.0", files: moduleBytes("1.2.0"))
-        #expect(
-            await rig.unasked(rig.updating()) == .notNewer(new: "1.2.0", installed: "1.2.0"))
+        await expectEqual(
+            rig.unasked(rig.updating()), .notNewer(new: "1.2.0", installed: "1.2.0"))
         try scriptRelease(rig.host, tag: "v1.1.0", files: moduleBytes("1.1.0"))
-        #expect(
-            await rig.unasked(rig.updating()) == .notNewer(new: "1.1.0", installed: "1.2.0"))
-        #expect(rig.downloads == 0)
-        #expect(rig.installed.updates["demo"] == .upToDate)
-        #expect(rig.demo?.current.version.text == "1.2.0")
+        await expectEqual(
+            rig.unasked(rig.updating()), .notNewer(new: "1.1.0", installed: "1.2.0"))
+        expectEqual(rig.downloads, 0)
+        expectEqual(rig.installed.updates["demo"], .upToDate)
+        expectEqual(rig.demo?.current.version.text, "1.2.0")
 
         let parent = try TemporaryFolder()
         defer { parent.remove() }
@@ -975,10 +978,10 @@ struct InstalledUpdatesTests {
         let ideas = try await preparedFromFolder(folder, host: rig.host)
         #expect(await rig.install(ideas) == nil)
         try rewrite(folder, with: moduleBytes("1.1.0", id: "ideas"))
-        #expect(
-            await rig.unasked(rig.updating("ideas"))
-                == .notNewer(new: "1.1.0", installed: "1.2.0"))
-        #expect(rig.changes == [.added("demo"), .added("ideas")])
+        await expectEqual(
+            rig.unasked(rig.updating("ideas")),
+            .notNewer(new: "1.1.0", installed: "1.2.0"))
+        expectEqual(rig.changes, [.added("demo"), .added("ideas")])
     }
 
     // R20: Remove while an update asks forgets the module, which answers the approval No, and
@@ -991,15 +994,15 @@ struct InstalledUpdatesTests {
         let update = rig.updating()
         _ = try #require(await rig.approval())
         rig.installed.remove("demo")
-        #expect(await ended(update) == .cancelled)
+        await expectEqual(ended(update), .cancelled)
         #expect(rig.core.desk.current == nil)
         await rig.installed.waitForWrites()
         #expect(rig.installed.modules.isEmpty && rig.installedFolders.isEmpty)
         #expect(rig.installed.updates["demo"] == nil)
-        #expect(rig.changes == [.added("demo"), .removed("demo")])
-        #expect(rig.core.record("demo") == ModuleRecord())
+        expectEqual(rig.changes, [.added("demo"), .removed("demo")])
+        expectEqual(rig.core.record("demo"), ModuleRecord())
         #expect(!rig.log.values.contains { $0.hasPrefix("demo: Updated") })
-        #expect(await rig.saved() == [])
+        await expectEqual(rig.saved(), [])
     }
 
     // An update whose record doesn't reach the disk keeps the old version, with its grants, and
@@ -1016,22 +1019,22 @@ struct InstalledUpdatesTests {
         try scriptRelease(rig.host, tag: "v1.3.0", files: bytes)
         await rig.installed.checkForUpdates()
         let offer = UpdateState.available(version: "1.3.0")
-        #expect(rig.installed.updates["demo"] == offer)
+        expectEqual(rig.installed.updates["demo"], offer)
 
         saves.failAgain()
-        #expect(await rig.answering(rig.updating()) == .couldntSave)
-        #expect(rig.installed.updates["demo"] == .retry(.couldntSave, offer: offer))
-        #expect(rig.installed.modules == installed)
+        await expectEqual(rig.answering(rig.updating()), .couldntSave)
+        expectEqual(rig.installed.updates["demo"], .retry(.couldntSave, offer: offer))
+        expectEqual(rig.installed.modules, installed)
         #expect(rig.changes == [.added("demo")] && rig.log.values.count == 1)
-        #expect(rig.core.record("demo").grants.allowed == [.notify])
+        expectEqual(rig.core.record("demo").grants.allowed, [.notify])
         await rig.installed.waitForWrites()
         let reopened = await InstalledModuleStore.open(folder: rig.support).modules
-        #expect(reopened.map(\.current.version.text) == ["1.2.0"])
+        expectEqual(reopened.map(\.current.version.text), ["1.2.0"])
 
         saves.letThrough()
         #expect(await rig.answering(rig.updating()) == nil)
-        #expect(rig.demo?.current.version.text == "1.3.0")
-        #expect(rig.changes == [.added("demo"), .replaced("demo")])
+        expectEqual(rig.demo?.current.version.text, "1.3.0")
+        expectEqual(rig.changes, [.added("demo"), .replaced("demo")])
     }
 
     // A Remove while an update's record is saving does nothing, so the two saves can't merge,
@@ -1050,12 +1053,12 @@ struct InstalledUpdatesTests {
         #expect(rig.answer(true))
         #expect(await gate.waitUntilWriting())
         rig.installed.remove("demo")
-        #expect(rig.demo?.current.version.text == "1.2.0")
+        expectEqual(rig.demo?.current.version.text, "1.2.0")
         gate.openAll()
         #expect(await ended(update) == nil)
-        #expect(rig.demo?.current.version.text == "1.3.0")
-        #expect(rig.changes == [.added("demo"), .replaced("demo")])
-        #expect(await rig.saved() == ["demo"])
+        expectEqual(rig.demo?.current.version.text, "1.3.0")
+        expectEqual(rig.changes, [.added("demo"), .replaced("demo")])
+        await expectEqual(rig.saved(), ["demo"])
     }
 
     // 1C M1: a quit that comes while an update's record is saving waits for the new permission
@@ -1077,8 +1080,8 @@ struct InstalledUpdatesTests {
         let quit = await rig.quitting()
         gate.openAll()
         await ended(quit)
-        #expect(rig.core.record("demo").grants.allowed == [.notify, .readSessions])
-        #expect(await rig.savedGrants("demo") == [.notify, .readSessions])
+        expectEqual(rig.core.record("demo").grants.allowed, [.notify, .readSessions])
+        await expectEqual(rig.savedGrants("demo"), [.notify, .readSessions])
         #expect(await ended(update) == nil)
     }
 
@@ -1094,7 +1097,7 @@ struct InstalledUpdatesTests {
         #expect(await rig.install(try prepared("1.2.0", asks: [.notify, .readSessions])) == nil)
         try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0", asks: [.notify]))
         #expect(await rig.answering(rig.updating()) == nil)
-        #expect(rig.core.record("demo").grants.allowed == [.notify])
+        expectEqual(rig.core.record("demo").grants.allowed, [.notify])
         let back = rig.goingBack()
         _ = try #require(await rig.approval())
         #expect(rig.answer(true))
@@ -1102,8 +1105,8 @@ struct InstalledUpdatesTests {
         let quit = await rig.quitting()
         gate.openAll()
         await ended(quit)
-        #expect(rig.core.record("demo").grants.allowed == [.notify, .readSessions])
-        #expect(await rig.savedGrants("demo") == [.notify, .readSessions])
+        expectEqual(rig.core.record("demo").grants.allowed, [.notify, .readSessions])
+        await expectEqual(rig.savedGrants("demo"), [.notify, .readSessions])
         #expect(await ended(back) == nil)
     }
 
@@ -1130,13 +1133,13 @@ struct InstalledUpdatesTests {
         await rig.installed.waitForWrites()
         let writes = gate.writes
         tag.openAll()
-        #expect(await ended(update) == .couldntSave)
+        await expectEqual(ended(update), .couldntSave)
         await rig.installed.waitForWrites()
-        #expect(gate.writes == writes)
+        expectEqual(gate.writes, writes)
         let saved = await InstalledModuleStore.open(folder: rig.support).modules
-        #expect(saved.map(\.current.version.text) == ["1.2.0"])
-        #expect(rig.core.record("demo").grants.allowed == [.notify])
-        #expect(await rig.savedGrants("demo") == [.notify])
+        expectEqual(saved.map(\.current.version.text), ["1.2.0"])
+        expectEqual(rig.core.record("demo").grants.allowed, [.notify])
+        await expectEqual(rig.savedGrants("demo"), [.notify])
     }
 
     // R21: the record keeps the newest approved tags by the versions they name, not by text.
@@ -1151,7 +1154,7 @@ struct InstalledUpdatesTests {
             #expect(await rig.answering(rig.updating()) == nil)
         }
         // As text, v1.2.0 comes after v1.10.0, so a text sort would keep v1.9.0 and v1.2.0.
-        #expect(rig.demo?.tags == ["v1.9.0": releaseCommit, "v1.10.0": releaseCommit])
+        expectEqual(rig.demo?.tags, ["v1.9.0": releaseCommit, "v1.10.0": releaseCommit])
     }
 
     // A kept version's tag that moves between the check's read and the download is refused, so
@@ -1171,10 +1174,10 @@ struct InstalledUpdatesTests {
         #expect(await gate.waitUntilHolding())
         rig.host.answer(commit: .success(movedCommit), for: "v1.3.0")
         gate.openAll()
-        #expect(await rig.unasked(update) == .tagMoved("v1.3.0"))
-        #expect(rig.installed.updates["demo"] == .refused(.tagMoved("v1.3.0")))
-        #expect(rig.installed.modules == back)
-        #expect(rig.demo?.tags["v1.3.0"] == releaseCommit)
+        await expectEqual(rig.unasked(update), .tagMoved("v1.3.0"))
+        expectEqual(rig.installed.updates["demo"], .refused(.tagMoved("v1.3.0")))
+        expectEqual(rig.installed.modules, back)
+        expectEqual(rig.demo?.tags["v1.3.0"], releaseCommit)
     }
 
     // MARK: Going back
@@ -1191,26 +1194,26 @@ struct InstalledUpdatesTests {
         #expect(await rig.answering(rig.updating()) == nil)
         let updated = try #require(rig.demo)
         let folders = rig.versionFolders()
-        #expect(folders.count == 2)
+        expectEqual(folders.count, 2)
 
         #expect(await rig.unasked(rig.goingBack()) == nil)
         let back = try #require(rig.demo)
         #expect(back.current == updated.previous && back.previous == updated.current)
         #expect(back.manifest == first.manifest && back.tags == updated.tags)
-        #expect(rig.versionFolders() == folders)
-        #expect(rig.changes == [.added("demo"), .replaced("demo"), .replaced("demo")])
-        #expect(rig.log.values.last == "demo: Went back to 1.2.0.")
-        #expect(rig.installed.updates["demo"] == .available(version: "1.3.0"))
-        #expect(rig.core.record("demo").grants.allowed == [.notify])
+        expectEqual(rig.versionFolders(), folders)
+        expectEqual(rig.changes, [.added("demo"), .replaced("demo"), .replaced("demo")])
+        expectEqual(rig.log.values.last, "demo: Went back to 1.2.0.")
+        expectEqual(rig.installed.updates["demo"], .available(version: "1.3.0"))
+        expectEqual(rig.core.record("demo").grants.allowed, [.notify])
         await rig.installed.waitForWrites()
-        #expect(await InstalledModuleStore.open(folder: rig.support).modules == [back])
+        await expectEqual(InstalledModuleStore.open(folder: rig.support).modules, [back])
 
         #expect(await rig.answering(rig.updating()) == nil)
         let forward = try #require(rig.demo)
-        #expect(forward.current.version.text == "1.3.0")
-        #expect(forward.current.folder == updated.current.folder)
-        #expect(forward.previous == back.current)
-        #expect(rig.versionFolders() == folders)
+        expectEqual(forward.current.version.text, "1.3.0")
+        expectEqual(forward.current.folder, updated.current.folder)
+        expectEqual(forward.previous, back.current)
+        expectEqual(rig.versionFolders(), folders)
     }
 
     // A version a later Bifrost installed, whose requires this build can't meet, stays where it is
@@ -1233,11 +1236,11 @@ struct InstalledUpdatesTests {
             Issue.record("Not refused for its requires: \(String(describing: refusal))")
             return
         }
-        #expect(refusal?.text == "Previous version incompatible with Bifrost.")
-        #expect(incompatibility.version.text == "1.2.0")
+        expectEqual(refusal?.text, "Previous version incompatible with Bifrost.")
+        expectEqual(incompatibility.version.text, "1.2.0")
         #expect(older.demo == updated && older.versionFolders() == folders)
         #expect(older.changes.isEmpty)
-        #expect(older.log.values == [needsSlack("1.2.0")])
+        expectEqual(older.log.values, [needsSlack("1.2.0")])
     }
 
     // M2: Go back holds the older copy to its record before its requires, so a copy someone has
@@ -1260,7 +1263,7 @@ struct InstalledUpdatesTests {
 
         let older = rig.relaunched(inventory: .current)
         await older.installed.waitForOpen()
-        #expect(await older.unasked(older.goingBack()) == .olderCopyDamaged)
+        await expectEqual(older.unasked(older.goingBack()), .olderCopyDamaged)
 
         let manifest = String(decoding: try Data(contentsOf: manifestFile), as: UTF8.self)
         let rehashed = Data(
@@ -1271,8 +1274,8 @@ struct InstalledUpdatesTests {
         let pair = try ModuleFolder.check(
             manifest: rehashed, code: changed, limits: .standard, inventory: nil
         ).get()
-        #expect(pair.manifest.requires == ["slack": slackLater])
-        #expect(await older.unasked(older.goingBack()) == .olderCopyDamaged)
+        expectEqual(pair.manifest.requires, ["slack": slackLater])
+        await expectEqual(older.unasked(older.goingBack()), .olderCopyDamaged)
         #expect(older.demo == updated && older.changes.isEmpty)
         #expect(older.log.values.isEmpty)
     }
@@ -1286,21 +1289,21 @@ struct InstalledUpdatesTests {
         #expect(await rig.install(try prepared("1.2.0", asks: older)) == nil)
         try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0", asks: [.notify]))
         #expect(await rig.answering(rig.updating()) == nil)
-        #expect(rig.core.record("demo").grants.allowed == [.notify])
+        expectEqual(rig.core.record("demo").grants.allowed, [.notify])
         let updated = rig.installed.modules
 
         let refused = rig.goingBack()
         let approval = try #require(await rig.approval())
         #expect(approval.kind == .reload && approval.version == nil)
-        #expect(approval.permissions.map(\.permission) == older)
-        #expect(approval.new == [.readSessions])
+        expectEqual(approval.permissions.map(\.permission), older)
+        expectEqual(approval.new, [.readSessions])
         #expect(rig.answer(false))
-        #expect(await ended(refused) == .cancelled)
+        await expectEqual(ended(refused), .cancelled)
         #expect(rig.installed.modules == updated && rig.changes.count == 2)
 
         #expect(await rig.answering(rig.goingBack()) == nil)
-        #expect(rig.demo?.current.version.text == "1.2.0")
-        #expect(rig.core.record("demo").grants.allowed == [.notify, .readSessions])
+        expectEqual(rig.demo?.current.version.text, "1.2.0")
+        expectEqual(rig.core.record("demo").grants.allowed, [.notify, .readSessions])
     }
 
     // Go back only returns to an older version. Once the module has gone back, the version
@@ -1313,14 +1316,14 @@ struct InstalledUpdatesTests {
         #expect(rig.demo?.olderVersion == nil)
         try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0", asks: [.notify]))
         #expect(await rig.answering(rig.updating()) == nil)
-        #expect(rig.demo?.olderVersion?.version.text == "1.2.0")
+        expectEqual(rig.demo?.olderVersion?.version.text, "1.2.0")
         #expect(await rig.unasked(rig.goingBack()) == nil)
         let back = try #require(rig.demo)
         #expect(back.previous?.version.text == "1.3.0" && back.olderVersion == nil)
 
-        #expect(await rig.unasked(rig.goingBack()) == .cancelled)
+        await expectEqual(rig.unasked(rig.goingBack()), .cancelled)
         #expect(rig.demo == back && rig.changes.count == 3)
-        #expect(rig.log.values.last == "demo: Went back to 1.2.0.")
+        expectEqual(rig.log.values.last, "demo: Went back to 1.2.0.")
     }
 
     // With no version kept before the current one, or no such module, going back does nothing.
@@ -1329,9 +1332,9 @@ struct InstalledUpdatesTests {
         defer { rig.remove() }
         #expect(await rig.install(try prepared("1.2.0", asks: [.notify])) == nil)
         let installed = rig.installed.modules
-        #expect(await rig.unasked(rig.goingBack()) == .cancelled)
-        #expect(await rig.unasked(rig.goingBack("ideas")) == .cancelled)
-        #expect(rig.installed.modules == installed)
+        await expectEqual(rig.unasked(rig.goingBack()), .cancelled)
+        await expectEqual(rig.unasked(rig.goingBack("ideas")), .cancelled)
+        expectEqual(rig.installed.modules, installed)
         #expect(rig.changes == [.added("demo")] && rig.log.values.count == 1)
     }
 
@@ -1349,12 +1352,12 @@ struct InstalledUpdatesTests {
         try Data("globalThis.version = \"9.9.9\";\n".utf8)
             .write(to: URL(filePath: "\(folder)/\(ModuleFolder.codeName)"))
         let refusal = await rig.unasked(rig.goingBack())
-        #expect(refusal == .olderCopyDamaged)
-        #expect(
-            refusal?.text
-                == "The older copy of this module is corrupted, so Bifrost can't go back to it.")
+        expectEqual(refusal, .olderCopyDamaged)
+        expectEqual(
+            refusal?.text,
+            "The older copy of this module is corrupted, so Bifrost can't go back to it.")
         #expect(rig.installed.modules == updated && rig.changes.count == 2)
-        #expect(rig.log.values.last == "demo: Updated from 1.2.0 to 1.3.0.")
+        expectEqual(rig.log.values.last, "demo: Updated from 1.2.0 to 1.3.0.")
     }
 
     // Update, Review… and Go back pressed while an update's approval waits are refused with the
@@ -1372,12 +1375,13 @@ struct InstalledUpdatesTests {
         let text = "Bifrost is already working on this module, try again when it's done."
         let again = await rig.installed.update("demo")
         #expect(again == .busy && again?.text == text)
-        #expect(rig.installed.updates["demo"] == .retry(.busy, offer: .available(version: "1.4.0")))
+        expectEqual(
+            rig.installed.updates["demo"], .retry(.busy, offer: .available(version: "1.4.0")))
         let back = await rig.installed.goBack("demo")
         #expect(back == .busy && back?.text == text)
-        #expect(rig.core.desk.held == 1)
+        expectEqual(rig.core.desk.held, 1)
         #expect(rig.answer(false))
-        #expect(await ended(first) == .cancelled)
+        await expectEqual(ended(first), .cancelled)
     }
 
     // A Remove while going back reads the older folder gives nothing to ask and nothing to
@@ -1399,9 +1403,9 @@ struct InstalledUpdatesTests {
         rig.installed.remove("demo")
         await rig.installed.waitForWrites()
         gate.openAll()
-        #expect(await rig.unasked(back) == .cancelled)
+        await expectEqual(rig.unasked(back), .cancelled)
         await rig.installed.waitForWrites()
         #expect(rig.installed.modules.isEmpty)
-        #expect(rig.changes.last == .removed("demo"))
+        expectEqual(rig.changes.last, .removed("demo"))
     }
 }

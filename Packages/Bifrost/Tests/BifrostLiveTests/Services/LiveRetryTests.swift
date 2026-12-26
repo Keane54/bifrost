@@ -1,4 +1,4 @@
-import BifrostSessions
+import BifrostFoundation
 import BifrostTestSupport
 import Testing
 
@@ -9,14 +9,14 @@ import Testing
 // and the warning dot must then go away by itself.
 
 private let on = LiveStatus(
-    plugin: .enabled, modCurrent: true, oldInstall: false, listening: true, liveSessions: 0,
-    claudeVersion: "2.1.318", versionOk: true, error: nil)
+    plugin: .enabled, modCurrent: true, listening: true, liveSessions: 0,
+    claudeVersion: "2.1.332", versionOk: true, error: nil)
 // The status of a read before the server listens.
 private let notReceiving = LiveStatus(
-    plugin: .enabled, modCurrent: true, oldInstall: false, listening: false, liveSessions: 0,
-    claudeVersion: "2.1.318", versionOk: true, error: nil)
+    plugin: .enabled, modCurrent: true, listening: false, liveSessions: 0,
+    claudeVersion: "2.1.332", versionOk: true, error: nil)
 private let goodVersion = ClaudeVersionCheck(
-    version: "2.1.318", ok: true, minimum: ClaudeVersionCheck.liveMinimum)
+    version: "2.1.332", ok: true, minimum: ClaudeVersionCheck.liveMinimum)
 
 // The model of the app as the retry sees it. The first read ended at the start. Each read sets
 // the warning, as the model does. While an action runs, a read does nothing, and the version is
@@ -112,31 +112,31 @@ private let minute = Duration.seconds(60)
 @Suite("the new reads of the Live details status", .testTimeLimit)
 struct LiveRetryTests {
     @Test func theStepsAndTheTwoGaps() {
-        #expect(LiveRetry.steps == [minute, minute * 2, minute * 5, minute * 10])
-        #expect(LiveRetry.focusGap == minute * 5)
-        #expect(LiveRetry.recentRead == .seconds(30))
+        expectEqual(LiveRetry.steps, [minute, minute * 2, minute * 5, minute * 10])
+        expectEqual(LiveRetry.focusGap, minute * 5)
+        expectEqual(LiveRetry.recentRead, .seconds(30))
     }
 
     @Test func aReadAfterOneMinuteClearsTheWarningAndTheTimer() async {
         let w = World(status: notReceiving, next: on)
         #expect(w.warning)
         await w.advance(minute - .milliseconds(1))
-        #expect(w.reads == [0, 0])
+        expectEqual(w.reads, [0, 0])
         await w.advance(.milliseconds(1))
-        #expect(w.reads == [1, 0])
+        expectEqual(w.reads, [1, 0])
         #expect(!w.warning)
         #expect(!w.retry.isWaiting)
         await w.advance(minute * 30)
-        #expect(w.reads == [1, 0])
+        expectEqual(w.reads, [1, 0])
     }
 
     @Test func theReadsComeAtOneTwoFiveAndTenMinutesThenStop() async {
         let w = World(status: notReceiving)
         await w.advance(minute * 10)
-        #expect(w.at == [60, 120, 300, 600])
+        expectEqual(w.at, [60, 120, 300, 600])
         #expect(!w.retry.isWaiting)
         await w.advance(minute * 60)
-        #expect(w.at == [60, 120, 300, 600])
+        expectEqual(w.at, [60, 120, 300, 600])
         #expect(w.warning)
     }
 
@@ -146,13 +146,13 @@ struct LiveRetryTests {
         // The warning stays, so the steps go on from the first warning.
         w.retry.warn(true)
         await w.advance(minute * 3)
-        #expect(w.at == [60, 120, 300])
+        expectEqual(w.at, [60, 120, 300])
         // The warning goes and comes back at 5 minutes, so the steps start again.
         w.retry.warn(false)
         #expect(!w.retry.isWaiting)
         w.retry.warn(true)
         await w.advance(minute * 2)
-        #expect(w.at == [60, 120, 300, 360, 420])
+        expectEqual(w.at, [60, 120, 300, 360, 420])
     }
 
     @Test func withNoWarningNoTimerWaitsAndNothingReads() async {
@@ -160,7 +160,7 @@ struct LiveRetryTests {
         #expect(!w.warning)
         #expect(!w.retry.isWaiting)
         await w.focus(after: minute * 30)
-        #expect(w.reads == [0, 0])
+        expectEqual(w.reads, [0, 0])
     }
 
     @Test func aReadThatEndedLessThan30SecondsBeforeAStepCountsAsTheStep() async {
@@ -169,12 +169,12 @@ struct LiveRetryTests {
         await w.advance(.seconds(40))
         w.retry.readEnded()
         await w.advance(.seconds(20))
-        #expect(w.reads == [0, 0])
+        expectEqual(w.reads, [0, 0])
         // A read that ended 30 s before the step does not count as the step.
         await w.advance(.seconds(30))
         w.retry.readEnded()
         await w.advance(.seconds(30))
-        #expect(w.at == [120])
+        expectEqual(w.at, [120])
     }
 
     @Test func aFocusReadsOnlyWhenTheLastReadEndedFiveMinutesOrMoreAgo() async {
@@ -182,16 +182,16 @@ struct LiveRetryTests {
         // The last step reads at 10 minutes.
         await w.advance(minute * 10)
         await w.focus(after: LiveRetry.focusGap - .milliseconds(1))
-        #expect(w.reads[0] == 4)
+        expectEqual(w.reads[0], 4)
         await w.focus(after: .milliseconds(1))
-        #expect(w.reads[0] == 5)
+        expectEqual(w.reads[0], 5)
         await w.focus(after: .zero)
-        #expect(w.reads[0] == 5)
+        expectEqual(w.reads[0], 5)
         // A Settings read or the read of an action counts too.
         await w.advance(LiveRetry.focusGap)
         w.retry.readEnded()
         await w.focus(after: LiveRetry.focusGap - .milliseconds(1))
-        #expect(w.reads[0] == 5)
+        expectEqual(w.reads[0], 5)
     }
 
     @Test func aReadCountsFromItsEndNotFromItsStart() async {
@@ -203,16 +203,16 @@ struct LiveRetryTests {
         let read = w.retry.focus()
         #expect(read != nil)
         await slow.waitUntilHolding(1)
-        #expect(w.reads[0] == 5)
+        expectEqual(w.reads[0], 5)
         // The read takes 2 minutes.
         await w.advance(minute * 2)
         w.hold = nil
         slow.open()
         await read?.value
         await w.focus(after: LiveRetry.focusGap - .milliseconds(1))
-        #expect(w.reads[0] == 5)
+        expectEqual(w.reads[0], 5)
         await w.focus(after: .milliseconds(1))
-        #expect(w.reads[0] == 6)
+        expectEqual(w.reads[0], 6)
     }
 
     @Test func theWarningStaysAfterTheLastStepUntilAFocusReadClearsIt() async {
@@ -221,10 +221,10 @@ struct LiveRetryTests {
         // The problem ends after the last step, and no timer reads it.
         w.next = on
         await w.advance(minute * 20)
-        #expect(w.reads[0] == 4)
+        expectEqual(w.reads[0], 4)
         #expect(w.warning)
         await w.focus(after: .zero)
-        #expect(w.reads[0] == 5)
+        expectEqual(w.reads[0], 5)
         #expect(!w.warning)
     }
 
@@ -232,15 +232,15 @@ struct LiveRetryTests {
         let w = World(status: notReceiving)
         w.busy = true
         await w.advance(minute)
-        #expect(w.reads == [0, 0])
+        expectEqual(w.reads, [0, 0])
         w.busy = false
         await w.advance(minute)
-        #expect(w.at == [120])
+        expectEqual(w.at, [120])
         // A focus while an action runs does not read either.
         await w.advance(minute * 8)
         w.busy = true
         await w.focus(after: LiveRetry.focusGap)
-        #expect(w.reads[0] == 3)
+        expectEqual(w.reads[0], 3)
     }
 
     @Test func aSecondReadDoesNotStartWhileAReadRuns() async {
@@ -252,7 +252,7 @@ struct LiveRetryTests {
         let read = w.retry.readTask
         await slow.waitUntilHolding(1)
         await w.advance(minute * 9)
-        #expect(w.reads[0] == 1)
+        expectEqual(w.reads[0], 1)
         #expect(w.retry.focus() == nil)
         slow.open()
         await read?.value
@@ -263,10 +263,10 @@ struct LiveRetryTests {
         let w = World(status: on, version: nil, versionFailed: true, versionFails: 1)
         #expect(w.warning)
         await w.advance(minute)
-        #expect(w.reads == [1, 1])
+        expectEqual(w.reads, [1, 1])
         #expect(w.versionFailed)
         await w.advance(minute)
-        #expect(w.reads == [2, 2])
+        expectEqual(w.reads, [2, 2])
         #expect(w.version == goodVersion && !w.versionFailed)
         #expect(!w.warning)
         #expect(!w.retry.isWaiting)
@@ -279,7 +279,7 @@ struct LiveRetryTests {
         let w = World(status: on, version: none)
         #expect(w.warning)
         await w.advance(minute)
-        #expect(w.reads == [1, 1])
+        expectEqual(w.reads, [1, 1])
         #expect(w.version == goodVersion && !w.versionFailed)
         #expect(!w.warning)
         #expect(!w.retry.isWaiting)
@@ -288,7 +288,7 @@ struct LiveRetryTests {
     @Test func aGoodVersionIsNotReadAgain() async {
         let w = World(status: notReceiving)
         await w.advance(minute)
-        #expect(w.reads == [1, 0])
+        expectEqual(w.reads, [1, 0])
     }
 
     // The stop of the owner ends the steps, and a later warning starts none.
@@ -301,6 +301,6 @@ struct LiveRetryTests {
         w.retry.warn(true)
         #expect(!w.retry.isWaiting)
         await w.focus(after: minute * 10)
-        #expect(w.reads == [0, 0])
+        expectEqual(w.reads, [0, 0])
     }
 }

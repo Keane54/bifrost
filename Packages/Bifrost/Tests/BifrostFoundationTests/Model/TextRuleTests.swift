@@ -13,18 +13,18 @@ struct TextRuleTests {
     func whiteSpace(_ item: SpaceCase) {
         let c = item.text
         let kept = item.isSpace ? "ab" : "\(c)ab\(c)"
-        #expect(Character(c).isWhitespace == item.isSpace)
-        #expect(Array("\(c)ab\(c)".trimmed().unicodeScalars) == Array(kept.unicodeScalars))
+        expectEqual(Character(c).isWhitespace, item.isSpace)
+        expectEqual(Array("\(c)ab\(c)".trimmed().unicodeScalars), Array(kept.unicodeScalars))
     }
 
     // A combining mark after a white space is a part of the same Character, so the trim removes
     // it with the white space. A mark after a line break is a
     // Character alone with no base, so it stays.
     @Test func theTrimRemovesAMarkWithItsWhiteSpace() {
-        #expect(Array(" \u{301}Work".trimmed().unicodeScalars) == Array("Work".unicodeScalars))
-        #expect(Array("Work \u{301}".trimmed().unicodeScalars) == Array("Work".unicodeScalars))
-        #expect(
-            Array("\n\u{301}Work".trimmed().unicodeScalars)
-                == Array("\u{301}Work".unicodeScalars))
+        expectEqual(Array(" \u{301}Work".trimmed().unicodeScalars), Array("Work".unicodeScalars))
+        expectEqual(Array("Work \u{301}".trimmed().unicodeScalars), Array("Work".unicodeScalars))
+        expectEqual(
+            Array("\n\u{301}Work".trimmed().unicodeScalars),
+            Array("\u{301}Work".unicodeScalars))
     }
 }

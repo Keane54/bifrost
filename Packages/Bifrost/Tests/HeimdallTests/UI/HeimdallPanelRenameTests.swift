@@ -35,8 +35,8 @@ extension HeimdallPanelTests {
     // they know which module it is, and says what it's called now in a line above the intro.
     @Test func anUpdateThatRenamesSaysTheNewName() async throws {
         let approval = ideasUpdate(name: "Idea Board", fromName: "Ideas")
-        #expect(ApprovalView.heading(approval) == "Update Ideas to 1.3.0?")
-        #expect(ApprovalView.renamed(approval) == "This version renames it to Idea Board.")
+        expectEqual(ApprovalView.heading(approval), "Update Ideas to 1.3.0?")
+        expectEqual(ApprovalView.renamed(approval), "This version renames it to Idea Board.")
         let shown = ShownBlocks([])
         defer { shown.close() }
         shown.show(ApprovalDetails(approval: approval, source: repo, style: panelStyle()))
@@ -52,7 +52,7 @@ extension HeimdallPanelTests {
     @Test func anUpdateThatKeepsItsNameHasNoRenameLine() async throws {
         for fromName in ["Ideas", nil] {
             let approval = ideasUpdate(name: "Ideas", fromName: fromName)
-            #expect(ApprovalView.heading(approval) == "Update Ideas to 1.3.0?")
+            expectEqual(ApprovalView.heading(approval), "Update Ideas to 1.3.0?")
             #expect(ApprovalView.renamed(approval) == nil)
             let shown = ShownBlocks([])
             defer { shown.close() }
@@ -66,7 +66,7 @@ extension HeimdallPanelTests {
                 })
         }
         let install = ideasUpdate(name: "Idea Board", fromName: "Ideas", kind: .install)
-        #expect(ApprovalView.heading(install) == "Install Idea Board?")
+        expectEqual(ApprovalView.heading(install), "Install Idea Board?")
         #expect(ApprovalView.renamed(install) == nil)
     }
 }

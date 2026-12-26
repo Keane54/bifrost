@@ -19,6 +19,9 @@ package enum SlackProblem: Error, Sendable, Equatable {
     case slack(String)
     // Slack's answer wasn't one Bifrost understands.
     case badAnswer
+    // The sign-in gave a token that never changes and no refresh token, as a Slack app with token
+    // rotation off does.
+    case noRotation
     // The keychain wouldn't read, write or delete the tokens.
     case keychain(KeychainProblem)
     // A thread a module asked for that isn't one the reader has seen in a message it holds, so
@@ -41,6 +44,7 @@ package enum SlackProblem: Error, Sendable, Equatable {
         case .rateLimited: "ratelimited"
         case .slack(let code): code
         case .badAnswer: "bad_answer"
+        case .noRotation: "no_token_rotation"
         case .keychain: "keychain"
         case .notSeen: "not_seen"
         case .moduleStopped: "module_stopped"
@@ -56,6 +60,8 @@ package enum SlackCodes {
     // connection, is worth trying again later with the same tokens.
     package static let refusedRefresh: Set<String> = [
         "invalid_refresh_token", "token_revoked", "token_expired", "invalid_auth",
+        // The user's own app has been deleted at Slack, and its tokens with it.
+        "invalid_client_id",
     ]
     // A call answered with one of these gets one refresh (SlackTokenSource.tokenFailed), which
     // then tells whether the whole sign-in has gone.
@@ -254,8 +260,10 @@ package struct SlackGrant: Sendable, Redacted {
         }
         guard answer.ok else { return .failure(.slack(SlackCode.clean(answer.error ?? ""))) }
         guard let user = answer.authedUser, let access = user.accessToken,
-            let refresh = user.refreshToken, SlackAnswers.isToken(access),
-            SlackAnswers.isToken(refresh),
+            SlackAnswers.isToken(access)
+        else { return .failure(.badAnswer) }
+        guard let refresh = user.refreshToken else { return .failure(.noRotation) }
+        guard SlackAnswers.isToken(refresh),
             let expiresAt = SlackAnswers.expiry(user.expiresIn, now: now),
             let teamID = answer.team?.id, SlackIDs.isTeam(teamID),
             let teamName = answer.team?.name, let userID = user.id, SlackIDs.isUser(userID)

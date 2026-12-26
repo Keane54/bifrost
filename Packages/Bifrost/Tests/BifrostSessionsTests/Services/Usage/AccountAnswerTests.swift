@@ -28,7 +28,7 @@ private let sevenDay = window(12.5, .string(sevenDayReset))
 @Suite("account answer")
 struct AccountAnswerTests {
     @Test func theLimitIsOneMillionBytes() {
-        #expect(AccountAnswer.maxBytes == 1_000_000)
+        expectEqual(AccountAnswer.maxBytes, 1_000_000)
     }
 
     @Test func anAnswerWithBothWindowsGivesTheValues() throws {
@@ -37,12 +37,12 @@ struct AccountAnswerTests {
             "seven_day_opus": window(3, "2026-11-10T00:00:00+00:00"),
             "extra_usage": ["is_enabled": true, "monthly_limit": 5000, "used_credits": 0],
         ]
-        #expect(
-            try parse(answer)
-                == AccountUsage(
-                    fetchedAt: fetchedAt,
-                    limits: RateLimits(fiveHour: fiveHourWindow, sevenDay: sevenDayWindow),
-                    extraUsage: true, credits: ExtraUsageCredits(used: 0, limit: 5000)))
+        try expectEqual(
+            parse(answer),
+            AccountUsage(
+                fetchedAt: fetchedAt,
+                limits: RateLimits(fiveHour: fiveHourWindow, sevenDay: sevenDayWindow),
+                extraUsage: true, credits: ExtraUsageCredits(used: 0, limit: 5000)))
     }
 
     // The amounts stay in the unit of the answer. A field with another shape counts as missing, and
@@ -53,16 +53,16 @@ struct AccountAnswerTests {
             answer["extra_usage"] = extra
             return try #require(try parse(.object(answer))).credits
         }
-        #expect(
-            try credits([
+        try expectEqual(
+            credits([
                 "is_enabled": true, "used_credits": 1234, "monthly_limit": 5000, "currency": "USD",
-            ]) == ExtraUsageCredits(used: 1234, limit: 5000, currency: "USD"))
-        #expect(
-            try credits(["used_credits": 12.5, "monthly_limit": .null, "currency": .null])
-                == ExtraUsageCredits(used: 12.5))
-        #expect(
-            try credits(["used_credits": -1, "monthly_limit": "5000", "currency": "EUR"])
-                == ExtraUsageCredits(currency: "EUR"))
+            ]), ExtraUsageCredits(used: 1234, limit: 5000, currency: "USD"))
+        try expectEqual(
+            credits(["used_credits": 12.5, "monthly_limit": .null, "currency": .null]),
+            ExtraUsageCredits(used: 12.5))
+        try expectEqual(
+            credits(["used_credits": -1, "monthly_limit": "5000", "currency": "EUR"]),
+            ExtraUsageCredits(currency: "EUR"))
         #expect(try credits(["is_enabled": true]) == nil)
         #expect(try credits(["used_credits": "12", "currency": 1]) == nil)
         #expect(try credits([1]) == nil)
@@ -70,15 +70,16 @@ struct AccountAnswerTests {
     }
 
     @Test func oneGoodWindowIsEnough() throws {
-        #expect(try parse(["five_hour": fiveHour])?.limits == RateLimits(fiveHour: fiveHourWindow))
-        #expect(
-            try parse(["five_hour": .null, "seven_day": sevenDay])?.limits
-                == RateLimits(sevenDay: sevenDayWindow))
+        try expectEqual(
+            parse(["five_hour": fiveHour])?.limits, RateLimits(fiveHour: fiveHourWindow))
+        try expectEqual(
+            parse(["five_hour": .null, "seven_day": sevenDay])?.limits,
+            RateLimits(sevenDay: sevenDayWindow))
     }
 
     @Test func aPercentAbove100Becomes100() throws {
         let answer: JSONValue = ["five_hour": window(130, .string(fiveHourReset))]
-        #expect(try parse(answer)?.limits.fiveHour?.usedPercent == 100)
+        try expectEqual(parse(answer)?.limits.fiveHour?.usedPercent, 100)
         #expect(try parse(["five_hour": window(0, .string(fiveHourReset))]) != nil)
     }
 
@@ -95,7 +96,7 @@ struct AccountAnswerTests {
     ] as [JSONValue])
     func aBadWindowGivesNoWindow(bad: JSONValue) throws {
         let answer: JSONValue = ["five_hour": bad, "seven_day": sevenDay]
-        #expect(try parse(answer)?.limits == RateLimits(sevenDay: sevenDayWindow))
+        try expectEqual(parse(answer)?.limits, RateLimits(sevenDay: sevenDayWindow))
     }
 
     @Test func theWeeklyAllEntryOfTheLimitsIsTheSevenDayWindowWhenThatIsMissing() throws {
@@ -107,14 +108,14 @@ struct AccountAnswerTests {
             ["kind": "weekly_all", "percent": 66, "resets_at": .string(sevenDayReset)],
         ]
         let expected = RateWindow(usedPercent: 55, resetsAt: utcMs(2026, 11, 10))
-        #expect(try parse(["limits": limits])?.limits == RateLimits(sevenDay: expected))
-        #expect(
-            try parse(["seven_day": .null, "limits": limits])?.limits
-                == RateLimits(sevenDay: expected))
+        try expectEqual(parse(["limits": limits])?.limits, RateLimits(sevenDay: expected))
+        try expectEqual(
+            parse(["seven_day": .null, "limits": limits])?.limits,
+            RateLimits(sevenDay: expected))
         // A bad seven-day object also falls back to the limits.
-        #expect(
-            try parse(["seven_day": window(-5, .string(sevenDayReset)), "limits": limits])?.limits
-                == RateLimits(sevenDay: expected))
+        try expectEqual(
+            parse(["seven_day": window(-5, .string(sevenDayReset)), "limits": limits])?.limits,
+            RateLimits(sevenDay: expected))
         // The entry uses the field percent, not utilization.
         let other: JSONValue = [
             ["kind": "weekly_all", "utilization": 55, "resets_at": .string(sevenDayReset)]
@@ -127,9 +128,9 @@ struct AccountAnswerTests {
         let limits: JSONValue = [
             ["kind": "weekly_all", "percent": 66, "resets_at": .string(sevenDayReset)]
         ]
-        #expect(
-            try parse(["seven_day": sevenDay, "limits": limits])?.limits
-                == RateLimits(sevenDay: sevenDayWindow))
+        try expectEqual(
+            parse(["seven_day": sevenDay, "limits": limits])?.limits,
+            RateLimits(sevenDay: sevenDayWindow))
     }
 
     @Test(arguments: [
@@ -146,21 +147,21 @@ struct AccountAnswerTests {
             answer["extra_usage"] = extra
             return try parse(.object(answer)).map(\.extraUsage)
         }
-        #expect(try flag(["is_enabled": false]) == .some(false))
-        #expect(try flag(["is_enabled": true]) == .some(true))
-        #expect(try flag(nil) == .some(nil))
-        #expect(try flag(["is_enabled": "true"]) == .some(nil))
-        #expect(try flag(["is_enabled": 1]) == .some(nil))
-        #expect(try flag(["is_enabled": .null]) == .some(nil))
-        #expect(try flag(true) == .some(nil))
-        #expect(try flag([true]) == .some(nil))
+        try expectEqual(flag(["is_enabled": false]), .some(false))
+        try expectEqual(flag(["is_enabled": true]), .some(true))
+        try expectEqual(flag(nil), .some(nil))
+        try expectEqual(flag(["is_enabled": "true"]), .some(nil))
+        try expectEqual(flag(["is_enabled": 1]), .some(nil))
+        try expectEqual(flag(["is_enabled": .null]), .some(nil))
+        try expectEqual(flag(true), .some(nil))
+        try expectEqual(flag([true]), .some(nil))
     }
 
     @Test func aBodyOverOneMillionBytesIsABadAnswer() throws {
         let json = try data(["five_hour": fiveHour])
         let spaces = AccountAnswer.maxBytes - json.count
         let full = json + Data(repeating: UInt8(ascii: " "), count: spaces)
-        #expect(full.count == 1_000_000)
+        expectEqual(full.count, 1_000_000)
         #expect(AccountAnswer.parse(full, fetchedAt: fetchedAt) != nil)
         #expect(AccountAnswer.parse(full + Data(" ".utf8), fetchedAt: fetchedAt) == nil)
     }
@@ -175,6 +176,6 @@ struct AccountAnswerTests {
 
     @Test func theTimeOfTheAnswerIsTheTimeOfTheFetch() throws {
         let body = try data(["five_hour": fiveHour])
-        #expect(AccountAnswer.parse(body, fetchedAt: 42)?.fetchedAt == 42)
+        expectEqual(AccountAnswer.parse(body, fetchedAt: 42)?.fetchedAt, 42)
     }
 }

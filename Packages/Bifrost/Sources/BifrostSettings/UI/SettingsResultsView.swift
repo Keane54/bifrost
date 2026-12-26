@@ -128,14 +128,14 @@ struct SettingsResultsView: View {
 }
 
 extension SettingsRow {
-    // A row that fills a good part of its page, so a search only names it. The saved copies and the
-    // button that removes them are drawn as one.
+    // A row that fills a good part of its page, so a search only names it. The git identity, the
+    // saved copies and the button that removes the copies are drawn as one.
     var isLong: Bool {
         switch self {
         case .slash, .keys, .live, .skills, .explain, .modules(.installed), .modules(.slack),
-            .modules(.developerMode), .reviews(.savedCopies), .reviews(.removeClones),
-            .dailyUpdate(.areas), .dailyUpdate(.examples), .dailyUpdate(.format),
-            .dailyUpdate(.tools):
+            .modules(.developerMode), .reviews(.identity), .reviews(.savedCopies),
+            .reviews(.removeClones), .dailyUpdate(.areas), .dailyUpdate(.examples),
+            .dailyUpdate(.format), .dailyUpdate(.tools):
             true
         case .general, .reviews, .dailyUpdate, .modules, .updates: false
         }

@@ -23,7 +23,7 @@ package enum ProcessLines {
     // The accepted line, or nil: the program ended or stopped with no accepted line, or it did
     // not start.
     @concurrent package static func firstLine(
-        _ command: Command, clock: any Clock<Duration> = ContinuousClock(),
+        _ command: Command, clock: any Clock<Duration> = SuspendingClock(),
         where accept: @Sendable (String) -> Bool
     ) async -> String? {
         var command = command

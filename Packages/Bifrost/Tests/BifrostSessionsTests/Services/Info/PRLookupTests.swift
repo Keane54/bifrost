@@ -84,35 +84,35 @@ private struct Setup {
 @Suite("PR lookup")
 struct PRLookupParseTests {
     @Test func theParseReadsAPR() {
-        #expect(PRLookup.parse(ok()) == fixPR)
+        expectEqual(PRLookup.parse(ok()), fixPR)
         // A whole number with a decimal point is still a whole number.
         let point = okJSON.replacingOccurrences(of: #""number":12"#, with: #""number":12.0"#)
-        #expect(PRLookup.parse(ok(point)) == fixPR)
+        expectEqual(PRLookup.parse(ok(point)), fixPR)
     }
 
     @Test func theParseGivesNoneForNoPRAndTheReasonsOfTheFailures() {
         #expect(PRLookup.parse(fail(#"no pull requests found for branch "fix-a""#)) == .none)
         #expect(PRLookup.parse(fail("No Pull Requests Found for branch x")) == .none)
-        #expect(
-            PRLookup.parse(fail("Cannot start gh: No such file or directory.", .notStarted))
-                == .unavailable(.notInstalled))
-        #expect(PRLookup.parse(fail("", .timedOut)) == .unavailable(.timedOut))
-        #expect(
-            PRLookup.parse(fail("  HTTP 401: bad token\nsecond line  "))
-                == .unavailable(.gh("HTTP 401: bad token")))
-        #expect(
-            PRLookup.parse(fail(String(repeating: "x", count: 300)))
-                == .unavailable(.gh(String(repeating: "x", count: 200))))
-        #expect(PRLookup.parse(fail("  \n")) == .unavailable(.failed))
+        expectEqual(
+            PRLookup.parse(fail("Cannot start gh: No such file or directory.", .notStarted)),
+            .unavailable(.notInstalled))
+        expectEqual(PRLookup.parse(fail("", .timedOut)), .unavailable(.timedOut))
+        expectEqual(
+            PRLookup.parse(fail("  HTTP 401: bad token\nsecond line  ")),
+            .unavailable(.gh("HTTP 401: bad token")))
+        expectEqual(
+            PRLookup.parse(fail(String(repeating: "x", count: 300))),
+            .unavailable(.gh(String(repeating: "x", count: 200))))
+        expectEqual(PRLookup.parse(fail("  \n")), .unavailable(.failed))
         // The texts of the runner are not for the PR line.
-        #expect(
-            PRLookup.parse(fail("The output is over the limit of 1048576 bytes.", .overflow))
-                == .unavailable(.failed))
-        #expect(
-            PRLookup.parse(fail("Bifrost stopped the program.", .cancelled))
-                == .unavailable(.failed))
+        expectEqual(
+            PRLookup.parse(fail("The output is over the limit of 1048576 bytes.", .overflow)),
+            .unavailable(.failed))
+        expectEqual(
+            PRLookup.parse(fail("Bifrost stopped the program.", .cancelled)),
+            .unavailable(.failed))
         // A good exit with an answer that is not a PR is a failure with the fixed text.
-        #expect(PRLookup.parse(ok("not json")) == .unavailable(.failed))
+        expectEqual(PRLookup.parse(ok("not json")), .unavailable(.failed))
     }
 
     // The PR line of each reason. A line of gh is its own text.
@@ -125,14 +125,14 @@ struct PRLookupParseTests {
             (.reviewSession, "This is a review session, so Bifrost doesn't run gh in its folder."),
             (.gh("HTTP 401: bad token"), "HTTP 401: bad token"),
         ]
-        for (reason, text) in texts { #expect(reason.text == text) }
+        for (reason, text) in texts { expectEqual(reason.text, text) }
     }
 
     // The reason line comes from gh, so a hidden character cannot change how the panel reads.
     @Test func theReasonLineHasNoHiddenCharacters() {
-        #expect(
-            PRLookup.parse(fail("HTTP 404: \u{202E}not found\u{200B}"))
-                == .unavailable(.gh("HTTP 404: not found")))
+        expectEqual(
+            PRLookup.parse(fail("HTTP 404: \u{202E}not found\u{200B}")),
+            .unavailable(.gh("HTTP 404: not found")))
     }
 
     // The title and the state come from GitHub, so a bidi control cannot change how the panel
@@ -143,8 +143,8 @@ struct PRLookupParseTests {
         let text =
             #"{"number":12,"title":""# + title + #"","url":"https://github.com/o/r/pull/12","#
             + #""state":""# + state + #""}"#
-        #expect(
-            PRLookup.parse(ok(text)) == .pr(number: 12, title: "Fix it", url: prURL, state: "OPEN"))
+        expectEqual(
+            PRLookup.parse(ok(text)), .pr(number: 12, title: "Fix it", url: prURL, state: "OPEN"))
     }
 
     @Test func theParseRefusesAWrongNumberAMissingTitleAndBadJSON() {
@@ -163,10 +163,10 @@ struct PRLookupParseTests {
     }
 
     @Test func ghGetsTheFixedArgumentsAndTheLimits() {
-        #expect(PRLookup.goodCache == .seconds(300))
-        #expect(PRLookup.failCache == .seconds(30))
-        #expect(PRLookup.ghTimeout == .seconds(10))
-        #expect(PRLookup.ghArgs == ["pr", "view", "--json", "number,title,url,state"])
+        expectEqual(PRLookup.goodCache, .seconds(300))
+        expectEqual(PRLookup.failCache, .seconds(30))
+        expectEqual(PRLookup.ghTimeout, .seconds(10))
+        expectEqual(PRLookup.ghArgs, ["pr", "view", "--json", "number,title,url,state"])
     }
 }
 
@@ -175,9 +175,10 @@ struct PRLookupParseTests {
 struct PRLookupTests {
     @Test func aLookupRunsGhPrViewInTheFolderWithTheEnvironment() async {
         let t = Setup()
-        #expect(await t.lookup.pr(row()) == fixPR)
-        #expect(
-            t.runner.commands == [
+        await expectEqual(t.lookup.pr(row()), fixPR)
+        expectEqual(
+            t.runner.commands,
+            [
                 Command(
                     "gh", ["pr", "view", "--json", "number,title,url,state"], directory: "/p",
                     environment: environment, timeout: .seconds(10))
@@ -196,16 +197,16 @@ struct PRLookupTests {
         #expect(await t.lookup.pr(row(cwd: "")) == .none)
         // The C string of a path ends at a NUL, so a read would see another folder.
         #expect(await t.lookup.pr(row(cwd: "/p\u{0}/x")) == .none)
-        #expect(t.runs == 0)
-        #expect(folders.count == 0)
+        expectEqual(t.runs, 0)
+        expectEqual(folders.count, 0)
     }
 
     @Test func aFolderThatIsGoneGivesItsReasonAndRunsNothing() async {
         let t = Setup()
-        #expect(
-            await t.lookup.pr(row(cwd: "/gone"))
-                == .unavailable(.noFolder))
-        #expect(t.runs == 0)
+        await expectEqual(
+            t.lookup.pr(row(cwd: "/gone")),
+            .unavailable(.noFolder))
+        expectEqual(t.runs, 0)
     }
 
     // A review session can write the git config of its folder, and gh reads it.
@@ -213,14 +214,14 @@ struct PRLookupTests {
         let review = PRInfo.unavailable(.reviewSession)
         let t = Setup(
             skipRoots: ["/reviews"], realPath: { $0 == "/link/pr-7" ? "/reviews/pr-7" : $0 })
-        #expect(await t.lookup.pr(row(cwd: "/reviews")) == review)
-        #expect(await t.lookup.pr(row(cwd: "/reviews/pr-12/src")) == review)
+        await expectEqual(t.lookup.pr(row(cwd: "/reviews")), review)
+        await expectEqual(t.lookup.pr(row(cwd: "/reviews/pr-12/src")), review)
         // A link outside the root that points into it.
-        #expect(await t.lookup.pr(row(cwd: "/link/pr-7")) == review)
-        #expect(t.runs == 0)
+        await expectEqual(t.lookup.pr(row(cwd: "/link/pr-7")), review)
+        expectEqual(t.runs, 0)
         // A folder next to the root is not below it.
-        #expect(await t.lookup.pr(row(cwd: "/reviews-old")) == fixPR)
-        #expect(t.runs == 1)
+        await expectEqual(t.lookup.pr(row(cwd: "/reviews-old")), fixPR)
+        expectEqual(t.runs, 1)
     }
 
     @Test func aResultStaysFiveMinutes() async {
@@ -228,10 +229,10 @@ struct PRLookupTests {
         _ = await t.lookup.pr(row())
         t.clock.advance(by: .milliseconds(299_999))
         _ = await t.lookup.pr(row())
-        #expect(t.runs == 1)
+        expectEqual(t.runs, 1)
         t.clock.advance(by: .milliseconds(1))
         _ = await t.lookup.pr(row())
-        #expect(t.runs == 2)
+        expectEqual(t.runs, 2)
     }
 
     @Test func aFailureStaysThirtySecondsAndNoneStaysFiveMinutes() async {
@@ -239,27 +240,27 @@ struct PRLookupTests {
         _ = await t.lookup.pr(row())
         t.clock.advance(by: .milliseconds(29_999))
         _ = await t.lookup.pr(row())
-        #expect(t.runs == 1)
+        expectEqual(t.runs, 1)
         t.clock.advance(by: .milliseconds(1))
         _ = await t.lookup.pr(row())
-        #expect(t.runs == 2)
+        expectEqual(t.runs, 2)
         t.answer.value = fail("no pull requests found")
         #expect(await t.lookup.pr(row(cwd: "/q")) == .none)
         t.clock.advance(by: .seconds(30))
         #expect(await t.lookup.pr(row(cwd: "/q")) == .none)
-        #expect(t.runs == 3)
+        expectEqual(t.runs, 3)
     }
 
     // The start of gh also fails when the folder went after the check.
     @Test func aGhThatDoesNotStartAfterTheFolderWentGivesTheFolderText() async {
         let notStarted = fail("Cannot start gh in /p: No such file or directory.", .notStarted)
         let gone = Setup(notStarted, folders: Folders(goneAfter: 1))
-        #expect(
-            await gone.lookup.pr(row())
-                == .unavailable(.noFolder))
+        await expectEqual(
+            gone.lookup.pr(row()),
+            .unavailable(.noFolder))
         // The folder is still there, so gh is missing.
         let missing = Setup(fail("Cannot start gh: No such file or directory.", .notStarted))
-        #expect(await missing.lookup.pr(row()) == .unavailable(.notInstalled))
+        await expectEqual(missing.lookup.pr(row()), .unavailable(.notInstalled))
     }
 
     @Test func theCacheKeyIsTheFolderAndTheBranch() async {
@@ -267,12 +268,12 @@ struct PRLookupTests {
         _ = await t.lookup.pr(row(cwd: "/p", branch: "fix-a"))
         _ = await t.lookup.pr(row(cwd: "/p", branch: "fix-b"))
         _ = await t.lookup.pr(row(cwd: "/q", branch: "fix-a"))
-        #expect(t.runs == 3)
+        expectEqual(t.runs, 3)
         // Another row in the same folder and on the same branch shares the answer.
         var other = row()
         other.sessionId = "s2"
         _ = await t.lookup.pr(other)
-        #expect(t.runs == 3)
+        expectEqual(t.runs, 3)
     }
 
     // The second lookup starts while gh of the first one waits at the gate. The tasks run on the
@@ -288,11 +289,11 @@ struct PRLookupTests {
         await gate.waitUntilHolding(1)
         let second = Task { await lookup.pr(row()) }
         await Task.yield()
-        #expect(gate.arrivals == 1)
+        expectEqual(gate.arrivals, 1)
         gate.open()
-        #expect(await first.value == fixPR)
-        #expect(await second.value == fixPR)
-        #expect(gate.arrivals == 1)
+        await expectEqual(first.value, fixPR)
+        await expectEqual(second.value, fixPR)
+        expectEqual(gate.arrivals, 1)
     }
 
     // A stop cancels the run of gh. Each caller that waits for the run gets the failure text, and
@@ -311,12 +312,12 @@ struct PRLookupTests {
         lookup.stop()
         gate.open()
         let failed = PRInfo.unavailable(.failed)
-        #expect(await first.value == failed)
-        #expect(await second.value == failed)
+        await expectEqual(first.value, failed)
+        await expectEqual(second.value, failed)
         #expect(runner.sawCancel)
         // The run gave a PR after the cancel. A cached PR would come back here.
-        #expect(await lookup.pr(row()) == failed)
-        #expect(gate.arrivals == 1)
+        await expectEqual(lookup.pr(row()), failed)
+        expectEqual(gate.arrivals, 1)
     }
 
     // gh cannot start in a folder with no search permission, so the folder text shows, not the
@@ -325,15 +326,15 @@ struct PRLookupTests {
         let home = try TemporaryFolder()
         defer { home.remove() }
         let locked = home.appending("locked")
-        #expect(mkdir(locked, 0o600) == 0)
+        expectEqual(mkdir(locked, 0o600), 0)
         defer { chmod(locked, 0o700) }
         let runner = FakeRunner(ok())
         let lookup = PRLookup(
             runner: runner, environment: [:], skipRoots: [], clock: ManualClock())
-        #expect(await lookup.pr(row(cwd: locked)) == .unavailable(.noFolder))
+        await expectEqual(lookup.pr(row(cwd: locked)), .unavailable(.noFolder))
         #expect(runner.commands.isEmpty)
-        #expect(PRLookup.folderKind(home.path) == .dir)
-        #expect(PRLookup.folderKind(home.appending("none")) == .missing)
+        expectEqual(PRLookup.folderKind(home.path), .dir)
+        expectEqual(PRLookup.folderKind(home.appending("none")), .missing)
     }
 
     // A folder read can hang, for example on a network volume that is offline. After 2 s the
@@ -353,7 +354,7 @@ struct PRLookupTests {
         await gate.waitUntilHolding(1)
         await clock.waitForSleepers(1)
         clock.advance(by: .seconds(2))
-        #expect(await result == .unavailable(.noFolder))
+        await expectEqual(result, .unavailable(.noFolder))
         #expect(runner.commands.isEmpty)
     }
 
@@ -364,7 +365,7 @@ struct PRLookupTests {
             Issue.record("a stopped lookup gave a PR")
             return
         }
-        #expect(t.runs == 0)
+        expectEqual(t.runs, 0)
     }
 }
 
@@ -385,15 +386,15 @@ struct PRAddressTests {
             }
             #expect(await t.lookup.urlToOpen(row()) == nil)
         }
-        #expect(await Setup().lookup.urlToOpen(row()) == prURL)
+        await expectEqual(Setup().lookup.urlToOpen(row()), prURL)
     }
 
     @Test func aClickWhileTheCacheIsFreshRunsGhNoMore() async {
         let t = Setup()
         _ = await t.lookup.pr(row())
         t.clock.advance(by: .milliseconds(299_999))
-        #expect(await t.lookup.urlToOpen(row()) == prURL)
-        #expect(t.runs == 1)
+        await expectEqual(t.lookup.urlToOpen(row()), prURL)
+        expectEqual(t.runs, 1)
     }
 
     // A panel can stay open for longer than the cache.
@@ -401,14 +402,14 @@ struct PRAddressTests {
         let t = Setup()
         _ = await t.lookup.pr(row())
         t.clock.advance(by: .seconds(300))
-        #expect(await t.lookup.urlToOpen(row()) == prURL)
-        #expect(t.runs == 2)
+        await expectEqual(t.lookup.urlToOpen(row()), prURL)
+        expectEqual(t.runs, 2)
     }
 
     @Test func aClickWithNoLookupBeforeRunsGhAndOpens() async {
         let t = Setup()
-        #expect(await t.lookup.urlToOpen(row()) == prURL)
-        #expect(t.runs == 1)
+        await expectEqual(t.lookup.urlToOpen(row()), prURL)
+        expectEqual(t.runs, 1)
     }
 
     @Test func noPRAFailureNoBranchAndARelativeFolderOpenNothing() async {
@@ -421,7 +422,7 @@ struct PRAddressTests {
         t.clock.advance(by: .seconds(30))
         #expect(await t.lookup.urlToOpen(row(branch: nil)) == nil)
         #expect(await t.lookup.urlToOpen(row(cwd: "p")) == nil)
-        #expect(await t.lookup.urlToOpen(row()) == prURL)
+        await expectEqual(t.lookup.urlToOpen(row()), prURL)
     }
 }
 
@@ -433,7 +434,7 @@ struct PRLookupFakeGhTests {
         let home = try TemporaryFolder()
         defer { home.remove() }
         let project = home.appending("project")
-        #expect(mkdir(project, 0o700) == 0)
+        expectEqual(mkdir(project, 0o700), 0)
         let fakeGh = try Repo.fakeGh()
         let environment = [
             "PATH": (fakeGh as NSString).deletingLastPathComponent + ":/usr/bin:/bin",
@@ -443,10 +444,10 @@ struct PRLookupFakeGhTests {
         let lookup = PRLookup(
             runner: ProcessRunner(), environment: environment, skipRoots: [],
             clock: ContinuousClock())
-        #expect(await lookup.pr(row(cwd: project)) == fixPR)
+        await expectEqual(lookup.pr(row(cwd: project)), fixPR)
         // The fake writes the folder of each run and its arguments.
         let calls = try String(contentsOfFile: home.appending("gh-calls.log"), encoding: .utf8)
-        #expect(calls == "\(home.realPath)/project: pr view --json number,title,url,state\n")
+        expectEqual(calls, "\(home.realPath)/project: pr view --json number,title,url,state\n")
         // With no PR file, the branch has no PR.
         try FileManager.default.removeItem(atPath: home.appending("fake-pr.json"))
         let again = PRLookup(

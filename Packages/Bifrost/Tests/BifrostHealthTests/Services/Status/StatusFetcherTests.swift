@@ -1,6 +1,7 @@
 // The request of a status page (docs/behaviour/health.md, "Service status"). Safety: each session
 // of these tests has the stub below as its first protocol, so no request reaches the network, and
 // the sandbox of the tests refuses each outbound connection.
+import BifrostTestSupport
 import Foundation
 import Synchronization
 import Testing
@@ -105,13 +106,13 @@ private func fetch(_ answer: StubAnswer) async -> Data? {
 struct StatusFetcherTests {
     @Test func aGoodAnswerComesBack() async {
         let body = Data("{\"status\":{}}".utf8)
-        #expect(await fetch(.answer(status: 200, headers: [:], body: body)) == body)
+        await expectEqual(fetch(.answer(status: 200, headers: [:], body: body)), body)
     }
 
     @Test func aRedirectIsRefused() async {
         #expect(await fetch(.redirect(to: otherURL)) == nil)
         // The fetcher never asks the second URL.
-        #expect(StubProtocol.seen.map(\.url) == [pageURL.absoluteString])
+        expectEqual(StubProtocol.seen.map(\.url), [pageURL.absoluteString])
     }
 
     @Test(arguments: [404, 429, 500, 503])
@@ -127,7 +128,7 @@ struct StatusFetcherTests {
         let cap = StatusPage.maxBytes
         // The cap itself is an answer. One byte over is not.
         let atCap = Data(repeating: UInt8(ascii: "a"), count: cap)
-        #expect(await fetch(.answer(status: 200, headers: [:], body: atCap))?.count == cap)
+        await expectEqual(fetch(.answer(status: 200, headers: [:], body: atCap))?.count, cap)
         let over = Data(repeating: UInt8(ascii: "a"), count: cap + 1)
         #expect(await fetch(.answer(status: 200, headers: [:], body: over)) == nil)
         // A length over the cap in the header stops the read before it starts.
@@ -159,11 +160,11 @@ struct StatusFetcherTests {
         _ = await fetcher.fetch(pageURL)
         _ = await fetcher.fetch(pageURL)
         #expect(configuration.httpCookieStorage == nil)
-        #expect(configuration.httpCookieAcceptPolicy == .never)
+        expectEqual(configuration.httpCookieAcceptPolicy, .never)
         #expect(!configuration.httpShouldSetCookies)
         #expect(configuration.urlCache == nil)
         #expect(configuration.urlCredentialStorage == nil)
-        #expect(StubProtocol.seen.count == 2)
+        expectEqual(StubProtocol.seen.count, 2)
         #expect(StubProtocol.seen.allSatisfy { $0.headers["Cookie"] == nil && !$0.handlesCookies })
     }
 
@@ -171,17 +172,17 @@ struct StatusFetcherTests {
         let configuration = stubbedConfiguration()
         StubProtocol.reset(.answer(status: 200, headers: [:], body: Data("{}".utf8)))
         _ = await SessionStatusFetcher { configuration }.fetch(pageURL)
-        #expect(StubProtocol.seen.map(\.timeout) == [5])
+        expectEqual(StubProtocol.seen.map(\.timeout), [5])
         // The limit holds for the whole read too.
-        #expect(configuration.timeoutIntervalForRequest == 5)
-        #expect(configuration.timeoutIntervalForResource == 5)
+        expectEqual(configuration.timeoutIntervalForRequest, 5)
+        expectEqual(configuration.timeoutIntervalForResource, 5)
     }
 
     @Test func aRequestCarriesNoTokenAndNoUserData() async throws {
         _ = await fetch(.answer(status: 200, headers: [:], body: Data("{}".utf8)))
         let seen = try #require(StubProtocol.seen.first)
-        #expect(seen.method == "GET")
-        #expect(seen.headers["Accept"] == "application/json")
+        expectEqual(seen.method, "GET")
+        expectEqual(seen.headers["Accept"], "application/json")
         #expect(seen.headers["Authorization"] == nil)
         #expect(seen.headers["Cookie"] == nil)
     }

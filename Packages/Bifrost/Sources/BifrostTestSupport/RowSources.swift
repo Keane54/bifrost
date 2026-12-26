@@ -11,8 +11,32 @@ package final class FakeRowSource: SessionRowSource {
     package private(set) var rows: [SessionRow] = []
     package private(set) var error: AgentListError?
     package private(set) var loaded = false
+    package var updatedAt: Int?
+    package var recent: RecentActivity?
 
     package init() {}
+
+    // Dismiss as the registry service does: a section with no session left goes.
+    package func dismissRecent(_ sessionId: String?) {
+        guard let sessionId else { return recent = nil }
+        recent?.sessions.removeAll { $0.id == sessionId }
+        if recent?.sessions.isEmpty == true { recent = nil }
+    }
+
+    // The sessions whose end was dismissed.
+    package private(set) var dismissedEnds: [String] = []
+    package func dismissEnded(_ sessionId: String) { dismissedEnds.append(sessionId) }
+
+    // The sessions that somebody looked at. The box of a finished turn goes, as in the registry.
+    package private(set) var looks: [String] = []
+    package func markSeen(_ sessionId: String) {
+        looks.append(sessionId)
+        for index in rows.indices
+        where rows[index].sessionId == sessionId && rows[index].alert.goesWithALook {
+            rows[index].alert = .none
+            rows[index].isSeen = true
+        }
+    }
 
     // An update of the list, as an active poll of the registry gives it.
     package func apply(rows: [SessionRow], error: AgentListError?) {

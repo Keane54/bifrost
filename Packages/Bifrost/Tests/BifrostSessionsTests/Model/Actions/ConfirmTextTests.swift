@@ -38,9 +38,8 @@ private func delete(_ check: DeleteCheck, _ row: SessionRow = row()) -> ConfirmT
 
 // The sentence for changed files: claude rm keeps such a worktree.
 private let keeps =
-    "Claude Code keeps a worktree with changes that are not committed, so commit or discard them "
-    + "first."
-private let plainDelete = "Delete fix-a? This removes the session from Claude Code and Bifrost."
+    "A worktree with uncommitted changes can't be deleted. Commit or discard them first."
+private let plainDelete = "Removes the session from Claude Code and Bifrost."
 
 @Suite("the confirmation texts")
 struct ConfirmTextTests {
@@ -48,28 +47,70 @@ struct ConfirmTextTests {
         for state in [SessionState.idle, .needsYou, .error, .parked] {
             #expect(Confirm.text(.stop, row(state: state)) == nil)
         }
-        #expect(
-            Confirm.text(.stop, row(state: .working))
-                == ConfirmText(
-                    title: "Stop session",
-                    body: "fix-a is working right now. Stop it anyway? The current turn will end.",
-                    confirm: "Stop session"))
+        expectEqual(
+            Confirm.text(.stop, row(state: .working)),
+            ConfirmText(
+                title: "Stop session",
+                body: "fix-a is working right now. Stop it anyway? The current turn will end.",
+                confirm: "Stop session"))
+    }
+
+    // Once its box was looked at, a session that waits for its agents works on as far as the row
+    // knows, though there's no turn that would end.
+    @Test func stopNamesTheAgentsOfASessionThatWasLookedAt() {
+        let row = row(state: .working) {
+            $0.activity.state = .waitingForAgents
+            $0.activity.agents = [SessionAgent(id: "a")]
+        }
+        expectEqual(
+            Confirm.text(.stop, row)?.body, "1 agent is still working. Stop anyway?")
+    }
+
+    // The row itself doesn't work, whatever box it has, and the agents would go with it.
+    @Test(arguments: [
+        (.waitingForAgents, [.working], "1 agent is"),
+        (.waitingForAgents, [.working, .finished, .working, .working], "3 agents are"),
+        (.waitingForAgents, [], "Its agents are"),
+        // One agent waits for you while the others work on.
+        (.approval, [.approval, .working, .working], "2 agents are"),
+        (.question, [.working], "1 agent is"),
+        (.error, [.working], "1 agent is"),
+        (.approval, [.approval], nil),
+        (.approval, [.approval, .finished, .inactive], nil),
+        // The end of this agent got lost.
+        (.finished, [.working], nil),
+        (.finished, [], nil),
+    ] as [(SessionActivity.State, [SessionAgent.State], String?)])
+    func stopAsksWhileOnlyTheAgentsWork(
+        state: SessionActivity.State, agents: [SessionAgent.State], who: String?
+    ) {
+        let row = row(state: .needsYou) {
+            $0.activity.state = state
+            $0.activity.agents = agents.enumerated().map { SessionAgent(id: "a\($0)", state: $1) }
+        }
+        expectEqual(
+            Confirm.text(.stop, row),
+            who.map {
+                ConfirmText(
+                    title: "Stop session", body: "\($0) still working. Stop anyway?",
+                    confirm: "Stop session")
+            })
     }
 
     @Test func eachTextNamesBothNamesWhenALocalNameExists() {
         var working = aliased
         working.state = .working
-        #expect(
-            Confirm.text(.stop, working)?.body
-                == "\(bothNames) is working right now. Stop it anyway? The current turn will end.")
+        expectEqual(
+            Confirm.text(.stop, working)?.body,
+            "\(bothNames) is working right now. Stop it anyway? The current turn will end.")
         let delete = delete(.unchecked, aliased)
-        #expect(
-            delete?.body
-                == "Delete \(bothNames)? This removes the session from Claude Code and Bifrost.")
-        #expect(delete?.title == "Delete \(bothNames)")
-        #expect(
-            Confirm.text(.takeControl, aliased)?.body
-                == "This closes the session \(bothNames) in Warp and moves it into Bifrost.")
+        expectEqual(
+            delete?.body,
+            "Removes the session from Claude Code and Bifrost.")
+        expectEqual(delete?.title, "Delete \(bothNames)")
+        expectEqual(
+            Confirm.text(.takeControl, aliased)?.body,
+            "This closes the session \(bothNames) in Warp and moves it into Bifrost.")
     }
 
     @Test(arguments: [SessionState.idle, .working, .needsYou, .error, .parked])
@@ -79,20 +120,29 @@ struct ConfirmTextTests {
 
     @Test func deleteWithNoUnmergedWorkGivesThePlainText() {
         let plain = ConfirmText(title: "Delete fix-a", body: plainDelete, confirm: "Delete session")
-        #expect(delete(.unchecked) == plain)
-        #expect(delete(.checked(check())) == plain)
+        expectEqual(delete(.unchecked), plain)
         // A folder that is not a worktree has no unmerged work to show, whatever the counts.
-        #expect(delete(.checked(check(changedFiles: 4, worktree: nil))) == plain)
+        expectEqual(delete(.checked(check(changedFiles: 4, worktree: nil))), plain)
+    }
+
+    // The check doesn't count ignored files, so the text has to say that they go too.
+    @Test func deleteOfACleanWorktreeSaysThatTheWorktreeGoes() {
+        expectEqual(
+            delete(.checked(check())),
+            ConfirmText(
+                title: "Delete fix-a",
+                body: "\(plainDelete) The worktree is deleted too, with any ignored files.",
+                confirm: "Delete session"))
     }
 
     @Test func deleteWithUnmergedWorkGivesTheCountsAndAsksAgain() {
-        #expect(
-            delete(.checked(check(changedFiles: 3, unmergedCommits: 2)))
-                == ConfirmText(
-                    title: "Delete fix-a",
-                    body: "This session has 2 commits that are not merged and 3 changed files on "
-                        + "worktree-fix-a. \(keeps) Are you sure you want to delete this?",
-                    confirm: "Delete session", confirmAgain: "Delete anyway", openFolder: worktree))
+        expectEqual(
+            delete(.checked(check(changedFiles: 3, unmergedCommits: 2))),
+            ConfirmText(
+                title: "Delete fix-a",
+                body: "2 commits that are not merged and 3 changed files on "
+                    + "worktree-fix-a. \(keeps)",
+                confirm: "Delete session", confirmAgain: "Delete anyway", openFolder: worktree))
     }
 
     @Test func theDeleteTitleNamesTheSessionForEachCheck() {
@@ -100,54 +150,50 @@ struct ConfirmTextTests {
             .unchecked, .failed, .shared, .checked(check()), .checked(check(unmergedCommits: 1)),
         ]
         for check in checks {
-            #expect(delete(check)?.title == "Delete fix-a")
-            #expect(delete(check)?.confirm == "Delete session")
+            expectEqual(delete(check)?.title, "Delete fix-a")
+            expectEqual(delete(check)?.confirm, "Delete session")
         }
         let named = row(name: "bifrost-a1b2")
-        #expect(delete(.unchecked, named)?.title == "Delete bifrost-a1b2")
-        #expect(delete(.failed, named)?.title == "Delete bifrost-a1b2")
+        expectEqual(delete(.unchecked, named)?.title, "Delete bifrost-a1b2")
+        expectEqual(delete(.failed, named)?.title, "Delete bifrost-a1b2")
     }
 
     @Test func deleteUsesTheSingularAndLeavesOutAZeroPart() {
-        #expect(
-            delete(.checked(check(unmergedCommits: 1)))?.body
-                == "This session has 1 commit that is not merged on worktree-fix-a. Are you sure "
-                + "you want to delete this?")
-        #expect(
-            delete(.checked(check(changedFiles: 1, unmergedCommits: 1)))?.body
-                == "This session has 1 commit that is not merged and 1 changed file on "
-                + "worktree-fix-a. \(keeps) Are you sure you want to delete this?")
-        #expect(
-            delete(.checked(check(changedFiles: 1)))?.body
-                == "This session has 1 changed file on worktree-fix-a. \(keeps) Are you sure you "
-                + "want to delete this?")
-        #expect(
-            delete(.checked(check(branch: nil, unmergedCommits: 1)))?.body
-                == "This session has 1 commit that is not merged in its worktree. Are you sure you "
-                + "want to delete this?")
+        expectEqual(
+            delete(.checked(check(unmergedCommits: 1)))?.body,
+            "1 commit that is not merged on worktree-fix-a.")
+        expectEqual(
+            delete(.checked(check(changedFiles: 1, unmergedCommits: 1)))?.body,
+            "1 commit that is not merged and 1 changed file on "
+                + "worktree-fix-a. \(keeps)")
+        expectEqual(
+            delete(.checked(check(changedFiles: 1)))?.body,
+            "1 changed file on worktree-fix-a. \(keeps)")
+        expectEqual(
+            delete(.checked(check(branch: nil, unmergedCommits: 1)))?.body,
+            "1 commit that is not merged in its worktree.")
     }
 
     @Test func deleteNamesTheKeptWorktreeOnlyForChangedFiles() {
-        #expect(
-            delete(.checked(check(changedFiles: 75, unmergedCommits: 1)))?.body
-                == "This session has 1 commit that is not merged and 75 changed files on "
-                + "worktree-fix-a. \(keeps) Are you sure you want to delete this?")
+        expectEqual(
+            delete(.checked(check(changedFiles: 75, unmergedCommits: 1)))?.body,
+            "1 commit that is not merged and 75 changed files on "
+                + "worktree-fix-a. \(keeps)")
         let checks: [DeleteCheck] = [
             .checked(check(unmergedCommits: 3)), .checked(check()), .failed, .unchecked, .shared,
         ]
         for check in checks {
-            #expect(delete(check)?.body.contains(keeps) == false)
+            expectEqual(delete(check)?.body.contains(keeps), false)
         }
     }
 
     @Test func aFailedCheckSaysSoAndAsksAgain() {
-        #expect(
-            delete(.failed)
-                == ConfirmText(
-                    title: "Delete fix-a",
-                    body: "Bifrost could not check this session for unmerged work. Are you sure "
-                        + "you want to delete this?",
-                    confirm: "Delete session", confirmAgain: "Delete anyway", openFolder: worktree))
+        expectEqual(
+            delete(.failed),
+            ConfirmText(
+                title: "Delete fix-a",
+                body: "Couldn't check for unmerged work.",
+                confirm: "Delete session", confirmAgain: "Delete anyway", openFolder: worktree))
         // A plain folder has no worktree to open.
         #expect(delete(.failed, row(cwd: "/p")) != nil)
         #expect(delete(.failed, row(cwd: "/p"))?.openFolder == nil)
@@ -159,43 +205,42 @@ struct ConfirmTextTests {
             $0.branch = "main"
             $0.worktree = worktree
         }
-        #expect(delete(.failed, stopped)?.openFolder == worktree)
+        expectEqual(delete(.failed, stopped)?.openFolder, worktree)
     }
 
     // claude rm keeps the transcript file, so the text names only Claude Code and Bifrost.
     @Test func theDeleteTextDoesNotSayThatTheConversationGoes() {
         for check in [DeleteCheck.unchecked, .checked(check()), .shared] {
-            #expect(delete(check)?.body.contains("conversation") == false)
+            expectEqual(delete(check)?.body.contains("conversation"), false)
         }
     }
 
     @Test func takeControlNamesTheTerminalApp() {
         let external = row(kind: .external) { $0.terminalApp = "Warp" }
-        #expect(
-            Confirm.text(.takeControl, external)
-                == ConfirmText(
-                    title: "Take control",
-                    body: "This closes the session in Warp and moves it into Bifrost.",
-                    confirm: "Take control"))
+        expectEqual(
+            Confirm.text(.takeControl, external),
+            ConfirmText(
+                title: "Take control",
+                body: "This closes the session in Warp and moves it into Bifrost.",
+                confirm: "Take control"))
         for app in [nil, ""] {
             let unknown = row(kind: .external) { $0.terminalApp = app }
-            #expect(
-                Confirm.text(.takeControl, unknown)?.body
-                    == "This closes the session in its terminal and moves it into Bifrost.")
+            expectEqual(
+                Confirm.text(.takeControl, unknown)?.body,
+                "This closes the session in its terminal and moves it into Bifrost.")
         }
     }
 
     // Another session uses the folder, so the Delete keeps it, runs no check and asks once.
     @Test func deleteInASharedFolderSaysThatBifrostKeepsIt() {
-        let first = "Another session still uses this folder, so Bifrost keeps it."
+        let first = "The folder is kept, another session uses it."
         let later =
-            "It goes from the list now, and Bifrost removes it from Claude Code when you delete "
-            + "the last session in this folder."
-        #expect(
-            delete(.shared, aliased)
-                == ConfirmText(
-                    title: "Delete \(bothNames)", body: "\(first) Delete \(bothNames)? \(later)",
-                    confirm: "Delete session"))
+            "Removed from the list now, and from Claude Code with the last session in this folder."
+        expectEqual(
+            delete(.shared, aliased),
+            ConfirmText(
+                title: "Delete \(bothNames)", body: "\(first) \(later)",
+                confirm: "Delete session"))
     }
 
     // A bidi control could reverse the rest of the text, so the names, the branch and the
@@ -206,14 +251,13 @@ struct ConfirmTextTests {
             $0.terminalApp = "Wa\u{2066}rp"
         }
         let name = "fix-a (Claude Code name: claude-a1)"
-        #expect(delete(.unchecked, tricky)?.title == "Delete \(name)")
-        #expect(
-            Confirm.text(.takeControl, tricky)?.body
-                == "This closes the session \(name) in Warp and moves it into Bifrost.")
-        #expect(
-            delete(.checked(check(branch: "main\u{061C}", unmergedCommits: 1)))?.body
-                == "This session has 1 commit that is not merged on main. Are you sure you want "
-                + "to delete this?")
+        expectEqual(delete(.unchecked, tricky)?.title, "Delete \(name)")
+        expectEqual(
+            Confirm.text(.takeControl, tricky)?.body,
+            "This closes the session \(name) in Warp and moves it into Bifrost.")
+        expectEqual(
+            delete(.checked(check(branch: "main\u{061C}", unmergedCommits: 1)))?.body,
+            "1 commit that is not merged on main.")
     }
 }
 
@@ -224,25 +268,25 @@ struct ConfirmStepTests {
         title: "Delete fix-a", body: "b", confirm: "Delete session", confirmAgain: "Delete anyway")
 
     @Test func theSecondClickWaits500ms() {
-        #expect(Confirm.againWait == .milliseconds(500))
+        expectEqual(Confirm.againWait, .milliseconds(500))
     }
 
     @Test func aClickOnAPlainDialogConfirms() {
         let step = Confirm.step(.first, once, sinceAgain: .zero)
-        #expect(step.label == "Stop session")
+        expectEqual(step.label, "Stop session")
         #expect(step.resolve)
     }
 
     @Test func theFirstClickWithConfirmAgainChangesTheLabelAndDoesNotConfirm() {
         let step = Confirm.step(.first, twice, sinceAgain: .seconds(10))
-        #expect(step.label == "Delete anyway")
+        expectEqual(step.label, "Delete anyway")
         #expect(!step.resolve)
     }
 
     @Test func aSecondClickBefore500msDoesNotConfirm() {
         for wait in [Duration.zero, .milliseconds(499)] {
             let step = Confirm.step(.again, twice, sinceAgain: wait)
-            #expect(step.label == "Delete anyway")
+            expectEqual(step.label, "Delete anyway")
             #expect(!step.resolve)
         }
     }
@@ -250,15 +294,15 @@ struct ConfirmStepTests {
     @Test func aSecondClickAt500msOrLaterConfirms() {
         for wait in [Duration.milliseconds(500), .seconds(2)] {
             let step = Confirm.step(.again, twice, sinceAgain: wait)
-            #expect(step.label == "Delete anyway")
+            expectEqual(step.label, "Delete anyway")
             #expect(step.resolve)
         }
     }
 
     @Test func theLabelOfEachStep() {
-        #expect(Confirm.label(.first, twice) == "Delete session")
-        #expect(Confirm.label(.again, twice) == "Delete anyway")
-        #expect(Confirm.label(.first, once) == "Stop session")
-        #expect(Confirm.label(.again, once) == "Stop session")
+        expectEqual(Confirm.label(.first, twice), "Delete session")
+        expectEqual(Confirm.label(.again, twice), "Delete anyway")
+        expectEqual(Confirm.label(.first, once), "Stop session")
+        expectEqual(Confirm.label(.again, once), "Stop session")
     }
 }

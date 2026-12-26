@@ -76,6 +76,22 @@ package final class PerformancePanelModel {
         uiState.change { $0.performance = PerformanceDetails.value(open, in: $0.performance) }
     }
 
+    // MARK: - The sessions
+
+    // The sessions that have a row while the pointer is over the list, in their places, or nil. The
+    // order changes with the memory every two seconds, and a Stop must never land on a session that
+    // has just moved under the pointer.
+    private var held: [String]?
+
+    package func pointer(over: Bool) {
+        held = over ? snapshot.sessions?.top.map(\.row.sessionId) : nil
+    }
+
+    // The rows of the list. nil is the place of a session that's gone.
+    package func rows(_ sessions: SessionsUse) -> [SessionUse?] {
+        held.map(sessions.places) ?? sessions.top
+    }
+
     // MARK: - Stop
 
     // Stop shows only for a session that Bifrost owns and that runs: an owned row that is not

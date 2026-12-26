@@ -83,7 +83,7 @@ struct ProcessRunnerTests {
         try #require(await waitUntil { fileExists(mark) })
         try #require(await clock.waitForSleepers(1))
         clock.advance(by: .seconds(10))
-        #expect(await task.value.end == .timedOut)
+        await expectEqual(task.value.end, .timedOut)
     }
 
     // git writes its progress to stderr while it runs. The program here waits for a file that only
@@ -101,11 +101,11 @@ struct ProcessRunnerTests {
         }
         #expect(result.succeeded && result.stderr == "one\ntwo\n")
         #expect(heard.values.count > 1)
-        #expect(String(decoding: Data(heard.values.joined()), as: UTF8.self) == "one\ntwo\n")
+        expectEqual(String(decoding: Data(heard.values.joined()), as: UTF8.self), "one\ntwo\n")
         // A fake hears it at the end.
         let late = Recorder<Data>()
         _ = await OnlyRun().run(Command("/bin/sh", timeout: ends)) { late.record($0) }
-        #expect(late.values.count == 1)
+        expectEqual(late.values.count, 1)
     }
 
     // claude adds piped stdin to the prompt. So each program gets an empty, closed stdin.
@@ -115,8 +115,8 @@ struct ProcessRunnerTests {
         // The timeout is wide, so a slow start under load does not count. With an open stdin, cat
         // waits the 10 s of the timeout, and the last check fails.
         let result = await run(Command("/bin/cat", timeout: .seconds(10)))
-        #expect(result.end == .exited(0))
-        #expect(result.stdout == "")
+        expectEqual(result.end, .exited(0))
+        expectEqual(result.stdout, "")
     }
 
     // The timeout uses the time limit of the command, not the default of 10 s, and it sends the
@@ -143,11 +143,11 @@ struct ProcessRunnerTests {
             "The stdin of the program was open.")
         #expect(fileExists(temp.appending("eof")))
         try #require(await clock.waitForSleepers(1))
-        #expect(clock.nextDeadline == ManualClock.Instant(offset: .seconds(15)))
+        expectEqual(clock.nextDeadline, ManualClock.Instant(offset: .seconds(15)))
         clock.advance(by: .seconds(15))
         let result = await task.value
-        #expect(result.end == .timedOut)
-        #expect(result.stderr == "")
+        expectEqual(result.end, .timedOut)
+        expectEqual(result.stderr, "")
     }
 
     // A program that ignores SIGTERM gets SIGKILL at the end of the grace, and not before. The
@@ -169,12 +169,12 @@ struct ProcessRunnerTests {
         try #require(await clock.waitForSleepers(1))
         clock.advance(by: .seconds(10))
         try #require(await clock.waitForSleepers(1))
-        #expect(clock.nextDeadline == ManualClock.Instant(offset: .seconds(15)))
-        #expect(Command.defaultTerminateGrace == .seconds(5))
+        expectEqual(clock.nextDeadline, ManualClock.Instant(offset: .seconds(15)))
+        expectEqual(Command.defaultTerminateGrace, .seconds(5))
         clock.advance(by: .seconds(5) - .milliseconds(1))
-        #expect(kill(pid, 0) == 0)
+        expectEqual(kill(pid, 0), 0)
         clock.advance(by: .milliseconds(1))
-        #expect(await task.value.end == .timedOut)
+        await expectEqual(task.value.end, .timedOut)
         #expect(await waitUntil { kill(pid, 0) != 0 })
     }
 
@@ -203,7 +203,7 @@ struct ProcessRunnerTests {
         try #require(await clock.waitForSleepers(1))
         clock.advance(by: .seconds(5) - .milliseconds(1))
         try FileManager.default.removeItem(atPath: run)
-        #expect(await task.value.end == .exited(0))
+        await expectEqual(task.value.end, .exited(0))
         #expect(await clock.waitUntilNoSleepers())
     }
 
@@ -224,8 +224,8 @@ struct ProcessRunnerTests {
         let pid = try #require(pidIn(temp.appending("pid")))
         try #require(await clock.waitForSleepers(1))
         task.cancel()
-        #expect(await task.value.end == .cancelled)
-        #expect(kill(pid, 0) == 0)
+        await expectEqual(task.value.end, .cancelled)
+        expectEqual(kill(pid, 0), 0)
         try #require(await clock.waitForSleepers(exactly: 1))
         clock.advance(by: .seconds(5))
         #expect(await waitUntil { kill(pid, 0) != 0 })
@@ -252,9 +252,9 @@ struct ProcessRunnerTests {
         // The timer of the timeout goes, and the grace of the SIGTERM sleeps.
         try #require(await clock.waitForSleepers(exactly: 1))
         #expect(!end.ended)
-        #expect(kill(pid, 0) == 0)
+        expectEqual(kill(pid, 0), 0)
         clock.advance(by: .seconds(5))
-        #expect(await task.value.end == .cancelled)
+        await expectEqual(task.value.end, .cancelled)
         // The system reaped the program before the result came.
         #expect(kill(pid, 0) == -1 && errno == ESRCH)
     }
@@ -281,16 +281,16 @@ struct ProcessRunnerTests {
         try #require(await clock.waitForSleepers(1))
         clock.advance(by: .seconds(10))
         try #require(await waitUntil { fileExists(temp.appending("term")) })
-        #expect(clock.sleeperCount == 0)
+        expectEqual(clock.sleeperCount, 0)
         clock.advance(by: .seconds(3600))
         try FileManager.default.removeItem(atPath: run)
-        #expect(await task.value.end == .exited(0))
+        await expectEqual(task.value.end, .exited(0))
     }
 
     @Test("the result gives the signal that ended the program")
     func signal() async {
         let result = await run(Command("/bin/sh", ["-c", "kill -TERM $$"], timeout: ends))
-        #expect(result.end == .signal(SIGTERM))
+        expectEqual(result.end, .signal(SIGTERM))
         #expect(result.end != .timedOut)
         #expect(result.end != .cancelled)
     }
@@ -298,7 +298,7 @@ struct ProcessRunnerTests {
     @Test("a program that exits with an error is not timed out")
     func exitCode() async {
         let result = await run(Command("/bin/sh", ["-c", "exit 3"], timeout: ends))
-        #expect(result.end == .exited(3))
+        expectEqual(result.end, .exited(3))
     }
 
     // The Swift text names the limit in place of the word maxBuffer.
@@ -306,9 +306,9 @@ struct ProcessRunnerTests {
     func limit() async {
         let result = await run(
             Command("/bin/sh", ["-c", "printf \"%064d\" 0"], timeout: ends, outputLimit: 16))
-        #expect(result.stderr == "The output is over the limit of 16 bytes.")
+        expectEqual(result.stderr, "The output is over the limit of 16 bytes.")
         // The limit is not the timeout.
-        #expect(result.end == .overflow)
+        expectEqual(result.end, .overflow)
         #expect(result.end != .timedOut)
     }
 
@@ -317,7 +317,7 @@ struct ProcessRunnerTests {
         let script = "echo note >&2; printf \"%064d\" 0"
         let result = await run(
             Command("/bin/sh", ["-c", script], timeout: ends, outputLimit: 16))
-        #expect(result.end == .overflow)
+        expectEqual(result.end, .overflow)
         #expect(result.end != .timedOut)
     }
 
@@ -327,8 +327,8 @@ struct ProcessRunnerTests {
     func outputAtTheLimit() async {
         let result = await run(
             Command("/bin/sh", ["-c", "printf \"%016d\" 0"], timeout: ends, outputLimit: 16))
-        #expect(result.end == .exited(0))
-        #expect(result.stdout.utf8.count == 16)
+        expectEqual(result.end, .exited(0))
+        expectEqual(result.stdout.utf8.count, 16)
     }
 
     // A command that keeps the bytes of stdout gets each byte as it is, also a byte that is not
@@ -337,9 +337,9 @@ struct ProcessRunnerTests {
         let script = "printf 'a\\377\\376'"
         let kept = await run(
             Command("/bin/sh", ["-c", script], timeout: ends, keepsStdoutBytes: true))
-        #expect(kept.end == .exited(0))
-        #expect(kept.stdoutBytes == Data([0x61, 0xFF, 0xFE]))
-        #expect(kept.stdout == "a\u{FFFD}\u{FFFD}")
+        expectEqual(kept.end, .exited(0))
+        expectEqual(kept.stdoutBytes, Data([0x61, 0xFF, 0xFE]))
+        expectEqual(kept.stdout, "a\u{FFFD}\u{FFFD}")
         let plain = await run(Command("/bin/sh", ["-c", script], timeout: ends))
         #expect(plain.stdoutBytes == nil)
     }
@@ -347,8 +347,8 @@ struct ProcessRunnerTests {
     @Test("the default output limit applies when none is given")
     func defaultLimit() async {
         let result = await run(Command("/bin/sh", ["-c", "printf \"%064d\" 0"], timeout: ends))
-        #expect(result.end == .exited(0))
-        #expect(result.stdout.utf8.count == 64)
+        expectEqual(result.end, .exited(0))
+        expectEqual(result.stdout.utf8.count, 64)
     }
 
     // gh reads a request body from stdin. cat gives the input back, so the test sees each byte.
@@ -357,8 +357,8 @@ struct ProcessRunnerTests {
     func input() async {
         let input = "café \(String(repeating: "x", count: 200_000))\n"
         let result = await run(Command("/bin/cat", timeout: ends, input: Data(input.utf8)))
-        #expect(result.end == .exited(0))
-        #expect(result.stdout == input)
+        expectEqual(result.end, .exited(0))
+        expectEqual(result.stdout, input)
     }
 
     // The program ends before it reads stdin. The write then fails with EPIPE, not SIGPIPE. The
@@ -367,7 +367,7 @@ struct ProcessRunnerTests {
     func inputNotRead() async {
         let input = Data(String(repeating: "x", count: 1_000_000).utf8)
         let result = await run(Command("/bin/sh", ["-c", "exit 3"], timeout: ends, input: input))
-        #expect(result.end == .exited(3))
+        expectEqual(result.end, .exited(3))
     }
 
     // A cancel of the task stops a program that runs. The program writes its mark first, so the
@@ -385,7 +385,7 @@ struct ProcessRunnerTests {
         defer { task.cancel() }
         try #require(await waitUntil { fileExists(mark) })
         task.cancel()
-        #expect(await task.value.end == .cancelled)
+        await expectEqual(task.value.end, .cancelled)
     }
 
     // A task that is cancelled before the start starts no program.
@@ -401,7 +401,7 @@ struct ProcessRunnerTests {
         }
         task.cancel()
         let result = await task.value
-        #expect(result == ExecResult(.cancelled, stderr: stoppedText))
+        expectEqual(result, ExecResult(.cancelled, stderr: stoppedText))
         #expect(!FileManager.default.fileExists(atPath: marker))
     }
 
@@ -409,7 +409,7 @@ struct ProcessRunnerTests {
     func inputText() async {
         let command = Command("/bin/cat", timeout: .seconds(10), input: Data("a job text".utf8))
         let result = await run(command)
-        #expect(result == ExecResult(.exited(0), stdout: "a job text", stderr: ""))
+        expectEqual(result, ExecResult(.exited(0), stdout: "a job text", stderr: ""))
     }
 
     // A name with no slash is found through the PATH of the env of the command.
@@ -424,9 +424,9 @@ struct ProcessRunnerTests {
             [.posixPermissions: 0o755], ofItemAtPath: program.path)
         let found = await run(
             Command(name, environment: ["PATH": "/nowhere:\(folder.path)"], timeout: ends))
-        #expect(found == ExecResult(.exited(0), stdout: "found\n"))
+        expectEqual(found, ExecResult(.exited(0), stdout: "found\n"))
         let missing = await run(Command(name, environment: ["PATH": "/nowhere"]))
-        #expect(missing.end == .notStarted)
+        expectEqual(missing.end, .notStarted)
     }
 
     // A program that cannot start gets the start text: the program, the folder when
@@ -434,18 +434,18 @@ struct ProcessRunnerTests {
     @Test func aProgramThatCannotStartGivesTheStartText() async throws {
         let missing = await run(Command("/nowhere/program"))
         let enoent = "Cannot start /nowhere/program: No such file or directory."
-        #expect(missing == ExecResult(.notStarted, stderr: enoent))
+        expectEqual(missing, ExecResult(.notStarted, stderr: enoent))
         let noFolder = await run(Command("/bin/sh", ["-c", "true"], directory: "/nowhere"))
         let inFolder = "Cannot start /bin/sh in /nowhere: No such file or directory."
-        #expect(noFolder == ExecResult(.notStarted, stderr: inFolder))
+        expectEqual(noFolder, ExecResult(.notStarted, stderr: inFolder))
         let temp = try TemporaryFolder()
         defer { temp.remove() }
         let folder = temp.url
         let text = folder.appendingPathComponent("text")
         try Data("echo no\n".utf8).write(to: text)
         let notExecutable = await run(Command(text.path))
-        #expect(notExecutable.stderr == "Cannot start \(text.path): Permission denied.")
-        #expect(notExecutable.end == .notStarted)
+        expectEqual(notExecutable.stderr, "Cannot start \(text.path): Permission denied.")
+        expectEqual(notExecutable.end, .notStarted)
     }
 
     // A program with no exit code and no stderr gets the text of the signal that ended it. The
@@ -454,15 +454,15 @@ struct ProcessRunnerTests {
     // one test of a timeout on the real clock.
     @Test(.tags(.timing)) func aProgramWithNoExitCodeGetsTheSignalText() async {
         let signal = await run(Command("/bin/sh", ["-c", "kill -TERM $$"], timeout: ends))
-        #expect(signal.stderr == "/bin/sh stopped with signal 15.")
+        expectEqual(signal.stderr, "/bin/sh stopped with signal 15.")
         // The sleep of 60 s ends only at the timeout, also after a slow start under load.
         let timeout = await run(Command("/bin/sleep", ["60"], timeout: .milliseconds(100)))
-        #expect(
-            timeout
-                == ExecResult(.timedOut, stderr: "/bin/sleep did not finish within 0.1 s."))
+        expectEqual(
+            timeout,
+            ExecResult(.timedOut, stderr: "/bin/sleep did not finish within 0.1 s."))
         let withStderr = await run(
             Command("/bin/sh", ["-c", "echo bad >&2; kill -TERM $$"], timeout: ends))
-        #expect(withStderr.stderr == "bad\n")
+        expectEqual(withStderr.stderr, "bad\n")
     }
 
     // Bifrost stops a program at a cancel. An empty stderr becomes the text of the stop. The
@@ -482,7 +482,7 @@ struct ProcessRunnerTests {
         try #require(await waitUntil { fileExists(mark) })
         task.cancel()
         let result = await task.value
-        #expect(result == ExecResult(.cancelled, stderr: stoppedText))
+        expectEqual(result, ExecResult(.cancelled, stderr: stoppedText))
     }
 
     // The shell prints and ends at once, but its child keeps stdout open while the temp folder
@@ -509,8 +509,31 @@ struct ProcessRunnerTests {
         try #require(await clock.waitForSleepers(1))
         clock.advance(by: .seconds(10))
         let result = await task.value
-        #expect(result.end == .exited(0))
+        expectEqual(result.end, .exited(0))
         #expect(!fileExists(temp.appending("child ended")))
+    }
+
+    // With a grace for the streams, the result comes that long after the end of the program, though
+    // the child still holds stdout, and it has what the program wrote.
+    @MainActor
+    @Test func theStreamsOfAProgramThatLeftAChildCloseAfterTheirGrace() async throws {
+        let temp = try TemporaryFolder()
+        defer { temp.remove() }
+        let clock = ManualClock()
+        let child =
+            "p=$$; while kill -0 $p 2>/dev/null; do sleep 0.02; done; : > \"$1/shell ended\"; "
+            + "i=0; while [ -d \"$1\" ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i + 1)); done"
+        let task = start(
+            Command(
+                "/bin/sh", ["-c", "(\(child)) & echo left", "sh", temp.path],
+                timeout: .seconds(10), streamGrace: .seconds(1)),
+            on: clock)
+        defer { task.cancel() }
+        try #require(await waitUntil { fileExists(temp.appending("shell ended")) })
+        // The time limit and the grace.
+        try #require(await clock.waitForSleepers(2))
+        clock.advance(by: .seconds(1))
+        await expectEqual(task.value, ExecResult(.exited(0), stdout: "left\n"))
     }
 
     // The output before the timeout stays in the result. The timeout is wide, so the shell prints
@@ -524,7 +547,7 @@ struct ProcessRunnerTests {
             Command(
                 "/bin/sh", ["-c", "(\(child)) & echo left", "sh", temp.path],
                 timeout: .seconds(10)))
-        #expect(result == ExecResult(.exited(0), stdout: "left\n"))
+        expectEqual(result, ExecResult(.exited(0), stdout: "left\n"))
     }
 
     // The program records the SIGTERM of the timeout and goes on, so the run waits for its end. A
@@ -551,8 +574,8 @@ struct ProcessRunnerTests {
         task.cancel()
         // The cancel stops the reads at once, so the output can lack the last bytes.
         let result = await task.value
-        #expect(result.end == .cancelled)
-        #expect(result.stderr == stoppedText)
+        expectEqual(result.end, .cancelled)
+        expectEqual(result.stderr, stoppedText)
     }
 
     // MARK: A command that owns its process group
@@ -569,10 +592,10 @@ struct ProcessRunnerTests {
         try #require(await waitUntil { pidIn(temp.appending("pid")) != nil })
         let pid = try #require(pidIn(temp.appending("pid")))
         let child = try #require(pidIn(temp.appending("child")))
-        #expect(getpgid(pid) == pid)
-        #expect(getpgid(child) == pid)
+        expectEqual(getpgid(pid), pid)
+        expectEqual(getpgid(child), pid)
         task.cancel()
-        #expect(await ended(task).end == .cancelled)
+        await expectEqual(ended(task).end, .cancelled)
         #expect(await waitUntil(within: childGoes) { isGone(child) })
     }
 
@@ -589,7 +612,7 @@ struct ProcessRunnerTests {
         let pid = try #require(pidIn(temp.appending("pid")))
         let child = try #require(pidIn(temp.appending("child")))
         task.cancel()
-        #expect(await ended(task).end == .cancelled)
+        await expectEqual(ended(task).end, .cancelled)
         #expect(isGone(pid))
         #expect(await waitUntil(within: childGoes) { isGone(child) })
     }
@@ -605,7 +628,7 @@ struct ProcessRunnerTests {
         let child = try #require(pidIn(temp.appending("child")))
         try #require(await clock.waitForSleepers(1))
         clock.advance(by: .seconds(10))
-        #expect(await ended(task).end == .timedOut)
+        await expectEqual(ended(task).end, .timedOut)
         #expect(await waitUntil(within: childGoes) { isGone(child) })
     }
 
@@ -616,7 +639,7 @@ struct ProcessRunnerTests {
         let script = leaveChild + "printf \"%064d\" 0; exec /bin/sleep 60"
         let task = start(ownGroup(script, in: temp, outputLimit: 16), on: ManualClock())
         defer { task.cancel() }
-        #expect(await ended(task).end == .overflow)
+        await expectEqual(ended(task).end, .overflow)
         let child = try #require(pidIn(temp.appending("child")))
         #expect(await waitUntil(within: childGoes) { isGone(child) })
     }
@@ -630,7 +653,7 @@ struct ProcessRunnerTests {
         let script = "/bin/sleep 60 > /dev/null 2>&1 & echo $! > \"$1/child\"; exit 0"
         let task = start(ownGroup(script, in: temp), on: ManualClock())
         defer { task.cancel() }
-        #expect(await ended(task) == ExecResult(.exited(0)))
+        await expectEqual(ended(task), ExecResult(.exited(0)))
         let child = try #require(pidIn(temp.appending("child")))
         #expect(await waitUntil(within: childGoes) { isGone(child) })
     }
@@ -647,7 +670,7 @@ struct ProcessRunnerTests {
         defer { task.cancel() }
         let end = TaskEnd(task)
         try #require(await waitUntil(within: childGoes) { end.ended })
-        #expect(await ended(task) == ExecResult(.exited(0), stdout: "done\n"))
+        await expectEqual(ended(task), ExecResult(.exited(0), stdout: "done\n"))
         let child = try #require(pidIn(temp.appending("child")))
         #expect(await waitUntil(within: childGoes) { isGone(child) })
     }
@@ -670,10 +693,10 @@ struct ProcessRunnerTests {
         try #require(await clock.waitForSleepers(1))
         clock.advance(by: .seconds(10))
         #expect(await waitUntil(within: childGoes) { isGone(child) })
-        #expect(kill(pid, 0) == 0)
+        expectEqual(kill(pid, 0), 0)
         try #require(await clock.waitForSleepers(1))
         clock.advance(by: Command.defaultTerminateGrace)
-        #expect(await ended(task).end == .timedOut)
+        await expectEqual(ended(task).end, .timedOut)
     }
 
     // A program that moves itself into another group of its session, here the test's own,
@@ -700,14 +723,14 @@ struct ProcessRunnerTests {
         try Data().write(to: temp.url.appending(path: "go"))
         try #require(await waitUntil { pidIn(temp.appending("pid")) != nil })
         let pid = try #require(pidIn(temp.appending("pid")))
-        #expect(getpgid(pid) == getpgrp())
+        expectEqual(getpgid(pid), getpgrp())
         let end = TaskEnd(task)
         task.cancel()
         // The wait records the issue itself, and a program nothing stopped is stopped here so
         // it doesn't sit in the test's group.
         let stopped = await waitUntil(within: childGoes) { end.ended }
         if !stopped { kill(pid, SIGKILL) }
-        #expect(await ended(task).end == .cancelled)
+        await expectEqual(ended(task).end, .cancelled)
         #expect(isGone(pid))
     }
 
@@ -716,7 +739,7 @@ struct ProcessRunnerTests {
     @Test func aCommandThatExitsAtOnceKeepsItsResult() async {
         for _ in 0..<5 {
             let result = await run(Command("/bin/echo", ["hi"], timeout: ends, ownsGroup: true))
-            #expect(result == ExecResult(.exited(0), stdout: "hi\n"))
+            expectEqual(result, ExecResult(.exited(0), stdout: "hi\n"))
         }
     }
 
@@ -726,12 +749,12 @@ struct ProcessRunnerTests {
         let pids = Recorder<pid_t>()
         let result = await ProcessRunner().run(
             Command("/bin/sh", ["-c", "echo $$"], timeout: ends), started: { pids.record($0) })
-        #expect(result.end == .exited(0))
-        #expect(pids.values.map { "\($0)\n" } == [result.stdout])
+        expectEqual(result.end, .exited(0))
+        expectEqual(pids.values.map { "\($0)\n" }, [result.stdout])
         let none = Recorder<pid_t>()
         let missing = await ProcessRunner().run(
             Command("/bin/no-such-program", [], timeout: ends), started: { none.record($0) })
-        #expect(missing.end == .notStarted)
+        expectEqual(missing.end, .notStarted)
         #expect(none.values.isEmpty)
     }
 
@@ -743,13 +766,13 @@ struct ProcessRunnerTests {
         let pids = Recorder<pid_t>()
         let result = await runner.run(
             Command("/bin/sh", ["-c", "echo $$"], timeout: ends), started: { pids.record($0) })
-        #expect(result.end == .exited(0))
-        #expect(pids.values.map { "\($0)\n" } == [result.stdout])
+        expectEqual(result.end, .exited(0))
+        expectEqual(pids.values.map { "\($0)\n" }, [result.stdout])
         let plain: any CommandRunner = OnlyRun()
         let none = Recorder<pid_t>()
         let answer = await plain.run(
             Command("/bin/sh", ["-c", "exit 0"], timeout: ends), started: { none.record($0) })
-        #expect(answer.stdout == "ran")
+        expectEqual(answer.stdout, "ran")
         #expect(none.values.isEmpty)
     }
 
@@ -762,7 +785,7 @@ struct ProcessRunnerTests {
             Command("/bin/sleep", ["60"], timeout: ends, waitsForEnd: true, ownsGroup: true),
             clock: ManualClock(), started: { pids.record($0) }, groupCheck: { _ in false })
         let result = await execution.run()
-        #expect(result == ExecResult(.notStarted, stderr: Command.groupRefusedText))
+        expectEqual(result, ExecResult(.notStarted, stderr: Command.groupRefusedText))
         #expect(pids.values.isEmpty)
     }
 
@@ -782,16 +805,16 @@ struct ProcessRunnerTests {
         let run = Task { await execution.run() }
         #expect(await waitUntil { !pids.values.isEmpty })
         execution.stop(.cancelled)
-        #expect(await ended(run).end == .cancelled)
-        #expect(stopped.values == [SIGKILL])
+        await expectEqual(ended(run).end, .cancelled)
+        expectEqual(stopped.values, [SIGKILL])
 
         let exited = Recorder<Int32>()
         let done = await Execution(
             Command("/bin/sh", ["-c", "exit 0"], timeout: ends, ownsGroup: true),
             clock: ManualClock(), groupSignal: { exited.record($0) }
         ).run()
-        #expect(done.end == .exited(0))
-        #expect(exited.values == [SIGKILL])
+        expectEqual(done.end, .exited(0))
+        expectEqual(exited.values, [SIGKILL])
 
         let terminated = Recorder<Int32>()
         let marked = Recorder<pid_t>()
@@ -802,8 +825,8 @@ struct ProcessRunnerTests {
         let ending = Task { await gentle.run() }
         #expect(await waitUntil { !marked.values.isEmpty })
         gentle.stop(.timedOut)
-        #expect(await ended(ending).end == .timedOut)
-        #expect(terminated.values == [SIGTERM, SIGKILL])
+        await expectEqual(ended(ending).end, .timedOut)
+        expectEqual(terminated.values, [SIGTERM, SIGKILL])
     }
 
     // The task's cancel handler calls stop whenever the cancel comes, so a cancel can reach the
@@ -821,7 +844,7 @@ struct ProcessRunnerTests {
             clock: ManualClock(), started: { pids.record($0) })
         execution.stop(.cancelled)
         let result = await execution.run()
-        #expect(result == ExecResult(.cancelled, stderr: stoppedText))
+        expectEqual(result, ExecResult(.cancelled, stderr: stoppedText))
         #expect(pids.values.isEmpty)
         #expect(!fileExists(mark))
     }

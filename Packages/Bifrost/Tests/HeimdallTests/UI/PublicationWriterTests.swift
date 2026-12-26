@@ -62,6 +62,14 @@ let writerRows: [WriterRow] = [PublishedChange.everything, .notCode, .sampleOnly
     }
 }
 
+// The stops of each change, written out by hand, as the rows work them out from the files. nil is a
+// publication with no stop.
+let stopsByHand: [PublishedChange: [PublishStep?]] = [
+    .everything: [nil, .marked, .staged, .code, .sample, .manifest, .committed],
+    .notCode: [nil, .marked, .staged, .sample, .manifest, .committed],
+    .sampleOnly: [nil, .marked, .staged, .sample, .committed],
+]
+
 // The rows of one of the four tests that share them out.
 private func writerRows(fromLegacy: Bool, sampleMode: Bool) -> [WriterRow] {
     writerRows.filter { $0.fromLegacy == fromLegacy && $0.sampleMode == sampleMode }
@@ -200,12 +208,22 @@ struct PublicationWriterTests {
 
     // The four tests take every row between them, and each of them once.
     @Test func noRowIsLeftOut() {
-        let shares = [false, true].flatMap { fromLegacy in
-            [false, true].map { writerRows(fromLegacy: fromLegacy, sampleMode: $0) }
+        var rows: [WriterRow] = []
+        var wanted: [WriterRow] = []
+        for fromLegacy in [false, true] {
+            for sampleMode in [false, true] {
+                rows += writerRows(fromLegacy: fromLegacy, sampleMode: sampleMode)
+                for (change, stops) in stopsByHand {
+                    wanted += stops.map {
+                        WriterRow(
+                            change: change, sampleMode: sampleMode, stop: $0,
+                            fromLegacy: fromLegacy)
+                    }
+                }
+            }
         }
-        #expect(shares.map(\.count) == [18, 18, 18, 18])
-        let names = Set(shares.joined().map(\.testDescription))
-        #expect(names.count == 72 && names == Set(writerRows.map(\.testDescription)))
+        expectEqual(
+            rows.map(\.testDescription).sorted(), wanted.map(\.testDescription).sorted())
     }
 
     private func stopAndRecover(_ row: WriterRow) async throws {
@@ -233,11 +251,11 @@ struct PublicationWriterTests {
         } else {
             let first = try write(publishedA, [])
             #expect(await first.ended() == (0, false))
-            #expect(first.said == ["published module.js sample-data.json bifrost-module.json"])
+            expectEqual(first.said, ["published module.js sample-data.json bifrost-module.json"])
         }
         #expect(try await rig.loadAllowing(folder) == nil)
-        #expect(rig.hub.publication(of: "ideas") == (row.fromLegacy ? .legacy : .complete))
-        if row.sampleMode { rig.hub.setSampleData(true, for: "ideas") }
+        expectEqual(rig.hub.dev.publication(of: "ideas"), (row.fromLegacy ? .legacy : .complete))
+        if row.sampleMode { rig.hub.dev.setSampleData(true, for: "ideas") }
         rig.hub.panelOpened(mainPanel)
         let newBuild = row.change.build
         let watch = PublicationWatch(
@@ -247,7 +265,7 @@ struct PublicationWriterTests {
         if let stop = row.stop {
             let killed = try write(newBuild, ["--stop", stop.name])
             #expect(await killed.ended() == (9, true))
-            #expect(killed.said == ["stopped \(stop.name)"])
+            expectEqual(killed.said, ["stopped \(stop.name)"])
             report()
             await watch.settle()
             #expect(await watch.restart(), "a start at the stop runs")
@@ -269,8 +287,8 @@ struct PublicationWriterTests {
 
         let writer = RecordPublish(folder: folder, watcher: watcher)
         #expect(writer.holds(newBuild))
-        #expect(watch.outcome == row.target, "\(watch.outcome)")
-        #expect(watch.lastCode == FakeModuleHost.codeLine(newBuild.code))
+        expectEqual(watch.outcome, row.target, "\(watch.outcome)")
+        expectEqual(watch.lastCode, FakeModuleHost.codeLine(newBuild.code))
     }
 }
 

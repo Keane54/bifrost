@@ -1,15 +1,16 @@
 #!/bin/sh
-# The check of the whole repo. CI runs it on each push, and you run it before each commit.
+# The check of the whole repo. CI runs all of it on each pull request and on main, so nobody has to
+# run it before a commit.
 #
 # Usage: scripts/check.sh [--clean] [--keep-going] [--phase <phase>]
 #        scripts/check.sh --summary
 #
 # The script runs each step in order. It prints "ok <step>" or "FAIL <step>" for each step.
-# The steps tests-1 to tests-3 and smoke-debug run in the test sandbox (scripts/run-sandboxed.sh),
-# which refuses the real shared state and the network. The steps resolve and modules-install fetch
-# packages, so they run outside it. So does modules, as the module workspace's tests need pnpm's own
-# store and cache, though none of them reaches the network. So does old-clients, as the real module
-# host it runs can't put its own sandbox on inside another
+# The steps build-tests, tests-1 to tests-3 and smoke-debug run in the test sandbox
+# (scripts/run-sandboxed.sh), which refuses the real shared state and the network. The steps resolve
+# and modules-install fetch packages, so they run outside it. So does modules, as the module
+# workspace's tests need pnpm's own store and cache, though none of them reaches the network. So
+# does old-clients, as the real module host it runs can't put its own sandbox on inside another
 # (scripts/module-host-check/old-clients.sh), and contract for the same reason.
 # The full output of each step goes to .build/check/<step>.log.
 # The script stops at the first failed step and exits 1.
@@ -90,15 +91,17 @@ begin_steps
 # A CI runner has no person to answer, so the build stops at "Validate plug-in". Thus in CI only
 # (GitHub sets CI=true), the build skips that check. The CI job holds no secret, and
 # Package.resolved pins each package. A local run keeps the prompt of Xcode, so a person must
-# trust each new plug-in.
+# trust each new plug-in. CI also adds build settings in BIFROST_XCODE_SETTINGS (ci.yml).
 # Usage: xcode_build <configuration> <DerivedData folder>
 xcode_build() {
     set -- -configuration "$1" -derivedDataPath "$2"
     if [ "${CI:-}" = true ]; then
         set -- "$@" -skipPackagePluginValidation
     fi
+    # shellcheck disable=SC2086
     xcodebuild -project Bifrost.xcodeproj -scheme Bifrost "$@" \
-        -destination 'platform=macOS,arch=arm64' -clonedSourcePackagesDirPath .build/spm build
+        -destination 'platform=macOS,arch=arm64' -clonedSourcePackagesDirPath .build/spm \
+        ${BIFROST_XCODE_SETTINGS:-} build
 }
 
 # The Release app has the bundle ID of the Electron app. After the build, the LaunchServices
@@ -169,16 +172,17 @@ testSlackStatus'
 # with no error. Add the main type of each new Debug-only file here. ProcessMetrics is the main
 # type of Metrics.swift.
 debug_type_floor=BenchPlan,BenchRunner,FakeSpeechEngine,ProcessMetrics,SettingsPatch,\
-TestActionDriver,TestPortHandler,TestPortMessage,TestPortServer,USKeyboard
+ShellTestPort,TestActionDriver,TestPortHandler,TestPortMessage,TestPortServer,USKeyboard
 
 # Prints the symbols of each Mach-O file in the executable folder and the frameworks of an app.
-# The script only reads the files. It never starts the app.
+# The script only reads the files. It never starts the app. The names are written out in full, as
+# Swift shortens a word that a symbol has twice: runDailyTest of ShellTestPort has no "Test" left.
 app_symbols() {
     find "$1/Contents/MacOS" "$1/Contents/Frameworks" -type f 2>/dev/null | while read -r file; do
         if file -b "$file" | grep -q 'Mach-O'; then
             nm "$file" 2>/dev/null
         fi
-    done
+    done | xcrun swift-demangle --compact
 }
 
 # The names of code that each build has: the app delegate of the app target and the services of
@@ -334,17 +338,6 @@ package_swift() {
         ${BIFROST_SWIFT_FLAGS:-} "$@"
 }
 
-# Builds the modules of the app in the release configuration with SwiftPM, with warnings as
-# errors. Xcode builds the targets of the package with -suppress-warnings, so no Xcode build shows
-# a warning of the package. This build finds a warning in the code of a Release build, for example
-# in a branch of its own (#if !DEBUG). The target BifrostApp needs each module of the app.
-# The test support module is not in it: it uses Debug-only code. Nobody runs this build, so it skips
-# the optimiser, which finds no warnings of its own and took over half the time, and the index.
-package_release() {
-    swift build --package-path Packages/Bifrost --scratch-path .build/pkg -c release \
-        --target BifrostApp --disable-index-store -Xswiftc -Onone -Xswiftc -warnings-as-errors
-}
-
 # The generator's check, against wire.lock.json as the commit in BIFROST_PROTOCOL_BASE has it
 # when that's set, as CI sets it to the PR's base or the commit before the push. Without it a
 # local run compares with origin/main where this branch left it, but CI fails, as a base the
@@ -379,6 +372,7 @@ show_review() {
 phase repository "Validate repository"
 run_step forbidden-selftest scripts/test-check-forbidden.sh
 run_step rules-selftest scripts/test-check-rules.sh
+run_step pre-commit-selftest scripts/test-pre-commit.sh
 run_step expect-equal-selftest scripts/test-expect-equal.sh
 run_step debug-names-selftest scripts/test-debug-only-names.sh
 run_step rules python3 -I scripts/check_rules.py .
@@ -388,6 +382,9 @@ run_step forbidden python3 -I scripts/check_forbidden.py Packages App
 run_step live-mod node --test scripts/test-live-mod.ts
 # The tests run in shares, so a test target in none of them would never run.
 run_step test-shares check_shares Packages/Bifrost/Tests
+
+phase sandbox "Check the test sandbox"
+# A phase of its own, as it needs a Mac's sandbox and CI runs the repository's checks on Linux.
 run_step sandbox-selftest scripts/test-run-sandboxed.sh
 
 phase protocol "Verify protocol compatibility"
@@ -419,6 +416,11 @@ run_step modules-mac --after modules-install modules_mac_test
 phase resolve "Resolve Swift packages"
 run_step resolve resolve_package
 
+phase build-tests "Build Swift tests"
+# Every test bundle, before any of them runs, so CI can save the build as soon as it's there. A
+# share still builds whatever isn't up to date.
+run_step build-tests --after resolve package_swift build --build-tests
+
 # The test targets in three shares (test_share in check-tests.sh), so CI's page shows which tests
 # it's at and how long each share took. They all use one build folder.
 phase tests-1 "Swift · Pull Requests"
@@ -429,9 +431,6 @@ run_step tests-2 --after resolve package_tests 2
 
 phase tests-3 "Swift · Heimdall & Integration"
 run_step tests-3 --after resolve package_tests 3
-
-phase package-release "Check Swift release warnings"
-run_step package-release --after resolve package_release
 
 phase module-host "Build module host"
 # The module host that Bifrost Dev's Settings > Modules runs a module in, built and signed ad hoc
@@ -465,6 +464,7 @@ run_step bundled-selftest --after build-debug \
 run_step bundled --after build-debug scripts/check-bundled.sh "$debug_products/Bifrost Dev.app"
 
 phase build-release "Build application (Release)"
+# Package.swift makes every warning an error, so this also finds the ones only a release has.
 run_step build-release build_release
 
 phase smoke "Run smoke tests"

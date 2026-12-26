@@ -1,5 +1,6 @@
 import BifrostChat
 import BifrostSessions
+import BifrostTestSupport
 import CoreGraphics
 import Testing
 
@@ -47,7 +48,7 @@ struct DecideSizeTests {
     @Test
     func theFitOnAFocusGain() {
         let d = SizeRule.decide(input(focused: true, focusGained: true, lastSent: B))
-        #expect(d == decision(term: A, send: A))
+        expectEqual(d, decision(term: A, send: A))
     }
 
     @Test
@@ -55,9 +56,9 @@ struct DecideSizeTests {
         let gain = { (lastSent: TerminalSize?, term: TerminalSize) in
             input(focused: true, focusGained: true, session: A, term: term, lastSent: lastSent)
         }
-        #expect(SizeRule.decide(gain(A, A)) == decision(term: A, send: nil))
-        #expect(SizeRule.decide(gain(B, B)) == decision(term: A, send: nil))
-        #expect(SizeRule.decide(gain(nil, B)) == decision(term: A, send: nil))
+        expectEqual(SizeRule.decide(gain(A, A)), decision(term: A, send: nil))
+        expectEqual(SizeRule.decide(gain(B, B)), decision(term: A, send: nil))
+        expectEqual(SizeRule.decide(gain(nil, B)), decision(term: A, send: nil))
     }
 
     @Test("gaining focus sends the fit once when session and PTY sizes differ")
@@ -65,14 +66,14 @@ struct DecideSizeTests {
         let gain = { (lastSent: TerminalSize?) in
             input(focused: true, focusGained: true, session: C, lastSent: lastSent)
         }
-        #expect(SizeRule.decide(gain(B)) == decision(term: A, send: A))
-        #expect(SizeRule.decide(gain(nil)) == decision(term: A, send: A))
+        expectEqual(SizeRule.decide(gain(B)), decision(term: A, send: A))
+        expectEqual(SizeRule.decide(gain(nil)), decision(term: A, send: A))
     }
 
     @Test("gaining focus sends a bump first when only the session size differs")
     func aBumpFirst() {
         let d = SizeRule.decide(input(focused: true, focusGained: true, session: B, lastSent: A))
-        #expect(d == decision(term: A, send: A, bump: TerminalSize(cols: 100, rows: 29)))
+        expectEqual(d, decision(term: A, send: A, bump: TerminalSize(cols: 100, rows: 29)))
     }
 
     @Test("gaining focus without a session size sends the fit once")
@@ -80,9 +81,9 @@ struct DecideSizeTests {
         let gain = { (lastSent: TerminalSize?, term: TerminalSize) in
             input(focused: true, focusGained: true, session: nil, term: term, lastSent: lastSent)
         }
-        #expect(SizeRule.decide(gain(A, A)) == decision(term: A, send: A))
-        #expect(SizeRule.decide(gain(B, B)) == decision(term: A, send: A))
-        #expect(SizeRule.decide(gain(nil, B)) == decision(term: A, send: A))
+        expectEqual(SizeRule.decide(gain(A, A)), decision(term: A, send: A))
+        expectEqual(SizeRule.decide(gain(B, B)), decision(term: A, send: A))
+        expectEqual(SizeRule.decide(gain(nil, B)), decision(term: A, send: A))
     }
 
     @Test
@@ -92,10 +93,10 @@ struct DecideSizeTests {
                 focused: true, focusGained: true, session: C, lastSent: A, lastSentAt: 9_600,
                 now: now)
         }
-        #expect(SizeRule.decide(gain(10_000)) == decision(term: A, send: A))
-        #expect(
-            SizeRule.decide(gain(10_101))
-                == decision(term: A, send: A, bump: TerminalSize(cols: 100, rows: 29)))
+        expectEqual(SizeRule.decide(gain(10_000)), decision(term: A, send: A))
+        expectEqual(
+            SizeRule.decide(gain(10_101)),
+            decision(term: A, send: A, bump: TerminalSize(cols: 100, rows: 29)))
     }
 
     @Test
@@ -105,15 +106,16 @@ struct DecideSizeTests {
 
     @Test("the bump differs from the fit and is at least 1 x 1")
     func theBump() {
-        #expect(SizeRule.bump(TerminalSize(cols: 80, rows: 24)) == TerminalSize(cols: 80, rows: 23))
-        #expect(SizeRule.bump(TerminalSize(cols: 80, rows: 1)) == TerminalSize(cols: 79, rows: 1))
-        #expect(SizeRule.bump(TerminalSize(cols: 1, rows: 1)) == TerminalSize(cols: 2, rows: 1))
+        expectEqual(
+            SizeRule.bump(TerminalSize(cols: 80, rows: 24)), TerminalSize(cols: 80, rows: 23))
+        expectEqual(SizeRule.bump(TerminalSize(cols: 80, rows: 1)), TerminalSize(cols: 79, rows: 1))
+        expectEqual(SizeRule.bump(TerminalSize(cols: 1, rows: 1)), TerminalSize(cols: 2, rows: 1))
     }
 
     @Test("a focused window sends its fit when the fit changes")
     func aFitChange() {
         let d = SizeRule.decide(input(focused: true, lastSent: B))
-        #expect(d == decision(term: A, send: A))
+        expectEqual(d, decision(term: A, send: A))
     }
 
     @Test("a focused window does not repeat the same fit")
@@ -124,9 +126,9 @@ struct DecideSizeTests {
 
     @Test("a size from another client sets the terminal size and sends nothing")
     func anotherClient() {
-        #expect(SizeRule.decide(input(session: C)) == decision(term: C, send: nil))
+        expectEqual(SizeRule.decide(input(session: C)), decision(term: C, send: nil))
         let focused = input(focused: true, session: C, term: A, lastSent: A)
-        #expect(SizeRule.decide(focused) == decision(term: C, send: nil))
+        expectEqual(SizeRule.decide(focused), decision(term: C, send: nil))
     }
 
     @Test("a different size within 500 ms of a send is an old read")
@@ -136,16 +138,16 @@ struct DecideSizeTests {
                 focused: true, session: session, term: term, lastSent: A, lastSentAt: 9_600,
                 now: now)
         }
-        #expect(SizeRule.decide(base(10_100, C, A)) == decision(term: A, send: nil))
-        #expect(SizeRule.decide(base(10_101, C, A)) == decision(term: C, send: nil))
+        expectEqual(SizeRule.decide(base(10_100, C, A)), decision(term: A, send: nil))
+        expectEqual(SizeRule.decide(base(10_101, C, A)), decision(term: C, send: nil))
         // The same size as the send is not an old read.
-        #expect(SizeRule.decide(base(10_000, A, B)) == decision(term: A, send: nil))
+        expectEqual(SizeRule.decide(base(10_000, A, B)), decision(term: A, send: nil))
     }
 
     @Test
     func noSessionSizeKeepsTheSize() {
-        #expect(SizeRule.decide(input(fit: nil)) == decision(term: B, send: nil))
-        #expect(SizeRule.decide(input(focused: true, fit: nil)) == decision(term: B, send: nil))
+        expectEqual(SizeRule.decide(input(fit: nil)), decision(term: B, send: nil))
+        expectEqual(SizeRule.decide(input(focused: true, fit: nil)), decision(term: B, send: nil))
     }
 }
 
@@ -165,7 +167,7 @@ struct FitScaleTests {
             (px(h: 500, w: -1), px(h: 500, w: 500), 1),
         ] as [(CGSize, CGSize?, Double)])
     func theZoom(screen: CGSize, panel: CGSize?, expected: Double) {
-        #expect(SizeRule.fitScale(screen: screen, panel: panel) == expected)
+        expectEqual(SizeRule.fitScale(screen: screen, panel: panel), expected)
     }
 
     // The zoom of a panel that makes no sense: from 0.1 to 1, and a number that is not usable
@@ -178,7 +180,7 @@ struct FitScaleTests {
         ] as [(CGSize, Double)])
     func aFiniteNumber(panel: CGSize, expected: Double) {
         let screen = px(h: 500, w: 1000)
-        #expect(SizeRule.fitScale(screen: screen, panel: panel) == expected)
+        expectEqual(SizeRule.fitScale(screen: screen, panel: panel), expected)
     }
 }
 
@@ -186,11 +188,11 @@ struct FitScaleTests {
 struct OpenSizeTests {
     @Test
     func theSessionSizeOnlyWhenUnfocused() {
-        #expect(SizeRule.openSize(focused: false, fit: A, session: C) == C)
-        #expect(SizeRule.openSize(focused: true, fit: A, session: C) == A)
-        #expect(SizeRule.openSize(focused: true, fit: nil, session: C) == C)
-        #expect(SizeRule.openSize(focused: false, fit: A, session: nil) == A)
-        #expect(SizeRule.openSize(focused: false, fit: nil, session: nil) == SizeRule.defaultTerm)
+        expectEqual(SizeRule.openSize(focused: false, fit: A, session: C), C)
+        expectEqual(SizeRule.openSize(focused: true, fit: A, session: C), A)
+        expectEqual(SizeRule.openSize(focused: true, fit: nil, session: C), C)
+        expectEqual(SizeRule.openSize(focused: false, fit: A, session: nil), A)
+        expectEqual(SizeRule.openSize(focused: false, fit: nil, session: nil), SizeRule.defaultTerm)
     }
 }
 
@@ -198,8 +200,8 @@ struct OpenSizeTests {
 @Suite("size rule values")
 struct SizeRuleValueTests {
     @Test func theValuesAreTheValuesOfTheBehaviourList() {
-        #expect(SizeRule.defaultTerm == TerminalSize(cols: 120, rows: 32))
-        #expect(SizeRule.resizeDebounce == .milliseconds(150))
-        #expect(SizeRule.bumpGap == .milliseconds(60))
+        expectEqual(SizeRule.defaultTerm, TerminalSize(cols: 120, rows: 32))
+        expectEqual(SizeRule.resizeDebounce, .milliseconds(150))
+        expectEqual(SizeRule.bumpGap, .milliseconds(60))
     }
 }

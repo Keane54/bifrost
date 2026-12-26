@@ -5,9 +5,9 @@
 //   count shows those items.
 // - The reason of a failed run.
 // - One tab for each area that is on, with a marker on a tab that is not sent, and the two lengths.
-// - The shown tab: the offer of a new draft beside a changed one, the draft (DraftEditor), what's
-//   behind it, and at the foot Copy, Mark as sent ("Sent at 09:31" with Undo after it), Send, which
-//   is off with its tip, and Redo draft.
+// - The shown tab: the day of a draft from an earlier one, the offer of a new draft beside a
+//   changed one, the draft (DraftEditor), what's behind it, and at the foot Copy, Mark as sent
+//   ("Sent at 09:31" with Undo after it), Send, which is off with its tip, and Redo draft.
 // The draft is what you read and write, so it's the darkest part and gets most of the room. What's
 // behind it is under it, or beside it in a wide panel: the evidence of a draft that Bifrost wrote
 // from the user's repositories (DailyEvidenceView), or else the items that moved (a click opens an
@@ -260,6 +260,12 @@ private struct AreaTab: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if tab.hasDraft {
+                if let old = model.oldDraftText(tab) {
+                    Text(old).note(style, Look.second)
+                        .padding(.horizontal, style.points(DailySize.side))
+                        .padding(.vertical, style.points(6))
+                    EdgeLineView(metrics: style.metrics)
+                }
                 if tab.work == nil, tab.pending != nil {
                     offer
                     EdgeLineView(metrics: style.metrics)

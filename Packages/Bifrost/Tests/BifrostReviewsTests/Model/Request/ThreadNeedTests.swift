@@ -31,11 +31,11 @@ struct ThreadNeedTests {
     // GitHub's word wins over who spoke last, and a read that doesn't say is never a reason.
     @Test func onlyGitHubSaysAConversationIsResolved() throws {
         let you = Rows.person(Rows.viewer)
-        #expect(Self.need(try Self.thread([(you, -60)], resolved: true)) == .resolved)
-        #expect(Self.need(try Self.thread(resolved: true, cut: true)) == .resolved)
-        #expect(Self.need(try Self.thread([(you, -60)], resolved: nil)) == .unknown)
-        #expect(Self.need(nil) == .unknown)
-        #expect(Self.need(try Self.thread()) == .open)
+        expectEqual(Self.need(try Self.thread([(you, -60)], resolved: true)), .resolved)
+        expectEqual(Self.need(try Self.thread(resolved: true, cut: true)), .resolved)
+        expectEqual(Self.need(try Self.thread([(you, -60)], resolved: nil)), .unknown)
+        expectEqual(Self.need(nil), .unknown)
+        expectEqual(Self.need(try Self.thread()), .open)
     }
 
     // The user's own last word answers it, but not one Bifrost posted, one before the time that
@@ -44,15 +44,16 @@ struct ThreadNeedTests {
     @Test func theUsersLastWordAnswersIt() throws {
         let (you, reviewer) = (Rows.person(Rows.viewer.uppercased()), Rows.person("user-c"))
         let answered = try Self.thread([(you, -60)])
-        #expect(Self.need(answered) == .answered)
-        #expect(Self.need(answered, since: Rows.at(-90)) == .answered)
-        #expect(Self.need(answered, since: Rows.at(-30)) == .open)
-        #expect(Self.need(answered, posted: [try Rows.node("PRRC_0")]) == .open)
-        #expect(Self.need(try Self.thread([(you, -60)], cut: true)) == .open)
-        #expect(Self.need(try Self.thread([(you, -60), (reviewer, -50)])) == .open)
-        #expect(Self.need(try Self.thread([(you, -60), (Rows.copilot, -50)])) == .open)
-        #expect(Self.need(try Self.thread([(you, -60), (reviewer, -50), (you, -40)])) == .answered)
+        expectEqual(Self.need(answered), .answered)
+        expectEqual(Self.need(answered, since: Rows.at(-90)), .answered)
+        expectEqual(Self.need(answered, since: Rows.at(-30)), .open)
+        expectEqual(Self.need(answered, posted: [try Rows.node("PRRC_0")]), .open)
+        expectEqual(Self.need(try Self.thread([(you, -60)], cut: true)), .open)
+        expectEqual(Self.need(try Self.thread([(you, -60), (reviewer, -50)])), .open)
+        expectEqual(Self.need(try Self.thread([(you, -60), (Rows.copilot, -50)])), .open)
+        expectEqual(
+            Self.need(try Self.thread([(you, -60), (reviewer, -50), (you, -40)])), .answered)
         let outsider = Rows.person("user-d", .none)
-        #expect(Self.need(try Self.thread([(you, -60), (outsider, -50)])) == .answered)
+        expectEqual(Self.need(try Self.thread([(you, -60), (outsider, -50)])), .answered)
     }
 }

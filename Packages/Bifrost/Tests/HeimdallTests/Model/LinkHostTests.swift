@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Testing
 
 @testable import Heimdall
@@ -23,19 +24,19 @@ struct LinkHostTests {
             "*example.com", " example.com", "home.arpa", "router.home.arpa", "*.home.arpa",
             "1.0.0.127.in-addr.arpa",
         ]
-        #expect(tooLong.utf8.count == 254)
+        expectEqual(tooLong.utf8.count, 254)
         for text in refused {
             #expect(LinkHost.parse(text) == nil, "\(text)")
         }
         let longest = labels + ".abc"
-        #expect(longest.utf8.count == 253)
+        expectEqual(longest.utf8.count, 253)
         let taken = [
             "example.com", "*.example.org", "xn--bcher-kva.example", "a-b.example.com",
             "123.example.com", "\(String(long.dropLast())).com", longest, "*.co.uk",
             "*.github.io", "arpa.example.com",
         ]
         for text in taken {
-            #expect(LinkHost.parse(text) == text, "\(text)")
+            expectEqual(LinkHost.parse(text), text, "\(text)")
         }
     }
 

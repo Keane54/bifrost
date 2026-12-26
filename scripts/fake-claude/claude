@@ -80,7 +80,7 @@
 # A run with only --settings is the trust terminal of Reviews (see the branch below the checks of
 # the home).
 #
-# "--version" prints "2.1.318 (Claude Code)", or the text of the file fake-version in the test
+# "--version" prints "2.1.332 (Claude Code)", or the text of the file fake-version in the test
 # home when that file exists. It adds its real current folder to claude-version-folders.log there.
 #
 # The print mode of the Daily update ("-p --output-format <format> ..."):
@@ -93,7 +93,8 @@
 #   home, the fake first writes its pid to fake-daily-pid and waits in the same way.
 # - With stream-json and --allowedTools (a job that writes a ticket), the fake prints the same file
 #   fake-daily-result.json, here one line for each step, and waits with fake-daily-hang as well.
-# With the file fake-daily-exit in the test home, both end with the code in it.
+# With the file fake-daily-exit in the test home, both end with the code in it. Both add their
+# input to claude-print-input.log in the test home.
 # Each print run adds one line to claude-print-env.log in the test home: its format and the value
 # of CLAUDE_CODE_DISABLE_FILE_MENTIONS, or "unset".
 # With no such file, the fake exits 1. A print run must have --no-session-persistence, because
@@ -189,7 +190,7 @@ case "$#:$*" in
         if [ -f "$home/fake-version" ]; then
             cat "$home/fake-version"
         else
-            echo '2.1.318 (Claude Code)'
+            echo '2.1.332 (Claude Code)'
         fi
         exit 0
         ;;
@@ -235,6 +236,7 @@ if [ "${1:-}" = -p ] && [ "${2:-}" = --output-format ]; then
             exit 1
             ;;
         *' json' | 'true stream-json')
+            cat >>"$home/claude-print-input.log"
             if [ -f "$home/fake-daily-hang" ]; then
                 echo "$$" >"$home/fake-daily-pid"
                 wait_for_stop

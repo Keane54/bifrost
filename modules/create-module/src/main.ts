@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 
-import { scaffold, starters } from './scaffold.ts'
+import { outerRepo, scaffold, starters } from './scaffold.ts'
 import { isTooOld } from './versions.ts'
 
 const usage =
@@ -71,13 +71,25 @@ async function main(args: string[]): Promise<number> {
   const made = await scaffold({ folder, framework, id, name, starter })
   console.log(
     `Made ${made.name} in ${folder}. Next, cd into it and run pnpm install, pnpm test and pnpm ` +
-      'build, then load its dist folder in Bifrost Dev with Developer mode on.',
+      'build, then load its dist folder in Bifrost with Developer mode on.',
+  )
+  console.log(
+    'After that, pnpm dev builds it again each time you save, and pnpm exec bifrost-module ' +
+      'inspect guide lists the guides.',
   )
   // The release workflow installs with --frozen-lockfile, so the lockfile has to go up too.
   console.log(
     'Once pnpm install has run, commit pnpm-lock.yaml too, as the release workflow installs ' +
       'from it.',
   )
+  // GitHub says nothing about a workflow further down, so a version tag would just do nothing.
+  const outer = outerRepo(made.folder)
+  if (outer !== null) {
+    console.log(
+      `This folder is inside the Git repo at ${outer}, and GitHub only runs the workflows at the ` +
+        'top of a repo. So give the module a repo of its own before you release it.',
+    )
+  }
   return 0
 }
 

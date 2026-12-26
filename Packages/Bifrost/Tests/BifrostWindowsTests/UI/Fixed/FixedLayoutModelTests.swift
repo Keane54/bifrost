@@ -1,5 +1,6 @@
 // The Fixed layout's model: the picked session, the tabs in the middle, the right column's fold
 // and where each window action goes while the model is the layout's router.
+import BifrostChatTestSupport
 import BifrostFoundation
 import BifrostLayout
 import BifrostSessions

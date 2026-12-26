@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -76,12 +75,15 @@ struct ThrowawayRepo {
         try git("update-ref", "refs/remotes/origin/\(branch)", commit)
     }
 
-    func read(since: Date, emails: [String] = []) async throws -> RepoWork {
-        let git = WorkGit(
+    var workGit: WorkGit {
+        WorkGit(
             path: testGit, environment: Self.environment, skipRoots: SkipRoots([]),
             runner: ProcessRunner())
-        return try #require(
-            await git.read(DailyRepo(path: path), since: since, emails: emails))
+    }
+
+    func read(since: Date, emails: [String] = []) async throws -> RepoWork {
+        try #require(
+            await workGit.read(DailyRepo(path: path), since: since, emails: emails))
     }
 }
 

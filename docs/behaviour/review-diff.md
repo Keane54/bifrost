@@ -47,8 +47,8 @@ that's new and is one of the two, has no lines to show for it, so that's a fact 
 A PR whose whole diff is over the limit, or takes too long, is read some files at a time, with the
 same answer. If Git takes too long over one file, that one is in the list without its changes and
 `unread` names it, in Since your review too. It's tried again when you open it, and only that file
-then has an error. All of this has three minutes, and what's left after that waits until it's opened
-too.
+then has an error. Reading a comparison has three minutes in all, with Since your review the same as
+without, and what's left after that waits until it's opened too.
 
 Two files whose names differ only in how an accent is stored are the same name to Bifrost and two to
 Git. It's rare, and one would be shown as the other, so Bifrost says it can't compare that PR. A
@@ -107,17 +107,21 @@ about but not what the target was then, so Bifrost works that out from the last 
 the target has only moved on since then, and the merge bases are the same with the target of that
 poll as with the one of now, they were the same at your review too. They're then saved with it, and
 the commit is kept. Otherwise it's saved without them and can't be compared: when Bifrost wasn't
-running, when the target was rewritten, renamed or took part of the PR in between, or when the
-repository has no clone. A second review of the same commit is a review like any other, with a base
-of its own, because the target can have changed between the two. Bifrost knows its own reviews in
-the poll by the time GitHub gave them.
+running, when it had never seen the PR because nobody asked you to review it, or when the target was
+rewritten, renamed or took part of the PR in between. With no clone yet, or when it can't fetch, the
+target of that poll waits, and each poll tries again until the PR closes or Bifrost quits. A second
+review of the same commit is a review like any other, with a base of its own, because the target can
+have changed between the two. Bifrost knows its own reviews in the poll by the time GitHub gave
+them.
 
 GitHub also makes a review for each reply, with no text of its own and sometimes on a newer commit.
 You haven't reviewed that commit by saying thanks, so a reply doesn't count (`ReviewAnswer.isReply`,
-which the agent's round goes by as well). A poll only has your newest review of each PR, reply or
-not. When that one is new to Bifrost, it reads your last 20 and takes the newest you wrote. If they
-can't be read, or one may be a reply but not all its comments came, nobody can say which it is.
-Bifrost then can't compare until it's known (`unreadReview`), as that shows you more.
+which Huginn's round goes by as well). A poll only has your newest review of each PR, reply or
+not. When that one is new to Bifrost, it reads your last 100, which is all GitHub gives at once, and
+takes the newest you wrote. With only replies in there the review it knows still counts, as long as
+nothing between the two is unread. If they can't be read, or one may be a reply but not all its
+comments came, nobody can say which it is. Bifrost then can't compare until it's known
+(`unreadReview`), as that shows you more.
 
 A single comment on github.com is filed as a review of the newest commit too. One remark doesn't
 mean you've looked at the rest of a push, so a comment with no text and just one line comment

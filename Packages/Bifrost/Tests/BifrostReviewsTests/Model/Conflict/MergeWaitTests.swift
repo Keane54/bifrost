@@ -1,6 +1,6 @@
 // Whether a resolved merge may go by itself (docs/behaviour/reviews.md, "Pushing a resolved
 // merge"). What's read from git is in ConflictMergeTests, and the whole of it in
-// ConflictRoundTests.
+// ConflictRoundJourneyTests.
 import BifrostReviewsTestSupport
 import BifrostTestSupport
 import Foundation
@@ -30,18 +30,37 @@ struct MergeWaitTests {
             ("baseRefName", "release"), ("mergeable", "MERGEABLE"),
         ] as [(String, Any)] {
             let fields: [String: Any] = ["mergeable": "CONFLICTING"]
-            #expect(try wait(fields.merging([field: value]) { $1 }) == .changed, "\(field)")
+            try expectEqual(wait(fields.merging([field: value]) { $1 }), .changed, "\(field)")
         }
         let conflict: [String: Any] = ["mergeable": "CONFLICTING"]
-        #expect(try wait(conflict.merging(["stack": ["baseRefName": "b"]]) { $1 }) == .stack)
-        #expect(try wait(conflict, by: ["user-b", "user-c"]) == .approved(["user-b", "user-c"]))
-        #expect(
-            MergeWait.approved(["user-b", "user-c"]).message
-                == "Not pushed yet. user-b and user-c approved this pull request, and a push may "
-                + "dismiss that.")
-        #expect(
-            MergeWait.oneSided(OneSided(path: "a.txt", target: nil)).message
-                == "Not pushed yet. a.txt is exactly as it was on your branch.")
+        try expectEqual(wait(conflict.merging(["stack": ["baseRefName": "b"]]) { $1 }), .stack)
+        try expectEqual(wait(conflict, by: ["user-b", "user-c"]), .approved(["user-b", "user-c"]))
+    }
+
+    // The tip of the row says what the merge waits for.
+    @Test func eachWaitHasItsText() {
+        let texts: [(MergeWait, String)] = [
+            (
+                .oneSided(OneSided(path: "a.txt", target: nil)),
+                "a.txt is exactly as it was on your branch."
+            ),
+            (
+                .oneSided(OneSided(path: "a.txt", target: "main")),
+                "a.txt is exactly as it was in main."
+            ),
+            (
+                .approved(["user-b", "user-c"]),
+                "user-b and user-c approved this pull request, and a push may dismiss that."
+            ),
+            (.stack, "This pull request is in a stack."),
+            (.noMerges, "This branch doesn't take merge commits."),
+            (.submission, "You have a submission that isn't finished."),
+            (.changed, "The pull request has changed since the conflicts were resolved."),
+            (.notRead, "Bifrost couldn't check whether it can go."),
+        ]
+        for (wait, text) in texts {
+            expectEqual(wait.message, "Not pushed yet. " + text, "\(wait)")
+        }
     }
 
     // Only a clear no from GitHub means that the branch takes merges.
@@ -51,7 +70,7 @@ struct MergeWaitTests {
         #expect(try read(branch, rule: ["requiresLinearHistory": false]).takesMerges)
         let linear = try read(branch, rule: ["requiresLinearHistory": true])
         #expect(!linear.takesMerges)
-        #expect(MergeWait.of(linear, head: try Rows.commit("a"), target: "main") == .noMerges)
+        expectEqual(MergeWait.of(linear, head: try Rows.commit("a"), target: "main"), .noMerges)
         #expect(throws: GitHubError.self) { try read(branch, rule: nil) }
         #expect(throws: GitHubError.self) { try read(branch, rule: ["other": 1]) }
     }

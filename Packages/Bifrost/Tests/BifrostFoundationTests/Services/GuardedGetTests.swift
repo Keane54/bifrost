@@ -1,6 +1,7 @@
 // The shared rules of the network reads (GuardedGet). Safety: each session of these tests has the
 // stub below as its first protocol, so no request reaches the network, and the sandbox of the
 // tests refuses each outbound connection.
+import BifrostTestSupport
 import Foundation
 import Synchronization
 import Testing
@@ -197,8 +198,8 @@ struct GuardedGetTests {
     @Test func aGoodAnswerComesBackWithItsStatus() async {
         let body = Data("{}".utf8)
         let answer = await get(.answer(status: 200, headers: [:], body: body))
-        #expect(answer == GuardedGet.Answer(status: 200, body: body, tooLarge: false))
-        #expect(answer?.isSuccess == true)
+        expectEqual(answer, GuardedGet.Answer(status: 200, body: body, tooLarge: false))
+        expectEqual(answer?.isSuccess, true)
     }
 
     // The server sends the whole answer at once, but the caller only gets its turn after the time
@@ -216,27 +217,28 @@ struct GuardedGetTests {
             }
         }
         let answer = await LateReader().get(timeout: .seconds(2))
-        #expect(answer == GuardedGet.Answer(status: 200, body: body, tooLarge: false))
+        expectEqual(answer, GuardedGet.Answer(status: 200, body: body, tooLarge: false))
     }
 
     @Test func aStatusThatIsNot2xxComesBackAsNoSuccess() async {
         let answer = await get(.answer(status: 404, headers: [:], body: Data("x".utf8)))
-        #expect(answer?.status == 404)
-        #expect(answer?.isSuccess == false)
+        expectEqual(answer?.status, 404)
+        expectEqual(answer?.isSuccess, false)
     }
 
     @Test func aRedirectIsRefused() async {
         let answer = await get(.redirect(to: otherURL))
         #expect(answer?.isSuccess != true)
         // The helper never asks the second URL.
-        #expect(StubProtocol.seen.map(\.url) == [pageURL.absoluteString])
+        expectEqual(StubProtocol.seen.map(\.url), [pageURL.absoluteString])
     }
 
     // A redirect over HTTPS to a listed host is followed, and the answer is the one from there.
     @Test func redirectsWithinTheHostsAreFollowed() async {
         let answer = await follow([pageURL.absoluteString: fileURL])
-        #expect(answer == GuardedGet.Answer(status: 200, body: Data("other".utf8), tooLarge: false))
-        #expect(StubProtocol.seen.map(\.url) == [pageURL.absoluteString, fileURL])
+        expectEqual(
+            answer, GuardedGet.Answer(status: 200, body: Data("other".utf8), tooLarge: false))
+        expectEqual(StubProtocol.seen.map(\.url), [pageURL.absoluteString, fileURL])
     }
 
     // Plain HTTP, a host that isn't listed and a listed host on a port of its own each end the
@@ -248,8 +250,8 @@ struct GuardedGetTests {
         ]
         for target in targets {
             let answer = await follow([pageURL.absoluteString: target])
-            #expect(answer?.status == 302, "\(target)")
-            #expect(StubProtocol.seen.map(\.url) == [pageURL.absoluteString], "\(target)")
+            expectEqual(answer?.status, 302, "\(target)")
+            expectEqual(StubProtocol.seen.map(\.url), [pageURL.absoluteString], "\(target)")
         }
     }
 
@@ -259,8 +261,8 @@ struct GuardedGetTests {
         var hops = [pageURL.absoluteString: chain[0]]
         for (from, to) in zip(chain, chain.dropFirst()) { hops[from] = to }
         let answer = await follow(hops)
-        #expect(answer?.status == 302)
-        #expect(StubProtocol.seen.map(\.url) == [pageURL.absoluteString] + chain.prefix(3))
+        expectEqual(answer?.status, 302)
+        expectEqual(StubProtocol.seen.map(\.url), [pageURL.absoluteString] + chain.prefix(3))
     }
 
     @Test func aFetchErrorIsNoAnswer() async {
@@ -288,31 +290,31 @@ struct GuardedGetTests {
     // Headers and then no body: the limit ends the read, and the caller keeps the status.
     @Test func aBodyThatStallsGivesTheStatusAndNoBodyAtTheLimit() async {
         let answer = await get(.stalledBody(status: 200), timeout: .seconds(2))
-        #expect(answer == GuardedGet.Answer(status: 200, body: nil, tooLarge: false))
+        expectEqual(answer, GuardedGet.Answer(status: 200, body: nil, tooLarge: false))
     }
 
     // A failed read of the body gives no body, so the caller keeps the status it already has.
     @Test func aFailedReadOfTheBodyGivesNoBody() async {
         let answer = await get(.brokenBody(status: 200))
-        #expect(answer == GuardedGet.Answer(status: 200, body: nil, tooLarge: false))
+        expectEqual(answer, GuardedGet.Answer(status: 200, body: nil, tooLarge: false))
     }
 
     @Test func theBodyIsReadUpToOneByteOverTheCap() async {
         let atCap = Data(repeating: UInt8(ascii: "a"), count: cap)
         let first = await get(.answer(status: 200, headers: [:], body: atCap))
-        #expect(first?.body?.count == cap)
-        #expect(first?.tooLarge == false)
+        expectEqual(first?.body?.count, cap)
+        expectEqual(first?.tooLarge, false)
         let over = Data(repeating: UInt8(ascii: "a"), count: cap * 3)
         let second = await get(.answer(status: 200, headers: [:], body: over))
-        #expect(second?.body?.count == cap + 1)
-        #expect(second?.tooLarge == true)
+        expectEqual(second?.body?.count, cap + 1)
+        expectEqual(second?.tooLarge, true)
     }
 
     @Test func aLengthOverTheCapInTheHeaderStopsTheRead() async {
         let header = ["Content-Length": "\(cap + 1)"]
         let answer = await get(.answer(status: 200, headers: header, body: Data("{}".utf8)))
-        #expect(answer?.tooLarge == true)
-        #expect(answer?.body?.isEmpty == true)
+        expectEqual(answer?.tooLarge, true)
+        expectEqual(answer?.body?.isEmpty, true)
     }
 
     // The configuration of the test has one cookie store that accepts each cookie and holds a
@@ -340,11 +342,11 @@ struct GuardedGetTests {
             _ = await helper.get(pageURL, headers: [:], timeout: .seconds(5), maxBytes: cap)
         }
         #expect(configuration.httpCookieStorage == nil)
-        #expect(configuration.httpCookieAcceptPolicy == .never)
+        expectEqual(configuration.httpCookieAcceptPolicy, .never)
         #expect(!configuration.httpShouldSetCookies)
         #expect(configuration.urlCache == nil)
         #expect(configuration.urlCredentialStorage == nil)
-        #expect(StubProtocol.seen.count == 2)
+        expectEqual(StubProtocol.seen.count, 2)
         #expect(StubProtocol.seen.allSatisfy { $0.headers["Cookie"] == nil && !$0.handlesCookies })
     }
 
@@ -353,9 +355,9 @@ struct GuardedGetTests {
         StubProtocol.reset(.answer(status: 200, headers: [:], body: Data("{}".utf8)))
         _ = await GuardedGet { configuration }.get(
             pageURL, headers: [:], timeout: .seconds(7), maxBytes: cap)
-        #expect(StubProtocol.seen.map(\.timeout) == [7])
-        #expect(configuration.timeoutIntervalForRequest == 7)
-        #expect(configuration.timeoutIntervalForResource == 7)
+        expectEqual(StubProtocol.seen.map(\.timeout), [7])
+        expectEqual(configuration.timeoutIntervalForRequest, 7)
+        expectEqual(configuration.timeoutIntervalForResource, 7)
     }
 
     @Test func theRequestIsAGetWithTheHeadersAndNothingElse() async throws {
@@ -363,10 +365,10 @@ struct GuardedGetTests {
             .answer(status: 200, headers: [:], body: Data("{}".utf8)),
             headers: ["Accept": "application/json", "X-Test": "1"])
         let seen = try #require(StubProtocol.seen.first)
-        #expect(seen.method == "GET")
-        #expect(seen.headers["Accept"] == "application/json")
-        #expect(seen.headers["X-Test"] == "1")
-        #expect(seen.headers["User-Agent"] == "Bifrost")
+        expectEqual(seen.method, "GET")
+        expectEqual(seen.headers["Accept"], "application/json")
+        expectEqual(seen.headers["X-Test"], "1")
+        expectEqual(seen.headers["User-Agent"], "Bifrost")
         #expect(seen.headers["Authorization"] == nil)
         #expect(seen.headers["Cookie"] == nil)
     }
@@ -374,10 +376,10 @@ struct GuardedGetTests {
     @Test func aHeadRequestGivesTheStatusOfEachAnswer() async throws {
         StubProtocol.reset(.answer(status: 404, headers: [:], body: Data("x".utf8)))
         let answer = await GuardedGet(configuration: stubbed).head(pageURL, timeout: .seconds(5))
-        #expect(answer == .status(404))
+        expectEqual(answer, .status(404))
         let seen = try #require(StubProtocol.seen.first)
-        #expect(seen.method == "HEAD")
-        #expect(seen.headers["User-Agent"] == "Bifrost")
+        expectEqual(seen.method, "HEAD")
+        expectEqual(seen.headers["User-Agent"], "Bifrost")
         #expect(seen.headers["Authorization"] == nil)
         #expect(seen.headers["Cookie"] == nil)
     }
@@ -385,8 +387,27 @@ struct GuardedGetTests {
     @Test func aHeadRequestRefusesARedirect() async {
         StubProtocol.reset(.redirect(to: otherURL))
         let answer = await GuardedGet(configuration: stubbed).head(pageURL, timeout: .seconds(5))
-        #expect(answer == .status(302))
-        #expect(StubProtocol.seen.map(\.url) == [pageURL.absoluteString])
+        expectEqual(answer, .status(302))
+        expectEqual(StubProtocol.seen.map(\.url), [pageURL.absoluteString])
+    }
+
+    // The response time check asks two hosts once a minute for as long as its panel is open, so
+    // nothing of a request may stay behind.
+    @MainActor @Test func aHeadRequestLeavesNothingBehind() async {
+        final class Held { weak var delegate: RedirectRefusal? }
+        StubProtocol.reset(.answer(status: 200, headers: [:], body: Data("x".utf8)))
+        let helper = GuardedGet(configuration: stubbed)
+        var held: [Held] = []
+        for _ in 0..<20 {
+            let one = Held()
+            let delegate = RedirectRefusal()
+            one.delegate = delegate
+            held.append(one)
+            _ = await helper.head(pageURL, timeout: .seconds(5), delegate: delegate)
+        }
+        // A session lets go of its delegate on its own queue, a moment after the invalidation.
+        await waitUntil { held.allSatisfy { $0.delegate == nil } }
+        expectEqual(held.count { $0.delegate != nil }, 0)
     }
 
     // A form POST: the form is the body, percent-encoded down to the unreserved characters, with
@@ -397,25 +418,25 @@ struct GuardedGetTests {
         let answer = await GuardedGet(configuration: stubbed).post(
             pageURL, form: form, headers: ["Authorization": "Bearer test"],
             timeout: .seconds(5), maxBytes: cap)
-        #expect(answer == GuardedGet.Answer(status: 200, body: Data("{}".utf8), tooLarge: false))
+        expectEqual(answer, GuardedGet.Answer(status: 200, body: Data("{}".utf8), tooLarge: false))
         let seen = try #require(StubProtocol.seen.first)
-        #expect(seen.method == "POST")
-        #expect(seen.headers["Content-Type"] == "application/x-www-form-urlencoded")
-        #expect(seen.headers["Authorization"] == "Bearer test")
-        #expect(seen.headers["User-Agent"] == "Bifrost")
+        expectEqual(seen.method, "POST")
+        expectEqual(seen.headers["Content-Type"], "application/x-www-form-urlencoded")
+        expectEqual(seen.headers["Authorization"], "Bearer test")
+        expectEqual(seen.headers["User-Agent"], "Bifrost")
         #expect(seen.headers["Cookie"] == nil)
-        #expect(
-            String(decoding: seen.body, as: UTF8.self)
-                == "a=b%20c%2Bd&redirect_uri=bifrost-dev%3A%2F%2Fslack-auth&e=")
-        #expect(seen.url == pageURL.absoluteString)
+        expectEqual(
+            String(decoding: seen.body, as: UTF8.self),
+            "a=b%20c%2Bd&redirect_uri=bifrost-dev%3A%2F%2Fslack-auth&e=")
+        expectEqual(seen.url, pageURL.absoluteString)
     }
 
     @Test func aPostRefusesARedirect() async {
         StubProtocol.reset(.redirect(to: otherURL))
         let answer = await GuardedGet(configuration: stubbed).post(
             pageURL, form: [("a", "b")], headers: [:], timeout: .seconds(5), maxBytes: cap)
-        #expect(answer?.status == 302)
-        #expect(StubProtocol.seen.map(\.url) == [pageURL.absoluteString])
+        expectEqual(answer?.status, 302)
+        expectEqual(StubProtocol.seen.map(\.url), [pageURL.absoluteString])
     }
 
     // A Retry-After of whole seconds from 0 to 86,400 comes back with the answer, and the date
@@ -428,16 +449,16 @@ struct GuardedGetTests {
         for (header, wait) in cases {
             let headers = header.map { ["Retry-After": $0] } ?? [:]
             let answer = await get(.answer(status: 429, headers: headers, body: Data()))
-            #expect(answer?.status == 429)
-            #expect(answer?.retryAfter == wait, "\(header ?? "none")")
+            expectEqual(answer?.status, 429)
+            expectEqual(answer?.retryAfter, wait, "\(header ?? "none")")
         }
     }
 
     @Test func aHeadRequestTellsATimeoutFromAFailure() async {
         StubProtocol.reset(.failure)
         let helper = GuardedGet(configuration: stubbed)
-        #expect(await helper.head(pageURL, timeout: .seconds(5)) == .failed)
+        await expectEqual(helper.head(pageURL, timeout: .seconds(5)), .failed)
         StubProtocol.reset(.silent)
-        #expect(await helper.head(pageURL, timeout: .milliseconds(200)) == .timedOut)
+        await expectEqual(helper.head(pageURL, timeout: .milliseconds(200)), .timedOut)
     }
 }

@@ -2,7 +2,6 @@
 // is on GitHub, why it stands still, and what's in it. The sheet, the pull request's row and the
 // button take their words from here, so they never say two things.
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 
 extension SubmissionCount {

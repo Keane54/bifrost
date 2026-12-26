@@ -87,7 +87,7 @@ struct SizeSyncTests {
         #expect(size.waitsForPanel)
         size.setPanel(panelPixels, fit: A, screen: smallScreen, attached: false, now: at(1000))
         #expect(!size.waitsForPanel)
-        #expect(size.openSize == A)
+        expectEqual(size.openSize, A)
 
         // A hidden window does not wait for a panel.
         var hidden = SizeSync()
@@ -95,25 +95,46 @@ struct SizeSyncTests {
         #expect(!hidden.waitsForPanel)
     }
 
+    // Somebody typed in a terminal on the same session, so the focused window follows that size,
+    // with a cover when it zooms. The next use of the window takes the size back. A use of a
+    // window with its own size, or of one that isn't focused, does nothing.
+    @Test func aUseOfAFocusedWindowTakesTheSizeBack() {
+        var size = attachedFocused()
+        size.used(attached: true, now: at(3000))
+        #expect(size.takeEffects().isEmpty)
+        size.setSessionSize(B, attached: true, now: at(3000))
+        size.setPanel(panelPixels, fit: A, screen: largeScreen, attached: true, now: at(3000))
+        expectEqual(
+            size.takeEffects(), [.resizeTerminal(B), .scale(0.5, blocksPointer: true)])
+        size.used(attached: true, now: at(4000))
+        let back = size.takeEffects()
+        expectEqual(back.terminalResizes, [A])
+        #expect(back.contains(.send(A, bump: SizeRule.bump(A))))
+
+        var other = attachedUnfocused()
+        other.used(attached: true, now: at(3000))
+        #expect(other.takeEffects().isEmpty)
+    }
+
     @Test func aWindowThatIsNotFocusedReadsTheSessionSizeOnce() {
         var size = shown(shownView)
         #expect(size.needsSessionSize)
         size.sessionRead(C)
         #expect(!size.needsSessionSize)
-        #expect(size.openSize == C)
+        expectEqual(size.openSize, C)
         size.open(at: C, now: at(1200))
-        #expect(size.takeEffects().terminalResizes.last == C)
+        expectEqual(size.takeEffects().terminalResizes.last, C)
 
         // A session size that comes during the read is newer than the read.
         var newer = shown(shownView)
         newer.setSessionSize(B, attached: false, now: at(1100))
         newer.sessionRead(C)
-        #expect(newer.openSize == B)
+        expectEqual(newer.openSize, B)
 
         // A failed read gives no size, so the window opens at the fit.
         var failed = shown(shownView)
         failed.sessionRead(nil)
-        #expect(failed.openSize == A)
+        expectEqual(failed.openSize, A)
         // The window reads the size one time only.
         #expect(!failed.needsSessionSize)
 
@@ -127,9 +148,9 @@ struct SizeSyncTests {
     @Test func aFocusedWindowOpensAtTheFit() {
         var size = shown(focusedView)
         let start = size.takeEffects()
-        #expect(start.terminalResizes.last == A)
+        expectEqual(start.terminalResizes.last, A)
         #expect(start.contains(.focusTerminal))
-        #expect(size.openSize == A)
+        expectEqual(size.openSize, A)
 
         // The open sent the fit, so the focus gain sends no resize.
         size.open(at: A, now: at(1000))
@@ -142,7 +163,7 @@ struct SizeSyncTests {
         var size = shown(focusedView)
         _ = size.takeEffects()
         size.setPanel(panelPixels, fit: B, screen: smallScreen, attached: false, now: at(1100))
-        #expect(size.takeEffects() == [.resizeTerminal(B)])
+        expectEqual(size.takeEffects(), [.resizeTerminal(B)])
     }
 
     // Each change of the fit gives a send. The sender keeps only the last one (SizeSenderTests).
@@ -153,8 +174,8 @@ struct SizeSyncTests {
         size.setPanel(panelPixels, fit: C, screen: smallScreen, attached: true, now: at(2050))
         size.setPanel(panelPixels, fit: last, screen: smallScreen, attached: true, now: at(2100))
         let burst = size.takeEffects()
-        #expect(burst.terminalResizes == [B, C, last])
-        #expect(burst.sends == [B, C, last])
+        expectEqual(burst.terminalResizes, [B, C, last])
+        expectEqual(burst.sends, [B, C, last])
     }
 
     @Test func aFocusGainSendsTheBumpThenTheFit() {
@@ -162,11 +183,11 @@ struct SizeSyncTests {
         size.setView(shownView, focusGained: false, attached: true, now: at(1100))
         // Another client gives the session the size B.
         size.setSessionSize(B, attached: true, now: at(5000))
-        #expect(size.takeEffects() == [.resizeTerminal(B)])
+        expectEqual(size.takeEffects(), [.resizeTerminal(B)])
 
         size.setView(focusedView, focusGained: true, attached: true, now: at(5000))
         let gain = size.takeEffects()
-        #expect(gain.terminalResizes == [A])
+        expectEqual(gain.terminalResizes, [A])
         #expect(gain.contains(.send(A, bump: SizeRule.bump(A))))
 
         // The time of setView counts. Within 500 ms of a send, a different session size is an
@@ -186,16 +207,16 @@ struct SizeSyncTests {
         size.setSessionSize(B, attached: true, now: at(5400))
         #expect(size.takeEffects().isEmpty)
         size.setSessionSize(B, attached: true, now: at(5600))
-        #expect(size.takeEffects() == [.resizeTerminal(B)])
+        expectEqual(size.takeEffects(), [.resizeTerminal(B)])
     }
 
     @Test func aWindowThatIsNotFocusedFollowsTheSessionSizeAndZooms() {
         var size = attachedUnfocused()
         size.setSessionSize(C, attached: true, now: at(2000))
-        #expect(size.takeEffects() == [.resizeTerminal(C)])
+        expectEqual(size.takeEffects(), [.resizeTerminal(C)])
 
         size.setPanel(panelPixels, fit: A, screen: largeScreen, attached: true, now: at(2100))
-        #expect(size.takeEffects() == [.scale(0.5, blocksPointer: true)])
+        expectEqual(size.takeEffects(), [.scale(0.5, blocksPointer: true)])
 
         // The focused window takes the keys, so the pointer blocker goes.
         size.setView(focusedView, focusGained: true, attached: true, now: at(2200))
@@ -212,7 +233,7 @@ struct SizeSyncTests {
             CGSize(width: 4000, height: 3000), fit: A, screen: largeScreen, attached: true,
             now: at(2200))
         effects += size.takeEffects()
-        #expect(effects.scales == [0.5, 1])
+        expectEqual(effects.scales, [0.5, 1])
         #expect(effects.contains(.scale(1, blocksPointer: false)))
     }
 
@@ -226,7 +247,7 @@ struct SizeSyncTests {
         size.setSessionSize(B, attached: true, now: at(5400))
         #expect(size.takeEffects().isEmpty)
         size.setSessionSize(C, attached: true, now: at(5600))
-        #expect(size.takeEffects() == [.resizeTerminal(C)])
+        expectEqual(size.takeEffects(), [.resizeTerminal(C)])
     }
 
     // A reattach opens at the size that the terminal has now.
@@ -234,18 +255,18 @@ struct SizeSyncTests {
         var size = attachedUnfocused()
         size.setSessionSize(C, attached: true, now: at(2000))
         _ = size.takeEffects()
-        #expect(size.terminal == C)
+        expectEqual(size.terminal, C)
         size.open(at: size.terminal, now: at(2100))
         #expect(size.takeEffects().isEmpty)
         // The new size of the session counts after the open.
         size.setSessionSize(B, attached: true, now: at(2700))
-        #expect(size.takeEffects() == [.resizeTerminal(B)])
+        expectEqual(size.takeEffects(), [.resizeTerminal(B)])
     }
 
     // TerminalSize.isValid: a size of 0 or above 1000 is no size.
     @Test func aBadSizeIsNoSize() {
         let size = shown(focusedView, fit: TerminalSize(cols: 1001, rows: 30))
-        #expect(size.openSize == SizeRule.defaultTerm)
+        expectEqual(size.openSize, SizeRule.defaultTerm)
 
         var unfocused = attachedUnfocused()
         unfocused.setSessionSize(TerminalSize(cols: 0, rows: 20), attached: true, now: at(2000))
@@ -254,7 +275,7 @@ struct SizeSyncTests {
 
         var read = shown(shownView)
         read.sessionRead(TerminalSize(cols: 1001, rows: 20))
-        #expect(read.openSize == A)
+        expectEqual(read.openSize, A)
     }
 }
 
@@ -300,8 +321,8 @@ struct SizeSenderTests {
         await clock.waitForSleepers(1)
         clock.advance(by: .milliseconds(59))
         // The gap still sleeps, so the fit did not go.
-        #expect(clock.sleeperCount == 1)
-        #expect(sent.sizes == [SizeRule.bump(A)])
+        expectEqual(clock.sleeperCount, 1)
+        expectEqual(sent.sizes, [SizeRule.bump(A)])
         clock.advance(by: .milliseconds(1))
         await waitUntil { sent.sizes == [SizeRule.bump(A), A] }
     }
@@ -335,7 +356,7 @@ struct SizeSenderTests {
         await clock.waitForSleepers(1)
         clock.advance(by: SizeRule.bumpGap)
         await sender.task?.value
-        #expect(sent.sizes == [SizeRule.bump(A)])
+        expectEqual(sent.sizes, [SizeRule.bump(A)])
     }
 
     @Test func aStopSendsNothing() async {
@@ -358,6 +379,6 @@ struct SizeSenderTests {
         sender.stop()
         clock.advance(by: .seconds(1))
         await gap?.value
-        #expect(sent.sizes == [SizeRule.bump(A)])
+        expectEqual(sent.sizes, [SizeRule.bump(A)])
     }
 }

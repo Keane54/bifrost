@@ -56,8 +56,8 @@ struct FailedChecksQueryTests {
     @Test func onlyAWholeAnswerSaysThatTheyAreOptional() throws {
         let optional = Self.check(1, required: false)
         let passed = Self.check(2, "SUCCESS", required: true)
-        #expect(try said(Self.pull([optional, passed])) == true)
-        #expect(try said(Self.pull([optional, Self.check(3, required: true)])) == false)
+        try expectEqual(said(Self.pull([optional, passed])), true)
+        try expectEqual(said(Self.pull([optional, Self.check(3, required: true)])), false)
         // One it doesn't say it of, a list that goes on, another commit, or nothing that failed.
         #expect(try said(Self.pull([optional, Self.check(3, required: nil)])) == nil)
         #expect(try said(Self.pull([optional], more: true)) == nil)
@@ -66,15 +66,15 @@ struct FailedChecksQueryTests {
         #expect(try said(Self.pull([optional], state: "PENDING")) == nil)
         #expect(try said(.null) == nil)
         // A required one is enough, also in a list that goes on.
-        #expect(try said(Self.pull([Self.check(3, required: true)], more: true)) == false)
-        #expect(
-            try said(
+        try expectEqual(said(Self.pull([Self.check(3, required: true)], more: true)), false)
+        try expectEqual(
+            said(
                 Self.pull([
                     [
                         "__typename": "StatusContext", "context": "ci", "state": "ERROR",
                         "isRequired": false,
                     ]
-                ])) == true)
+                ])), true)
     }
 
     // The names and numbers go as variables, and it's a read.
@@ -84,7 +84,7 @@ struct FailedChecksQueryTests {
         }
         let query = FailedChecksQuery.query(prs)
         #expect(query.isRead && !query.text.contains("owner-a") && !query.text.contains("101"))
-        #expect(query.variables["owner1"] == .string("owner-c"))
+        expectEqual(query.variables["owner1"], .string("owner-c"))
         #expect(query.variables["number1"] == .int(7) && query.variables.count == 6)
         #expect(query.text.contains("isRequired(pullRequestNumber: $number1)"))
     }

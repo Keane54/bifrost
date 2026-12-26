@@ -1,6 +1,6 @@
 // The labels of the rows of Settings > Pull requests (docs/behaviour/reviews.md, "Settings > Pull
 // requests"). This list is the one source of the labels: each row shows its label, and the search
-// finds a row only by its label.
+// finds a row by it, as well as by the hint and the other words in SettingsRowText.
 import BifrostDailyUpdate
 
 // The rows of Settings > Pull requests, in the order of the rows in the section. The raw value is
@@ -12,7 +12,7 @@ package enum ReviewsSettingsRow: String, Sendable, CaseIterable {
     case autoFix = "Address comments on my PRs automatically"
     case resolveConflicts = "Resolve merge conflicts automatically"
     case pushMerges = "Push resolved merges automatically"
-    case fixCI = "Fix failing CI automatically"
+    case fixCI = "Fix failed checks automatically"
     case signedCommits = "Sign commits through GitHub"
     case aiCoAuthor = "Add an AI co-author line to commits"
     case teamRequests = "Show team requests"
@@ -22,8 +22,9 @@ package enum ReviewsSettingsRow: String, Sendable, CaseIterable {
     case requestModel = "Model for request sessions"
     case reviewModel = "Model for review sessions"
     case ticketEdits = "Ticket edits"
-    case folders = "Folders the agent can read"
+    case folders = "Folders Huginn can read"
     case ignore = "Repositories to ignore"
+    case identity = "Git identity"
     case savedCopies = "Saved copies"
     case removeClones = "Remove all copies"
 

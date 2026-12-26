@@ -128,15 +128,16 @@ struct SessionActionsTests {
         #expect(!c.anyEnded)
         let entry = try #require(home.agents.first)
         #expect(entry.sessionId == newId && entry.id == "5b0e0001")
-        #expect(entry.cwd == home.realPath("alpha"))
+        expectEqual(entry.cwd, home.realPath("alpha"))
         await c.deps.show(home.agents)
-        #expect(await c.result(of: job) == .success(.created(sessionId: newId)))
-        #expect(
-            home.calls == [
+        await expectEqual(c.result(of: job), .success(.created(sessionId: newId)))
+        expectEqual(
+            home.calls,
+            [
                 "--bg --settings \(settings) --model haiku --name bifrost-test-n Reply"
             ])
-        #expect(c.deps.row(newId)?.kind == .owned)
-        #expect(await c.started() == [newId])
+        expectEqual(c.deps.row(newId)?.kind, .owned)
+        await expectEqual(c.started(), [newId])
     }
 
     // A session that the fake started stops with its short ID, and its process ends.
@@ -148,7 +149,7 @@ struct SessionActionsTests {
         let create = c.start(.create(try newSession(cwd: folder)))
         await c.waitForSleepers(1)
         await c.deps.show(home.agents)
-        #expect(await c.result(of: create) == .success(.created(sessionId: newId)))
+        await expectEqual(c.result(of: create), .success(.created(sessionId: newId)))
         let pid = try #require(home.agents.first?.pid)
         #expect(SystemSignals().isAlive(pid))
         let stop = c.start(.stop(newId))
@@ -156,11 +157,11 @@ struct SessionActionsTests {
         // The list of the fake no longer has the session, so the row parks at the next sample,
         // and then Stop ends.
         await c.deps.show(home.agents)
-        #expect(await c.result(of: stop) == .success(.done))
-        #expect(c.deps.row(newId)?.state == .parked)
-        #expect(home.calls.last == "stop 5b0e0001")
+        await expectEqual(c.result(of: stop), .success(.done))
+        expectEqual(c.deps.row(newId)?.state, .parked)
+        expectEqual(home.calls.last, "stop 5b0e0001")
         #expect(home.agents.isEmpty)
-        #expect(await c.store()?.lastActive.contains(newId) == false)
+        await expectEqual(c.store()?.lastActive.contains(newId), false)
         #expect(await waitUntil { !SystemSignals().isAlive(pid) })
     }
 
@@ -171,16 +172,16 @@ struct SessionActionsTests {
         let folder = try home.makeFolder("alpha")
         let c = await CommandHarness(
             all: [Entry.stopped(s1, cwd: folder)], claude: { _ in home.runner() })
-        #expect(c.deps.row(s1)?.state == .parked)
+        expectEqual(c.deps.row(s1)?.state, .parked)
         let job = c.start(.resume(s1))
         await c.waitForSleepers(1)
         let entry = try #require(home.agents.first)
         #expect(entry.sessionId == s1 && entry.id == "f3a9c2d1" && entry.isBackground)
-        #expect(entry.cwd == home.realPath("alpha"))
+        expectEqual(entry.cwd, home.realPath("alpha"))
         await c.deps.show(home.agents, until: CommandHarness.runs(s1))
-        #expect(await c.result(of: job) == .success(.done))
-        #expect(home.calls == ["--bg --resume \(s1)"])
-        #expect(await c.started() == [s1])
+        await expectEqual(c.result(of: job), .success(.done))
+        expectEqual(home.calls, ["--bg --resume \(s1)"])
+        await expectEqual(c.started(), [s1])
     }
 
     // Delete of a running session: claude stop, the wait for the end of the session process,
@@ -191,10 +192,10 @@ struct SessionActionsTests {
         let folder = try home.makeFolder("alpha")
         try home.setAgents([background(s1, cwd: folder)])
         let c = await CommandHarness(active: home.agents, claude: { _ in home.runner() })
-        #expect(c.deps.row(s1)?.state == .idle)
-        #expect(await c.run(.remove(s1, confirmed: true, seen: nil)) == .success(.done))
-        #expect(home.calls == ["stop f3a9c2d1", "rm f3a9c2d1"])
-        #expect(c.calls.all == [.aliveCheck(4242)])
+        expectEqual(c.deps.row(s1)?.state, .idle)
+        await expectEqual(c.run(.remove(s1, confirmed: true, seen: nil)), .success(.done))
+        expectEqual(home.calls, ["stop f3a9c2d1", "rm f3a9c2d1"])
+        expectEqual(c.calls.all, [.aliveCheck(4242)])
         #expect(c.deps.row(s1) == nil)
         #expect(c.deps.registry.forgotten.contains(s1))
         #expect(home.agents.isEmpty)
@@ -224,9 +225,9 @@ struct SessionActionsTests {
         try home.write(output, worktree + "\n")
         let c = await CommandHarness(
             all: [Entry.stopped(s1, cwd: worktree)], claude: { _ in home.runner() })
-        #expect(await c.run(.remove(s1, confirmed: true, seen: nil)) == .failure(refusal))
-        #expect(refusal.message == text)
-        #expect(home.calls == ["rm f3a9c2d1"])
+        await expectEqual(c.run(.remove(s1, confirmed: true, seen: nil)), .failure(refusal))
+        expectEqual(refusal.message, text)
+        expectEqual(home.calls, ["rm f3a9c2d1"])
         #expect(c.deps.row(s1) != nil)
         #expect(!c.actions.isRunning(s1))
     }
@@ -273,13 +274,13 @@ struct SessionActionsTests {
         // The resumed session must still run after 3 s.
         await c.waitForSleepers(1)
         c.clock.advance(by: .seconds(3))
-        #expect(await c.result(of: job) == .success(.tookControl(sessionId: s1)))
-        #expect(sent.values == [Sent(pid: terminal.pid, signal: SIGTERM)])
+        await expectEqual(c.result(of: job), .success(.tookControl(sessionId: s1)))
+        expectEqual(sent.values, [Sent(pid: terminal.pid, signal: SIGTERM)])
         #expect(other.alive)
-        #expect(home.calls == ["--bg --settings \(settings) --resume \(s1)"])
+        expectEqual(home.calls, ["--bg --settings \(settings) --resume \(s1)"])
         let resumed = try #require(home.agents.first { $0.sessionId == s1 })
         #expect(resumed.isBackground && resumed.cwd == home.realPath("alpha"))
-        #expect(await c.started() == [s1])
+        await expectEqual(c.started(), [s1])
     }
 
     // The session process of the fake removes its pid file before it ends at its limit, so a
@@ -309,17 +310,17 @@ struct SessionActionsTests {
         #expect(await waitUntil { home.text("fake-rm-waiting") != nil })
         // The time limit of the run and the limit of the Delete sleep on the clock.
         await c.waitForSleepers(2)
-        #expect(c.clock.nextDeadline == ManualClock.Instant(offset: .seconds(600)))
+        expectEqual(c.clock.nextDeadline, ManualClock.Instant(offset: .seconds(600)))
         c.clock.advance(by: .seconds(600))
-        #expect(await c.result(of: job) == .failure(.rmTooSlow))
-        #expect(
-            ActionRefusal.rmTooSlow.message
-                == "Claude Code took too long to delete this session. Check the worktree, then "
+        await expectEqual(c.result(of: job), .failure(.rmTooSlow))
+        expectEqual(
+            ActionRefusal.rmTooSlow.message,
+            "Claude Code took too long to delete this session. Check the worktree, then "
                 + "delete again.")
         // The fake ended in the trap of its SIGTERM.
-        #expect(home.text("fake-rm-signals") == "TERM\n")
+        expectEqual(home.text("fake-rm-signals"), "TERM\n")
         #expect(await waitUntil { !c.actions.isRunning(s1) })
-        #expect(home.calls == ["rm f3a9c2d1"])
+        expectEqual(home.calls, ["rm f3a9c2d1"])
         #expect(c.deps.row(s1) != nil)
     }
 }

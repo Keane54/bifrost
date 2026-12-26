@@ -34,22 +34,22 @@ private func links(
 struct UpdatesSectionTests {
     @Test func theRowsAreInOrder() async throws {
         let p = try await SettingsParts()
-        #expect(
-            await shownLabels(SectionRows(model: p.model, section: .updates))
-                == UpdatesRow.allCases.map(\.rawValue))
+        await expectEqual(
+            shownLabels(SectionRows(model: p.model, section: .updates)),
+            UpdatesRow.allCases.map(\.rawValue))
     }
 
     @Test func theDefaultLinksCheckNothing() async throws {
         let p = try await SettingsParts()
         let section = UpdatesSection(model: p.model)
-        #expect(section.checkNowReason == UpdatesRows.offReason)
+        expectEqual(section.checkNowReason, UpdatesRows.offReason)
         #expect(!section.canCheck)
-        #expect(section.versionText == "Unknown")
-        #expect(section.lastCheckText == "Not yet")
+        expectEqual(section.versionText, "Unknown")
+        expectEqual(section.lastCheckText, "Not yet")
         // A press does nothing: no check and no release notes dialog starts.
         section.checkNow()
         section.openReleaseNotes()
-        #expect(p.model.links.updates.state.phase == .off)
+        expectEqual(p.model.links.updates.state.phase, .off)
     }
 
     @Test func checkNowIsOffInADevelopmentBuildWithItsReason() async throws {
@@ -58,15 +58,15 @@ struct UpdatesSectionTests {
         let p = try await SettingsParts()
         p.model.links = SettingsLinks(updates: links(calls, state: state))
         let section = UpdatesSection(model: p.model)
-        #expect(section.checkNowReason == "This build doesn't update itself.")
+        expectEqual(section.checkNowReason, "This build doesn't update itself.")
         #expect(!section.canCheck)
         section.checkNow()
-        #expect(calls.checks == 0)
+        expectEqual(calls.checks, 0)
         // The updater runs: Check now is on, with no reason, and it starts one check.
         state.phase = .idle
         #expect(section.checkNowReason == nil)
         section.checkNow()
-        #expect(calls.checks == 1)
+        expectEqual(calls.checks, 1)
     }
 
     // An updater that runs but cannot check now shows no "does not update itself" text.
@@ -76,11 +76,11 @@ struct UpdatesSectionTests {
         let p = try await SettingsParts()
         p.model.links = SettingsLinks(updates: links(calls, state: state))
         let section = UpdatesSection(model: p.model)
-        #expect(section.checkNowReason == "Checking for updates…")
+        expectEqual(section.checkNowReason, "Checking for updates…")
         #expect(section.checkNowReason != UpdatesRows.offReason)
         #expect(!section.canCheck)
         section.checkNow()
-        #expect(calls.checks == 0)
+        expectEqual(calls.checks, 0)
     }
 
     // The end of an update cycle changes the state, and the section follows at that event: the
@@ -91,7 +91,7 @@ struct UpdatesSectionTests {
         let p = try await SettingsParts()
         p.model.links = SettingsLinks(updates: links(calls, state: state))
         let section = UpdatesSection(model: p.model)
-        #expect(section.lastCheckText == "Not yet")
+        expectEqual(section.lastCheckText, "Not yet")
         await confirmation("the section hears the end of the cycle") { heard in
             withObservationTracking {
                 _ = section.lastCheckText
@@ -106,6 +106,22 @@ struct UpdatesSectionTests {
         #expect(section.canCheck)
     }
 
+    // Sparkle downloads an update without a word and only puts it in at the quit, and it notes the
+    // time of a check that failed too, so the rows are what says either.
+    @Test func aWaitingUpdateAndAFailedCheckShow() async throws {
+        let state = UpdaterState(phase: .idle, lastCheck: noon)
+        let p = try await SettingsParts()
+        p.model.links = SettingsLinks(updates: links(Calls(), state: state))
+        let section = UpdatesSection(model: p.model)
+        #expect(section.waitingLine == nil)
+        #expect(section.lastCheckReason == nil)
+        state.waiting = "1.2.4"
+        expectEqual(
+            section.waitingLine, "1.2.4 installs on quit. Check now to install or skip.")
+        state.lastCheckFailed = true
+        expectEqual(section.lastCheckReason, "Couldn't check for updates.")
+    }
+
     @Test func theLastCheckTextUsesTheTimeOfTheLink() async throws {
         let state = UpdaterState(phase: .idle, lastCheck: noon.addingTimeInterval(-3600))
         let p = try await SettingsParts()
@@ -113,7 +129,7 @@ struct UpdatesSectionTests {
         let section = UpdatesSection(model: p.model)
         let expected = UpdatesRows.lastCheckText(
             state.lastCheck, now: noon, zone: .current)
-        #expect(section.lastCheckText == expected)
+        expectEqual(section.lastCheckText, expected)
         #expect(!expected.contains("Not yet"))
     }
 
@@ -123,14 +139,14 @@ struct UpdatesSectionTests {
         p.model.links = SettingsLinks(updates: links(calls, state: UpdaterState()))
         UpdatesSection(model: p.model).openReleaseNotes()
         // The button works with no updater too.
-        #expect(calls.notes == 1)
-        #expect(calls.checks == 0)
+        expectEqual(calls.notes, 1)
+        expectEqual(calls.checks, 0)
     }
 
     @Test func theVersionShows() async throws {
         let p = try await SettingsParts()
         let given = links(Calls(), state: UpdaterState(), version: "1.2.3")
         p.model.links = SettingsLinks(updates: given)
-        #expect(UpdatesSection(model: p.model).versionText == "1.2.3")
+        expectEqual(UpdatesSection(model: p.model).versionText, "1.2.3")
     }
 }

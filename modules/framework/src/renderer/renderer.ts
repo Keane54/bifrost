@@ -10,6 +10,7 @@ import {
   DefaultEventPriority,
   NoEventPriority,
 } from 'react-reconciler/constants.js'
+import { PanelBoundary } from '../client/panel-boundary.ts'
 import type { HostNode, Op, Props } from './tree.ts'
 import { Tree } from './tree.ts'
 
@@ -116,6 +117,13 @@ function hostConfig(tree: Tree) {
 
 const report = (kind: string) => (error: unknown) => console.error(kind, error)
 
+// An error that only Panels caught is still one the module didn't, so the log and a test's
+// run.errors have it as that.
+const reportCaught = (error: unknown, { errorBoundary }: { readonly errorBoundary?: unknown }) => {
+  const kind = errorBoundary instanceof PanelBoundary ? 'Uncaught' : 'Caught'
+  report(`${kind} render error`)(error)
+}
+
 // A root of its own, with its own reconciler, tree and numbers, so a test can render as many as
 // it likes and none shares another's node or handler numbers. The newest root takes
 // __bifrostOnEvent, as two roots can each have a handler 1. A module renders through render,
@@ -131,7 +139,7 @@ export function createRoot(): { render(element: ReactNode): void } {
     null,
     '',
     report('Uncaught render error'),
-    report('Caught render error'),
+    reportCaught,
     report('Recoverable render error'),
     () => {},
   )

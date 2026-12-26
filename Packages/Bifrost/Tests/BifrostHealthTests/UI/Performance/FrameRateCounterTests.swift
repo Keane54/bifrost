@@ -28,7 +28,7 @@ struct FrameRateCounterTests {
         for _ in 0..<60 { counter.frame() }
         clock.advance(by: FrameRateCounter.burst)
         await clock.waitForSleepers(exactly: 1)
-        #expect(reports.rates == [30])
+        expectEqual(reports.rates, [30])
         // Between the bursts, a frame does not count.
         for _ in 0..<100 { counter.frame() }
         clock.advance(by: FrameRateCounter.period - FrameRateCounter.burst)
@@ -36,7 +36,7 @@ struct FrameRateCounterTests {
         for _ in 0..<40 { counter.frame() }
         clock.advance(by: FrameRateCounter.burst)
         await clock.waitForSleepers(exactly: 1)
-        #expect(reports.rates == [30, 20])
+        expectEqual(reports.rates, [30, 20])
         // The panel closed during a burst: the burst ends with no value.
         clock.advance(by: FrameRateCounter.period - FrameRateCounter.burst)
         await clock.waitForSleepers(exactly: 1)
@@ -44,9 +44,9 @@ struct FrameRateCounterTests {
         counter.setActive(false)
         counter.setActive(false)
         await clock.waitUntilNoSleepers()
-        #expect(reports.stops == 1)
+        expectEqual(reports.stops, 1)
         clock.advance(by: FrameRateCounter.period)
-        #expect(reports.rates == [30, 20])
+        expectEqual(reports.rates, [30, 20])
     }
 
     @Test func aDroppedActiveCounterEndsItsBursts() async {

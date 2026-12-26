@@ -4,8 +4,9 @@
 // An attribute can make the markers longer. A line of exactly 7 "=" goes between the two sides.
 // git writes a "<" line for each conflict, so the "<", ">" and "|" lines show a text conflict. A
 // line of 7 "=" can also be the line under a heading, or a line that the file had before, so a
-// marker line of the merge counts as left only when the merge has more marker lines than the head
-// and the base of the file.
+// marker line of the merge counts as left only when the merge has more of them than its sides can
+// have given it. Both sides can add a heading of their own, so for a "=" line that's what they have
+// together, less what the merge base had already.
 import Foundation
 
 package enum ConflictMarkers {
@@ -27,13 +28,22 @@ package enum ConflictMarkers {
     // The count of the marker lines of the bytes: the lines that found counts, and each line of
     // exactly size "=" (with a carriage return or not).
     package static func lines(in data: Data) -> Int {
-        data.split(separator: newline).count(where: { isMarker($0) || isSeparator($0) })
+        let counts = counts(in: data)
+        return counts.markers + counts.separators
     }
 
-    // True when the merged file has more marker lines than the head and the base each have, so
-    // the merge added a marker line. nil is a file that the head or the base does not have.
-    package static func added(merged: Data, head: Data?, base: Data?) -> Bool {
-        lines(in: merged) > max(head.map { lines(in: $0) } ?? 0, base.map { lines(in: $0) } ?? 0)
+    private static func counts(in data: Data?) -> (markers: Int, separators: Int) {
+        let lines = data?.split(separator: newline) ?? []
+        return (lines.count(where: isMarker), lines.count(where: isSeparator))
+    }
+
+    // True when the merged file has a marker line that the merge added. nil is a file that the
+    // head, the base or their merge base does not have.
+    package static func added(merged: Data, head: Data?, base: Data?, mergeBase: Data?) -> Bool {
+        let (merged, head, base) = (counts(in: merged), counts(in: head), counts(in: base))
+        let together = head.separators + base.separators - counts(in: mergeBase).separators
+        return merged.markers > max(head.markers, base.markers)
+            || merged.separators > max(head.separators, base.separators, together)
     }
 
     private static func isMarker(_ line: Data) -> Bool {

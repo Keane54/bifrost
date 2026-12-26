@@ -52,7 +52,7 @@ struct SwiftTermShadersTests {
         let package = try Self.version(in: "Packages/Bifrost/Package.resolved")
         let app = try Self.version(
             in: "Bifrost.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved")
-        #expect(package == app)
+        expectEqual(package, app)
         let header = try Self.copy().header
         let source = "Sources/SwiftTerm/Apple/Metal/Shaders.metal"
         #expect(header.hasPrefix("// A copy of \(source) of SwiftTerm \(package) "))
@@ -71,7 +71,7 @@ struct SwiftTermShadersTests {
             Issue.record("no SwiftTerm checkout above \(bundle.path)")
             return
         }
-        #expect(Data(try Self.copy().body.utf8) == checkout)
+        expectEqual(Data(try Self.copy().body.utf8), checkout)
     }
 
     @Test func theCopyHasEachFunctionThatTheRendererNeeds() throws {

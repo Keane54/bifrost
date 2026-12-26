@@ -59,15 +59,17 @@ result_of() {
     awk -F '\t' -v step="$1" -v field="$2" '$1 == step { print $field }' "$results"
 }
 
-# Usage: record <step> <ok, failed or skipped> <seconds> [<tests>]
+# Usage: record <step> <ok, failed or skipped> <seconds> [<tests> [<seconds of building>]]
 record() {
-    printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$phase_id" "$2" "$3" "${4:-}" >>"$results"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+        "$1" "$phase_id" "$2" "$3" "${4:-}" "${5:-}" >>"$results"
 }
 
 # Runs one step. The first argument is the step name. A step that needs the output of earlier
 # steps names them after --after, in one argument with commas. The other arguments are the
 # command. A step only runs when each step it needs has passed. A command that's a function of
-# check.sh can set step_tests to how many tests it ran, for the summary.
+# check.sh can set step_tests to how many tests it ran, and step_built to how many of its seconds
+# went on building them, for the summary.
 run_step() {
     name=$1
     shift
@@ -94,16 +96,17 @@ run_step() {
     took=""
     [ -z "$only_phase" ] || echo "start $name"
     step_tests=""
+    step_built=""
     step_started=$(date +%s)
     "$@" >"$logs/$name.log" 2>&1
     step_status=$?
     step_seconds=$(($(date +%s) - step_started))
     [ -z "$only_phase" ] || took=" in $(duration "$step_seconds")"
     if [ "$step_status" -eq 0 ]; then
-        record "$name" ok "$step_seconds" "$step_tests"
+        record "$name" ok "$step_seconds" "$step_tests" "$step_built"
         echo "ok $name$took"
     else
-        record "$name" failed "$step_seconds"
+        record "$name" failed "$step_seconds" "" "$step_built"
         echo "FAIL $name$took (log: $logs/$name.log)"
         show_failure "$name"
         if [ "$keep_going" = no ]; then
@@ -191,6 +194,7 @@ summary_failed=no
 phase_result=Passed
 phase_seconds=0
 phase_tests=""
+phase_built=""
 
 # Whether the current phase is one the summary goes by.
 phase_counts() {
@@ -214,8 +218,10 @@ summarise_step() {
     esac
     seconds=$(result_of "$1" 4)
     tests=$(result_of "$1" 5)
+    built=$(result_of "$1" 6)
     case "$seconds" in "" | *[!0-9]*) ;; *) phase_seconds=$((phase_seconds + seconds)) ;; esac
     case "$tests" in "" | *[!0-9]*) ;; *) phase_tests=$((${phase_tests:-0} + tests)) ;; esac
+    case "$built" in "" | *[!0-9]*) ;; *) phase_built=$((${phase_built:-0} + built)) ;; esac
 }
 
 # Turns the phase that just ended into a row of the table, unless it's another job's.
@@ -236,11 +242,16 @@ summarise_phase() {
         tests-*)
             targets="$targets
 - $phase_title: $(test_share "${phase_id#tests-}" | sed -e 's/[A-Za-z]\{1,\}/`&`/g' -e 's/ /, /g')"
+            if [ -n "$phase_built" ]; then
+                ran=$(duration $((phase_seconds - phase_built)))
+                targets="$targets ($(duration "$phase_built") to build, $ran to run)"
+            fi
             ;;
     esac
     phase_result=Passed
     phase_seconds=0
     phase_tests=""
+    phase_built=""
 }
 
 # Prints the summary in Markdown. JOB_STATUS is the job's own result, as a step outside check.sh

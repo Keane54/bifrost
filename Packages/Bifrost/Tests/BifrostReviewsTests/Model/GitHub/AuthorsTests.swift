@@ -42,6 +42,6 @@ struct AuthorsTests {
         let decoded = try JSONDecoder().decode(
             [AuthorAssociation].self,
             from: Data(#"["OWNER","FIRST_TIME_CONTRIBUTOR","NONE"]"#.utf8))
-        #expect(decoded == [.owner, .other, .none])
+        expectEqual(decoded, [.owner, .other, .none])
     }
 }

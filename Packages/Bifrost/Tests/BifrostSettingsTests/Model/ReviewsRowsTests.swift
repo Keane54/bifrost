@@ -1,6 +1,7 @@
 // The labels of the rows of Settings > Pull requests
 // (docs/behaviour/reviews.md, "Settings > Pull requests").
 import BifrostDailyUpdate
+import BifrostTestSupport
 import Testing
 
 @testable import BifrostSettings
@@ -13,17 +14,18 @@ struct ReviewsRowsTests {
     // read before the ignore list. A change of a label is a change
     // that the user sees.
     @Test func eachReviewsRowHasItsExactLabel() {
-        #expect(
-            ReviewsSettingsRow.allCases.map(\.rawValue) == [
+        expectEqual(
+            ReviewsSettingsRow.allCases.map(\.rawValue),
+            [
                 "Watch GitHub", "Open Reviews in PR Workspace",
                 "Address comments on my PRs automatically",
                 "Resolve merge conflicts automatically",
-                "Push resolved merges automatically", "Fix failing CI automatically",
+                "Push resolved merges automatically", "Fix failed checks automatically",
                 "Sign commits through GitHub", "Add an AI co-author line to commits",
                 "Show team requests", "Maximum PR sessions", "Snooze time", "GitHub poll interval",
                 "Model for request sessions", "Model for review sessions", "Ticket edits",
-                "Folders the agent can read", "Repositories to ignore", "Saved copies",
-                "Remove all copies",
+                "Folders Huginn can read", "Repositories to ignore", "Git identity",
+                "Saved copies", "Remove all copies",
             ])
     }
 
@@ -46,32 +48,34 @@ struct ReviewsRowsTests {
                 MCPServer(name: "other", status: "connected", tools: ["mcp__other__update_item"]),
             ], tools: reads + writes + never + ["mcp__other__update_item"])
         let source = DailySource(server: "board", tools: reads)
-        #expect(ReviewsRows.writeTools(inventory, source) == writes)
+        expectEqual(ReviewsRows.writeTools(inventory, source), writes)
         #expect(ReviewsRows.writeTools(nil, source).isEmpty)
         #expect(ReviewsRows.writeTools(inventory, DailySource()).isEmpty)
         let choices = ReviewsRows.toolChoices(inventory, source, saved: "mcp__board__set_text")
-        #expect(choices.map(\.value) == ["", "mcp__board__set_text"] + writes)
-        #expect(
-            choices.map(\.text) == [
+        expectEqual(choices.map(\.value), ["", "mcp__board__set_text"] + writes)
+        expectEqual(
+            choices.map(\.text),
+            [
                 "No tool", "set_text", "work_items_update_acceptance_criteria",
                 "work_items_update",
             ])
-        #expect(
-            ReviewsRows.toolChoices(inventory, source, saved: writes[1]).map(\.value)
-                == [""] + writes)
-        #expect(ReviewsRows.toolChoices(nil, DailySource(), saved: nil).map(\.text) == ["No tool"])
+        expectEqual(
+            ReviewsRows.toolChoices(inventory, source, saved: writes[1]).map(\.value),
+            [""] + writes)
+        expectEqual(
+            ReviewsRows.toolChoices(nil, DailySource(), saved: nil).map(\.text), ["No tool"])
     }
 
     // The approved texts of the row (user, 2026-11-30).
     @Test func theTicketEditsRowHasItsTexts() {
-        #expect(ReviewsSettingsRow.ticketEdits.rawValue == "Ticket edits")
-        #expect(
-            ReviewsRows.ticketEditsHint
-                == "Proposals can edit these fields of a ticket on your board.")
-        #expect(
-            BoardField.allCases.map(ReviewsRows.label)
-                == ["Acceptance criteria", "Description", "Title"])
-        #expect(ReviewsRows.writeToolLabel == "Write tool")
-        #expect(ReviewsRows.noTool == "No tool")
+        expectEqual(ReviewsSettingsRow.ticketEdits.rawValue, "Ticket edits")
+        expectEqual(
+            ReviewsRows.ticketEditsHint,
+            "Proposals can edit these fields of a ticket on your board.")
+        expectEqual(
+            BoardField.allCases.map(ReviewsRows.label),
+            ["Acceptance criteria", "Description", "Title"])
+        expectEqual(ReviewsRows.writeToolLabel, "Write tool")
+        expectEqual(ReviewsRows.noTool, "No tool")
     }
 }

@@ -132,7 +132,7 @@ struct TicketRecordTests {
             // A try the board refused, then one that went.
             [before, TestCall(write, ["criteria": .string("x")], failed: true), update(new)],
         ]
-        for calls in good { #expect(await outcome(calls) == .success(.written), "\(calls)") }
+        for calls in good { await expectEqual(outcome(calls), .success(.written), "\(calls)") }
     }
 
     // Another text is never taken for the approved one, and a good write doesn't make up for one.
@@ -143,9 +143,9 @@ struct TicketRecordTests {
             new.replacing("\n\nAnd nothing else runs", with: ""), old, "Given a pull request",
         ]
         for text in bad {
-            #expect(await outcome([before, update(text)]) == .success(.unchecked), "\(text)")
+            await expectEqual(outcome([before, update(text)]), .success(.unchecked), "\(text)")
         }
-        #expect(await outcome([before, update(bad[0]), update(new)]) == .success(.unchecked))
+        await expectEqual(outcome([before, update(bad[0]), update(new)]), .success(.unchecked))
     }
 
     // A text in another form may well be right, but Bifrost can't confirm it.
@@ -164,7 +164,7 @@ struct TicketRecordTests {
             TestCall(write, ["id": "PTF-0808", "criteria": .string(new)], answer: nil),
         ]
         for call in forms {
-            #expect(await outcome([before, call]) == .success(.unchecked), "\(call)")
+            await expectEqual(outcome([before, call]), .success(.unchecked), "\(call)")
         }
     }
 
@@ -172,11 +172,11 @@ struct TicketRecordTests {
     @Test func theTicketHasToBeKnown() async {
         let before = ticket(["criteria": .string(old), "blocks": "PTF-0809"])
         for id: JSONValue in ["PTF-0809", "PTF-080", "77aa-02", 12] {
-            #expect(
-                await outcome([before, update(new, id: id)]) == .success(.unchecked), "\(id)")
+            await expectEqual(
+                outcome([before, update(new, id: id)]), .success(.unchecked), "\(id)")
         }
         let bare = TestCall(write, ["criteria": .string(new)])
-        #expect(await outcome([before, bare]) == .success(.unchecked))
+        await expectEqual(outcome([before, bare]), .success(.unchecked))
     }
 
     // On a board that keeps the criteria in the description, the whole description goes. It's only
@@ -187,15 +187,15 @@ struct TicketRecordTests {
             "## Why\n\(rest)\n\n## Criteria\n\(criteria)\n\n## Notes\nNone"
         }
         let before = ticket(["description": .string(body(old))])
-        #expect(await outcome([before, update(body(new))]) == .success(.written))
-        #expect(await outcome([before, update(body(new, "Less."))]) == .success(.unchecked))
-        #expect(await outcome([before, update(new)]) == .success(.unchecked))
+        await expectEqual(outcome([before, update(body(new))]), .success(.written))
+        await expectEqual(outcome([before, update(body(new, "Less."))]), .success(.unchecked))
+        await expectEqual(outcome([before, update(new)]), .success(.unchecked))
         // The same on a board that answers with a page, where Bifrost can't see what's around the
         // criteria. A description is a field of its own, so there it's fine.
         let page = TestCall(read, ["id": "PTF-0808"], answer: "# PTF-0808\n\n\(body(old))")
         let alone = TestCall(write, ["id": "PTF-0808", "description": .string(new)])
-        #expect(await outcome([page, alone]) == .success(.unchecked))
-        #expect(await outcome([page, alone], field: .description) == .success(.written))
+        await expectEqual(outcome([page, alone]), .success(.unchecked))
+        await expectEqual(outcome([page, alone], field: .description), .success(.written))
     }
 
     // Many tools refuse an edit in plain words, with no error flag. The job reads that and leaves
@@ -205,8 +205,8 @@ struct TicketRecordTests {
         let refused = TestCall(
             write, ["id": "PTF-0808", "criteria": .string(new)],
             answer: "Error: you can't edit this ticket")
-        #expect(
-            await outcome([before, refused], said: .failure(.badResult)) == .success(.unchecked))
+        await expectEqual(
+            outcome([before, refused], said: .failure(.badResult)), .success(.unchecked))
     }
 
     // A write only counts when the job says so as well, however good it looks. With no write, the
@@ -218,15 +218,15 @@ struct TicketRecordTests {
         ]
         let refused = TestCall(write, ["criteria": .string(new)], answer: "No", failed: true)
         for end in ends {
-            #expect(await outcome([before, update(new)], said: end) == .success(.unchecked))
-            #expect(await outcome([before], said: end) == end)
-            #expect(await outcome([before, refused], said: end) == end)
+            await expectEqual(outcome([before, update(new)], said: end), .success(.unchecked))
+            await expectEqual(outcome([before], said: end), end)
+            await expectEqual(outcome([before, refused], said: end), end)
         }
-        #expect(await outcome([before]) == .success(.unchecked))
-        #expect(await outcome([before, refused]) == .success(.unchecked))
-        #expect(await outcome([]) == .success(.unchecked))
+        await expectEqual(outcome([before]), .success(.unchecked))
+        await expectEqual(outcome([before, refused]), .success(.unchecked))
+        await expectEqual(outcome([]), .success(.unchecked))
         // The field had the new text already.
-        #expect(await outcome([ticket(["criteria": .string(new)])]) == .success(.written))
+        await expectEqual(outcome([ticket(["criteria": .string(new)])]), .success(.written))
     }
 
     @Test func theRecordReadsTheStepsAndTheReply() throws {
@@ -240,11 +240,11 @@ struct TicketRecordTests {
         // A last line that was cut off doesn't count.
         let cut = #"{"type":"assistant","message":{"content":[{"type":"tool_"#
         let record = TicketRecord(output + cut)
-        #expect(record.calls.map(\.tool) == [read, write, write])
-        #expect(record.calls.map(\.answer) == ["a page", "No", nil])
-        #expect(record.calls.map(\.failed) == [false, true, false])
+        expectEqual(record.calls.map(\.tool), [read, write, write])
+        expectEqual(record.calls.map(\.answer), ["a page", "No", nil])
+        expectEqual(record.calls.map(\.failed), [false, true, false])
         #expect(record.calls.allSatisfy { $0.input == ["id": "A-1"] })
-        #expect(TicketJobResult.applied(record.reply) == .success(.written))
+        expectEqual(TicketJobResult.applied(record.reply), .success(.written))
         #expect(TicketRecord("not JSON").calls.isEmpty && TicketRecord("").reply.isEmpty)
     }
 }

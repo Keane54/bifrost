@@ -13,15 +13,15 @@ struct DictationMeterTests {
         let meter = DictationMeter(frame: CGRect(x: 0, y: 0, width: 80, height: 20))
         let bar = meter.bar
         #expect(bar.isAccessibilityElement())
-        #expect(bar.accessibilityRole() == .levelIndicator)
-        #expect(bar.accessibilityLabel() == "Voice level")
-        #expect((bar.accessibilityMinValue() as? NSNumber)?.doubleValue == 0)
-        #expect((bar.accessibilityMaxValue() as? NSNumber)?.doubleValue == 1)
+        expectEqual(bar.accessibilityRole(), .levelIndicator)
+        expectEqual(bar.accessibilityLabel(), "Voice level")
+        expectEqual((bar.accessibilityMinValue() as? NSNumber)?.doubleValue, 0)
+        expectEqual((bar.accessibilityMaxValue() as? NSNumber)?.doubleValue, 1)
         for level in [0, 0.25, 1] {
             meter.show(level: level)
             let value = try #require(bar.accessibilityValue() as? NSNumber)
-            #expect(value.doubleValue == bar.fill)
+            expectEqual(value.doubleValue, bar.fill)
         }
-        #expect((bar.accessibilityValue() as? NSNumber)?.doubleValue == 1)
+        expectEqual((bar.accessibilityValue() as? NSNumber)?.doubleValue, 1)
     }
 }

@@ -8,9 +8,9 @@ package enum MiddleFront: Sendable, Equatable {
     case chat, panel(PanelID)
 }
 
-// The state of the Fixed layout (docs/specs/2026-11-20-fixed-layout.md): the picked session, the
-// tabs in the middle and the right column's fold. While it's the layout model's router it takes
-// each window action first (FixedRouting), so the panel layout underneath stays as it was.
+// The state of the Fixed layout (docs/behaviour/windows.md, "The fixed layout"): the picked
+// session, the tabs in the middle and the right column's fold. While it's the layout model's router
+// it takes each window action first (FixedRouting), so the panel layout underneath stays as it was.
 //
 // It follows the selection all the time, in Panels too, so the columns are right on the next
 // switch, and the shell only acts on onChange while this model is the router. A newly selected
@@ -143,6 +143,9 @@ package final class FixedLayoutModel: LayoutRouter {
             opened.removeAll { $0 == panel }
             opened.append(panel)
             front = .panel(panel)
+            publish()
+        case .addToMiddle(let panel):
+            if !opened.contains(panel) { opened.append(panel) }
             publish()
         case .closeInMiddle(let panel):
             close(panel)

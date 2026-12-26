@@ -15,7 +15,8 @@ nor Python. Run this by hand when the rule changes, or when there's a new versio
 python3 scripts/since-review/histories.py .build/histories seeds
 python3 scripts/since-review/histories.py .build/histories 5000 200
 BIFROST_SINCE_HISTORIES="$PWD/.build/histories" scripts/run-sandboxed.sh swift test \
-  --package-path Packages/Bifrost --scratch-path .build/pkg --disable-sandbox --filter SinceReview
+  --package-path Packages/Bifrost --scratch-path .build/pkg --disable-sandbox \
+  -Xswiftc -warnings-as-errors --test-product BifrostReviewsTests --filter SinceReview
 ```
 
 The first line makes the ones that once went wrong, and the second 200 others from seed 5000, at

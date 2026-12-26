@@ -75,15 +75,15 @@ struct SearchFieldTests {
     private let fKey = KeyCode(us: "F") ?? KeyCode(.space)
 
     @Test func escClearsAQueryFirstAndClosesSettingsFromAnEmptyField() {
-        #expect(SettingsSearch.escape(value: "flash", composing: false) == .clear)
-        #expect(SettingsSearch.escape(value: " ", composing: false) == .clear)
-        #expect(SettingsSearch.escape(value: "", composing: false) == .close)
+        expectEqual(SettingsSearch.escape(value: "flash", composing: false), .clear)
+        expectEqual(SettingsSearch.escape(value: " ", composing: false), .clear)
+        expectEqual(SettingsSearch.escape(value: "", composing: false), .close)
     }
 
     // During a composition of an input method, Esc only cancels the composition.
     @Test func aSearchDuringACompositionDoesNotClearOrClose() {
-        #expect(SettingsSearch.escape(value: "flash", composing: true) == .ignore)
-        #expect(SettingsSearch.escape(value: "", composing: true) == .ignore)
+        expectEqual(SettingsSearch.escape(value: "flash", composing: true), .ignore)
+        expectEqual(SettingsSearch.escape(value: "", composing: true), .ignore)
     }
 
     @Test func cmdFIsTheShortcut() {

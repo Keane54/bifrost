@@ -23,8 +23,9 @@ that command or skip the checks before it.
 - The manager builds the arguments itself from a `ShortID`, which is always eight lower-case hex
   digits. So no caller can hand claude anything else, and an ID that starts with `-` can never
   turn into an option.
-- An open only takes a `CheckedAttach` (the view, the short ID and the folder), and only
-  `AttachRules.check` can make one, so no caller can skip the check.
+- An open only takes a `CheckedAttach` (the view and the short ID), and only `AttachRules.check` can
+  make one, so no caller can skip the check. The child always starts in the root folder, as the
+  session's own folder can be gone.
 - The open gives back a `PTYAttach`, and the caller of the open owns it: it reads the output and
   the exit, writes, resizes and closes.
 - An open of a view closes that view's old PTY first, before the spawn. Any output or exit from
@@ -112,8 +113,8 @@ burst of output.
   pid to a new process.
 - After a close, the attach keeps draining the child's output and dropping it until the child
   exits.
-- The exit code is the code of an exit, or 0 when a signal ended the child. The exit comes after
-  the last output, and after a close the attach gives no exit code.
+- The exit code is the code of an exit, or 128 plus the signal that ended the child, as in a shell.
+  The exit comes after the last output, and after a close the attach gives no exit code.
 - A valid size has 1 to 1000 columns and 1 to 1000 rows. The attach ignores a resize below 1 x 1,
   and the chat window and the session input never pass on a size over 1000.
 - A chunk of a chat attach that holds the full-redraw sequence (`ESC [ 2 J`) tells the size

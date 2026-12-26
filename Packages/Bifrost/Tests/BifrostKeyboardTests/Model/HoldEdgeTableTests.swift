@@ -1,6 +1,7 @@
 // The edge cases of the hold gate. These rules decide what reaches a session. Each case is a short
 // script: the events, and the expected result of each step. The edge cases of the hold key of
 // dictation are in BifrostDictationTests (HoldKeyEdgeTests), because the hold key runs on a clock.
+import BifrostTestSupport
 import Testing
 
 @testable import BifrostKeyboard
@@ -94,14 +95,14 @@ struct HoldGateEdgeTests {
         for step in item.steps {
             switch step {
             case .down(let key, let active): gate.down(hold(key), active: active)
-            case .up(let key, let gives): #expect(gate.up(hold(key)) == gives, "\(step)")
-            case .click(let gives): #expect(gate.click() == gives.map(hold), "\(step)")
+            case .up(let key, let gives): expectEqual(gate.up(hold(key)), gives, "\(step)")
+            case .click(let gives): expectEqual(gate.click(), gives.map(hold), "\(step)")
             case .press(let row, let gives):
-                #expect(gate.press(row) == gives.map(hold), "\(step)")
+                expectEqual(gate.press(row), gives.map(hold), "\(step)")
             case .release(let row, let gives):
-                #expect(gate.release(row) == gives.map(hold), "\(step)")
-            case .holding(let state): #expect(gate.holding() == state, "\(step)")
-            case .isDown(let key, let state): #expect(gate.isDown(hold(key)) == state, "\(step)")
+                expectEqual(gate.release(row), gives.map(hold), "\(step)")
+            case .holding(let state): expectEqual(gate.holding(), state, "\(step)")
+            case .isDown(let key, let state): expectEqual(gate.isDown(hold(key)), state, "\(step)")
             case .clear: gate.clear()
             }
         }

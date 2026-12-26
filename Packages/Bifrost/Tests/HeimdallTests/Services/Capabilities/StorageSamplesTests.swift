@@ -45,13 +45,13 @@ private struct SampleRig {
 struct StorageSamplesTests {
     @Test func answersComeFromTheFile() async {
         let rig = SampleRig(data: SampleData(storage: ["count": .number(3)]))
-        #expect(await rig.call("storage.get", ["key": .string("count")]) == .value(.number(3)))
+        await expectEqual(rig.call("storage.get", ["key": .string("count")]), .value(.number(3)))
     }
 
     // Storage needs no permission, so a manifest that asks for nothing still reaches it.
     @Test func callsTheManifestDoesntAskForAreRefused() async {
         let rig = SampleRig(asks: [])
-        #expect(await rig.call("storage.get", ["key": .string("k")]) == .value(.null))
+        await expectEqual(rig.call("storage.get", ["key": .string("k")]), .value(.null))
         #expect(rig.log.values.isEmpty)
     }
 
@@ -63,23 +63,23 @@ struct StorageSamplesTests {
         let data = SampleData(storage: ["count": .number(3)])
         let rig = SampleRig(data: data, limits: limits)
         let count: [String: WireValue] = ["key": .string("count")]
-        #expect(
-            await rig.call("storage.set", ["key": .string("count"), "value": .number(4)])
-                == .value(.null))
-        #expect(await rig.call("storage.get", count) == .value(.number(4)))
+        await expectEqual(
+            rig.call("storage.set", ["key": .string("count"), "value": .number(4)]),
+            .value(.null))
+        await expectEqual(rig.call("storage.get", count), .value(.number(4)))
         // {"count":4,"note":"0123456789"} is 31 bytes, one over the cap.
         let note: [String: WireValue] = ["key": .string("note"), "value": .string("0123456789")]
-        #expect(await rig.call("storage.set", note) == CallRefusal.storageFull.outcome)
-        #expect(await rig.call("storage.get", ["key": .string("note")]) == .value(.null))
+        await expectEqual(rig.call("storage.set", note), CallRefusal.storageFull.outcome)
+        await expectEqual(rig.call("storage.get", ["key": .string("note")]), .value(.null))
         // Taking the count out makes room, as null removes a key.
-        #expect(
-            await rig.call("storage.set", ["key": .string("count"), "value": .null])
-                == .value(.null))
-        #expect(await rig.call("storage.set", note) == .value(.null))
-        #expect(await rig.call("storage.get", count) == .value(.null))
+        await expectEqual(
+            rig.call("storage.set", ["key": .string("count"), "value": .null]),
+            .value(.null))
+        await expectEqual(rig.call("storage.set", note), .value(.null))
+        await expectEqual(rig.call("storage.get", count), .value(.null))
 
         let next = SampleStorage(data.storage, limits: limits)
-        #expect(next.get("count") == .number(3))
-        #expect(next.get("note") == .null)
+        expectEqual(next.get("count"), .number(3))
+        expectEqual(next.get("note"), .null)
     }
 }

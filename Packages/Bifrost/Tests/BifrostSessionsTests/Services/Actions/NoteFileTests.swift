@@ -35,16 +35,16 @@ struct NoteFileTests {
         let temp = try TemporaryFolder()
         defer { temp.remove() }
         let folder = temp.appending("notes")
-        #expect(try await write("one", "x-1.md", in: folder) == "\(folder)/x-1.md")
-        #expect(try await write("two", "x-1.md", in: folder) == "\(folder)/x-1-2.md")
-        #expect(try await write("three", "x-1.md", in: folder) == "\(folder)/x-1-3.md")
-        #expect(contents("\(folder)/x-1.md") == "one")
-        #expect(contents("\(folder)/x-1-2.md") == "two")
-        #expect(contents("\(folder)/x-1-3.md") == "three")
+        try await expectEqual(write("one", "x-1.md", in: folder), "\(folder)/x-1.md")
+        try await expectEqual(write("two", "x-1.md", in: folder), "\(folder)/x-1-2.md")
+        try await expectEqual(write("three", "x-1.md", in: folder), "\(folder)/x-1-3.md")
+        expectEqual(contents("\(folder)/x-1.md"), "one")
+        expectEqual(contents("\(folder)/x-1-2.md"), "two")
+        expectEqual(contents("\(folder)/x-1-3.md"), "three")
         // A folder at the path counts as a used name too.
         try FileManager.default.createDirectory(
             atPath: "\(folder)/y.md", withIntermediateDirectories: false)
-        #expect(try await write("y", "y.md", in: folder) == "\(folder)/y-2.md")
+        try await expectEqual(write("y", "y.md", in: folder), "\(folder)/y-2.md")
     }
 
     // A link at the path is a used name, so the write never goes through it: the target of the
@@ -56,12 +56,12 @@ struct NoteFileTests {
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: false)
         let target = temp.appending("target.md")
         try Data("target".utf8).write(to: URL(filePath: target))
-        #expect(symlink(target, "\(folder)/n.md") == 0)
-        #expect(symlink(temp.appending("none.md"), "\(folder)/n-2.md") == 0)
-        #expect(try await write("note", "n.md", in: folder) == "\(folder)/n-3.md")
-        #expect(contents(target) == "target")
+        expectEqual(symlink(target, "\(folder)/n.md"), 0)
+        expectEqual(symlink(temp.appending("none.md"), "\(folder)/n-2.md"), 0)
+        try await expectEqual(write("note", "n.md", in: folder), "\(folder)/n-3.md")
+        expectEqual(contents(target), "target")
         #expect(!FileManager.default.fileExists(atPath: temp.appending("none.md")))
-        #expect(contents("\(folder)/n-3.md") == "note")
+        expectEqual(contents("\(folder)/n-3.md"), "note")
     }
 
     // The folder is made with mode 0700 and the file with mode 0600. A folder that exists keeps
@@ -71,15 +71,15 @@ struct NoteFileTests {
         defer { temp.remove() }
         let folder = temp.appending("a/notes")
         let path = try await write("note", "n.md", in: folder)
-        #expect(mode(folder) == 0o700)
-        #expect(mode(temp.appending("a")) == 0o700)
-        #expect(mode(path) == 0o600)
+        expectEqual(mode(folder), 0o700)
+        expectEqual(mode(temp.appending("a")), 0o700)
+        expectEqual(mode(path), 0o600)
         let open = temp.appending("open")
         try FileManager.default.createDirectory(
             atPath: open, withIntermediateDirectories: false,
             attributes: [.posixPermissions: 0o755])
-        #expect(mode(try await write("note", "n.md", in: open)) == 0o600)
-        #expect(mode(open) == 0o755)
+        expectEqual(mode(try await write("note", "n.md", in: open)), 0o600)
+        expectEqual(mode(open), 0o755)
     }
 
     // The name must be a plain file name, so the file is always in the folder. After 100 names,
@@ -93,8 +93,8 @@ struct NoteFileTests {
         }
         for _ in 1...100 { _ = try await write("n", "z.md", in: folder) }
         await #expect(throws: NoteFileError.tooMany) { try await write("n", "z.md", in: folder) }
-        #expect(NoteFileError.badName.message == "The note file name isn't valid.")
-        #expect(NoteFileError.tooMany.message == "Too many hand-over notes have this name.")
+        expectEqual(NoteFileError.badName.message, "The note file name isn't valid.")
+        expectEqual(NoteFileError.tooMany.message, "Too many hand-over notes have this name.")
     }
 
     @Test func aFolderThatCannotBeMadeGivesTheReason() async throws {

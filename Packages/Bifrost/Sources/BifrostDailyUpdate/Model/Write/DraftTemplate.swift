@@ -41,6 +41,14 @@ package struct DraftTemplate: Sendable, Equatable {
         self.headings = headings
     }
 
+    // The words of a heading, or none for one that the format doesn't have any more: the sentences
+    // of an older draft keep their numbers when the user cuts the format.
+    func heading(_ index: Int) -> String { Self.heading(index, in: headings) }
+
+    static func heading(_ index: Int, in headings: [String]) -> String {
+        headings.indices.contains(index) ? headings[index] : ""
+    }
+
     // A title has another heading straight after it, and it's marked in another way or says what
     // the whole thing is. "Yesterday" over "Today" is a heading like the rest, and so is "Done
     // since my last update".
@@ -152,6 +160,25 @@ package struct AreaWork: Sendable, Equatable, Codable {
 
     package func pieces(of sentence: DraftSentence) -> [Piece] {
         sentence.work.compactMap { id in pieces.first { $0.id == id } }
+    }
+
+    // True for a sentence that's only what the user typed in, so it stays as they typed it.
+    func isNote(_ sentence: DraftSentence) -> Bool {
+        !sentence.work.isEmpty
+            && sentence.work.allSatisfy { id in
+                pieces.contains { $0.id == id && $0.kind == .said }
+            }
+    }
+
+    // Put sentences of the user's own words under their heading, where they take the place of
+    // Bifrost's "Nothing".
+    mutating func add(notes: [DraftSentence]) {
+        for note in notes {
+            sentences.removeAll { $0.heading == note.heading && $0.work.isEmpty }
+            var note = note
+            note.isItem = sentences.contains { $0.heading == note.heading && $0.isItem }
+            sentences.append(note)
+        }
     }
 
     // The pieces that no sentence names.

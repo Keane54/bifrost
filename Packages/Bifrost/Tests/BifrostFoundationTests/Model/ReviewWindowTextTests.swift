@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Testing
 
 @testable import BifrostFoundation
@@ -23,13 +24,13 @@ struct ReviewWindowTextTests {
         ("(((((((((((((((((((((((((((((((((((", "((((((((((((((((((((((((((((((\u{2026}"),
     ])
     func theDockGetsTheFirstWords(_ title: String, _ start: String) {
-        #expect(ReviewWindowText.title(title, number: "repo #1") == "PR Workspace - \(start)")
+        expectEqual(ReviewWindowText.title(title, number: "repo #1"), "PR Workspace - \(start)")
     }
 
     @Test func withoutATitleItHasTheNumber() {
-        #expect(
-            ReviewWindowText.title(nil, number: "checkout-api #1284")
-                == "PR Workspace - checkout-api #1284")
-        #expect(ReviewWindowText.title(nil, number: nil) == "PR Workspace")
+        expectEqual(
+            ReviewWindowText.title(nil, number: "checkout-api #1284"),
+            "PR Workspace - checkout-api #1284")
+        expectEqual(ReviewWindowText.title(nil, number: nil), "PR Workspace")
     }
 }

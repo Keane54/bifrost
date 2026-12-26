@@ -1,6 +1,7 @@
 // The Starting rows of the New session starts (docs/behaviour/actions.md, "New session"): a start
 // shows until the session list has the owned row of its short ID, and its cells show the name,
 // the state text and the project.
+import BifrostChatTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import Testing

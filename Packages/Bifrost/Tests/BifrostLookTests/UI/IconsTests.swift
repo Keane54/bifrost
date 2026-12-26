@@ -39,13 +39,13 @@ struct IconsTests {
     init() { UITestApp.prepare() }
 
     @Test func eachIconLoadsAsATemplateImage() {
-        #expect(IconName.allCases.count == 45)
+        expectEqual(IconName.allCases.count, 44)
         for name in IconName.allCases {
             let image = Icons.image(name)
             #expect(image.isTemplate, "\(name)")
             #expect(hasInk(image), "\(name)")
             let side: CGFloat = name == .lockGlyph ? 12 : 24
-            #expect(image.size == NSSize(width: side, height: side), "\(name)")
+            expectEqual(image.size, NSSize(width: side, height: side), "\(name)")
         }
     }
 
@@ -53,7 +53,7 @@ struct IconsTests {
         let folder = try #require(Icons.folder)
         let files = try FileManager.default.contentsOfDirectory(atPath: folder.path)
             .filter { $0.hasSuffix(".svg") }.sorted()
-        #expect(files == IconName.allCases.map { "\($0.rawValue).svg" }.sorted())
+        expectEqual(files, IconName.allCases.map { "\($0.rawValue).svg" }.sorted())
         #expect(FileManager.default.fileExists(atPath: folder.appending(path: "LICENSE").path))
     }
 
@@ -78,7 +78,7 @@ struct IconsTests {
                 attributes[String(match.output.1)] = String(match.output.2)
             }
             attributes["class"] = nil
-            #expect(attributes == expected, "\(name)")
+            expectEqual(attributes, expected, "\(name)")
         }
     }
 
@@ -96,7 +96,7 @@ struct IconsTests {
         #expect(!text.contains("stroke-linejoin"))
     }
 
-    // The 18 icons of PANEL_ICONS, in the order of the brief, then the three of the frames and
+    // The 17 icons of PANEL_ICONS, in the order of the brief, then the three of the frames and
     // the side bar, the mic of the dictation, the glyphs of the row icon, then the Add tab button,
     // the drag handle and the arrow of the Tab picker of the Overview, the New Overview button of
     // the side bar, the copy and close buttons of Show Info, the check mark and the submenu arrow
@@ -104,11 +104,12 @@ struct IconsTests {
     // action buttons of the Selected Item panel, the notice of extra usage, then the page button of
     // Service status, the Refresh button of the Reviews panel and the loader of an approval.
     @Test func theNamesAreTheLucideFileNames() {
-        #expect(
-            IconName.allCases.map(\.rawValue) == [
+        expectEqual(
+            IconName.allCases.map(\.rawValue),
+            [
                 "activity", "crosshair", "eye", "file-pen", "gauge", "git-pull-request",
-                "heart-pulse", "info", "list", "message-circle-question-mark", "message-square",
-                "message-square-text", "puzzle", "scroll-text", "settings", "shield",
+                "heart-pulse", "info", "list", "message-square", "message-square-text", "puzzle",
+                "scroll-text", "settings", "shield",
                 "shield-check", "sliders-horizontal", "ellipsis-vertical", "layout-grid",
                 "lock-glyph", "mic", "hexagon", "square-terminal", "plus", "grip-vertical",
                 "chevron-down", "list-plus", "copy", "x", "check", "chevron-right",

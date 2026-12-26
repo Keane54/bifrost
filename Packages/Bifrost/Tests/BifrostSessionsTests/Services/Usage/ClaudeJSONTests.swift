@@ -21,14 +21,14 @@ private func flag(_ home: TemporaryFolder) async -> Bool? {
 struct ClaudeJSONTests {
     @Test func theFileIsClaudeJsonInTheHome() {
         let home = URL(filePath: "/tmp/test-home", directoryHint: .isDirectory)
-        #expect(path(ClaudeJSON.file(home: home)) == "/tmp/test-home/.claude.json")
+        expectEqual(path(ClaudeJSON.file(home: home)), "/tmp/test-home/.claude.json")
     }
 
     @Test func onlyTrueAtItsPathGivesTheFlag() async throws {
         let home = try TemporaryFolder(short: true)
         defer { home.remove() }
         try write(on, in: home)
-        #expect(await flag(home) == true)
+        await expectEqual(flag(home), true)
         try write(#"{"oauthAccount":{"hasExtraUsageEnabled":false}}"#, in: home)
         #expect(await flag(home) == nil)
         try write(#"{"oauthAccount":{}}"#, in: home)
@@ -61,13 +61,13 @@ struct ClaudeJSONTests {
         defer { home.remove() }
         let file = path(ClaudeJSON.file(home: home.url))
         #expect(await flag(home) == nil)
-        #expect(mkdir(file, 0o700) == 0)
+        expectEqual(mkdir(file, 0o700), 0)
         #expect(await flag(home) == nil)
-        #expect(rmdir(file) == 0)
+        expectEqual(rmdir(file), 0)
         // The read of a FIFO does not wait for a writer.
-        #expect(mkfifo(file, 0o600) == 0)
+        expectEqual(mkfifo(file, 0o600), 0)
         #expect(await flag(home) == nil)
-        #expect(unlink(file) == 0)
+        expectEqual(unlink(file), 0)
         try write(#"{ "oauthAccount": { "hasExtraUsageEnabled": true "#, in: home)
         #expect(await flag(home) == nil)
         try write("", in: home)
@@ -80,20 +80,20 @@ struct ClaudeJSONTests {
         defer { home.remove() }
         let target = home.appending("real.json")
         try Data(on.utf8).write(to: URL(filePath: target))
-        #expect(symlink(target, path(ClaudeJSON.file(home: home.url))) == 0)
-        #expect(await flag(home) == true)
-        #expect(unlink(target) == 0)
+        expectEqual(symlink(target, path(ClaudeJSON.file(home: home.url))), 0)
+        await expectEqual(flag(home), true)
+        expectEqual(unlink(target), 0)
         #expect(await flag(home) == nil)
     }
 
     @Test func aFileAbove20MBIsSkipped() async throws {
         let home = try TemporaryFolder(short: true)
         defer { home.remove() }
-        #expect(ClaudeJSON.maxBytes == 20 * 1024 * 1024)
+        expectEqual(ClaudeJSON.maxBytes, 20 * 1024 * 1024)
         // JSON allows white space after the value, so the size alone decides.
         let padding = String(repeating: " ", count: ClaudeJSON.maxBytes - on.utf8.count)
         try write(on + padding, in: home)
-        #expect(await flag(home) == true)
+        await expectEqual(flag(home), true)
         try write(on + padding + " ", in: home)
         #expect(await flag(home) == nil)
     }
@@ -109,7 +109,7 @@ struct ClaudeJSONTests {
             {"projects":{"a":{"text":"\ud83d","size":1e400}},
              "oauthAccount":{"displayName":"\udc00","hasExtraUsageEnabled":true}}
             """#, in: home)
-        #expect(await flag(home) == true)
+        await expectEqual(flag(home), true)
     }
 
     @Test func theReadNeverChangesTheFile() async throws {
@@ -118,11 +118,11 @@ struct ClaudeJSONTests {
         let file = ClaudeJSON.file(home: home.url)
         try write(on, in: home)
         let before = try FileManager.default.attributesOfItem(atPath: path(file))
-        #expect(await flag(home) == true)
+        await expectEqual(flag(home), true)
         let after = try FileManager.default.attributesOfItem(atPath: path(file))
-        #expect(try String(contentsOf: file, encoding: .utf8) == on)
-        #expect(after[.modificationDate] as? Date == before[.modificationDate] as? Date)
-        #expect(after[.posixPermissions] as? Int == before[.posixPermissions] as? Int)
-        #expect(try names(home.url) == [".claude.json"])
+        try expectEqual(String(contentsOf: file, encoding: .utf8), on)
+        expectEqual(after[.modificationDate] as? Date, before[.modificationDate] as? Date)
+        expectEqual(after[.posixPermissions] as? Int, before[.posixPermissions] as? Int)
+        try expectEqual(names(home.url), [".claude.json"])
     }
 }

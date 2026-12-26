@@ -38,7 +38,7 @@ package enum ClaudeJSON {
     // read takes at most maxBytes + 1 bytes, because the file can get larger after the check of
     // its size. The read never writes the file and never logs. The call can wait for a slow
     // disk, so the caller runs it on the blocking executor. The flag of the usage notification
-    // and the trust check of Reviews (TrustCheck) share it.
+    // and the trust check (TrustCheck) share it.
     package static func cappedRead(_ file: URL) -> Data? {
         let descriptor = open(file.path(percentEncoded: false), O_RDONLY | O_NONBLOCK | O_CLOEXEC)
         guard descriptor >= 0 else { return nil }

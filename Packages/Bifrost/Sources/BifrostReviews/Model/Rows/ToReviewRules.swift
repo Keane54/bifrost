@@ -2,6 +2,7 @@
 // its texts and the order of the tab. The row gets the CI state of its PR, and ReviewRow.flash
 // gives the flash from the state and the CI. The marks that each poll leaves in the state (the
 // first sight of each request, the pauses and the removed rows) are in ReviewsState.recordPoll.
+import BifrostFoundation
 import Foundation
 
 enum ToReviewRules {
@@ -203,6 +204,7 @@ enum ToReviewRules {
             isDraft: pr.isDraft)
         row.asks = asks
         row.isStoppedByChecks = pr.checksStopReview
+        row.hasUnreadChecks = pr.ci == nil && pr.checks.rollup == .unread
         row.failsOnlyOptional = pr.failsOnlyOptional
         return row
     }
@@ -228,13 +230,14 @@ enum ToReviewRules {
     }
 
     // What Approve opens first (user decision, 2026-11-20): the Review panel on Claude's findings
-    // for a finding above a nit, and the Review panel on Claude's old Approve draft, which Approve
-    // never submits as it is. nil: Approve approves at once with no text, for no findings or only
-    // nits, and for a mark of a deleted draft.
+    // for a finding above a nit or on the text for the author, and the Review panel on Claude's old
+    // Approve draft, which Approve never submits as it is. nil: Approve approves at once with no
+    // text, for no findings or only nits, and for a mark of a deleted draft.
     static func approveCheck(_ mark: RecommendationMark?) -> ApproveCheck? {
         guard let mark else { return nil }
         if mark.reviewID != nil { return mark.value == .approve ? .draft : nil }
-        return FindingsPlan.offers(mark) && mark.findings.aboveNits ? .findings : nil
+        guard FindingsPlan.offers(mark) else { return nil }
+        return mark.findings.aboveNits ? .findings : mark.approvesWithText ? .summary : nil
     }
 
     // True when the row offers the findings form for this result, which Bifrost keeps on this Mac.
@@ -253,13 +256,13 @@ enum ToReviewRules {
         }
     }
 
-    // The Approve button (user decision, 2026-11-13): a Looks good or a Draft ready row that shows
-    // a mark that lets the user approve (ApproveGuard.isApprovable) for the head commit, while the
-    // latest opinion of the user is not an approval of that commit. A result on this Mac has none
-    // while the user has a pending review on GitHub, which would stop it. Failing CI gives no
-    // button, and only a pass gives one that acts: while CI runs, with no checks, or with a result
-    // Bifrost can't read, it's off and says why. ApproveGuard.refusal(of:) decides, as it does at
-    // the click, which reads CI again.
+    // The Approve button (user decision, 2026-11-13): a row that suggests Approve or a Review ready
+    // one that shows a mark that lets the user approve (ApproveGuard.isApprovable) for the head
+    // commit, while the latest opinion of the user is not an approval of that commit. A result on
+    // this Mac has none while the user has a pending review on GitHub, which would stop it. Failing
+    // CI gives no button, and only a pass gives one that acts: while CI runs, with no checks, or
+    // with a result Bifrost can't read, it's off and says why. ApproveGuard.refusal(of:) decides,
+    // as it does at the click, which reads CI again.
     static func approveOffer(
         _ pr: PullRequest, _ rowState: ToReviewState, _ mark: RecommendationMark?
     ) -> ApproveOffer? {
@@ -329,7 +332,10 @@ enum ToReviewRules {
         }
         if let result {
             var label = RowText.text(result)
-            label.tip = label.tip ?? mark.flatMap { RowText.suggestion($0, rowState) }
+            // The agent's suggestion went with the draft, so a deleted one doesn't show it.
+            if result != .deleted {
+                label.tip = label.tip ?? mark.flatMap { RowText.suggestion($0, rowState) }
+            }
             return label
         }
         let tone: RowTone =

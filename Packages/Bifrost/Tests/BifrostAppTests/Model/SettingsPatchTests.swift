@@ -1,5 +1,6 @@
 import BifrostFoundation
 import BifrostSessions
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -32,12 +33,12 @@ struct SettingsPatchTests {
         expected.interfaceScale = 120
         expected.rowFlash = false
         expected.terminalApp = nil
-        #expect(settings == expected)
-        #expect(settings.unknown == before.unknown)
+        expectEqual(settings, expected)
+        expectEqual(settings.unknown, before.unknown)
         // An empty patch changes nothing.
         var same = before
         try SettingsPatch([:], settings: same).apply(to: &same)
-        #expect(same == before)
+        expectEqual(same, before)
     }
 
     // A field that the patch cannot change, and a value that the load of settings.json would not
@@ -60,15 +61,15 @@ struct SettingsPatchTests {
                 try SettingsPatch(patch, settings: settings)
             }
         }
-        #expect(
-            SettingsPatchRefusal.unknownField("colour").message
-                == #"Bifrost has no setting called "colour"."#)
-        #expect(
-            SettingsPatchRefusal.badValue(.interfaceScale).message
-                == "Bifrost can't use that value for interfaceScale.")
-        #expect(
-            SettingsPatchRefusal.notOpen.message
-                == "Bifrost can't change the settings yet, because they haven't loaded.")
+        expectEqual(
+            SettingsPatchRefusal.unknownField("colour").message,
+            #"Bifrost has no setting called "colour"."#)
+        expectEqual(
+            SettingsPatchRefusal.badValue(.interfaceScale).message,
+            "Bifrost can't use that value for interfaceScale.")
+        expectEqual(
+            SettingsPatchRefusal.notOpen.message,
+            "Bifrost can't change the settings yet, because they haven't loaded.")
     }
 
     // A key patch changes only the named slots, and each other entry of the keys stays, also an
@@ -79,7 +80,7 @@ struct SettingsPatchTests {
         let patch = try SettingsPatch(
             ["keys": ["close-panel:mod": "Mod+Shift+K"], "rowFlash": false], settings: settings)
         patch.apply(to: &settings)
-        #expect(settings.keys == ["future:mod": "Mod+J", "close-panel:mod": "Mod+Shift+K"])
+        expectEqual(settings.keys, ["future:mod": "Mod+J", "close-panel:mod": "Mod+Shift+K"])
         #expect(!settings.rowFlash)
     }
 
@@ -91,9 +92,9 @@ struct SettingsPatchTests {
         #expect(throws: SettingsPatchRefusal.keys(.newConflict)) {
             try SettingsPatch(["keys": ["close-panel:mod": "Mod+L"]], settings: settings)
         }
-        #expect(
-            SettingsPatchRefusal.keys(.newConflict).message
-                == "Two actions can't share the same key.")
+        expectEqual(
+            SettingsPatchRefusal.keys(.newConflict).message,
+            "Two actions can't share the same key.")
         #expect(throws: SettingsPatchRefusal.keys(.unknownSlot("nothing:mod"))) {
             try SettingsPatch(["keys": ["nothing:mod": "Mod+L"]], settings: settings)
         }
@@ -107,10 +108,10 @@ struct SettingsPatchTests {
         var settings = try Self.settingsWithUnknownField()
         settings.interfaceScale = 120
         let fields = try #require(SettingsPatch.fields(of: settings))
-        #expect(fields["version"] == 1)
-        #expect(fields["interfaceScale"] == 120)
-        #expect(fields["terminalApp"] == .null)
-        #expect(fields["later"] == ["a": 1])
+        expectEqual(fields["version"], 1)
+        expectEqual(fields["interfaceScale"], 120)
+        expectEqual(fields["terminalApp"], .null)
+        expectEqual(fields["later"], ["a": 1])
         #expect(fields["keys"] == nil)
     }
 }

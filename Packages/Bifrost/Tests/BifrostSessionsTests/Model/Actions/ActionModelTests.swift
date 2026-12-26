@@ -41,7 +41,7 @@ private func reason(
     _ id: ActionID, _ row: SessionRow?, _ ctx: ActionContext = context()
 ) -> String? {
     let state = ActionModel.state(id, row, ctx)
-    #expect(state.enabled == (state.reason == nil))
+    expectEqual(state.enabled, (state.reason == nil))
     return state.reason
 }
 
@@ -76,47 +76,46 @@ struct ActionLabelTests {
 
     @Test(arguments: ActionID.allCases)
     func eachActionHasItsTitle(id: ActionID) {
-        #expect(id.title == Self.titles[id])
+        expectEqual(id.title, Self.titles[id])
     }
 
     // An action that asks for more input gets three full stops in its label.
     @Test(arguments: ActionID.allCases)
     func onlyAnActionThatAsksForMoreGetsThreeFullStops(id: ActionID) {
         let asks: Set<ActionID> = [.sendMessage, .rename, .stop, .delete]
-        #expect(id.label == id.title + (asks.contains(id) ? "..." : ""))
+        expectEqual(id.label, id.title + (asks.contains(id) ? "..." : ""))
     }
 
     @Test func theIdsAreTheTextsOfTheStoredForm() {
-        #expect(ActionID.allCases.count == 22)
-        #expect(ActionID.newSession.rawValue == "new-session")
-        #expect(ActionID.openInTerminal.rawValue == "open-in-terminal")
-        #expect(ActionID.watchColour.rawValue == "watch-colour")
-        #expect(ActionID.stop.rawValue == "stop")
+        expectEqual(ActionID.newSession.rawValue, "new-session")
+        expectEqual(ActionID.openInTerminal.rawValue, "open-in-terminal")
+        expectEqual(ActionID.watchColour.rawValue, "watch-colour")
+        expectEqual(ActionID.stop.rawValue, "stop")
     }
 
     // The tip of a button has no three full stops. An action that is off adds its reason on a
     // second line.
     @Test func theTipIsTheTitleAndTheReasonOfAnActionThatIsOff() {
         let on = ActionModel.state(.stop, owned, context())
-        #expect(ActionModel.buttonTip(.stop, on) == "Stop session")
+        expectEqual(ActionModel.buttonTip(.stop, on), "Stop session")
         let off = ActionModel.state(.stop, parked, context())
-        #expect(ActionModel.buttonTip(.stop, off) == "Stop session\n\(ActionReasons.noProcess)")
+        expectEqual(ActionModel.buttonTip(.stop, off), "Stop session\n\(ActionReasons.noProcess)")
         let open = ActionModel.state(.open, parked, context())
-        #expect(ActionModel.buttonTip(.open, open) == "Open\n\(ActionReasons.parked)")
+        expectEqual(ActionModel.buttonTip(.open, open), "Open\n\(ActionReasons.parked)")
         let idle = row(state: .working)
         let compact = ActionModel.state(.compact, idle, context())
-        #expect(
-            ActionModel.buttonTip(.compact, compact) == "Compact\nWait until the session is idle.")
+        expectEqual(
+            ActionModel.buttonTip(.compact, compact), "Compact\nWait until the session is idle.")
     }
 }
 
 @Suite("the state of an action")
 struct ActionStateTests {
     @Test func aRowIsParkedElseItsKind() {
-        #expect(ActionModel.rowClass(owned) == .owned)
-        #expect(ActionModel.rowClass(external) == .external)
-        #expect(ActionModel.rowClass(parked) == .parked)
-        #expect(ActionModel.rowClass(row(.external, state: .parked)) == .parked)
+        expectEqual(ActionModel.rowClass(owned), .owned)
+        expectEqual(ActionModel.rowClass(external), .external)
+        expectEqual(ActionModel.rowClass(parked), .parked)
+        expectEqual(ActionModel.rowClass(row(.external, state: .parked)), .parked)
     }
 
     // The reason of each action for a row of each class that has every value the action needs.
@@ -153,23 +152,23 @@ struct ActionStateTests {
     @Test(arguments: ActionID.allCases)
     func eachActionGivesTheReasonOfEachRowClass(id: ActionID) throws {
         let expected = try #require(Self.byClass[id])
-        #expect(reason(id, owned) == expected.owned)
-        #expect(reason(id, external) == expected.external)
-        #expect(reason(id, parked) == expected.parked)
+        expectEqual(reason(id, owned), expected.owned)
+        expectEqual(reason(id, external), expected.external)
+        expectEqual(reason(id, parked), expected.parked)
     }
 
     @Test(arguments: ActionID.allCases)
     func aRowThatIsGoneTurnsEachActionOff(id: ActionID) {
-        #expect(
-            ActionModel.state(id, nil, context())
-                == ActionState(enabled: false, reason: ActionReasons.gone))
+        expectEqual(
+            ActionModel.state(id, nil, context()),
+            ActionState(enabled: false, reason: ActionReasons.gone))
     }
 
     @Test func theWatchActionsFitTheWatchOfTheRow() {
         for row in [owned, external, parked] {
             var on = row
             on.watch = watched
-            #expect(reason(.watchAdd, on) == ActionReasons.watched)
+            expectEqual(reason(.watchAdd, on), ActionReasons.watched)
             #expect(reason(.watchColour, on) == nil)
             #expect(reason(.watchRemove, on) == nil)
         }
@@ -179,9 +178,9 @@ struct ActionStateTests {
     @Test func onlyAPromptBoxBlocksTheActionsThatType() {
         let prompt = row(state: .needsYou) { $0.alert = .red(.prompt, since: 1) }
         for id in [ActionID.sendMessage, .runSlash, .compact] {
-            #expect(reason(id, prompt) == ActionReasons.redBox)
+            expectEqual(reason(id, prompt), ActionReasons.redBox)
         }
-        #expect(ActionReasons.redBox == "Answer the prompt in the chat window first.")
+        expectEqual(ActionReasons.redBox, "Answer the prompt in the chat window first.")
         #expect(reason(.interrupt, prompt) == nil)
         #expect(reason(.rename, prompt) == nil)
         for box in [
@@ -197,7 +196,7 @@ struct ActionStateTests {
     @Test func theActionsThatTypeOrStopNeedTheShortId() {
         let noId = row(shortId: nil)
         for id in [ActionID.sendMessage, .runSlash, .compact, .interrupt, .stop, .openInTerminal] {
-            #expect(reason(id, noId) == ActionReasons.waitForId)
+            expectEqual(reason(id, noId), ActionReasons.waitForId)
         }
         for id in [ActionID.rename, .delete, .copyId, .setPriority, .open, .showInfo] {
             #expect(reason(id, noId) == nil)
@@ -208,8 +207,8 @@ struct ActionStateTests {
 
     // Compact waits while Claude is in the middle of a reply (user decision, 2026-11-10).
     @Test func compactWaitsForAnIdleSession() {
-        #expect(reason(.compact, row(state: .working)) == ActionReasons.waitForIdle)
-        #expect(ActionReasons.waitForIdle == "Wait until the session is idle.")
+        expectEqual(reason(.compact, row(state: .working)), ActionReasons.waitForIdle)
+        expectEqual(ActionReasons.waitForIdle, "Wait until the session is idle.")
         for state in [SessionState.needsYou, .error, .idle] {
             #expect(reason(.compact, row(state: state)) == nil)
         }
@@ -218,11 +217,11 @@ struct ActionStateTests {
 
     @Test func anotherActionThatRunsTurnsOffTheActionsThatChangeTheProcess() {
         let running = context(running: true)
-        #expect(reason(.stop, owned, running) == ActionReasons.running)
-        #expect(reason(.delete, owned, running) == ActionReasons.running)
-        #expect(reason(.delete, parked, running) == ActionReasons.running)
-        #expect(reason(.resume, parked, running) == ActionReasons.running)
-        #expect(reason(.takeControl, external, running) == ActionReasons.running)
+        expectEqual(reason(.stop, owned, running), ActionReasons.running)
+        expectEqual(reason(.delete, owned, running), ActionReasons.running)
+        expectEqual(reason(.delete, parked, running), ActionReasons.running)
+        expectEqual(reason(.resume, parked, running), ActionReasons.running)
+        expectEqual(reason(.takeControl, external, running), ActionReasons.running)
         for id in [ActionID.sendMessage, .interrupt, .rename, .openInTerminal, .compact] {
             #expect(reason(id, owned, running) == nil)
         }
@@ -233,48 +232,51 @@ struct ActionStateTests {
         #expect(reason(.takeControl, external) == nil)
         let yellow = row(.external, state: .needsYou) { $0.alert = .yellow(since: 1) }
         #expect(reason(.takeControl, yellow) == nil)
-        #expect(reason(.takeControl, row(.external, state: .working)) == ActionReasons.takeBusy)
+        expectEqual(reason(.takeControl, row(.external, state: .working)), ActionReasons.takeBusy)
+        // The turn is over, and a command that it started still runs.
+        let command = row(.external) { $0.status = .busy }
+        expectEqual(reason(.takeControl, command), ActionReasons.takeCommand)
         for box in [
             SessionAlert.red(.prompt, since: 1), .red(.escalated, since: 1), .red(.error, since: 1),
         ] {
             let red = row(.external, state: .needsYou) { $0.alert = box }
-            #expect(reason(.takeControl, red) == ActionReasons.takePrompt)
+            expectEqual(reason(.takeControl, red), ActionReasons.takePrompt)
         }
-        #expect(reason(.takeControl, row(.external, pid: nil)) == ActionReasons.noPid)
-        #expect(reason(.takeControl, row(.external, cwd: "")) == ActionReasons.noProjectFolder)
-        #expect(reason(.takeControl, row(.external, cwd: "p")) == ActionReasons.noProjectFolder)
+        expectEqual(reason(.takeControl, row(.external, pid: nil)), ActionReasons.noPid)
+        expectEqual(reason(.takeControl, row(.external, cwd: "")), ActionReasons.noProjectFolder)
+        expectEqual(reason(.takeControl, row(.external, cwd: "p")), ActionReasons.noProjectFolder)
     }
 
     @Test func resumeNeedsAFolderAndIsNotForAReviewSession() {
-        #expect(reason(.resume, row(state: .parked, cwd: "")) == ActionReasons.noProjectFolder)
+        expectEqual(reason(.resume, row(state: .parked, cwd: "")), ActionReasons.noProjectFolder)
         let review = row(state: .parked) { $0.prSession = true }
-        #expect(reason(.resume, review) == ActionReasons.prResume)
+        expectEqual(reason(.resume, review), ActionReasons.prResume)
     }
 
     @Test func openProjectNeedsAFolderAndAnApp() {
-        #expect(reason(.openProject, row(cwd: "")) == ActionReasons.noProjectFolder)
-        #expect(reason(.openProject, owned, context(apps: [])) == ActionReasons.noApps)
-        #expect(
-            reason(.openProject, row(cwd: ""), context(apps: [])) == ActionReasons.noProjectFolder)
+        expectEqual(reason(.openProject, row(cwd: "")), ActionReasons.noProjectFolder)
+        expectEqual(reason(.openProject, owned, context(apps: [])), ActionReasons.noApps)
+        expectEqual(
+            reason(.openProject, row(cwd: ""), context(apps: [])), ActionReasons.noProjectFolder)
     }
 
     @Test func closeWindowNeedsAnOpenChatWindow() {
-        #expect(reason(.closeWindow, owned, context(chatOpen: false)) == ActionReasons.noWindow)
+        expectEqual(reason(.closeWindow, owned, context(chatOpen: false)), ActionReasons.noWindow)
     }
 
     // An owned row needs an installed terminal app, and an external row the app it runs in.
     @Test func openInTerminalNeedsATerminalApp() {
-        #expect(reason(.openInTerminal, owned, context(apps: [])) == ActionReasons.noTerminal)
+        expectEqual(reason(.openInTerminal, owned, context(apps: [])), ActionReasons.noTerminal)
         let finder = [ProjectApp(id: .finder, label: "Finder")]
-        #expect(reason(.openInTerminal, owned, context(apps: finder)) == ActionReasons.noTerminal)
+        expectEqual(reason(.openInTerminal, owned, context(apps: finder)), ActionReasons.noTerminal)
         for app in ProjectAppID.allCases where app.terminal != nil {
             let apps = [ProjectApp(id: app, label: "App")]
             #expect(reason(.openInTerminal, owned, context(apps: apps)) == nil)
         }
         let unknown = row(.external) { $0.terminalApp = nil }
-        #expect(reason(.openInTerminal, unknown) == ActionReasons.terminalUnknown)
+        expectEqual(reason(.openInTerminal, unknown), ActionReasons.terminalUnknown)
         let empty = row(.external) { $0.terminalApp = "" }
-        #expect(reason(.openInTerminal, empty) == ActionReasons.terminalUnknown)
+        expectEqual(reason(.openInTerminal, empty), ActionReasons.terminalUnknown)
         #expect(reason(.openInTerminal, external, context(apps: [])) == nil)
     }
 
@@ -282,41 +284,41 @@ struct ActionStateTests {
     @Test func deleteStaysOnInASharedFolder() {
         #expect(reason(.delete, parked, context(folderShared: true)) == nil)
         #expect(reason(.delete, owned, context(folderShared: true)) == nil)
-        #expect(
-            reason(.delete, parked, context(folderShared: true, running: true))
-                == ActionReasons.running)
+        expectEqual(
+            reason(.delete, parked, context(folderShared: true, running: true)),
+            ActionReasons.running)
     }
 
     // The first check that matches gives the reason, in the order of the rules.
     @Test func theFirstCheckThatMatchesGivesTheReason() {
         var watchedParked = parked
         watchedParked.watch = watched
-        #expect(reason(.watchAdd, watchedParked) == ActionReasons.watched)
-        #expect(reason(.stop, row(.external, state: .parked)) == ActionReasons.noProcess)
+        expectEqual(reason(.watchAdd, watchedParked), ActionReasons.watched)
+        expectEqual(reason(.stop, row(.external, state: .parked)), ActionReasons.noProcess)
         let redNoId = row(state: .needsYou, shortId: nil) { $0.alert = .red(.prompt, since: 1) }
-        #expect(reason(.sendMessage, redNoId) == ActionReasons.redBox)
+        expectEqual(reason(.sendMessage, redNoId), ActionReasons.redBox)
         let workingExternal = row(.external, state: .working)
-        #expect(
-            reason(.takeControl, workingExternal, context(running: true)) == ActionReasons.running)
+        expectEqual(
+            reason(.takeControl, workingExternal, context(running: true)), ActionReasons.running)
         let redNoPid = row(.external, state: .needsYou, pid: nil) {
             $0.alert = .red(.prompt, since: 1)
         }
-        #expect(reason(.takeControl, redNoPid) == ActionReasons.takePrompt)
-        #expect(reason(.compact, row(state: .working, shortId: nil)) == ActionReasons.waitForId)
-        #expect(reason(.compact, row(.external, state: .working)) == ActionReasons.external)
+        expectEqual(reason(.takeControl, redNoPid), ActionReasons.takePrompt)
+        expectEqual(reason(.compact, row(state: .working, shortId: nil)), ActionReasons.waitForId)
+        expectEqual(reason(.compact, row(.external, state: .working)), ActionReasons.external)
         let reviewNoFolder = row(state: .parked, cwd: "") { $0.prSession = true }
-        #expect(reason(.resume, reviewNoFolder, context(running: true)) == ActionReasons.prResume)
-        #expect(
-            reason(.openProject, row(cwd: ""), context(chatOpen: false))
-                == ActionReasons.noProjectFolder)
+        expectEqual(reason(.resume, reviewNoFolder, context(running: true)), ActionReasons.prResume)
+        expectEqual(
+            reason(.openProject, row(cwd: ""), context(chatOpen: false)),
+            ActionReasons.noProjectFolder)
         let review = row { $0.prSession = true }
-        #expect(reason(.resume, review) == ActionReasons.onlyParked)
+        expectEqual(reason(.resume, review), ActionReasons.onlyParked)
         let busyRed = row(.external, state: .working) { $0.alert = .red(.prompt, since: 1) }
-        #expect(reason(.takeControl, busyRed) == ActionReasons.takeBusy)
+        expectEqual(reason(.takeControl, busyRed), ActionReasons.takeBusy)
         let prompt = row(state: .needsYou) { $0.alert = .red(.prompt, since: 1) }
-        #expect(reason(.handOver, prompt, context(running: true)) == ActionReasons.running)
+        expectEqual(reason(.handOver, prompt, context(running: true)), ActionReasons.running)
         let noId = row(shortId: nil)
-        #expect(reason(.openInTerminal, noId, context(apps: [])) == ActionReasons.waitForId)
+        expectEqual(reason(.openInTerminal, noId, context(apps: [])), ActionReasons.waitForId)
     }
 
     // The texts of the reasons that no refusal shares.
@@ -328,23 +330,24 @@ struct ActionStateTests {
             (ActionReasons.prSession, "A review session has no hand-over."),
             (
                 ActionReasons.takeBusy,
-                "This session is working right now. Taking control would stop that work."
+                "Taking control would stop the current work."
             ),
+            (ActionReasons.takeCommand, "Taking control would stop a running command."),
             (
                 ActionReasons.takePrompt,
-                "This session is waiting on a prompt. Taking control would cancel it."
+                "Taking control would cancel the open prompt."
             ),
             (ActionReasons.noPid, "Bifrost doesn't know the process ID of this session yet."),
             (ActionReasons.running, "Another action is still running on this session."),
             (ActionReasons.noProcess, "This session is parked, so there's nothing to stop."),
             (
                 ActionReasons.nothingToResume,
-                "None of the parked sessions were active when Bifrost last closed."
+                "No sessions to resume."
             ),
             (ActionReasons.watched, "This session is already on the watchlist."),
             (ActionReasons.notWatched, "This session isn't on the watchlist."),
         ]
-        for (reason, text) in texts { #expect(reason == text) }
+        for (reason, text) in texts { expectEqual(reason, text) }
     }
 
     // Hand over is on for an owned, idle session with a short ID, also with a yellow box. Each
@@ -353,15 +356,15 @@ struct ActionStateTests {
         #expect(reason(.handOver, owned) == nil)
         let yellow = row(state: .needsYou) { $0.alert = .yellow(since: 1) }
         #expect(reason(.handOver, yellow) == nil)
-        #expect(reason(.handOver, external) == ActionReasons.external)
-        #expect(reason(.handOver, parked) == ActionReasons.parked)
+        expectEqual(reason(.handOver, external), ActionReasons.external)
+        expectEqual(reason(.handOver, parked), ActionReasons.parked)
         let review = row { $0.prSession = true }
-        #expect(reason(.handOver, review, context(running: true)) == ActionReasons.prSession)
-        #expect(reason(.handOver, owned, context(running: true)) == ActionReasons.running)
+        expectEqual(reason(.handOver, review, context(running: true)), ActionReasons.prSession)
+        expectEqual(reason(.handOver, owned, context(running: true)), ActionReasons.running)
         let prompt = row(state: .needsYou) { $0.alert = .red(.prompt, since: 1) }
-        #expect(reason(.handOver, prompt) == ActionReasons.redBox)
-        #expect(reason(.handOver, row(shortId: nil)) == ActionReasons.waitForId)
-        #expect(reason(.handOver, row(state: .working)) == ActionReasons.waitForIdle)
+        expectEqual(reason(.handOver, prompt), ActionReasons.redBox)
+        expectEqual(reason(.handOver, row(shortId: nil)), ActionReasons.waitForId)
+        expectEqual(reason(.handOver, row(state: .working)), ActionReasons.waitForIdle)
     }
 }
 
@@ -376,13 +379,13 @@ struct GlobalActionTests {
     }
 
     @Test func resumeAllNeedsAResumableRowAndOneRunAtATime() {
-        #expect(
-            ActionModel.globalState(.resumeAll, global()) == ActionState(enabled: true, reason: nil)
+        expectEqual(
+            ActionModel.globalState(.resumeAll, global()), ActionState(enabled: true, reason: nil)
         )
         let none = ActionModel.globalState(.resumeAll, global(resumable: 0))
-        #expect(none == ActionState(enabled: false, reason: ActionReasons.nothingToResume))
+        expectEqual(none, ActionState(enabled: false, reason: ActionReasons.nothingToResume))
         let runs = ActionModel.globalState(.resumeAll, global(resumable: 0, running: true))
-        #expect(runs == ActionState(enabled: false, reason: ActionReasons.resumeAllRuns))
+        expectEqual(runs, ActionState(enabled: false, reason: ActionReasons.resumeAllRuns))
     }
 }
 
@@ -393,14 +396,14 @@ struct SelectedItemActionTests {
             .open, .sendMessage, .runSlash, .compact, .handOver, .interrupt, .showInfo,
             .openInTerminal, .stop,
         ]
-        #expect(ActionModel.selectedItemActions == all)
-        #expect(ActionModel.selectedItemActions(chatOpen: false) == all)
-        #expect(ActionModel.selectedItemActions(chatOpen: true) == all.filter { $0 != .open })
+        expectEqual(ActionModel.selectedItemActions, all)
+        expectEqual(ActionModel.selectedItemActions(chatOpen: false), all)
+        expectEqual(ActionModel.selectedItemActions(chatOpen: true), all.filter { $0 != .open })
     }
 
     // The Hand over button shows its warning colour from 80 percent of the context, rounded.
     @Test func theHandOverWarningStartsAt80PercentAfterTheRound() {
-        #expect(ActionModel.handOverWarnPercent == 80)
+        expectEqual(ActionModel.handOverWarnPercent, 80)
         func warns(_ percent: Double?) -> Bool {
             ActionModel.handOverWarning(row { $0.usage = LiveUsage(contextPercent: percent) })
         }

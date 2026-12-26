@@ -39,6 +39,7 @@ private struct ServicesRig {
             supportFolder: folder.url.appending(path: "support", directoryHint: .isDirectory),
             jobsRoot: folder.url.appending(path: "jobs/bifrost-test", directoryHint: .isDirectory),
             links: links.links, clock: ManualClock(), log: { _ in })
+        core.lists.developerOn = true
     }
 
     // Stops the core, then takes the folder away once its stores have saved, as a quit waits.
@@ -62,7 +63,7 @@ private struct ServicesRig {
         -> any CallRouter
     {
         let core = core
-        core.listed = { $0 == module.id ? module : nil }
+        core.lists.list(module)
         let approval = Task { await core.approve(module, kind: .load) }
         #expect(await waitUntil { core.desk.current != nil })
         core.desk.answer(true, item: try #require(core.desk.current?.id))
@@ -83,7 +84,7 @@ extension HeimdallCoreTests {
         let demo = rig.module(asks: [.notify])
         let router = try await rig.router(for: demo, losing: .notify)
         let answer = await router.answer(name: "notify", args: .object(["title": .string("Hi")]))
-        #expect(answer == CallRefusal.notAllowed.outcome)
+        expectEqual(answer, CallRefusal.notAllowed.outcome)
         #expect(!rig.core.granted(.notify, to: demo))
         #expect(rig.links.notes.isEmpty)
         #expect(!rig.links.seen.values.contains("notificationsOn"))
@@ -108,7 +109,7 @@ extension HeimdallCoreTests {
             let demo = rig.module(asks: [permission])
             let router = try await rig.router(for: demo, losing: permission)
             let answer = await router.answer(name: name, args: .object([:]))
-            #expect(answer == CallRefusal.notAllowed.outcome, "\(name)")
+            expectEqual(answer, CallRefusal.notAllowed.outcome, "\(name)")
             #expect(!rig.core.granted(permission, to: demo), "\(name)")
             #expect(!rig.links.seen.values.contains(link), "\(name)")
         }
@@ -122,10 +123,11 @@ extension HeimdallCoreTests {
         let demo = rig.module(asks: [.jobs])
         let router = try await rig.router(for: demo, losing: .jobs)
         let args = WireValue.object(["prompt": .string("Sum up my notes.")])
-        #expect(await router.answer(name: "llm.job", args: args) == CallRefusal.notAllowed.outcome)
+        await expectEqual(
+            router.answer(name: "llm.job", args: args), CallRefusal.notAllowed.outcome)
         #expect(!rig.core.granted(.jobs, to: demo))
         #expect(!rig.links.seen.values.contains("claude"))
-        #expect(rig.core.record(demo.id).jobsToday == 0)
+        expectEqual(rig.core.record(demo.id).jobsToday, 0)
     }
 
     // A Discuss request whose grant goes as it's served is not-allowed, as it always has been,
@@ -138,10 +140,10 @@ extension HeimdallCoreTests {
         let opened = rig.links.seen.values.count { $0 == "openHeimdall" }
         let args = WireValue.object(["title": .string("Look")])
         let answer = await router.answer(name: "discuss.request", args: args)
-        #expect(answer == CallRefusal.notAllowed.outcome)
+        expectEqual(answer, CallRefusal.notAllowed.outcome)
         #expect(!rig.core.granted(.discuss, to: demo))
         #expect(rig.core.desk.current == nil)
-        #expect(rig.links.seen.values.count { $0 == "openHeimdall" } == opened)
+        expectEqual(rig.links.seen.values.count { $0 == "openHeimdall" }, opened)
     }
 
     // A Slack read whose grant goes as it's served is not-allowed, as it always has been, rather
@@ -155,7 +157,7 @@ extension HeimdallCoreTests {
         rig.core.setChannels(["C0123ABCD"], module: demo.id)
         let args = WireValue.object(["channel": .string("C0123ABCD")])
         let answer = await router.answer(name: "slack.history", args: args)
-        #expect(answer == CallRefusal.notAllowed.outcome)
+        expectEqual(answer, CallRefusal.notAllowed.outcome)
         #expect(!rig.core.granted(.slackRead, to: demo))
     }
 }

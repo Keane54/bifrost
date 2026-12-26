@@ -1,6 +1,10 @@
 """Fail when Swift code uses a forbidden construct.
 
-Usage: python3 -I scripts/check_forbidden.py <root>...
+Usage: python3 -I scripts/check_forbidden.py <root>... [--files <path>...]
+
+With --files it reads only those files, which is what the hook before a commit does. Every rule goes
+by one file and its path alone, so each file gets the same answer as in a full run. A file that
+isn't Swift or isn't below one of the roots has no rules here, and is left alone.
 
 The home-lookup rule applies only to the files below a root whose last component is Packages.
 Each service in the package gets the home folder from the launch code. The test folders (a folder
@@ -38,10 +42,11 @@ read the text of the string literals (not the code and not the comments) of the 
 Packages/Bifrost, the test support module included, with whole-word or whole-literal matches:
 github-write (a GraphQL mutation, or the word "mutation", outside GitHubWrite.swift and
 GitHubQuery.swift), github-never (a mutation that merges in another way than the two buttons,
-dismisses, unresolves, closes or edits, in each file) and git-push (in the Reviews module and the
-Reviews panels: the literal "push" outside GitCommand.swift, and a literal that starts with
+dismisses, unresolves, closes or edits, in each file) and git-push (in the Reviews module and
+BifrostReviewsUI: the literal "push" outside GitCommand.swift, and a literal that starts with
 --force, --mirror or alias., or that is send-pack or http-push, in each file). Two rules read the
-code: user-click (a UserClick made outside the Reviews panels, in each file that is not a test)
+code: user-click (a UserClick made outside the UI folder of BifrostReviewsUI, in each file that is
+not a test)
 and reviews-process (a Command made in the Reviews module outside GHRunner.swift and
 RepoGit.swift). The trust-run rule reads the code too: a call of TrustRuns.check( outside the
 Reviews module, in each file that is not a test, so only Reviews (and the tests) can start claude
@@ -51,9 +56,48 @@ ComparisonShown, which an approval needs: only FilesPage.swift, which knows what
 makes one.
 """
 
+import functools
 import os
 import re
 import sys
+
+# What to do instead, which goes below the first finding of each rule. The comment at the rule has
+# the whole reason.
+REMEDIES = {
+    "unchecked-sendable": "Make it really Sendable, with a Mutex, an actor or values that don't "
+    "change.",
+    "nonisolated-unsafe": "Keep it on an actor or in a Mutex, which the compiler can check.",
+    "assume-isolated": "Reach the actor with await, or the main run loop with a main-actor method.",
+    "try-bang": "Catch the error or throw it on.",
+    "force-unwrap": "Unwrap it with guard let or if let, and say what happens when it's nil.",
+    "js-mechanics": "Use what Swift has, such as a Task or a Clock, and name a type after what it "
+    "does.",
+    "js-file-name": "Name the file after what it does, not after the JavaScript it's like.",
+    "utf16-index": "Count in Characters or use a String.Index, as a Swift string has no UTF-16 "
+    "offsets.",
+    "home-lookup": "Take the home folder from the launch code, so a test never gets the real one.",
+    "test-temp-folder": "Use TemporaryFolder of BifrostTestSupport, which stops a test outside the "
+    "test sandbox.",
+    "ui-import": "Move what needs the UI framework to the UI folder.",
+    "model-io": "Do that in Services, and hand Model the values.",
+    "layer-folder": "Move the file into one of the three.",
+    "private-api": "Use public API, as only the blur in PrivateBackdrop.swift may look things up "
+    "by name.",
+    "shared-state": "Take it from AppServices.sharedState, so a test home never gets a real path.",
+    "pty-spawn": "Open it through PTYManager, which checks the attach first.",
+    "keychain": "Take a SecretStore, as only SystemKeychain.swift may use the Keychain itself.",
+    "keychain-store": "Take a SecretStore, and give a test a MemorySecretStore.",
+    "app-parts": "Hand the shell parts of your own with moduleParts:, as the app's own make the "
+    "real keychain.",
+    "github-write": "Send it as a case of GitHubWrite, the one place a write may come from.",
+    "github-never": "Leave it out, as Bifrost never does this to anybody's pull request.",
+    "git-push": "Push through GitCommand, and never with force, a mirror or an alias.",
+    "user-click": "Make the UserClick in the view that got the click, and hand it on as click:.",
+    "reviews-process": "Run it as a GitHubQuery, a GitHubWrite or a GitCommand, through GHRunner "
+    "or RepoGit.",
+    "trust-run": "Leave it to Reviews, as nothing else may start claude in a review clone.",
+    "comparison-shown": "Take it from FilesPage, which knows what was on the screen.",
+}
 
 RULES = [
     ("unchecked-sendable", re.compile(r"@unchecked\s+Sendable")),
@@ -200,7 +244,7 @@ KEYCHAIN_FILES = (
 )
 
 # SystemKeychain, the store on the real keychain, named anywhere in the code (comments and strings
-# don't count). Only the shell's Heimdall links make the one for Slack's sign-in and only the
+# don't count). Only the shell's modules make the one for Slack's sign-in and only the
 # keychain check of a signed app makes its own, so a test, the test support module or any other
 # file has to take a SecretStore, and the tests hand in MemorySecretStore. Refusing the name
 # itself, rather than the ways to call an init, also catches a typealias, an extension with a
@@ -220,7 +264,7 @@ KEYCHAIN_STORE_MAKE_RULES = [
     ),
 ]
 KEYCHAIN_STORE_FILES = (
-    os.path.join("Bifrost", "Sources", "BifrostApp", "UI", "ShellHeimdall.swift"),
+    os.path.join("Bifrost", "Sources", "BifrostApp", "UI", "ShellModules.swift"),
     os.path.join("Bifrost", "Sources", "BifrostApp", "Services", "KeychainCheck.swift"),
 )
 
@@ -231,7 +275,7 @@ KEYCHAIN_STORE_FILES = (
 # that hands them to its public init.
 APP_PARTS_RULES = [("app-parts", re.compile(r"\bforTheApp\b"))]
 APP_PARTS_FILES = (
-    os.path.join("Bifrost", "Sources", "BifrostApp", "UI", "ShellHeimdall.swift"),
+    os.path.join("Bifrost", "Sources", "BifrostApp", "UI", "ShellModules.swift"),
     os.path.join("Bifrost", "Sources", "BifrostApp", "UI", "Shell.swift"),
 )
 # The shell's public init, the one the app target calls, builds those parts itself. So a test or
@@ -252,7 +296,8 @@ TEST_SUPPORT_FOLDERS = tuple(
 # Packages); the test folders are out of scope.
 REVIEWS_SOURCES = os.path.join("Bifrost", "Sources") + os.sep
 REVIEWS_MODULE = os.path.join("Bifrost", "Sources", "BifrostReviews") + os.sep
-REVIEWS_UI = os.path.join("Bifrost", "Sources", "BifrostWindows", "UI", "Reviews") + os.sep
+REVIEWS_UI_MODULE = os.path.join("Bifrost", "Sources", "BifrostReviewsUI") + os.sep
+REVIEWS_UI = os.path.join(REVIEWS_UI_MODULE, "UI") + os.sep
 
 # github-write: the GraphQL mutations that Bifrost can send, and the word "mutation", as whole
 # words. Only the file of the closed set of writes and the file of the reads (its check of the
@@ -268,7 +313,7 @@ GITHUB_MUTATIONS = (
 )
 GITHUB_WRITE = re.compile(r"\b(?:mutation|" + "|".join(GITHUB_MUTATIONS) + r")\b")
 # github-write also refuses a flag of a write through gh api, as a whole literal, in the Reviews
-# module and the Reviews panels outside the two files: a method (-X, --method), a field (-f, -F,
+# module and BifrostReviewsUI outside the two files: a method (-X, --method), a field (-f, -F,
 # --field, --raw-field) or a body (--input). Each of them makes gh send a write.
 GITHUB_WRITE_FLAGS = ("-X", "-f", "-F", "--field", "--raw-field", "--input", "--method")
 GITHUB_WRITE_FLAG_STARTS = ("-X", "--field=", "--raw-field=", "--input=", "--method=")
@@ -294,11 +339,11 @@ GITHUB_NEVER = re.compile(
     r"|\bupdateMethod\b(?!\s*:\s*MERGE\b)"
 )
 
-# git-push: a whole string literal in the Reviews module and the Reviews panels. Only the file
+# git-push: a whole string literal in the Reviews module and BifrostReviewsUI. Only the file
 # of the closed set of git commands holds the literal "push". No file holds a literal that starts
 # with --force, --mirror or alias. (a git alias can run a shell), or a literal send-pack or
 # http-push. A friendly text with the word "push" is a longer literal, so it never matches.
-GIT_PUSH_FOLDERS = (REVIEWS_MODULE, REVIEWS_UI)
+GIT_PUSH_FOLDERS = (REVIEWS_MODULE, REVIEWS_UI_MODULE)
 GIT_PUSH_FILE = os.path.join(
     "Bifrost", "Sources", "BifrostReviews", "Model", "Git", "GitCommand.swift"
 )
@@ -577,6 +622,14 @@ def split_line(line, state):
     return "".join(code)
 
 
+@functools.lru_cache(maxsize=1)
+def code_lines(text):
+    """Return the code of each line (split_line). Most rules read the same file one after the other,
+    so the last one's lines are kept."""
+    state = {"block": False, "stack": []}
+    return [split_line(raw, state) for raw in text.splitlines()]
+
+
 def line_rules(code, rules, all_rules):
     """Return the rules that one line breaks, each one time, in a fixed order."""
     found = [rule for rule, pattern in rules if pattern.search(code)]
@@ -590,9 +643,7 @@ def check_text(text, rules=RULES, all_rules=True):
 
     With all_rules False, only the regular expressions of rules apply (for a test folder).
     """
-    state = {"block": False, "stack": []}
-    for number, raw in enumerate(text.splitlines(), start=1):
-        code = split_line(raw, state)
+    for number, (raw, code) in enumerate(zip(text.splitlines(), code_lines(text)), start=1):
         for rule in line_rules(code, rules, all_rules):
             yield number, rule, raw.strip()
 
@@ -605,9 +656,8 @@ def check_spanning(text, rule):
     match with the group "declaration" is a declaration, not a finding.
     """
     name, pattern = rule
-    state = {"block": False, "stack": []}
     lines = text.splitlines()
-    code = "\n".join(split_line(raw, state) for raw in lines)
+    code = "\n".join(code_lines(text))
     for match in pattern.finditer(code):
         if match.groupdict().get("declaration"):
             continue
@@ -619,9 +669,8 @@ def shell_inits_without_parts(text):
     """Yield (line number, rule, source line) for each call of the shell's init with no
     moduleParts: argument, read over lines (SHELL_INIT). The arguments run to the bracket that
     closes the call's own, on the code with no comments and no string text (split_line)."""
-    state = {"block": False, "stack": []}
     lines = text.splitlines()
-    code = "\n".join(split_line(raw, state) for raw in lines)
+    code = "\n".join(code_lines(text))
     for match in SHELL_INIT.finditer(code):
         depth = 0
         end = len(code)
@@ -712,6 +761,18 @@ def swift_files(root):
                 yield path, is_test(os.path.relpath(path, root))
 
 
+def named_files(root, files):
+    """Yield the same for each of these files that's a Swift file below root. The folders are
+    resolved first, or a file named through a link (/tmp on a Mac) would seem to be elsewhere."""
+    for path in sorted(set(files)):
+        folder, name = os.path.split(path)
+        real = os.path.join(os.path.realpath(folder), name)
+        relative = os.path.relpath(real, os.path.realpath(root))
+        parts = relative.split(os.sep)
+        if path.endswith(".swift") and parts[0] != os.pardir and ".build" not in parts:
+            yield os.path.join(root, relative), is_test(relative)
+
+
 def layer_of(relative):
     """Return (kind, layer) for a file in a module folder of a package, else (None, None).
 
@@ -771,15 +832,25 @@ def file_rules(relative, package, test):
     return rules
 
 
-def main(roots):
+def main(roots, files=None):
     for root in roots:
         if not os.path.isdir(root):
             print(f"error: not a folder: {root}", file=sys.stderr)
             return 2
-    found = 0
+    for path in files or []:
+        if not os.path.lexists(path):
+            print(f"error: no such file: {path}", file=sys.stderr)
+            return 2
+    told = set()
+
+    def report(place, rule, what):
+        remedy = "" if rule in told else f"\n    {REMEDIES[rule]}"
+        print(f"{place}: {rule}: {what}{remedy}")
+        told.add(rule)
+
     for root in roots:
         package = os.path.basename(os.path.abspath(root)) == "Packages"
-        for path, test in swift_files(root):
+        for path, test in swift_files(root) if files is None else named_files(root, files):
             if test and not package:
                 continue
             with open(path, encoding="utf-8") as handle:
@@ -803,23 +874,25 @@ def main(roots):
                 if not (package and relative == COMPARISON_SHOWN_FILE):
                     findings += check_spanning(text, ("comparison-shown", COMPARISON_SHOWN))
             for number, rule, source in findings:
-                print(f"{path}:{number}: {rule}: {source}")
-                found += 1
+                report(f"{path}:{number}", rule, source)
             if package and outside_layer(os.path.relpath(path, root)):
-                print(f"{path}: layer-folder: not in a folder Model, Services or UI")
-                found += 1
+                report(path, "layer-folder", "not in a folder Model, Services or UI")
             name = os.path.basename(path)[: -len(".swift")]
             if not test and says_javascript(name):
-                print(f"{path}: js-file-name: {name}")
-                found += 1
-    if found:
+                report(path, "js-file-name", name)
+    if told:
         return 1
     print("no forbidden constructs")
     return 0
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("usage: check_forbidden.py <root>...", file=sys.stderr)
+    arguments = sys.argv[1:]
+    only = None
+    if "--files" in arguments:
+        at = arguments.index("--files")
+        arguments, only = arguments[:at], arguments[at + 1 :]
+    if not arguments or only == []:
+        print("usage: check_forbidden.py <root>... [--files <path>...]", file=sys.stderr)
         sys.exit(2)
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main(arguments, only))

@@ -1,4 +1,5 @@
 import AppKit
+import BifrostChatTestSupport
 import BifrostFoundation
 import BifrostSessions
 import BifrostTestSupport
@@ -271,7 +272,7 @@ struct CanvasTests {
     // backdrop, so a right-click there focused the frame behind the dialog, and a body there got
     // the rest.
     @Test func aRightPressOnADialogNeverReachesTheFramesBehindIt() async throws {
-        let f = CanvasFixture(bifrostWindow: true)
+        let f = CanvasFixture.inBifrostWindow()
         defer { f.close() }
         let host = DialogHost(look: PanelLook(), clock: ManualClock())
         f.canvas.dialogLayer = host.view
@@ -928,8 +929,8 @@ struct CanvasTests {
     @Test
     func eachPanelKindHasAnIcon() {
         let icons: [PanelKind: IconName] = [
-            .answer: .messageCircleQuestionMark, .chat: .messageSquare,
-            .dailyUpdate: .messageSquareText, .eventLog: .scrollText, .heimdall: .shield,
+            .chat: .messageSquare, .dailyUpdate: .messageSquareText, .eventLog: .scrollText,
+            .heimdall: .shield,
             .module: .puzzle, .overview: .list, .overviewSettings: .slidersHorizontal,
             .performance: .heartPulse, .reviews: .gitPullRequest,
             .selectedItem: .crosshair, .serviceStatus: .activity, .settings: .settings,
@@ -937,7 +938,7 @@ struct CanvasTests {
         ]
         expectEqual(icons.count, PanelKind.allCases.count)
         #expect(PanelKind.allCases.allSatisfy { $0.icon == icons[$0] })
-        expectEqual(Set(PanelKind.allCases.map(\.icon)).count, 17)
+        expectEqual(Set(PanelKind.allCases.map(\.icon)).count, 16)
     }
 }
 

@@ -10,10 +10,10 @@ import BifrostLook
 import Foundation
 import SwiftUI
 
-// A removed work area and the place it had. The edit that takes it out fills it in, so it's the
-// area as it was in the settings by then.
-package final class RemovedArea {
-    var area: WorkArea?
+// A removed work area or example and the place it had. The edit that takes it out fills it in, so
+// it's as it was in the settings by then.
+package final class RemovedItem<Item> {
+    var item: Item?
     var index = 0
 }
 
@@ -31,15 +31,18 @@ extension DailyUpdateSection {
     @discardableResult
     package func removeArea(_ id: String) -> Task<Bool, Never>? {
         model.endEditing()
-        let removed = RemovedArea()
+        let removed = RemovedItem<WorkArea>()
         let saving = commit(.areas) { settings in
             guard let index = settings.areas.firstIndex(where: { $0.id == id }) else { return }
             removed.index = index
-            removed.area = settings.areas.remove(at: index)
+            removed.item = settings.areas.remove(at: index)
         }
         guard let saving else { return nil }
+        for label in [DailyUpdateRows.nameLabel, DailyUpdateRows.channelLabel, ""] {
+            model.giveUp(self.id(.areas), id + label)
+        }
         return Task {
-            guard await saving.value, removed.area != nil else { return false }
+            guard await saving.value, removed.item != nil else { return false }
             model.removedArea = removed
             return true
         }
@@ -49,7 +52,7 @@ extension DailyUpdateSection {
     // takes all other work by now, the row says why and Undo stays.
     @discardableResult
     package func undoRemoval() -> Task<Bool, Never>? {
-        guard let removed = model.removedArea, let area = removed.area else { return nil }
+        guard let removed = model.removedArea, let area = removed.item else { return nil }
         let saving = commit(.areas) { settings in
             guard !settings.areas.contains(where: { $0.id == area.id }) else { return }
             settings.areas.insert(area, at: min(removed.index, settings.areas.count))
@@ -118,17 +121,28 @@ struct WorkAreaEditor: View {
                 ForEach(areas) { area in
                     AreaBox(section: section, area: area, style: style)
                 }
-                if let area = model.removedArea?.area {
-                    HStack(spacing: style.points(8)) {
-                        Text("Removed \(area.name).").foregroundStyle(SettingsLook.second)
-                        Button("Undo") { section.undoRemoval() }
-                            .buttonStyle(SettingsLook.button(style))
-                            .accessibilityLabel("Undo the removal of \(area.name)")
-                    }
+                if let area = model.removedArea?.item {
+                    UndoLine(style: style, name: area.name) { section.undoRemoval() }
                 }
             }
             .pageSides(style)
             .padding(.bottom, areas.isEmpty && model.removedArea == nil ? 0 : style.points(8))
+        }
+    }
+}
+
+// What was just removed, with the way back.
+struct UndoLine: View {
+    let style: PanelStyle
+    let name: String
+    let undo: () -> Void
+
+    var body: some View {
+        HStack(spacing: style.points(8)) {
+            Text("Removed \(name).").foregroundStyle(SettingsLook.second)
+            Button("Undo", action: undo)
+                .buttonStyle(SettingsLook.button(style))
+                .accessibilityLabel("Undo the removal of \(name)")
         }
     }
 }
@@ -171,7 +185,7 @@ private struct AreaBox: View {
                     .buttonStyle(SettingsLook.button(style))
             }
             Text(DailyUpdateRows.descriptionLabel).foregroundStyle(SettingsLook.second)
-            DraftArea(model: model, row: row, saved: area.description, lines: 2) {
+            DraftArea(model: model, row: row, saved: area.description, lines: 2, key: id) {
                 section.saveArea(id, \.description, $0)
             }
             Toggle(

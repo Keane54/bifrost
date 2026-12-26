@@ -7,7 +7,7 @@
 // - the parts Columns and Filters;
 // - Columns: a row with a check box for each column, in the tab order. A drag of a row moves the
 //   column (ColumnDrop). The kind row is locked;
-// - Filters: the groups States, Kinds, Boxes and Watchlist;
+// - Filters: the groups States, Kinds, Alerts and Watchlist;
 // - Reset to default, off for a tab with the default columns and filter. It stays below the part
 //   that scrolls, so it always shows (row OV16).
 // A closed Overview shows no rows, so the panel then shows only a text. A minimised Overview is
@@ -152,10 +152,10 @@ package struct OverviewSettingsPanel: View {
             FilterGroup(title: "States", items: states),
             FilterGroup(title: "Kinds", items: kinds),
             FilterGroup(
-                title: "Boxes",
+                title: "Alerts",
                 items: [
                     FilterChoice(
-                        filter: .boxOnly, label: "Only rows with a box", on: filter.boxOnly)
+                        filter: .boxOnly, label: "Only alerts", on: filter.boxOnly)
                 ]),
             FilterGroup(
                 title: "Watchlist",

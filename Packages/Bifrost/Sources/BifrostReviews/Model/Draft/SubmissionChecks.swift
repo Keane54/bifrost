@@ -104,6 +104,47 @@ package enum SubmissionHold: Error, Sendable, Equatable {
     case nobodyToAsk
 }
 
+// What a submission is doing now.
+package enum SubmissionStep: Sendable, Equatable {
+    // Something else of Bifrost's is still writing to the PR.
+    case waiting
+    case checking
+    // The operation with this ID goes now.
+    case sending(String)
+}
+
+// Why a submission isn't going on.
+package enum SubmissionStop: Sendable, Equatable {
+    // Sending is off in this Bifrost.
+    case switchedOff
+    // There's a fix in it, and pushing one is off.
+    case fixesOff
+    // A review or an approval from the list of pull requests is going out.
+    case busy
+    // There's a list already, with something left in it.
+    case alreadyOpen
+    case shut(SavedReview.Shut)
+    // The record isn't on disk, so nothing went.
+    case notSaved
+    case readFailed(GitHubError)
+    case held(SubmissionHold)
+    // Something about the fixes stops their push (FixWork.refusal), so nothing went.
+    case fixes(String)
+    // GitHub's words.
+    case refused(String)
+    // One that was tried before may be there with other words.
+    case mayBeThere
+    // One that was tried before, and GitHub's answer doesn't say whether it's there.
+    case cannotTell
+    case notConfirmed
+    // It was in doubt, and it surely isn't there.
+    case notThere
+    // It's in your pending review.
+    case hidden
+    case differs
+    case unreadable
+}
+
 extension Submission {
     // Before the first write of a click everything that's left is checked, so a stop halfway takes
     // something that happened in those seconds. Before each further one only that one is.
@@ -304,8 +345,8 @@ package enum SubmissionSight: Sendable, Equatable {
         return people.allSatisfy { requested.contains($0.id) } ? .there(nil) : .missing
     }
 
-    // A review, by the rules ReviewWrites has for one of a run. A review that only holds replies
-    // is never it, and this list has just sent some. reviews: nil when the read failed. limit: the
+    // A review, by what it holds and what you had there before. One that only holds replies is
+    // never it, and this list has just sent some. reviews: nil when the read failed. limit: the
     // most a read gives.
     package static func review(
         _ operation: Submission.Operation, on commit: CommitID, in reviews: [OwnReview]?,

@@ -6,6 +6,7 @@ import type { ReactNode } from 'react'
 import React, { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 
 import { Panel } from '../blocks/generated/blocks.ts'
+import { PanelBoundary } from './panel-boundary.ts'
 import { lastPanels, onSignal } from './signals.ts'
 
 const h = React.createElement
@@ -60,6 +61,9 @@ export function useFocus(listener: (panel: string) => void): void {
  * included. When the last one closes Bifrost ends the module without telling it, timers and
  * waiting calls included, and the next one to open starts it again from the top. So nothing can
  * work in the background, and anything to keep goes in storage as it changes.
+ *
+ * When a component throws while it draws, only its panel goes. The panel says it stopped, the error
+ * goes in the log, and Refresh draws the panel from the start again.
  */
 // Only the record's own keys count, so an open id with no entry draws nothing, even one such as
 // "constructor" that every object inherits. Drawing them all until the first list would run a
@@ -72,7 +76,9 @@ export function Panels({
   const open = usePanels()
   return Object.keys(panels)
     .filter(id => open?.includes(id))
-    .map(id => h(Panel, { key: id, id }, h(PanelBody, { draw: panels[id] })))
+    .map(id =>
+      h(Panel, { key: id, id }, h(PanelBoundary, null, h(PanelBody, { draw: panels[id] }))),
+    )
 }
 
 // Each entry draws in a component of its own, so any hooks it calls belong to its panel, and

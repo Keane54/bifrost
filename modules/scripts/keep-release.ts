@@ -29,6 +29,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -217,6 +218,14 @@ async function make(tag: string, to: string, scratch: string, source: string, fr
   writeFileSync(join(to, 'kept.json'), toJSON(kept))
 }
 
+// Copies the folder to beside, which has to be on the same disk as to, and then moves it there, so
+// a copy that's cut off never looks like a release that's kept.
+export function putInPlace(made: string, to: string, beside: string): void {
+  rmSync(beside, { recursive: true, force: true })
+  cpSync(made, beside, { recursive: true })
+  renameSync(beside, to)
+}
+
 // Where the packages came from, for the README.
 const origins = {
   npm: 'They came from npm.',
@@ -278,7 +287,7 @@ async function main(): Promise<void> {
     }
     const origin = values.rebuilt ? 'rebuilt' : values.from === undefined ? 'npm' : 'run'
     writeFileSync(join(made, 'README.md'), readme(tag, origins[origin]))
-    cpSync(made, folder, { recursive: true })
+    putInPlace(made, folder, join(repo, '.build', `keep-release-${tag}`))
     console.log(`Kept ${tag} in ${folder}.`)
   } finally {
     rmSync(scratch, { recursive: true, force: true })

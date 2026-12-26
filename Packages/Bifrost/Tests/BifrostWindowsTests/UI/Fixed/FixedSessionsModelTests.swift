@@ -2,6 +2,7 @@
 // label and its dialog, the runner's notice and error, the Settings button with its dot and the
 // row menu on a right-click.
 import AppKit
+import BifrostChatTestSupport
 import BifrostFoundation
 import BifrostLayout
 import BifrostLook
@@ -92,7 +93,7 @@ struct FixedSessionsModelTests {
     @Test func theGroupsFollowTheRowsAndTheStarts() async throws {
         let rows = [
             Entry.running(s1, status: .busy),
-            Entry.running(s2, status: .waiting, waitingFor: "permission"),
+            Entry.running(s2, status: .waiting, waitingFor: "permission prompt"),
         ]
         let h = try await ActionsHarness(active: rows, all: [Entry.stopped(s3)])
         let c = Column(h)
@@ -102,7 +103,7 @@ struct FixedSessionsModelTests {
         let waiting = try #require(h.row(s2))
         let line = c.model.line(.row(waiting))
         expectEqual(line.sessionId, s2)
-        expectEqual(line.subtitle, "permission")
+        expectEqual(line.subtitle, "Requires approval")
         expectEqual(line.dot, ThemeTokens.boxRed)
         #expect(line.app == nil)
         // The start shows while claude --bg runs.
@@ -133,13 +134,13 @@ struct FixedSessionsModelTests {
         h.deps.lists.active = rows + [Entry.running(newId, pid: nil)]
         gate.openAll()
         await waitUntil { h.row(newId) != nil }
-        expectEqual(h.runner.starting.map(\.shortId), ["4cb23c30"])
+        expectEqual(h.runner.starter.starting.map(\.shortId), ["4cb23c30"])
         #expect(!c.model.groups.flatMap(\.items).contains(where: isStart))
         #expect(c.model.sessionIds.contains(newId))
         h.deps.lists.active = rows + [Entry.running(newId, pid: 5151)]
         await h.deps.poll()
         await h.settle()
-        #expect(h.runner.starting.isEmpty)
+        #expect(h.runner.starter.starting.isEmpty)
     }
 
     // A click picks the session, so its chat comes to the front over a tab in the middle.
@@ -187,6 +188,121 @@ struct FixedSessionsModelTests {
         h.layout.apply(.open(.settings))
         commands.run(keySlot("select-row.3:mod"))
         expectEqual(c.fixed.front, .chat)
+        // The first one has its approval and the second one finishes, so they swap.
+        h.deps.lists.active = [Entry.running(s1), Entry.running(s2, status: .busy)]
+        await h.deps.poll()
+        expectEqual(c.model.groups.map(\.group), [.finished, .working, .parked])
+        commands.run(keySlot("select-row.1:mod"))
+        expectEqual(h.selection.selectedId, s1)
+    }
+
+    // The header of the chat has the same dot.
+    @Test func theDotGoesWithTheGroup() {
+        func dot(
+            _ state: SessionState, _ activity: SessionActivity.State, _ alert: SessionAlert = .none
+        ) -> TokenColour {
+            var row = SessionRow.test(state: state)
+            row.activity = SessionActivity(state: activity)
+            row.alert = alert
+            return FixedSessionsModel.dot(row)
+        }
+        expectEqual(dot(.working, .question), ThemeTokens.boxRed)
+        expectEqual(dot(.parked, .error), ThemeTokens.boxRed)
+        expectEqual(dot(.needsYou, .finished, .yellow(since: 1)), ThemeTokens.boxYellow)
+        expectEqual(dot(.needsYou, .waitingForAgents, .yellow(since: 1)), ThemeTokens.textStrong)
+        expectEqual(dot(.idle, .finished), ThemeTokens.textDim)
+        expectEqual(dot(.parked, .parked), ThemeTokens.parked)
+    }
+
+    // With BIFROST_PICTURES=1, the column with sessions in every state, for a person to look at in
+    // .build/pictures.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BIFROST_PICTURES"] == "1"))
+    func picture() async throws {
+        let now = Date()
+        let start = now.millisecondsSince1970 - 4 * 60_000
+        let source = FakeRowSource()
+        func add(
+            _ name: String, _ project: String, _ state: SessionState,
+            _ activity: SessionActivity.State, _ alert: SessionAlert = .none, tool: String? = nil,
+            agents: Int = 0
+        ) {
+            var row = SessionRow.test(
+                sessionId: name, name: name, cwd: "/Users/o/demo/\(project)", state: state)
+            row.alert = alert
+            row.activity = SessionActivity(
+                state: activity, since: start, lastActivityAt: start,
+                tool: tool.map { ToolRun($0, since: start) },
+                agents: (0..<agents).map { SessionAgent(id: "a\($0)") })
+            source.apply(rows: source.rows + [row], error: nil)
+        }
+        add("fix-upload-retry", "web", .needsYou, .approval, .red(.prompt, since: start))
+        add("flaky-login-test", "accounts", .needsYou, .question, .red(.question, since: start))
+        add("image-sizes", "web", .error, .error, .red(.error, since: start))
+        add("settings-copy", "app", .needsYou, .finished, .yellow(since: start))
+        add("parser-rewrite", "parser", .working, .working, tool: "Bash")
+        add("search-index", "search", .working, .working)
+        add(
+            "cache-warmup", "search", .needsYou, .waitingForAgents, .yellow(since: start),
+            agents: 2)
+        add("release-notes", "docs", .idle, .finished)
+        add("query-plan", "search", .idle, .finished)
+        add("old-migration", "accounts", .parked, .parked)
+        let list = SessionListModel.reading(source)
+        let selection = SelectionModel(list: list)
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let store = await UIStateStore.open(
+            file: folder.url.appending(path: "ui-state.json"), clock: ManualClock(),
+            log: Recorder<StoreEvent>())
+        let host = FixedSessionsView.host(
+            FixedSessionsModel(
+                fixed: FixedLayoutModel(selection: selection, store: store), list: list,
+                selection: selection, runner: { nil }, look: PanelLook(), menu: { nil },
+                settingsDot: { nil }, openSettings: {}, now: { now }))
+        selection.selectedId = "parser-rewrite"
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 264, height: 700), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = host
+        let frames = host.rootView.frames
+        await waitUntil {
+            host.layoutSubtreeIfNeeded()
+            return frames.isPlaced("old-migration")
+        }
+        let image = try #require(
+            Snapshot.image(of: host, background: NSColor(white: 0.1, alpha: 1)))
+        let pictures = try Repo.root().appending(path: ".build/pictures")
+        try FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
+        try Snapshot.png(image)?.write(to: pictures.appending(path: "fixed-sessions.png"))
+    }
+
+    // The key for the next alert picks its session, also over a tab, and the column says so when
+    // there's none.
+    @Test func theNextAlertPicksItsSession() async throws {
+        let waiting = Entry.running(s2, status: .waiting, waitingFor: "permission")
+        let h = try await ActionsHarness(active: [Entry.running(s1), waiting])
+        let c = Column(h)
+        let commands = KeyCommands(
+            layout: h.layout, sideBar: SideBarModel(layout: h.layout, store: h.store),
+            selection: h.selection,
+            overviews: .test(
+                store: h.store, sessions: h.list, selection: h.selection, layout: h.layout),
+            openChat: { _ in }, menu: { _ in })
+        commands.fixedSessions = c.model
+        commands.runner = h.runner
+        h.layout.router = c.fixed
+        h.layout.apply(.open(.dailyUpdate))
+        commands.run(keySlot("next-alert:mod"))
+        expectEqual(c.fixed.chatSession, SessionID(s2))
+        expectEqual(c.fixed.front, .chat)
+        #expect(c.model.notice == nil)
+        h.deps.lists.active = [Entry.running(s1), Entry.running(s2, status: .busy)]
+        await h.deps.poll()
+        commands.run(keySlot("next-alert:mod"))
+        expectEqual(c.model.notice, "No alerts.")
+        expectEqual(c.fixed.chatSession, SessionID(s2))
     }
 
     // While the dialog shows, New session is off and a second click does nothing, not even the
@@ -223,8 +339,8 @@ struct FixedSessionsModelTests {
         let h = try await ActionsHarness(active: [Entry.running(s1)])
         let c = Column(h)
         #expect(c.model.notice == nil)
-        h.runner.dialogBusy()
-        expectEqual(c.model.notice, ActionRunner.busyNotice)
+        h.runner.messages.dialogBusy()
+        expectEqual(c.model.notice, ActionMessages.busyNotice)
         // Warp opens a command file with claude's path, and the harness gives no path.
         h.values.apps = [InstalledApp(app: ProjectApp(id: .warp, label: "Warp"), path: "/W.app")]
         h.runner.run(.openInTerminal, s1)

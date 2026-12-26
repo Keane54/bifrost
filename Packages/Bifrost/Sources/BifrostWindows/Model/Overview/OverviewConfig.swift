@@ -114,6 +114,8 @@ package struct OverviewConfig: Sendable, Equatable {
     package private(set) var active: String
     // The number of the next added tab.
     package private(set) var nextTab: Int
+    // True while the details of the selected session show beside the rows.
+    package var showsDetails = false
     // The fields of the saved config that this app does not know. The JSON form writes them
     // again.
     package var unknown = UnknownFields()
@@ -316,7 +318,7 @@ package struct OverviewConfig: Sendable, Equatable {
 
 extension OverviewConfig {
     // The known keys of a saved config and of a saved tab. Each other key is an unknown field.
-    private static let configKeys: Set<String> = ["active", "name", "nextTab", "tabs"]
+    private static let configKeys: Set<String> = ["active", "details", "name", "nextTab", "tabs"]
     private static let tabKeys: Set<String> = [
         "color", "columns", "filter", "id", "name", "order", "sort", "widths",
     ]
@@ -378,19 +380,23 @@ extension OverviewConfig {
         let active = fields["active"]?.string.flatMap { id in
             tabs.contains { $0.id == id } ? id : nil
         }
-        return OverviewConfig(
+        var config = OverviewConfig(
             name: isGood(name, limit: maxSetName) ? name : "Default", tabs: tabs,
             active: active ?? first.id, nextTab: max(savedNext ?? 0, highest + 1),
             unknown: UnknownFields(fields, known: configKeys))
+        config.showsDetails = fields["details"] == .bool(true)
+        return config
     }
 
     // The saved form of the config, with the field names of the file and the unknown fields.
     package var json: JSONValue {
-        .object(
-            unknown.merged(with: [
-                "active": .string(active), "name": .string(name), "nextTab": .int(nextTab),
-                "tabs": .array(tabs.map(Self.tabJSON)),
-            ]))
+        var known: [String: JSONValue] = [
+            "active": .string(active), "name": .string(name), "nextTab": .int(nextTab),
+            "tabs": .array(tabs.map(Self.tabJSON)),
+        ]
+        // Closed has no key, so a config nobody opened them in stays as it was.
+        if showsDetails { known["details"] = .bool(true) }
+        return .object(unknown.merged(with: known))
     }
 
     private static func tabJSON(_ tab: OverviewTab) -> JSONValue {

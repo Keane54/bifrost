@@ -371,7 +371,7 @@ struct OverviewTabsTests {
         expectEqual(
             filter.titles,
             [
-                "Working", "Alert", "Error", "Idle", "Parked", "-", "Only rows with a box",
+                "Working", "Alert", "Error", "Idle", "Parked", "-", "Only alerts",
                 "Only watched sessions",
             ])
         expectEqual(filter.items.map(\.state), [.on, .on, .on, .on, .off, .off, .off, .off])
@@ -379,10 +379,10 @@ struct OverviewTabsTests {
         expectEqual(p.tab.filter.states, [.working, .needsYou, .error, .idle, .parked])
         await p.settle()
         expectEqual(p.shownIDs.count, 4)
-        try tabMenu(p, "t1").item("Filter")?.submenu?.choose("Only rows with a box")
+        try tabMenu(p, "t1").item("Filter")?.submenu?.choose("Only alerts")
         await p.settle()
         expectEqual(p.shownIDs, [boxed.sessionId])
-        try tabMenu(p, "t1").item("Filter")?.submenu?.choose("Only rows with a box")
+        try tabMenu(p, "t1").item("Filter")?.submenu?.choose("Only alerts")
         try tabMenu(p, "t1").item("Filter")?.submenu?.choose("Only watched sessions")
         await p.settle()
         #expect(p.shownIDs.isEmpty)

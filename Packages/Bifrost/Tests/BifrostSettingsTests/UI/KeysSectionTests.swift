@@ -21,10 +21,10 @@ struct KeysSectionTests {
     // "No key" for Off.
     @Test func aKeyShowsAsTheMenusWriteIt() async throws {
         let keys = KeyMap(stored: nil)
-        #expect(KeysSection.keyText(keys[keySlot("new-session:mod")]) == "⌘ N")
-        #expect(KeysSection.keyText(keys[.dictation]) == "␣")
-        #expect(KeysSection.keyText(.off) == "No key")
-        #expect(KeysSection.prompt == "Press the new shortcut. Esc or Backspace cancels.")
+        expectEqual(KeysSection.keyText(keys[keySlot("new-session:mod")]), "⌘ N")
+        expectEqual(KeysSection.keyText(keys[.dictation]), "␣")
+        expectEqual(KeysSection.keyText(.off), "No key")
+        expectEqual(KeysSection.prompt, "Press the new shortcut. Esc or Backspace cancels.")
     }
 
     // Change starts the recorder on the row, and the recorder takes the focus. A refused key
@@ -42,24 +42,24 @@ struct KeysSectionTests {
         #expect(recorder.isRecording)
         // Cmd+L is the key of Event log.
         #expect(s.window.performKeyEquivalent(with: try #require(s.key("l", [.meta]))))
-        #expect(s.model.recording?.refusal == "Event log already uses this key.")
+        expectEqual(s.model.recording?.refusal, "Event log already uses this key.")
         #expect(recorder.isRecording)
-        #expect(s.store.settings == before)
+        expectEqual(s.store.settings, before)
         #expect(s.window.performKeyEquivalent(with: try #require(s.key("k", [.meta, .shift]))))
         #expect(await waitUntil { s.store.settings.keys == ["close-panel:mod": "Mod+Shift+K"] })
         #expect(!recorder.isRecording)
         #expect(s.model.recording == nil)
         #expect(await render(s.host) { s.recorder == nil })
-        #expect(Self.keyText(of: .closePanel, s.model) == "⇧ ⌘ K")
-        #expect(Self.changed(s.model) == [.closePanel])
+        expectEqual(Self.keyText(of: .closePanel, s.model), "⇧ ⌘ K")
+        expectEqual(Self.changed(s.model), [.closePanel])
         let after = s.store.settings
-        #expect(SettingsEffects.effects(before, after) == [.menu])
+        expectEqual(SettingsEffects.effects(before, after), [.menu])
         let menu = MenuModel.make(appName: "Bifrost", keys: KeyMap(stored: after.keys))
         let items = menu.menus.flatMap(\.entries).compactMap { entry -> MenuItemModel? in
             guard case .item(let item) = entry else { return nil }
             return item
         }
-        #expect(items.first { $0.action == .closePanel }?.key == chord("Mod+Shift+K"))
+        expectEqual(items.first { $0.action == .closePanel }?.key, chord("Mod+Shift+K"))
         #expect(s.model.error(of: KeysSection.row) == nil)
     }
 
@@ -70,15 +70,15 @@ struct KeysSectionTests {
         let open = keySlot("open:mod")
         section.startRecording(open)
         #expect(section.record(commandKey("N"), for: open) == nil)
-        #expect(
-            p.model.recording
-                == SettingsModel.Recording(
-                    slot: open, refusal: "New session already uses this key.",
-                    conflict: keySlot("new-session:mod")))
+        expectEqual(
+            p.model.recording,
+            SettingsModel.Recording(
+                slot: open, refusal: "New session already uses this key.",
+                conflict: keySlot("new-session:mod")))
         #expect(p.store.settings.keys == nil)
         // A new recording starts with no reason.
         section.startRecording(keySlot("copy-id:mod"))
-        #expect(p.model.recording == SettingsModel.Recording(slot: keySlot("copy-id:mod")))
+        expectEqual(p.model.recording, SettingsModel.Recording(slot: keySlot("copy-id:mod")))
     }
 
     // A dead key such as Option+E types a character, and the space bar is only for the
@@ -91,11 +91,11 @@ struct KeysSectionTests {
         KeysSection(model: s.model).startRecording(open)
         #expect(await render(s.host) { s.window.firstResponder is KeyRecorderView })
         s.window.sendEvent(try #require(s.key("e", [.alt])))
-        #expect(s.model.recording?.refusal == "That key types a character. Try another one.")
+        expectEqual(s.model.recording?.refusal, "That key types a character. Try another one.")
         s.window.sendEvent(try #require(s.key("Space")))
-        #expect(
-            s.model.recording?.refusal == "The space bar can't be a shortcut. Try another one.")
-        #expect(s.model.recording?.slot == open)
+        expectEqual(
+            s.model.recording?.refusal, "The space bar can't be a shortcut. Try another one.")
+        expectEqual(s.model.recording?.slot, open)
         s.window.sendEvent(try #require(s.key("Escape")))
         #expect(s.model.recording == nil)
         #expect(await render(s.host) { s.recorder == nil })
@@ -114,7 +114,7 @@ struct KeysSectionTests {
         section.startRecording(keySlot("rename:key"))
         #expect(await render(s.host) { s.recorder !== first && s.recorder?.isRecording == true })
         #expect(!first.isRecording)
-        #expect(s.model.recording?.slot == keySlot("rename:key"))
+        expectEqual(s.model.recording?.slot, keySlot("rename:key"))
         #expect(s.window.firstResponder === s.recorder)
         s.window.sendEvent(try #require(s.key("y")))
         #expect(await waitUntil { s.store.settings.keys == ["rename:key": "Y"] })
@@ -138,7 +138,7 @@ struct KeysSectionTests {
         try click(s.window, at: point)
         #expect(recorder.isRecording)
         #expect(s.window.firstResponder === recorder)
-        #expect(s.model.recording?.slot == first)
+        expectEqual(s.model.recording?.slot, first)
     }
 
     // While the close waits, recording and Reset all keys are off: a key or an answer could save
@@ -172,8 +172,8 @@ struct KeysSectionTests {
         #expect(p.model.links.confirm == nil)
         #expect(section.canChange)
         #expect(!section.canResetAll)
-        #expect(await section.resetAll() == false)
-        #expect(p.store.settings.keys == changed)
+        await expectEqual(section.resetAll(), false)
+        expectEqual(p.store.settings.keys, changed)
         p.model.links.confirm = { _ in false }
         #expect(section.canResetAll)
     }
@@ -185,23 +185,23 @@ struct KeysSectionTests {
         let section = KeysSection(model: p.model)
         let open = keySlot("open:key")
         #expect(await section.clear(open).value)
-        #expect(await section.record(commandKey("K"), for: keySlot("copy-id:mod"))?.value == true)
+        await expectEqual(section.record(commandKey("K"), for: keySlot("copy-id:mod"))?.value, true)
         let changed: JSONValue = ["open:key": .null, "copy-id:mod": "Mod+K"]
-        #expect(p.store.settings.keys == changed)
+        expectEqual(p.store.settings.keys, changed)
         let asked = Asked()
         p.model.links.confirm = { asked.texts.append($0); return false }
-        #expect(await section.resetAll() == false)
-        #expect(asked.texts == [KeysSection.resetAllConfirm])
-        #expect(KeysSection.resetAllConfirm.title == "Reset all keys")
+        await expectEqual(section.resetAll(), false)
+        expectEqual(asked.texts, [KeysSection.resetAllConfirm])
+        expectEqual(KeysSection.resetAllConfirm.title, "Reset all keys")
         let body = "This puts every key back to its Bifrost default."
-        #expect(KeysSection.resetAllConfirm.body == body)
-        #expect(KeysSection.resetAllConfirm.confirm == "Reset all keys")
-        #expect(p.store.settings.keys == changed)
+        expectEqual(KeysSection.resetAllConfirm.body, body)
+        expectEqual(KeysSection.resetAllConfirm.confirm, "Reset all keys")
+        expectEqual(p.store.settings.keys, changed)
         p.model.links.confirm = { asked.texts.append($0); return true }
         #expect(await section.resetAll())
-        #expect(asked.texts.count == 2)
-        #expect(p.store.settings.keys == [:])
-        #expect(KeyMap(stored: p.store.settings.keys) == .defaults)
+        expectEqual(asked.texts.count, 2)
+        expectEqual(p.store.settings.keys, [:])
+        expectEqual(KeyMap(stored: p.store.settings.keys), .defaults)
         #expect(Self.changed(p.model).isEmpty)
     }
 
@@ -216,16 +216,16 @@ struct KeysSectionTests {
         let open = keySlot("open:mod")
         #expect(Self.changed(p.model).isEmpty)
         #expect(await section.reset(open).value)
-        #expect(p.store.settings.keys == later)
+        expectEqual(p.store.settings.keys, later)
         let rename = keySlot("rename:key")
         #expect(await section.clear(rename).value)
         let cleared: JSONValue = ["future:mod": "Mod+J", "open:mod": "Hyper+K", "rename:key": .null]
-        #expect(p.store.settings.keys == cleared)
+        expectEqual(p.store.settings.keys, cleared)
         #expect(await section.reset(rename).value)
-        #expect(p.store.settings.keys == later)
+        expectEqual(p.store.settings.keys, later)
         p.model.links.confirm = { _ in true }
         #expect(await section.resetAll())
-        #expect(p.store.settings.keys == later)
+        expectEqual(p.store.settings.keys, later)
     }
 
     // The error of a failed key save shows on the line of its slot, and the error of Reset all keys
@@ -236,13 +236,13 @@ struct KeysSectionTests {
         let open = keySlot("open:key")
         #expect(await KeysSection(model: p.model).clear(open).value)
         writes.fail()
-        #expect(await KeysSection(model: p.model).reset(open).value == false)
+        await expectEqual(KeysSection(model: p.model).reset(open).value, false)
         #expect(p.model.error(of: KeysSection.row) != nil)
-        #expect(p.model.keyErrorSlot == open)
-        #expect(await p.model.saveAndClose() == false)
+        expectEqual(p.model.keyErrorSlot, open)
+        await expectEqual(p.model.saveAndClose(), false)
         #expect(p.isOpen)
         p.model.links.confirm = { _ in true }
-        #expect(await KeysSection(model: p.model).resetAll() == false)
+        await expectEqual(KeysSection(model: p.model).resetAll(), false)
         #expect(p.model.error(of: KeysSection.row) != nil)
         #expect(p.model.keyErrorSlot == nil)
     }

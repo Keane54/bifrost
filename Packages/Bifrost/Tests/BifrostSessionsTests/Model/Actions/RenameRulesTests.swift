@@ -24,35 +24,35 @@ private func named(_ row: SessionRow, _ name: String) -> SessionRow {
 @Suite("the controls of the Rename dialog")
 struct RenameControlsTests {
     @Test func theDialogTexts() {
-        #expect(RenameRules.nameFieldLabel == "Name in Bifrost")
-        #expect(RenameRules.claudeBoxLabel == "Also rename it in Claude Code")
-        #expect(RenameRules.resetLabel == "Use the Claude Code name")
-        #expect(
-            RenameRules.lostNoteText
-                == "Bifrost can't rename it in Claude Code right now. Save keeps the name in "
+        expectEqual(RenameRules.nameFieldLabel, "Name in Bifrost")
+        expectEqual(RenameRules.claudeBoxLabel, "Also rename it in Claude Code")
+        expectEqual(RenameRules.resetLabel, "Use the Claude Code name")
+        expectEqual(
+            RenameRules.lostNoteText,
+            "Bifrost can't rename it in Claude Code right now. Save keeps the name in "
                 + "Bifrost only.")
     }
 
     @Test func theClaudeCodeBoxShowsOnlyForAnOwnedRowThatIsNotParked() {
-        #expect(RenameRules.controls(owned).claudeBox == .enabled)
-        #expect(RenameRules.controls(external).claudeBox == .hidden)
-        #expect(RenameRules.controls(parked).claudeBox == .hidden)
+        expectEqual(RenameRules.controls(owned).claudeBox, .enabled)
+        expectEqual(RenameRules.controls(external).claudeBox, .hidden)
+        expectEqual(RenameRules.controls(parked).claudeBox, .hidden)
     }
 
     @Test func aRedBoxOfAPromptTurnsTheBoxOffWithItsReason() {
         let box = RenameRules.controls(redBox).claudeBox
-        #expect(box == .disabled(.input(.prompt)))
-        #expect(box.reason == "Answer the prompt in the chat window first.")
+        expectEqual(box, .disabled(.input(.prompt)))
+        expectEqual(box.reason, "Answer the prompt in the chat window first.")
         // An escalated box or an error box does not block the rename.
         var escalated = redBox
         escalated.alert = .red(.escalated, since: 1)
-        #expect(RenameRules.controls(escalated).claudeBox == .enabled)
+        expectEqual(RenameRules.controls(escalated).claudeBox, .enabled)
     }
 
     @Test func theBoxIsOffWhileTheShortIdIsMissing() {
         let box = RenameRules.controls(.test(sessionId: "n", shortId: nil)).claudeBox
-        #expect(box == .disabled(.noShortId))
-        #expect(box.reason == "Waiting for the session ID.")
+        expectEqual(box, .disabled(.noShortId))
+        expectEqual(box.reason, "Waiting for the session ID.")
         #expect(RenameControls.Box.enabled.reason == nil)
         #expect(RenameControls.Box.hidden.reason == nil)
     }
@@ -67,61 +67,61 @@ struct RenameControlsTests {
 @Suite("the plan of a rename")
 struct RenamePlanTests {
     @Test func aSaveKeepsATrimmedLocalName() {
-        #expect(
-            RenameRules.plan(owned, name: "  Work  ", alsoClaude: false)
-                == .success(.local(alias: "Work")))
+        expectEqual(
+            RenameRules.plan(owned, name: "  Work  ", alsoClaude: false),
+            .success(.local(alias: "Work")))
     }
 
     @Test func anEmptyNameClearsTheLocalName() {
-        #expect(
-            RenameRules.plan(external, name: "   ", alsoClaude: false)
-                == .success(.local(alias: nil)))
+        expectEqual(
+            RenameRules.plan(external, name: "   ", alsoClaude: false),
+            .success(.local(alias: nil)))
     }
 
     @Test func aLocalNameRefusesHiddenCharactersAndALongName() {
-        #expect(
-            RenameRules.plan(owned, name: "a\u{1b}b", alsoClaude: false)
-                == .failure(.alias(.control)))
+        expectEqual(
+            RenameRules.plan(owned, name: "a\u{1b}b", alsoClaude: false),
+            .failure(.alias(.control)))
         let long = RenameRules.plan(
             owned, name: String(repeating: "x", count: 65), alsoClaude: false)
-        #expect(long == .failure(.alias(.tooLong)))
-        #expect(
-            ActionRefusal.alias(.tooLong).message
-                == "The name is too long. The maximum is 64 characters.")
+        expectEqual(long, .failure(.alias(.tooLong)))
+        expectEqual(
+            ActionRefusal.alias(.tooLong).message,
+            "The name is too long. The maximum is 64 characters.")
         // The limit counts Characters, so 64 emoji fit.
-        #expect(
-            RenameRules.plan(owned, name: String(repeating: "🚀", count: 64), alsoClaude: false)
-                == .success(.local(alias: String(repeating: "🚀", count: 64))))
+        expectEqual(
+            RenameRules.plan(owned, name: String(repeating: "🚀", count: 64), alsoClaude: false),
+            .success(.local(alias: String(repeating: "🚀", count: 64))))
     }
 
     // The Claude Code name changes, so the local name goes.
     @Test func alsoRenameSendsRenameAndClearsTheLocalName() {
-        #expect(
-            RenameRules.plan(named(owned, "Old"), name: "Work", alsoClaude: true)
-                == .success(.claude(send: "/rename Work")))
+        expectEqual(
+            RenameRules.plan(named(owned, "Old"), name: "Work", alsoClaude: true),
+            .success(.claude(send: "/rename Work")))
     }
 
     @Test func alsoRenameNeedsAName() {
-        #expect(
-            RenameRules.plan(owned, name: " ", alsoClaude: true)
-                == .failure(.input(.noName)))
-        #expect(
-            RenameRules.plan(owned, name: String(repeating: "x", count: 65), alsoClaude: true)
-                == .failure(.input(.nameTooLong)))
+        expectEqual(
+            RenameRules.plan(owned, name: " ", alsoClaude: true),
+            .failure(.input(.noName)))
+        expectEqual(
+            RenameRules.plan(owned, name: String(repeating: "x", count: 65), alsoClaude: true),
+            .failure(.input(.nameTooLong)))
     }
 
     @Test func alsoRenameGivesTheReasonOfAHiddenBox() {
-        #expect(RenameRules.plan(parked, name: "Work", alsoClaude: true) == .failure(.parked))
-        #expect(RenameRules.plan(external, name: "Work", alsoClaude: true) == .failure(.external))
+        expectEqual(RenameRules.plan(parked, name: "Work", alsoClaude: true), .failure(.parked))
+        expectEqual(RenameRules.plan(external, name: "Work", alsoClaude: true), .failure(.external))
     }
 
     @Test func alsoRenameGivesTheReasonOfABoxThatIsOff() {
-        #expect(
-            RenameRules.plan(redBox, name: "Work", alsoClaude: true)
-                == .failure(.input(.prompt)))
-        #expect(
-            RenameRules.plan(.test(shortId: nil), name: "Work", alsoClaude: true)
-                == .failure(.noShortId))
+        expectEqual(
+            RenameRules.plan(redBox, name: "Work", alsoClaude: true),
+            .failure(.input(.prompt)))
+        expectEqual(
+            RenameRules.plan(.test(shortId: nil), name: "Work", alsoClaude: true),
+            .failure(.noShortId))
     }
 }
 
@@ -135,7 +135,7 @@ struct RenameLostNoteTests {
     }
 
     @Test func theNoteShowsWhenTheBoxWasOnButCannotActNow() {
-        #expect(RenameRules.lostNote(redBox, alsoClaude: true) == RenameRules.lostNoteText)
+        expectEqual(RenameRules.lostNote(redBox, alsoClaude: true), RenameRules.lostNoteText)
         #expect(RenameRules.lostNote(redBox, alsoClaude: false) == nil)
         #expect(RenameRules.lostNote(owned, alsoClaude: true) == nil)
     }

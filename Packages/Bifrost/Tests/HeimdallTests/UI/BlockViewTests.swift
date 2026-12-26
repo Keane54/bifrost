@@ -206,9 +206,10 @@ struct BlockViewTests {
     @Test func badgeTonesUseBifrostColours() {
         // The tones are the ones the shadow tree lets a Badge have.
         let schema = BlockSchema.of(.badge, limits: .standard)
-        #expect(schema.props["tone"] == PropType.choice(BadgeTone.allCases.map(\.rawValue)))
-        #expect(
-            BadgeTone.allCases.map(\.colour) == [
+        expectEqual(schema.props["tone"], PropType.choice(BadgeTone.allCases.map(\.rawValue)))
+        expectEqual(
+            BadgeTone.allCases.map(\.colour),
+            [
                 ThemeTokens.textDim, ThemeTokens.accent, ThemeTokens.watchGreen,
                 ThemeTokens.boxYellow, ThemeTokens.boxRed,
             ])
@@ -251,8 +252,8 @@ struct BlockViewTests {
         #expect(shown.element("low") != nil)
         // The button shows its text children, and its label prop is its accessibility label.
         let button = try #require(shown.element("Liked 0"))
-        #expect(button.role == NSAccessibility.Role.button)
-        #expect(button.label == "Discuss")
+        expectEqual(button.role, NSAccessibility.Role.button)
+        expectEqual(button.label, "Discuss")
     }
 
     // A Button with no words inside and no icon this build can draw shows its label, drawn just as
@@ -304,10 +305,10 @@ struct BlockViewTests {
         try shown.showPanel()
         await shown.render { shown.element("Go") != nil }
         let element = try #require(shown.element("Go"))
-        #expect(element.role == NSAccessibility.Role.button)
+        expectEqual(element.role, NSAccessibility.Role.button)
         #expect(element.press())
         await shown.render { !shown.events.isEmpty }
-        #expect(shown.events == [ModuleEvent(handler: 5, value: .null, seq: nil)])
+        expectEqual(shown.events, [ModuleEvent(handler: 5, value: .null, seq: nil)])
     }
 
     @Test func segmentedAndSelectSendTheChosenValue() async throws {
@@ -338,24 +339,77 @@ struct BlockViewTests {
         #expect(try #require(shown.element("Day")).press())
         #expect(try #require(shown.element("Week")).press())
         await shown.render { !shown.events.isEmpty }
-        #expect(shown.events == [ModuleEvent(handler: 7, value: .string("week"))])
+        expectEqual(shown.events, [ModuleEvent(handler: 7, value: .string("week"))])
 
         let menu = try #require(shown.view(NSPopUpButton.self))
-        #expect(menu.itemTitles == ["Apple", "Banana", "Cherry"])
-        #expect(menu.indexOfSelectedItem == 0)
+        expectEqual(menu.itemTitles, ["Apple", "Banana", "Cherry"])
+        expectEqual(menu.indexOfSelectedItem, 0)
         menu.selectItem(at: 2)
         menu.sendAction(menu.action, to: menu.target)
-        #expect(shown.events.last == ModuleEvent(handler: 8, value: .string("c")))
+        expectEqual(shown.events.last, ModuleEvent(handler: 8, value: .string("c")))
         // The menu keeps showing the module's value until the module sends the new one.
-        #expect(menu.indexOfSelectedItem == 0)
+        expectEqual(menu.indexOfSelectedItem, 0)
         shown.mirror.apply(CheckedBatch(ops: [.update(3, ["value": .string("c")])]))
         await shown.render { menu.indexOfSelectedItem == 2 }
+    }
+
+    // The options under the pointer stay as they are until the menu has closed.
+    @Test func newOptionsWaitForAnOpenMenu() async throws {
+        func select(_ values: [String]) -> [String: WireValue] {
+            let options = values.map {
+                WireValue.object(["value": .string($0), "label": .string($0)])
+            }
+            return ["options": .array(options), "value": .string("a"), "onChange": handlerProp(8)]
+        }
+        let shown = ShownBlocks(
+            panelHolding([.create(2, .select, select(["a", "b"]))], top: [2]))
+        defer { shown.close() }
+        try shown.showPanel()
+        await shown.render { shown.view(NSPopUpButton.self)?.numberOfItems == 2 }
+        let button = try #require(shown.view(NSPopUpButton.self))
+        let menu = try #require(button.menu)
+        let delegate = try #require(menu.delegate)
+        delegate.menuWillOpen?(menu)
+        var news = select(["c", "a", "b"])
+        news["label"] = .string("New")
+        shown.mirror.apply(CheckedBatch(ops: [.update(2, news)]))
+        await shown.render { button.accessibilityLabel() == "New" }
+        expectEqual(button.itemTitles, ["a", "b"])
+        button.selectItem(at: 1)
+        delegate.menuDidClose?(menu)
+        button.sendAction(button.action, to: button.target)
+        expectEqual(shown.events, [ModuleEvent(handler: 8, value: .string("b"))])
+        await shown.render { button.itemTitles == ["c", "a", "b"] }
+        expectEqual(button.indexOfSelectedItem, 1)
+    }
+
+    // The buttons keep their width, so the field after them has no room in the first row.
+    @Test func aToolbarWiderThanItsPanelGoesOnToANextRow() async throws {
+        let buttons = (0..<5).map { index in
+            ScreenOp.create(
+                10 + index, .button,
+                ["label": .string("A long button \(index)"), "onPress": handlerProp(1)])
+        }
+        let ids = [NodeID](10..<15) + [20]
+        let blocks =
+            [ScreenOp.create(2, .toolbar, [:])] + buttons
+            + [.create(20, .textField, ["placeholder": .string("Search")])]
+            + ids.map { .place(parent: 2, child: $0, before: nil) }
+        let shown = ShownBlocks(panelHolding(blocks, top: [2]), width: 300, height: 300)
+        defer { shown.close() }
+        try shown.showPanel()
+        await shown.render { (shown.view(ModuleTextField.self)?.frame.width ?? 0) > 0 }
+        let field = try #require(shown.view(ModuleTextField.self))
+        let placed = field.convert(field.bounds, to: shown.host)
+        #expect(placed.minX >= 0)
+        #expect(placed.maxX <= 300)
+        #expect(placed.width > 20)
     }
 
     // The panel is at depth 1 and the cap is 24, so a Text at the end of 22 Stacks (depths 2 to
     // 23) is at 24 and draws, and one at the end of 23 Stacks is at 25 and doesn't.
     @Test func theDepthCapStopsDrawing() async throws {
-        #expect(ModuleLimits.standard.depth == 24)
+        expectEqual(ModuleLimits.standard.depth, 24)
         var blocks = textBlock(2, .text, ["top"])
         blocks += stackChain(from: 10, count: 22, endingIn: "at 24", textID: 50)
         blocks += stackChain(from: 60, count: 23, endingIn: "at 25", textID: 90)

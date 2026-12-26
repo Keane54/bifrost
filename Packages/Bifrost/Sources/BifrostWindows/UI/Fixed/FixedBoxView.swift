@@ -1,8 +1,8 @@
-// One box of the Fixed layout (docs/specs/2026-11-20-fixed-layout.md), drawn the way the canvas
-// draws a frame without the focus so both modes look like the same app: the panel fill, a 1-unit
-// border, the accent top line at 0.35 and, when it has a title, the title bar with its 12-unit
-// title. Nothing in Fixed moves, overlaps or closes, so there are no corners, buttons, glow or
-// blur. The sessions column and the middle use the same surface with no bar.
+// One box of the Fixed layout (docs/behaviour/windows.md, "The fixed layout"), drawn the way the
+// canvas draws a frame without the focus so both modes look like the same app: the panel fill, a
+// 1-unit border, the accent top line at 0.35 and, when it has a title, the title bar with its
+// 12-unit title. Nothing in Fixed moves, overlaps or closes, so there are no corners, buttons, glow
+// or blur. The sessions column and the middle use the same surface with no bar.
 import AppKit
 import BifrostLayout
 import BifrostLook

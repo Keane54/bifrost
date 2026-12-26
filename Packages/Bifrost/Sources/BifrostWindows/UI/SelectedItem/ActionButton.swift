@@ -123,25 +123,29 @@ struct ActionButtonStyle: ButtonStyle {
 // The view behind a button that the menu of Add to watchlist opens below. It takes no pointer
 // input and is hidden from accessibility.
 @MainActor
-final class AnchorBox {
-    weak var view: NSView?
+package final class AnchorBox {
+    package weak var view: NSView?
+
+    package init() {}
 }
 
-struct ButtonAnchor: NSViewRepresentable {
-    let box: AnchorBox
+package struct ButtonAnchor: NSViewRepresentable {
+    private let box: AnchorBox
 
-    func makeNSView(context: Context) -> AnchorView {
+    package init(box: AnchorBox) { self.box = box }
+
+    package func makeNSView(context: Context) -> AnchorView {
         let view = AnchorView()
         box.view = view
         return view
     }
 
-    func updateNSView(_ view: AnchorView, context: Context) {
+    package func updateNSView(_ view: AnchorView, context: Context) {
         box.view = view
     }
 }
 
-final class AnchorView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func isAccessibilityElement() -> Bool { false }
+package final class AnchorView: NSView {
+    package override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    package override func isAccessibilityElement() -> Bool { false }
 }

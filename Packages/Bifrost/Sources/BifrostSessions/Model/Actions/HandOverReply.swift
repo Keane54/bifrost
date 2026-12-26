@@ -121,12 +121,21 @@ package enum HandOverReply: Sendable, Equatable {
         }
     }
 
-    // True for a user entry that is not a message from the user: a meta entry, or only the
-    // results of tools.
+    // True for a user entry that is not a message from the user: a meta entry, the summary of a
+    // compact, the report of a background task, or only the results of tools.
     private static func isAllowedUser(_ entry: [String: JSONValue]) -> Bool {
-        if entry["isMeta"] == .bool(true) { return true }
+        if entry["isMeta"] == .bool(true) || entry["isCompactSummary"] == .bool(true) {
+            return true
+        }
+        if isReport(entry) { return true }
         guard let blocks = content(entry)?.array, !blocks.isEmpty else { return false }
         return blocks.allSatisfy { $0.object?["type"] == "tool_result" }
+    }
+
+    // True for the report of a background task that ended. Between two turns Claude Code writes it
+    // as a user entry, and it starts a turn.
+    private static func isReport(_ entry: [String: JSONValue]) -> Bool {
+        entry["type"] == "user" && entry["origin"]?.object?["kind"] == "task-notification"
     }
 
     // True for the entry that Claude Code writes after an Interrupt.
@@ -193,15 +202,16 @@ package enum HandOverReply: Sendable, Equatable {
     }
 
     // True when the full transcript lines hold the start of a new turn: a new message from the
-    // user, a queued command or an assistant entry. A line of an unknown form also counts, so a
-    // change of the transcript format never makes a busy session look quiet.
+    // user, a queued command, the report of a background task or an assistant entry. A line of an
+    // unknown form also counts, so a change of the transcript format never makes a busy session
+    // look quiet.
     package static func startsNewTurn(_ tail: String) -> Bool {
         let decoder = JSONDecoder()
         for line in lines(tail) where !line.trimmed().isEmpty {
             guard let entry = try? decoder.decode(JSONValue.self, from: Data(line.utf8)).object,
                 let type = entry["type"]?.string
             else { return true }
-            if type == "assistant" || isNewMessage(entry) { return true }
+            if type == "assistant" || isNewMessage(entry) || isReport(entry) { return true }
             if type == "attachment" && entry["attachment"]?.object?["type"] == "queued_command" {
                 return true
             }

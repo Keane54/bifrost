@@ -25,7 +25,9 @@ import SwiftUI
 // Observations, and a new folder or branch asks the PR lookup again. The PR is nil until the
 // lookup answers, so the PR line shows "Loading...". The time of the panel is the wall time when
 // the body starts, then a tick each second on the injected clock gives a new time, so the
-// duration moves.
+// duration moves. The tick also asks the lookup again while the panel is open, as a pull request
+// can open or merge, and the line keeps its answer until the new one. The tick rests while nobody
+// can see the panel (ShowInfoHost).
 @MainActor
 @Observable
 package final class ShowInfoPanelModel {
@@ -73,8 +75,12 @@ package final class ShowInfoPanelModel {
     @ObservationIgnored private let zone: TimeZone
     @ObservationIgnored private let timer: TimerSlot
     @ObservationIgnored private var following: Task<Void, Never>?
-    @ObservationIgnored private var asking: Task<Void, Never>?
+    // The question to the lookup. A test waits for it.
+    @ObservationIgnored private(set) var asking: Task<Void, Never>?
     @ObservationIgnored private var asked: Source?
+    @ObservationIgnored private let timeline: Timeline
+    // When the PR lookup last answered, or nil while it runs.
+    @ObservationIgnored private var answered: Duration?
 
     init(
         session: SessionID, list: SessionListModel, lookup: @escaping () -> PRLookup?,
@@ -89,6 +95,7 @@ package final class ShowInfoPanelModel {
         wallNow = now
         self.zone = zone
         timer = TimerSlot(clock: clock)
+        timeline = Timeline(clock)
         self.now = now().millisecondsSince1970
     }
 
@@ -147,8 +154,15 @@ package final class ShowInfoPanelModel {
         asking = nil
     }
 
+    // Tick only while somebody can see the panel. The time is right at once when it comes back.
+    func show(_ seen: Bool) {
+        if seen { advance() } else { timer.stop() }
+    }
+
     private func advance() {
         now = wallNow().millisecondsSince1970
+        // The lookup keeps an answer for a while, so gh runs only once that has passed.
+        if let answered, timeline.now() - answered >= PRLookup.failCache { askLookup() }
         timer.start(after: Self.tick) { [weak self] in self?.advance() }
     }
 
@@ -170,13 +184,20 @@ package final class ShowInfoPanelModel {
     private func ask(_ source: Source?) {
         guard source != asked else { return }
         asked = source
-        guard source != nil, let row, let lookup = lookup() else { return }
-        asking?.cancel()
+        guard source != nil, row != nil, lookup() != nil else { return }
         pr = nil
+        askLookup()
+    }
+
+    private func askLookup() {
+        guard let row, let lookup = lookup() else { return }
+        asking?.cancel()
+        answered = nil
         asking = Task { [weak self] in
             let value = await lookup.pr(row)
-            guard !Task.isCancelled else { return }
-            self?.pr = value
+            guard !Task.isCancelled, let self else { return }
+            if pr != value { pr = value }
+            answered = timeline.now()
         }
     }
 }

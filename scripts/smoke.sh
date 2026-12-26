@@ -22,6 +22,7 @@
 # - dictate with the fake speech engine: a hold of Space of 800 ms types the text of the fake
 #   helper into the session, the microphone of the fake engine opens one time and closes, and a
 #   tap of 50 ms adds one space;
+# - refuse a send while that text is still in the prompt, and type nothing of it;
 # - list a new session in registry.json;
 # - own Live details and the skills through the test port, with no plugin of the fake claude at
 #   the start, so the start rule does not listen: Install of Live details runs the plugin
@@ -44,7 +45,7 @@
 #   automatic rounds off: Watch GitHub on through the test port shows the My PRs row, a review
 #   request that comes after the first turn-on flashes, Pause stops the flash, and Review runs a
 #   round in a bifrost-test- session of the fake claude. Its result is saved in the test home and
-#   gives a Draft ready row, with no write in gh-writes.jsonl;
+#   gives a Review ready row, with no write in gh-writes.jsonl;
 # - open the review window through the test port at the files of that pull request: it has the
 #   pull request in its list, one file and one conversation, and nothing it couldn't read;
 # - run the session actions through the test port and the action runner, with the fake claude
@@ -483,6 +484,18 @@ one_space || fail "the tap of Space typed more than one space"
 microphone_closed || fail "the tap of Space opened the microphone"
 echo "a tap of Space typed one space"
 
+# All of that is still in the prompt, so Bifrost refuses to send something else and types nothing.
+# After Enter the prompt is empty again, for the send of the session actions further down.
+before=$(hex "$input")
+answer=$(request "{\"op\":\"send\",\"session\":\"$fixture_session\",\"text\":\"hello\"}")
+[ "$answer" = "{\"error\":\"There's unsent text in the chat. Send or clear it first.\"}" ] ||
+    fail "the test port gave \"$answer\" for a send with unsent text in the chat"
+answer=$(request '{"op":"key","key":"enter"}')
+[ "$answer" = '{"ok":true}' ] || fail "the test port gave \"$answer\" for Enter"
+only_enter() { [ "$(hex "$input")" = "${before}0d" ]; }
+wait_until 10 "only CR after the refused send in $input" only_enter
+echo "a send with unsent text in the chat was refused, and Enter sent that text"
+
 # A new background session with a pid. The pid is the pid of this script, so it is a process
 # that runs. The app only reads the process table. The session of the fixture stays in the list,
 # so its chat stays attached. The fake claude reads this file. A rename
@@ -827,7 +840,7 @@ echo "Pause stopped the flash of PR 7, and PR 8 has no Pause"
 answer=$(request "{\"op\":\"reviews\",\"action\":\"review\",\"pr\":\"$pr7\"}")
 [ "$answer" = '{"ok":true}' ] || fail "the test port gave \"$answer\" for the review of PR 7"
 wait_for_rows 120 "the result of the review round of PR 7" \
-    "$(review_row false false "$pr7" 'Draft ready' toReview),$mine_row"
+    "$(review_row false false "$pr7" 'Review ready' toReview),$mine_row"
 review_start='^--bg --restricted --strict-mcp-config --tools Read Glob Grep Write Skill .* '
 review_start="$review_start--name bifrost-test-smoke-repo-7-review "
 review_start="$review_start/bifrost-review bifrost-input=.*/\\.bifrost-io/7/input\\.json$"

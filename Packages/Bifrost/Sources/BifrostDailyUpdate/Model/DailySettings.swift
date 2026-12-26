@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 
 // The settings of the Daily update: the block "dailyUpdate" of settings.json. The block keeps the

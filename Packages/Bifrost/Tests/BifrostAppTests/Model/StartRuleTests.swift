@@ -1,19 +1,21 @@
 import BifrostApp
 import BifrostFoundation
+import BifrostTestSupport
 import Testing
 
 private let development = AppIdentity(bundleID: "com.example.app.native-dev")
 private let release = AppIdentity(bundleID: "com.example.app")
 
 @Test func noIdentityStopsTheStart() {
-    #expect(StartRule.problem(identity: nil, isDebugBuild: true) == .missingIdentity)
-    #expect(StartRule.problem(identity: nil, isDebugBuild: false) == .missingIdentity)
+    expectEqual(StartRule.problem(identity: nil, isDebugBuild: true), .missingIdentity)
+    expectEqual(StartRule.problem(identity: nil, isDebugBuild: false), .missingIdentity)
 }
 
 @Test func aDebugBuildWithTheReleaseIdentityStopsTheStart() throws {
     let identity = try #require(release)
-    #expect(StartRule.problem(identity: identity, isDebugBuild: true)
-        == .releaseIdentityInDebugBuild)
+    expectEqual(
+        StartRule.problem(identity: identity, isDebugBuild: true),
+        .releaseIdentityInDebugBuild)
 }
 
 @Test func aDebugBuildWithTheDevelopmentIdentityStarts() throws {

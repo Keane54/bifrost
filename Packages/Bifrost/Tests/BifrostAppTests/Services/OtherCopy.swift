@@ -114,7 +114,7 @@ struct OtherCopy {
         case .plain:
             return try spawn(arguments, sparing: lock)
         case .leaking:
-            #expect(fcntl(lock, F_SETFD, 0) == 0)
+            expectEqual(fcntl(lock, F_SETFD, 0), 0)
             return try spawn(arguments, sparing: lock)
         }
     }

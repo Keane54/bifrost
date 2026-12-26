@@ -2,7 +2,6 @@
 // lists of PRs. GitHub can answer with data and errors together. The answer then keeps the data,
 // and the errors go with it. Only an answer with no usable data fails.
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 
 package struct PollAnswer: Sendable, Equatable {
@@ -124,11 +123,20 @@ package struct PollAnswer: Sendable, Equatable {
         }
         guard let body, let viewer else { return .failure(.badAnswer) }
         var faults = WireFaults()
+        // An error with no place can be about either of them.
+        func hasErrors(_ search: String) -> Bool {
+            failures.contains { $0.root == nil || $0.root == search }
+        }
+        let inDoubt = (toReview: hasErrors("toReview"), mine: hasErrors("mine"))
         let toReview = list(body.toReview, .toReview, &faults) {
-            $0.pullRequest(viewer: viewer, isToReview: true, faults: &$1)
+            var pr = $0.pullRequest(viewer: viewer, isToReview: true, faults: &$1)
+            if inDoubt.toReview { pr?.checks.doubt() }
+            return pr
         }
         let mine = list(body.mine, .mine, &faults) {
-            $0.pullRequest(viewer: viewer, isToReview: false, faults: &$1)
+            var pr = $0.pullRequest(viewer: viewer, isToReview: false, faults: &$1)
+            if inDoubt.mine { pr?.checks.doubt() }
+            return pr
         }
         let reviewed = list(body.reviewed, .reviewed, &faults) {
             $0.reviewedPR(viewer: viewer, faults: &$1)

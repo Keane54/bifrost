@@ -1,4 +1,5 @@
 import AppKit
+import BifrostChatTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import Testing
@@ -103,7 +104,7 @@ struct BackgroundPressTests {
     // overlay, not the canvas, so the press changes nothing: the dialog keeps the focus, and the
     // frames keep theirs.
     @Test func aPressWhileADialogShowsChangesNothing() async throws {
-        let f = CanvasFixture(bifrostWindow: true)
+        let f = CanvasFixture.inBifrostWindow()
         defer { f.close() }
         let window = try #require(f.window as? BifrostWindow)
         let host = DialogHost(look: PanelLook(), clock: ManualClock())
@@ -134,7 +135,7 @@ struct BackgroundPressTests {
     // the overlay to give that hit view. The press changes nothing, so at the close the old first
     // responder gets the focus again with the focus look of its frame.
     @Test func aPressBeforeTheDialogDrawsChangesNothing() async throws {
-        let f = CanvasFixture(bifrostWindow: true)
+        let f = CanvasFixture.inBifrostWindow()
         defer { f.close() }
         let window = try #require(f.window as? BifrostWindow)
         let host = DialogHost(look: PanelLook(), clock: ManualClock())
@@ -163,7 +164,7 @@ struct BackgroundPressTests {
     // then goes on to the canvas, and on the background it takes the focus. (The press outside a
     // context menu stops at the close: BifrostMenuTests.)
     @Test func aPressOutsideThePanelMenuClosesItThenTakesTheFocus() throws {
-        let f = CanvasFixture(bifrostWindow: true)
+        let f = CanvasFixture.inBifrostWindow()
         defer { f.close() }
         let window = try #require(f.window as? BifrostWindow)
         let a = f.open("settings", at: rect(100, 100, 400, 300))

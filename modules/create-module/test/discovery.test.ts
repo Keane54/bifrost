@@ -74,17 +74,15 @@ describe('aNewModuleFromThePackedPackages', () => {
         '',
       ].join('\n'),
     )
-    // The starter's own set-up, then one test that the panel shows the words given.
-    const starter = readFileSync(join(folder, 'test/module.test.ts'), 'utf8')
-    const setUp = starter.slice(0, starter.indexOf('\ntest('))
     const shows = async (words: string) => {
       write(
         'test/module.test.ts',
         [
-          setUp,
+          "import { openModule } from '@bifrost-modules/module-framework/testing'",
+          "import { expect, test } from 'vitest'",
+          '',
           "test('shows what it should', async () => {",
-          '  const run = runModule(code, { manifest, answer: sampleAnswers(sample) })',
-          '  await run.settle()',
+          '  const run = await openModule()',
           `  run.find('Text', '${words}')`,
           '  expect(run.refusals).toEqual([])',
           '})',
@@ -128,7 +126,7 @@ describe('aNewModuleFromThePackedPackages', () => {
     assert.equal(pins(notes), pins(folder))
     cpSync(notes, folder, { recursive: true })
     await run('pnpm', ['lint'], folder, env)
-    assert.match(await run('pnpm', ['test'], folder, env), /Tests {2}2 passed \(2\)/)
+    assert.match(await run('pnpm', ['test'], folder, env), /Tests {2}3 passed \(3\)/)
     holdsNoTools(folder)
   })
 })

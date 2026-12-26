@@ -1,10 +1,10 @@
-// The notices of the actions while a Delete runs (docs/behaviour/actions.md, "Notices"). A
-// Delete can take some minutes. While one runs, its notice stays, and a new notice does not
-// replace it. The last new notice shows after the last Delete ends.
+// The notices of the actions while a Delete runs (docs/behaviour/actions.md, "Notices during a
+// Delete"). A Delete can take some minutes. While one runs, its notice stays, and a new notice does
+// not replace it. The last new notice shows after the last Delete ends.
 
-// A change of the notice line. A show replaces the text of the line. A hide removes the text
-// only when it is still the text of that ID. The line removes a text that is not untilHidden
-// after its normal time.
+// A change of the notice line. A show replaces the text of the line, and a text that is not
+// untilHidden goes after its normal time. One that is untilHidden stays until its hide: the line
+// shows it again once a text over it has gone.
 package enum NoticeEffect: Sendable, Equatable {
     case show(Int, String, untilHidden: Bool)
     case hide(Int)
@@ -36,22 +36,23 @@ package struct DeleteNotices: Sendable {
         }
     }
 
-    // Show a notice until hide. While a Delete runs, it does not show, and the result is nil.
-    package mutating func showUntilHidden(_ text: String) -> Int? {
-        guard deletes == 0 else { return nil }
-        return show(text, untilHidden: true)
+    // Show a notice until hide. While a Delete runs, it waits under the notice of the Delete.
+    package mutating func showUntilHidden(_ text: String) -> Int {
+        let id = show(text, untilHidden: true)
+        if deletes > 0 {
+            effects.append(.show(deletingId, deletingText, untilHidden: true))
+        }
+        return id
     }
 
-    // Remove a notice of showUntilHidden. nil does nothing.
-    package mutating func hide(_ id: Int?) {
-        if let id { effects.append(.hide(id)) }
-    }
+    // Remove a notice of showUntilHidden.
+    package mutating func hide(_ id: Int) { effects.append(.hide(id)) }
 
     // Call startDelete when a Delete starts to run, and endDelete when it ends. An extra end does
     // nothing.
     package mutating func startDelete() {
         deletes += 1
-        deletingId = show(deletingText, untilHidden: true)
+        if deletes == 1 { deletingId = show(deletingText, untilHidden: true) }
     }
 
     package mutating func endDelete() {

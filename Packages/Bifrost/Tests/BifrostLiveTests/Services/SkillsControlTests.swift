@@ -5,7 +5,6 @@ import Synchronization
 import Testing
 
 @testable import BifrostLive
-@testable import BifrostSessions
 
 // The skills control with real processes (docs/behaviour/skills.md, The skills control): each
 // claude command runs the fake claude of scripts/fake-claude in a test home in a short temporary
@@ -270,11 +269,13 @@ struct SkillsControlTests {
         gate.open()
         try await other.value
         await h.lock.afterFirst {}
-        // The start of Live details reads the plugin list. Then the skills start reads the
-        // marketplace list and the plugin list.
-        #expect(
-            h.calls == [
-                "plugin list --json", "plugin marketplace list --json", "plugin list --json",
+        // The start of Live details reads the plugin list and the version. Then the skills start
+        // reads the marketplace list and the plugin list.
+        expectEqual(
+            h.calls,
+            [
+                "plugin list --json", "--version", "plugin marketplace list --json",
+                "plugin list --json",
             ])
         #expect(live.server.state.listening)
         #expect(await FolderSync.modCurrent(source: try modSource(), dest: h.paths.modFolder))
@@ -291,14 +292,41 @@ struct SkillsControlTests {
         if enabled { try h.write(".bifrost/skills/old.txt", "old") }
         h.control.start()
         let status = await h.control.status()
-        #expect(status.plugin == (enabled ? .enabled : .disabled))
+        expectEqual(status.plugin, (enabled ? .enabled : .disabled))
         #expect(status.folderCurrent)
         #expect(status.error == nil)
         #expect(await h.folderCurrent())
         #expect(h.writes.isEmpty)
         #expect(h.log.events.isEmpty)
         // A start that goes well closes the record of one that didn't.
-        #expect(h.log.work == [.updatingSkills])
+        expectEqual(h.log.work, [.updatingSkills])
+    }
+
+    // Somebody who has the plugin gets a new skill at the first start after an update. What
+    // they've told that skill about their writing is next to the skills folder, not in it, so
+    // neither the update nor Remove touches it.
+    @Test func anUpdateBringsANewSkillAndKeepsTheWritingPreferences() async throws {
+        let h = try Harness()
+        defer { h.finish() }
+        try h.installPlugin(enabled: true)
+        try await FolderSync.syncSkills(source: h.source, dest: h.paths.skillsFolder)
+        let skill = h.folder.appending(".bifrost/skills/skills/bifrost-release-notes")
+        try FileManager.default.removeItem(atPath: skill)
+        let preferences = "- No exclamation marks.\n"
+        try h.write(".bifrost/writing/release-notes.md", preferences)
+        func kept() throws -> String {
+            try String(
+                contentsOfFile: h.folder.appending(".bifrost/writing/release-notes.md"),
+                encoding: .utf8)
+        }
+        h.control.start()
+        let status = await h.control.status()
+        #expect(status.folderCurrent)
+        #expect(fileExists(skill + "/SKILL.md"))
+        #expect(try kept() == preferences)
+        _ = try await h.run(.uninstall).get()
+        #expect(!fileExists(h.skillsFolder))
+        #expect(try kept() == preferences)
     }
 
     @Test func withNoPluginTheStartWritesNothing() async throws {
@@ -306,13 +334,13 @@ struct SkillsControlTests {
         defer { h.finish() }
         h.control.start()
         let status = await h.control.status()
-        #expect(status.plugin == .notInstalled)
+        expectEqual(status.plugin, .notInstalled)
         #expect(!status.folderCurrent)
         #expect(!fileExists(h.skillsFolder))
         #expect(h.writes.isEmpty)
         #expect(h.log.events.isEmpty)
         // A start that goes well closes the record of one that didn't.
-        #expect(h.log.work == [.updatingSkills])
+        expectEqual(h.log.work, [.updatingSkills])
     }
 
     // The marketplace of another program is not Bifrost's: the start writes nothing and does not
@@ -337,14 +365,14 @@ struct SkillsControlTests {
         h.control.start()
         _ = await h.control.status()
         #expect(!fileExists(h.skillsFolder))
-        #expect(
-            h.log.events
-                == [
-                    .skillsStartFailed(
-                        .unreadableList(
-                            .marketplace, end: .exited(1),
-                            stderr: "fake claude: the plugin list failed"))
-                ])
+        expectEqual(
+            h.log.events,
+            [
+                .skillsStartFailed(
+                    .unreadableList(
+                        .marketplace, end: .exited(1),
+                        stderr: "fake claude: the plugin list failed"))
+            ])
     }
 
     @Test func withNoClaudeTheStartWritesNothingAndLogsOneLine() async throws {
@@ -353,7 +381,7 @@ struct SkillsControlTests {
         h.control.start()
         _ = await h.control.status()
         #expect(!fileExists(h.skillsFolder))
-        #expect(h.log.events == [.skillsStartFailed(.claudeNotFound)])
+        expectEqual(h.log.events, [.skillsStartFailed(.claudeNotFound)])
     }
 
     @Test func aFailedSyncAtTheStartLogsOneLine() async throws {
@@ -363,12 +391,12 @@ struct SkillsControlTests {
         h.control.start()
         _ = await h.control.status()
         #expect(!fileExists(h.skillsFolder))
-        #expect(
-            h.log.events
-                == [
-                    .skillsStartFailed(
-                        .folder(SyncFailure(message: "The skills folder in the app has no files.")))
-                ])
+        expectEqual(
+            h.log.events,
+            [
+                .skillsStartFailed(
+                    .folder(SyncFailure(message: "The skills folder in the app has no files.")))
+            ])
     }
 
     // A stop cancels the start, and no action runs after it.
@@ -382,7 +410,7 @@ struct SkillsControlTests {
         #expect(!fileExists(h.skillsFolder))
         #expect(h.calls.isEmpty)
         #expect(h.log.events.isEmpty)
-        #expect(await h.run(.enable) == .failure(.cancelled))
+        await expectEqual(h.run(.enable), .failure(.cancelled))
     }
 
     // MARK: - The actions
@@ -393,16 +421,17 @@ struct SkillsControlTests {
         let h = try Harness()
         defer { h.finish() }
         let status = try await h.run(.install).get()
-        #expect(
-            h.writes == [
+        expectEqual(
+            h.writes,
+            [
                 "plugin marketplace add \(h.skillsFolder)\(scope)",
                 "plugin install \(pluginID)\(scope)",
             ])
-        #expect(status.plugin == .enabled)
+        expectEqual(status.plugin, .enabled)
         #expect(status.folderCurrent)
         #expect(status.error == nil)
         #expect(!status.skills.isEmpty)
-        #expect(status.skills == (try await SkillsList.list(h.source)))
+        expectEqual(status.skills, (try await SkillsList.list(h.source)))
         #expect(await h.folderCurrent())
     }
 
@@ -411,7 +440,7 @@ struct SkillsControlTests {
         defer { h.finish() }
         try h.state(plugin: nil, market: h.skillsFolder)
         _ = try await h.run(.install).get()
-        #expect(h.writes == ["plugin install \(pluginID)\(scope)"])
+        expectEqual(h.writes, ["plugin install \(pluginID)\(scope)"])
     }
 
     // An installed plugin that is off gets no second install: Install turns it on.
@@ -420,8 +449,8 @@ struct SkillsControlTests {
         defer { h.finish() }
         try h.installPlugin(enabled: false)
         let status = try await h.run(.install).get()
-        #expect(h.writes == ["plugin enable \(pluginID)\(scope)"])
-        #expect(status.plugin == .enabled)
+        expectEqual(h.writes, ["plugin enable \(pluginID)\(scope)"])
+        expectEqual(status.plugin, .enabled)
     }
 
     // An install that leaves the plugin off reads it again and turns it on.
@@ -430,12 +459,13 @@ struct SkillsControlTests {
         defer { h.finish() }
         try h.write("fake-install-off", "")
         let status = try await h.run(.install).get()
-        #expect(
-            h.writes == [
+        expectEqual(
+            h.writes,
+            [
                 "plugin marketplace add \(h.skillsFolder)\(scope)",
                 "plugin install \(pluginID)\(scope)", "plugin enable \(pluginID)\(scope)",
             ])
-        #expect(status.plugin == .enabled)
+        expectEqual(status.plugin, .enabled)
     }
 
     // A plugin that is on needs no command, but the folder gets the files of the app.
@@ -459,9 +489,9 @@ struct SkillsControlTests {
         try h.foreignMarketplace(path: other)
         for action in [LiveAction.install, .enable, .disable, .uninstall] {
             let result = await h.run(action)
-            #expect(
-                result == .failure(.foreignMarketplace(name: "bifrost-skills", place: other)))
-            #expect(result.failure?.message == foreignText(other))
+            expectEqual(
+                result, .failure(.foreignMarketplace(name: "bifrost-skills", place: other)))
+            expectEqual(result.failure?.message, foreignText(other))
         }
         #expect(h.writes.isEmpty)
         #expect(fileExists(other + "/keep.txt"))
@@ -475,7 +505,7 @@ struct SkillsControlTests {
         try h.foreignMarketplace(path: nil)
         for action in [LiveAction.install, .uninstall] {
             let result = await h.run(action)
-            #expect(result.failure?.message == foreignText("github"))
+            expectEqual(result.failure?.message, foreignText("github"))
         }
         #expect(h.writes.isEmpty)
         #expect(!fileExists(h.skillsFolder))
@@ -485,8 +515,8 @@ struct SkillsControlTests {
         let h = try Harness()
         defer { h.finish() }
         let result = await h.run(.enable)
-        #expect(result == .failure(.notInstalled(.skills)))
-        #expect(result.failure?.message == "Bifrost skills are not installed.")
+        expectEqual(result, .failure(.notInstalled(.skills)))
+        expectEqual(result.failure?.message, "Bifrost skills are not installed.")
         #expect(h.writes.isEmpty)
         #expect(!fileExists(h.skillsFolder))
     }
@@ -498,8 +528,8 @@ struct SkillsControlTests {
         try await FolderSync.syncSkills(source: h.source, dest: h.paths.skillsFolder)
         try h.write(".bifrost/skills/extra.txt", "x")
         let status = try await h.run(.enable).get()
-        #expect(h.writes == ["plugin enable \(pluginID)\(scope)"])
-        #expect(status.plugin == .enabled)
+        expectEqual(h.writes, ["plugin enable \(pluginID)\(scope)"])
+        expectEqual(status.plugin, .enabled)
         #expect(status.folderCurrent)
         #expect(!fileExists(h.skillsFolder + "/extra.txt"))
     }
@@ -509,8 +539,8 @@ struct SkillsControlTests {
         defer { h.finish() }
         try h.installPlugin(enabled: true)
         let status = try await h.run(.disable).get()
-        #expect(h.writes == ["plugin disable \(pluginID)\(scope)"])
-        #expect(status.plugin == .disabled)
+        expectEqual(h.writes, ["plugin disable \(pluginID)\(scope)"])
+        expectEqual(status.plugin, .disabled)
     }
 
     @Test func turnOffWithNoPluginRunsNoCommand() async throws {
@@ -518,7 +548,7 @@ struct SkillsControlTests {
         defer { h.finish() }
         let status = try await h.run(.disable).get()
         #expect(h.writes.isEmpty)
-        #expect(status.plugin == .notInstalled)
+        expectEqual(status.plugin, .notInstalled)
     }
 
     @Test func removeRemovesThePluginTheMarketplaceAndTheFolder() async throws {
@@ -526,12 +556,13 @@ struct SkillsControlTests {
         defer { h.finish() }
         _ = try await h.run(.install).get()
         let status = try await h.run(.uninstall).get()
-        #expect(
-            Array(h.writes.suffix(2)) == [
+        expectEqual(
+            Array(h.writes.suffix(2)),
+            [
                 "plugin uninstall \(pluginID)\(scope)",
                 "plugin marketplace remove bifrost-skills\(scope)",
             ])
-        #expect(status.plugin == .notInstalled)
+        expectEqual(status.plugin, .notInstalled)
         #expect(!status.folderCurrent)
         #expect(!fileExists(h.skillsFolder))
     }
@@ -543,8 +574,9 @@ struct SkillsControlTests {
         try h.state(plugin: true, market: h.skillsFolder + "/")
         try await FolderSync.syncSkills(source: h.source, dest: h.paths.skillsFolder)
         _ = try await h.run(.uninstall).get()
-        #expect(
-            h.writes == [
+        expectEqual(
+            h.writes,
+            [
                 "plugin uninstall \(pluginID)\(scope)",
                 "plugin marketplace remove bifrost-skills\(scope)",
             ])
@@ -566,10 +598,10 @@ struct SkillsControlTests {
         let h = try Harness(source: missingSource)
         defer { h.finish() }
         let result = await h.run(.install)
-        #expect(
-            result
-                == .failure(
-                    .folder(SyncFailure(message: "The skills folder in the app has no files."))))
+        expectEqual(
+            result,
+            .failure(
+                .folder(SyncFailure(message: "The skills folder in the app has no files."))))
         #expect(h.writes.isEmpty)
         #expect(!fileExists(h.skillsFolder))
     }
@@ -580,17 +612,18 @@ struct SkillsControlTests {
         defer { h.finish() }
         _ = try await h.run(.install).get()
         let locked = h.skillsFolder + "/skills"
-        #expect(chmod(locked, 0o500) == 0)
+        expectEqual(chmod(locked, 0o500), 0)
         defer { chmod(locked, 0o700) }
         let result = await h.run(.uninstall)
         guard case .failure(.folder(let failure)) = result else {
             Issue.record("no refusal: \(result)")
             return
         }
-        #expect(result.failure?.message == failure.message)
+        expectEqual(result.failure?.message, failure.message)
         #expect(failure.message.contains("Permission denied"))
-        #expect(
-            Array(h.writes.suffix(2)) == [
+        expectEqual(
+            Array(h.writes.suffix(2)),
+            [
                 "plugin uninstall \(pluginID)\(scope)",
                 "plugin marketplace remove bifrost-skills\(scope)",
             ])
@@ -608,9 +641,9 @@ struct SkillsControlTests {
         let h = try Harness(pluginRunner: runs)
         defer { h.finish() }
         let result = await h.run(.install)
-        #expect(result == .failure(.foreignMarketplace(name: "bifrost-skills", place: place)))
-        #expect(result.failure?.message == foreignText("/elsewhere/skills"))
-        #expect(await h.control.status().error == foreignText("/elsewhere/skills"))
+        expectEqual(result, .failure(.foreignMarketplace(name: "bifrost-skills", place: place)))
+        expectEqual(result.failure?.message, foreignText("/elsewhere/skills"))
+        await expectEqual(h.control.status().error, foreignText("/elsewhere/skills"))
         #expect(runs.writes.isEmpty)
     }
 
@@ -619,13 +652,13 @@ struct SkillsControlTests {
         defer { h.finish() }
         for action in [LiveAction.install, .enable, .disable, .uninstall] {
             let result = await h.run(action)
-            #expect(result == .failure(.claudeNotFound))
-            #expect(result.failure?.message == "claude was not found.")
+            expectEqual(result, .failure(.claudeNotFound))
+            expectEqual(result.failure?.message, "claude was not found.")
         }
         #expect(!fileExists(h.skillsFolder))
         let status = await h.control.status()
-        #expect(status.plugin == .unknown)
-        #expect(status.error == "claude was not found.")
+        expectEqual(status.plugin, .unknown)
+        expectEqual(status.error, "claude was not found.")
     }
 
     // MARK: - The status
@@ -635,11 +668,11 @@ struct SkillsControlTests {
         let h = try Harness()
         defer { h.finish() }
         let status = await h.control.status()
-        #expect(
-            status
-                == SkillsStatus(
-                    plugin: .notInstalled, folderCurrent: false,
-                    skills: try await SkillsList.list(h.source), error: nil))
+        expectEqual(
+            status,
+            SkillsStatus(
+                plugin: .notInstalled, folderCurrent: false,
+                skills: try await SkillsList.list(h.source), error: nil))
         #expect(!status.skills.isEmpty)
     }
 
@@ -650,14 +683,14 @@ struct SkillsControlTests {
         defer { h.finish() }
         try h.write("fake-plugins-fail", "")
         let status = await h.control.status()
-        #expect(status.plugin == .unknown)
+        expectEqual(status.plugin, .unknown)
         #expect(status.skills.isEmpty)
         let list = PluginFailure.unreadableList(
             .plugin, end: .exited(1), stderr: "fake claude: the plugin list failed")
         let skills = missingSource.appending(path: "skills").path(percentEncoded: false)
-        #expect(
-            status.error
-                == "\(list.message) Bifrost couldn't read its skills. Cannot read \(skills): "
+        expectEqual(
+            status.error,
+            "\(list.message) Bifrost couldn't read its skills. Cannot read \(skills): "
                 + "No such file or directory.")
     }
 
@@ -666,7 +699,7 @@ struct SkillsControlTests {
         let h = try Harness()
         defer { h.finish() }
         try h.foreignMarketplace(path: "/elsewhere/skills")
-        #expect(await h.control.status().error == foreignText("/elsewhere/skills"))
+        await expectEqual(h.control.status().error, foreignText("/elsewhere/skills"))
         try h.state(plugin: nil, market: "/elsewhere/skills")
         #expect(await h.control.status().error == nil)
         try h.installPlugin(enabled: true)
@@ -699,7 +732,7 @@ struct SkillsControlTests {
         let other = Task { [lock = h.lock] in try await lock.run { await gate.pass() } }
         await gate.waitUntilHolding()
         for action in [LiveAction.install, .uninstall] {
-            #expect(await h.run(action) == .failure(.busy))
+            await expectEqual(h.run(action), .failure(.busy))
         }
         #expect(h.calls.isEmpty)
         #expect(!fileExists(h.skillsFolder))
@@ -714,8 +747,8 @@ struct SkillsControlTests {
         try h.installPlugin(enabled: false)
         h.control.start()
         let status = try await h.run(.enable).get()
-        #expect(status.plugin == .enabled)
-        #expect(h.calls.prefix(2) == ["plugin marketplace list --json", "plugin list --json"])
+        expectEqual(status.plugin, .enabled)
+        expectEqual(h.calls.prefix(2), ["plugin marketplace list --json", "plugin list --json"])
     }
 
     // After its first plugin write, an action runs to its end: a cancel of the caller while the
@@ -730,9 +763,10 @@ struct SkillsControlTests {
         job.cancel()
         runs.gate.open()
         let status = try await job.value.get()
-        #expect(status.plugin == .enabled)
-        #expect(
-            runs.writes == [
+        expectEqual(status.plugin, .enabled)
+        expectEqual(
+            runs.writes,
+            [
                 "plugin marketplace add \(h.skillsFolder)\(scope)",
                 "plugin install \(pluginID)\(scope)", "plugin enable \(pluginID)\(scope)",
             ])
@@ -749,8 +783,8 @@ struct SkillsControlTests {
         await runs.gate.waitUntilHolding()
         h.control.stop()
         runs.gate.open()
-        #expect(await job.value == .failure(.cancelled))
-        #expect(runs.writes == ["plugin marketplace add \(h.skillsFolder)\(scope)"])
+        await expectEqual(job.value, .failure(.cancelled))
+        expectEqual(runs.writes, ["plugin marketplace add \(h.skillsFolder)\(scope)"])
     }
 
     // A stop while the first list read runs ends the action before any change.
@@ -763,7 +797,7 @@ struct SkillsControlTests {
         await runs.gate.waitUntilHolding()
         h.control.stop()
         runs.gate.open()
-        #expect(await job.value == .failure(.cancelled))
+        await expectEqual(job.value, .failure(.cancelled))
         #expect(runs.writes.isEmpty)
         #expect(!fileExists(h.skillsFolder))
     }
@@ -774,7 +808,7 @@ struct SkillsControlTests {
         defer { h.finish() }
         let install = Task { await h.run(.install) }
         install.cancel()
-        #expect(await install.value == .failure(.cancelled))
+        await expectEqual(install.value, .failure(.cancelled))
         #expect(h.writes.isEmpty)
         #expect(!fileExists(h.skillsFolder))
     }

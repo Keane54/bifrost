@@ -17,9 +17,9 @@ enum CIRoundEnd {
     // The agent didn't try the failure, so the key that the round replaced comes back. begun: the
     // fix of a round that was posting when Bifrost quit. unsentRerun: the head of a re-run that
     // was saved and never sent.
-    case quiet(CIRound.SavedKey?, begun: CommitID? = nil, unsentRerun: CommitID? = nil)
+    case quiet(CISavedKey?, begun: CommitID? = nil, unsentRerun: CommitID? = nil)
     // The same, for the work of a person in the copy.
-    case forYou(CIRound.SavedKey?, WaitsForYou)
+    case forYou(CISavedKey?, WaitsForYou)
     // mayBeThere: a fix that GitHub may have. unread: a finished fix that git couldn't read, which
     // the question keeps.
     case failed(CIStop, mayBeThere: CommitID?, unread: CommitID?)
@@ -59,11 +59,13 @@ extension PRState {
                 text: text, head: head, jobs: jobs, at: time, byClaude: false)
             ci = mark
         case .quiet(let taken, let begun, let unsentRerun):
-            ci = ReviewRounds.keyBack(ci, taken)
+            ci = CIRule.keyBack(ci, taken)
             ci?.join(begun)
             if let unsentRerun, ci?.retrying == unsentRerun { ci?.retrying = nil }
+            // Fix with Huginn was for that one time. An answer waits for the next click.
+            ci?.asked = nil
         case .forYou(let taken, let waiting):
-            ci = ReviewRounds.keyBack(ci, taken)
+            ci = CIRule.keyBack(ci, taken)
             keepWaiting(waiting, adoptsKind: true)
         case .failed(let stop, let mayBeThere, let unread):
             guard let head else { return }
@@ -73,26 +75,26 @@ extension PRState {
         }
     }
 
-    // What a start of Bifrost does with a CI round that the last one left.
-    enum CITakeOver { case goesOn, startsAgain, over }
+    // What a start of Bifrost does with a CI round or a conflict round that the last one left.
+    enum TakeOver { case goesOn, startsAgain, over }
 
-    mutating func takeOverCI(_ round: ActiveRound, at time: Date) -> CITakeOver {
+    mutating func takeOverCI(_ round: ActiveRound, at time: Date) -> TakeOver {
         switch round.phase {
         case .posting where round.fixSHA != nil: return .goesOn
         case .posting:
             // A re-run write can be on GitHub, so it never goes again, and the user checks the pull
             // request there.
             self.round = nil
-            ci = ReviewRounds.postingRerunCI(ci, head: round.headSHA, at: time)
+            ci = CIRule.postingRerun(ci, head: round.headSHA, at: time)
             return .over
         case _ where round.stoppedByUser:
             self.round = nil
-            ci = ReviewRounds.stoppedCI(ci, head: round.headSHA, at: time)
+            ci = CIRule.stopped(ci, head: round.headSHA, at: time)
             return .over
         case .preparing:
             // The round never got its turn. The queued round saves the key again, so an end with no
             // try never puts back a spent key.
-            ci = ReviewRounds.untriedKey(ci, head: round.headSHA)
+            ci = CIRule.untriedKey(ci, head: round.headSHA)
             return .startsAgain
         case .running: return .goesOn
         }
@@ -106,7 +108,7 @@ extension PRState {
     // here any more, and then nothing changed.
     mutating func keepCIFix(
         _ held: HeldChange, _ fix: CIRoundRule.MadeFix, as kept: CIRoundRule.Kept,
-        jobs: [String], taken: CIRound.SavedKey?, at time: Date
+        jobs: [String], taken: CISavedKey?, at time: Date
     ) -> Bool {
         guard round?.kind == .ci, var ci else { return false }
         var card = CIHold.card(held, fix, as: kept, at: time)
@@ -127,7 +129,7 @@ extension PRState {
         }
         // A PR that opens again with the same failure gets a round for it, or the question about a
         // fix that was taken off.
-        if case .unused(.closed) = kept { ci = ReviewRounds.keyBack(ci, taken) ?? ci }
+        if case .unused(.closed) = kept { ci = CIRule.keyBack(ci, taken) ?? ci }
         self.ci = ci
         questions[CIHold.item] = card
         waiting = nil
@@ -184,6 +186,8 @@ extension CIMark {
     ) -> CIMark {
         var mark = self
         mark.join(mayBeThere ?? unread)
+        // Nothing runs again that anybody could wait for.
+        mark.retrying = nil
         if !stop.question.isEmpty {
             mark.question = CIQuestion(
                 text: stop.question, head: head, jobs: jobs, at: time, byClaude: false,

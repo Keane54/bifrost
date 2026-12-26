@@ -125,6 +125,7 @@ public final class ShellWindow: NSObject, NSWindowDelegate, DisplayModeWindow {
     // test home does not apply a saved full screen.
     public func show() {
         isOpen = true
+        if borderless { setPresentation(Self.borderlessOptions) }
         present(window, showKind)
         sendVisibility()
         sendShown()
@@ -332,9 +333,11 @@ public final class ShellWindow: NSObject, NSWindowDelegate, DisplayModeWindow {
         sendShown()
     }
 
-    // A close saves the normal bounds at once.
+    // A close saves the normal bounds at once. The menu bar and the Dock come back for the other
+    // windows, until the next show of a borderless window.
     public func windowWillClose(_ notification: Notification) {
         isOpen = false
+        if borderless { setPresentation([]) }
         boundsSave.cancel()
         onBoundsChange?(normalBounds)
         send(false)

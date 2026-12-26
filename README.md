@@ -48,8 +48,8 @@ resize, snap and stack them, then save the layout by name.
 - Shows each session's model and context use (with the optional Live details mod), and your 5-hour
   and 7-day limits.
 - Hands a session's work over to a fresh session.
-- Watches your GitHub pull requests. Claude drafts reviews, answers comments on your own PRs and
-  resolves merge conflicts, and you decide what goes out.
+- Watches your GitHub pull requests. Huginn, its review agent, drafts reviews, answers comments on
+  your own PRs, and works on merge conflicts and failed checks. You decide what goes out.
 - Lets you review a pull request in a window of its own: read what changed, write comments and
   private notes, apply fixes and submit it all together. Select some code and press E to have it
   explained.
@@ -81,9 +81,16 @@ You need Xcode 27.3 or later. On a new Mac, also install the Metal Toolchain onc
 
     xcodebuild -downloadComponent MetalToolchain
 
-Before each commit, run the same check as CI:
+CI runs the full check on every pull request, so you don't need to run it before each commit. When
+you do want all of it on your own Mac, it's one command:
 
     scripts/check.sh
+
+To hear of a broken rule before CI does, switch on the hook that checks what you've staged before
+each commit. It takes a second or two and never changes a file, and you only do this once for the
+clone and all its worktrees:
+
+    git config core.hooksPath scripts/hooks
 
 The check also builds and tests the module workspace in `modules/`, so it needs Node 26.13 or later
 and pnpm, and its `modules-install` step needs the network, as it installs the workspace from its
@@ -123,11 +130,20 @@ package's project holds all of them.
 Vitest runs two workers on CI and, locally, the Mac's cores less four, from two up to eight. Set
 `VITEST_MAX_WORKERS` or pass `--maxWorkers` to pick another number for a run.
 
-Run any other test through the test sandbox, which keeps tests away from your real Claude Code
-files, the network and the Keychain:
+Swift tests go through the test sandbox, which keeps them away from your real Claude Code files, the
+network and the Keychain. As it has no network, fetch the packages once first:
 
+    swift package resolve --package-path Packages/Bifrost --scratch-path .build/pkg
+
+Then build the one test bundle you need and run some of its suites, with the flags the check uses,
+so they share a build:
+
+    scripts/run-sandboxed.sh swift build --package-path Packages/Bifrost \
+        --scratch-path .build/pkg --disable-sandbox -Xswiftc -warnings-as-errors \
+        --product BifrostKeyboardTests &&
     scripts/run-sandboxed.sh swift test --package-path Packages/Bifrost \
-        --scratch-path .build/pkg --disable-sandbox --filter Shared
+        --scratch-path .build/pkg --disable-sandbox -Xswiftc -warnings-as-errors \
+        --skip-build --test-product BifrostKeyboardTests --filter HoldGateTests
 
 Tests never touch a real Claude session. They use the fake `claude` in `scripts/fake-claude/`.
 
@@ -182,12 +198,13 @@ and the sign-in times out.
 | `Config/` | Build settings, those of Bifrost Inside and the trial build too, and the Debug app's Info.plist |
 | `scripts/` | The check script, the test sandbox, the smoke test and the fake `claude` and `gh` |
 | `tools/bench/` | The performance bench |
-| `modules/` | The module workspace: `protocol`, the specs that the calls on both sides are generated from, the framework and the scaffold that go to npm, and the host check's test modules. The map in [`CLAUDE.md`](CLAUDE.md) says where each part is and what to run when you change it |
+| `modules/` | The module workspace: `protocol`, the specs that the calls on both sides are generated from, the framework and the scaffold that go to npm, and the host check's test modules. The map in [`docs/module-framework.md`](docs/module-framework.md) says where each part is and what to run when you change it |
 | `tools/module-host-check/` | The host check app, which runs the real module host the way Bifrost does |
 
 ## Docs
 
 - [`docs/behaviour/`](docs/behaviour/) says what each feature does, in detail.
+- [`docs/architecture.md`](docs/architecture.md) says how the app is put together and tested.
 - The explainer pages show how the biggest parts fit together:
   [canvas and panels](docs/explainers/canvas-and-panels.html),
   [sessions and attach](docs/explainers/sessions-and-attach.html),

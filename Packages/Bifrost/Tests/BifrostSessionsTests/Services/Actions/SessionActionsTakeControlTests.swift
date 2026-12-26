@@ -109,7 +109,7 @@ struct SessionActionsTakeControlTests {
         c.calls.answerAlive { $0 == resumedPid }
         #expect(await waitUntil { c.calls.claudeRuns.count == 1 })
         await c.waitForSleepers(1)
-        #expect(await c.started() == [s1])
+        await expectEqual(c.started(), [s1])
         await c.deps.show([Entry.running(s1, pid: resumedPid)]) { rows in
             rows.contains { $0.sessionId == s1 && $0.kind == .owned }
         }
@@ -118,19 +118,20 @@ struct SessionActionsTakeControlTests {
         await c.waitForSleepers(1)
         #expect(!c.anyEnded)
         c.clock.advance(by: .milliseconds(1))
-        #expect(await c.result(of: job) == .success(.tookControl(sessionId: s1)))
-        #expect(
-            c.calls.all == [
+        await expectEqual(c.result(of: job), .success(.tookControl(sessionId: s1)))
+        expectEqual(
+            c.calls.all,
+            [
                 .folderRead("/p"), .signal(terminalPid, SIGTERM), .aliveCheck(terminalPid),
                 .exitWatch(terminalPid), resumeRun(s1), .aliveCheck(resumedPid),
             ])
-        #expect(c.deps.inspector.calls == [.identity(terminalPid)])
-        #expect(c.deps.log.values == [.sessionCommandDone(.takeControl, session: s1)])
+        expectEqual(c.deps.inspector.calls, [.identity(terminalPid)])
+        expectEqual(c.deps.log.values, [.sessionCommandDone(.takeControl, session: s1)])
     }
 
     @Test func theLimitsOfTakeControl() {
-        #expect(SessionActions.endWait == .seconds(5))
-        #expect(SessionActions.resumeSettle == .seconds(3))
+        expectEqual(SessionActions.endWait, .seconds(5))
+        expectEqual(SessionActions.resumeSettle, .seconds(3))
     }
 
     // A session that finished its turn has a yellow box. Take control accepts it.
@@ -144,8 +145,8 @@ struct SessionActionsTakeControlTests {
         c.calls.answerAlive { $0 == resumedPid }
         let job = c.startTakeControl()
         await c.resumeAndSettle()
-        #expect(await c.result(of: job) == .success(.tookControl(sessionId: s1)))
-        #expect(c.calls.signals == [.signal(terminalPid, SIGTERM)])
+        await expectEqual(c.result(of: job), .success(.tookControl(sessionId: s1)))
+        expectEqual(c.calls.signals, [.signal(terminalPid, SIGTERM)])
     }
 
     // Claude Code cannot resume a session with no user message.
@@ -153,11 +154,11 @@ struct SessionActionsTakeControlTests {
         let temp = try transcripts(noMessages: [s1])
         defer { temp.remove() }
         let c = await CommandHarness.takeControl([Entry.interactive(s1)], temp)
-        #expect(await c.takeControl() == .failure(.noMessages))
-        #expect(c.calls.all == [.folderRead("/p")])
+        await expectEqual(c.takeControl(), .failure(.noMessages))
+        expectEqual(c.calls.all, [.folderRead("/p")])
         #expect(c.deps.inspector.calls.isEmpty)
         let none = await CommandHarness(active: [Entry.interactive(s1)])
-        #expect(await none.takeControl() == .failure(.noMessages))
+        await expectEqual(none.takeControl(), .failure(.noMessages))
         #expect(none.noSignalAndNoStart)
     }
 
@@ -175,10 +176,10 @@ struct SessionActionsTakeControlTests {
         }
         await c.waitForSleepers(1)
         c.deps.registry.pushLive(.state(HookEvent(.sessionEnd, s1, at: 1_800_000_100_000)))
-        #expect(c.deps.row(s1)?.state == .parked)
+        expectEqual(c.deps.row(s1)?.state, .parked)
         c.clock.advance(by: .seconds(3))
-        #expect(await c.result(of: job) == .failure(.resumeFailed(shortId: "f3a9c2d1")))
-        #expect(await c.started() == [s1])
+        await expectEqual(c.result(of: job), .failure(.resumeFailed(shortId: "f3a9c2d1")))
+        await expectEqual(c.started(), [s1])
     }
 
     @Test func takeControlFailsWhenTheProcessOfTheResumedSessionEnds() async throws {
@@ -187,8 +188,8 @@ struct SessionActionsTakeControlTests {
         let c = await CommandHarness.takeControl([Entry.interactive(s1)], temp)
         let job = c.startTakeControl()
         await c.resumeAndSettle()
-        #expect(await c.result(of: job) == .failure(.resumeFailed(shortId: "f3a9c2d1")))
-        #expect(c.calls.all.last == .aliveCheck(resumedPid))
+        await expectEqual(c.result(of: job), .failure(.resumeFailed(shortId: "f3a9c2d1")))
+        expectEqual(c.calls.all.last, .aliveCheck(resumedPid))
     }
 
     // Bifrost knows no short ID of the resumed row, so the text has no hint to claude logs.
@@ -198,7 +199,7 @@ struct SessionActionsTakeControlTests {
         let c = await CommandHarness.takeControl([Entry.interactive(s1)], temp)
         let job = c.startTakeControl()
         await c.resumeAndSettle(Entry.running(s1, pid: resumedPid, noShortId: true))
-        #expect(await c.result(of: job) == .failure(.resumeFailed(shortId: nil)))
+        await expectEqual(c.result(of: job), .failure(.resumeFailed(shortId: nil)))
     }
 
     // Bifrost starts no copy of a session whose terminal process still runs.
@@ -213,12 +214,15 @@ struct SessionActionsTakeControlTests {
         await c.waitForSleepers(1)
         #expect(!c.anyEnded)
         c.clock.advance(by: .milliseconds(1))
-        #expect(await c.result(of: job) == .failure(.notEnded))
-        #expect(c.calls.signals == [.signal(terminalPid, SIGTERM)])
-        #expect(c.calls.all.count { $0 == .aliveCheck(terminalPid) } == 1)
-        #expect(c.calls.all.count { $0 == .exitWatch(terminalPid) } == 1)
+        await expectEqual(c.result(of: job), .failure(.notEnded))
+        expectEqual(c.calls.signals, [.signal(terminalPid, SIGTERM)])
+        expectEqual(c.calls.all.count { $0 == .aliveCheck(terminalPid) }, 1)
+        expectEqual(c.calls.all.count { $0 == .exitWatch(terminalPid) }, 1)
         #expect(c.calls.claudeRuns.isEmpty)
-        #expect(await c.started() == [])
+        // The process ends a moment later. The row parks with its folder, so Resume works.
+        await c.deps.show([]) { $0.first?.state == .parked }
+        expectEqual(c.deps.row(s1)?.cwd, "/p")
+        await expectEqual(c.started(), [s1])
     }
 
     // A started session parks when it ends, so a failed resume leaves a parked row.
@@ -227,9 +231,9 @@ struct SessionActionsTakeControlTests {
         defer { temp.remove() }
         let c = await CommandHarness.takeControl([Entry.interactive(s1)], temp)
         c.calls.answerClaude { _ in ExecResult(.exited(1), stderr: "resume failed") }
-        #expect(await c.takeControl() == .failure(.claudeReported("resume failed")))
-        #expect(c.calls.signals == [.signal(terminalPid, SIGTERM)])
-        #expect(await c.started() == [s1])
+        await expectEqual(c.takeControl(), .failure(.claudeReported("resume failed")))
+        expectEqual(c.calls.signals, [.signal(terminalPid, SIGTERM)])
+        await expectEqual(c.started(), [s1])
     }
 
     @Test func theTrustErrorOfTheResumeGivesTheTrustText() async throws {
@@ -239,17 +243,17 @@ struct SessionActionsTakeControlTests {
         c.calls.answerClaude { _ in
             ExecResult(.exited(1), stderr: "Workspace not trusted. Run `claude` in /p once.")
         }
-        #expect(await c.takeControl() == .failure(.trust(dir: "/p")))
-        #expect(c.calls.signals == [.signal(terminalPid, SIGTERM)])
+        await expectEqual(c.takeControl(), .failure(.trust(dir: "/p")))
+        expectEqual(c.calls.signals, [.signal(terminalPid, SIGTERM)])
     }
 
     @Test func takeControlNeedsTheConfirmation() async throws {
         let temp = try transcripts(s1)
         defer { temp.remove() }
         let c = await CommandHarness.takeControl([Entry.interactive(s1)], temp)
-        #expect(
-            await c.run(.takeControl(s1, confirmed: false))
-                == .failure(.takeControlNotConfirmed))
+        await expectEqual(
+            c.run(.takeControl(s1, confirmed: false)),
+            .failure(.takeControlNotConfirmed))
         #expect(c.calls.all.isEmpty && c.deps.inspector.calls.isEmpty)
         #expect(!c.actions.isRunning(s1))
     }
@@ -260,13 +264,13 @@ struct SessionActionsTakeControlTests {
         let temp = try transcripts(s1)
         defer { temp.remove() }
         let c = await CommandHarness.takeControl([Entry.interactive(s1)], temp)
-        #expect(
-            await c.run(.takeControl(s1, confirmed: false))
-                == .failure(.takeControlNotConfirmed))
+        await expectEqual(
+            c.run(.takeControl(s1, confirmed: false)),
+            .failure(.takeControlNotConfirmed))
         c.calls.answerAlive { $0 == resumedPid }
         let job = c.startTakeControl()
         await c.resumeAndSettle()
-        #expect(await c.result(of: job) == .success(.tookControl(sessionId: s1)))
+        await expectEqual(c.result(of: job), .success(.tookControl(sessionId: s1)))
     }
 
     // MARK: - The rows that Take control refuses
@@ -290,15 +294,33 @@ struct SessionActionsTakeControlTests {
         }
         #expect(refusal(row(.idle, .none)) == nil)
         #expect(refusal(row(.needsYou, .yellow(since: 1))) == nil)
-        #expect(refusal(row(.working, .none)) == .working)
-        #expect(refusal(row(.needsYou, .red(.prompt, since: 1))) == .openPrompt)
-        #expect(refusal(row(.needsYou, .red(.escalated, since: 1))) == .openPrompt)
-        #expect(refusal(row(.error, .red(.error, since: 1))) == .openPrompt)
-        #expect(refusal(row(.needsYou, .none)) == .notIdle)
-        #expect(refusal(row(.error, .none)) == .notIdle)
+        expectEqual(refusal(row(.working, .none)), .working)
+        expectEqual(refusal(row(.needsYou, .red(.prompt, since: 1))), .openPrompt)
+        expectEqual(refusal(row(.needsYou, .red(.escalated, since: 1))), .openPrompt)
+        expectEqual(refusal(row(.error, .red(.error, since: 1))), .openPrompt)
+        expectEqual(refusal(row(.needsYou, .none)), .notIdle)
+        expectEqual(refusal(row(.error, .none)), .notIdle)
         #expect(refusal(row(.idle, .yellow(since: 1))) == nil)
-        #expect(refusal(row(.idle, .none, kind: .owned)) == .onlyExternal)
-        #expect(refusal(row(.parked, .none)) == .onlyExternal)
+        expectEqual(refusal(row(.idle, .none, kind: .owned)), .onlyExternal)
+        expectEqual(refusal(row(.parked, .none)), .onlyExternal)
+        // The turn has ended, and a command of it still runs.
+        var busy = row(.idle, .none)
+        busy.status = .busy
+        expectEqual(refusal(busy), .commandRuns)
+    }
+
+    // Claude Code refuses a resume in the home folder, and the terminal session would be gone by
+    // then.
+    @Test func takeControlRefusesTheHomeFolderBeforeTheSignal() async throws {
+        let home = try TemporaryFolder()
+        defer { home.remove() }
+        let c = await CommandHarness(
+            active: [Entry.interactive(s1, cwd: home.url.path(percentEncoded: false))],
+            projects: home.url.appending(path: ".claude/projects"))
+        c.deps.inspector.identities = [terminalPid: claudeIdentity]
+        await expectEqual(c.takeControl(), .failure(.homeTakeControl))
+        #expect(c.noSignalAndNoStart)
+        await expectEqual(c.started(), [])
     }
 
     @Test func takeControlRefusesARowThatDoesNotFitBeforeAnyProcessRead() async throws {
@@ -316,18 +338,18 @@ struct SessionActionsTakeControlTests {
         for (active, refusal) in cases {
             let c = await CommandHarness.takeControl(active, temp)
             let id = active[0].sessionId
-            #expect(await c.takeControl(id) == .failure(refusal))
+            await expectEqual(c.takeControl(id), .failure(refusal))
             #expect(c.deps.inspector.calls.isEmpty)
             #expect(c.noSignalAndNoStart)
-            #expect(await c.started() == [])
+            await expectEqual(c.started(), [])
         }
         let c = await CommandHarness.takeControl([Entry.interactive(s1)], temp)
         c.calls.setKind(.missing, at: "/p")
-        #expect(await c.takeControl() == .failure(.folderMissing("/p")))
-        #expect(await c.takeControl(s2) == .failure(.unknownSession))
+        await expectEqual(c.takeControl(), .failure(.folderMissing("/p")))
+        await expectEqual(c.takeControl(s2), .failure(.unknownSession))
         // A session whose terminal ended is parked.
         c.deps.registry.pushLive(.state(HookEvent(.sessionEnd, s1, at: 1_800_000_100_000)))
-        #expect(await c.takeControl() == .failure(.onlyExternal))
+        await expectEqual(c.takeControl(), .failure(.onlyExternal))
         #expect(c.deps.inspector.calls.isEmpty && c.noSignalAndNoStart)
     }
 
@@ -338,14 +360,14 @@ struct SessionActionsTakeControlTests {
         let temp = try transcripts(s1, "abc")
         defer { temp.remove() }
         let cases: [(AgentEntry, ActionRefusal)] = [
-            (Entry.interactive(s1, status: .busy), .working),
+            (Entry.interactive(s1, status: .busy), .commandRuns),
             (Entry.interactive(s1, status: .waiting, waitingFor: "permission"), .openPrompt),
         ]
         for (entry, refusal) in cases {
             let c = await CommandHarness.takeControl([entry], temp)
             c.deps.registry.pushLive(.state(HookEvent(.stop, s1, at: 1_800_000_100_000)))
-            #expect(c.deps.row(s1)?.state == .needsYou)
-            #expect(await c.takeControl() == .failure(refusal))
+            expectEqual(c.deps.row(s1)?.state, .needsYou)
+            await expectEqual(c.takeControl(), .failure(refusal))
             #expect(c.deps.inspector.calls.isEmpty && c.noSignalAndNoStart)
         }
     }
@@ -364,7 +386,7 @@ struct SessionActionsTakeControlTests {
             let c = await CommandHarness.takeControl([entry], temp)
             c.deps.registry.pushLive(.state(HookEvent(name, s1, at: 1_800_000_100_000)))
             #expect(c.deps.row(s1)?.pid == nil)
-            #expect(await c.takeControl() == .failure(refusal))
+            await expectEqual(c.takeControl(), .failure(refusal))
             #expect(c.deps.inspector.calls.isEmpty && c.noSignalAndNoStart)
         }
     }
@@ -375,7 +397,7 @@ struct SessionActionsTakeControlTests {
         defer { temp.remove() }
         let c = await CommandHarness.takeControl([Entry.interactive(s1)], temp)
         c.deps.claudeFound = false
-        #expect(await c.takeControl() == .failure(.claudeNotFound))
+        await expectEqual(c.takeControl(), .failure(.claudeNotFound))
         #expect(c.deps.inspector.calls.isEmpty && c.noSignalAndNoStart)
     }
 
@@ -386,8 +408,8 @@ struct SessionActionsTakeControlTests {
         for pid: pid_t in [1, 0, -1] {
             let c = await CommandHarness.takeControl([Entry.interactive(s1, pid: pid)], temp)
             c.deps.inspector.identities = [pid: claudeIdentity]
-            #expect(c.deps.row(s1)?.pid == pid)
-            #expect(await c.takeControl() == .failure(.badPid))
+            expectEqual(c.deps.row(s1)?.pid, pid)
+            await expectEqual(c.takeControl(), .failure(.badPid))
             #expect(c.calls.all.isEmpty && c.deps.inspector.calls.isEmpty)
         }
     }
@@ -401,14 +423,14 @@ struct SessionActionsTakeControlTests {
                 ProcessIdentity(command: $0, started: claudeIdentity.started)
             }
             c.deps.inspector.identities = identity.map { [terminalPid: $0] } ?? [:]
-            #expect(await c.takeControl() == .failure(.notClaudeProcess(pid: terminalPid)))
+            await expectEqual(c.takeControl(), .failure(.notClaudeProcess(pid: terminalPid)))
             #expect(c.noSignalAndNoStart)
         }
         // Bifrost itself is never a session process, also when its name is claude.
         let own = getpid()
         let c = await CommandHarness.takeControl([Entry.interactive(s1, pid: own)], temp)
         c.deps.inspector.identities = [own: claudeIdentity]
-        #expect(await c.takeControl() == .failure(.notClaudeProcess(pid: own)))
+        await expectEqual(c.takeControl(), .failure(.notClaudeProcess(pid: own)))
         #expect(c.deps.inspector.calls.isEmpty && c.noSignalAndNoStart)
     }
 
@@ -422,7 +444,7 @@ struct SessionActionsTakeControlTests {
         let first = await duringTheReads(changed) {
             await changed.deps.show([Entry.interactive(s1, pid: 5151)]) { $0.first?.pid == 5151 }
         }
-        #expect(await changed.result(of: first) == .failure(.processChanged))
+        await expectEqual(changed.result(of: first), .failure(.processChanged))
         // The session starts to work during the reads.
         let working = await CommandHarness.takeControl([Entry.interactive(s1)], temp)
         let second = await duringTheReads(working) {
@@ -430,19 +452,19 @@ struct SessionActionsTakeControlTests {
                 $0.first?.state == .working
             }
         }
-        #expect(await working.result(of: second) == .failure(.working))
+        await expectEqual(working.result(of: second), .failure(.working))
         // The row leaves the list during the reads.
         let gone = await CommandHarness.takeControl([Entry.interactive(s1)], temp)
         let third = await duringTheReads(gone) { gone.deps.registry.forget(s1) }
-        #expect(await gone.result(of: third) == .failure(.processChanged))
+        await expectEqual(gone.result(of: third), .failure(.processChanged))
         for c in [changed, working, gone] {
-            #expect(c.deps.inspector.calls == [.identity(terminalPid)])
+            expectEqual(c.deps.inspector.calls, [.identity(terminalPid)])
             #expect(c.noSignalAndNoStart)
         }
         // Another row has the PID.
         let shared = await CommandHarness.takeControl(
             [Entry.interactive(s1), Entry.running(s2, pid: terminalPid)], temp)
-        #expect(await shared.takeControl() == .failure(.processChanged))
+        await expectEqual(shared.takeControl(), .failure(.processChanged))
         #expect(shared.noSignalAndNoStart)
     }
 
@@ -453,10 +475,10 @@ struct SessionActionsTakeControlTests {
         defer { temp.remove() }
         let c = await CommandHarness.takeControl([Entry.interactive(s1)], temp)
         c.calls.answerSignals(EPERM)
-        #expect(await c.takeControl() == .failure(.signalFailed))
-        #expect(c.calls.signals == [.signal(terminalPid, SIGTERM)])
+        await expectEqual(c.takeControl(), .failure(.signalFailed))
+        expectEqual(c.calls.signals, [.signal(terminalPid, SIGTERM)])
         #expect(c.calls.claudeRuns.isEmpty)
-        #expect(await c.started() == [])
+        await expectEqual(c.started(), [])
     }
 
     // A process that ended just before the signal needs none, so Take control goes on and
@@ -470,15 +492,15 @@ struct SessionActionsTakeControlTests {
         late.calls.answerAlive { $0 == resumedPid }
         let first = late.startTakeControl()
         await late.resumeAndSettle()
-        #expect(await late.result(of: first) == .success(.tookControl(sessionId: s1)))
-        #expect(late.calls.signals == [.signal(terminalPid, SIGTERM)])
+        await expectEqual(late.result(of: first), .success(.tookControl(sessionId: s1)))
+        expectEqual(late.calls.signals, [.signal(terminalPid, SIGTERM)])
         // The read just before the kill finds no process, and no process has the PID.
         let gone = await CommandHarness.takeControl([Entry.interactive(s1)], temp)
         gone.calls.answerIdentitiesAtSignal([:])
         gone.calls.answerAlive { $0 == resumedPid }
         let second = gone.startTakeControl()
         await gone.resumeAndSettle()
-        #expect(await gone.result(of: second) == .success(.tookControl(sessionId: s1)))
+        await expectEqual(gone.result(of: second), .success(.tookControl(sessionId: s1)))
         #expect(gone.calls.signals.isEmpty)
     }
 
@@ -493,9 +515,9 @@ struct SessionActionsTakeControlTests {
             let c = await CommandHarness.takeControl([Entry.interactive(s1)], temp)
             c.calls.answerIdentitiesAtSignal(identities)
             c.calls.answerAlive { $0 == terminalPid }
-            #expect(await c.takeControl() == .failure(.notClaudeProcess(pid: terminalPid)))
+            await expectEqual(c.takeControl(), .failure(.notClaudeProcess(pid: terminalPid)))
             #expect(c.noSignalAndNoStart)
-            #expect(await c.started() == [])
+            await expectEqual(c.started(), [])
         }
     }
 
@@ -511,9 +533,9 @@ struct SessionActionsTakeControlTests {
         c.calls.answerAlive { $0 == resumedPid }
         let job = c.startTakeControl()
         await c.resumeAndSettle(Entry.running(s2, pid: resumedPid))
-        #expect(await c.result(of: job) == .success(.tookControl(sessionId: s1)))
-        #expect(c.calls.claudeRuns == [["--bg", "--settings", settings, "--resume", s2]])
-        #expect(await c.started() == [s1])
+        await expectEqual(c.result(of: job), .success(.tookControl(sessionId: s1)))
+        expectEqual(c.calls.claudeRuns, [["--bg", "--settings", settings, "--resume", s2]])
+        await expectEqual(c.started(), [s1])
     }
 
     // The transcript of the row ID does not count: the resume takes the current ID.
@@ -522,7 +544,7 @@ struct SessionActionsTakeControlTests {
         defer { temp.remove() }
         let c = await CommandHarness.takeControl([Entry.interactive(s1)], temp)
         await c.deps.show([Entry.interactive(s2)]) { $0.first?.currentId == s2 }
-        #expect(await c.takeControl() == .failure(.noMessages))
+        await expectEqual(c.takeControl(), .failure(.noMessages))
         #expect(c.noSignalAndNoStart)
     }
 
@@ -534,7 +556,7 @@ struct SessionActionsTakeControlTests {
         let job = await duringTheReads(c) {
             await c.deps.show([Entry.interactive(s2)]) { $0.first?.currentId == s2 }
         }
-        #expect(await c.result(of: job) == .failure(.processChanged))
+        await expectEqual(c.result(of: job), .failure(.processChanged))
         #expect(c.noSignalAndNoStart)
     }
 
@@ -543,7 +565,7 @@ struct SessionActionsTakeControlTests {
         defer { temp.remove() }
         let c = await CommandHarness.takeControl([Entry.interactive(s1)], temp)
         await c.deps.show([Entry.interactive("abc")]) { $0.first?.currentId == "abc" }
-        #expect(await c.takeControl() == .failure(.badSessionId))
+        await expectEqual(c.takeControl(), .failure(.badSessionId))
         #expect(c.calls.all.isEmpty && c.deps.inspector.calls.isEmpty)
     }
 

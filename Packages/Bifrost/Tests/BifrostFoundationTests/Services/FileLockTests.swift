@@ -23,8 +23,8 @@ struct FileLockTests {
         let lockFile = folder.url.appending(path: "store/.lock")
         let lock = try FileLock.take(lockFile)
         #expect(throws: FileLock.Failure.held) { try FileLock.take(lockFile) }
-        #expect(mode(folder.path + "/store/.lock") == 0o600)
-        #expect(mode(folder.path + "/store") == 0o700)
+        expectEqual(mode(folder.path + "/store/.lock"), 0o600)
+        expectEqual(mode(folder.path + "/store"), 0o700)
         lock.release()
         lock.release()
         try FileLock.take(lockFile).release()
@@ -42,7 +42,7 @@ struct FileLockTests {
         try #require(copy >= 0)
         defer { close(copy) }
         lock.release()
-        #expect(lock.descriptor == -1)
+        expectEqual(lock.descriptor, -1)
         try FileLock.take(lockFile).release()
     }
 
@@ -55,10 +55,10 @@ struct FileLockTests {
             atPath: store, withIntermediateDirectories: false,
             attributes: [.posixPermissions: 0o755])
         #expect(FileManager.default.createFile(atPath: store + "/.lock", contents: nil))
-        #expect(chmod(store + "/.lock", 0o644) == 0)
+        expectEqual(chmod(store + "/.lock", 0o644), 0)
         try FileLock.take(URL(filePath: store + "/.lock")).release()
-        #expect(mode(store) == 0o700)
-        #expect(mode(store + "/.lock") == 0o600)
+        expectEqual(mode(store), 0o700)
+        expectEqual(mode(store + "/.lock"), 0o600)
     }
 
     // A link at the folder or at the lock file, and a lock file that is not a regular file, are

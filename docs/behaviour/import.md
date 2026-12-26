@@ -9,22 +9,18 @@ settings. Where the native app deliberately differs from the Electron app,
 ## The shared paths of the home (Task 1)
 
 Some of Bifrost's state lives outside its own data folders, where Claude Code can see it: the Live
-details socket, the mod, the skills and Claude Code's settings file. `SharedClaudeState` (in
+details socket, the mod and the skills. `SharedClaudeState` (in
 `BifrostFoundation/Model/SharedClaudeState.swift`, so every feature module can take it) holds
 those paths for one home, so every part of the app finds them in the same place, and a test home
 can never lead to a real one.
 
-`SharedClaudeState(home:)` gives ten paths:
+`SharedClaudeState(home:)` gives six paths:
 
 | Path | What it's for |
 | --- | --- |
 | `<home>/.bifrost/live.sock` | The socket that the Live details mod sends its lines to |
 | `<home>/.bifrost/mod` | The folder of the mod |
 | `<home>/.bifrost/skills` | The folder that the skills plugin reads |
-| `<home>/.claude/settings.json` | Claude Code's settings file |
-| `<home>/.bifrost/backups` | The copies of Claude Code's settings file from before an edit |
-| `<home>/.bifrost/statusline-original.json` | The user's status line from before Bifrost changed it |
-| `<home>/.bifrost` | Bifrost's dot folder, with the old hook data |
 | `<home>/.bifrost/reviews` | The state, the clones and the worktrees of Reviews |
 | `<home>/.bifrost/daily-update` | The settings and the drafts of the Daily update |
 | `<home>/.bifrost/handovers` | The hand-over notes of the sessions |

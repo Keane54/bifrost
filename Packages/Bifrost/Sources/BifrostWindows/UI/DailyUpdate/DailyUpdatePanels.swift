@@ -33,6 +33,8 @@ package struct DailyPanelLinks {
     package var look: PanelLook
     // Keep the text of a sent update as an example of how the user writes. It gives why it can't.
     package var keepExample: @MainActor (String) async -> String? = { _ in nil }
+    // Another go at starting the Daily update, when it couldn't.
+    package var startAgain: @MainActor () -> Void = {}
 
     package init(
         confirm: @escaping @MainActor (ConfirmText) async -> Bool = { _ in false },
@@ -92,7 +94,7 @@ package final class DailyUpdatePanelModel {
     package static let sendTip = "Sending comes with the Slack app. For now, copy the draft."
     package static let redoText = ConfirmText(
         title: "Replace your changes with a new draft?",
-        body: "Redo draft writes a new draft for this work area, and your changes go.",
+        body: "Your changes to this draft will be lost.",
         confirm: "Replace")
 
     // The tab that the user chose last, or nil.
@@ -105,7 +107,7 @@ package final class DailyUpdatePanelModel {
     package private(set) var error: String?
     // The sentence that the user is in, with its area.
     private var placed: (area: String, place: DraftPlace)?
-    // What the user typed in "Add something Bifrost missed" and hasn't added yet, by area. Only an
+    // What the user typed in "Add item" and hasn't added yet, by area. Only an
     // add clears it, so a run, another tab or a close of the panel doesn't lose half a line. It's
     // in no draft and no file.
     private var missed: [String: String] = [:]
@@ -178,12 +180,12 @@ package final class DailyUpdatePanelModel {
 
     package static func text(of status: DailyStatus) -> String {
         switch status {
-        case .writing: "Bifrost is writing your drafts."
+        case .writing: "Writing drafts..."
         case .noArea: "Turn on an area in Settings > Daily update."
-        case .skipped: "You skipped today."
-        case .allSent: "All your updates are sent for today."
-        case .ready: "Your drafts are ready."
-        case .failed: "Bifrost couldn't write your drafts."
+        case .skipped: "Skipped today"
+        case .allSent: "All sent"
+        case .ready: "Drafts ready"
+        case .failed: "Couldn't write the drafts"
         case .noDrafts: "No drafts yet."
         }
     }
@@ -198,7 +200,7 @@ package final class DailyUpdatePanelModel {
     // the clock. nil while a run goes, or before the first good run.
     package var refreshText: String? {
         guard let snapshot, !snapshot.isRunning, let at = snapshot.lastRefresh else { return nil }
-        return "Refreshed \(when(at))"
+        return "Updated \(when(at))"
     }
 
     // Refresh is off while a run goes, and once every area is sent, as it leaves a sent area alone.
@@ -245,6 +247,12 @@ package final class DailyUpdatePanelModel {
     package static func change(of item: DailyItem) -> String? {
         if let from = item.from, let to = item.to { return "\(from) → \(to)" }
         return item.to ?? item.from
+    }
+
+    // "Draft from Mon 23 Nov 09:31" for one of an earlier day that isn't sent, as after a failed
+    // run, or nil.
+    package func oldDraftText(_ tab: DailySnapshot.Tab) -> String? {
+        tab.oldDraft.map { "Draft from \(when($0))" }
     }
 
     // "Sent at 09:31", or nil for a tab that is not sent.
@@ -411,7 +419,7 @@ package final class DailyUpdatePanelModel {
         guard let service = service(), let clipboard = links.clipboard,
             snapshot?.tabs.first(where: { $0.id == area })?.hasDraft == true
         else { return }
-        let text = service.copyText(area)
+        let text = service.copy(area)
         clipboard.write(text, html: DailyMarkup.html(text))
         copied = area
         copiedTimer.start(after: Self.copiedTime) { [weak self] in self?.copied = nil }
@@ -448,7 +456,8 @@ package final class DailyUpdatePanelModel {
 
 // The body of the Daily update panel: one host while the panel is in a frame. The open of the
 // panel follows the service: a panel of the restored layout gets its body before the service
-// starts, so the open run comes when the service is there, once for each open of the panel.
+// starts, so the open run comes when the service is there, once for each open of the panel. A
+// Daily update that couldn't start tries again first.
 @MainActor
 package final class DailyUpdatePanels: PanelBodiesPart {
     package let model: DailyUpdatePanelModel
@@ -473,6 +482,7 @@ package final class DailyUpdatePanels: PanelBodiesPart {
         let model = model
         let services = Observations { model.hasService }
         opening = Task {
+            model.links.startAgain()
             for await present in services where present {
                 model.panelOpened()
                 return

@@ -1,4 +1,5 @@
 import BifrostModuleHostCore
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -32,7 +33,7 @@ struct StorageCallTests {
             ("storage.set", #"{"key":"a","value":null}"#, .storage(.set(key: "a", value: .null))),
         ]
         for (name, json, call) in rows {
-            #expect(try parse(name, json) == .success(call), "\(name) \(json)")
+            try expectEqual(parse(name, json), .success(call), "\(name) \(json)")
         }
     }
 
@@ -44,7 +45,7 @@ struct StorageCallTests {
             ("storage.set", #"{"key":"a","value":1,"module":"b"}"#),
         ]
         for (name, json) in rows {
-            #expect(try parse(name, json) == .failure(.badInput), "\(name) \(json)")
+            try expectEqual(parse(name, json), .failure(.badInput), "\(name) \(json)")
         }
     }
 
@@ -60,7 +61,7 @@ struct StorageCallTests {
             ("storage.set", #"{"key":"a"}"#),
         ]
         for (name, json) in rows {
-            #expect(try parse(name, json) == .failure(.badInput), "\(name) \(json.prefix(80))")
+            try expectEqual(parse(name, json), .failure(.badInput), "\(name) \(json.prefix(80))")
         }
     }
 
@@ -70,7 +71,7 @@ struct StorageCallTests {
             ("storage.get", #"{"key":"\#(repeated(64))"}"#)
         ]
         for (name, json) in rows {
-            #expect(try parse(name, json).map { _ in true } == .success(true), "\(name)")
+            try expectEqual(parse(name, json).map { _ in true }, .success(true), "\(name)")
         }
     }
 }

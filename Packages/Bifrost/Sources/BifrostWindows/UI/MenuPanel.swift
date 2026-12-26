@@ -20,7 +20,7 @@ private typealias M = ThemeTokens.Menu
 // field of a field row (becomesKeyOnlyIfNeeded). While it has the key focus, each key down goes to
 // the menu first.
 @MainActor
-final class MenuPanel: NSPanel {
+package final class MenuPanel: NSPanel {
     let list: MenuListView
     // True for the root panel while its menu is open.
     var takesKeys = false
@@ -41,10 +41,10 @@ final class MenuPanel: NSPanel {
         contentView = list
     }
 
-    override var canBecomeKey: Bool { takesKeys }
-    override var canBecomeMain: Bool { false }
+    package override var canBecomeKey: Bool { takesKeys }
+    package override var canBecomeMain: Bool { false }
 
-    override func sendEvent(_ event: NSEvent) {
+    package override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, let owner, owner.handleKey(event) { return }
         super.sendEvent(event)
     }

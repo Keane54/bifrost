@@ -19,7 +19,7 @@ test.each([
     wrong: 'a test that fails',
     file: 'test/module.test.ts',
     text: `${vitest}test('one', () => expect(1).toBe(2))\n`,
-    says: /^The recipe minimal can't ship: its test failed\./,
+    says: /^The recipe minimal can't ship: its test failed\.[\s\S]*expected 1 to be 2/,
   },
   {
     wrong: 'a test that is skipped',

@@ -98,12 +98,15 @@ extension OverviewModel {
     // A click on a session row of an Overview or of the Watchlist. The click selects the row,
     // unless its press claimed a hold key; then the hold command runs on the row and the
     // selection stays (D8). The second click of a double-click also selects the row and opens it,
-    // except during a hold. A row that left the session list gets no click.
+    // except during a hold, or when the rows moved between the clicks and it's on another row. A
+    // row that left the session list gets no click.
     package func rowClicked(_ id: String, clicks: Int, filter: WindowKeyFilter?) {
         guard sessions.rows.contains(where: { $0.sessionId == id }) else { return }
-        if filter?.rowClick(id) != true { selection.selectedId = id }
-        guard clicks == 2, filter?.isHolding != true else { return }
-        selection.selectedId = id
-        open(id)
+        let isSameRow = clickedRow == id
+        if filter?.rowClick(id) != true { select(.row(id)) }
+        if clicks == 1 { clickedRow = id }
+        guard clicks == 2, isSameRow, filter?.isHolding != true else { return }
+        select(.row(id))
+        open(.row(id))
     }
 }

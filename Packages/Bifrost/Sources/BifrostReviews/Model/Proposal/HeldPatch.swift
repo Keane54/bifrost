@@ -50,8 +50,8 @@ package struct PatchFile: Sendable, Equatable {
 package enum HeldPatch {
     // The files of a git diff, or nil when it isn't one Bifrost can show: it had a byte that isn't
     // UTF-8 (the runner turns one into U+FFFD, so the card would show something other than the
-    // file), or it isn't a git diff at all (see scan). Size doesn't matter, since the card shows a
-    // large one collapsed (HeldDiff), and git's own output limit caps it.
+    // file), or it isn't a git diff at all (see scan). Size doesn't matter, as git's own output
+    // limit caps it.
     package static func files(_ patch: String) -> [PatchFile]? {
         guard !lossy(patch), let scanned = scan(patch) else { return nil }
         return scanned.map { file in
@@ -68,6 +68,10 @@ package enum HeldPatch {
                 })
         }
     }
+
+    // Whether Bifrost can show the patch. One it can't is never applied, since you have to be able
+    // to see what goes.
+    package static func canShow(_ patch: String) -> Bool { files(patch) != nil }
 
     // The files a git diff changes and the lines it adds and removes, or nil when it isn't a git
     // diff. It reads the raw output, so a patch with a byte that isn't UTF-8 still has its stat. A

@@ -1,5 +1,6 @@
 // The list of pull requests in the review window (docs/behaviour/review-window.md, "The list").
 // Each pull request is in it once, in the first group that fits, with the reason it's there.
+import BifrostFoundation
 import Foundation
 
 package enum PRGroup: Sendable, CaseIterable {
@@ -10,7 +11,7 @@ package enum PRGroup: Sendable, CaseIterable {
     package var title: String {
         switch self {
         case .forReview: "For review"
-        case .needsAttention: "Needs attention"
+        case .needsAttention: RowText.requiresAttention
         case .readyToMerge: "Ready to merge"
         case .waiting: "Waiting"
         case .drafts: "Drafts"
@@ -67,6 +68,8 @@ package struct PRReason: Sendable, Hashable {
     package enum About: Sendable, Hashable {
         case words, changes, checks, fixes, replies, ticketEdits, findings, commits, questions
         case input
+        // Conversations that the poll didn't read. The window reads them all.
+        case more
     }
 
     package var text: String

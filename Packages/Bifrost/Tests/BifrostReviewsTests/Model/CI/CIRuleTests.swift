@@ -132,8 +132,8 @@ struct CIRuleTests {
         let mark = CIMark(
             chain: [try R.commit("1"), try R.commit("f")], fixes: 1,
             handledHead: try R.commit("1"), handled: [try #require(JobID(11))])
-        #expect(CIRule.chainMark(mark, head: try R.commit("f")) == mark)
-        #expect(CIRule.chainMark(mark, head: try R.commit("1")) == mark)
+        expectEqual(CIRule.chainMark(mark, head: try R.commit("f")), mark)
+        expectEqual(CIRule.chainMark(mark, head: try R.commit("1")), mark)
     }
 
     // A head that is not in the chain is a new push of the user: a new chain with no spent
@@ -144,8 +144,8 @@ struct CIRuleTests {
             handledHead: try R.commit("f"), handled: [try #require(JobID(11))],
             retrying: try R.commit("f"), userHandles: try R.commit("1"))
         let user = try R.commit("e")
-        #expect(CIRule.chainMark(mark, head: user) == CIMark(chain: [user]))
-        #expect(CIRule.chainMark(nil, head: user) == CIMark(chain: [user]))
+        expectEqual(CIRule.chainMark(mark, head: user), CIMark(chain: [user]))
+        expectEqual(CIRule.chainMark(nil, head: user), CIMark(chain: [user]))
     }
 
     // A damaged mark reads with no chain and with spent counts. It adopts the head and keeps
@@ -157,12 +157,12 @@ struct CIRuleTests {
         try #require(damaged.chain.isEmpty)
         let head = try R.commit("a")
         let adopted = CIRule.chainMark(damaged, head: head)
-        #expect(
-            adopted
-                == CIMark(
-                    chain: [head], fixes: CIRule.maxFixes, retries: CIRule.maxRetries,
-                    handled: [try #require(JobID(11))]))
-        #expect(CIRule.step(adopted, answered: false) == .limits)
+        expectEqual(
+            adopted,
+            CIMark(
+                chain: [head], fixes: CIRule.maxFixes, retries: CIRule.maxRetries,
+                handled: [try #require(JobID(11))]))
+        expectEqual(CIRule.step(adopted, answered: false), .limits)
     }
 
     // The head and the job IDs of the last failure that a round took never start a second
@@ -236,8 +236,8 @@ struct CIRuleTests {
         }
     }
 
-    // A pass on the head takes the question and Retrying CI away, also with the old failure still
-    // listed. Anything else leaves them, as running or unread isn't an answer.
+    // A pass on the head takes the question and Re-running checks away, also with the old failure
+    // still listed. Anything else leaves them, as running or unread isn't an answer.
     @Test func onlyAPassEndsTheQuestionAndRetrying() throws {
         var inputs = try RuleInputs()
         let head = try R.commit("a")
@@ -248,7 +248,7 @@ struct CIRuleTests {
             question: question)
         for rollup in [Rollup.failing, .running, .absent, .unread] {
             inputs.pr.checks.rollup = rollup
-            #expect(CIRule.visibleQuestion(inputs.pr, mark, allowed: true) == question)
+            expectEqual(CIRule.visibleQuestion(inputs.pr, mark, allowed: true), question)
             #expect(CIRule.isRetrying(inputs.pr, mark), "\(rollup)")
         }
         inputs.pr.checks.rollup = .passed
@@ -316,7 +316,7 @@ struct CIRuleTests {
     func theGateAndTheStateStopTheRule(_ gate: CIGateCase) throws {
         var inputs = try RuleInputs()
         try gate.change(&inputs)
-        #expect(inputs.startsRound == gate.starts)
+        expectEqual(inputs.startsRound, gate.starts)
     }
 
     // At the limits no round starts: the round asks its question with no session. A spent fix
@@ -324,11 +324,11 @@ struct CIRuleTests {
     @Test func theLimitsGiveNoRound() throws {
         let head = try R.commit("a")
         let spent = CIMark(chain: [head], fixes: 2, retries: 1)
-        #expect(CIRule.step(spent, answered: false) == .limits)
+        expectEqual(CIRule.step(spent, answered: false), .limits)
         let noFix = CIMark(chain: [head], fixes: 2)
-        #expect(CIRule.step(noFix, answered: false) == .round(allowed: [.retry]))
+        expectEqual(CIRule.step(noFix, answered: false), .round(allowed: [.retry]))
         let fresh = CIMark(chain: [head])
-        #expect(CIRule.step(fresh, answered: false) == .round(allowed: [.fix, .retry]))
+        expectEqual(CIRule.step(fresh, answered: false), .round(allowed: [.fix, .retry]))
     }
 
     // Only a head that Bifrost already made another commit for counts as taken off: not the newest
@@ -344,8 +344,8 @@ struct CIRuleTests {
     // An answer of the user allows one more fix at the limit. It never allows a second re-run.
     @Test func anAnswerAllowsOneMoreFix() throws {
         let spent = CIMark(chain: [try R.commit("a")], fixes: 2, retries: 1)
-        #expect(CIRule.step(spent, answered: true) == .round(allowed: [.fix]))
-        #expect(CIRule.allowed(spent, answered: true) == [.fix])
-        #expect(CIRule.allowed(spent, answered: false) == [])
+        expectEqual(CIRule.step(spent, answered: true), .round(allowed: [.fix]))
+        expectEqual(CIRule.allowed(spent, answered: true), [.fix])
+        expectEqual(CIRule.allowed(spent, answered: false), [])
     }
 }

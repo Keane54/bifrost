@@ -1,9 +1,11 @@
 """Fail when a text file of the repo breaks a file rule.
 
-Usage: python3 -I scripts/check_rules.py <repo root>
+Usage: python3 -I scripts/check_rules.py <repo root> [--files <path>...]
 
 The check reads the files that git lists: the tracked files and the untracked files that git
-does not ignore. It reads only text files: UTF-8 with no NUL byte.
+does not ignore. It reads only text files: UTF-8 with no NUL byte. With --files it reads only those,
+by their paths below the root, which is what the hook before a commit does. The root then needs no
+git, only the files, Config/Base.xcconfig and, for model-upward, the sources of LAYERED_TARGETS.
 
 Rules:
 - long-line: a line of more than 100 characters. The rule skips these files: *.pbxproj,
@@ -24,6 +26,9 @@ Rules:
 - cutover-condition: a line of Config/*.xcconfig or of a project.pbxproj file that holds
   BIFROST_CUTOVER. Only that condition lets a release build run (StartGuard), and only the Release
   workflow sets it, on the command line, so a Release build made any other way never starts.
+- model-upward: a line below Model in one of LAYERED_TARGETS that names a type its Services or UI
+  folder declares, as the rules have to stand without those. It knows a type by its name alone, so
+  only one declared at the start of a line counts, and none that Model declares as well.
 
 Exit 0: no finding. Exit 1: one or more findings, one line each. Exit 2: the check cannot run.
 """
@@ -33,6 +38,15 @@ import re
 import subprocess
 import sys
 
+# What to do instead, which goes below the first finding of each rule.
+REMEDIES = {
+    "long-line": "Wrap it at 100 characters.",
+    "release-id": "Use the build setting BIFROST_RELEASE_BUNDLE_ID, which only "
+    "Config/Base.xcconfig sets.",
+    "cutover-condition": "Leave it out, as only the Release workflow may set it, on the command "
+    "line.",
+    "model-upward": "Move the type to Model, or hand Model the value it needs from it.",
+}
 LIMIT = 100
 XCCONFIG = "Config/Base.xcconfig"
 RELEASE_ID = re.compile(r"^\s*BIFROST_RELEASE_BUNDLE_ID\s*=\s*(\S+)\s*$", re.MULTILINE)
@@ -61,6 +75,15 @@ SKIPPED_PATHS = ("package.json", "modules/package.json")
 LICENCE_NAME = "LICENSE"
 ICON_SUFFIX = ".svg"
 CUTOVER = "BIFROST_CUTOVER"
+SOURCES = "Packages/Bifrost/Sources/"
+LAYERED_TARGETS = ("BifrostReviews", "BifrostReviewsUI")
+TYPE_DECLARATION = re.compile(
+    r"^(?:(?:@\w+(?:\([^)\n]*\))?|public|package|internal|final|indirect|nonisolated)\s+)*"
+    r"(?:struct|class|enum|actor|protocol|typealias)\s+(\w+)", re.MULTILINE)
+# A comment can name anything. The slashes of a web address start none.
+COMMENT = re.compile(r"(?<!:)//.*")
+# Not a member with the same name, such as Other.Name.
+TYPE_NAME = re.compile(r"(?<![\w.])[A-Z]\w*")
 
 
 class CheckError(Exception):
@@ -81,6 +104,17 @@ def listed_files(root):
         raise CheckError(f"git ls-files failed in {root}: {text}")
     paths = [path.decode("utf-8", "surrogateescape") for path in done.stdout.split(b"\0")]
     return sorted({path for path in paths if path})
+
+
+def layered_files(root):
+    """Return the paths, relative to root, of the Swift files of LAYERED_TARGETS."""
+    return [
+        os.path.relpath(os.path.join(folder, name), root).replace(os.sep, "/")
+        for target in LAYERED_TARGETS
+        for folder, _, names in os.walk(os.path.join(root, SOURCES, target))
+        for name in names
+        if name.endswith(".swift")
+    ]
 
 
 def release_id(root):
@@ -154,32 +188,74 @@ def check_file(path, text, identifier):
             yield number, "cutover-condition", line.strip()
 
 
-def main(root):
+def upward_names(files, checked):
+    """Yield (path, line number, name) for each type of a higher layer that a Model file names, when
+    the check is about the file that names it or the one that declares it."""
+    for target in LAYERED_TARGETS:
+        rules, declared, higher, checked_types = {}, set(), set(), set()
+        for path, text in files.items():
+            layer = path.removeprefix(f"{SOURCES}{target}/").split("/")[0]
+            if layer == "Model":
+                rules[path] = text
+                declared.update(TYPE_DECLARATION.findall(text))
+            elif layer in ("Services", "UI"):
+                higher.update(TYPE_DECLARATION.findall(text))
+                if path in checked:
+                    checked_types.update(TYPE_DECLARATION.findall(text))
+        higher -= declared
+        for path, text in rules.items():
+            for number, line in enumerate(text.split("\n"), start=1):
+                for name in TYPE_NAME.findall(COMMENT.sub("", line)):
+                    if name in higher and (path in checked or name in checked_types):
+                        yield path, number, name
+
+
+def main(root, files=None):
     if not os.path.isdir(root):
         print(f"error: not a folder: {root}", file=sys.stderr)
         return 2
+    for path in files or []:
+        if not os.path.lexists(os.path.join(root, path)):
+            print(f"error: no such file in {root}: {path}", file=sys.stderr)
+            return 2
     try:
-        paths = listed_files(root)
+        paths = listed_files(root) if files is None else sorted(set(files))
         identifier = release_id(root)
     except CheckError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
-    found = 0
+    told = set()
+
+    def report(place, rule, what):
+        remedy = "" if rule in told else f"\n    {REMEDIES[rule]}"
+        print(f"{place}: {rule}: {what}{remedy}")
+        told.add(rule)
+
+    swift = {}
     for path in paths:
         text = read_text(os.path.join(root, path))
         if text is None:
             continue
+        if path.startswith(SOURCES) and path.endswith(".swift"):
+            swift[path] = text
         for number, rule, source in check_file(path, text, identifier):
-            print(f"{path}:{number}: {rule}: {source}")
-            found += 1
-    if found:
+            report(f"{path}:{number}", rule, source)
+    if files is not None and swift:
+        for path in layered_files(root):
+            text = swift.get(path) or read_text(os.path.join(root, path))
+            if text is not None:
+                swift[path] = text
+    for path, number, name in upward_names(swift, set(paths)):
+        report(f"{path}:{number}", "model-upward", name)
+    if told:
         return 1
     print("no rule findings")
     return 0
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        print("usage: check_rules.py <repo root>", file=sys.stderr)
+    only = sys.argv[3:] if sys.argv[2:3] == ["--files"] else None
+    if len(sys.argv) != 2 and not only:
+        print("usage: check_rules.py <repo root> [--files <path>...]", file=sys.stderr)
         sys.exit(2)
-    sys.exit(main(sys.argv[1]))
+    sys.exit(main(sys.argv[1], only))

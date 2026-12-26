@@ -67,11 +67,11 @@ struct ModuleFolderTests {
         let parent = try TemporaryFolder()
         defer { parent.remove() }
         let files = try await read(moduleFolder("ideas", in: parent)).get()
-        #expect(files.manifestSha256 == manifestHash)
-        #expect(files.codeSha256 == codeHash)
-        #expect(files.manifestBytes == Data(hashedManifest.utf8))
-        #expect(files.code == goodCode)
-        #expect(files.manifest == ideas(codeSha256: codeHash))
+        expectEqual(files.manifestSha256, manifestHash)
+        expectEqual(files.codeSha256, codeHash)
+        expectEqual(files.manifestBytes, Data(hashedManifest.utf8))
+        expectEqual(files.code, goodCode)
+        expectEqual(files.manifest, ideas(codeSha256: codeHash))
     }
 
     // Each file outside the module's folder would load if a link to it were followed, and a link
@@ -97,7 +97,7 @@ struct ModuleFolderTests {
         try link(ModuleFolder.codeName, in: dangling, to: "dist/module.js")
         for folder in [linkedCode, linkedManifest, inside, dangling] {
             let result = await read(folder)
-            #expect(result == .failure(.linked), "\(folder.lastPathComponent)")
+            expectEqual(result, .failure(.linked), "\(folder.lastPathComponent)")
             #expect(!holds(result, outsideCode), "\(folder.lastPathComponent)")
             #expect(!holds(result, outsideManifest), "\(folder.lastPathComponent)")
         }
@@ -110,14 +110,14 @@ struct ModuleFolderTests {
         let real = try moduleFolder("real", in: parent)
         try link("dev", in: parent.url, to: real.path(percentEncoded: false))
         let files = try await read(parent.url.appending(path: "dev")).get()
-        #expect(files.codeSha256 == codeHash)
+        expectEqual(files.codeSha256, codeHash)
     }
 
     @Test func aCodeHashThatDoesntMatchIsRefused() async throws {
         let parent = try TemporaryFolder()
         defer { parent.remove() }
         let folder = try moduleFolder("ideas", in: parent, code: rebuiltCode)
-        #expect(await read(folder) == .failure(.codeHashMismatch))
+        await expectEqual(read(folder), .failure(.codeHashMismatch))
     }
 
     @Test func noCodeHashIsFineForAFolder() async throws {
@@ -125,8 +125,8 @@ struct ModuleFolderTests {
         defer { parent.remove() }
         let folder = try moduleFolder("ideas", in: parent, manifest: plainManifest)
         let files = try await read(folder).get()
-        #expect(files.manifest == ideas(codeSha256: nil))
-        #expect(files.codeSha256 == codeHash)
+        expectEqual(files.manifest, ideas(codeSha256: nil))
+        expectEqual(files.codeSha256, codeHash)
     }
 
     // A download goes through check alone, so for the same bytes it has to give what a folder
@@ -150,8 +150,8 @@ struct ModuleFolderTests {
             let folder = try moduleFolder("m\(index)", in: parent, manifest: manifest, code: code)
             let checked = ModuleFolder.check(
                 manifest: Data(manifest.utf8), code: code, limits: .standard, inventory: .current)
-            #expect(await read(folder) == checked, "\(name)")
-            #expect(((try? checked.get()) != nil) == passes, "\(name)")
+            await expectEqual(read(folder), checked, "\(name)")
+            expectEqual(((try? checked.get()) != nil), passes, "\(name)")
         }
     }
 
@@ -176,7 +176,7 @@ struct ModuleFolderTests {
         let code = try await ModuleFolder.code(of: installed(good), limits: .standard).get()
         #expect(code.bytes == goodCode && code.sha256 == codeHash)
         let otherCode = installed(good, code: ModuleCode.sha256(of: rebuiltCode))
-        #expect(await start(otherCode) == .failure(.filesChanged))
+        await expectEqual(start(otherCode), .failure(.filesChanged))
 
         let rows: [(String, String?, Data?)] = [
             ("a byte changed in module.js", hashedManifest, rebuiltCode),
@@ -187,18 +187,18 @@ struct ModuleFolderTests {
         ]
         for (index, (name, manifest, code)) in rows.enumerated() {
             let folder = try moduleFolder("m\(index)", in: parent, manifest: manifest, code: code)
-            #expect(await start(installed(folder)) == .failure(.filesChanged), "\(name)")
+            await expectEqual(start(installed(folder)), .failure(.filesChanged), "\(name)")
         }
 
         let linked = try moduleFolder("linked", in: parent, code: nil)
         let outside = parent.appending("outside.js")
         try goodCode.write(to: URL(filePath: outside))
         try link(ModuleFolder.codeName, in: linked, to: outside)
-        #expect(await start(installed(linked)) == .failure(.filesChanged))
+        await expectEqual(start(installed(linked)), .failure(.filesChanged))
 
         let gone = try moduleFolder("gone", in: parent)
         try FileManager.default.removeItem(at: gone)
-        #expect(await start(installed(gone)) == .failure(.filesChanged))
+        await expectEqual(start(installed(gone)), .failure(.filesChanged))
     }
 
     // An installed copy named like a side bar button before that rule came in still starts, as
@@ -211,7 +211,7 @@ struct ModuleFolderTests {
             #"{"codeSha256":"\#(codeHash)","framework":1,"id":"ideas","name":"Settings","#
             + #""panels":[{"id":"main","title":"Settings"}],"version":"1.0.0"}"#
         let folder = try moduleFolder("settings", in: parent, manifest: manifest)
-        #expect(await read(folder) == .failure(.manifest(.reservedName("Settings"))))
+        await expectEqual(read(folder), .failure(.manifest(.reservedName("Settings"))))
         let entry = ModuleEntry(
             manifest: ModuleManifest(
                 id: "ideas", name: "Settings", framework: 1,

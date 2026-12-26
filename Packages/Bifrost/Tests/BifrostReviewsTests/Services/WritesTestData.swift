@@ -98,7 +98,8 @@ enum WritesData {
         case list, conversation, more, comments, comment, commentTime, moreComments
     }
 
-    static func threads(_ threads: [Thread], lacking: Lacking? = nil) -> Data {
+    // cut: there are more conversations than the page has, and GitHub doesn't say where they start.
+    static func threads(_ threads: [Thread], lacking: Lacking? = nil, cut: Bool = false) -> Data {
         let end: JSONValue = ["hasNextPage": false, "endCursor": .null]
         let nodes: [JSONValue] = threads.map { thread in
             var comments = thread.comments.map(\.json)
@@ -114,7 +115,8 @@ enum WritesData {
             ]
         }
         let all: [JSONValue] = lacking == .conversation ? nodes + [.null] : nodes
-        let more: JSONValue = lacking == .more ? .null : end
+        let last: JSONValue = cut ? ["hasNextPage": true, "endCursor": .null] : end
+        let more: JSONValue = lacking == .more ? .null : last
         let page: JSONValue = ["nodes": .array(all), "pageInfo": more]
         let list: JSONValue = lacking == .list ? .null : page
         return ReviewData.json([
@@ -286,6 +288,7 @@ final class WritesFixture {
     let records = Recorder<LogRecord>()
     let worked = Recorder<LogTask>()
     let writes: RoundWrites
+    private let log: LogWriter
     let turns = PRTurns()
     let pr: PRKey
     let head: CommitID
@@ -321,6 +324,7 @@ final class WritesFixture {
         let lines = lines
         let log = LogWriter(
             record: { [records] in records.record($0) }, worked: { [worked] in worked.record($0) })
+        self.log = log
         writes = RoundWrites(
             store: store, github: GitHubClient(access: self.github), repos: repos, clock: clock,
             now: { Rows.now }, viewer: { WritesData.viewer }, eventLine: { lines.record($0) },
@@ -341,6 +345,29 @@ final class WritesFixture {
             }
             state.prs[pr] = prState
         }
+    }
+
+    // The next start of Bifrost, for a round that was posting when it quit: its writes go on, and
+    // it ends as any round does.
+    func resume(clock: any Clock<Duration> = GapClock()) async {
+        guard let round = state?.round else { return }
+        let home = repos.layout.folder, deps = FakeActionDeps()
+        let rounds = ReviewRounds(
+            store: store, github: GitHubClient(access: github), repos: repos,
+            setup: RepoSetup(
+                repos: repos, store: store, ptys: nil, home: home, notify: { _ in },
+                now: { Rows.now }),
+            sessions: PRSessions(
+                store: store, registry: deps.registry, actions: deps.makeActions(),
+                claude: deps.claudeRunner(), clock: deps.clock, now: { Rows.now },
+                testPrefix: true),
+            skills: home, userHome: home, config: ReviewsConfig(), now: { Rows.now },
+            clock: clock, turns: turns)
+        rounds.answer = { Rows.answer(mine: []) }
+        rounds.eventLine = { [lines] in lines.record($0) }
+        rounds.log = log
+        await rounds.runRequest(
+            QueuedJob(pr: pr, kind: .request, since: round.at), saved: round)
     }
 
     var state: PRState? { store.state.prs[pr] }
@@ -374,6 +401,17 @@ enum Posts {
     static func resolve(_ item: String, _ state: PostState = .todo) throws -> OutboxPost {
         OutboxPost(
             id: "resolve:\(item)", state: state, write: .resolve(item: try ReviewData.node(item)))
+    }
+
+    // An answer to a comment outside a conversation, which said "Fix this.".
+    static func comment(
+        _ item: String, _ text: String?, _ state: PostState = .todo, made id: String? = nil
+    ) throws -> OutboxPost {
+        OutboxPost(
+            id: "comment:\(item)", state: state,
+            write: .comment(
+                item: try ReviewData.node(item), quote: "> Fix this.", text: text, by: nil,
+                comment: try id.map(ReviewData.node)))
     }
 
     static func rerequest(_ state: PostState = .todo) -> OutboxPost {

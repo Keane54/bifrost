@@ -1,6 +1,7 @@
 // Whether Checks says that Bifrost could look at failing CI for you (docs/behaviour/
 // review-window.md, "Checks"). It only ever leads to the setting, and turns nothing on. The setting
 // is off then, so no round has kept anything about earlier commits, and GitHub is asked.
+import BifrostFoundation
 import Foundation
 
 // What ran on one commit of the pull request.

@@ -52,7 +52,7 @@ struct HeimdallStoreTests {
         defer { support.remove() }
         let store = await openStore(support)
         #expect(store.records.isEmpty)
-        #expect(store.record("ideas") == ModuleRecord())
+        expectEqual(store.record("ideas"), ModuleRecord())
         let ideas = ModuleRecord(
             grants: grants([.notify, .jobs], removed: [.readSessions]),
             suggests: JobSuggestion(model: .opus, dailyCap: 200), model: .haiku, dailyCap: 20,
@@ -60,25 +60,25 @@ struct HeimdallStoreTests {
         store.update("ideas") { $0 = ideas }
         store.update("notes") { $0.grants.allowed = [.discuss] }
         await ended(store.addDiscussSession("session-1"))
-        #expect(store.record("ideas") == ideas)
+        expectEqual(store.record("ideas"), ideas)
         let file = HeimdallStore.file(in: support.url)
-        #expect(file.path(percentEncoded: false) == support.appending("Modules/heimdall.json"))
-        #expect(try mode(support.appending("Modules")) == 0o700)
-        #expect(try mode(file.path(percentEncoded: false)) == 0o600)
+        expectEqual(file.path(percentEncoded: false), support.appending("Modules/heimdall.json"))
+        try expectEqual(mode(support.appending("Modules")), 0o700)
+        try expectEqual(mode(file.path(percentEncoded: false)), 0o600)
         let object = try readObject(file)
-        #expect(object?["version"] as? Int == 1)
-        #expect(object?["discussSessions"] as? [String] == ["session-1"])
+        expectEqual(object?["version"] as? Int, 1)
+        expectEqual(object?["discussSessions"] as? [String], ["session-1"])
         let notes = (object?["modules"] as? [String: Any])?["notes"] as? [String: Any]
-        #expect((notes?["settings"] as? [String: Any])?.isEmpty == true)
+        expectEqual((notes?["settings"] as? [String: Any])?.isEmpty, true)
         let settings = (object?["modules"] as? [String: Any])?["ideas"] as? [String: Any]
         let jobs = (settings?["settings"] as? [String: Any])?["llm-jobs"] as? [String: Any]
         #expect(jobs?["model"] as? String == "haiku" && jobs?["dailyCap"] as? Int == 20)
         #expect(notes?["jobDay"] is NSNull)
-        #expect(notes?["jobsToday"] as? Int == 0)
+        expectEqual(notes?["jobsToday"] as? Int, 0)
         let reopened = await openStore(support)
-        #expect(reopened.records == store.records)
-        #expect(reopened.records.count == 2)
-        #expect(reopened.discussSessions == ["session-1"])
+        expectEqual(reopened.records, store.records)
+        expectEqual(reopened.records.count, 2)
+        expectEqual(reopened.discussSessions, ["session-1"])
     }
 
     @Test func aCorruptStoreOpensEmptyAndKeepsACopy() async throws {
@@ -91,8 +91,8 @@ struct HeimdallStoreTests {
         #expect(store.discussSessions.isEmpty)
         await ended(store.update("ideas") { $0.jobsToday = 1 })
         let copy = URL(filePath: file.path(percentEncoded: false) + ".unreadable")
-        #expect(try Data(contentsOf: copy) == Data(text.utf8))
-        #expect(await openStore(support).record("ideas").jobsToday == 1)
+        try expectEqual(Data(contentsOf: copy), Data(text.utf8))
+        await expectEqual(openStore(support).record("ideas").jobsToday, 1)
     }
 
     // Only grants that can't be read cost the user their answers. Any other field this build can't
@@ -156,8 +156,8 @@ struct HeimdallStoreTests {
         let store = await openStore(folder)
         for (index, (text, reads)) in cases.enumerated() {
             let record = store.record("case-\(index)")
-            #expect(record.grants.allowed == [.jobs, .notify, .slackRead, .openLinks], "\(text)")
-            #expect(record.grants.removed == [.discuss], "\(text)")
+            expectEqual(record.grants.allowed, [.jobs, .notify, .slackRead, .openLinks], "\(text)")
+            expectEqual(record.grants.removed, [.discuss], "\(text)")
             #expect(reads(record), "\(text): \(record)")
         }
         await ended(store.addDiscussSession("session"))
@@ -168,12 +168,12 @@ struct HeimdallStoreTests {
                 expected = expected.setting(["jobDay"], to: .string(JobsService.today()))
                     .setting(["jobsToday"], to: .int(JobsInAll.most))
             }
-            #expect(try StoreText.record(id, in: folder.url) == expected, "\(text)")
+            try expectEqual(StoreText.record(id, in: folder.url), expected, "\(text)")
         }
         await ended(store.update("case-0") { $0.grants.set(.notify, on: false) })
         let saved = try StoreText.record("case-0", in: folder.url)
         let jobs = saved?.object?["settings"]?.object?["llm-jobs"]
-        #expect(jobs?.object?["dailyCap"] == .int(top))
+        expectEqual(jobs?.object?["dailyCap"], .int(top))
     }
 
     // A count that can't be read holds the jobs back for the day it's found and no longer, so the
@@ -193,15 +193,15 @@ struct HeimdallStoreTests {
             let fine = #"{"grants":{"allowed":[],"removed":[]},"dailyCap":800,"jobsToday":2}"#
             try StoreText.writeGrants(["demo": text, "fine": fine], in: folder.url)
             let store = await openStore(folder)
-            #expect(store.record("demo").usedToday(today) == JobsInAll.most, "\(count)")
+            expectEqual(store.record("demo").usedToday(today), JobsInAll.most, "\(count)")
             await store.retryNow()
             let written = try StoreText.json(text)
                 .setting(["jobDay"], to: .string(today))
                 .setting(["jobsToday"], to: .int(JobsInAll.most))
-            #expect(try StoreText.record("demo", in: folder.url) == written, "\(count)")
-            #expect(try StoreText.record("fine", in: folder.url) == StoreText.json(fine))
+            try expectEqual(StoreText.record("demo", in: folder.url), written, "\(count)")
+            try expectEqual(StoreText.record("fine", in: folder.url), StoreText.json(fine))
             let next = await openStore(folder).record("demo")
-            #expect(next.usedToday(today) == JobsInAll.most, "\(count)")
+            expectEqual(next.usedToday(today), JobsInAll.most, "\(count)")
             #expect(next.usedToday("2999-01-01") == 0 && next.grants.allowed == [.jobs])
         }
     }
@@ -223,16 +223,16 @@ struct HeimdallStoreTests {
         try StoreText.stamp(["good", "later"], in: support.url)
         let log = Recorder<StoreEvent>()
         let store = await openStore(support, log: log)
-        #expect(store.records.keys.sorted() == ["good", "later"])
-        #expect(store.record("good") == ModuleRecord(grants: grants([.notify]), jobsToday: 2))
+        expectEqual(store.records.keys.sorted(), ["good", "later"])
+        expectEqual(store.record("good"), ModuleRecord(grants: grants([.notify]), jobsToday: 2))
         let read = store.record("later")
         #expect(read.grants.allowed == [.notify, .jobs] && read.grants.removed.isEmpty)
         #expect(read.model == nil && read.suggests == JobSuggestion(dailyCap: 5))
-        #expect(store.discussSessions == ["s1", "s2"])
+        expectEqual(store.discussSessions, ["s1", "s2"])
         let dropped = [
             "modules...?up", "modules.?deas", "modules.bad", "modules.worse", "discussSessions[1]",
         ]
-        #expect(log.values == [.defaulted(file: file.path(percentEncoded: false), keys: dropped)])
+        expectEqual(log.values, [.defaulted(file: file.path(percentEncoded: false), keys: dropped)])
     }
 
     // A file of a later version opens empty and is copied once, before the first save over it.
@@ -248,11 +248,11 @@ struct HeimdallStoreTests {
         store.update("notes") { $0.jobsToday = 1 }
         await ended(store.update("maps") { $0.jobsToday = 2 })
         let backup = support.appending("Modules/heimdall.v2.backup.json")
-        #expect(try Data(contentsOf: URL(filePath: backup)) == Data(text.utf8))
+        try expectEqual(Data(contentsOf: URL(filePath: backup)), Data(text.utf8))
         let object = try readObject(file)
-        #expect(object?["version"] as? Int == 1)
-        #expect(object?["extra"] as? Bool == true)
-        #expect(await openStore(support).records.keys.sorted() == ["maps", "notes"])
+        expectEqual(object?["version"] as? Int, 1)
+        expectEqual(object?["extra"] as? Bool, true)
+        await expectEqual(openStore(support).records.keys.sorted(), ["maps", "notes"])
     }
 
     @Test func forgetDropsTheRecord() async throws {
@@ -262,14 +262,14 @@ struct HeimdallStoreTests {
         store.update("ideas") { $0.grants.allowed = [.notify] }
         store.update("notes") { $0.dailyCap = 5 }
         await ended(store.forget("ideas"))
-        #expect(store.records.keys.sorted() == ["notes"])
-        #expect(store.record("ideas") == ModuleRecord())
-        #expect(await openStore(support).records.keys.sorted() == ["notes"])
+        expectEqual(store.records.keys.sorted(), ["notes"])
+        expectEqual(store.record("ideas"), ModuleRecord())
+        await expectEqual(openStore(support).records.keys.sorted(), ["notes"])
     }
 
     // Each start records two ids, so 1,000 ids keep the newest 500 starts.
     @Test func discussSessionsKeepTheNewest1000() async throws {
-        #expect(HeimdallStore.sessionsKept == 1_000)
+        expectEqual(HeimdallStore.sessionsKept, 1_000)
         let support = try TemporaryFolder()
         defer { support.remove() }
         let store = await openStore(support)
@@ -277,15 +277,37 @@ struct HeimdallStoreTests {
         for index in 0...1_000 { last = store.addDiscussSession("s\(index)") }
         await ended(last)
         let kept = (1...1_000).map { "s\($0)" }
-        #expect(store.discussSessions == kept)
-        #expect(await openStore(support).discussSessions == kept)
+        expectEqual(store.discussSessions, kept)
+        await expectEqual(openStore(support).discussSessions, kept)
     }
 
     @Test func aNewDayStartsTheCountAgain() {
-        let record = ModuleRecord(jobDay: "2026-12-01", jobsToday: 7)
-        #expect(record.usedToday("2026-12-01") == 7)
-        #expect(record.usedToday("2026-12-02") == 0)
-        #expect(ModuleRecord().usedToday("2026-12-01") == 0)
+        var record = ModuleRecord(jobDay: "2026-12-01", jobsToday: 7)
+        expectEqual(record.usedToday("2026-12-01"), 7)
+        expectEqual(record.usedToday("2026-12-02"), 0)
+        expectEqual(ModuleRecord().usedToday("2026-12-01"), 0)
+        record.countJob(on: "2026-12-02")
+        expectEqual(record.jobDay, "2026-12-02")
+        expectEqual(record.usedToday("2026-12-02"), 1)
+    }
+
+    // A flight west after midnight takes the date back a day, and the jobs counted already still
+    // count, then and once their own day comes round again. Two days back is another day.
+    @Test func theDayBeforeGoesOnWithTheCount() async throws {
+        var record = ModuleRecord(jobDay: "2026-03-01", jobsToday: 7)
+        expectEqual(record.usedToday("2026-02-28"), 7)
+        expectEqual(record.usedToday("2026-02-27"), 0)
+        record.countJob(on: "2026-02-28")
+        expectEqual(record.jobDay, "2026-03-01")
+        expectEqual(record.usedToday("2026-03-01"), 8)
+
+        let support = try TemporaryFolder()
+        defer { support.remove() }
+        let store = await openStore(support)
+        store.countJobInAll(on: "2026-03-01")
+        await ended(store.countJobInAll(on: "2026-02-28"))
+        expectEqual(store.jobsInAll, JobsInAll(day: "2026-03-01", count: 2))
+        expectEqual(store.usedInAll(on: "2026-02-28"), 2)
     }
 
     // The cap for all modules and the day's count of every module's jobs go out as null until
@@ -306,21 +328,21 @@ struct HeimdallStoreTests {
         store.countJobInAll(on: "2026-12-01")
         await ended(store.countJobInAll(on: "2026-12-01"))
         object = try readObject(file)
-        #expect(object?["dailyCapInAll"] as? Int == 1_000)
+        expectEqual(object?["dailyCapInAll"] as? Int, 1_000)
         let counted = object?["jobsInAll"] as? [String: Any]
-        #expect(counted?["day"] as? String == "2026-12-01")
-        #expect(counted?["count"] as? Int == 2)
+        expectEqual(counted?["day"] as? String, "2026-12-01")
+        expectEqual(counted?["count"] as? Int, 2)
         await ended(store.forget("ideas"))
         let reopened = await openStore(support)
         #expect(reopened.records.isEmpty)
-        #expect(reopened.dailyCapInAll == 1_000)
-        #expect(reopened.jobsInAll == JobsInAll(day: "2026-12-01", count: 2))
+        expectEqual(reopened.dailyCapInAll, 1_000)
+        expectEqual(reopened.jobsInAll, JobsInAll(day: "2026-12-01", count: 2))
 
         await ended(reopened.setDailyCapInAll(nil))
         #expect(try readObject(file)?["dailyCapInAll"] is NSNull)
         let third = await openStore(support)
         #expect(third.dailyCapInAll == nil)
-        #expect(third.usedInAll(on: "2026-12-01") == 2)
+        expectEqual(third.usedInAll(on: "2026-12-01"), 2)
     }
 
     // The count is for the day it names, so the first job of a new day starts it again from one.
@@ -328,15 +350,15 @@ struct HeimdallStoreTests {
         let support = try TemporaryFolder()
         defer { support.remove() }
         let store = await openStore(support)
-        #expect(store.usedInAll(on: "2026-12-01") == 0)
+        expectEqual(store.usedInAll(on: "2026-12-01"), 0)
         store.countJobInAll(on: "2026-12-01")
         store.countJobInAll(on: "2026-12-01")
-        #expect(store.usedInAll(on: "2026-12-01") == 2)
-        #expect(store.usedInAll(on: "2026-12-02") == 0)
+        expectEqual(store.usedInAll(on: "2026-12-01"), 2)
+        expectEqual(store.usedInAll(on: "2026-12-02"), 0)
         await ended(store.countJobInAll(on: "2026-12-02"))
-        #expect(store.jobsInAll == JobsInAll(day: "2026-12-02", count: 1))
-        #expect(store.usedInAll(on: "2026-12-01") == 0)
-        #expect(await openStore(support).usedInAll(on: "2026-12-02") == 1)
+        expectEqual(store.jobsInAll, JobsInAll(day: "2026-12-02", count: 1))
+        expectEqual(store.usedInAll(on: "2026-12-03"), 0)
+        await expectEqual(openStore(support).usedInAll(on: "2026-12-02"), 1)
     }
 
     // A cap Settings wouldn't take, or a count that isn't a day with a whole number from 0 to a
@@ -360,11 +382,11 @@ struct HeimdallStoreTests {
             let store = await openStore(support, log: log)
             #expect(store.dailyCapInAll == nil, "\(cap) \(count)")
             let full = JobsInAll(day: JobsService.today(), count: JobsInAll.most)
-            #expect(store.jobsInAll == full, "\(cap) \(count)")
-            #expect(store.records == ["good": ModuleRecord(jobsToday: 2)])
+            expectEqual(store.jobsInAll, full, "\(cap) \(count)")
+            expectEqual(store.records, ["good": ModuleRecord(jobsToday: 2)])
             let path = file.path(percentEncoded: false)
             await store.retryNow()
-            #expect(log.values == [.defaulted(file: path, keys: ["dailyCapInAll", "jobsInAll"])])
+            expectEqual(log.values, [.defaulted(file: path, keys: ["dailyCapInAll", "jobsInAll"])])
         }
         for (cap, count) in [(1, 0), (1_000, 7), (200, 1_000_000)] {
             let support = try TemporaryFolder()
@@ -373,8 +395,8 @@ struct HeimdallStoreTests {
             try writeStore(
                 support, #"{"dailyCapInAll":\#(cap),"jobsInAll":\#(counted),"version":1}"#)
             let store = await openStore(support)
-            #expect(store.dailyCapInAll == cap)
-            #expect(store.jobsInAll == JobsInAll(day: "2026-12-01", count: count))
+            expectEqual(store.dailyCapInAll, cap)
+            expectEqual(store.jobsInAll, JobsInAll(day: "2026-12-01", count: count))
         }
     }
 
@@ -400,9 +422,9 @@ struct HeimdallStoreTests {
             #expect(store.usedInAll(on: today) > most, "\(counted)")
             await store.retryNow()
             let written = try StoreText.read(StoreText.grants, in: support.url)
-            #expect(
-                written.object?["jobsInAll"]
-                    == ["count": .int(JobsInAll.most), "day": .string(today)], "\(counted)")
+            expectEqual(
+                written.object?["jobsInAll"],
+                ["count": .int(JobsInAll.most), "day": .string(today)], "\(counted)")
             let next = await openStore(support)
             #expect(next.usedInAll(on: today) > most, "\(counted)")
             await next.retryNow()
@@ -418,7 +440,7 @@ struct HeimdallStoreTests {
         let log = Recorder<StoreEvent>()
         let store = await openStore(support, log: log)
         #expect(store.dailyCapInAll == nil && store.jobsInAll == nil)
-        #expect(store.records == ["good": ModuleRecord(jobsToday: 2)])
+        expectEqual(store.records, ["good": ModuleRecord(jobsToday: 2)])
         #expect(log.values.isEmpty)
     }
 }

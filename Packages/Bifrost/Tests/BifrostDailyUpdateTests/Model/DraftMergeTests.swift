@@ -1,4 +1,5 @@
 import BifrostFoundation
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -23,41 +24,42 @@ struct DraftMergeTests {
     }
 
     @Test func theFormatKeepsItsOwnWords() {
-        #expect(
-            threeHeadings.headings == ["What's moved", "What's blocked or at risk?", "What's next"])
-        #expect(
-            threeHeadings.draft(old.sentences) == """
-                **Todays update**
+        expectEqual(
+            threeHeadings.headings, ["What's moved", "What's blocked or at risk?", "What's next"])
+        expectEqual(
+            threeHeadings.draft(old.sentences),
+            """
+            **Todays update**
 
-                **What's moved**
-                Renewals are up. I've added reminders.
+            **What's moved**
+            Renewals are up. I've added reminders.
 
-                **What's blocked or at risk?**
-                Nothing
+            **What's blocked or at risk?**
+            Nothing
 
-                **What's next**
-                Nothing
-                """)
-        #expect(DraftTemplate("").headings == [""])
+            **What's next**
+            Nothing
+            """)
+        expectEqual(DraftTemplate("").headings, [""])
         // A format with no title loses none of its headings.
-        #expect(
-            DraftTemplate("**Yesterday**\n**Today**\n**Blockers**").headings
-                == ["Yesterday", "Today", "Blockers"])
+        expectEqual(
+            DraftTemplate("**Yesterday**\n**Today**\n**Blockers**").headings,
+            ["Yesterday", "Today", "Blockers"])
         for standard in [DailySettings.defaultTemplate, DailySettings.olderTemplate] {
-            #expect(DraftTemplate(standard).headings.count == 3)
+            expectEqual(DraftTemplate(standard).headings.count, 3)
             let untitled = standard.split(separator: "\n").dropFirst().joined(separator: "\n")
-            #expect(DraftTemplate(untitled).headings == DraftTemplate(standard).headings)
+            expectEqual(DraftTemplate(untitled).headings, DraftTemplate(standard).headings)
         }
         // A quiet day answers each of the headings.
         let quiet = DraftBuilder.quiet(DraftTemplate(DailySettings.defaultTemplate).headings)
-        #expect(
-            quiet.map(\.text) == ["Nothing new since my last update", "Nothing", "Not much today"])
-        #expect(DraftTemplate("# Payments\n## Done\n## Next").headings == ["Done", "Next"])
-        #expect(DraftTemplate("").draft([sentence("Done.")]).trimmed() == "Done.")
+        expectEqual(
+            quiet.map(\.text), ["Nothing new since my last update", "Nothing", "Not much today"])
+        expectEqual(DraftTemplate("# Payments\n## Done\n## Next").headings, ["Done", "Next"])
+        expectEqual(DraftTemplate("").draft([sentence("Done.")]).trimmed(), "Done.")
         let item = DraftSentence(id: "1", heading: 0, isItem: true, text: "One.", work: [])
-        #expect(
-            DraftTemplate("Moved:\n- ...\n\nThanks!").draft([item])
-                == "Moved:\n- One.\n\nThanks!")
+        expectEqual(
+            DraftTemplate("Moved:\n- ...\n\nThanks!").draft([item]),
+            "Moved:\n- One.\n\nThanks!")
     }
 
     // One sentence is changed, the others have newer facts, and a third thing is new.
@@ -80,9 +82,9 @@ struct DraftMergeTests {
             "Renewals are up, and I'm chuffed with them. Reminders are merged. Fines are merged.\n"
         #expect(merged.draft.contains(line))
         // The newer one is offered and not used.
-        #expect(merged.work.newer.map(\.sentence.text) == ["Renewals are merged."])
+        expectEqual(merged.work.newer.map(\.sentence.text), ["Renewals are merged."])
         #expect(!merged.draft.contains("Renewals are merged."))
-        #expect(merged.draft.ranges(of: "Nothing").count == 2)
+        expectEqual(merged.draft.ranges(of: "Nothing").count, 2)
     }
 
     @Test func aDeletedSentenceStaysDeleted() {
@@ -111,12 +113,12 @@ struct DraftMergeTests {
         let merged = DraftMerge.merge(
             new, into: base, draft: "My own.\n" + threeHeadings.draft(base.sentences),
             threeHeadings)
-        #expect(merged.draft == "My own.\n" + threeHeadings.draft(base.sentences))
-        #expect(merged.work.sentences.first?.needsCheck == true)
+        expectEqual(merged.draft, "My own.\n" + threeHeadings.draft(base.sentences))
+        expectEqual(merged.work.sentences.first?.needsCheck, true)
         let same = DraftMerge.merge(
             AreaWork(pieces: base.pieces), into: base, draft: threeHeadings.draft(base.sentences),
             threeHeadings)
-        #expect(same.work.sentences.first?.needsCheck == false)
+        expectEqual(same.work.sentences.first?.needsCheck, false)
     }
 
     // "Nothing" is there twice, and "Yes" is inside "Yesterday".
@@ -165,8 +167,8 @@ struct DailyStateWorkTests {
         #expect(draft(state).contains("**What's moved**\nReminders - merged.\n"))
         state.leaveOut("b", of: "area-1", at: wednesday(9, 40), threeHeadings)
         #expect(draft(state).contains("**What's moved**\nNothing\n"))
-        #expect(state.leftOut == ["c", "a", "b"])
-        #expect(state.work["area-1"]?.unused.map(\.id) == ["a", "b", "c", "d"])
+        expectEqual(state.leftOut, ["c", "a", "b"])
+        expectEqual(state.work["area-1"]?.unused.map(\.id), ["a", "b", "c", "d"])
     }
 
     // The answer about the goal goes by what's still in the draft.
@@ -192,6 +194,31 @@ struct DailyStateWorkTests {
         #expect(draft(state).hasSuffix("outcome?**\nNot much today"))
     }
 
+    // The format has two headings now, and the draft is still from when it had three.
+    @Test(arguments: [["a", "b"], []])
+    func leaveOutWorksOnADraftOfALongerFormat(work: [String]) {
+        let headings = ["**What's moved**", "**What's blocked?**", "**Does it bring us closer?**"]
+        let format = DraftTemplate(headings.joined(separator: "\n"))
+        let shorter = DraftTemplate(headings.dropLast().joined(separator: "\n"))
+        let sentences = [
+            sentence("Renewals are in.", ["a"]), sentence("Reminders are in.", ["b"]),
+            sentence("Nothing", heading: 1), sentence("Yes", work, heading: 2),
+        ]
+        var state = DailyState(marks: .fresh("2026-11-18"))
+        state.apply(
+            run: [
+                DailyAreaResult(
+                    id: "area-1", moved: true, items: [], draft: format.draft(sentences),
+                    work: AreaWork(
+                        pieces: [piece("a", yes: [.merged]), piece("b", yes: [.merged])],
+                        sentences: sentences))
+            ], unplaced: [], at: wednesday(9, 30), readTo: wednesday(9, 30), template: format)
+        state.leaveOut("a", of: "area-1", at: wednesday(9, 40), shorter)
+        state.leaveOut("b", of: "area-1", at: wednesday(9, 40), shorter)
+        #expect(!draft(state).contains("are in.") && !draft(state).contains("Yes"))
+        expectEqual(state.leftOut, ["a", "b"])
+    }
+
     // It waits for something new, and Add puts it back at once.
     @Test func whatIsLeftOutIsRemembered() {
         var state = state()
@@ -213,16 +240,16 @@ struct DailyStateWorkTests {
         #expect(draft(state).contains("Fines are in. A tidy-up - merged.\n"))
         state.note("Showed the  new page\nto the council", in: "area-1", threeHeadings)
         #expect(draft(state).contains("merged. Showed the new page to the council\n"))
-        #expect(state.notes.count == 1)
+        expectEqual(state.notes.count, 1)
         // The note goes once it's sent.
         state.markSent("area-1", at: wednesday(9, 50))
         #expect(state.notes.isEmpty)
         state.undoSent("area-1")
-        #expect(state.notes.count == 1)
+        expectEqual(state.notes.count, 1)
     }
 
-    // The agent gets the note without its number and link, and its words for it don't replace the
-    // user's. Neither a refresh nor another length changes a letter of it.
+    // Whatever the agent says about the note doesn't replace the user's words. Neither a refresh
+    // nor another length changes a letter of them.
     @Test func aTypedNoteStaysWordForWord() throws {
         var state = state()
         let typed = "Showed SHOP-7 to the council, see https://example.com/a. "
@@ -230,8 +257,6 @@ struct DailyStateWorkTests {
         state.note(typed, in: "area-1", threeHeadings)
         #expect(draft(state).contains(typed))
         let note = try #require(state.notes.first)
-        #expect((note.said?.count ?? 0) <= DailyState.maxNote + 1)
-        #expect(note.said?.contains("SHOP-7") == false && note.said?.contains("http") == false)
         let next = [
             sentence("Renewals and reminders are merged.", ["a", "b"]),
             sentence("I showed it to the council.", [note.id]),
@@ -251,7 +276,7 @@ struct DailyStateWorkTests {
             #expect(draft(state).contains("Renewals and reminders are merged. Fines - merged."))
             #expect(draft(state).contains(typed) && !draft(state).contains("I showed it"))
             #expect(!draft(state).contains("new thing"))
-            #expect(state.work["area-1"]?.newer == [])
+            expectEqual(state.work["area-1"]?.newer, [])
         }
         // Out and in again, it's still what was typed.
         state.leaveOut(note.id, of: "area-1", at: wednesday(9, 50), threeHeadings)
@@ -263,9 +288,6 @@ struct DailyStateWorkTests {
         #expect(later.notes == [note] && later.leftOut == [note.id])
         state.add(note.id, to: "area-1", threeHeadings)
         #expect(draft(state).contains(typed) && state.notes.count == 1)
-        // A note with nothing left after the cleaning isn't sent as it was.
-        state.note("https://example.com/private", in: "area-1", threeHeadings)
-        #expect(state.notes.last?.said == Scrub.nothing)
     }
 
     // The user changed one sentence and wrote another next to it. Taking the newer one leaves both,
@@ -305,20 +327,20 @@ struct DailyStateWorkTests {
                 id: "area-1", moved: true, items: [], draft: threeHeadings.draft(next),
                 work: AreaWork(pieces: pieces, sentences: next))
             state.apply(run: [run], unplaced: [], at: wednesday(9, 45), template: threeHeadings)
-            #expect(draft(state) == mine)
+            expectEqual(draft(state), mine)
             let offer = try #require(state.work["area-1"]?.newer.first)
             if use {
                 state.useNewer(offer.id, in: "area-1", threeHeadings)
-                #expect(
-                    draft(state) == mine.replacing("I did the fines.", with: "Fines are merged."))
+                expectEqual(
+                    draft(state), mine.replacing("I did the fines.", with: "Fines are merged."))
             } else {
                 state.keepOwn(offer.id, in: "area-1")
-                #expect(draft(state) == mine)
+                expectEqual(draft(state), mine)
             }
-            #expect(state.work["area-1"]?.newer == [])
+            expectEqual(state.work["area-1"]?.newer, [])
             // The same words aren't offered twice.
             state.apply(run: [run], unplaced: [], at: wednesday(9, 46), template: threeHeadings)
-            #expect(state.work["area-1"]?.newer == [])
+            expectEqual(state.work["area-1"]?.newer, [])
         }
     }
 
@@ -326,8 +348,8 @@ struct DailyStateWorkTests {
     @Test func aSendRemembersWhatItTold() {
         var state = state()
         state.markSent("area-1", at: wednesday(9, 50))
-        #expect(state.covered.filter(\.told).map(\.piece.id) == ["a", "b", "c"])
-        #expect(state.covered.filter { !$0.told }.map(\.piece.id) == ["d"])
+        expectEqual(state.covered.filter(\.told).map(\.piece.id), ["a", "b", "c"])
+        expectEqual(state.covered.filter { !$0.told }.map(\.piece.id), ["d"])
         state.undoSent("area-1")
         #expect(state.covered.isEmpty)
     }
@@ -340,6 +362,6 @@ struct DailyStateWorkTests {
         state.refusedAgent = "2.1.318"
         state.day = DayWork()
         let data = try JSONEncoder().encode(state)
-        #expect(try JSONDecoder().decode(DailyState.self, from: data) == state)
+        try expectEqual(JSONDecoder().decode(DailyState.self, from: data), state)
     }
 }

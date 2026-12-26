@@ -4,17 +4,6 @@
 // about the Event log. What went well closes the records of it, also the ones of an earlier run.
 import BifrostFoundation
 
-extension LogWriter {
-    // The same calls from any thread. They keep their order.
-    package func later(_ record: LogRecord) {
-        Task { @MainActor in self.record(record) }
-    }
-
-    package func laterWorked(_ task: LogTask) {
-        Task { @MainActor in self.worked(task) }
-    }
-}
-
 // What a store couldn't read or save. what is the store's name for its data, and a read goes by the
 // path of the file, as several files can have the same name.
 package struct RecordingStoreLog: StoreLog {
@@ -68,12 +57,12 @@ package struct RecordingStoreLog: StoreLog {
         case .keptUnreadableCopy(let file, let copy):
             LogRecord(
                 reading(file), .warning, fault: .outside,
-                "One of Bifrost's files made no sense, so it started a new one and kept the old.",
+                "Couldn't read one of Bifrost's files. Started a new one and kept the old.",
                 detail: "\(file) is now \(copy)")
         case .defaulted(let file, let keys):
             LogRecord(
                 reading(file), .warning, fault: .outside,
-                "Some values in one of Bifrost's files made no sense, so it uses its defaults.",
+                "Couldn't read some values in one of Bifrost's files. Using the defaults.",
                 detail: "\(file): \(keys.joined(separator: ", "))")
         case .savedAgain: nil
         }
@@ -120,7 +109,7 @@ package struct RecordingSessionsLog: SessionsLog {
             LogRecord(
                 .followingSessions, .warning, fault: nil,
                 "Bifrost couldn't follow your sessions for a moment.",
-                next: "Bifrost tries again by itself.", detail: message)
+                next: LogRecord.retrying, detail: message)
         case .registryStoreSaveFailed(let message):
             LogRecord(
                 .savingSessions, fault: .outside, "Bifrost couldn't save the session list.",
@@ -153,7 +142,7 @@ package struct RecordingSessionsLog: SessionsLog {
             }
         return LogRecord(
             list, .warning, fault: .outside, "Bifrost couldn't read the session list.", why: why,
-            next: "Bifrost tries again by itself.", said: said)
+            next: LogRecord.retrying, said: said)
     }
 
     // A command that starts a session has no session to be about until it works.

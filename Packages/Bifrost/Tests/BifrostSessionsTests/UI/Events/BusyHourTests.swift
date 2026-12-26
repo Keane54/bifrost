@@ -20,7 +20,7 @@ private struct BusyHour {
     static let refresh = LogRecord(
         LogTask(.github, "Checking GitHub"), .warning, fault: .outside,
         "Bifrost couldn't check GitHub.", why: "GitHub didn't answer in time.",
-        next: "Bifrost tries again by itself.")
+        next: "Retrying automatically.")
     static let approve = LogRecord(
         LogTask(.github, "Approving", about: .pr("paper-street/label-maker#71")), fault: .outside,
         "GitHub didn't take the approval of paper-street/label-maker#71.",
@@ -133,16 +133,16 @@ struct BusyHourTests {
         let body = shown.body
         // The newest first: GitHub again, the turn, the push, the approval, the module, the disk,
         // and GitHub the first time.
-        #expect(
-            body.rows.shown.reversed().map(\.run?.count) == [4, 1, 1, 2, 1, 1, 7])
-        #expect(
-            body.rows.shown.reversed().map { $0.run?.worked != nil }
-                == [false, false, false, false, false, true, true])
+        expectEqual(
+            body.rows.shown.reversed().map(\.run?.count), [4, 1, 1, 2, 1, 1, 7])
+        expectEqual(
+            body.rows.shown.reversed().map { $0.run?.worked != nil },
+            [false, false, false, false, false, true, true])
         body.choose(LogFilter(level: .errors, source: .github))
-        #expect(body.rows.shown.map(\.record) == [BusyHour.approve, BusyHour.push])
+        expectEqual(body.rows.shown.map(\.record), [BusyHour.approve, BusyHour.push])
         body.choose(LogFilter(level: .everything))
         // 5,000 events, the seven records and the line about the merge.
-        #expect(body.rows.shown.count == EventLog.max + 8)
+        expectEqual(body.rows.shown.count, EventLog.max + 8)
         body.choose(LogFilter(level: .everything, about: .session("docs-tidy"), search: "bash"))
         #expect(
             !body.rows.shown.isEmpty

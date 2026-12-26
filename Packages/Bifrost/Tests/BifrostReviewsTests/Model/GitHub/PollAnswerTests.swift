@@ -1,3 +1,4 @@
+import BifrostFoundation
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -115,47 +116,47 @@ private func withSearch(_ name: String, _ value: Any?) throws -> Data {
 struct PollAnswerTests {
     @Test func theBasicAnswerGivesBothLists() throws {
         let answer = try decoded(FixtureFiles.data("poll-basic"))
-        #expect(answer.viewer == "viewer-a")
-        #expect(
-            answer.toReview.map(\.key.text)
-                == ["owner-a/repo-b#101", "owner-a/repo-a#7", "owner-a/repo-b#102"])
-        #expect(answer.mine.map(\.key.text) == ["owner-a/repo-b#90", "owner-a/repo-a#31"])
+        expectEqual(answer.viewer, "viewer-a")
+        expectEqual(
+            answer.toReview.map(\.key.text),
+            ["owner-a/repo-b#101", "owner-a/repo-a#7", "owner-a/repo-b#102"])
+        expectEqual(answer.mine.map(\.key.text), ["owner-a/repo-b#90", "owner-a/repo-a#31"])
         #expect(!answer.toReviewCut && !answer.mineCut)
         #expect(answer.errors.isEmpty && answer.dropped == 0 && lists(answer).isEmpty)
 
         let first = try pull(answer.toReview, 101)
-        #expect(first.title == "Add search box")
-        #expect(first.author == "user-a")
+        expectEqual(first.title, "Add search box")
+        expectEqual(first.author, "user-a")
         #expect(first.headRef == "feature-101" && first.baseRef == "main")
         #expect(first.headSHA == "aaaa111" && first.ci == .passed)
-        #expect(first.url.absoluteString == "https://github.com/owner-a/repo-b/pull/101")
+        expectEqual(first.url.absoluteString, "https://github.com/owner-a/repo-b/pull/101")
         #expect(first.reviews.isEmpty && first.threads.isEmpty && first.decisions.isEmpty)
-        #expect(try pull(answer.toReview, 102).reviewDecision == .approved)
+        try expectEqual(pull(answer.toReview, 102).reviewDecision, .approved)
     }
 
     @Test func aMyPRCarriesItsConversation() throws {
         let answer = try decoded(FixtureFiles.data("poll-basic"))
         let changes = try pull(answer.mine, 90)
-        #expect(changes.reviewDecision == .changesRequested)
-        #expect(changes.reviews.map(\.state) == [.changesRequested, .commented])
-        #expect(changes.decisions.map(\.id.text) == ["R_c1"])
-        #expect(
-            changes.reviews[0].author
-                == Author(login: "user-e", isBot: false, association: .member))
+        expectEqual(changes.reviewDecision, .changesRequested)
+        expectEqual(changes.reviews.map(\.state), [.changesRequested, .commented])
+        expectEqual(changes.decisions.map(\.id.text), ["R_c1"])
+        expectEqual(
+            changes.reviews[0].author,
+            Author(login: "user-e", isBot: false, association: .member))
         #expect(Authors.isCopilot(changes.reviews[1].author))
         let thread = try #require(changes.threads.first)
         #expect(thread.id.text == "T_1" && thread.line == 42 && !thread.isResolved)
-        #expect(thread.reviewID?.text == "R_c2")
-        #expect(thread.comments.map(\.body) == ["Possible null here."])
-        #expect(changes.comments.map(\.body) == ["Thanks for the update."])
+        expectEqual(thread.reviewID?.text, "R_c2")
+        expectEqual(thread.comments.map(\.body), ["Possible null here."])
+        expectEqual(changes.comments.map(\.body), ["Thanks for the update."])
         // One failed check run, and the rollup is failed too.
         #expect(changes.failedChecks == 1 && changes.ci == .failing)
         #expect(changes.viewerPendingReviewID == nil)
 
         let approved = try pull(answer.mine, 31)
-        #expect(approved.viewerPendingReviewID?.text == "R_p1")
+        expectEqual(approved.viewerPendingReviewID?.text, "R_p1")
         #expect(approved.threads.first?.isResolved == true && approved.threads.first?.line == nil)
-        #expect(approved.failedChecks == 0)
+        expectEqual(approved.failedChecks, 0)
     }
 
     @Test func aCutListIsMarkedCut() throws {
@@ -164,7 +165,7 @@ struct PollAnswerTests {
         }
         let answer = try decoded(marked)
         #expect(answer.toReviewCut && !answer.mineCut)
-        #expect(answer.toReview.count == 3)
+        expectEqual(answer.toReview.count, 3)
     }
 
     @Test func aCutListOfOnePRIsMarkedOnThatPR() throws {
@@ -185,27 +186,27 @@ struct PollAnswerTests {
         }
         let answer = try decoded(partial)
         #expect(answer.toReview.count == 3 && answer.mine.count == 2)
-        #expect(answer.errors.count == 4)
-        #expect(answer.errors[0] == "Could not resolve a team.")
-        #expect(answer.errors[1] == "Second problem")
-        #expect(answer.errors[2] == "GitHub gave an error.")
-        #expect(answer.errors[3].count == 200)
+        expectEqual(answer.errors.count, 4)
+        expectEqual(answer.errors[0], "Could not resolve a team.")
+        expectEqual(answer.errors[1], "Second problem")
+        expectEqual(answer.errors[2], "GitHub gave an error.")
+        expectEqual(answer.errors[3].count, 200)
     }
 
     @Test func anAnswerWithNoDataFails() throws {
         let denied = Data(#"{"data":null,"errors":[{"message":"Bad credentials"}]}"#.utf8)
-        #expect(PollAnswer.decode(denied) == .failure(.refused("Bad credentials")))
+        expectEqual(PollAnswer.decode(denied), .failure(.refused("Bad credentials")))
 
         // A missing list next to errors is no usable data, even with a viewer.
         let noMine = Data(
             #"{"data":{"viewer":{"login":"a"},"toReview":{"nodes":[]}},"errors":[{}]}"#.utf8)
-        #expect(PollAnswer.decode(noMine) == .failure(.refused("GitHub gave an error.")))
+        expectEqual(PollAnswer.decode(noMine), .failure(.refused("GitHub gave an error.")))
 
-        #expect(PollAnswer.decode(Data("not json".utf8)) == .failure(.badAnswer))
-        #expect(PollAnswer.decode(Data()) == .failure(.badAnswer))
+        expectEqual(PollAnswer.decode(Data("not json".utf8)), .failure(.badAnswer))
+        expectEqual(PollAnswer.decode(Data()), .failure(.badAnswer))
         let noViewer = Data(#"{"data":{"toReview":{"nodes":[]}}}"#.utf8)
-        #expect(PollAnswer.decode(noViewer) == .failure(.badAnswer))
-        #expect(PollAnswer.decode(Data(#"{}"#.utf8)) == .failure(.badAnswer))
+        expectEqual(PollAnswer.decode(noViewer), .failure(.badAnswer))
+        expectEqual(PollAnswer.decode(Data(#"{}"#.utf8)), .failure(.badAnswer))
     }
 
     @Test func oneBadPullRequestIsDropped() throws {
@@ -220,9 +221,9 @@ struct PollAnswerTests {
             }
         }
         let answer = try decoded(broken)
-        #expect(answer.toReview.map(\.key.number) == [101])
-        #expect(answer.dropped == 4)
-        #expect(answer.mine.count == 2)
+        expectEqual(answer.toReview.map(\.key.number), [101])
+        expectEqual(answer.dropped, 4)
+        expectEqual(answer.mine.count, 2)
     }
 
     @Test func aTeamRequestIsToldApartFromADirectOne() throws {
@@ -239,12 +240,12 @@ struct PollAnswerTests {
     @Test func theRequestTimeIsTheNewestEventOrTheCreationTime() throws {
         let answer = try decoded(FixtureFiles.data("poll-basic"))
         // A direct request: the newer of the two events for the viewer.
-        #expect(try pull(answer.toReview, 101).requestedAt == time("2026-11-05T12:30:00Z"))
+        try expectEqual(pull(answer.toReview, 101).requestedAt, time("2026-11-05T12:30:00Z"))
         // A team request: the team event.
-        #expect(try pull(answer.toReview, 7).requestedAt == time("2026-11-04T08:00:00Z"))
+        try expectEqual(pull(answer.toReview, 7).requestedAt, time("2026-11-04T08:00:00Z"))
         // No event: the creation time.
         let none = try pull(answer.toReview, 102)
-        #expect(none.requestedAt == none.createdAt)
+        expectEqual(none.requestedAt, none.createdAt)
 
         // A newer team event does not move a direct request, and an event for another user
         // does not either.
@@ -265,7 +266,8 @@ struct PollAnswerTests {
                 search["nodes"] = nodes
             }
         }
-        #expect(try pull(decoded(later).toReview, 101).requestedAt == time("2026-11-05T12:30:00Z"))
+        try expectEqual(
+            pull(decoded(later).toReview, 101).requestedAt, time("2026-11-05T12:30:00Z"))
     }
 
     @Test func theViewerOpinionAndTheApprovalsOfOthersComeFromTheLatestReviews() throws {
@@ -290,10 +292,10 @@ struct PollAnswerTests {
         }
         let first = try pull(decoded(opinions).toReview, 101)
         let submitted = try time("2026-11-06T10:00:00Z")
-        #expect(
-            first.viewerReviews
-                == [ViewerOpinion(state: .approved, commit: "aaaa111", submittedAt: submitted)])
-        #expect(first.approvals == 2)
+        expectEqual(
+            first.viewerReviews,
+            [ViewerOpinion(state: .approved, commit: "aaaa111", submittedAt: submitted)])
+        expectEqual(first.approvals, 2)
         #expect(first.decisions.isEmpty)
     }
 
@@ -328,9 +330,9 @@ struct PollAnswerTests {
         let moved = try FixtureFiles.edited("poll-basic") { root in
             editPR(&root, list: "mine", number: 31) { $0["headRefOid"] = "dddd444" }
         }
-        #expect(try pull(decoded(moved).mine, 31).ci == .running)
+        try expectEqual(pull(decoded(moved).mine, 31).ci, .running)
         // The same result for the head itself is a pass.
-        #expect(try pull(decoded(FixtureFiles.data("poll-basic")).mine, 31).ci == .passed)
+        try expectEqual(pull(decoded(FixtureFiles.data("poll-basic")).mine, 31).ci, .passed)
     }
 
     @Test func aFailedRollupWithNoFailedCheckInThePageCountsOneFailedCheck() throws {
@@ -370,6 +372,7 @@ struct PollAnswerTests {
         #expect(comments.truncatedComments && !comments.truncatedReviews)
         let threads = try marked("reviewThreads", "hasPreviousPage")
         #expect(threads.truncatedThreads && !threads.truncatedComments)
+        #expect(threads.hasMoreThreads && !comments.hasMoreThreads)
     }
 
     // A thread that doesn't say whether it's resolved counts as neither resolved nor open.
@@ -403,13 +406,30 @@ struct PollAnswerTests {
             }
             return try decoded(data)
         }
-        #expect(try answer(more: true).gaps == PollAnswer.Gaps(mine: 50))
-        #expect(try answer(more: false).gaps == PollAnswer.Gaps())
+        try expectEqual(answer(more: true).gaps, PollAnswer.Gaps(mine: 50))
+        try expectEqual(answer(more: false).gaps, PollAnswer.Gaps())
         #expect(try answer(more: false, error: true).gaps.isUnread)
         #expect(PollAnswer(viewer: "user-v", dropped: 1).gaps.isUnread)
         #expect(PollAnswer(viewer: "user-v", reviewedErrors: ["No."]).gaps.isUnread)
         // The searches of what you've reviewed only refresh what Bifrost keeps.
-        #expect(PollAnswer(viewer: "user-v", reviewedCut: true, closedCut: true).gaps == .init())
+        expectEqual(PollAnswer(viewer: "user-v", reviewedCut: true, closedCut: true).gaps, .init())
+    }
+
+    // GitHub gives null for the checks both when there are none and when it couldn't get them, and
+    // only the error tells. One about another search says nothing about these.
+    @Test(arguments: [nil, "mine", "toReview", "reviewed", ""] as [String?])
+    func checksNextToAnErrorArentNoChecks(_ search: String?) throws {
+        let data = try FixtureFiles.edited("poll-basic") { root in
+            editPR(&root, list: "mine", number: 31) { node in
+                node["commits"] = ["nodes": [["commit": ["statusCheckRollup": NSNull()]]]]
+            }
+            guard let search else { return }
+            let path: [String: Any] = search.isEmpty ? [:] : ["path": [search, "nodes", 3]]
+            root["errors"] = [["message": "No."].merging(path) { $1 }]
+        }
+        let isAbout = search == "mine" || search == ""
+        let rollup = try pull(decoded(data).mine, 31).checks.rollup
+        expectEqual(rollup, isAbout ? .unread : .absent)
     }
 
     // A thread with 11 comments: the poll has the last 10, and the newest one is an answer to what
@@ -441,6 +461,8 @@ struct PollAnswerTests {
         var thread = try #require(pr.threads.first)
         #expect(thread.comments.count == 10 && thread.comments.last?.body == "Reply 11.")
         #expect(thread.commentsCut && thread.lacksFirst && thread.reviewID == nil)
+        // The list of conversations itself is whole.
+        #expect(pr.truncatedThreads && !pr.hasMoreThreads)
         // Bifrost answered after the tenth comment, so the eleventh makes it work again.
         var state = PRState()
         state.handled[thread.id] = Handled(
@@ -450,7 +472,7 @@ struct PollAnswerTests {
                 threads: [thread], reviews: [], comments: [], viewer: answer.viewer, state: state,
                 baseline: [], since: nil)
         }
-        #expect(open(state).work.map(\.id) == [thread.id])
+        expectEqual(open(state).work.map(\.id), [thread.id])
         // One that Bifrost doesn't know waits on the row, and starts nothing by itself.
         #expect(open(PRState()).older.map(\.id) == [thread.id] && open(PRState()).work.isEmpty)
         // You answered the tenth yourself before Bifrost got to it, so there's nothing left to do.
@@ -518,18 +540,18 @@ struct PollAnswerTests {
         let merge = [
             "mergeStateStatus",
             "baseRepository { viewerDefaultMergeMethod squashMergeAllowed mergeCommitAllowed "
-                + "rebaseMergeAllowed }",
+                + "rebaseMergeAllowed viewerPermission }",
         ]
         for part in merge {
             #expect(mine.contains(part) && !toReview.contains(part), "\(part)")
         }
-        // My PRs reads 50 checks, For review 20, and both read the same check fields.
-        #expect(mine.contains("contexts(first: 50)") && !mine.contains("contexts(first: 20)"))
+        // My PRs reads 100 checks, For review 20, and both read the same check fields.
+        #expect(mine.contains("contexts(first: 100)") && !mine.contains("contexts(first: 20)"))
         #expect(
-            toReview.contains("contexts(first: 20)") && !toReview.contains("contexts(first: 50)"))
+            toReview.contains("contexts(first: 20)") && !toReview.contains("contexts(first: 100)"))
         for part in [
             "name status conclusion databaseId detailsUrl", "startedAt",
-            "createdAt app { slug } workflowRun { databaseId createdAt }",
+            "createdAt app { slug }", "workflowRun { databaseId createdAt workflow { name } }",
             "... on StatusContext { context state targetUrl createdAt }",
         ] {
             #expect(mine.contains(part) && toReview.contains(part), "\(part)")
@@ -558,10 +580,10 @@ struct PollAnswerTests {
             "viewerDefaultMergeMethod", "squashMergeAllowed", "mergeCommitAllowed",
             "rebaseMergeAllowed", "startedAt", "potentialMergeCommit", "retarget",
             "BASE_REF_CHANGED_EVENT", "AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT",
-            "BaseRefChangedEvent",
-            "AutomaticBaseChangeSucceededEvent",
+            "BaseRefChangedEvent", "AutomaticBaseChangeSucceededEvent", "viewerPermission",
+            "workflow",
         ]
-        #expect(names(text) == earlier.union(added))
+        expectEqual(names(text), earlier.union(added))
         #expect(!toReview.contains("ReviewedFields on") && !mine.contains("ReviewedFields on"))
     }
 
@@ -569,23 +591,23 @@ struct PollAnswerTests {
         let answer = try decoded(FixtureFiles.data("poll-mine-health"))
         #expect(answer.faults.isEmpty && answer.dropped == 0)
         let pr = try pull(answer.mine, 55)
-        #expect(pr.mergeable == .conflicting)
-        #expect(pr.baseSHA == String(repeating: "b2", count: 20))
-        #expect(pr.headSHA == mineHead)
+        expectEqual(pr.mergeable, .conflicting)
+        expectEqual(pr.baseSHA, String(repeating: "b2", count: 20))
+        expectEqual(pr.headSHA, mineHead)
         let checks = pr.checks
         #expect(checks.onHead && !checks.cut)
-        #expect(checks.verdict == .failing(checks.failedJobs))
+        expectEqual(checks.verdict, .failing(checks.failedJobs))
         let build = HeadCheck(
             name: "build", outcome: .failed("FAILURE"),
             source: .actions(job: try #require(JobID(101)), run: try #require(RunID(9001))),
             url: URL(string: "https://github.com/owner-a/repo-a/actions/runs/9001/job/101"))
         // A cancelled job is a failed check, but no CI round acts on it.
-        #expect(checks.failedJobs == [build])
-        #expect(checks.jobKey == [try #require(JobID(101))])
+        expectEqual(checks.failedJobs, [build])
+        expectEqual(checks.jobKey, [try #require(JobID(101))])
         let order = ["lint", "build", "deploy", "Preview", "ci/legacy", "docs"]
-        #expect(checks.checks.map(\.name) == order)
-        #expect(checks.checks[0].outcome == .passed)
-        #expect(checks.checks[2].outcome == .failed("CANCELLED"))
+        expectEqual(checks.checks.map(\.name), order)
+        expectEqual(checks.checks[0].outcome, .passed)
+        expectEqual(checks.checks[2].outcome, .failed("CANCELLED"))
         // The rules of the failed count and of the CI state stay.
         #expect(pr.failedChecks == 4 && pr.ci == .failing)
     }
@@ -598,7 +620,18 @@ struct PollAnswerTests {
         let pr = try pull(answer.mine, 55)
         #expect(pr.mergeStatus == .dirty && !pr.isDraft)
         let settings = MergeSettings(allowed: [.merge, .squash], viewerDefault: .squash)
-        #expect(pr.mergeSettings == settings)
+        expectEqual(pr.mergeSettings, settings)
+        #expect(!pr.canWrite)
+        for (permission, canWrite) in [("WRITE", true), ("ADMIN", true), ("READ", false)] {
+            let data = try FixtureFiles.edited("poll-mine-health") { root in
+                editPR(&root, list: "mine", number: 55) { node in
+                    var repository = node["baseRepository"] as? [String: Any] ?? [:]
+                    repository["viewerPermission"] = permission
+                    node["baseRepository"] = repository
+                }
+            }
+            #expect(try pull(decoded(data).mine, 55).canWrite == canWrite, "\(permission)")
+        }
         let toReview = try pull(answer.toReview, 12)
         #expect(toReview.mergeStatus == nil && toReview.mergeSettings == nil)
         // A field that's missing or that Bifrost can't read is logged, and the PR stays with no
@@ -617,8 +650,9 @@ struct PollAnswerTests {
         let kept = try pull(bad.mine, 55)
         #expect(kept.title == "Move the parser" && kept.mergeable == .conflicting)
         #expect(kept.mergeStatus == nil && kept.mergeSettings == nil)
-        #expect(
-            bad.faults == [
+        expectEqual(
+            bad.faults,
+            [
                 .rebaseMergeAllowed, .squashMergeAllowed, .viewerDefaultMergeMethod,
                 .mergeStateStatus,
             ])
@@ -631,7 +665,7 @@ struct PollAnswerTests {
                 editPR(&root, list: "mine", number: 55) { $0["mergeStateStatus"] = status }
             }
             let answer = try decoded(data)
-            #expect(try pull(answer.mine, 55).mergeStatus?.rawValue == status)
+            try expectEqual(pull(answer.mine, 55).mergeStatus?.rawValue, status)
             #expect(answer.faults.isEmpty, "\(status)")
         }
     }
@@ -666,7 +700,7 @@ struct PollAnswerTests {
                 let pr = try pull(answer.mine, 55)
                 #expect(pr.mergeStatus == nil || pr.mergeSettings == nil, "\(field)")
                 #expect(pr.title == "Move the parser" && pr.mergeable == .conflicting)
-                #expect(answer.faults == faults, "\(field) \(missing)")
+                expectEqual(answer.faults, faults, "\(field) \(missing)")
             }
         }
         for value in [nil, NSNull()] as [Any?] {
@@ -677,8 +711,9 @@ struct PollAnswerTests {
             let pr = try pull(answer.mine, 55)
             #expect(pr.mergeSettings == nil && pr.mergeStatus == .dirty)
             #expect(pr.key.repo.name == "repo-a" && answer.dropped == 0)
-            #expect(
-                answer.faults == [
+            expectEqual(
+                answer.faults,
+                [
                     .mergeCommitAllowed, .rebaseMergeAllowed, .squashMergeAllowed,
                     .viewerDefaultMergeMethod,
                 ])
@@ -697,7 +732,7 @@ struct PollAnswerTests {
             let answer = try decoded(data)
             #expect(try pull(answer.mine, 55).isDraft)
             #expect(try !pull(answer.toReview, 12).isDraft)
-            #expect(answer.faults == [.isDraft])
+            expectEqual(answer.faults, [.isDraft])
         }
     }
 
@@ -711,8 +746,8 @@ struct PollAnswerTests {
         #expect(answer.faults.isEmpty)
         // A For review PR reads its checks too. A job that runs keeps the checks running.
         #expect(pr.checks.onHead && pr.checks.verdict == .running && pr.checks.failedJobs.isEmpty)
-        #expect(pr.checks.checks.map(\.outcome) == [.running])
-        #expect(pr.ci == .running)
+        expectEqual(pr.checks.checks.map(\.outcome), [.running])
+        expectEqual(pr.ci, .running)
     }
 
     // What GitHub says about its test merge, next to a head that passed. The row, the reason at
@@ -758,8 +793,8 @@ struct PollAnswerTests {
             let answer = try decoded(data)
             for pr in [try pull(answer.mine, 55), try pull(answer.toReview, 12)] {
                 #expect(pr.checks.testMerge == expected && pr.ci == ci, "\(index)")
-                #expect(pr.failedChecks == (ci == .failing ? 1 : 0), "\(index)")
-                #expect(pr.checks.verdict == .passed)
+                expectEqual(pr.failedChecks, (ci == .failing ? 1 : 0), "\(index)")
+                expectEqual(pr.checks.verdict, .passed)
             }
         }
     }
@@ -795,13 +830,36 @@ struct PollAnswerTests {
             }
         }
         let checks = try pull(decoded(data).mine, 55).checks
-        #expect(checks.targetChanged == (try time("2026-11-02T11:00:00Z")))
-        #expect(
-            checks.checks.map(\.began)
-                == [try time(first), try time(later), try time(first), try time(first)])
-        #expect(checks.beforeTarget.map(\.name) == ["again", "suite", "status"])
+        expectEqual(checks.targetChanged, (try time("2026-11-02T11:00:00Z")))
+        expectEqual(
+            checks.checks.map(\.began),
+            [try time(first), try time(later), try time(first), try time(first)])
+        expectEqual(checks.beforeTarget.map(\.name), ["again", "suite", "status"])
         let without = try pull(decoded(FixtureFiles.data("poll-mine-health")).mine, 55).checks
         #expect(without.targetChanged == nil && without.beforeTarget.isEmpty)
+    }
+
+    // Jobs with one name in two workflows are two checks. One that ran twice for its workflow, for
+    // the push and for the PR, is one.
+    @Test func aJobIsToldApartByItsWorkflow() throws {
+        let data = try FixtureFiles.edited("poll-mine-health") { root in
+            editChecks(&root, list: "mine", number: 55) { nodes in
+                nodes = [("CI", "test"), ("CI", "test"), ("Nightly", "test"), ("CI", "lint")]
+                    .map { workflow, name in
+                        var node = run(name, app: "github-actions", job: 104, run: 9)
+                        var suite = node["checkSuite"] as? [String: Any] ?? [:]
+                        suite["workflowRun"] = ["databaseId": 9, "workflow": ["name": workflow]]
+                        node["checkSuite"] = suite
+                        return node
+                    }
+            }
+        }
+        let checks = try pull(decoded(data).mine, 55).checks.checks
+        expectEqual(checks.map(\.workflow), ["CI", "CI", "Nightly", "CI"])
+        expectEqual(
+            checks.map { $0.name(among: checks) },
+            ["CI / test", "CI / test", "Nightly / test", "lint"])
+        expectEqual(checks[0].name(among: Array(checks.prefix(2))), "test")
     }
 
     @Test func aCheckOfAnotherAppOrAStatusIsNotAnActionsJob() throws {
@@ -814,16 +872,19 @@ struct PollAnswerTests {
         }
         let answer = try decoded(data)
         let checks = try pull(answer.mine, 55).checks
-        #expect(checks.jobKey == [try #require(JobID(101))])
-        #expect(checks.others.map(\.name) == ["Preview", "ci/legacy", "no-run", "no-job", "other"])
-        #expect(checks.others.map(\.source) == [
-            .app("preview-app"), .status, .app("github-actions"), .app("github-actions"),
-            .app("other-ci"),
-        ])
-        #expect(checks.others[0].url?.absoluteString == "https://preview.example.com/builds/5005")
-        #expect(checks.others[1].url?.absoluteString == "https://ci.example.com/jobs/77")
+        expectEqual(checks.jobKey, [try #require(JobID(101))])
+        expectEqual(
+            checks.others.map(\.name), ["Preview", "ci/legacy", "no-run", "no-job", "other"])
+        expectEqual(
+            checks.others.map(\.source),
+            [
+                .app("preview-app"), .status, .app("github-actions"), .app("github-actions"),
+                .app("other-ci"),
+            ])
+        expectEqual(checks.others[0].url?.absoluteString, "https://preview.example.com/builds/5005")
+        expectEqual(checks.others[1].url?.absoluteString, "https://ci.example.com/jobs/77")
         // A job of GitHub Actions without its IDs is logged.
-        #expect(answer.faults == [.runID, .jobID])
+        expectEqual(answer.faults, [.runID, .jobID])
     }
 
     // A skipped or neutral check only has another word beside it. It passes, and approving is as
@@ -845,8 +906,8 @@ struct PollAnswerTests {
             }
         }
         var checks = try pull(decoded(data).mine, 55).checks
-        #expect(checks.checks.map(\.outcome) == [.passed])
-        #expect(checks.checks.map(\.passedAs) == [passedAs])
+        expectEqual(checks.checks.map(\.outcome), [.passed])
+        expectEqual(checks.checks.map(\.passedAs), [passedAs])
         #expect(checks.verdict == .passed && checks.failedJobs.isEmpty)
         // This answer is about the head's own checks and has none of the test merge.
         checks.testMerge = .none
@@ -885,9 +946,10 @@ struct PollAnswerTests {
         #expect(checks.checks.count == 6 && checks.cut && checks.verdict == .unread)
         #expect(checks.checks[0].outcome == .running && checks.checks[4].outcome == .running)
         #expect(checks.failedJobs.isEmpty && checks.checks[1].url == nil)
-        #expect(checks.checks[1].source == .app("github-actions"))
-        #expect(
-            answer.faults == [
+        expectEqual(checks.checks[1].source, .app("github-actions"))
+        expectEqual(
+            answer.faults,
+            [
                 .jobID, .checkRunStatus, .statusState, .baseRefOid, .checkNode, .mergeable,
             ])
     }
@@ -907,8 +969,8 @@ struct PollAnswerTests {
         let answer = try decoded(data)
         let pr = try pull(answer.mine, 55)
         #expect(pr.checks.checks.isEmpty && pr.checks.cut && pr.checks.verdict == .unread)
-        #expect(pr.failedChecks == 1)
-        #expect(answer.faults == [.contexts])
+        expectEqual(pr.failedChecks, 1)
+        expectEqual(answer.faults, [.contexts])
 
         // A rollup GitHub left out gives an empty list, never a pass and never no checks.
         let none = try FixtureFiles.edited("poll-mine-health") { root in
@@ -917,8 +979,8 @@ struct PollAnswerTests {
             }
         }
         let bare = try pull(decoded(none).mine, 55)
-        #expect(bare.checks == HeadChecks(checks: [], cut: false, onHead: true))
-        #expect(bare.checks.verdict == .unread)
+        expectEqual(bare.checks, HeadChecks(checks: [], cut: false, onHead: true))
+        expectEqual(bare.checks.verdict, .unread)
     }
 
     @Test func aJobIDAboveThe32BitRangeKeepsItsValue() throws {
@@ -940,7 +1002,7 @@ struct PollAnswerTests {
         let checks = try pull(answer.mine, 55).checks
         let failed = try #require(checks.failedJobs.first)
         let ids = (job: try #require(JobID(job)), run: try #require(RunID(run)))
-        #expect(failed.source == .actions(job: ids.job, run: ids.run))
+        expectEqual(failed.source, .actions(job: ids.job, run: ids.run))
         #expect(failed.job?.value == 135_562_930_272 && checks.jobKey.count == 1)
         #expect(answer.faults.isEmpty)
 
@@ -956,7 +1018,7 @@ struct PollAnswerTests {
         let build = try #require(try pull(bare.mine, 55).checks.checks.first { $0.name == "build" })
         #expect(build.source == .app("github-actions") && build.url != nil)
         #expect(try pull(bare.mine, 55).checks.failedJobs.isEmpty)
-        #expect(bare.faults == [.jobID])
+        expectEqual(bare.faults, [.jobID])
     }
 
     @Test func aCheckListWithNoNodesIsUnknownNotEmpty() throws {
@@ -974,7 +1036,7 @@ struct PollAnswerTests {
             let pr = try pull(answer.mine, 55)
             #expect(pr.checks.checks.isEmpty && pr.checks.cut && pr.checks.verdict == .unread)
             #expect(pr.checks.failedJobs.isEmpty && pr.truncatedChecks)
-            #expect(answer.faults == [.contextsNodes])
+            expectEqual(answer.faults, [.contextsNodes])
             // The rollup state still counts one failed check.
             #expect(pr.failedChecks == 1 && pr.ci == .failing)
         }
@@ -985,7 +1047,7 @@ struct PollAnswerTests {
         ] {
             let checks = try pull(answer.mine, 55).checks
             #expect(checks.checks.count == 6 && checks.cut && checks.verdict == .unread)
-            #expect(answer.faults == [.contextsPageInfo])
+            expectEqual(answer.faults, [.contextsPageInfo])
         }
     }
 
@@ -996,7 +1058,7 @@ struct PollAnswerTests {
         let answer = try decoded(data)
         let pr = try pull(answer.mine, 55)
         #expect(pr.checks.checks.isEmpty && pr.checks.cut && pr.checks.verdict == .unread)
-        #expect(answer.faults == [.rollup])
+        expectEqual(answer.faults, [.rollup])
         // A null rollup is a head with no checks, with no fault.
         let none = try FixtureFiles.edited("poll-mine-health") { root in
             editCommit(&root, list: "mine", number: 55) { $0["statusCheckRollup"] = NSNull() }
@@ -1011,13 +1073,13 @@ struct PollAnswerTests {
         }
         let empty = try decoded(noNodes)
         #expect(empty.mineCut && empty.mine.isEmpty && !empty.toReviewCut)
-        #expect(lists(empty) == [.mine])
+        expectEqual(lists(empty), [.mine])
         let noInfo = try FixtureFiles.edited("poll-basic") { root in
             edit(&root, list: "toReview") { $0["pageInfo"] = nil }
         }
         let full = try decoded(noInfo)
         #expect(full.toReviewCut && full.toReview.count == 3 && !full.mineCut)
-        #expect(lists(full) == [.toReview])
+        expectEqual(lists(full), [.toReview])
     }
 
     @Test func aConversationListWithNoNodesIsMarkedCut() throws {
@@ -1032,7 +1094,7 @@ struct PollAnswerTests {
         let pr = try pull(answer.mine, 31)
         #expect(pr.truncatedThreads && pr.truncatedComments && pr.truncatedReviews)
         #expect(pr.threads.isEmpty && pr.comments.isEmpty)
-        #expect(lists(answer) == [.comments, .threads, .reviews])
+        expectEqual(lists(answer), [.comments, .threads, .reviews])
         // A For review PR asks for the latest opinions, and a thread for its comments.
         let opinions = try FixtureFiles.edited("poll-basic") { root in
             editPR(&root, list: "toReview", number: 7) { $0["latestOpinionatedReviews"] = nil }
@@ -1047,7 +1109,7 @@ struct PollAnswerTests {
         let other = try decoded(opinions)
         #expect(try pull(other.toReview, 7).truncatedReviews)
         #expect(try pull(other.mine, 90).truncatedThreads)
-        #expect(lists(other) == [.opinions, .threadComments])
+        expectEqual(lists(other), [.opinions, .threadComments])
         // A For review PR does not ask for the conversation, so it is not cut for it.
         let toReview = try pull(decoded(FixtureFiles.data("poll-mine-health")).toReview, 12)
         #expect(!toReview.truncatedThreads && !toReview.truncatedComments)
@@ -1066,15 +1128,15 @@ struct PollAnswerTests {
             }
         }
         let answer = try decoded(data)
-        #expect(answer.faults == [.baseRefName, .commit, .headRefName, .headRefOid])
+        expectEqual(answer.faults, [.baseRefName, .commit, .headRefName, .headRefOid])
         #expect(try !pull(answer.toReview, 12).checks.onHead)
         // A commit with no ID is logged too.
         let noID = try FixtureFiles.edited("poll-mine-health") { root in
             editCommit(&root, list: "mine", number: 55) { $0["oid"] = nil }
         }
         let other = try decoded(noID)
-        #expect(other.faults == [.commitOid])
-        #expect(try pull(other.mine, 55).checks.verdict == .unread)
+        expectEqual(other.faults, [.commitOid])
+        try expectEqual(pull(other.mine, 55).checks.verdict, .unread)
     }
 
     @Test func aSlugOfTheWrongTypeIsLogged() throws {
@@ -1088,7 +1150,7 @@ struct PollAnswerTests {
         let answer = try decoded(data)
         let checks = try pull(answer.mine, 55).checks
         #expect(checks.failedJobs.isEmpty && checks.others.first?.source == .app(""))
-        #expect(answer.faults == [.appSlug])
+        expectEqual(answer.faults, [.appSlug])
     }
 
     // The PRs you've reviewed, with Fixtures/poll-reviewed.json: 301 to 306 are open and 307 and
@@ -1098,8 +1160,8 @@ struct PollAnswerTests {
         let query = PollQuery.query
         let reviewed = "is:pr is:open reviewed-by:@me -author:@me archived:false sort:updated-desc"
         let closed = "is:pr is:closed reviewed-by:@me -author:@me archived:false sort:updated-desc"
-        #expect(query.variables["reviewed"] == .string(reviewed))
-        #expect(query.variables["closed"] == .string(closed))
+        expectEqual(query.variables["reviewed"], .string(reviewed))
+        expectEqual(query.variables["closed"], .string(closed))
         #expect(PollQuery.reviewedSearch == reviewed && PollQuery.closedSearch == closed)
         // Both searches read the same fields, and the closed one reads fewer PRs.
         for part in [
@@ -1113,15 +1175,15 @@ struct PollAnswerTests {
         ] {
             #expect(query.text.contains(part), "\(part)")
         }
-        #expect(query.text.components(separatedBy: "...ReviewedFields").count == 3)
+        expectEqual(query.text.components(separatedBy: "...ReviewedFields").count, 3)
         #expect(!query.text.contains("reviewed-by"))
     }
 
     @Test func theReviewedAnswerGivesTheOpenAndTheClosedPRs() throws {
         let answer = try decoded(FixtureFiles.data("poll-reviewed"))
-        #expect(answer.viewer == "viewer-a")
-        #expect(answer.reviewed.map(\.key.number) == [301, 306, 304, 303, 305, 302])
-        #expect(answer.closed.map(\.key.number) == [308, 307])
+        expectEqual(answer.viewer, "viewer-a")
+        expectEqual(answer.reviewed.map(\.key.number), [301, 306, 304, 303, 305, 302])
+        expectEqual(answer.closed.map(\.key.number), [308, 307])
         #expect(answer.toReview.map(\.key.number) == [306] && answer.mine.isEmpty)
         #expect(!answer.reviewedCut && !answer.closedCut && !answer.toReviewCut)
         #expect(answer.faults.isEmpty && answer.dropped == 0 && answer.errors.isEmpty)
@@ -1136,15 +1198,15 @@ struct PollAnswerTests {
     @Test func aReviewedPRCarriesYourVerdictAndTheCommitsSince() throws {
         let answer = try decoded(FixtureFiles.data("poll-reviewed"))
         let pr = try reviewed(answer.reviewed, 301)
-        #expect(pr.key.text == "owner-a/repo-d#301")
+        expectEqual(pr.key.text, "owner-a/repo-d#301")
         #expect(pr.title == "Add a retry to the upload" && pr.author == "author-b")
-        #expect(try pr.updatedAt == time("2026-12-06T08:00:00Z"))
+        try expectEqual(pr.updatedAt, time("2026-12-06T08:00:00Z"))
         #expect(pr.closure == nil && pr.closedAt == nil)
         // Another reviewer's newer comment isn't yours.
         let approval = YourReview(
             verdict: .approve, at: try time("2026-12-01T10:00:00Z"), commit: oid(301, 2))
-        #expect(pr.yours == approval)
-        #expect(pr.since == .count(2))
+        expectEqual(pr.yours, approval)
+        expectEqual(pr.since, .count(2))
         // A change request, with one commit pushed after it.
         let asked = try reviewed(answer.reviewed, 306)
         #expect(asked.yours?.verdict == .requestChanges && asked.since == .count(1))
@@ -1165,9 +1227,9 @@ struct PollAnswerTests {
         let answer = try decoded(data)
         let target = PRTarget(
             name: try #require(BranchName("main")), tip: try #require(CommitID(tip)))
-        #expect(try reviewed(answer.reviewed, 301).target == target)
+        try expectEqual(reviewed(answer.reviewed, 301).target, target)
         #expect(try reviewed(answer.reviewed, 304).target == nil)
-        #expect(answer.toReview.first?.target == target)
+        expectEqual(answer.toReview.first?.target, target)
         #expect(answer.faults.isEmpty)
     }
 
@@ -1176,7 +1238,7 @@ struct PollAnswerTests {
         // The verdict is the approval, and the time and commit are the comment's, on the head.
         let review = YourReview(
             verdict: .approve, at: try time("2026-12-04T15:00:00Z"), commit: oid(304, 2))
-        #expect(pr.yours == review)
+        expectEqual(pr.yours, review)
         #expect(pr.since == .none)
     }
 
@@ -1185,7 +1247,7 @@ struct PollAnswerTests {
         // Another reviewer's approval doesn't make it yours.
         let review = YourReview(
             verdict: .comment, at: try time("2026-12-03T11:00:00Z"), commit: oid(303, 1))
-        #expect(pr.yours == review)
+        expectEqual(pr.yours, review)
         #expect(pr.since == .none)
         // A pending review isn't submitted, so with only that there's no review of yours.
         let pending = try FixtureFiles.edited("poll-reviewed") { root in
@@ -1209,8 +1271,8 @@ struct PollAnswerTests {
         let review = YourReview(
             verdict: .comment, at: try time("2026-12-02T12:00:00Z"), commit: oid(305, 1),
             isDismissed: true)
-        #expect(pr.yours == review)
-        #expect(pr.since == .count(1))
+        expectEqual(pr.yours, review)
+        expectEqual(pr.since, .count(1))
         // Your next approval stands again, and a comment after the dismissal changes nothing.
         func yours(_ next: ReviewState) throws -> YourReview? {
             YourReview([
@@ -1238,8 +1300,8 @@ struct PollAnswerTests {
             editPR(&root, list: "reviewed", number: 305) { $0["recentCommits"] = NSNull() }
         }
         let answer = try decoded(busy)
-        #expect(try reviewed(answer.reviewed, 301).since == .unknown)
-        #expect(try reviewed(answer.reviewed, 305).since == .unknown)
+        try expectEqual(reviewed(answer.reviewed, 301).since, .unknown)
+        try expectEqual(reviewed(answer.reviewed, 305).since, .unknown)
         // A review on the head needs no list.
         let onHead = try FixtureFiles.edited("poll-reviewed") { root in
             editPR(&root, list: "reviewed", number: 304) { $0["recentCommits"] = NSNull() }
@@ -1260,7 +1322,7 @@ struct PollAnswerTests {
             editPR(&root, list: "closed", number: 307) { $0["closedAt"] = "2026-12-05T17:00:00Z" }
         }
         let mergedAt = try time("2026-12-05T16:00:00Z")
-        #expect(try reviewed(decoded(later).closed, 307).closedAt == mergedAt)
+        try expectEqual(reviewed(decoded(later).closed, 307).closedAt, mergedAt)
         // An open PR has neither.
         #expect(answer.reviewed.allSatisfy { $0.closure == nil && $0.closedAt == nil })
     }
@@ -1271,8 +1333,8 @@ struct PollAnswerTests {
         missing["errors"] = [["message": "Something went wrong."]]
         let answer = try decoded(JSONSerialization.data(withJSONObject: missing))
         #expect(answer.reviewed.isEmpty && answer.reviewedCut)
-        #expect(answer.faults == [.reviewed])
-        #expect(answer.errors == ["Something went wrong."])
+        expectEqual(answer.faults, [.reviewed])
+        expectEqual(answer.errors, ["Something went wrong."])
         #expect(answer.toReview.count == 1 && answer.closed.count == 2)
         #expect(!answer.toReviewCut && !answer.mineCut && !answer.closedCut)
         // A closed search of the wrong type reads the same way.
@@ -1284,7 +1346,7 @@ struct PollAnswerTests {
             JSONSerialization.jsonObject(with: withSearch("mine", nil)) as? [String: Any])
         noMine["errors"] = [["message": "Something went wrong."]]
         let refused = PollAnswer.decode(try JSONSerialization.data(withJSONObject: noMine))
-        #expect(refused == .failure(.refused("Something went wrong.")))
+        expectEqual(refused, .failure(.refused("Something went wrong.")))
     }
 
     @Test func anUnreadLatestReviewsListKeepsTheVerdict() throws {
@@ -1293,13 +1355,13 @@ struct PollAnswerTests {
             editPR(&root, list: "reviewed", number: 303) { $0["latestReviews"] = ["nodes": 5] }
         }
         let answer = try decoded(data)
-        #expect(answer.faults == [.latestReviews])
+        expectEqual(answer.faults, [.latestReviews])
         // The approval stays, from the opinions alone, and the commits since count from it.
         let approved = try reviewed(answer.reviewed, 304)
         let approval = YourReview(
             verdict: .approve, at: try time("2026-12-01T08:00:00Z"), commit: oid(304, 1))
-        #expect(approved.yours == approval)
-        #expect(approved.since == .count(1))
+        expectEqual(approved.yours, approval)
+        expectEqual(approved.since, .count(1))
         // A comment-only review is only in that list, so the PR has no review of yours.
         let commented = try reviewed(answer.reviewed, 303)
         #expect(commented.yours == nil && commented.since == .none)
@@ -1308,8 +1370,8 @@ struct PollAnswerTests {
             editPR(&root, list: "reviewed", number: 301) { $0["latestOpinionatedReviews"] = nil }
         }
         let other = try decoded(noOpinions)
-        #expect(other.faults == [.opinions])
-        #expect(try reviewed(other.reviewed, 301).yours?.verdict == .approve)
+        expectEqual(other.faults, [.opinions])
+        try expectEqual(reviewed(other.reviewed, 301).yours?.verdict, .approve)
     }
 
     @Test func aClosedPRThatIsNeitherMergedNorClosedIsLeftOut() throws {
@@ -1317,14 +1379,14 @@ struct PollAnswerTests {
             editPR(&root, list: "closed", number: 308) { $0["state"] = "OPEN" }
         }
         let answer = try decoded(data)
-        #expect(answer.closed.map(\.key.number) == [307])
+        expectEqual(answer.closed.map(\.key.number), [307])
         #expect(answer.faults == [.state] && answer.dropped == 1)
         // An open PR has no closure and that's fine in the reviewed search.
-        #expect(answer.reviewed.count == 6)
+        expectEqual(answer.reviewed.count, 6)
     }
 
     // An error inside a new search goes in reviewedErrors, so the poll still treats For review
-    // and My PRs as whole and drops a request that left them.
+    // and My PRs as whole, and drops a request that they've left out for a day.
     @Test func anErrorOnTheReviewedSearchLeavesTheOldListsWhole() throws {
         var root = try #require(
             JSONSerialization.jsonObject(with: withSearch("reviewed", nil)) as? [String: Any])
@@ -1334,7 +1396,8 @@ struct PollAnswerTests {
         ]
         let answer = try decoded(JSONSerialization.data(withJSONObject: root))
         #expect(answer.errors.isEmpty)
-        #expect(answer.reviewedErrors == ["The reviewed search timed out.", "A closed PR failed."])
+        expectEqual(
+            answer.reviewedErrors, ["The reviewed search timed out.", "A closed PR failed."])
         #expect(answer.reviewed.isEmpty && answer.reviewedCut && answer.faults == [.reviewed])
 
         var state = ReviewsState()
@@ -1342,9 +1405,13 @@ struct PollAnswerTests {
         let gone = try #require(PRKey(text: "owner-a/repo-d#399"))
         let seen = RequestMark(firstSeen: try time("2026-12-02T00:00:00Z"), baseline: true)
         state.requests[gone] = seen
-        state.recordPoll(answer, now: try time("2026-12-07T12:00:00Z"))
+        // The time counts from here, which an answer with holes in it doesn't start.
+        let missed = try time("2026-12-07T12:00:00Z")
+        state.recordPoll(answer, now: missed)
+        expectEqual(state.requests[gone]?.missingSince, missed)
+        state.recordPoll(answer, now: try time("2026-12-08T12:00:00Z"))
         #expect(state.requests[gone] == nil)
-        #expect(state.requests.keys.map(\.number) == [306])
+        expectEqual(state.requests.keys.map(\.number), [306])
 
         // An error on an old search, with no path or with a path Bifrost can't read still counts.
         root["errors"] = [
@@ -1354,8 +1421,9 @@ struct PollAnswerTests {
             ["message": "A numbered path.", "path": [0, "reviewed"]],
         ]
         let old = try decoded(JSONSerialization.data(withJSONObject: root))
-        #expect(
-            old.errors == [
+        expectEqual(
+            old.errors,
+            [
                 "A To review PR failed.", "Something went wrong.", "An odd path.",
                 "A numbered path.",
             ])
@@ -1364,7 +1432,7 @@ struct PollAnswerTests {
         kept.turnedOnAt = try time("2026-12-01T00:00:00Z")
         kept.requests[gone] = seen
         kept.recordPoll(old, now: try time("2026-12-07T12:00:00Z"))
-        #expect(kept.requests[gone] != nil)
+        expectEqual(kept.requests[gone], seen)
         // An answer refused for a missing list still names the first error, wherever it is.
         var noMine = root
         var body = noMine["data"] as? [String: Any] ?? [:]
@@ -1372,7 +1440,7 @@ struct PollAnswerTests {
         noMine["data"] = body
         noMine["errors"] = [["message": "The reviewed search failed.", "path": ["reviewed"]]]
         let refused = PollAnswer.decode(try JSONSerialization.data(withJSONObject: noMine))
-        #expect(refused == .failure(.refused("The reviewed search failed.")))
+        expectEqual(refused, .failure(.refused("The reviewed search failed.")))
     }
 
     @Test func theExistingFixturesGainNoFaults() throws {

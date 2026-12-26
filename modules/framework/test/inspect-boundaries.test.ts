@@ -16,7 +16,7 @@ const repo = join(import.meta.dirname, '..', '..', '..')
 const flat = (text: string) => text.replace(/\s+/g, ' ')
 const knowledge = shippedKnowledge()
 
-test('theFiveBoundariesAreThere', () => {
+test('theSevenBoundariesAreThere', () => {
   assert.deepEqual(
     boundaries.map(each => each.id),
     [
@@ -24,6 +24,8 @@ test('theFiveBoundariesAreThere', () => {
       'boundary.slack-post',
       'boundary.slack-direct-messages',
       'boundary.network',
+      'boundary.session-control',
+      'boundary.clipboard',
       'boundary.closed-panels',
     ],
   )

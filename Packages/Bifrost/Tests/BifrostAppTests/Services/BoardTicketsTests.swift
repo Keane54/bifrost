@@ -1,7 +1,6 @@
 import BifrostDailyUpdate
 import BifrostFoundation
 import BifrostReviews
-import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Synchronization
@@ -74,7 +73,7 @@ struct BoardTicketsTests {
         let f = try BoardFixture()
         defer { f.end() }
         #expect(f.board.canEdit(.criteria))
-        #expect(f.board.name == "board")
+        expectEqual(f.board.name, "board")
         #expect(!f.board.canEdit(.description) && !f.board.canEdit(.title))
         // A tool for a field that isn't ticked doesn't count.
         f.settings.ticketEdits.tools[.title] = "mcp__board__work_items_update"
@@ -102,9 +101,9 @@ struct BoardTicketsTests {
     }
 
     @Test func eachFieldMapsToItsBoardField() {
-        #expect(TicketField.allCases.map(BoardTickets.boardField) == BoardField.allCases)
+        expectEqual(TicketField.allCases.map(BoardTickets.boardField), BoardField.allCases)
         for field in TicketField.allCases {
-            #expect(BoardTickets.boardField(field).rawValue == field.rawValue)
+            expectEqual(BoardTickets.boardField(field).rawValue, field.rawValue)
         }
     }
 
@@ -121,13 +120,14 @@ struct BoardTicketsTests {
         let texts = await f.board.prepare(
             f.pr, key: "PTF-0808", field: .criteria,
             change: "Leave Dependabot PRs out of the rule.")
-        #expect(texts == .failed)
+        expectEqual(texts, .failed)
         let write = await f.board.apply(
             f.pr, key: "PTF-0808", field: .description, expected: "Given a PR", new: "Given a PR.")
         #expect(write == nil)
         let about = LogSubject.pr("owner-a/repo-a#7")
-        #expect(
-            f.records.values == [
+        expectEqual(
+            f.records.values,
+            [
                 LogRecord(
                     LogTask(.github, "Reading PTF-0808's acceptance criteria", about: about),
                     fault: nil,
@@ -154,9 +154,10 @@ struct BoardTicketsTests {
         let about = LogSubject.pr("owner-a/repo-a#7")
         let updating = LogTask(.github, "Updating PTF-0808's title", about: about)
         let checking = LogTask(.github, "Checking PTF-0808's new title", about: about)
-        #expect(f.board.told(.unchecked, key: "PTF-0808", field: .title, f.pr) == .doubtful)
-        #expect(
-            f.records.values == [
+        expectEqual(f.board.told(.unchecked, key: "PTF-0808", field: .title, f.pr), .doubtful)
+        expectEqual(
+            f.records.values,
+            [
                 LogRecord(
                     checking, .warning, fault: nil,
                     "PTF-0808 may have been edited, but Bifrost couldn't confirm the text.",
@@ -165,10 +166,10 @@ struct BoardTicketsTests {
                         + "resolve on its card.")
             ])
         #expect(f.worked.values.isEmpty)
-        #expect(f.board.told(.changed, key: "PTF-0808", field: .title, f.pr) == .changed)
-        #expect(f.worked.values == [updating])
-        #expect(f.board.told(.written, key: "PTF-0808", field: .title, f.pr) == .written)
-        #expect(f.worked.values == [updating, updating, checking])
+        expectEqual(f.board.told(.changed, key: "PTF-0808", field: .title, f.pr), .changed)
+        expectEqual(f.worked.values, [updating])
+        expectEqual(f.board.told(.written, key: "PTF-0808", field: .title, f.pr), .written)
+        expectEqual(f.worked.values, [updating, updating, checking])
     }
 
     // A Claude Code that's too old, or one slow version check, says nothing about the ticket. The
@@ -186,16 +187,16 @@ struct BoardTicketsTests {
         ]
         for (text, version) in cases {
             f.version.text.withLock { $0 = text }
-            for _ in 1...2 { #expect(await prepare() == .later) }
+            for _ in 1...2 { await expectEqual(prepare(), .later) }
             let last = f.records.values.suffix(2)
             #expect(last.first == last.last && last.last?.severity == .warning)
-            #expect(last.last?.why == TicketJobFailure.claudeTooOld(version).message)
+            expectEqual(last.last?.why, TicketJobFailure.claudeTooOld(version).message)
         }
-        #expect(f.records.values.count == 4)
+        expectEqual(f.records.values.count, 4)
         // The right version gets the job past the check. The probe has no claude to run here.
         f.version.text.withLock { $0 = "2.1.299 (Claude Code)" }
-        #expect(await prepare() == .failed)
-        #expect(f.records.values.count == 5)
+        await expectEqual(prepare(), .failed)
+        expectEqual(f.records.values.count, 5)
     }
 
     // The board says why it can't read, for the cards, from the last version check.
@@ -211,7 +212,7 @@ struct BoardTicketsTests {
             f.version.text.withLock { $0 = text }
             _ = await f.board.prepare(
                 f.pr, key: "PTF-0808", field: .criteria, change: "Leave bots out.")
-            #expect(f.board.wait == wait, "\(text)")
+            expectEqual(f.board.wait, wait, "\(text)")
         }
     }
 
@@ -226,13 +227,13 @@ struct BoardTicketsTests {
                 f.pr, key: "PTF-0808", field: .criteria, change: "Leave bots out of the rule.")
         }
         f.settings.ticketEdits.fields.remove(.criteria)
-        #expect(await prepare() == .failed)
+        await expectEqual(prepare(), .failed)
         f.settings = boardSettings()
         f.settings.ticketEdits.tools[.criteria] = nil
-        #expect(await prepare() == .failed)
+        await expectEqual(prepare(), .failed)
         f.settings = boardSettings()
         f.settings.source = DailySource()
-        #expect(await prepare() == .failed)
+        await expectEqual(prepare(), .failed)
         #expect(f.records.values.isEmpty && f.claude.commands.isEmpty)
     }
 }

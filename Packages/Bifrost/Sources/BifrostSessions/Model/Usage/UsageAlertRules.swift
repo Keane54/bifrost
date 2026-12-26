@@ -100,11 +100,12 @@ package enum UsageAlertRules {
     // is bad: it would stop each notification of its limit until that time.
     package static let maxKeptAhead = Duration.seconds(691_200)
 
-    // True when the reset time is more than samePeriod after the kept reset time, or when no
-    // period notified.
+    // True when the reset time is more than samePeriod away from the kept reset time, or when no
+    // period notified. An earlier one belongs to another account or plan.
     package static func isNewPeriod(_ resetsAt: Int, kept: Int?) -> Bool {
         guard let kept else { return true }
-        return .milliseconds(resetsAt) > .milliseconds(kept) + samePeriod
+        let (reset, last) = (Duration.milliseconds(resetsAt), Duration.milliseconds(kept))
+        return max(reset, last) - min(reset, last) > samePeriod
     }
 
     // The limits that must notify now: the rounded percent is 90 or more, the reset time is
@@ -163,9 +164,9 @@ package enum UsageAlertRules {
         switch extraUsage {
         case true?:
             return (
-                title: "Warning: extra usage is on",
-                body: "Your \(name) is at \(percent)%. After 100%, Claude Code spends your extra "
-                    + "usage credits, which costs real money. It resets at \(clock).")
+                title: "Extra usage is on",
+                body: "\(name) at \(percent)%. After 100%, extra usage costs real money. Resets at "
+                    + "\(clock).")
         case false?:
             return (
                 title: "\(name) at \(percent)%",
@@ -173,8 +174,8 @@ package enum UsageAlertRules {
         case nil:
             return (
                 title: "\(name) at \(percent)%",
-                body: "After 100%, Claude Code stops, or spends your extra usage credits if extra "
-                    + "usage is on. The limit resets at \(clock).")
+                body: "After 100%, sessions stop, or cost real money if extra usage is on. Resets "
+                    + "at \(clock).")
         }
     }
 

@@ -16,6 +16,6 @@ package struct ComparisonShown: Sendable, Equatable {
             drawn.scope == .all || drawn.target == .same
         else { return nil }
         bases = drawn.bases
-        notRead = drawn.unread.subtracting(opened).sorted()
+        notRead = drawn.notShown.subtracting(opened).sorted()
     }
 }

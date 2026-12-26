@@ -5,6 +5,7 @@
 // runner links (ActionRunner.attach).
 import AppKit
 import BifrostLayout
+import BifrostLook
 import BifrostSessions
 
 @MainActor

@@ -25,7 +25,7 @@ struct KeyMapSettingsTests {
         for value in bad {
             let keys = decodedSettings(value).keys
             #expect(KeyChanges(stored: keys).isEmpty, "\(String(describing: value))")
-            #expect(KeyMap(stored: keys) == .defaults)
+            expectEqual(KeyMap(stored: keys), .defaults)
         }
         #expect(KeyChanges(stored: Settings().keys).isEmpty)
     }
@@ -34,8 +34,8 @@ struct KeyMapSettingsTests {
     func appsChoicesFontAndKeys() {
         let keys: JSONValue = ["nope:mod": "Mod+J", "open:key": "K"]
         let parsed = decodedSettings(stored(["keys": keys, "pollSeconds": 10]))
-        #expect(KeyChanges(stored: parsed.keys) == keyChanges(["open:key": "K"]))
-        #expect(KeyMap(stored: parsed.keys)[keySlot("open:key")] == .chord(chord("K")))
+        expectEqual(KeyChanges(stored: parsed.keys), keyChanges(["open:key": "K"]))
+        expectEqual(KeyMap(stored: parsed.keys)[keySlot("open:key")], .chord(chord("K")))
         #expect(KeySlot("nope:mod") == nil)
     }
 
@@ -44,8 +44,8 @@ struct KeyMapSettingsTests {
         let keys: JSONValue = ["nope:mod": "Mod+J", "open:mod": "Mod+K"]
         let parsed = decodedSettings(
             stored(["keys": keys, "rowFlash": false, "pollSeconds": 0, "theme": "light"]))
-        #expect(KeyChanges(stored: parsed.keys) == keyChanges(["open:mod": "Mod+K"]))
-        #expect(KeyMap(stored: parsed.keys)[keySlot("open:mod")] == .chord(chord("Mod+K")))
+        expectEqual(KeyChanges(stored: parsed.keys), keyChanges(["open:mod": "Mod+K"]))
+        expectEqual(KeyMap(stored: parsed.keys)[keySlot("open:mod")], .chord(chord("Mod+K")))
     }
 
     // The settings keep the raw value, so an entry of a later version (an unknown slot, or a key
@@ -55,10 +55,10 @@ struct KeyMapSettingsTests {
             "future:mod": "Mod+J", "open:mod": "cmd+k", "stop:mod": .null, "rename:key": 5,
         ]
         let parsed = decodedSettings(stored(["keys": keys]))
-        #expect(parsed.keys == keys)
+        expectEqual(parsed.keys, keys)
         let map = KeyMap(stored: parsed.keys)
-        #expect(map == KeyMap(keyChanges(["open:mod": "Mod+K", "stop:mod": nil])))
-        #expect(map[keySlot("rename:key")] == .chord(chord("R")))
+        expectEqual(map, KeyMap(keyChanges(["open:mod": "Mod+K", "stop:mod": nil])))
+        expectEqual(map[keySlot("rename:key")], .chord(chord("R")))
     }
 
     // A key edit goes through the settings file and back: the typed changes become the stored
@@ -74,22 +74,23 @@ struct KeyMapSettingsTests {
         changes.set(.chord(chord("Mod+N")), for: keySlot("event-log:mod"))
         changes.reset(keySlot("open:mod"))
         settings.keys = changes.stored(keeping: settings.keys)
-        #expect(
-            settings.keys == [
+        expectEqual(
+            settings.keys,
+            [
                 "future:mod": "Mod+J", "rename:key": 5, "dictation:hold": .null,
                 "close-panel:mod": "Mod+Shift+W", "event-log:mod": "Mod+N",
             ])
         let file = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(settings))
         let loaded = decodedSettings(file)
-        #expect(loaded.keys == settings.keys)
-        #expect(KeyChanges(stored: loaded.keys) == changes)
+        expectEqual(loaded.keys, settings.keys)
+        expectEqual(KeyChanges(stored: loaded.keys), changes)
         let map = KeyMap(stored: loaded.keys)
-        #expect(map == KeyMap(changes))
+        expectEqual(map, KeyMap(changes))
         #expect(map.dictationKey == nil)
-        #expect(map[.closePanel] == .chord(chord("Mod+Shift+W")))
+        expectEqual(map[.closePanel], .chord(chord("Mod+Shift+W")))
         // The conflict of event-log:mod with new-session:mod stays in the file.
         let pair = KeyConflict(first: keySlot("new-session:mod"), second: keySlot("event-log:mod"))
-        #expect(map.conflicts == [pair])
+        expectEqual(map.conflicts, [pair])
     }
 
     // A later version can write a key that this version cannot read, for example a new modifier.
@@ -100,23 +101,26 @@ struct KeyMapSettingsTests {
             "open:mod": "Hyper+K", "stop:key": "Mod+Hyper+X", "copy-id:mod": "cmd+shift+k",
         ]
         var changes = KeyChanges(stored: keys)
-        #expect(changes == [keySlot("copy-id:mod"): .chord(chord("Mod+Shift+K"))])
-        #expect(KeyMap(changes)[keySlot("open:mod")] == .chord(keySlot("open:mod").defaultBinding))
-        #expect(changes.stored(keeping: keys) == keys)
+        expectEqual(changes, [keySlot("copy-id:mod"): .chord(chord("Mod+Shift+K"))])
+        expectEqual(
+            KeyMap(changes)[keySlot("open:mod")], .chord(keySlot("open:mod").defaultBinding))
+        expectEqual(changes.stored(keeping: keys), keys)
         changes.set(.off, for: keySlot("rename:key"))
-        #expect(
-            changes.stored(keeping: keys) == [
+        expectEqual(
+            changes.stored(keeping: keys),
+            [
                 "open:mod": "Hyper+K", "stop:key": "Mod+Hyper+X", "copy-id:mod": "cmd+shift+k",
                 "rename:key": .null,
             ])
         // A changed slot gets the standard form of its new key.
         changes.set(.chord(chord("ctrl+k")), for: keySlot("open:mod"))
         let saved = changes.stored(keeping: keys)
-        #expect(
-            saved == [
+        expectEqual(
+            saved,
+            [
                 "open:mod": "Control+K", "stop:key": "Mod+Hyper+X", "copy-id:mod": "cmd+shift+k",
                 "rename:key": .null,
             ])
-        #expect(KeyChanges(stored: saved) == changes)
+        expectEqual(KeyChanges(stored: saved), changes)
     }
 }

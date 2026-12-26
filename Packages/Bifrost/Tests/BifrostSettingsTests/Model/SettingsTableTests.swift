@@ -2,6 +2,7 @@
 // once, the sidebar has every page once, and what a row needs.
 import BifrostDailyUpdate
 import BifrostLayout
+import BifrostTestSupport
 import Testing
 
 @testable import BifrostSettings
@@ -15,29 +16,30 @@ struct SettingsTableTests {
     // place here too.
     @Test func everyRowIsInOnePageOnce() {
         for row in SettingsRow.all {
-            #expect(placed.filter { $0 == row }.count == 1, "\(row.name)")
+            expectEqual(placed.filter { $0 == row }.count, 1, "\(row.name)")
         }
-        #expect(placed.count == SettingsRow.all.count)
-        #expect(Set(SettingsRow.all).count == SettingsRow.all.count)
+        expectEqual(placed.count, SettingsRow.all.count)
+        expectEqual(Set(SettingsRow.all).count, SettingsRow.all.count)
     }
 
     // Two sections have a row called "Model", so the ID is what a save and an error go by.
     @Test func everyRowThatSavesHasAnIDOfItsOwn() {
         let ids = SettingsRow.all.flatMap(\.ids)
-        #expect(Set(ids).count == ids.count)
+        expectEqual(Set(ids).count, ids.count)
         for row in SettingsRow.all {
-            for id in row.ids { #expect(SettingsRow(id) == row, "\(row.name)") }
+            for id in row.ids { expectEqual(SettingsRow(id), row, "\(row.name)") }
         }
         #expect(SettingsRow(SettingsRowID(.general, "not a row")) == nil)
     }
 
     @Test func theSidebarHasEveryPageOnceAndNoneIsEmpty() {
-        #expect(
-            SettingsPage.groups.flatMap(\.self).map(\.title) == [
+        expectEqual(
+            SettingsPage.groups.flatMap(\.self).map(\.title),
+            [
                 "General", "Appearance", "Alerts", "Keyboard", "Sessions", "Pull requests",
                 "Daily update", "Modules",
             ])
-        #expect(SettingsPage.groups.flatMap(\.self) == SettingsPage.allCases)
+        expectEqual(SettingsPage.groups.flatMap(\.self), SettingsPage.allCases)
         for page in SettingsPage.allCases {
             #expect(!SettingsTable.groups(page).isEmpty, "\(page)")
             for group in SettingsTable.groups(page) {
@@ -48,18 +50,18 @@ struct SettingsTableTests {
 
     @Test func theFourAutomaticSettingsAreInOneGroup() {
         let row = SettingsRow.reviews(.autoFix)
-        #expect(SettingsTable.page(of: row) == .pullRequests)
-        #expect(
-            SettingsTable.group(of: row)?.rows
-                == [ReviewsSettingsRow.autoFix, .resolveConflicts, .pushMerges, .fixCI]
+        expectEqual(SettingsTable.page(of: row), .pullRequests)
+        expectEqual(
+            SettingsTable.group(of: row)?.rows,
+            [ReviewsSettingsRow.autoFix, .resolveConflicts, .pushMerges, .fixCI]
                 .map(SettingsRow.reviews))
     }
 
     @Test func aPathNamesTheGroupUnlessItIsTheRowItself() {
-        #expect(SettingsTable.path(of: .reviews(.pauseTime)) == "Pull requests › Review requests")
-        #expect(SettingsTable.path(of: .live) == "Sessions")
-        #expect(SettingsTable.path(of: .slash) == "Sessions")
-        #expect(SettingsTable.path(of: .general(.scale)) == "Appearance › Text")
+        expectEqual(SettingsTable.path(of: .reviews(.pauseTime)), "Pull requests › Review requests")
+        expectEqual(SettingsTable.path(of: .live), "Sessions")
+        expectEqual(SettingsTable.path(of: .slash), "Sessions")
+        expectEqual(SettingsTable.path(of: .general(.scale)), "Appearance › Text")
     }
 
     // MARK: - What a row needs
@@ -67,21 +69,21 @@ struct SettingsTableTests {
     @Test func aRowSaysTheFirstThingItNeeds() {
         var settings = Settings()
         let push = SettingsRow.reviews(.pushMerges)
-        #expect(push.unmet(settings, layout: .panels) == .watchGitHub)
+        expectEqual(push.unmet(settings, layout: .panels), .watchGitHub)
         settings.reviewsWatch = true
-        #expect(push.unmet(settings, layout: .panels) == .resolveConflicts)
+        expectEqual(push.unmet(settings, layout: .panels), .resolveConflicts)
         settings.reviewsResolveConflicts = true
         #expect(push.unmet(settings, layout: .panels) == nil)
 
         let edits = SettingsRow.reviews(.ticketEdits)
-        #expect(edits.unmet(settings, layout: .panels) == .ticketSource)
+        expectEqual(edits.unmet(settings, layout: .panels), .ticketSource)
         settings.dailyUpdate = .defaults
-        #expect(edits.unmet(settings, layout: .panels) == .ticketSource)
+        expectEqual(edits.unmet(settings, layout: .panels), .ticketSource)
         settings.dailyUpdate?.source.server = "board"
         #expect(edits.unmet(settings, layout: .panels) == nil)
 
         #expect(SettingsRow.general(.snap).unmet(settings, layout: .panels) == nil)
-        #expect(SettingsRow.general(.snap).unmet(settings, layout: .fixed) == .panels)
+        expectEqual(SettingsRow.general(.snap).unmet(settings, layout: .fixed), .panels)
     }
 
     // What helps always works, or the link would lead to another row that can't.
@@ -128,7 +130,7 @@ struct SettingsTableTests {
             change(&daily)
             settings.dailyUpdate = daily
             let changed = SettingsRow.all.filter { $0.isChanged(settings) }
-            #expect(changed == [.dailyUpdate(row)], "\(row)")
+            expectEqual(changed, [.dailyUpdate(row)], "\(row)")
         }
     }
 
@@ -137,9 +139,9 @@ struct SettingsTableTests {
         for row in [
             ReviewsSettingsRow.watch, .autoFix, .resolveConflicts, .pushMerges, .fixCI,
         ] {
-            #expect(SettingsRow.reviews(row).value?.defaultText == "off", "\(row)")
+            expectEqual(SettingsRow.reviews(row).value?.defaultText, "off", "\(row)")
         }
-        #expect(SettingsRow.general(.accountUsage).value?.defaultText == "off")
+        expectEqual(SettingsRow.general(.accountUsage).value?.defaultText, "off")
     }
 
     @Test func resetChangesOnlyItsRow() throws {
@@ -149,7 +151,7 @@ struct SettingsTableTests {
         let poll = try #require(SettingsRow.general(.poll).value)
         #expect(!poll.isDefault(settings))
         poll.reset(&settings)
-        #expect(settings.pollSeconds == Settings().pollSeconds)
+        expectEqual(settings.pollSeconds, Settings().pollSeconds)
         #expect(!settings.rowFlash)
         // A list and a typed text have none, since it would throw away what somebody wrote.
         for row in [
@@ -173,28 +175,28 @@ struct SettingsTableTests {
         #expect(draft.refusal(settings) == nil)
     }
 
-    // MARK: - What Bifrost does by itself
+    // MARK: - Automatic work
 
     @Test func theAutomaticWorkReadsAsOneSentence() {
         var settings = Settings()
         settings.reviewsAutoFix = false
         settings.reviewsFixCI = true
-        #expect(AutomaticWork.line(settings) == "Nothing now, as Watch GitHub is off.")
+        expectEqual(AutomaticWork.line(settings), "Off, requires Watch GitHub.")
         settings.reviewsWatch = true
-        #expect(
-            AutomaticWork.line(settings)
-                == "On your own pull requests, Bifrost fixes failing CI without asking.")
+        expectEqual(
+            AutomaticWork.line(settings),
+            "On your own pull requests, Bifrost fixes failed checks without asking.")
         settings.reviewsAutoFix = true
         settings.reviewsResolveConflicts = true
-        #expect(
-            AutomaticWork.line(settings)
-                == "On your own pull requests, Bifrost addresses new review comments, resolves "
-                + "merge conflicts and fixes failing CI without asking.")
+        expectEqual(
+            AutomaticWork.line(settings),
+            "On your own pull requests, Bifrost addresses new review comments, resolves "
+                + "merge conflicts and fixes failed checks without asking.")
         // Pushing a merge does nothing without the merge.
         settings = Settings()
         settings.reviewsWatch = true
         settings.reviewsAutoFix = false
         settings.reviewsPushMerges = true
-        #expect(AutomaticWork.line(settings) == AutomaticWork.nothing)
+        expectEqual(AutomaticWork.line(settings), AutomaticWork.nothing)
     }
 }

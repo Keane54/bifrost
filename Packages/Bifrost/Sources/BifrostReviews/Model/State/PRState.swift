@@ -100,7 +100,8 @@ package struct ActiveRound: Sendable, Equatable, StoredValue {
     // Request rounds: each item of the round with the newest GitHub time of its comments when
     // the round read them.
     package var items: [NodeID: Date]
-    // Request rounds: the fix commit of the round.
+    // The commit that the round made: the fix of a request or a CI round, or the merge of a
+    // conflict round.
     package var fixSHA: CommitID?
     // Review rounds: the token that the result of the session must give back. The Electron app
     // kept no token.
@@ -110,6 +111,9 @@ package struct ActiveRound: Sendable, Equatable, StoredValue {
     package var startSHA: CommitID?
     // Conflict rounds: the name of the branch that baseSHA is the tip of. nil from 1.7 and older.
     package var target: String?
+    // Conflict rounds: the name of the PR's own branch, for the message of the merge. nil from an
+    // older Bifrost.
+    package var branch: String?
     // Review rounds: the base at the start of the round, for its result.
     package var base: ReviewedBase?
     // When the agent of a review asked you something, or nil while it doesn't wait for you. That
@@ -172,6 +176,7 @@ package struct ActiveRound: Sendable, Equatable, StoredValue {
             base: object.read("base", &dropped) { ReviewedBase($0) },
             updates: object.read("updates", &dropped, \.string))
         askedAt = object.read("askedAt", &dropped, \.time)
+        branch = object.read("branch", &dropped, \.string)
     }
 
     package var stored: JSONValue {
@@ -187,6 +192,7 @@ package struct ActiveRound: Sendable, Equatable, StoredValue {
         if let token { fields["token"] = .string(token) }
         if let startSHA { fields["startSha"] = .string(startSHA.hex) }
         if let target { fields["target"] = .string(target) }
+        if let branch { fields["branch"] = .string(branch) }
         if let base { fields["base"] = base.json }
         if let askedAt { fields["askedAt"] = .time(askedAt) }
         if let updates { fields["updates"] = .string(updates) }
@@ -220,11 +226,16 @@ package struct RecommendationMark: Sendable, Equatable, StoredValue {
     package var note: String
     // Each finding of the round, of all kinds, for the Review panel.
     package var findings: [Finding]
+    // An Approve has a text for the author, which you see before it goes. File: summary, only when
+    // true.
+    package var approvesWithText: Bool
 
     package init(
         value: Recommendation, why: String, headSHA: CommitID, reviewID: NodeID?, at: Date,
-        deleted: Bool = false, note: String = "", findings: [Finding] = [], target: String? = nil
+        deleted: Bool = false, note: String = "", findings: [Finding] = [], target: String? = nil,
+        approvesWithText: Bool = false
     ) {
+        self.approvesWithText = approvesWithText
         self.target = target
         self.value = value
         self.why = why
@@ -273,7 +284,8 @@ package struct RecommendationMark: Sendable, Equatable, StoredValue {
             reviewID: object.read("reviewId", &dropped, \.nodeID), at: at,
             deleted: object.flag("deleted", &dropped),
             note: object.read("note", &dropped, \.string) ?? "", findings: findings,
-            target: object.read("target", &dropped, \.string))
+            target: object.read("target", &dropped, \.string),
+            approvesWithText: object.flag("summary", &dropped))
     }
 
     package var stored: JSONValue {
@@ -285,6 +297,7 @@ package struct RecommendationMark: Sendable, Equatable, StoredValue {
         if let target { fields["target"] = .string(target) }
         if !note.isEmpty { fields["note"] = .string(note) }
         if !findings.isEmpty { fields["findings"] = .array(findings.map(\.stored)) }
+        if approvesWithText { fields["summary"] = true }
         return .object(fields)
     }
 }
@@ -295,6 +308,9 @@ package struct PRState: Sendable, Equatable, StoredValue {
     // The most held items of one PR. The newest stay.
     package static let maxHeld = 200
 
+    // GitHub's own ID of the PR, which stays the same when its repository gets another name. File:
+    // id, from the first poll that lists the PR.
+    package var id: NodeID?
     // The items that Bifrost handled, by item ID.
     package var handled: [NodeID: Handled] = [:]
     // The first Copilot review: only its threads are work.
@@ -303,11 +319,11 @@ package struct PRState: Sendable, Equatable, StoredValue {
     // The sessions of the PR. File: request and review.
     package var requestSession: SessionRef?
     package var reviewSession: SessionRef?
-    // A Address now click that waits for its round: the items from before fixFrom are work.
+    // A Address comments click that waits for its round: the items from before fixFrom are work.
     package var handleOlder = false
     // A Address Copilot comments click that waits for its round.
     package var handleCopilot = false
-    // An Ask for changes or Redo it click that waits for its round, so the round still takes only
+    // A Revise or Redo click that waits for its round, so the round still takes only
     // the answered items after a restart (RoundTrigger.rework). File: reworkOnly, only when true.
     package var reworkOnly = false
     // The reviewers that Bifrost asked for a new review, by login, each with the head commit of
@@ -331,9 +347,24 @@ package struct PRState: Sendable, Equatable, StoredValue {
         step = failure.next(for: kind)
     }
 
+    // The reason of the row says something else as well, and what can help stays the same. False
+    // for a row with no reason.
+    mutating func addToReason(_ text: String) -> Bool {
+        if let error = lastError {
+            let kept = step
+            lastError = "\(error) \(text)"
+            step = kept
+        } else if let reason = waiting?.reason {
+            waiting?.reason = "\(reason) \(text)"
+        } else {
+            return false
+        }
+        return true
+    }
+
     // Why the work on the PR waits for the user (docs/behaviour/reviews.md, "Your own
     // requests"): an own request that Bifrost did not commit or push, or changes in the worktree
-    // that no round made. The row shows Needs you with the reason. Files: waitsForYou and
+    // that no round made. The row shows Requires attention with the reason. Files: waitsForYou and
     // waitsForYouFiles.
     package var waiting: WaitsForYou?
 
@@ -362,7 +393,7 @@ package struct PRState: Sendable, Equatable, StoredValue {
     // The open questions of Claude, by item ID.
     package var questions: [NodeID: Question] = [:]
     // The items of a failed or a stopped request round, oldest first, each one time. They wait
-    // for Try again, Address now or a newer trusted comment.
+    // for Try again, Address comments or a newer trusted comment.
     package var held: [NodeID] = []
     // The sentFrom mark (Question.sentFrom) of each item whose question went while a reply of an
     // earlier Apply may still be on GitHub: a held item whose new held change the round couldn't
@@ -379,7 +410,7 @@ package struct PRState: Sendable, Equatable, StoredValue {
     // What the user should know about the checks of the last round's turn. File: checksNote, only
     // when there's one.
     package var checksNote: ChecksNote?
-    // A Resolve now click that waits for its conflict round, until the round ends. File:
+    // A Resolve conflicts click that waits for its conflict round, until the round ends. File:
     // resolveNow.
     package var resolveNow = false
     // True when the read of the record of the PR in the file dropped a field, or the record was
@@ -415,6 +446,7 @@ package struct PRState: Sendable, Equatable, StoredValue {
             lost.add("prs")
             return
         }
+        id = object.read("id", &lost, \.nodeID)
         handled = object.map("handled", &lost, key: NodeID.init, Handled.init(stored:dropped:))
         firstCopilotReview = object.read("firstCopilotReview", &lost, \.nodeID)
         lastReviewedCommit = object.read("lastReviewedCommit", &lost, \.commitID)
@@ -489,6 +521,7 @@ package struct PRState: Sendable, Equatable, StoredValue {
             }
             if waiting.kind != .other { fields["waitsForYouKind"] = .string(waiting.kind.rawValue) }
         }
+        if let id { fields["id"] = .string(id.text) }
         if lastError != nil, let step { fields["lastErrorStep"] = .string(step.rawValue) }
         if let conflict { fields["conflict"] = conflict.stored }
         if let ci { fields["ci"] = ci.stored }
@@ -583,8 +616,8 @@ package struct PRState: Sendable, Equatable, StoredValue {
     }
 
     // The workflow-scope reason of a refused Apply only means something while a pending card
-    // holds a workflow change that Apply could still push, so it goes once none does: after I'll
-    // handle it, or once the card has gone out of date or quiet.
+    // holds a workflow change that Apply could still push, so it goes once none does: after
+    // Dismiss, or once the card has gone out of date or quiet.
     package mutating func dropStaleScopeReason() {
         guard lastError == ProposalTexts.noWorkflowScope else { return }
         let pending = questions.values.contains { question in
@@ -726,9 +759,10 @@ package struct PRState: Sendable, Equatable, StoredValue {
 
 // Why the work on a PR waits for the user, and the files of the worktree that are not on GitHub,
 // as Bifrost found them at that time: the changes that the safety net stopped a round for, or the
-// change of an own request that did not go. With files, the row offers Discard these changes.
+// change of an own request that did not go. With files, the row offers Discard changes.
 package struct WaitsForYou: Sendable, Equatable {
-    // The cause decides the short text of the row. other keeps Needs you with the reason as tip.
+    // The cause decides the short text of the row. other keeps Requires attention with the reason
+    // as tip.
     package enum Kind: String, Sendable {
         // The safety net stopped a conflict round for changes that are not on GitHub.
         case unpushed
@@ -742,7 +776,7 @@ package struct WaitsForYou: Sendable, Equatable {
         case other
     }
 
-    // The state keeps at most this count of names. Discard these changes and the drop read the
+    // The state keeps at most this count of names. Discard changes and the drop read the
     // worktree again for the real list.
     package static let maxNames = 5
 

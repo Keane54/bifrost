@@ -16,10 +16,10 @@ struct ReviewContextTests {
             try FixtureFiles.data("context-first"), pr: try ReviewData.pr(), withHead: true
         ).get()
         let head = try #require(page.head)
-        #expect(head.state == .open)
-        #expect(head.headSHA == (try ReviewData.commit(String(repeating: "b", count: 40))))
-        #expect(head.baseRef == "main")
-        #expect(head.author == "user-d")
+        expectEqual(head.state, .open)
+        expectEqual(head.headSHA, (try ReviewData.commit(String(repeating: "b", count: 40))))
+        expectEqual(head.baseRef, "main")
+        expectEqual(head.author, "user-d")
         #expect(head.pending == nil)
         #expect(page.reviews.isEmpty)
         #expect(page.next == nil)
@@ -35,14 +35,14 @@ struct ReviewContextTests {
         let first = try ReviewAnswer.contextPage(
             try encoder.encode(pages[0]), pr: try ReviewData.pr(), withHead: true
         ).get()
-        #expect(first.head?.pending?.id == (try ReviewData.node("PRR_mine")))
-        #expect(first.reviews.map(\.replyOnly) == [false, true])
-        #expect(first.next == "CUR1")
+        expectEqual(first.head?.pending?.id, (try ReviewData.node("PRR_mine")))
+        expectEqual(first.reviews.map(\.replyOnly), [false, true])
+        expectEqual(first.next, "CUR1")
         let second = try ReviewAnswer.contextPage(
             try encoder.encode(pages[1]), pr: try ReviewData.pr(), withHead: false
         ).get()
         #expect(second.head == nil)
-        #expect(second.reviews.map(\.state) == [.changesRequested])
+        expectEqual(second.reviews.map(\.state), [.changesRequested])
         #expect(second.next == nil)
     }
 
@@ -71,8 +71,9 @@ struct ReviewContextTests {
             #","closingIssuesReferences":{"nodes":["#
                 + #"{"number":4,"title":"Retry","body":"Retry twice.","url":"https://x/4","#
                 + #""repository":{"nameWithOwner":"o/r"}},{"title":"No number"}]}"#)
-        #expect(
-            good.linkedIssues == [
+        expectEqual(
+            good.linkedIssues,
+            [
                 LinkedIssue(
                     number: 4, repo: "o/r", title: "Retry", body: "Retry twice.",
                     url: "https://x/4")
@@ -98,16 +99,16 @@ struct ReviewContextTests {
             + #""repository":{"nameWithOwner":"o/r"}}"#
         #expect(try faults(#","closingIssuesReferences":{"nodes":[\#(issue)]}"#).isEmpty)
         #expect(try faults(#","closingIssuesReferences":{"nodes":[]}"#).isEmpty)
-        #expect(try faults("") == [.closingIssues])
-        #expect(try faults(#","closingIssuesReferences":{"nodes":7}"#) == [.closingIssues])
-        #expect(
-            try faults(#","closingIssuesReferences":{"nodes":[{"title":"x"},3]}"#)
-                == [.closingIssueNumber])
-        #expect(
-            try faults(#","closingIssuesReferences":{"nodes":[{"number":4}]}"#)
-                == [
-                    .closingIssueBody, .closingIssueRepo, .closingIssueTitle, .closingIssueURL,
-                ])
+        try expectEqual(faults(""), [.closingIssues])
+        try expectEqual(faults(#","closingIssuesReferences":{"nodes":7}"#), [.closingIssues])
+        try expectEqual(
+            faults(#","closingIssuesReferences":{"nodes":[{"title":"x"},3]}"#),
+            [.closingIssueNumber])
+        try expectEqual(
+            faults(#","closingIssuesReferences":{"nodes":[{"number":4}]}"#),
+            [
+                .closingIssueBody, .closingIssueRepo, .closingIssueTitle, .closingIssueURL,
+            ])
         // A later page has no PR fields, so it has no fault of the issues.
         let later = try ReviewAnswer.contextPage(
             Data(#"{"data":{"repository":{"pullRequest":{"reviews":{"nodes":[]}}}}}"#.utf8),
@@ -122,13 +123,13 @@ struct ReviewContextTests {
         let errors = Data(
             (#"{"data":{"repository":{"pullRequest":{"state":"OPEN"}}},"#
                 + #""errors":[{"message":"Rate"}]}"#).utf8)
-        #expect(
-            ReviewAnswer.contextPage(errors, pr: try ReviewData.pr(), withHead: true)
-                == .failure(.refused("Rate")))
+        expectEqual(
+            ReviewAnswer.contextPage(errors, pr: try ReviewData.pr(), withHead: true),
+            .failure(.refused("Rate")))
         let noState = Data(#"{"data":{"repository":{"pullRequest":{}}}}"#.utf8)
-        #expect(
-            ReviewAnswer.contextPage(noState, pr: try ReviewData.pr(), withHead: true)
-                == .failure(.badAnswer))
+        expectEqual(
+            ReviewAnswer.contextPage(noState, pr: try ReviewData.pr(), withHead: true),
+            .failure(.badAnswer))
     }
 
     // The threads that the viewer started, with any case of the login.
@@ -146,8 +147,41 @@ struct ReviewContextTests {
               ]}}}}}
             """.utf8)
         let page = try ReviewAnswer.threadsPage(data, viewer: "user-v").get()
-        #expect(page.threads.count == 1)
-        #expect(page.threads.first?.url == "u1")
-        #expect(page.threads.first?.comments.count == 2)
+        expectEqual(page.threads.count, 1)
+        expectEqual(page.threads.first?.url, "u1")
+        expectEqual(page.threads.first?.comments.count, 2)
+        #expect(!page.isCut)
+    }
+
+    // A long conversation has its first comment, which says whose it is, and its newest ones,
+    // where it was settled. A short one has nothing twice.
+    @Test(arguments: [2, 29, 30, 34]) func theEndOfALongConversationIsRead(_ count: Int) throws {
+        let all = (1...count).map { number -> JSONValue in
+            [
+                "author": ["login": .string(number == 1 ? "user-v" : "user-d")],
+                "body": .string("\(number)"), "url": .string("u\(number)"),
+            ]
+        }
+        let thread: JSONValue = [
+            "isResolved": false, "isOutdated": false, "path": "a.swift", "line": 3,
+            "first": ["nodes": .array([all[0]])],
+            "comments": ["totalCount": .int(count), "nodes": .array(all.suffix(29))],
+        ]
+        let data = ReviewData.json([
+            "data": [
+                "repository": [
+                    "pullRequest": [
+                        "reviewThreads": [
+                            "pageInfo": ["hasNextPage": false], "nodes": [thread],
+                        ]
+                    ]
+                ]
+            ]
+        ])
+        let page = try ReviewAnswer.threadsPage(data, viewer: "user-v").get()
+        let bodies = page.threads.first?.comments.map(\.body)
+        expectEqual(bodies, ["1"] + (2...count).suffix(29).map { "\($0)" })
+        expectEqual(page.threads.first?.url, "u1")
+        expectEqual(page.isCut, count > 30)
     }
 }

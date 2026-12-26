@@ -1,4 +1,5 @@
 import AppKit
+import BifrostChatTestSupport
 import BifrostFoundation
 import BifrostLook
 import BifrostSessions
@@ -31,8 +32,8 @@ struct FrameMenuTests {
         private var folder: TemporaryFolder?
 
         init(scale: Int = 100) {
-            fixture = CanvasFixture(
-                settings: CanvasSettings(interfaceScale: scale), bifrostWindow: true)
+            fixture = CanvasFixture.inBifrostWindow(
+                settings: CanvasSettings(interfaceScale: scale))
             driver = MenuDriver(menu: fixture.canvas.bifrostMenu)
             frame = fixture.open("settings", at: rect(100, 100, 400, 300))
         }

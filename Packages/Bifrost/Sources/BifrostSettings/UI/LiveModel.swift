@@ -106,6 +106,9 @@ package final class LiveModel {
     @ObservationIgnored private var busyCalls: [Part: Int] = [:]
     // The sections that read their status in this open of Settings.
     @ObservationIgnored private var readThisOpen: Set<Part> = []
+    // The window draws itself once more as it closes, and a read then would count for the next
+    // open.
+    @ObservationIgnored private var isClosed = false
     // The sections that asked for their read before the attach.
     @ObservationIgnored private var owedReads: Set<Part> = []
     // The last read of each section with the busy state, which stop() cancels.
@@ -120,7 +123,14 @@ package final class LiveModel {
 
     // MARK: - The values
 
-    package var notice: LiveNotice { LiveNotice.of(status) }
+    // The count of the sessions is the one of now, as the status is only read now and then.
+    package var notice: LiveNotice {
+        var now = status
+        if case .ready(let sources) = phase, let count = sources.live.liveSessions {
+            now?.liveSessions = count
+        }
+        return LiveNotice.of(now)
+    }
     package var skillsNotice: SkillsNotice { SkillsNotice.of(skillsStatus) }
 
     // True when the side bar Settings button and the Sessions page show the warning dot.
@@ -130,11 +140,9 @@ package final class LiveModel {
         part == .live ? liveState : skillsState
     }
 
-    // True while the buttons of the section are off. One plugin change runs at a time, also
-    // across the two sections, so the Skills buttons are off while Live details is busy too.
-    package func isBusy(_ part: Part) -> Bool {
-        part == .live ? liveState.busy : skillsState.busy || liveState.busy
-    }
+    // True while the buttons of the two sections are off. One plugin change runs at a time, also
+    // across the sections, so each is off while the other one is busy.
+    package var isBusy: Bool { liveState.busy || skillsState.busy }
 
     // The words of the section for the search: the title, "plugin", the state line, the labels of
     // the buttons, and the Claude Code line of Live details or the name of each skill.
@@ -177,10 +185,21 @@ package final class LiveModel {
             }
             return
         }
-        phase = .ready(sources)
+        use(sources)
         let owed = owedReads
         owedReads = []
         firstReads = Task { await self.readFirst(sources, owed: owed) }
+    }
+
+    // Read from the controls from now on, and hear of a server that stops listening on its own: the
+    // warning shows then, and its reads (LiveRetry) make the server listen again.
+    private func use(_ sources: Sources) {
+        phase = .ready(sources)
+        sources.live.onServerFailure = { [weak self] reason in
+            guard let self, isReady, status != nil else { return }
+            status?.listening = false
+            status?.error = reason
+        }
     }
 
     // The window got the focus: a warning can read again (LiveRetry.focus()).
@@ -210,7 +229,7 @@ package final class LiveModel {
     // the read, or nil when nothing reads now.
     @discardableResult
     package func readOnce(_ part: Part) -> Task<Void, Never>? {
-        guard !readThisOpen.contains(part) else { return nil }
+        guard !isClosed, !readThisOpen.contains(part) else { return nil }
         readThisOpen.insert(part)
         switch phase {
         case .waiting:
@@ -234,8 +253,11 @@ package final class LiveModel {
         }
     }
 
+    package func settingsOpened() { isClosed = false }
+
     // Settings closed: the next open reads each status again.
     package func settingsClosed() {
+        isClosed = true
         readThisOpen = []
         for part in Part.allCases { sectionHidden(part) }
     }
@@ -330,7 +352,7 @@ package final class LiveModel {
                 await self.stillMissing(missing)
                 return
             }
-            self.phase = .ready(found)
+            self.use(found)
             self.status = nil
             self.skillsStatus = nil
             self.version = nil

@@ -1,4 +1,4 @@
-// How a build reaches the folder Bifrost Dev loads, so Bifrost only ever takes a whole build from
+// How a build reaches the folder Bifrost loads, so Bifrost only ever takes a whole build from
 // it. Beside module.js, bifrost-module.json and sample-data.json the folder holds
 // bifrost-publication.json, the record: a format number and the SHA-256 of each of the three
 // files, null for a sample file the build hasn't got. The record goes in last, staged and renamed,

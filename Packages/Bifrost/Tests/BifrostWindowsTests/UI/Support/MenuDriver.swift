@@ -1,4 +1,5 @@
 import AppKit
+import BifrostChatTestSupport
 import BifrostKeyboard
 import BifrostTestSupport
 import Testing
@@ -17,7 +18,7 @@ import Testing
 @MainActor
 final class MenuDriver {
     // The visible frame of the screen of the tests, in screen coordinates.
-    static let screen = NSRect(x: 0, y: 0, width: 1200, height: 800)
+    static let screen = CanvasFixture.screen
 
     let clock = ManualClock()
     let tooltips: TooltipController

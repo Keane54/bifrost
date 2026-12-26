@@ -42,10 +42,10 @@ private func spunChild(qos: qos_class_t) async throws -> rusage_info_v4 {
         + #"print "spun\n"; <STDIN>;"#
     let child = try CleanSpawn.start("/usr/bin/perl", arguments: ["-e", script], qos: qos)
     let channel = ProcessChannel(child, outboxLines: 4, stderrTail: 8192)
-    #expect(try await channel.nextLine(limit: lineLimit) == Array("spun".utf8))
+    try await expectEqual(channel.nextLine(limit: lineLimit), Array("spun".utf8))
     let usage = try #require(resourceUsage(of: channel.pid))
     channel.closeOutbox()
-    #expect(await channel.exit() == .exited(0))
+    await expectEqual(channel.exit(), .exited(0))
     return usage
 }
 
@@ -95,22 +95,22 @@ struct CleanSpawnTests {
         let attributes = try CleanSpawn.attributes(qos: QOS_CLASS_UTILITY)
         attributes.withPointer { pointer in
             var flags: Int16 = 0
-            #expect(posix_spawnattr_getflags(pointer, &flags) == 0)
-            #expect(
-                Int32(flags)
-                    == POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK)
+            expectEqual(posix_spawnattr_getflags(pointer, &flags), 0)
+            expectEqual(
+                Int32(flags),
+                POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK)
             var defaults = sigset_t()
-            #expect(posix_spawnattr_getsigdefault(pointer, &defaults) == 0)
+            expectEqual(posix_spawnattr_getsigdefault(pointer, &defaults), 0)
             for number in [SIGPIPE, SIGTERM, SIGUSR1] {
-                #expect(sigismember(&defaults, number) == 1)
+                expectEqual(sigismember(&defaults, number), 1)
             }
             var mask = sigset_t()
             sigfillset(&mask)
-            #expect(posix_spawnattr_getsigmask(pointer, &mask) == 0)
-            #expect(mask == 0)
+            expectEqual(posix_spawnattr_getsigmask(pointer, &mask), 0)
+            expectEqual(mask, 0)
             var qos = QOS_CLASS_UNSPECIFIED
-            #expect(posix_spawnattr_get_qos_class_np(pointer, &qos) == 0)
-            #expect(qos == QOS_CLASS_UTILITY)
+            expectEqual(posix_spawnattr_get_qos_class_np(pointer, &qos), 0)
+            expectEqual(qos, QOS_CLASS_UTILITY)
         }
     }
 
@@ -119,20 +119,20 @@ struct CleanSpawnTests {
         let canary = open("/dev/null", O_RDONLY)
         try #require(canary >= 0)
         defer { close(canary) }
-        #expect(fcntl(canary, F_GETFD) & FD_CLOEXEC == 0)
+        expectEqual(fcntl(canary, F_GETFD) & FD_CLOEXEC, 0)
         let channel = try await perl(
             #"my @open = grep { open my $f, "<&=", $_ } 3 .. 1023; "#
                 + #"print @open ? "@open" : "none", "\n";"#)
-        #expect(try await lines(of: channel) == ["none"])
-        #expect(await channel.exit() == .exited(0))
+        try await expectEqual(lines(of: channel), ["none"])
+        await expectEqual(channel.exit(), .exited(0))
     }
 
     @Test func aChildStartsWithDefaultSignalsAndNoEnvironment() async throws {
         let channel = try await startIgnoringSIGPIPE(
             #"use POSIX; my $old = POSIX::SigAction->new; POSIX::sigaction(SIGPIPE, undef, $old); "#
                 + #"print $old->handler, "\n", scalar(keys %ENV), "\n";"#)
-        #expect(try await lines(of: channel) == ["DEFAULT", "0"])
-        #expect(await channel.exit() == .exited(0))
+        try await expectEqual(lines(of: channel), ["DEFAULT", "0"])
+        await expectEqual(channel.exit(), .exited(0))
     }
 
     // Starts the child while this process ignores SIGPIPE, for only as long as the start takes.

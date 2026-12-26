@@ -7,7 +7,6 @@ import BifrostLook
 extension PanelKind {
     package var icon: IconName {
         switch self {
-        case .answer: .messageCircleQuestionMark
         case .chat: .messageSquare
         case .dailyUpdate: .messageSquareText
         case .eventLog: .scrollText

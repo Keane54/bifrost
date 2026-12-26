@@ -1,6 +1,5 @@
 import BifrostFoundation
 import BifrostModuleHostCore
-import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Synchronization
@@ -68,7 +67,7 @@ private final class FakeCLI: CommandRunner, Sendable {
         }
     }
 
-    // Answers the oldest run still waiting with the result the CLI prints for this text.
+    // Answers the oldest run still waiting with what the CLI prints for this text.
     func answer(_ text: String) {
         let held = state.withLock { s -> Held? in s.held.isEmpty ? nil : s.held.removeFirst() }
         if held == nil { Issue.record("No run is waiting.") }
@@ -78,7 +77,8 @@ private final class FakeCLI: CommandRunner, Sendable {
         let stdout = (try? JSONFile.encode(result, form: .compact)).map {
             String(decoding: $0, as: UTF8.self)
         }
-        held?.reply.resume(returning: ExecResult(.exited(0), stdout: stdout ?? ""))
+        held?.reply.resume(
+            returning: ExecResult(.exited(0), stdout: "\(SealedEvents.start)\n\(stdout ?? "")"))
     }
 }
 
@@ -134,14 +134,24 @@ private struct JobsRig {
     let root: URL
     let cli = FakeCLI()
     let policies = Policies()
+    let records = Recorder<LogRecord>()
     let service: JobsService
 
-    init() throws {
+    // hasClaude is false for a Mac with no Claude Code on it. With a search, Bifrost only knows
+    // about it once the search is let through.
+    init(hasClaude: Bool = true, search: TestGate? = nil) throws {
         folder = try TemporaryFolder()
         root = folder.url.appending(path: "jobs", directoryHint: .isDirectory)
         var links = HeimdallLinks.none
         let runner = ClaudeRunner(path: "/bin/false", baseEnvironment: [:], runner: cli)
-        links.claude = { runner }
+        let looked = Mutex(search == nil)
+        links.claude = { hasClaude && looked.withLock { $0 } ? runner : nil }
+        links.claudeSearch = {
+            await search?.pass()
+            looked.withLock { $0 = true }
+        }
+        links.records = LogWriter(
+            record: { [records] in records.record($0) }, worked: { _ in })
         let policies = policies
         policies.allow("demo")
         policies.allow("other")
@@ -187,13 +197,59 @@ struct JobsServiceTests {
         let words = rig.ask(module("demo"))
         #expect(await waitUntil { rig.cli.running == 1 })
         rig.cli.answer("Three notes need a reply.")
-        #expect(await ended(words) == text("Three notes need a reply."))
+        await expectEqual(ended(words), text("Three notes need a reply."))
         let value = rig.ask(module("demo"), json: true)
         #expect(await waitUntil { rig.cli.running == 1 })
         rig.cli.answer(#"{"count": 3}"#)
-        #expect(await ended(value) == .success(.object(["json": .object(["count": .number(3)])])))
-        #expect(rig.policies.counted == ["demo", "demo"])
-        #expect(rig.cli.started == [rig.jobFolder("demo"), rig.jobFolder("demo")])
+        await expectEqual(ended(value), .success(.object(["json": .object(["count": .number(3)])])))
+        expectEqual(rig.policies.counted, ["demo", "demo"])
+        expectEqual(rig.cli.started, [rig.jobFolder("demo"), rig.jobFolder("demo")])
+    }
+
+    // With no Claude Code nothing runs and nothing counts, and the Event log says why once for
+    // each module, however often it asks.
+    @Test func aJobWithNoClaudeCodeSaysSoAndDoesntCount() async throws {
+        let rig = try JobsRig(hasClaude: false)
+        defer { rig.remove() }
+        for id in ["demo", "demo", "other"] {
+            await expectEqual(ended(rig.ask(module(id))), .failure(.jobFailed), "\(id)")
+        }
+        #expect(rig.policies.counted.isEmpty && rig.cli.started.isEmpty)
+        expectEqual(rig.records.values.map(\.task.about), [.module("demo"), .module("other")])
+        #expect(rig.records.values.allSatisfy { $0.fault == .outside && $0.why != nil })
+    }
+
+    // The modules start before Bifrost has looked for Claude Code, so a job that's asked for by
+    // then waits. It only fails when there's none, and one that's turned off meanwhile isn't
+    // started.
+    @Test func aJobAskedForAsBifrostOpensWaitsForTheSearch() async throws {
+        for hasClaude in [true, false] {
+            let search = TestGate()
+            let rig = try JobsRig(hasClaude: hasClaude, search: search)
+            defer { rig.remove() }
+            let job = rig.ask(module("demo"))
+            await search.waitUntilHolding(1)
+            #expect(rig.records.values.isEmpty && rig.policies.counted.isEmpty)
+            search.open()
+            if hasClaude {
+                #expect(await waitUntil { rig.cli.running == 1 })
+                rig.cli.answer("Three notes need a reply.")
+                await expectEqual(ended(job), text("Three notes need a reply."))
+                #expect(rig.records.values.isEmpty)
+            } else {
+                await expectEqual(ended(job), .failure(.jobFailed))
+                expectEqual(rig.records.values.map(\.task.about), [.module("demo")])
+            }
+        }
+        let (search, switches) = (TestGate(), Switches())
+        let rig = try JobsRig(search: search)
+        defer { rig.remove() }
+        let job = rig.ask(module("demo", switches))
+        await search.waitUntilHolding(1)
+        switches.granted = false
+        search.open()
+        await expectEqual(ended(job), .failure(.notAllowed))
+        #expect(rig.cli.started.isEmpty)
     }
 
     // llm-jobs turned off cancels the module's running job and ends the one waiting for a
@@ -214,12 +270,12 @@ struct JobsServiceTests {
         rig.service.revoked(.notify, module: "quiet")
         #expect(rig.cli.running == 2 && rig.service.waiting("quiet") == 1)
         rig.service.revoked(.jobs, module: "quiet")
-        #expect(await ended(running) == .failure(.jobCancelled))
-        #expect(await ended(waiting) == .failure(.jobCancelled))
+        await expectEqual(ended(running), .failure(.jobCancelled))
+        await expectEqual(ended(waiting), .failure(.jobCancelled))
         #expect(rig.cli.running == 1 && rig.service.waiting("quiet") == 0)
         rig.cli.answer("Done.")
-        #expect(await ended(other) == text("Done."))
-        #expect(rig.cli.started == [rig.jobFolder("quiet"), rig.jobFolder("other")])
+        await expectEqual(ended(other), text("Done."))
+        expectEqual(rig.cli.started, [rig.jobFolder("quiet"), rig.jobFolder("other")])
     }
 
     // A run's end cancels the module's jobs, and a second end, as a Remove of a running module
@@ -230,16 +286,41 @@ struct JobsServiceTests {
         let job = rig.ask(module("demo"))
         #expect(await waitUntil { rig.cli.running == 1 })
         rig.service.runEnded(module: "other")
-        #expect(rig.cli.running == 1)
+        expectEqual(rig.cli.running, 1)
         rig.service.runEnded(module: "demo")
         rig.service.runEnded(module: "demo")
-        #expect(await ended(job) == .failure(.jobCancelled))
-        #expect(rig.cli.running == 0)
+        await expectEqual(ended(job), .failure(.jobCancelled))
+        expectEqual(rig.cli.running, 0)
 
         let next = rig.ask(module("demo"))
         #expect(await waitUntil { rig.cli.running == 1 })
         rig.cli.answer("Done.")
-        #expect(await ended(next) == text("Done."))
+        await expectEqual(ended(next), text("Done."))
+    }
+
+    // A job folder that can't be deleted gets a record, at a Remove and at the start.
+    @Test func aFolderThatStaysIsReported() async throws {
+        let rig = try JobsRig()
+        defer { rig.remove() }
+        let folder = rig.root.appending(path: "demo", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("left".utf8).write(to: folder.appending(path: "left.txt"))
+        func setMode(_ mode: Int) throws {
+            try FileManager.default.setAttributes(
+                [.posixPermissions: mode], ofItemAtPath: rig.jobFolder("demo"))
+        }
+        try setMode(0o500)
+        defer { try? setMode(0o700) }
+        await rig.service.forget(module: "demo")
+        expectEqual(rig.records.values.map(\.task.about), [.module("demo")])
+        await rig.service.emptyRoot()
+        expectEqual(rig.records.values.map(\.task.about), [.module("demo"), nil])
+        #expect(rig.records.values.allSatisfy { $0.detail != nil })
+        #expect(fileExists(rig.jobFolder("demo")))
+
+        try setMode(0o700)
+        await rig.service.forget(module: "demo")
+        #expect(!fileExists(rig.jobFolder("demo")) && rig.records.values.count == 2)
     }
 
     // A Remove's forget waits for the module's runs to end before it takes its folder away, as a
@@ -263,7 +344,7 @@ struct JobsServiceTests {
         #expect(await !forgotten.value(within: .milliseconds(200)))
         #expect(fileExists(rig.jobFolder("demo")))
         rig.cli.answer("Done.")
-        #expect(await ended(job) == text("Done."))
+        await expectEqual(ended(job), text("Done."))
         await ended(forget)
         #expect(!fileExists(rig.jobFolder("demo")))
         #expect(fileExists("\(other)/notes.txt"))
@@ -298,11 +379,11 @@ struct JobsServiceTests {
         #expect(await waitUntil { rig.service.waiting("quiet") == 1 })
 
         rig.service.stopAll()
-        for job in jobs + [waiting] { #expect(await ended(job) == .failure(.jobCancelled)) }
-        #expect(await ended(rig.ask(module("demo"))) == .failure(.jobCancelled))
+        for job in jobs + [waiting] { await expectEqual(ended(job), .failure(.jobCancelled)) }
+        await expectEqual(ended(rig.ask(module("demo"))), .failure(.jobCancelled))
         rig.service.refresh("quiet")
-        #expect(rig.cli.started.count == 2)
-        #expect(rig.cli.running == 0)
+        expectEqual(rig.cli.started.count, 2)
+        expectEqual(rig.cli.running, 0)
     }
 
     // Calls that wait their turn on the main actor while the user turns llm-jobs off or the
@@ -316,8 +397,8 @@ struct JobsServiceTests {
         revoked.granted = false
         stopped.isOn = false
 
-        for call in calls { #expect(await ended(call) == .failure(.notAllowed)) }
-        #expect(rig.policies.reads == 0)
+        for call in calls { await expectEqual(ended(call), .failure(.notAllowed)) }
+        expectEqual(rig.policies.reads, 0)
         #expect(rig.policies.counted.isEmpty)
         #expect(rig.cli.started.isEmpty)
         #expect(rig.service.waiting("demo") == 0 && rig.service.waiting("other") == 0)
@@ -332,11 +413,11 @@ struct JobsServiceTests {
             await JobsCall.job(prompt: "Sum it up.", input: "", json: json)
                 .serve(with: samples, for: demo)
         }
-        #expect(await ask(words, false) == text("Done."))
-        #expect(await ask(words, true) == .failure(.noSampleData))
+        await expectEqual(ask(words, false), text("Done."))
+        await expectEqual(ask(words, true), .failure(.noSampleData))
         let value = JobsSamples(text: nil, json: .null)
-        #expect(await ask(value, true) == .success(.object(["json": .null])))
-        #expect(await ask(value, false) == .failure(.noSampleData))
+        await expectEqual(ask(value, true), .success(.object(["json": .null])))
+        await expectEqual(ask(value, false), .failure(.noSampleData))
     }
 
     // MARK: Through the core
@@ -353,12 +434,12 @@ struct JobsServiceTests {
         rig.core.setModel(.haiku, module: "demo")
         let router = rig.core.router(for: demo, isOn: { true })
         let answer = await rig.call(router, "llm.job", ["prompt": .string("Sum up")])
-        #expect(answer == .value(.object(["text": .string("hi")])))
+        expectEqual(answer, .value(.object(["text": .string("hi")])))
         let arguments = rig.claude.arguments
         let model = try #require(arguments.firstIndex(of: "--model"))
-        #expect(arguments.dropFirst(model + 1).first == "haiku")
-        #expect(rig.core.record("demo").jobsToday == 1)
-        #expect(rig.core.policy(demo).usedToday == 1)
+        expectEqual(arguments.dropFirst(model + 1).first, "haiku")
+        expectEqual(rig.core.record("demo").jobsToday, 1)
+        expectEqual(rig.core.policy(demo).usedToday, 1)
     }
 
     // llm-jobs switched off ends a job that waits for Refresh at once.
@@ -374,8 +455,8 @@ struct JobsServiceTests {
         }
         #expect(await waitUntil { rig.core.jobsService.waiting("demo") == 1 })
         rig.core.setPermission(.jobs, on: false, module: "demo")
-        #expect(await ended(job) == CallRefusal.jobCancelled.outcome)
-        #expect(rig.core.jobsService.waiting("demo") == 0)
+        await expectEqual(ended(job), CallRefusal.jobCancelled.outcome)
+        expectEqual(rig.core.jobsService.waiting("demo"), 0)
     }
 
     // llm-jobs-auto turned back on frees a job that was waiting for Refresh.
@@ -396,7 +477,7 @@ struct JobsServiceTests {
         #expect(rig.answer(true))
         await ended(switched)
         #expect(await waitUntil { rig.core.jobsService.waiting("demo") == 0 })
-        #expect(await ended(job) == .value(.object(["text": .string("hi")])))
+        await expectEqual(ended(job), .value(.object(["text": .string("hi")])))
     }
 
     // A run empties its job folder again at its end, so forget waits for the module's jobs to
@@ -414,7 +495,7 @@ struct JobsServiceTests {
         #expect(await waitUntil { rig.claude.pid != nil })
         let cli = try #require(rig.claude.pid)
         await rig.core.forget("demo")
-        #expect(await ended(job) == CallRefusal.jobCancelled.outcome)
+        await expectEqual(ended(job), CallRefusal.jobCancelled.outcome)
         // Once the run has ended too, nothing has brought the folder back.
         let folder = CoreRig.jobsRoot(of: rig.folder).appending(path: "demo")
         #expect(!fileExists(folder.path(percentEncoded: false)))

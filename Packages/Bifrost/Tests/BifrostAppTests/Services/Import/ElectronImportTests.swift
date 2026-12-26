@@ -1,3 +1,4 @@
+import BifrostLook
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -122,8 +123,8 @@ struct ElectronImportTests {
         defer { home.remove() }
         try home.addFixtures()
         let folder = path(home.electron.folder)
-        for name in allNames { #expect(chmod(path(home.electronFile(name)), 0o400) == 0) }
-        #expect(chmod(folder, 0o500) == 0)
+        for name in allNames { expectEqual(chmod(path(home.electronFile(name)), 0o400), 0) }
+        expectEqual(chmod(folder, 0o500), 0)
         let bytes = try allNames.map { try Data(contentsOf: home.electronFile($0)) }
         let times = allNames.map { modified(path(home.electronFile($0))) }
         let folderTime = modified(folder)
@@ -131,16 +132,16 @@ struct ElectronImportTests {
 
         let report = try #require(await home.runImport())
 
-        #expect(report.imported == allNames)
-        #expect(try names(home.electron.folder) == before)
-        #expect(modified(folder) == folderTime)
-        #expect(mode(folder) == 0o500)
+        expectEqual(report.imported, allNames)
+        try expectEqual(names(home.electron.folder), before)
+        expectEqual(modified(folder), folderTime)
+        expectEqual(mode(folder), 0o500)
         for (index, name) in allNames.enumerated() {
             let file = home.electronFile(name)
-            #expect(try Data(contentsOf: file) == bytes[index], "\(name)")
-            #expect(modified(path(file)) == times[index], "\(name)")
-            #expect(mode(path(file)) == 0o400, "\(name)")
-            #expect(try Data(contentsOf: home.supportFile(name)) == bytes[index], "\(name)")
+            try expectEqual(Data(contentsOf: file), bytes[index], "\(name)")
+            expectEqual(modified(path(file)), times[index], "\(name)")
+            expectEqual(mode(path(file)), 0o400, "\(name)")
+            try expectEqual(Data(contentsOf: home.supportFile(name)), bytes[index], "\(name)")
         }
     }
 
@@ -156,19 +157,19 @@ struct ElectronImportTests {
         let report = try #require(await home.runImport(log: log))
 
         let kept = allNames.map { "\($0).before-import" }
-        #expect(
-            report
-                == ImportReport(
-                    at: importMilliseconds, imported: allNames, kept: kept, skipped: [:]))
+        expectEqual(
+            report,
+            ImportReport(
+                at: importMilliseconds, imported: allNames, kept: kept, skipped: [:]))
         for (store, name) in zip(ImportedStore.allCases, allNames) {
-            #expect(try home.supportText("\(name).before-import") == "{\"dev\":\"\(name)\"}\n")
-            #expect(try Data(contentsOf: home.supportFile(name)) == fixture(store))
-            #expect(mode(path(home.supportFile(name))) == 0o600, "\(name)")
+            try expectEqual(home.supportText("\(name).before-import"), "{\"dev\":\"\(name)\"}\n")
+            try expectEqual(Data(contentsOf: home.supportFile(name)), fixture(store))
+            expectEqual(mode(path(home.supportFile(name))), 0o600, "\(name)")
         }
         let events = ImportedStore.allCases.map {
             ImportEvent.imported($0, kept: "\($0.rawValue).before-import")
         }
-        #expect(log.values == events)
+        expectEqual(log.values, events)
     }
 
     // A used name gets the next number: -2 after .before-import, -3 after -2.
@@ -184,14 +185,15 @@ struct ElectronImportTests {
 
         let report = try #require(await home.runImport())
 
-        #expect(report.kept == ["settings.json.before-import-2", "registry.json.before-import-3"])
-        #expect(try home.supportText("settings.json.before-import") == "first")
-        #expect(try home.supportText("settings.json.before-import-2") == "dev settings")
-        #expect(try home.supportText("registry.json.before-import") == "first")
-        #expect(try home.supportText("registry.json.before-import-2") == "second")
-        #expect(try home.supportText("registry.json.before-import-3") == "dev registry")
-        #expect(try Data(contentsOf: home.supportFile("settings.json")) == fixture(.settings))
-        #expect(try Data(contentsOf: home.supportFile("registry.json")) == fixture(.registry))
+        expectEqual(
+            report.kept, ["settings.json.before-import-2", "registry.json.before-import-3"])
+        try expectEqual(home.supportText("settings.json.before-import"), "first")
+        try expectEqual(home.supportText("settings.json.before-import-2"), "dev settings")
+        try expectEqual(home.supportText("registry.json.before-import"), "first")
+        try expectEqual(home.supportText("registry.json.before-import-2"), "second")
+        try expectEqual(home.supportText("registry.json.before-import-3"), "dev registry")
+        try expectEqual(Data(contentsOf: home.supportFile("settings.json")), fixture(.settings))
+        try expectEqual(Data(contentsOf: home.supportFile("registry.json")), fixture(.registry))
     }
 
     // The marker import.json has the report with the version 1. While it exists, the import
@@ -204,23 +206,23 @@ struct ElectronImportTests {
         let report = try #require(await home.runImport())
 
         let marker = home.supportFile(ElectronImport.markerName)
-        #expect(mode(path(marker)) == 0o600)
+        expectEqual(mode(path(marker)), 0o600)
         let saved = try Data(contentsOf: marker)
-        #expect(try JSONDecoder().decode(ImportReport.self, from: saved) == report)
+        try expectEqual(JSONDecoder().decode(ImportReport.self, from: saved), report)
         guard case .object(let fields) = try readSaved(marker) else {
             Issue.record("The marker is not an object.")
             return
         }
-        #expect(fields["version"] == 1)
-        #expect(fields["at"] == .int(importMilliseconds))
+        expectEqual(fields["version"], 1)
+        expectEqual(fields["at"], .int(importMilliseconds))
 
         try home.writeElectron(Data("{\"version\":1,\"rowFlash\":true}".utf8), "settings.json")
         let before = try names(home.support)
         let log = Recorder<ImportEvent>()
         #expect(await home.runImport(log: log) == nil)
-        #expect(try Data(contentsOf: home.supportFile("settings.json")) == fixture(.settings))
-        #expect(try names(home.support) == before)
-        #expect(try Data(contentsOf: marker) == saved)
+        try expectEqual(Data(contentsOf: home.supportFile("settings.json")), fixture(.settings))
+        try expectEqual(names(home.support), before)
+        try expectEqual(Data(contentsOf: marker), saved)
         #expect(log.values.isEmpty)
     }
 
@@ -240,23 +242,26 @@ struct ElectronImportTests {
 
         let report = try #require(await home.runImport(log: log))
 
-        #expect(report.imported == ["usage-alerts.json"])
-        #expect(report.kept == ["usage-alerts.json.before-import"])
-        #expect(
-            report.skipped == [
+        expectEqual(report.imported, ["usage-alerts.json"])
+        expectEqual(report.kept, ["usage-alerts.json.before-import"])
+        expectEqual(
+            report.skipped,
+            [
                 "settings.json": "not version 1", "registry.json": "not JSON",
                 "ui-state.json": "version 2", "window-state.json": "not an object",
             ])
         for name in allNames.dropLast() {
-            #expect(try home.supportText(name) == "dev \(name)")
+            try expectEqual(home.supportText(name), "dev \(name)")
         }
-        #expect(
-            try names(home.support) == [
+        try expectEqual(
+            names(home.support),
+            [
                 "import.json", "registry.json", "settings.json", "ui-state.json",
                 "usage-alerts.json", "usage-alerts.json.before-import", "window-state.json",
             ])
-        #expect(
-            log.values == [
+        expectEqual(
+            log.values,
+            [
                 .skipped(.settings, .version(nil)), .skipped(.registry, .notJSON),
                 .skipped(.uiState, .version(2)), .skipped(.windowState, .notAnObject),
                 .imported(.usageAlerts, kept: "usage-alerts.json.before-import"),
@@ -271,28 +276,30 @@ struct ElectronImportTests {
         defer { home.remove() }
         try home.addFixtures([.windowState])
         let fifo = path(home.electronFile("registry.json"))
-        #expect(mkfifo(fifo, 0o600) == 0)
+        expectEqual(mkfifo(fifo, 0o600), 0)
         try FileManager.default.createDirectory(
             at: home.electronFile("settings.json"), withIntermediateDirectories: false)
         let unreadable = path(home.electronFile("window-state.json"))
-        #expect(chmod(unreadable, 0o000) == 0)
+        expectEqual(chmod(unreadable, 0o000), 0)
         try home.writeSupport("dev registry", "registry.json")
         let log = Recorder<ImportEvent>()
 
         let report = try #require(await home.runImport(log: log))
 
         let denied = "Cannot read \(unreadable): Permission denied."
-        #expect(report.imported == [])
-        #expect(
-            report.skipped == [
+        expectEqual(report.imported, [])
+        expectEqual(
+            report.skipped,
+            [
                 "settings.json": "not a file", "registry.json": "not a file",
                 "ui-state.json": "missing", "window-state.json": denied,
                 "usage-alerts.json": "missing",
             ])
-        #expect(try home.supportText("registry.json") == "dev registry")
+        try expectEqual(home.supportText("registry.json"), "dev registry")
         #expect(fileExists(path(home.supportFile(ElectronImport.markerName))))
-        #expect(
-            log.values == [
+        expectEqual(
+            log.values,
+            [
                 .skipped(.settings, .notAFile), .skipped(.registry, .notAFile),
                 .skipped(.uiState, .missing),
                 .skipped(.windowState, .unreadable(.system(.read, path: unreadable, code: EACCES))),
@@ -325,23 +332,24 @@ struct ElectronImportTests {
                 from: home.electron, to: home.support, now: importTime, log: log, steps: steps))
 
         let failure = FileError.system(.save, path: file, code: EIO)
-        #expect(failed.imported == ["registry.json"])
-        #expect(failed.kept == ["registry.json.before-import"])
-        #expect(
-            failed.skipped == [
+        expectEqual(failed.imported, ["registry.json"])
+        expectEqual(failed.kept, ["registry.json.before-import"])
+        expectEqual(
+            failed.skipped,
+            [
                 "settings.json": failure.message, "ui-state.json": "missing",
                 "window-state.json": "missing", "usage-alerts.json": "missing",
             ])
-        #expect(log.values.first == .skipped(.settings, .notWritten(failure)))
-        #expect(try home.supportText("settings.json") == "dev settings")
+        expectEqual(log.values.first, .skipped(.settings, .notWritten(failure)))
+        try expectEqual(home.supportText("settings.json"), "dev settings")
         #expect(!fileExists(file + ".before-import"))
         #expect(!fileExists(path(home.supportFile(ElectronImport.markerName))))
 
         let again = try #require(await home.runImport())
-        #expect(again.imported == ["settings.json", "registry.json"])
-        #expect(again.kept == ["settings.json.before-import", "registry.json.before-import-2"])
-        #expect(try home.supportText("settings.json.before-import") == "dev settings")
-        #expect(try Data(contentsOf: home.supportFile("settings.json")) == fixture(.settings))
+        expectEqual(again.imported, ["settings.json", "registry.json"])
+        expectEqual(again.kept, ["settings.json.before-import", "registry.json.before-import-2"])
+        try expectEqual(home.supportText("settings.json.before-import"), "dev settings")
+        try expectEqual(Data(contentsOf: home.supportFile("settings.json")), fixture(.settings))
         #expect(fileExists(path(home.supportFile(ElectronImport.markerName))))
     }
 
@@ -355,19 +363,19 @@ struct ElectronImportTests {
         try Data("own settings".utf8).write(to: target)
         try FileManager.default.createDirectory(at: home.support, withIntermediateDirectories: true)
         let link = path(home.supportFile("settings.json"))
-        #expect(symlink(path(target), link) == 0)
+        expectEqual(symlink(path(target), link), 0)
 
         let report = try #require(await home.runImport())
 
-        #expect(report.kept == ["settings.json.before-import"])
+        expectEqual(report.kept, ["settings.json.before-import"])
         let kept = link + ".before-import"
-        #expect(
-            try FileManager.default.destinationOfSymbolicLink(atPath: kept) == path(target))
-        #expect(try String(contentsOf: target, encoding: .utf8) == "own settings")
+        try expectEqual(
+            FileManager.default.destinationOfSymbolicLink(atPath: kept), path(target))
+        try expectEqual(String(contentsOf: target, encoding: .utf8), "own settings")
         var info = stat()
-        #expect(lstat(link, &info) == 0)
-        #expect(info.st_mode & S_IFMT == S_IFREG)
-        #expect(try Data(contentsOf: home.supportFile("settings.json")) == fixture(.settings))
+        expectEqual(lstat(link, &info), 0)
+        expectEqual(info.st_mode & S_IFMT, S_IFREG)
+        try expectEqual(Data(contentsOf: home.supportFile("settings.json")), fixture(.settings))
     }
 
     // An error of the check of the marker, other than a missing item, stops the import with one
@@ -377,15 +385,15 @@ struct ElectronImportTests {
         defer { home.remove() }
         try home.addFixtures()
         try FileManager.default.createDirectory(at: home.support, withIntermediateDirectories: true)
-        #expect(chmod(path(home.support), 0o000) == 0)
+        expectEqual(chmod(path(home.support), 0o000), 0)
         let log = Recorder<ImportEvent>()
 
         #expect(await home.runImport(log: log) == nil)
 
         let marker = path(home.supportFile(ElectronImport.markerName))
-        #expect(log.values == [.markerNotChecked(.system(.check, path: marker, code: EACCES))])
-        #expect(chmod(path(home.support), 0o700) == 0)
-        #expect(try names(home.support) == [])
+        expectEqual(log.values, [.markerNotChecked(.system(.check, path: marker, code: EACCES))])
+        expectEqual(chmod(path(home.support), 0o700), 0)
+        try expectEqual(names(home.support), [])
     }
 
     // With no Electron folder, each store is missing, the development files stay, and the
@@ -401,11 +409,11 @@ struct ElectronImportTests {
         let missing = Dictionary(uniqueKeysWithValues: allNames.map { ($0, "missing") })
         let expected = ImportReport(
             at: importMilliseconds, imported: [], kept: [], skipped: missing)
-        #expect(report == expected)
-        #expect(try names(home.support) == ["import.json", "settings.json"])
-        #expect(try home.supportText("settings.json") == "dev settings")
+        expectEqual(report, expected)
+        try expectEqual(names(home.support), ["import.json", "settings.json"])
+        try expectEqual(home.supportText("settings.json"), "dev settings")
         #expect(!fileExists(path(home.electron.folder)))
-        #expect(log.values == ImportedStore.allCases.map { .skipped($0, .missing) })
+        expectEqual(log.values, ImportedStore.allCases.map { .skipped($0, .missing) })
     }
 
     // A rename that fails leaves the development file and writes no marker, so the next start
@@ -415,23 +423,23 @@ struct ElectronImportTests {
         defer { home.remove() }
         try home.addFixtures([.settings])
         try home.writeSupport("dev settings", "settings.json")
-        #expect(chmod(path(home.support), 0o500) == 0)
+        expectEqual(chmod(path(home.support), 0o500), 0)
 
         let failed = try #require(await home.runImport())
 
         let file = path(home.supportFile("settings.json"))
-        #expect(failed.imported == [])
-        #expect(
-            failed.skipped["settings.json"]
-                == "Cannot rename \(file) to \(file).before-import: Permission denied.")
-        #expect(try home.supportText("settings.json") == "dev settings")
+        expectEqual(failed.imported, [])
+        expectEqual(
+            failed.skipped["settings.json"],
+            "Cannot rename \(file) to \(file).before-import: Permission denied.")
+        try expectEqual(home.supportText("settings.json"), "dev settings")
         #expect(!fileExists(path(home.supportFile(ElectronImport.markerName))))
 
-        #expect(chmod(path(home.support), 0o700) == 0)
+        expectEqual(chmod(path(home.support), 0o700), 0)
         let again = try #require(await home.runImport())
-        #expect(again.imported == ["settings.json"])
-        #expect(again.kept == ["settings.json.before-import"])
-        #expect(try home.supportText("settings.json.before-import") == "dev settings")
+        expectEqual(again.imported, ["settings.json"])
+        expectEqual(again.kept, ["settings.json.before-import"])
+        try expectEqual(home.supportText("settings.json.before-import"), "dev settings")
         #expect(fileExists(path(home.supportFile(ElectronImport.markerName))))
     }
 
@@ -452,30 +460,30 @@ struct ElectronImportTests {
         let settings = settingsStore.settings
         let settingsFields = try fixtureFields(.settings)
         #expect(settings.accountUsage)
-        #expect(settings.terminalApp == .ghostty)
-        #expect(settings.projectApp == .zed)
-        #expect(settings.escalationMinutes == 25)
+        expectEqual(settings.terminalApp, .ghostty)
+        expectEqual(settings.projectApp, .zed)
+        expectEqual(settings.escalationMinutes, 25)
         #expect(!settings.rowFlash && !settings.notifications && !settings.redBoxSound)
         #expect(settings.startAtLogin)
-        #expect(settings.pollSeconds == 5)
-        #expect(settings.snapDistance == 12)
-        #expect(settings.panelTransparency == 30)
-        #expect(settings.interfaceScale == 120)
+        expectEqual(settings.pollSeconds, 5)
+        expectEqual(settings.snapDistance, 12)
+        expectEqual(settings.panelTransparency, 30)
+        expectEqual(settings.interfaceScale, 120)
         #expect(!settings.animatedBackground && !settings.autoUpdate)
-        #expect(settings.slashCommands == ["/compact", "/review", "/cost"])
+        expectEqual(settings.slashCommands, ["/compact", "/review", "/cost"])
         #expect(settings.reviewsWatch && !settings.reviewsAutoFix && !settings.reviewsTeamRequests)
-        #expect(settings.reviewsMaxSessions == 5)
-        #expect(settings.reviewsPauseMinutes == 120)
-        #expect(settings.reviewsPollMinutes == 5)
-        #expect(settings.reviewsRequestModel == .opus)
-        #expect(settings.reviewsReviewModel == .sonnet)
+        expectEqual(settings.reviewsMaxSessions, 5)
+        expectEqual(settings.reviewsPauseMinutes, 120)
+        expectEqual(settings.reviewsPollMinutes, 5)
+        expectEqual(settings.reviewsRequestModel, .opus)
+        expectEqual(settings.reviewsReviewModel, .sonnet)
         #expect(settings.reviewsSignedCommits)
-        #expect(settings.reviewsIgnore == ["example-org/docs", "sandbox/*"])
-        #expect(settings.terminalFont == TerminalFont(family: "Menlo", size: 14))
-        #expect(settings.keys == ["interrupt": .null, "new-session": "Mod+Shift+N"])
-        #expect(
-            settings.dailyUpdate
-                == settingsFields["dailyUpdate"].flatMap(DailySettings.init(json:)))
+        expectEqual(settings.reviewsIgnore, ["example-org/docs", "sandbox/*"])
+        expectEqual(settings.terminalFont, TerminalFont(family: "Menlo", size: 14))
+        expectEqual(settings.keys, ["interrupt": .null, "new-session": "Mod+Shift+N"])
+        expectEqual(
+            settings.dailyUpdate,
+            settingsFields["dailyUpdate"].flatMap(DailySettings.init(json:)))
         #expect(settings.dailyUpdate != nil)
         #expect(settings.setupDone)
 
@@ -484,68 +492,68 @@ struct ElectronImportTests {
         let search = "11111111-1111-4111-8111-111111111111"
         let notes = "22222222-2222-4222-8222-222222222222"
         let review = "33333333-3333-4333-8333-333333333333"
-        #expect(registry.aliases == [search: "Search fix", notes: "Notes"])
-        #expect(registry.priorities == [search: .p1, notes: .p4])
-        #expect(registry.watch == [WatchEntry(notes, .red), WatchEntry(search, .lightBlue)])
-        #expect(registry.names == [search: "fix-search", notes: "notes", review: "app-7-review"])
-        #expect(registry.current == [search: "55555555-5555-4555-8555-555555555555"])
+        expectEqual(registry.aliases, [search: "Search fix", notes: "Notes"])
+        expectEqual(registry.priorities, [search: .p1, notes: .p4])
+        expectEqual(registry.watch, [WatchEntry(notes, .red), WatchEntry(search, .lightBlue)])
+        expectEqual(registry.names, [search: "fix-search", notes: "notes", review: "app-7-review"])
+        expectEqual(registry.current, [search: "55555555-5555-4555-8555-555555555555"])
         let jobs: [String: ShortID] = [search: "11111111", review: "33333333"]
-        #expect(registry.jobs == jobs)
-        #expect(registry.lastActive == [search])
-        #expect(registry.started == [search, review])
-        #expect(registry.prSessions == [review])
-        #expect(registry.prNames == ["app-7-review"])
+        expectEqual(registry.jobs, jobs)
+        expectEqual(registry.lastActive, [search])
+        expectEqual(registry.started, [search, review])
+        expectEqual(registry.prSessions, [review])
+        expectEqual(registry.prNames, ["app-7-review"])
         let worktree = "/Users/user/Developer/app/.claude/worktrees/fix-search"
-        #expect(registry.worktrees == [search: worktree])
-        #expect(registry.deferred.map(\.sessionId) == ["66666666-6666-4666-8666-666666666666"])
+        expectEqual(registry.worktrees, [search: worktree])
+        expectEqual(registry.deferred.map(\.sessionId), ["66666666-6666-4666-8666-666666666666"])
 
         let uiStore = await UIStateStore.open(
             file: home.supportFile("ui-state.json"), clock: ManualClock(), log: storeLog)
         let ui = uiStore.state
         let uiFields = try fixtureFields(.uiState)
         let chat = panel("chat:11111111-1111-4111-8111-111111111111")
-        #expect(
-            ui.current
-                == LayoutSnapshot(
-                    frames: [
-                        SavedFrame(
-                            panels: [panel("overview:1")], active: panel("overview:1"),
-                            rect: rect(40, 40, 760, 360), minimised: false, locked: false),
-                        SavedFrame(
-                            panels: [chat, panel("watchlist")], active: panel("watchlist"),
-                            rect: rect(820, 40, 720, 480), minimised: false, locked: true),
-                    ],
-                    memory: [panel("settings"): rect(100, 80, 720, 540)]))
-        #expect(ui.layouts.map(\.name) == ["Focus", "Review"])
-        #expect(
-            ui.layouts.first?.snapshot.frames
-                == [
+        expectEqual(
+            ui.current,
+            LayoutSnapshot(
+                frames: [
                     SavedFrame(
                         panels: [panel("overview:1")], active: panel("overview:1"),
-                        rect: rect(0, 0, 600, 300), minimised: true, locked: false)
-                ])
-        #expect(ui.layouts.last?.snapshot.memory == [panel("watchlist"): rect(10, 20, 320, 280)])
+                        rect: rect(40, 40, 760, 360), minimised: false, locked: false),
+                    SavedFrame(
+                        panels: [chat, panel("watchlist")], active: panel("watchlist"),
+                        rect: rect(820, 40, 720, 480), minimised: false, locked: true),
+                ],
+                memory: [panel("settings"): rect(100, 80, 720, 540)]))
+        expectEqual(ui.layouts.map(\.name), ["Focus", "Review"])
+        expectEqual(
+            ui.layouts.first?.snapshot.frames,
+            [
+                SavedFrame(
+                    panels: [panel("overview:1")], active: panel("overview:1"),
+                    rect: rect(0, 0, 600, 300), minimised: true, locked: false)
+            ])
+        expectEqual(ui.layouts.last?.snapshot.memory, [panel("watchlist"): rect(10, 20, 320, 280)])
         let savedOverviews = try #require(uiFields["overviews"]?.object)
-        #expect(
-            Dictionary(uniqueKeysWithValues: ui.overviews.map { ($0.key.text, $0.value) })
-                == savedOverviews)
+        expectEqual(
+            Dictionary(uniqueKeysWithValues: ui.overviews.map { ($0.key.text, $0.value) }),
+            savedOverviews)
         #expect(!ui.overviews.isEmpty)
         let overview = ui.overviewConfig(panel("overview:1"))
-        #expect(overview.name == "Overview")
-        #expect(overview.tabs.first?.name == "Live")
-        #expect(ui.history == uiFields["history"])
-        #expect(
-            ui.dialogHistory
-                == History(
-                    recentDirs: ["/Users/user/Developer/app", "/Users/user/Developer/docs"],
-                    model: .opus, permissionMode: .plan, recentSlash: ["/compact", "/review"]))
-        #expect(ui.performance == uiFields["performance"])
+        expectEqual(overview.name, "Overview")
+        expectEqual(overview.tabs.first?.name, "Live")
+        expectEqual(ui.history, uiFields["history"])
+        expectEqual(
+            ui.dialogHistory,
+            History(
+                recentDirs: ["/Users/user/Developer/app", "/Users/user/Developer/docs"],
+                model: .opus, permissionMode: .plan, recentSlash: ["/compact", "/review"]))
+        expectEqual(ui.performance, uiFields["performance"])
 
         let windowStore = await WindowStateStore.open(
             file: home.supportFile("window-state.json"), log: storeLog)
-        #expect(windowStore.state.mode == .borderless)
-        #expect(
-            windowStore.state.bounds == WindowBounds(x: 120, y: 60, width: 1400, height: 860))
+        expectEqual(windowStore.state.mode, .borderless)
+        expectEqual(
+            windowStore.state.bounds, WindowBounds(x: 120, y: 60, width: 1400, height: 860))
 
         #expect(storeLog.values.isEmpty)
     }
@@ -559,7 +567,7 @@ struct ElectronImportTests {
         try home.addFixtures()
         _ = try #require(await home.runImport())
         for store in ImportedStore.allCases {
-            #expect(try Data(contentsOf: home.supportFile(store.rawValue)) == fixture(store))
+            try expectEqual(Data(contentsOf: home.supportFile(store.rawValue)), fixture(store))
         }
 
         let settings = await SettingsStore.open(file: home.supportFile("settings.json"))
@@ -580,7 +588,7 @@ struct ElectronImportTests {
                 Issue.record("\(store.rawValue) is not an object.")
                 continue
             }
-            #expect(fields["futureField"] == ["level": 3, "tags": ["a", true, .null]])
+            expectEqual(fields["futureField"], ["level": 3, "tags": ["a", true, .null]])
         }
         #expect(try home.supportText("settings.json").contains("\"rowFlash\" : true"))
     }
@@ -594,7 +602,7 @@ struct ElectronImportTests {
         defer { home.remove() }
         let release = try #require(AppIdentity(bundleID: "com.example.app"))
         let folders = DataFolders(identity: release, home: home.home)
-        #expect(path(folders.support) == path(home.electron.folder))
+        expectEqual(path(folders.support), path(home.electron.folder))
         try folders.create()
         try home.addFixtures()
         let before = try names(home.electron.folder)
@@ -607,21 +615,21 @@ struct ElectronImportTests {
         let developmentPlan = StartPlan(
             identity: identity, home: home.home, realHome: home.home, testHome: false,
             folders: DataFolders(identity: identity, home: home.home))
-        #expect(developmentPlan.electronSupport.map(path) == path(home.electron.folder))
+        expectEqual(developmentPlan.electronSupport.map(path), path(home.electron.folder))
 
         let services = AppServices(
             plan: plan, home: home.home, environment: [:], processes: FakeProcessInspector(),
             speechEngine: { _ in FakeSpeechEngine() })
         await services.openUIStores()
-        #expect(services.uiState?.state.layouts.map(\.name) == ["Focus", "Review"])
+        expectEqual(services.uiState?.state.layouts.map(\.name), ["Focus", "Review"])
         let log = Recorder<ImportEvent>()
         let same = await ElectronImport.runOnce(
             from: home.electron, to: home.electron.folder, now: importTime, log: log)
 
         #expect(same == nil)
-        #expect(log.values == [.oneFolder(path(home.electron.folder))])
-        #expect(try names(home.electron.folder) == before)
-        #expect(try allNames.map { try Data(contentsOf: home.electronFile($0)) } == bytes)
+        expectEqual(log.values, [.oneFolder(path(home.electron.folder))])
+        try expectEqual(names(home.electron.folder), before)
+        try expectEqual(allNames.map { try Data(contentsOf: home.electronFile($0)) }, bytes)
     }
 
     // AppServices with a test home imports in openUIStores, before the UI stores open, and the
@@ -642,7 +650,7 @@ struct ElectronImportTests {
         let plan = StartPlan(
             identity: identity, home: home.home, realHome: URL(filePath: "/Users/someone"),
             testHome: true, folders: folders)
-        #expect(plan.electronSupport.map(path) == path(home.electron.folder))
+        expectEqual(plan.electronSupport.map(path), path(home.electron.folder))
         let services = AppServices(
             plan: plan, home: home.home, environment: [:], processes: FakeProcessInspector(),
             speechEngine: { _ in FakeSpeechEngine() }, now: { importTime })
@@ -650,21 +658,21 @@ struct ElectronImportTests {
 
         await services.openUIStores()
 
-        #expect(services.uiState?.state.layouts.map(\.name) == ["Focus", "Review"])
-        #expect(services.windowState?.state.mode == .borderless)
+        expectEqual(services.uiState?.state.layouts.map(\.name), ["Focus", "Review"])
+        expectEqual(services.windowState?.state.mode, .borderless)
         let kept = try Data(contentsOf: home.supportFile("ui-state.json.before-import"))
-        #expect(kept == earlierBytes)
+        expectEqual(kept, earlierBytes)
         let marker = try Data(contentsOf: home.supportFile(ElectronImport.markerName))
         let report = try JSONDecoder().decode(ImportReport.self, from: marker)
-        #expect(report.at == importMilliseconds)
-        #expect(report.imported == allNames)
+        expectEqual(report.at, importMilliseconds)
+        expectEqual(report.imported, allNames)
         // The services keep the report of the import of this start for the test port.
-        #expect(services.importReport == report)
+        expectEqual(services.importReport, report)
 
         await services.start()
-        #expect(services.sessions.status == .claudeNotFound)
-        #expect(services.settings?.settings.terminalApp == .ghostty)
-        #expect(services.importReport == report)
+        expectEqual(services.sessions.status, .claudeNotFound)
+        expectEqual(services.settings?.settings.terminalApp, .ghostty)
+        expectEqual(services.importReport, report)
 
         // A later start finds the marker, so it imports nothing and has no report.
         let later = AppServices(
@@ -673,7 +681,7 @@ struct ElectronImportTests {
         defer { later.stop() }
         await later.openUIStores()
         #expect(later.importReport == nil)
-        #expect(later.uiState?.state.layouts.map(\.name) == ["Focus", "Review"])
+        expectEqual(later.uiState?.state.layouts.map(\.name), ["Focus", "Review"])
     }
 
     // A start with no call of openUIStores() first waits for the import too, so the settings
@@ -696,9 +704,9 @@ struct ElectronImportTests {
 
         await services.start()
 
-        #expect(services.settings?.settings.terminalApp == .ghostty)
+        expectEqual(services.settings?.settings.terminalApp, .ghostty)
         #expect(services.uiState == nil)
         #expect(fileExists(path(home.supportFile(ElectronImport.markerName))))
-        #expect(try Data(contentsOf: home.supportFile("registry.json")) == fixture(.registry))
+        try expectEqual(Data(contentsOf: home.supportFile("registry.json")), fixture(.registry))
     }
 }

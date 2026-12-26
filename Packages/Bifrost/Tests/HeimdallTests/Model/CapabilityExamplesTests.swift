@@ -20,13 +20,13 @@ struct CapabilityExamplesTests {
             let outcome = try await answer(example)
             switch example.outcome {
             case .answer(let value):
-                #expect(outcome == .value(value), "\(shown(example))")
+                expectEqual(outcome, .value(value), "\(shown(example))")
             case .refused(let code):
-                #expect(outcome == CallRefusal(rawValue: code)?.outcome, "\(shown(example))")
+                expectEqual(outcome, CallRefusal(rawValue: code)?.outcome, "\(shown(example))")
             }
             ran += 1
         }
-        #expect(ran == CapabilityExamples.all.count)
+        expectEqual(ran, CapabilityExamples.all.count)
     }
 
     // Each call has at least one example that answers and one that's refused, so an empty or
@@ -34,7 +34,7 @@ struct CapabilityExamplesTests {
     // its spec, so it counts for no call.
     @Test func everyCallHasAnAnswerAndARefusal() {
         let examples = CapabilityExamples.all
-        #expect(Set(examples.map(\.capability)) == Set(CapabilityExamples.calls.keys))
+        expectEqual(Set(examples.map(\.capability)), Set(CapabilityExamples.calls.keys))
         for (capability, calls) in CapabilityExamples.calls {
             #expect(!calls.isEmpty, "\(capability)")
             for call in calls {
@@ -68,7 +68,7 @@ struct CapabilityExamplesTests {
             #expect(outcome != CallRefusal.notAvailableYet.outcome, "\(shown(example))")
             if case .value = outcome { answered.insert(example.call) }
         }
-        #expect(answered == Set(listed.values.joined()))
+        expectEqual(answered, Set(listed.values.joined()))
     }
 
     // The router keeps a bucket for each CallBucket, so this holds the router's to the generated
@@ -96,7 +96,7 @@ struct CapabilityExamplesTests {
                     let took = buckets[place].take(1, at: now())
                     let outcome = await router.answer(name: call.name, args: call.args)
                     let wanted = took ? CallOutcome.value(.null) : CallRefusal.tooFast.outcome
-                    #expect(outcome == wanted, "\(call.name) after \(step)")
+                    expectEqual(outcome, wanted, "\(call.name) after \(step)")
                     if took { passed += 1 } else { refused += 1 }
                 }
             }

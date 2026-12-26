@@ -24,16 +24,16 @@ struct GoneTests {
     @Test("a started session missing from two full lists in a row is forgotten")
     func forgotten() {
         var r = withGone()
-        #expect(r.ids == ["s9"])
+        expectEqual(r.ids, ["s9"])
         r.applyAllAgents([other], complete: true)
-        #expect(r.ids == ["s9", "o1"])
-        #expect(r.store().started == ["s9"])
+        expectEqual(r.ids, ["s9", "o1"])
+        expectEqual(r.store().started, ["s9"])
         r.applyAllAgents([other], complete: true)
-        #expect(r.ids == ["o1"])
-        #expect(r.store() == RegistryStore(jobs: ["o1": "bbbbbbbb"], names: ["o1": "beta"]))
+        expectEqual(r.ids, ["o1"])
+        expectEqual(r.store(), RegistryStore(jobs: ["o1": "bbbbbbbb"], names: ["o1": "beta"]))
         // The next active list does not park it again.
         r.applyAgents([], sampledAt: 200)
-        #expect(r.ids == ["o1"])
+        expectEqual(r.ids, ["o1"])
     }
 
     @Test("a session that comes back resets its count")
@@ -44,7 +44,7 @@ struct GoneTests {
         r.applyAllAgents([other, back], complete: true)
         r.applyAllAgents([other], complete: true)
         #expect(r.ids.contains("s9"))
-        #expect(r.store().started == ["s9"])
+        expectEqual(r.store().started, ["s9"])
         r.applyAllAgents([other], complete: true)
         #expect(!r.ids.contains("s9"))
     }
@@ -58,7 +58,7 @@ struct GoneTests {
             r.applyAllAgents([other], complete: true)
         }
         #expect(r.ids.contains("s9"))
-        #expect(r.store().started == ["s9"])
+        expectEqual(r.store().started, ["s9"])
     }
 
     @Test("an entry of any kind in the full list keeps the session")
@@ -68,7 +68,7 @@ struct GoneTests {
         let ended = bg(id: nil, background: false, pid: nil, sessionId: "s9", status: .unknown)
         for _ in 0..<3 { r.applyAllAgents([other, ended], complete: true) }
         #expect(r.ids.contains("s9"))
-        #expect(r.store().watch == [WatchEntry("s9", .amber)])
+        expectEqual(r.store().watch, [WatchEntry("s9", .amber)])
     }
 
     @Test
@@ -79,8 +79,8 @@ struct GoneTests {
         r.applyAllAgents([other], complete: false)
         r.applyAllAgents([], complete: false)
         #expect(r.ids.contains("s9"))
-        #expect(r.store().started == ["s9"])
-        #expect(r.store().worktrees == ["s9": wt])
+        expectEqual(r.store().started, ["s9"])
+        expectEqual(r.store().worktrees, ["s9": wt])
         // These lists do not stop the count either. The next good list is the second one in a row.
         r.applyAllAgents([other], complete: true)
         #expect(!r.ids.contains("s9"))
@@ -106,7 +106,7 @@ struct GoneTests {
         r.applyAgents([running], sampledAt: 200)
         for _ in 0..<3 { r.applyAllAgents([other], complete: true) }
         #expect(r.ids.contains("s9"))
-        #expect(r.store().started == ["s9"])
+        expectEqual(r.store().started, ["s9"])
         // An entry of any kind for the running session makes the list complete.
         r.applyAllAgents([other, running], complete: true)
         #expect(r.ids.contains("s9"))
@@ -174,10 +174,10 @@ struct OneRuleTests {
             row?.name == "alpha" && row?.priority == .p3 && row?.state == .parked
                 && row?.watch == RowWatch(colour: .green, order: 0) && row?.worktree == wt)
         let store = r.store()
-        #expect(store.names["s1"] == "alpha")
-        #expect(store.priorities["s1"] == .p3)
-        #expect(store.watch == [WatchEntry("s1", .green)])
-        #expect(store.worktrees == ["s1": wt])
+        expectEqual(store.names["s1"], "alpha")
+        expectEqual(store.priorities["s1"], .p3)
+        expectEqual(store.watch, [WatchEntry("s1", .green)])
+        expectEqual(store.worktrees, ["s1": wt])
     }
 
     @Test("an empty full list removes nothing")
@@ -210,12 +210,12 @@ struct OneRuleTests {
         r.applyAllAgents([another], complete: true)
         kept(r)
         r.applyAllAgents([another], complete: true)
-        #expect(r.ids == ["o2"])
+        expectEqual(r.ids, ["o2"])
         let store = r.store()
-        #expect(store.priorities == [:])
-        #expect(store.watch == [])
-        #expect(store.worktrees == [:])
-        #expect(store.names == ["o2": "gamma"])
+        expectEqual(store.priorities, [:])
+        expectEqual(store.watch, [])
+        expectEqual(store.worktrees, [:])
+        expectEqual(store.names, ["o2": "gamma"])
     }
 
     @Test("a list that does not count does not remove a stopped session")
@@ -227,7 +227,7 @@ struct OneRuleTests {
         r.applyAllAgents([], complete: true)
         r.applyAllAgents([another], complete: false)
         r.applyAgents([], sampledAt: 200)
-        #expect(r.row("s1")?.state == .parked)
+        expectEqual(r.row("s1")?.state, .parked)
     }
 }
 
@@ -253,7 +253,7 @@ struct NoBackgroundTests {
         // A list with a background entry counts again.
         r.applyAllAgents([warp, another], complete: true)
         r.applyAllAgents([warp, another], complete: true)
-        #expect(r.ids == ["o2", "w1"])
+        expectEqual(r.ids, ["o2", "w1"])
     }
 
     @Test
@@ -278,10 +278,10 @@ struct NoBackgroundTests {
         var r = registry(RegistryStore(names: ["e1": "old"], priorities: ["e1": .p2]))
         r.applyAgents([warp], sampledAt: 100)
         r.applyAllAgents([warp], complete: true)
-        #expect(r.store().priorities == ["e1": .p2])
+        expectEqual(r.store().priorities, ["e1": .p2])
         r.applyAllAgents([warp], complete: true)
-        #expect(r.store().priorities == [:])
-        #expect(r.store().names == ["w1": "warp"])
+        expectEqual(r.store().priorities, [:])
+        expectEqual(r.store().names, ["w1": "warp"])
     }
 }
 
@@ -294,7 +294,7 @@ struct ActiveKeepsTests {
         let term = bg(id: nil, background: false, name: "term", pid: 77, sessionId: "e1")
         var r = registry()
         r.applyAgents([term], sampledAt: 100)
-        #expect(r.setPriority("e1", .p2) == true)
+        expectEqual(r.setPriority("e1", .p2), true)
         _ = r.watchAdd("e1", .lightBlue)
         r.applyAllAgents([term, another], complete: true)
         r.applyAllAgents([term, another], complete: true)
@@ -350,28 +350,28 @@ struct DeferredTests {
     @Test("a deferred delete forgets the row and keeps the entry in the store")
     func forgetsRow() {
         var r = withDeferred()
-        #expect(r.ids == ["s2"])
+        expectEqual(r.ids, ["s2"])
         let store = r.store()
-        #expect(store.deferred == [AJ])
-        #expect(store.names == ["s2": "beta"])
-        #expect(store.jobs == ["s2": "bbbbbbbb"])
-        #expect(store.worktrees == ["s2": wt])
+        expectEqual(store.deferred, [AJ])
+        expectEqual(store.names, ["s2": "beta"])
+        expectEqual(store.jobs, ["s2": "bbbbbbbb"])
+        expectEqual(store.worktrees, ["s2": wt])
         // deferredIn gives the entries of one worktree in the order of the defers.
         let C = DeferredDelete(sessionId: "s3", shortId: "cccccccc", worktree: wt)
         let D = DeferredDelete(
             sessionId: "s4", shortId: "dddddddd", worktree: "/r/.claude/worktrees/w2")
         r.defer(C)
         r.defer(D)
-        #expect(r.deferredIn(wt) == [AJ, C])
-        #expect(r.deferredIn("/r/.claude/worktrees/w2") == [D])
+        expectEqual(r.deferredIn(wt), [AJ, C])
+        expectEqual(r.deferredIn("/r/.claude/worktrees/w2"), [D])
         // The caller cannot change the registry through the result.
         var copy = r.deferredIn(wt)
         copy[0].shortId = "eeeeeeee"
-        #expect(r.deferredIn(wt).first?.shortId == "aaaaaaaa")
+        expectEqual(r.deferredIn(wt).first?.shortId, "aaaaaaaa")
         let before = r.store()
         // A second defer of the same entry changes nothing.
         r.defer(A)
-        #expect(r.store() == before)
+        expectEqual(r.store(), before)
     }
 
     @Test
@@ -380,14 +380,14 @@ struct DeferredTests {
         let before = r.store()
         r.undefer("nope")
         r.dropDeferred("nope")
-        #expect(r.store() == before)
+        expectEqual(r.store(), before)
         r.undefer("s1")
-        #expect(r.deferredIn(wt) == [])
+        expectEqual(r.deferredIn(wt), [])
         #expect(r.store().deferred.isEmpty)
         r.defer(A)
-        #expect(r.store().deferred == [AJ])
+        expectEqual(r.store().deferred, [AJ])
         r.dropDeferred("s1")
-        #expect(r.deferredIn(wt) == [])
+        expectEqual(r.deferredIn(wt), [])
         #expect(r.store().deferred.isEmpty)
     }
 
@@ -395,19 +395,19 @@ struct DeferredTests {
     func survivesReload() {
         let r = withDeferred()
         var again = registry(r.store())
-        #expect(again.deferredIn(wt) == [AJ])
+        expectEqual(again.deferredIn(wt), [AJ])
         again.applyAgents([bRuns], sampledAt: 300)
         // The --all list still has the deferred session.
         for _ in 0..<3 {
             again.applyAllAgents([aStopped, bRuns], complete: true)
-            #expect(again.ids == ["s2"])
+            expectEqual(again.ids, ["s2"])
         }
         again.applyAgents([bRuns], sampledAt: 400)
-        #expect(again.ids == ["s2"])
-        #expect(again.store().deferred == [AJ])
+        expectEqual(again.ids, ["s2"])
+        expectEqual(again.store().deferred, [AJ])
         // An old store without the field loads with no deferred delete.
         let old = registry()
-        #expect(old.deferredIn(wt) == [])
+        expectEqual(old.deferredIn(wt), [])
         #expect(old.store().deferred.isEmpty)
     }
 
@@ -416,11 +416,11 @@ struct DeferredTests {
         var r = withDeferred()
         // Someone resumed a outside Bifrost.
         r.applyAgents([aRuns, bRuns], sampledAt: 300)
-        #expect(r.ids == ["s1", "s2"])
+        expectEqual(r.ids, ["s1", "s2"])
         #expect(
             r.rows().first?.name == "alpha" && r.rows().first?.shortId == "aaaaaaaa"
                 && r.rows().first?.state == .idle)
-        #expect(r.deferredIn(wt) == [])
+        expectEqual(r.deferredIn(wt), [])
         #expect(r.store().deferred.isEmpty)
     }
 
@@ -429,32 +429,32 @@ struct DeferredTests {
         var r = withDeferred()
         // After a stop, the active list can show the entry without a pid for a short time.
         r.applyAgents([aStopped, bRuns], sampledAt: 300)
-        #expect(r.ids == ["s2"])
-        #expect(r.deferredIn(wt) == [AJ])
+        expectEqual(r.ids, ["s2"])
+        expectEqual(r.deferredIn(wt), [AJ])
         // A sample that started before the defer still saw the process.
         r.undefer("s1")
         r.defer(A, at: 500)
         r.applyAgents([aRuns, bRuns], sampledAt: 400)
-        #expect(r.ids == ["s2"])
-        #expect(r.deferredIn(wt) == [AJ])
+        expectEqual(r.ids, ["s2"])
+        expectEqual(r.deferredIn(wt), [AJ])
         r.applyAgents([aRuns, bRuns], sampledAt: 600)
-        #expect(r.ids == ["s1", "s2"])
-        #expect(r.deferredIn(wt) == [])
+        expectEqual(r.ids, ["s1", "s2"])
+        expectEqual(r.deferredIn(wt), [])
     }
 
     @Test("the gone rule ends a deferred delete")
     func goneRule() {
         var r = withDeferred()
         r.applyAllAgents([bRuns], complete: true)
-        #expect(r.deferredIn(wt) == [AJ])
+        expectEqual(r.deferredIn(wt), [AJ])
         // A list that has the session again sets the count back to 0.
         r.applyAllAgents([aStopped, bRuns], complete: true)
         r.applyAllAgents([bRuns], complete: true)
-        #expect(r.deferredIn(wt) == [AJ])
+        expectEqual(r.deferredIn(wt), [AJ])
         r.applyAllAgents([bRuns], complete: true)
-        #expect(r.deferredIn(wt) == [])
+        expectEqual(r.deferredIn(wt), [])
         #expect(r.store().deferred.isEmpty)
-        #expect(r.ids == ["s2"])
+        expectEqual(r.ids, ["s2"])
     }
 
     @Test("the orphan rule brings a deferred session back")
@@ -466,10 +466,10 @@ struct DeferredTests {
         #expect(
             r.rows().count == 1 && r.rows().first?.sessionId == "s2"
                 && r.rows().first?.state == .parked)
-        #expect(r.deferredIn(wt) == [AJ])
+        expectEqual(r.deferredIn(wt), [AJ])
         r.applyAllAgents([aStopped], complete: true)
-        #expect(r.ids == [])
-        #expect(r.deferredIn(wt) == [])
+        expectEqual(r.ids, [])
+        expectEqual(r.deferredIn(wt), [])
         // The next list adds the row again as a parked row.
         r.applyAllAgents([aStopped], complete: true)
         #expect(
@@ -487,10 +487,10 @@ struct DeferredTests {
         // claude rm in a terminal removed a and the worktree. b still reports the worktree.
         r.applyAgents([], sampledAt: 300)
         r.applyAllAgents([bStopped], complete: true)
-        #expect(r.deferredIn(wt).count == 1)
+        expectEqual(r.deferredIn(wt).count, 1)
         r.applyAllAgents([bStopped], complete: true)
-        #expect(r.ids == [])
-        #expect(r.deferredIn(wt) == [])
+        expectEqual(r.ids, [])
+        expectEqual(r.deferredIn(wt), [])
         r.applyAllAgents([bStopped], complete: true)
         #expect(
             r.rows().count == 1 && r.rows().first?.sessionId == "s2"
@@ -504,15 +504,15 @@ struct DeferredTests {
         // The first active list after a start can miss a session that runs.
         again.applyAgents([], sampledAt: 300)
         again.applyAllAgents([aStopped, bRuns], complete: true)
-        #expect(again.ids == [])
+        expectEqual(again.ids, [])
         again.applyAllAgents([aStopped, bRuns], complete: true)
-        #expect(again.deferredIn(wt) == [AJ])
+        expectEqual(again.deferredIn(wt), [AJ])
         // A background entry without a pid also keeps the folder in use.
         again.applyAllAgents([aStopped, bStopped], complete: true)
         again.applyAllAgents([aStopped, bStopped], complete: true)
-        #expect(again.deferredIn(wt) == [AJ])
+        expectEqual(again.deferredIn(wt), [AJ])
         again.applyAgents([bRuns], sampledAt: 400)
-        #expect(again.ids == ["s2"])
+        expectEqual(again.ids, ["s2"])
     }
 
     @Test("a list that does not count leaves deferred deletes alone")
@@ -523,9 +523,9 @@ struct DeferredTests {
             r.applyAllAgents([bRuns], complete: false)
             r.applyAllAgents([], complete: true)
         }
-        #expect(r.deferredIn(wt) == [AJ])
+        expectEqual(r.deferredIn(wt), [AJ])
         r.applyAllAgents([bRuns], complete: true)
-        #expect(r.deferredIn(wt) == [AJ])
+        expectEqual(r.deferredIn(wt), [AJ])
         // No row uses the folder now. A list that does not count does not show the session again.
         r.forget("s2")
         r.applyAgents([], sampledAt: 300)
@@ -533,16 +533,16 @@ struct DeferredTests {
             r.applyAllAgents([aStopped], complete: false)
             r.applyAllAgents([], complete: true)
         }
-        #expect(r.deferredIn(wt) == [AJ])
-        #expect(r.ids == [])
+        expectEqual(r.deferredIn(wt), [AJ])
+        expectEqual(r.ids, [])
     }
 
     @Test
     func keepsWorktreeAndJob() {
         var r = withDeferred()
         r.undefer("s1")
-        #expect(r.store().jobs == ["s1": "aaaaaaaa", "s2": "bbbbbbbb"])
-        #expect(r.store().worktrees["s1"] == wt)
+        expectEqual(r.store().jobs, ["s1": "aaaaaaaa", "s2": "bbbbbbbb"])
+        expectEqual(r.store().worktrees["s1"], wt)
         r.applyAllAgents([aStopped, bRuns], complete: true)
         let rows = r.rows()
         #expect(
@@ -550,18 +550,18 @@ struct DeferredTests {
                 && rows.first?.worktree == wt)
         // So a second Delete of a also keeps the folder: the row s2 still uses the worktree.
         let users = rows.filter { WorktreeRoot(cwd: $0.cwd, stored: $0.worktree)?.worktree == wt }
-        #expect(users.map(\.sessionId).sorted() == ["s1", "s2"])
+        expectEqual(users.map(\.sessionId).sorted(), ["s1", "s2"])
     }
 
-    @Test("the orphan rule and the active list return the worktree and the job")
+    @Test("an undefer and the active list return the worktree and the job")
     func giveBack() {
         var r = withDeferred()
         r.applyAgents([], sampledAt: 300)
         r.applyAllAgents([aStopped], complete: true)
         r.applyAllAgents([aStopped], complete: true)
-        #expect(r.deferredIn(wt) == [])
-        #expect(r.store().jobs == ["s1": "aaaaaaaa"])
-        #expect(r.store().worktrees == ["s1": wt])
+        r.undefer("s1")
+        expectEqual(r.store().jobs, ["s1": "aaaaaaaa"])
+        expectEqual(r.store().worktrees, ["s1": wt])
         r.applyAllAgents([aStopped], complete: true)
         #expect(
             r.rows().count == 1 && r.rows().first?.sessionId == "s1"
@@ -569,19 +569,19 @@ struct DeferredTests {
         // The session runs again from its start folder.
         var q = withDeferred()
         q.applyAgents([aRuns.with { $0.cwd = "/r" }, bRuns], sampledAt: 300)
-        #expect(q.rows().first?.sessionId == "s1")
-        #expect(q.rows().first?.worktree == wt)
+        expectEqual(q.rows().first?.sessionId, "s1")
+        expectEqual(q.rows().first?.worktree, wt)
         // dropDeferred and the gone rule give nothing back.
         var d = withDeferred()
         d.dropDeferred("s1")
-        #expect(d.store().jobs == ["s2": "bbbbbbbb"])
-        #expect(d.store().worktrees == ["s2": wt])
+        expectEqual(d.store().jobs, ["s2": "bbbbbbbb"])
+        expectEqual(d.store().worktrees, ["s2": wt])
         var g = withDeferred()
         g.applyAllAgents([bRuns], complete: true)
         g.applyAllAgents([bRuns], complete: true)
-        #expect(g.deferredIn(wt) == [])
-        #expect(g.store().jobs == ["s2": "bbbbbbbb"])
-        #expect(g.store().worktrees == ["s2": wt])
+        expectEqual(g.deferredIn(wt), [])
+        expectEqual(g.store().jobs, ["s2": "bbbbbbbb"])
+        expectEqual(g.store().worktrees, ["s2": wt])
     }
 
     @Test
@@ -603,7 +603,7 @@ struct DeferredTests {
         again.applyAgents([bRuns], sampledAt: 300)
         for _ in 0..<3 {
             again.applyAllAgents([original, bRuns], complete: true)
-            #expect(again.ids == ["s2"])
+            expectEqual(again.ids, ["s2"])
         }
         again.undefer("r1")
         again.applyAllAgents([original, bRuns], complete: true)
@@ -622,10 +622,10 @@ struct DeferredTests {
         r.forget("s2")
         r.applyAgents([], sampledAt: 300)
         r.applyAllAgents([aStopped, terminal], complete: true)
-        #expect(r.deferredIn(wt) == [AJ])
+        expectEqual(r.deferredIn(wt), [AJ])
         // A terminal session that ended does not use the folder.
         r.applyAllAgents([aStopped, terminal.with { $0.pid = nil }], complete: true)
-        #expect(r.deferredIn(wt) == [])
+        expectEqual(r.deferredIn(wt), [])
     }
 
     @Test
@@ -640,10 +640,10 @@ struct DeferredTests {
         r.applyAgents([], sampledAt: 300)
         r.applyAllAgents([bRuns], complete: true)
         r.applyAllAgents([bRuns], complete: true)
-        #expect(r.ids == [])
-        #expect(r.deferredIn(wt).count == 1)
+        expectEqual(r.ids, [])
+        expectEqual(r.deferredIn(wt).count, 1)
         r.applyAgents([bRuns], sampledAt: 400)
-        #expect(r.ids == ["s2"])
+        expectEqual(r.ids, ["s2"])
     }
 }
 
@@ -661,12 +661,12 @@ struct ForgetLastActiveTests {
         r.applyAgents([bg()], sampledAt: 100)
         _ = r.setPriority("s1", .p2)
         r.forget("s1")
-        #expect(r.ids == [])
+        expectEqual(r.ids, [])
         let store = r.store()
-        #expect(store.started == [])
-        #expect(store.lastActive == [])
-        #expect(store.names == [:])
-        #expect(store.priorities == [:])
+        expectEqual(store.started, [])
+        expectEqual(store.lastActive, [])
+        expectEqual(store.names, [:])
+        expectEqual(store.priorities, [:])
     }
 
     @Test("forget drops the local name")
@@ -675,21 +675,47 @@ struct ForgetLastActiveTests {
         r.applyAgents([bg()], sampledAt: 100)
         _ = r.setAlias("s1", "Work")
         r.forget("s1")
-        #expect(r.store().aliases == [:])
+        expectEqual(r.store().aliases, [:])
     }
 
     @Test
     func lastActiveOwned() {
         var r = registry()
         r.applyAgents([bg()], sampledAt: 100)
-        #expect(r.store().lastActive == ["s1"])
+        expectEqual(r.store().lastActive, ["s1"])
+    }
+
+    // A list that began before Bifrost stopped the session still has it, and Resume all would then
+    // bring it back after the next start.
+    @Test func aListFromBeforeTheStopDoesNotMakeItActive() {
+        var r = registry()
+        r.applyAgents([bg()], sampledAt: 100)
+        r.markStopped("s1", at: 200)
+        r.applyAgents([bg()], sampledAt: 150)
+        expectEqual(r.store().lastActive, [])
+        // Somebody started it again.
+        r.applyAgents([bg()], sampledAt: 300)
+        expectEqual(r.store().lastActive, ["s1"])
+    }
+
+    // What Resume all offers after a start stays in the file while it's offered, so a second start
+    // offers it too.
+    @Test func theOfferOfResumeAllOutlivesTheGrace() {
+        var r = registry(RegistryStore(jobs: ["s1": "aaaaaaaa"], lastActive: ["s1"]))
+        r.applyAllAgents([bg(pid: nil, status: .unknown)], complete: true)
+        r.applyAgents([], sampledAt: 1000)
+        r.tick(now: 1000 + 60_000)
+        expectEqual(r.row("s1")?.resumable, true)
+        expectEqual(r.store().lastActive, ["s1"])
+        r.markStopped("s1")
+        expectEqual(r.store().lastActive, [])
     }
 
     @Test
     func lastActiveNotExternal() {
         var r = registry()
         r.applyAgents([ext(), bg(pid: nil, sessionId: "s2", status: .unknown)], sampledAt: 100)
-        #expect(r.store().lastActive == [])
+        expectEqual(r.store().lastActive, [])
     }
 
     @Test
@@ -698,9 +724,9 @@ struct ForgetLastActiveTests {
         r.applyAgents([bg()], sampledAt: 100)
         r.applyAgents([], sampledAt: 1000)
         r.tick(now: 1000 + 60_000 - 1)
-        #expect(r.store().lastActive == ["s1"])
+        expectEqual(r.store().lastActive, ["s1"])
         r.tick(now: 1000 + 60_000)
-        #expect(r.store().lastActive == [])
+        expectEqual(r.store().lastActive, [])
     }
 
     @Test("marking a session stopped removes it from the last active list at once")
@@ -708,19 +734,20 @@ struct ForgetLastActiveTests {
         var r = registry()
         r.applyAgents([bg()], sampledAt: 100)
         r.markStopped("s1")
-        #expect(r.store().lastActive == [])
+        expectEqual(r.store().lastActive, [])
     }
 
+    // Bifrost can start again soon after, for an update say, so the offer stays in the store.
     @Test("the loaded last active list gives the resumable rows")
     func resumable() {
         var r = registry(RegistryStore(lastActive: ["s1"]))
         r.applyAgents([], sampledAt: 1000)
         r.applyAllAgents([bg(pid: nil, status: .unknown)], complete: true)
-        #expect(r.rows().first?.resumable == true)
-        #expect(r.rows().first?.state == .parked)
+        expectEqual(r.rows().first?.resumable, true)
+        expectEqual(r.rows().first?.state, .parked)
         r.tick(now: 1000 + 60_000)
-        #expect(r.store().lastActive == [])
-        #expect(r.rows().first?.resumable == true)
+        expectEqual(r.store().lastActive, ["s1"])
+        expectEqual(r.rows().first?.resumable, true)
     }
 
     @Test("a resumable session that runs again stops being resumable")
@@ -729,8 +756,8 @@ struct ForgetLastActiveTests {
         r.applyAgents([bg()], sampledAt: 1000)
         r.applyAgents([], sampledAt: 2000)
         r.applyAllAgents([bg(pid: nil, status: .unknown)], complete: true)
-        #expect(r.rows().first?.state == .parked)
-        #expect(r.rows().first?.resumable == false)
+        expectEqual(r.rows().first?.state, .parked)
+        expectEqual(r.rows().first?.resumable, false)
     }
 
     @Test("when its process ends, a started external session parks")
@@ -740,9 +767,9 @@ struct ForgetLastActiveTests {
         r.applyAgents([ext(cwd: "/p")], sampledAt: 100)
         r.applyAgents([], sampledAt: 200)
         let row = r.rows().first
-        #expect(row?.cwd == "/p")
-        #expect(row?.kind == .external)
-        #expect(row?.state == .parked)
+        expectEqual(row?.cwd, "/p")
+        expectEqual(row?.kind, .external)
+        expectEqual(row?.state, .parked)
     }
 
     @Test("an external session that Bifrost did not start is removed")
@@ -751,7 +778,7 @@ struct ForgetLastActiveTests {
         r.applyAgents([ext()], sampledAt: 100)
         r.applyAgents([], sampledAt: 200)
         r.applyAllAgents([], complete: true)
-        #expect(r.rows() == [])
+        expectEqual(r.rows(), [])
     }
 
     @Test("an external row shows the name of its terminal app")
@@ -759,17 +786,17 @@ struct ForgetLastActiveTests {
         var r = registry()
         r.applyAgents([ext()], sampledAt: 100)
         r.applyTerminals(TerminalApps(apps: [931: warp]))
-        #expect(r.rows().first?.terminalApp == "Warp")
-        #expect(r.terminalOf("e1") == warp)
+        expectEqual(r.rows().first?.terminalApp, "Warp")
+        expectEqual(r.terminalOf("e1"), warp)
     }
 
     @Test("external PIDs without a cache entry are listed")
     func pidsWithout() {
         var r = registry()
         r.applyAgents([ext(), bg()], sampledAt: 100)
-        #expect(r.pidsWithoutTerminal() == [931])
+        expectEqual(r.pidsWithoutTerminal(), [931])
         r.applyTerminals(TerminalApps(noApp: [931]))
-        #expect(r.pidsWithoutTerminal() == [])
+        expectEqual(r.pidsWithoutTerminal(), [])
         #expect(r.row("e1")?.terminalApp == nil)
     }
 }

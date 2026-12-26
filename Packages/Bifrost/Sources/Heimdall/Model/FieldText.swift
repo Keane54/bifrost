@@ -67,4 +67,16 @@ package enum FieldText {
         }
         return String(text[..<end])
     }
+
+    // Where the caret goes when a value takes the text's place: as far from the end as it was, so
+    // somebody typing in the middle stays there. It never lands inside a character.
+    package static func caret(in text: String, fromEnd units: Int) -> Int {
+        var left = units
+        var index = text.endIndex
+        while left > 0, index > text.startIndex {
+            index = text.index(before: index)
+            left -= text[index].utf16.count
+        }
+        return text.utf16.distance(from: text.startIndex, to: index)
+    }
 }

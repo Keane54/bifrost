@@ -51,6 +51,21 @@ private let liveStates: [SessionState] = [.working, .needsYou, .error, .idle]
 
 @Suite("overview config")
 struct OverviewConfigTests {
+    // Whether the details show is saved. Closed has no key, so nobody's file changes until they
+    // open them.
+    @Test func theDetailsAreSavedOnlyWhenTheyAreOpen() throws {
+        var config = standard
+        #expect(!config.showsDetails)
+        config.showsDetails = true
+        expectEqual(try parse(config.json).showsDetails, true)
+        config.showsDetails = false
+        guard case .object(let fields) = config.json else {
+            Issue.record("The config isn't an object.")
+            return
+        }
+        #expect(fields["details"] == nil)
+    }
+
     // MARK: - The columns
 
     @Test func theColumnsHaveTheirLabelsWidthsAndFirstSortDirection() {
@@ -63,7 +78,7 @@ struct OverviewConfigTests {
         expectEqual(
             OverviewColumn.allCases.map(\.defaultWidth),
             [
-                28, 184, 76, 84, 200, 130, 90, 84, 80, 112,
+                28, 184, 76, 304, 200, 130, 90, 84, 80, 112,
             ])
         expectEqual(
             OverviewColumn.allCases.filter(\.sortsDescendingFirst), [.context, .cost, .activity])
@@ -77,11 +92,11 @@ struct OverviewConfigTests {
         custom.columns = [.kind, .state, .name]
         custom.widths = [.name: 200]
         expectEqual(custom.tableColumns.map { $0.column }, [.kind, .state, .name])
-        expectEqual(custom.tableColumns.map { $0.width }, [28, 84, 200])
+        expectEqual(custom.tableColumns.map { $0.width }, [28, 304, 200])
         let plain = standard.tabs[0]
         expectEqual(
             plain.tableColumns.map { $0.column }, [.kind, .name, .state, .project, .activity])
-        expectEqual(plain.tableColumns.map { $0.width }, [28, 184, 84, 200, 112])
+        expectEqual(plain.tableColumns.map { $0.width }, [28, 184, 304, 200, 112])
     }
 
     // MARK: - The standard config

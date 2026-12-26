@@ -49,7 +49,7 @@ struct LostList: Sendable, CustomTestStringConvertible {
     func damage(in support: URL) throws {
         let url = StoreText.url(file, in: support)
         switch damage {
-        case .unreadable: #expect(chmod(url.path(percentEncoded: false), 0) == 0)
+        case .unreadable: expectEqual(chmod(url.path(percentEncoded: false), 0), 0)
         case .notJSON: try Data("{\"version\":1,".utf8).write(to: url)
         case .laterVersion:
             let later = try StoreText.read(file, in: support).setting(["version"], to: 2)
@@ -82,8 +82,8 @@ struct ModuleHubLostListTests {
             #expect(try await rig.loadAllowing(copy) == nil)
         }
         let ideas = try rig.moduleFolder("ideas", code: "b()")
-        #expect(await rig.hub.load(folder: ideas) == nil)
-        #expect(await storage("storage.set", ["value": .number(1)], on: rig.hub) == .value(.null))
+        #expect(await rig.hub.dev.load(folder: ideas) == nil)
+        await expectEqual(storage("storage.set", ["value": .number(1)], on: rig.hub), .value(.null))
         rig.hub.stopAll()
         await rig.hub.waitForWrites()
         try lost.damage(in: support)
@@ -95,9 +95,9 @@ struct ModuleHubLostListTests {
         let files = try prepared(asks: [.notify])
         let take = { @MainActor @Sendable (hub: ModuleHub) async -> String? in
             switch lost.way {
-            case .load: await hub.load(folder: copy)?.text
+            case .load: await hub.dev.load(folder: copy)?.text
             case .install: await hub.installed?.install(files)?.text
-            case .reload: await hub.reload("ideas")?.text
+            case .reload: await hub.dev.reload("ideas")?.text
             }
         }
         let folder = try #require(ModuleStorage.folder(for: "demo", in: support))
@@ -108,7 +108,7 @@ struct ModuleHubLostListTests {
         #expect(fileExists(folder))
         guard !lost.staysClosed else {
             #expect(!denied.asked && denied.refusal == lost.refusal)
-            #expect(core.record("demo").grants.allowed == [.notify])
+            expectEqual(core.record("demo").grants.allowed, [.notify])
             return
         }
         #expect(denied.asked && denied.refusal != nil)
@@ -116,8 +116,8 @@ struct ModuleHubLostListTests {
 
         let allowed = await taking(on: hub, allow: true, take)
         #expect(allowed.asked && allowed.refusal == nil)
-        #expect(core.record("demo").grants.allowed == [.notify])
-        #expect(await storage("storage.get", on: hub) == .value(.number(1)))
+        expectEqual(core.record("demo").grants.allowed, [.notify])
+        await expectEqual(storage("storage.get", on: hub), .value(.number(1)))
     }
 
     // Takes the id and answers what it asks, and gives whether it asked and the refusal's text.

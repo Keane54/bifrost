@@ -29,11 +29,11 @@ struct InstalledAppListTests {
         }
         #expect(list.apps.isEmpty)
         let following = list.follow(store)
-        #expect(list.follow(store) == following)
+        expectEqual(list.follow(store), following)
         await waitUntil { list.apps == [app(.finder)] }
         try await store.edit { $0.terminalApp = .iterm2 }
         await waitUntil { list.apps == [app(.finder), app(.iterm2)] }
-        #expect(list.apps == [app(.finder), app(.iterm2)])
+        expectEqual(list.apps, [app(.finder), app(.iterm2)])
     }
 
     // A change of another setting gives the same Terminal app value, so it runs no search. A
@@ -50,11 +50,32 @@ struct InstalledAppListTests {
         }
         await list.find(nil)
         await list.find(nil)
-        #expect(searches.withLock { $0 } == [nil])
+        expectEqual(searches.withLock { $0 }, [nil])
         list.follow(store)
         _ = try await store.edit { $0.interfaceScale = 120 }
         _ = try await store.edit { $0.terminalApp = .warp }
         await waitUntil { list.apps == [app(.finder), app(.warp)] }
-        #expect(searches.withLock { $0 } == [nil, .warp])
+        expectEqual(searches.withLock { $0 }, [nil, .warp])
+    }
+
+    // An app that you install or remove while Bifrost runs is in the list, or out of it, once you
+    // come back to Bifrost.
+    @Test func comingBackToBifrostFindsTheAppsAgain() async {
+        let found = Mutex([app(.finder)])
+        let searches = Mutex<[TerminalAppID?]>([])
+        let list = InstalledAppList { terminal in
+            searches.withLock { $0.append(terminal) }
+            return found.withLock { $0 }
+        }
+        await list.findAgain()
+        #expect(searches.withLock { $0 }.isEmpty)
+        await list.find(.warp)
+        found.withLock { $0.append(app(.iterm2)) }
+        await list.findAgain()
+        expectEqual(list.apps, [app(.finder), app(.iterm2)])
+        found.withLock { $0 = [app(.finder)] }
+        await list.findAgain()
+        expectEqual(list.apps, [app(.finder)])
+        expectEqual(searches.withLock { $0 }, [.warp, .warp, .warp])
     }
 }

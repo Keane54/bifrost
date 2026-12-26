@@ -1,10 +1,7 @@
-// The body of the Selected Item panel (docs/behaviour/actions.md, "The Selected Item panel"): the
-// SwiftUI host of SelectedItemView over the whole body. The view scrolls in a SwiftUI scroll view
-// when the panel is lower than its content, and it holds the AppKit send box of the body as a
-// representable. With no selected row, the view shows no send box.
-//
-// SelectedItemPanels makes the body of the one panel selected-item. The send box model lives in
-// the part, so the drafts stay when the panel closes.
+// The bodies that show the selected session (docs/behaviour/actions.md, "The Selected Item
+// panel"): the panel selected-item, and the details of each Overview. Each is a SelectedItemPanel,
+// the SwiftUI host of SelectedItemView with a send box of its own. All of them share one model, so
+// the drafts stay when a body closes.
 import AppKit
 import BifrostLayout
 import BifrostLook
@@ -15,14 +12,20 @@ import SwiftUI
 package final class SelectedItemPanels: PanelBodiesPart {
     package let model: SelectedItemModel
     private var panel: SelectedItemPanel?
+    private var details: [PanelID: Weak] = [:]
+
+    private struct Weak { weak var body: SelectedItemPanel? }
 
     // The part takes the focus calls of the runner: Send message and Run slash command focus the
-    // send box of the body.
+    // send box of the body. The Overviews get their details and the agents of a session from here.
     package init(runner: ActionRunner, overviews: OverviewModel, look: PanelLook) {
         model = SelectedItemModel(runner: runner, overviews: overviews, look: look)
         runner.focusSendBox = { [weak self] id, slash in
-            self?.panel?.focusSendBox(id, slash: slash)
+            self?.shown?.focusSendBox(id, slash: slash)
         }
+        runner.detailsInView = { [weak overviews] in overviews?.detailsInView != nil }
+        overviews.showAgents = { [weak self] in self?.toggleAgents($0) }
+        overviews.selectedItem = { [weak self] in self }
     }
 
     package func body(for panel: PanelID) -> NSView? {
@@ -36,21 +39,55 @@ package final class SelectedItemPanels: PanelBodiesPart {
     package func releaseBody(for panel: PanelID) {
         if panel == .selectedItem { self.panel = nil }
     }
+
+    // The details of an Overview. leave gives the keyboard back to its rows.
+    func details(for overview: PanelID, leave: @escaping () -> Void) -> SelectedItemPanel {
+        let body = SelectedItemPanel(model: model, leave: leave)
+        details[overview] = Weak(body: body)
+        return body
+    }
+
+    // The body that's in view: the details of the Overview in front, or else the panel.
+    private var shown: SelectedItemPanel? {
+        model.overviews.detailsInView.flatMap { details[$0]?.body } ?? panel
+    }
+
+    // The key of the agents: show the list of the session and go into it, or hide it. The details
+    // show it when they're open, and otherwise the panel comes to the front.
+    package func toggleAgents(_ sessionId: String) {
+        guard model.hasAgents(sessionId) else { return }
+        model.selection.selectedId = sessionId
+        model.toggleAgents(sessionId)
+        guard model.showsAgents(sessionId) else {
+            shown?.leaveAgents()
+            return
+        }
+        if model.overviews.detailsInView == nil {
+            model.overviews.layout.apply(.open(.selectedItem))
+        }
+        shown?.focusAgents()
+    }
 }
 
-// The body of the panel: the host of the view, and the send box that the view holds. The body
-// keeps the box, so its focus and its follow stay while the content of the view changes.
+// The body: the host of the view, and the send box that the view holds. The body keeps the box, so
+// its focus and its follow stay while the content of the view changes.
 @MainActor
 package final class SelectedItemPanel: NSView {
     package let host: SelectedItemHost
     package let sendBox: SendBoxView
+    let agents: AgentsFocusView
+    private let leave: (() -> Void)?
 
-    package init(model: SelectedItemModel) {
+    package init(model: SelectedItemModel, leave: (() -> Void)? = nil) {
         let selection = model.selection
+        self.leave = leave
         sendBox = SendBoxView(model: model.sendBox) { selection.selectedRow?.sessionId }
-        host = SelectedItemHost(rootView: SelectedItemView(model: model, sendBox: sendBox))
+        agents = AgentsFocusView(model: model)
+        host = SelectedItemHost(
+            rootView: SelectedItemView(model: model, sendBox: sendBox, agents: agents))
         host.sizingOptions = []
         super.init(frame: .zero)
+        agents.leave = { [weak self] in self?.leaveAgents() }
         host.autoresizingMask = [.width, .height]
         addSubview(host)
     }
@@ -66,6 +103,11 @@ package final class SelectedItemPanel: NSView {
         host.frame = bounds
     }
 
+    // The body that the view is in.
+    static func around(_ view: NSView?) -> SelectedItemPanel? {
+        sequence(first: view) { $0?.superview }.lazy.compactMap { $0 as? SelectedItemPanel }.first
+    }
+
     // Focus the send box for the session. The selection changed just before the call, and the
     // view shows the send box only for a selected row, so the host first lays out the view of
     // now: then the box is in the window.
@@ -73,8 +115,20 @@ package final class SelectedItemPanel: NSView {
         host.layoutSubtreeIfNeeded()
         sendBox.takeFocus(for: id, slash: slash)
     }
+
+    // The list has just opened, so the host lays it out first here too.
+    func focusAgents() {
+        host.layoutSubtreeIfNeeded()
+        guard agents.window != nil else { return }
+        window?.makeFirstResponder(agents)
+    }
+
+    // Back to the rows, or to the window when there are none beside it.
+    func leaveAgents() {
+        if let leave { leave() } else { _ = window?.makeFirstResponder(nil) }
+    }
 }
 
 // The host of the SwiftUI part. It never takes the first responder, and it is not in the Tab loop
-// of the window. The send box in it takes the focus itself.
+// of the window. The send box and the list of agents in it take the focus themselves.
 package typealias SelectedItemHost = PassiveHostingView<SelectedItemView>

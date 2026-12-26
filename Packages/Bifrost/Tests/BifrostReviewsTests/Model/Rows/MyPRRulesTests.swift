@@ -1,3 +1,4 @@
+import BifrostFoundation
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -58,7 +59,7 @@ struct MyPRRulesTests {
         let open = try R.pull(
             "owner-a/repo-a#1", reviews: [first, later], decisions: [copilotApproval],
             threads: [thread])
-        #expect(try row(open).mineState?.status == .comments)
+        try expectEqual(row(open).mineState?.status, .comments)
 
         // Once the thread of the first Copilot review is resolved, the approval of Copilot does
         // not make the PR approved, and a thread of a later Copilot review does not give
@@ -69,12 +70,12 @@ struct MyPRRulesTests {
             threads: [R.thread("PRRT_1", by: R.copilot, resolved: true, review: "PRR_c1"),
                 laterThread])
         let shown = try row(resolved)
-        #expect(shown.mineState?.status == .pending)
-        #expect(shown.notes == ["Copilot: 1 more"])
-        #expect(shown.reviewers == [Reviewer(name: "Copilot", tone: .dim)])
+        expectEqual(shown.mineState?.status, .pending)
+        expectEqual(shown.notes, ["Copilot: 1 more"])
+        expectEqual(shown.reviewers, [Reviewer(name: "Copilot", tone: .dim)])
     }
 
-    // The PR Workspace says who the ones for Address now are from.
+    // The PR Workspace says who the ones for Address comments are from.
     @Test func theRowKnowsWhoWaits() throws {
         let other = R.person("user-f")
         let pr = try R.pull(
@@ -86,8 +87,31 @@ struct MyPRRulesTests {
             ])
         let shown = try row(pr)
         #expect(shown.waiting == 3 && shown.waitingFrom == ["user-e", "user-f"])
-        #expect(shown.waitingAt == R.at(-4))
+        expectEqual(shown.waitingAt, R.at(-4))
         #expect(try row(R.pull("owner-a/repo-a#1")).waitingFrom.isEmpty)
+    }
+
+    // You answered these yourself, in a comment of your own on the whole pull request. What
+    // Bifrost posted for you isn't an answer to all that was said before it.
+    @Test func whatYouveAnsweredYourselfDoesntWait() throws {
+        let you = R.person(R.viewer)
+        let pr = try R.pull(
+            "owner-a/repo-a#1",
+            reviews: [try R.review("PRR_1", by: member, .commented, at: R.at(-25), body: "Hm?")],
+            threads: [try R.thread("PRRT_1", by: member, at: R.at(-30))],
+            comments: [
+                R.comment("IC_1", by: member, at: R.at(-20), body: "Why?"),
+                R.comment("IC_2", by: you, at: R.at(-10), body: "To keep the order."),
+                R.comment("IC_3", by: member, at: R.at(-4), body: "And this."),
+            ])
+        var state = R.turnedOn()
+        // The conversation and the last comment stay.
+        let shown = try row(pr, state)
+        #expect(shown.waiting == 2 && shown.waitingAt == R.at(-4))
+        state.posted = [
+            PostedComment(id: try R.node("IC_2"), pr: pr.key, body: "", at: R.at(-10))
+        ]
+        try expectEqual(row(pr, state).waiting, 4)
     }
 
     @Test func changesRequestedWinsAndOnlyThreadsGiveComments() throws {
@@ -96,44 +120,51 @@ struct MyPRRulesTests {
         let approval = try R.review("PRR_2", by: member, .approved, at: R.at(-50))
         let status = { (pr: PullRequest) in try row(pr).mineState?.status }
 
-        #expect(try status(R.pull("owner-a/repo-a#1", decisions: [changes], threads: [thread]))
-            == .changesRequested)
+        try expectEqual(
+            status(R.pull("owner-a/repo-a#1", decisions: [changes], threads: [thread])),
+            .changesRequested)
         // The latest decision of a reviewer counts.
-        #expect(try status(R.pull("owner-a/repo-a#1", decisions: [changes, approval]))
-            == .approved)
-        #expect(try status(R.pull("owner-a/repo-a#1", decisions: [approval], threads: [thread]))
-            == .comments)
+        try expectEqual(
+            status(R.pull("owner-a/repo-a#1", decisions: [changes, approval])),
+            .approved)
+        try expectEqual(
+            status(R.pull("owner-a/repo-a#1", decisions: [approval], threads: [thread])),
+            .comments)
         // A review body or a top-level comment stays work, but only a thread gives Comments, so
         // a "Thanks" does not hide an approval.
         let body = try R.review("PRR_3", by: member, .commented, at: R.at(-40), body: "Nice.")
-        #expect(try status(
-            R.pull(
-                "owner-a/repo-a#1", reviews: [body], decisions: [approval],
-                comments: [R.comment("IC_1", by: member, body: "Thanks!")])) == .approved)
+        try expectEqual(
+            status(
+                R.pull(
+                    "owner-a/repo-a#1", reviews: [body], decisions: [approval],
+                    comments: [R.comment("IC_1", by: member, body: "Thanks!")])), .approved)
         // The user's own decision and a bot's decision are not reviewer decisions.
         let own = try R.review("PRR_4", by: R.person("Viewer-A"), .changesRequested)
         let bot = try R.review(
             "PRR_5", by: Author(login: "ci-bot", isBot: true, association: .none),
             .changesRequested)
-        #expect(try status(R.pull("owner-a/repo-a#1", decisions: [own, bot])) == .pending)
-        #expect(try status(R.pull("owner-a/repo-a#1")) == .pending)
+        try expectEqual(status(R.pull("owner-a/repo-a#1", decisions: [own, bot])), .pending)
+        try expectEqual(status(R.pull("owner-a/repo-a#1")), .pending)
     }
 
     @Test func aDraftPRWithNoReviewsIsInDraftAndAnyOtherStatusStays() throws {
         let status = { (pr: PullRequest) in try row(pr).mineState?.status }
-        #expect(try status(R.pull("owner-a/repo-a#1", draft: true)) == .drafted)
-        #expect(try status(R.pull("owner-a/repo-a#1")) == .pending)
+        try expectEqual(status(R.pull("owner-a/repo-a#1", draft: true)), .drafted)
+        try expectEqual(status(R.pull("owner-a/repo-a#1")), .pending)
 
         // A draft with a change request, an approval or an open thread keeps that status.
         let changes = try R.review("PRR_1", by: member, .changesRequested, at: R.at(-100))
         let approval = try R.review("PRR_2", by: member, .approved, at: R.at(-50))
-        #expect(try status(R.pull("owner-a/repo-a#1", decisions: [changes], draft: true))
-            == .changesRequested)
-        #expect(try status(R.pull("owner-a/repo-a#1", decisions: [approval], draft: true))
-            == .approved)
+        try expectEqual(
+            status(R.pull("owner-a/repo-a#1", decisions: [changes], draft: true)),
+            .changesRequested)
+        try expectEqual(
+            status(R.pull("owner-a/repo-a#1", decisions: [approval], draft: true)),
+            .approved)
         let thread = try R.thread("PRRT_1", by: member)
-        #expect(try status(R.pull("owner-a/repo-a#1", threads: [thread], draft: true))
-            == .comments)
+        try expectEqual(
+            status(R.pull("owner-a/repo-a#1", threads: [thread], draft: true)),
+            .comments)
     }
 
     // The poll reads the newest reviews. When there are more, the oldest Copilot review it has can
@@ -146,11 +177,11 @@ struct MyPRRulesTests {
                 threads: [thread], reviews: [review], comments: [], viewer: R.viewer,
                 state: state, baseline: [], since: nil, reviewsCut: cut)
         }
-        #expect(ids(open(PRState(), cut: false).work) == ["PRRT_c"])
-        #expect(ids(open(PRState(), cut: true).laterCopilot) == ["PRRT_c"])
+        expectEqual(ids(open(PRState(), cut: false).work), ["PRRT_c"])
+        expectEqual(ids(open(PRState(), cut: true).laterCopilot), ["PRRT_c"])
         var saved = PRState()
         saved.firstCopilotReview = review.id
-        #expect(ids(open(saved, cut: true).work) == ["PRRT_c"])
+        expectEqual(ids(open(saved, cut: true).work), ["PRRT_c"])
     }
 
     @Test func onlyTrustedThreadsAndCommentsAreOpenItems() throws {
@@ -173,8 +204,8 @@ struct MyPRRulesTests {
             ],
             comments: [R.comment("IC_1", by: member), R.comment("IC_2", by: outsider)])
         let open = items(pr)
-        #expect(ids(open.work) == ["PRRT_1", "PRR_1", "IC_1"])
-        #expect(open.work.map(\.kind) == [.thread, .reviewBody, .comment])
+        expectEqual(ids(open.work), ["PRRT_1", "PRR_1", "IC_1"])
+        expectEqual(open.work.map(\.kind), [.thread, .reviewBody, .comment])
         #expect(open.older.isEmpty && open.laterCopilot.isEmpty)
     }
 
@@ -189,10 +220,10 @@ struct MyPRRulesTests {
         let since = R.at(-100)
         let open = items(pr, since: since, baseline: [try R.node("PRRT_3")])
         #expect(ids(open.older) == ["PRRT_1", "PRRT_3"] && ids(open.work) == ["PRRT_2"])
-        // Address now makes them work.
+        // Address comments makes them work.
         var handle = PRState()
         handle.handleOlder = true
-        #expect(ids(items(pr, handle, since: since).work) == ["PRRT_1", "PRRT_2", "PRRT_3"])
+        expectEqual(ids(items(pr, handle, since: since).work), ["PRRT_1", "PRRT_2", "PRRT_3"])
     }
 
     @Test func aHandledItemIsOpenAgainOnlyAfterANewerTrustedComment() throws {
@@ -218,7 +249,7 @@ struct MyPRRulesTests {
         both.prs[pr.key] = state
         let quiet = try R.pull(
             "owner-a/repo-a#1", threads: [R.thread("PRRT_1", by: member, at: R.at(-90))])
-        #expect(try row(quiet, both).mineState?.status == .pending)
+        try expectEqual(row(quiet, both).mineState?.status, .pending)
     }
 
     @Test func questionsHeldItemsAndTheOutboxKeepTheirLists() throws {
@@ -253,12 +284,12 @@ struct MyPRRulesTests {
                     "PRRT_3", by: member, at: R.at(-90),
                     replies: [R.comment("PRRC_3", by: member, at: R.at(-30))])
             ])
-        #expect(ids(items(reopened, state).work) == ["PRRT_3"])
+        expectEqual(ids(items(reopened, state).work), ["PRRT_3"])
         // An item in the outbox still gives Comments.
         var both = R.turnedOn()
         both.prs[pr.key] = state
         let posting = try R.pull("owner-a/repo-a#1", threads: [thread("PRRT_4")])
-        #expect(try row(posting, both).mineState?.status == .comments)
+        try expectEqual(row(posting, both).mineState?.status, .comments)
     }
 
     @Test func handleCopilotCommentsMakesTheLaterCopilotThreadsWork() throws {
@@ -271,12 +302,12 @@ struct MyPRRulesTests {
                 R.review("PRR_c2", by: R.copilot, .commented, at: R.at(-100)),
             ],
             threads: [R.thread("PRRT_2", by: R.copilot, review: "PRR_c2")])
-        #expect(ids(items(pr, state).work) == ["PRRT_2"])
+        expectEqual(ids(items(pr, state).work), ["PRRT_2"])
         // The first Copilot review that Bifrost saved wins over an earlier one that shows later.
         var saved = PRState()
         saved.firstCopilotReview = try R.node("PRR_c2")
-        #expect(ids(items(pr, saved).work) == ["PRRT_2"])
-        #expect(ids(items(pr).laterCopilot) == ["PRRT_2"])
+        expectEqual(ids(items(pr, saved).work), ["PRRT_2"])
+        expectEqual(ids(items(pr).laterCopilot), ["PRRT_2"])
     }
 
     @Test func theReviewerColours() throws {
@@ -298,8 +329,9 @@ struct MyPRRulesTests {
                 // A reviewer with only a decision shows too.
                 R.review("PRR_9", by: R.person("user-h"), .approved),
             ])
-        #expect(
-            try row(pr).reviewers == [
+        try expectEqual(
+            row(pr).reviewers,
+            [
                 Reviewer(name: "user-r", tone: .dim), Reviewer(name: "user-a", tone: .green),
                 Reviewer(name: "user-c", tone: .amber), Reviewer(name: "user-d", tone: .red),
                 Reviewer(name: "user-g", tone: .dim), Reviewer(name: "Copilot", tone: .dim),
@@ -314,17 +346,17 @@ struct MyPRRulesTests {
             try row(pr, state).mineState?.claude
         }
         var state = R.turnedOn()
-        #expect(try claude(state, pr) == .waiting)
-        #expect(try claude(state, R.pull(key.text, fork: true)) == .fork)
+        try expectEqual(claude(state, pr), .waiting)
+        try expectEqual(claude(state, R.pull(key.text, fork: true)), .fork)
         state.prs[key, default: PRState()].lastError = "The push failed."
-        #expect(try claude(state, R.pull(key.text, fork: true)) == .error("The push failed."))
+        try expectEqual(claude(state, R.pull(key.text, fork: true)), .error("The push failed."))
         state.prs[key]?.waiting = WaitsForYou(reason: "Your change is still here.")
-        #expect(try claude(state, pr) == .waitsForYou("Your change is still here."))
-        #expect(try row(pr, state).unsavedFiles == 0)
+        try expectEqual(claude(state, pr), .waitsForYou("Your change is still here."))
+        try expectEqual(row(pr, state).unsavedFiles, 0)
         state.prs[key]?.waiting?.files = ["a.txt", "b.txt"]
-        #expect(try row(pr, state).unsavedFiles == 2)
+        try expectEqual(row(pr, state).unsavedFiles, 2)
         state.prs[key]?.waiting?.files = (0..<50).map { "f\($0).txt" }
-        #expect(try row(pr, state).unsavedFiles == 50)
+        try expectEqual(row(pr, state).unsavedFiles, 50)
         state.prs[key]?.waiting?.files = ["a.txt", "b.txt"]
         for id in ["PRRT_1", "PRRT_2"] {
             let item = try R.node(id)
@@ -332,21 +364,21 @@ struct MyPRRulesTests {
                 text: "Which?", place: "src/a.swift line 1", at: R.at(-5), seenUntil: R.at(-5))
         }
         // The last error still shows, in the tip of the row's proposals.
-        #expect(
-            try claude(state, pr)
-                == .proposals(proposals: 0, questions: 2, reason: "The push failed."))
+        try expectEqual(
+            claude(state, pr),
+            .proposals(proposals: 0, questions: 2, reason: "The push failed."))
         #expect(try !row(pr, state).copyWaits)
         state.prs[key]?.lastError = nil
         #expect(try row(pr, state).copyWaits)
-        #expect(
-            try claude(state, pr)
-                == .proposals(proposals: 0, questions: 2, reason: "Your change is still here."))
+        try expectEqual(
+            claude(state, pr),
+            .proposals(proposals: 0, questions: 2, reason: "Your change is still here."))
         state.queue = [QueueEntry(pr: key, kind: .request, at: R.at(-1))]
-        #expect(try claude(state, pr) == .queued)
+        try expectEqual(claude(state, pr), .queued)
         state.prs[key]?.round = ActiveRound(
             phase: .running, startedAt: R.at(-1), at: R.at(-1), kind: .request,
             items: [try R.node("PRRT_3"): R.at(-9), try R.node("PRRT_4"): R.at(-9)])
-        #expect(try claude(state, pr) == .fixing(2))
+        try expectEqual(claude(state, pr), .fixing(2))
     }
 
     // The writes of a stopped round that wait for Try again (a kept outbox) show on the row, so
@@ -356,25 +388,25 @@ struct MyPRRulesTests {
         let pr = try R.pull(key.text)
         let head = try #require(CommitID(R.head))
         var state = R.turnedOn()
-        #expect(try row(pr, state).unsentUpdates == false)
+        try expectEqual(row(pr, state).unsentUpdates, false)
         state.prs[key, default: PRState()].outbox = Outbox(
             headSHA: head, mergeBase: head, startedAt: R.at(-10), seen: [:],
             posts: [
                 OutboxPost(id: "rerequest", state: .todo, write: .rerequest(logins: nil))
             ])
         state.prs[key]?.lastError = "GitHub stopped after 0 of 1 updates."
-        #expect(try row(pr, state).unsentUpdates == true)
+        try expectEqual(row(pr, state).unsentUpdates, true)
         state.prs[key]?.round = ActiveRound(
             phase: .posting, startedAt: R.at(-1), at: R.at(-1), kind: .request)
-        #expect(try row(pr, state).unsentUpdates == false)
+        try expectEqual(row(pr, state).unsentUpdates, false)
         // The outbox of an own request counts only while it waits for the user: with no reason
         // its writes run now, or go on by themselves after a quit.
         state.prs[key]?.round = nil
         state.prs[key]?.outbox?.own = true
         state.prs[key]?.lastError = nil
-        #expect(try row(pr, state).unsentUpdates == false)
+        try expectEqual(row(pr, state).unsentUpdates, false)
         state.prs[key]?.waiting = WaitsForYou(reason: "Bifrost couldn't push your change.")
-        #expect(try row(pr, state).unsentUpdates == true)
+        try expectEqual(row(pr, state).unsentUpdates, true)
     }
 
     // A queued request round waits for the clone of its repository while the clone runs, then
@@ -389,16 +421,16 @@ struct MyPRRulesTests {
         let claude = { (clones: CloneStates) in
             R.mine(R.answer(mine: [pr]), state, clones: clones).first?.mineState?.claude
         }
-        #expect(claude(CloneStates(cloning: [repo])) == .cloning)
-        #expect(claude(CloneStates(cloning: [repo], needsTrust: [repo])) == .cloning)
-        #expect(claude(CloneStates(needsTrust: [repo])) == .trustNeeded)
-        #expect(claude(CloneStates(cloning: [other], needsTrust: [other])) == .queued)
+        expectEqual(claude(CloneStates(cloning: [repo])), .cloning)
+        expectEqual(claude(CloneStates(cloning: [repo], needsTrust: [repo])), .cloning)
+        expectEqual(claude(CloneStates(needsTrust: [repo])), .trustNeeded)
+        expectEqual(claude(CloneStates(cloning: [other], needsTrust: [other])), .queued)
         let row = try #require(
             R.mine(R.answer(mine: [pr]), state, clones: CloneStates(needsTrust: [repo])).first)
-        #expect(row.status == RowText.claude(.trustNeeded))
+        expectEqual(row.status, RowText.claude(.trustNeeded))
         // With no queued round, the clone states change nothing.
         state.queue = []
-        #expect(claude(CloneStates(cloning: [repo], needsTrust: [repo])) == .waiting)
+        expectEqual(claude(CloneStates(cloning: [repo], needsTrust: [repo])), .waiting)
     }
 
     @Test func needsYouComesFirstThenTheStatusGroupsThenTheLastUpdate() throws {
@@ -419,16 +451,16 @@ struct MyPRRulesTests {
             try R.pull(keys[5].text, updatedAt: R.at(-90), decisions: [approval]),
         ])
         let order = [keys[5], keys[3], keys[2], keys[4], keys[1], keys[0]]
-        #expect(R.mine(answer, state).map(\.id) == order)
+        expectEqual(R.mine(answer, state).map(\.id), order)
         // Work that waits for the user comes first too, with the last update first in the group.
         state.prs[keys[1], default: PRState()].waiting = WaitsForYou(
             reason: "Your change is still here.")
         let waits = [keys[1], keys[5], keys[3], keys[2], keys[4], keys[0]]
-        #expect(R.mine(answer, state).map(\.id) == waits)
+        expectEqual(R.mine(answer, state).map(\.id), waits)
     }
 
     // Only the consent of the user in this app lets new work go to an automatic round. With no
-    // consent (nil), or after the take-over (false), the new work waits for Address now too.
+    // consent (nil), or after the take-over (false), the new work waits for Address comments too.
     @Test func theOlderCountHoldsTheWorkWhileAutomaticFixesAreOff() throws {
         var state = R.turnedOn()
         state.fixFrom = R.at(-100)
@@ -439,14 +471,14 @@ struct MyPRRulesTests {
                 R.thread("PRRT_1", by: member, at: R.at(-200)),
                 R.thread("PRRT_2", by: member, at: R.at(-10)),
             ])
-        #expect(try row(pr, state).notes == ["1 older comment"])
+        try expectEqual(row(pr, state).notes, ["1 older comment"])
         var off = ReviewsConfig()
         off.autoFix = false
-        #expect(try row(pr, state, off).notes == ["2 older comments"])
+        try expectEqual(row(pr, state, off).notes, ["2 older comments"])
         state.autoFixConsent = false
-        #expect(try row(pr, state).notes == ["2 older comments"])
+        try expectEqual(row(pr, state).notes, ["2 older comments"])
         state.autoFixConsent = nil
-        #expect(try row(pr, state).notes == ["2 older comments"])
+        try expectEqual(row(pr, state).notes, ["2 older comments"])
     }
 
     // A cut list of My PRs, or an answer with errors, changes no row: the rows come from the PRs
@@ -468,34 +500,34 @@ struct MyPRRulesTests {
         var errors = answer
         errors.errors = ["Something went wrong."]
         let rows = R.mine(answer, state)
-        #expect(rows.count == 2)
+        expectEqual(rows.count, 2)
         #expect(R.mine(cut, state) == rows && R.mine(errors, state) == rows)
     }
 
     @Test func aPRWithACutListSaysSoOnItsStatus() throws {
         let cut = try row(R.pull("owner-a/repo-a#1", cutThreads: true))
-        #expect(cut.review?.tip == "Bifrost read only the newest items of this PR.")
+        expectEqual(cut.review?.tip, "Bifrost read only the newest items of this PR.")
         #expect(try row(R.pull("owner-a/repo-a#1")).review?.tip == nil)
     }
 
-    // A PR that GitHub says has conflicts shows Has conflicts in amber, with the tip that names
-    // Resolve now, and it does not need the user. A PR that merges, or whose merge state GitHub
-    // doesn't know, waits. A fork with conflicts stays a fork.
+    // A PR that GitHub says has conflicts shows Conflicts in amber, with the tip that names
+    // Resolve conflicts, and it does not need the user. A PR that merges, or whose merge state
+    // GitHub doesn't know, waits. A fork with conflicts stays a fork.
     @Test func aConflictingPRShowsHasConflicts() throws {
         let shown = try row(conflicting())
-        #expect(shown.mineState?.claude == .conflicts(nil))
-        #expect(
-            shown.status
-                == RowLabel(
-                    text: "Has conflicts", tone: .amber,
-                    tip: "This branch has conflicts with its base branch. Choose Resolve now to "
-                        + "let the agent resolve them."))
-        #expect(shown.mineState?.claude.needsTheUser == false)
+        expectEqual(shown.mineState?.claude, .conflicts(nil))
+        expectEqual(
+            shown.status,
+            RowLabel(
+                text: "Conflicts", tone: .amber,
+                tip: "This branch has conflicts with its base branch. Choose Resolve conflicts to "
+                    + "let Huginn resolve them."))
+        expectEqual(shown.mineState?.claude.needsTheUser, false)
         for state in [Mergeable.mergeable, .unknown] {
-            #expect(try claudeState(conflicting(state)) == .waiting)
+            try expectEqual(claudeState(conflicting(state)), .waiting)
         }
-        #expect(try claudeState(R.pull("owner-a/repo-a#1", base: R.base)) == .waiting)
-        #expect(try claudeState(conflicting(fork: true)) == .fork)
+        try expectEqual(claudeState(R.pull("owner-a/repo-a#1", base: R.base)), .waiting)
+        try expectEqual(claudeState(conflicting(fork: true)), .fork)
     }
 
     // A failed conflict attempt on the head and the base of the PR shows its reason in red. An
@@ -503,37 +535,37 @@ struct MyPRRulesTests {
     // read in full) gives no reason.
     @Test func aFailedAttemptOnThisPairShowsItsReason() throws {
         let reason =
-            "The agent left conflict markers in a file, so Bifrost didn't push the merge. Choose "
-            + "Resolve now to try again."
+            "Huginn left conflict markers in a file, so Bifrost didn't push the merge. Choose "
+            + "Resolve conflicts to try again."
         var state = R.turnedOn()
         state.prs[try key(), default: PRState()].conflict = try attempt(.failed(reason))
         let shown = try row(conflicting(), state)
-        #expect(shown.mineState?.claude == .conflicts(reason))
-        #expect(shown.status == RowLabel(text: "Has conflicts", tone: .red, tip: reason))
+        expectEqual(shown.mineState?.claude, .conflicts(reason))
+        expectEqual(shown.status, RowLabel(text: "Conflicts", tone: .red, tip: reason))
         for outcome in [ConflictOutcome.working, .pushed(try R.commit("f")), .failed("")] {
             state.prs[try key()]?.conflict = try attempt(outcome)
-            #expect(try claudeState(conflicting(), state) == .conflicts(nil))
+            try expectEqual(claudeState(conflicting(), state), .conflicts(nil))
         }
     }
 
     // A failed attempt on an older head or an older base is not about the conflicts of now: the
-    // row shows Has conflicts in amber, so Resolve now can try the new pair. A PR whose base
+    // row shows Conflicts in amber, so Resolve conflicts can try the new pair. A PR whose base
     // commit GitHub didn't give gets no reason either.
     @Test func anAttemptOnAnOlderHeadShowsNoReason() throws {
         var state = R.turnedOn()
         let failed = ConflictOutcome.failed("The agent couldn't resolve these conflicts.")
         state.prs[try key(), default: PRState()].conflict = try attempt(failed, head: "c")
-        #expect(try claudeState(conflicting(), state) == .conflicts(nil))
+        try expectEqual(claudeState(conflicting(), state), .conflicts(nil))
         state.prs[try key()]?.conflict = try attempt(failed, base: "c")
-        #expect(try claudeState(conflicting(), state) == .conflicts(nil))
+        try expectEqual(claudeState(conflicting(), state), .conflicts(nil))
         state.prs[try key()]?.conflict = try attempt(failed)
         let noBase = try R.pull("owner-a/repo-a#1", mergeable: .conflicting)
-        #expect(try claudeState(noBase, state) == .conflicts(nil))
+        try expectEqual(claudeState(noBase, state), .conflicts(nil))
     }
 
     // A running round shows the state of its kind, also on a PR with conflicts and a failed
     // attempt. A round of any kind of the user's side that waits in the queue shows Queued (or
-    // Cloning and Trust needed), and a review entry does not.
+    // Cloning and Requires trust), and a review entry does not.
     @Test func eachRoundKindShowsItsState() throws {
         let pr = try conflicting()
         var state = R.turnedOn()
@@ -546,18 +578,18 @@ struct MyPRRulesTests {
             state.prs[try key()]?.round = ActiveRound(
                 phase: .running, startedAt: R.at(-1), at: R.at(-1), kind: kind,
                 items: kind == .request ? [item: R.at(-9)] : [:])
-            #expect(try claudeState(pr, state) == claude, "\(kind)")
+            try expectEqual(claudeState(pr, state), claude, "\(kind)")
         }
         state.prs[try key()]?.round = nil
         for kind in [PRSessionKind.request, .conflict, .ci] {
             state.queue = [QueueEntry(pr: try key(), kind: kind, at: R.at(-1))]
-            #expect(try claudeState(pr, state) == .queued, "\(kind)")
+            try expectEqual(claudeState(pr, state), .queued, "\(kind)")
             let repo = try key().repo
             let cloning = R.mine(R.answer(mine: [pr]), state, clones: CloneStates(cloning: [repo]))
-            #expect(cloning.first?.mineState?.claude == .cloning, "\(kind)")
+            expectEqual(cloning.first?.mineState?.claude, .cloning, "\(kind)")
         }
         state.queue = [QueueEntry(pr: try key(), kind: .review, at: R.at(-1))]
-        #expect(try claudeState(pr, state) == .conflicts("It failed."))
+        try expectEqual(claudeState(pr, state), .conflicts("It failed."))
     }
 
     // A CI question on the head counts as one question, alone or with the questions on comments.
@@ -588,14 +620,14 @@ struct MyPRRulesTests {
 
         config.fixCI = false
         shown = try row(pr, state, config)
-        #expect(shown.mineState?.claude == .proposals(proposals: 0, questions: 1))
-        #expect(shown.questions == 1)
+        expectEqual(shown.mineState?.claude, .proposals(proposals: 0, questions: 1))
+        expectEqual(shown.questions, 1)
         config.fixCI = true
         for consent in [nil, false] as [Bool?] {
             state.ciConsent = consent
             shown = try row(pr, state, config)
-            #expect(shown.mineState?.claude == .proposals(proposals: 0, questions: 1))
-            #expect(shown.questions == 1)
+            expectEqual(shown.mineState?.claude, .proposals(proposals: 0, questions: 1))
+            expectEqual(shown.questions, 1)
         }
 
         state.ciConsent = true
@@ -624,11 +656,11 @@ struct MyPRRulesTests {
                 at: R.at(-5), byClaude: true))
         state.prs[try key()]?.questions[try R.node("PRRT_1")] = asked(.reply("It's needed."))
         var shown = try row(pr, state, config)
-        #expect(shown.mineState?.claude == .proposals(proposals: 1, questions: 1))
+        expectEqual(shown.mineState?.claude, .proposals(proposals: 1, questions: 1))
         #expect(shown.questions == 2 && shown.status.text == "1 proposal and 1 question pending")
         state.prs[try key()]?.questions[try R.node("PRRT_2")] = asked(.question(.offLimits))
         shown = try row(pr, state, config)
-        #expect(shown.mineState?.claude == .proposals(proposals: 1, questions: 2))
+        expectEqual(shown.mineState?.claude, .proposals(proposals: 1, questions: 2))
         #expect(shown.questions == 3 && shown.status.text == "1 proposal and 2 questions pending")
         let counts = ProposalRules.openCounts(try #require(state.prs[try key()]))
         #expect(counts.proposals == 1 && counts.questions == 1)
@@ -654,14 +686,14 @@ struct MyPRRulesTests {
         #expect(shown.unusedFixes == 1 && shown.opensProposals)
         state.prs[try key()]?.questions[CIHold.item]?.outOfDate = false
         let current = try row(ready(), state)
-        #expect(current.mineState?.claude == .proposals(proposals: 1, questions: 0))
+        expectEqual(current.mineState?.claude, .proposals(proposals: 1, questions: 0))
         #expect(current.notes.isEmpty && current.unusedFixes == 0 && current.opensProposals)
         state.prs[try key()]?.questions = [:]
         #expect(try !row(ready(), state).opensProposals)
     }
 
     // Only an unanswered ask counts: every proposal kind as a proposal, also when it's gone out
-    // of date and waits for Redo it, and a plain question as a question. Once the user sends one
+    // of date and waits for Redo, and a plain question as a question. Once the user sends one
     // back, with notes, a pick or an answer, it waits on the round and drops off the row.
     @Test func answeredProposalsDontCount() throws {
         let pr = try R.pull("owner-a/repo-a#1")
@@ -681,8 +713,8 @@ struct MyPRRulesTests {
         #expect(counts.proposals == 5 && counts.questions == 1)
         let shown = try row(pr, state)
         // The answered one isn't for you to pick from any more.
-        #expect(shown.choices == 1)
-        #expect(shown.mineState?.claude == .proposals(proposals: 5, questions: 1))
+        expectEqual(shown.choices, 1)
+        expectEqual(shown.mineState?.claude, .proposals(proposals: 5, questions: 1))
         #expect(shown.questions == 6 && shown.status.text == "5 proposals and 1 question pending")
         for id in questions.keys { state.prs[try key()]?.questions[id]?.answer = "Fine." }
         let answered = try row(pr, state)
@@ -705,12 +737,12 @@ struct MyPRRulesTests {
         }
         #expect(shown.notes == ["2 unused proposals"] && shown.questions == 0)
         #expect(shown.unusedProposals == 2 && shown.opensProposals)
-        #expect(shown.tip(ofNote: "2 unused proposals") == RowText.unusedProposalsTip)
+        expectEqual(shown.tip(ofNote: "2 unused proposals"), RowText.unusedProposalsTip)
         #expect(shown.tip(ofNote: "1 older comment") == nil)
         let changes = try R.review("PRR_c", by: member, .changesRequested)
         let other = try R.pull("owner-a/repo-a#2", updatedAt: R.at(-90), decisions: [changes])
         let rows = R.mine(R.answer(mine: [try ready(), other]), state)
-        #expect(rows.map(\.id) == [other.key, try key()])
+        expectEqual(rows.map(\.id), [other.key, try key()])
     }
 
     // Open work beside a quiet proposal still counts, and so does a reopened or brought back one.
@@ -733,7 +765,7 @@ struct MyPRRulesTests {
         counts = ProposalRules.openCounts(try #require(state.prs[try key()]))
         #expect(counts == (3, 1, 2))
         let shown = try row(ready(), state)
-        #expect(shown.mineState?.claude == .proposals(proposals: 3, questions: 1))
+        expectEqual(shown.mineState?.claude, .proposals(proposals: 3, questions: 1))
         #expect(shown.replies == 3 && shown.ticketEdits == 0 && shown.choices == 0)
     }
 
@@ -757,10 +789,10 @@ struct MyPRRulesTests {
             }, comments: [try R.comment("IC_1", by: member)])
         state.recordPoll(R.answer(mine: [pr]), now: R.now)
         var questions = try #require(state.prs[try key()]).questions
-        #expect(questions.values.count(where: \.isQuiet) == asks.count)
-        #expect(try row(pr, state).mineState?.claude == .proposals(proposals: 2, questions: 0))
+        expectEqual(questions.values.count(where: \.isQuiet), asks.count)
+        try expectEqual(row(pr, state).mineState?.claude, .proposals(proposals: 2, questions: 0))
         for id in questions.keys { questions[id]?.thread = nil }
-        #expect(questions == before)
+        expectEqual(questions, before)
     }
 
     // A row where proposals wait still needs you, so it comes first, ahead of a newer row with
@@ -778,13 +810,14 @@ struct MyPRRulesTests {
             try R.pull(keys[2].text, updatedAt: R.at(-90), decisions: [approval]),
         ])
         let rows = R.mine(answer, state)
-        #expect(rows.map(\.id) == [keys[2], keys[0], keys[1]])
-        #expect(rows.first?.mineState?.claude == .proposals(proposals: 1, questions: 0))
-        #expect(rows.first?.status == RowLabel(text: "1 proposal pending", tone: .amber, tip: nil))
+        expectEqual(rows.map(\.id), [keys[2], keys[0], keys[1]])
+        expectEqual(rows.first?.mineState?.claude, .proposals(proposals: 1, questions: 0))
+        expectEqual(
+            rows.first?.status, RowLabel(text: "1 proposal pending", tone: .amber, tip: nil))
     }
 
-    // After a re-run of the failed jobs of the head, the row shows Retrying CI while CI runs or
-    // while the poll still shows the same failed jobs. New results end it: the jobs passed, or
+    // After a re-run of the failed jobs of the head, the row shows Re-running checks while CI runs
+    // or while the poll still shows the same failed jobs. New results end it: the jobs passed, or
     // failed again as new jobs. A re-run of another head shows nothing.
     @Test func retryingShowsUntilNewResults() throws {
         let head = try R.commit("a")
@@ -795,23 +828,23 @@ struct MyPRRulesTests {
             retrying: head)
         let same = try withChecks(.failing, [first])
         let shown = try row(same, state)
-        #expect(shown.mineState?.claude == .retryingCI)
-        #expect(
-            shown.status
-                == RowLabel(
-                    text: "Retrying CI", tone: .dim,
-                    tip: "Bifrost re-ran the failed jobs and is waiting for the result."))
-        #expect(try claudeState(withChecks(.running, [job(201, .running)]), state) == .retryingCI)
-        #expect(try claudeState(withChecks(.passed, [job(201, .passed)]), state) == .waiting)
+        expectEqual(shown.mineState?.claude, .retryingCI)
+        expectEqual(
+            shown.status,
+            RowLabel(
+                text: "Re-running checks", tone: .dim,
+                tip: "Bifrost re-ran the failed jobs and is waiting for the result."))
+        try expectEqual(claudeState(withChecks(.running, [job(201, .running)]), state), .retryingCI)
+        try expectEqual(claudeState(withChecks(.passed, [job(201, .passed)]), state), .waiting)
         let again = try withChecks(.failing, [job(201, .failed("FAILURE"))])
-        #expect(try claudeState(again, state) == .waiting)
+        try expectEqual(claudeState(again, state), .waiting)
         state.prs[try key()]?.ci?.retrying = try R.commit("c")
-        #expect(try claudeState(same, state) == .waiting)
+        try expectEqual(claudeState(same, state), .waiting)
         // With no failure key, only a running CI shows the re-run: a pass with no failed jobs
         // ends it.
         state.prs[try key()]?.ci = CIMark(chain: [head], retrying: head)
-        #expect(try claudeState(withChecks(.passed, []), state) == .waiting)
-        #expect(try claudeState(withChecks(.running, []), state) == .retryingCI)
+        try expectEqual(claudeState(withChecks(.passed, []), state), .waiting)
+        try expectEqual(claudeState(withChecks(.running, []), state), .retryingCI)
     }
 
     // After the round and the queue, the rules keep their order: the questions (on comments, then
@@ -842,32 +875,32 @@ struct MyPRRulesTests {
         }
         // The last error rides in the tip of the proposals.
         let failed = "The push failed."
-        #expect(try shown() == .proposals(proposals: 0, questions: 2, reason: failed))
+        try expectEqual(shown(), .proposals(proposals: 0, questions: 2, reason: failed))
         state.prs[try key()]?.questions = [:]
-        #expect(try shown() == .proposals(proposals: 0, questions: 1, reason: failed))
+        try expectEqual(shown(), .proposals(proposals: 0, questions: 1, reason: failed))
         state.prs[try key()]?.ci?.question = nil
-        #expect(try shown() == .waitsForYou("Your change is still here."))
+        try expectEqual(shown(), .waitsForYou("Your change is still here."))
         state.prs[try key()]?.waiting?.kind = .unpushed
-        #expect(try shown() == .unpushedChanges)
+        try expectEqual(shown(), .unpushedChanges)
         state.prs[try key()]?.waiting?.kind = .unpushedRequest
-        #expect(try shown() == .unpushedComments)
+        try expectEqual(shown(), .unpushedComments)
         state.prs[try key()]?.waiting?.kind = .askAgain
-        #expect(try shown() == .askAgain)
+        try expectEqual(shown(), .askAgain)
         state.prs[try key()]?.waiting?.kind = .unpushedCI
-        #expect(try shown() == .unpushedCI)
+        try expectEqual(shown(), .unpushedCI)
         let ci = try row(
             try R.pull("owner-a/repo-a#1", ci: .running, mergeable: .conflicting, base: R.base),
             state, config)
         #expect(ci.status.text == "Unpushed changes" && ci.status.tone == .amber)
-        #expect(ci.mineState?.claude.needsTheUser == true)
+        expectEqual(ci.mineState?.claude.needsTheUser, true)
         state.prs[try key()]?.waiting = nil
-        #expect(try shown() == .error("The push failed."))
+        try expectEqual(shown(), .error("The push failed."))
         state.prs[try key()]?.lastError = nil
-        #expect(try shown() == .retryingCI)
+        try expectEqual(shown(), .retryingCI)
         state.prs[try key()]?.ci?.retrying = nil
-        #expect(try shown() == .fork)
+        try expectEqual(shown(), .fork)
         fork = false
-        #expect(try shown() == .conflicts(nil))
+        try expectEqual(shown(), .conflicts(nil))
     }
 
     // The reason of a failed round goes once GitHub says that each conversation it held is
@@ -911,7 +944,7 @@ struct MyPRRulesTests {
             } != nil)
     }
 
-    // Resolve now can start a conflict round only on a PR with conflicts that is not a fork,
+    // Resolve conflicts can start a conflict round only on a PR with conflicts that is not a fork,
     // with no round, no entry of the user's side in the queue and no writes that wait. The
     // setting of the conflict rounds (off here) and a failed attempt do not change it.
     @Test func resolvableNeedsNoRoundNoEntryAndNoOutbox() throws {
@@ -950,13 +983,13 @@ struct MyPRRulesTests {
         mark.kept = KeptMerge(commit: try R.commit("f"), files: ["a.txt"], target: pr.baseRef)
         state.prs[try key(), default: PRState()].conflict = mark
         let shown = try row(pr, state)
-        #expect(
-            shown.merge
-                == WaitingMerge(
-                    commit: try R.commit("f"), head: mark.head, base: mark.base, branch: pr.headRef,
-                    target: pr.baseRef, files: ["a.txt"], reason: "Not yet."))
+        expectEqual(
+            shown.merge,
+            WaitingMerge(
+                commit: try R.commit("f"), head: mark.head, base: mark.base, branch: pr.headRef,
+                target: pr.baseRef, files: ["a.txt"], reason: "Not yet."))
         #expect(shown.mineState?.claude == .mergeReady("Not yet.") && !shown.resolvable)
-        #expect(shown.mineState?.claude.needsTheUser == true)
+        expectEqual(shown.mineState?.claude.needsTheUser, true)
         #expect(shown.status.text == "Conflicts resolved" && shown.status.tip == "Not yet.")
         #expect(try row(conflicting(.unknown), state).merge != nil)
         #expect(try row(conflicting(.mergeable), state).merge == nil)
@@ -983,21 +1016,21 @@ struct MyPRRulesTests {
         let shown = try row(ready())
         let offer = MergeOffer(
             head: try R.commit("a"), base: "main", method: .squash, methods: [.merge, .squash])
-        #expect(shown.mineState?.claude == .readyToMerge(offer))
+        expectEqual(shown.mineState?.claude, .readyToMerge(offer))
         // The button shows in the place of the text, and the row doesn't need the user.
         #expect(shown.status.text.isEmpty && shown.status.tip == nil)
-        #expect(shown.mineState?.claude.needsTheUser == false)
-        #expect(try claudeState(ready(draft: true)) == .waiting)
+        expectEqual(shown.mineState?.claude.needsTheUser, false)
+        try expectEqual(claudeState(ready(draft: true)), .waiting)
         let short: [MergeStatus] = [
             .behind, .blocked, .unstable, .dirty, .unknown, .hasHooks, .draft,
         ]
         for status in short {
-            #expect(try claudeState(ready(status: status)) == .waiting, "\(status)")
+            try expectEqual(claudeState(ready(status: status)), .waiting, "\(status)")
         }
-        #expect(try claudeState(ready(status: nil)) == .waiting)
-        #expect(try claudeState(ready(settings: nil)) == .waiting)
+        try expectEqual(claudeState(ready(status: nil)), .waiting)
+        try expectEqual(claudeState(ready(settings: nil)), .waiting)
         let none = MergeSettings(allowed: [], viewerDefault: .squash)
-        #expect(try claudeState(ready(settings: none)) == .waiting)
+        try expectEqual(claudeState(ready(settings: none)), .waiting)
     }
 
     // Every other Claude state wins over the Merge button, in the order of the rules: a round, the
@@ -1031,23 +1064,23 @@ struct MyPRRulesTests {
             let pr = try ready(ci: .running, fork: fork, mergeable: mergeable)
             return try row(pr, state, config).mineState?.claude
         }
-        #expect(try shown() == .fixing(1))
+        try expectEqual(shown(), .fixing(1))
         state.prs[try key()]?.round = nil
-        #expect(try shown() == .queued)
+        try expectEqual(shown(), .queued)
         state.queue = []
         let failed = "The push failed."
-        #expect(try shown() == .proposals(proposals: 0, questions: 2, reason: failed))
+        try expectEqual(shown(), .proposals(proposals: 0, questions: 2, reason: failed))
         state.prs[try key()]?.questions = [:]
         state.prs[try key()]?.ci?.question = nil
-        #expect(try shown() == .waitsForYou("Your change is still here."))
+        try expectEqual(shown(), .waitsForYou("Your change is still here."))
         state.prs[try key()]?.waiting = nil
-        #expect(try shown() == .error(failed))
+        try expectEqual(shown(), .error(failed))
         state.prs[try key()]?.lastError = nil
-        #expect(try shown() == .retryingCI)
+        try expectEqual(shown(), .retryingCI)
         state.prs[try key()]?.ci?.retrying = nil
-        #expect(try shown() == .fork)
+        try expectEqual(shown(), .fork)
         fork = false
-        #expect(try shown() == .conflicts(nil))
+        try expectEqual(shown(), .conflicts(nil))
         mergeable = .mergeable
         let outbox = Outbox(
             headSHA: head, mergeBase: head, startedAt: R.at(-10), seen: [:],
@@ -1056,12 +1089,12 @@ struct MyPRRulesTests {
             var kept = outbox
             kept.applying = applying
             state.prs[try key()]?.outbox = kept
-            #expect(try shown() == .waiting, "\(applying)")
+            try expectEqual(shown(), .waiting, "\(applying)")
         }
         state.prs[try key()]?.outbox = nil
         let offer = MergeOffer(
             head: head, base: "main", method: .squash, methods: [.merge, .squash])
-        #expect(try shown() == .readyToMerge(offer))
+        try expectEqual(shown(), .readyToMerge(offer))
     }
 }
 

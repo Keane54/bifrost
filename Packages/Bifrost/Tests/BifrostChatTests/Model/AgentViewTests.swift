@@ -1,4 +1,5 @@
 import BifrostChat
+import BifrostTestSupport
 import Testing
 
 // The agent view check (docs/behaviour/chat.md, "The agent view"). The reattach cases use
@@ -7,6 +8,7 @@ import Testing
 private let countsLine = "0 awaiting input · 0 working · 6 completed"
 private let footerLine =
     "enter to return · space to reply · hold space to speak · ctrl+x to delete · ? for shortcuts"
+private let rule = "────────────"
 private let promptBox = ["╭───────╮", "│ >     │", "╰───────╯", "  ? for shortcuts"]
 
 @Suite("agent view detection")
@@ -15,6 +17,43 @@ struct IsAgentViewTests {
     func theAgentViewScreen() {
         let lines = [countsLine, "", "  session one", "  session two", footerLine, "", "", ""]
         #expect(AgentView.isAgentView(lines))
+    }
+
+    // The screens of Claude Code 2.1.358: the counts leave out what's zero, a narrow view breaks
+    // them with a new line, and the footer follows what you do.
+    @Test(arguments: [
+        ["▝▝   ▝▝   1 awaiting input · 1 working · 3 completed", "  one", rule, "❯ do", rule,
+            "  enter to open · space to reply · hold space to speak · ctrl+x to remove"],
+        ["1 completed", "  one", rule, "❯ do", rule, "  enter to return · ? for shortcuts"],
+        ["1 awaiting input · 1 working · 3", "completed", "  one", rule, "❯ do", rule,
+            "  enter to return · ? for shortcuts"],
+        ["2 working", "  one", rule, "❯ fix the", rule, "  enter to create · esc twice to clear"],
+        ["2 working", "  one", "╭───╮", "│ ❯ reply │", "╰───╯",
+            "  enter to open · space to close · hold space to speak", "  · ctrl+x to remove"],
+        ["2 working", "  one", rule, "❯ do", rule,
+            "  ctrl+r to rename          ctrl+s to switch views    esc to quit",
+            "  ctrl+f to find            ctrl+j to add a line      ? to close",
+            "  opt+↑/↓ to jump groups    @ to mention              ctrl+x to remove"],
+    ])
+    func eachScreenOfTheAgentView(_ lines: [String]) {
+        #expect(AgentView.isAgentView(lines))
+    }
+
+    // A conversation can end with a count, and its own footer is another one.
+    @Test func aConversationWithACountIsNoAgentView() {
+        let count = ["3 completed", rule, "❯", rule]
+        #expect(!AgentView.isAgentView(count + ["  ⏵⏵ auto mode on · ← 1 agent · 1 shell"]))
+        #expect(!AgentView.isAgentView(count + ["  esc to interrupt"]))
+        let text = ["I have 3 completed ones", rule, "❯", rule, "  enter to return · ? for"]
+        #expect(!AgentView.isAgentView(text))
+    }
+
+    @Test func theTitleOfTheAgentView() {
+        #expect(AgentView.isTitle("claude agents"))
+        #expect(AgentView.isTitle("12 awaiting input · claude agents"))
+        for other in ["", "fix the claude agents", "claude agents page", "✳ claude agents"] {
+            #expect(!AgentView.isTitle(other))
+        }
     }
 
     @Test("a normal prompt screen is not the agent view")
@@ -100,15 +139,15 @@ struct JoinWrappedTests {
         let rows =
             wrap(countsLine, 18) + wrap(footerLine, 18)
             + [ScreenRow(text: String(repeating: " ", count: 18), wrapped: false)]
-        #expect(rows[3].text == "enter to return · ")
+        expectEqual(rows[3].text, "enter to return · ")
         let lines = AgentView.joinWrapped(rows)
-        #expect(lines == [countsLine, footerLine, ""])
+        expectEqual(lines, [countsLine, footerLine, ""])
         #expect(AgentView.isAgentView(lines))
     }
 
     @Test
     func aWrappedFirstRow() {
-        #expect(AgentView.joinWrapped([ScreenRow(text: "tail  ", wrapped: true)]) == ["tail"])
+        expectEqual(AgentView.joinWrapped([ScreenRow(text: "tail  ", wrapped: true)]), ["tail"])
     }
 }
 
@@ -128,19 +167,19 @@ private func decision(_ history: [Int], _ now: Int) -> AgentStep {
 struct ReattachDecisionTests {
     @Test("reattach is allowed three times in 60 seconds")
     func threeReattaches() {
-        #expect(AgentView.maxReattach == 3)
-        #expect(decision([], 100_000) == .reattach)
-        #expect(decision([99_000, 99_500], 100_000) == .reattach)
-        #expect(decision([98_000, 99_000, 99_500], 100_000) == .giveUp)
+        expectEqual(AgentView.maxReattach, 3)
+        expectEqual(decision([], 100_000), .reattach)
+        expectEqual(decision([99_000, 99_500], 100_000), .reattach)
+        expectEqual(decision([98_000, 99_000, 99_500], 100_000), .giveUp)
     }
 
     @Test
     func forgetsOldReattaches() {
-        #expect(AgentView.reattachWindow == .seconds(60))
-        #expect(decision([30_000, 99_000, 99_500], 100_000) == .reattach)
-        #expect(decision([40_000, 99_000, 99_500], 100_000) == .reattach)
-        #expect(decision([39_000, 99_000, 99_500], 100_000) == .reattach)
-        #expect(decision([40_001, 99_000, 99_500], 100_000) == .giveUp)
+        expectEqual(AgentView.reattachWindow, .seconds(60))
+        expectEqual(decision([30_000, 99_000, 99_500], 100_000), .reattach)
+        expectEqual(decision([40_000, 99_000, 99_500], 100_000), .reattach)
+        expectEqual(decision([39_000, 99_000, 99_500], 100_000), .reattach)
+        expectEqual(decision([40_001, 99_000, 99_500], 100_000), .giveUp)
     }
 }
 
@@ -148,9 +187,9 @@ struct ReattachDecisionTests {
 struct RecentAttachesTests {
     @Test
     func dropsOldAttaches() {
-        #expect(
-            AgentView.recentAttaches([39_999, 40_000, 40_001, 99_000].map(at), now: at(100_000))
-                == [40_001, 99_000].map(at))
+        expectEqual(
+            AgentView.recentAttaches([39_999, 40_000, 40_001, 99_000].map(at), now: at(100_000)),
+            [40_001, 99_000].map(at))
         #expect(AgentView.recentAttaches([], now: at(100_000)).isEmpty)
     }
 }
@@ -178,23 +217,23 @@ private func checkTimes(_ chunks: [Int]) -> [Int] {
 struct AgentCheckDelayTests {
     @Test("the check waits for 250 ms of quiet and at most 1000 ms")
     func theDelay() {
-        #expect(AgentView.quiet == .milliseconds(250))
-        #expect(AgentView.maxWait == .seconds(1))
-        #expect(AgentView.checkDelay(firstAt: at(0), now: at(0)) == .milliseconds(250))
-        #expect(AgentView.checkDelay(firstAt: at(0), now: at(900)) == .milliseconds(100))
-        #expect(AgentView.checkDelay(firstAt: at(0), now: at(1000)) == .zero)
-        #expect(AgentView.checkDelay(firstAt: at(0), now: at(1500)) == .zero)
+        expectEqual(AgentView.quiet, .milliseconds(250))
+        expectEqual(AgentView.maxWait, .seconds(1))
+        expectEqual(AgentView.checkDelay(firstAt: at(0), now: at(0)), .milliseconds(250))
+        expectEqual(AgentView.checkDelay(firstAt: at(0), now: at(900)), .milliseconds(100))
+        expectEqual(AgentView.checkDelay(firstAt: at(0), now: at(1000)), .zero)
+        expectEqual(AgentView.checkDelay(firstAt: at(0), now: at(1500)), .zero)
     }
 
     @Test("a short burst is checked 250 ms after its last chunk")
     func aShortBurst() {
-        #expect(checkTimes([0, 100, 200]) == [450])
+        expectEqual(checkTimes([0, 100, 200]), [450])
     }
 
     @Test("continuous output is checked every 1000 ms")
     func continuousOutput() {
         let chunks = (0..<30).map { $0 * 100 }
-        #expect(checkTimes(chunks) == [1000, 2000, 3000])
+        expectEqual(checkTimes(chunks), [1000, 2000, 3000])
     }
 }
 
@@ -215,40 +254,40 @@ struct AgentStepTests {
 
     @Test("the agent view blocks input and attaches again")
     func reattach() {
-        #expect(screen() == .reattach)
+        expectEqual(screen(), .reattach)
         #expect(AgentView.blocks(.reattach))
     }
 
     @Test("a row that cannot attach keeps the input blocked and waits")
     func wait() {
-        #expect(screen(targetReady: false) == .wait)
+        expectEqual(screen(targetReady: false), .wait)
         #expect(AgentView.blocks(.wait))
     }
 
     @Test("the window gives up at the attach limit and keeps the input blocked")
     func giveUp() {
-        #expect(screen(history: full(100_000)) == .giveUp)
+        expectEqual(screen(history: full(100_000)), .giveUp)
         #expect(AgentView.blocks(.giveUp))
     }
 
     @Test("closing the agent view during the wait frees the input")
     func free() {
-        #expect(screen(.waiting, agentView: false) == .free)
+        expectEqual(screen(.waiting, agentView: false), .free)
         #expect(!AgentView.blocks(.free))
-        #expect(screen(agentView: false) == AgentStep.none)
+        expectEqual(screen(agentView: false), AgentStep.none)
         #expect(!AgentView.blocks(AgentStep.none))
     }
 
     @Test("a window that waits sees the agent view again and attaches")
     func waitingSeesTheAgentView() {
-        #expect(screen(.waiting) == .reattach)
-        #expect(screen(.waiting, targetReady: false) == .wait)
+        expectEqual(screen(.waiting), .reattach)
+        expectEqual(screen(.waiting, targetReady: false), .wait)
     }
 
     @Test("a window that gave up does no more checks")
     func gaveUp() {
-        #expect(screen(.gaveUp) == AgentStep.none)
-        #expect(screen(.gaveUp, agentView: false) == AgentStep.none)
+        expectEqual(screen(.gaveUp), AgentStep.none)
+        expectEqual(screen(.gaveUp, agentView: false), AgentStep.none)
     }
 }
 

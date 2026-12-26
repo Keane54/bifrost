@@ -12,7 +12,7 @@ struct TicketKeysTests {
     @Test func theKeysComeFromTheTitleTheBranchAndTheBody() {
         let keys = TicketKeys.of(
             title: "PTF-0808 Preview", branch: "feature/WEB-12-x", body: "Fixes ABC-1, not ab-2")
-        #expect(keys == ["PTF-0808", "WEB-12", "ABC-1"])
+        expectEqual(keys, ["PTF-0808", "WEB-12", "ABC-1"])
         #expect(TicketKeys.of(title: "Preview", branch: "main", body: "").isEmpty)
     }
 
@@ -25,16 +25,16 @@ struct TicketKeysTests {
             Fixes OPS-7 <!-- and
             maybe WEB-9 --> today.
             """
-        #expect(TicketKeys.of(title: "Preview", branch: "main", body: body) == ["OPS-7"])
+        expectEqual(TicketKeys.of(title: "Preview", branch: "main", body: body), ["OPS-7"])
         let open = TicketKeys.of(title: "", branch: "", body: "PTF-1 <!-- PTF-2\nPTF-3")
-        #expect(open == ["PTF-1"])
-        #expect(TicketKeys.of(title: "", branch: "", body: "<!---->PTF-4<!-- -->") == ["PTF-4"])
+        expectEqual(open, ["PTF-1"])
+        expectEqual(TicketKeys.of(title: "", branch: "", body: "<!---->PTF-4<!-- -->"), ["PTF-4"])
         // A combining mark after the opener still opens a comment.
         let marked = TicketKeys.of(title: "", branch: "", body: "<!--\u{301} PTF-7 -->OPS-8")
-        #expect(marked == ["OPS-8"])
+        expectEqual(marked, ["OPS-8"])
         // The title and the branch name are never cut.
         let title = TicketKeys.of(title: "<!-- PTF-5 -->", branch: "<!--PTF-6", body: "")
-        #expect(title == ["PTF-5", "PTF-6"])
+        expectEqual(title, ["PTF-5", "PTF-6"])
     }
 
     // A key is a capital letter, at least one more capital or digit, a hyphen and digits, with a
@@ -46,7 +46,7 @@ struct TicketKeysTests {
         #expect(none.isEmpty)
         let some = TicketKeys.of(
             title: "(PTF-1)", branch: "fix/X1-2.3", body: "See \"OPS-77\": done\nAB2-9")
-        #expect(some == ["PTF-1", "X1-2", "OPS-77", "AB2-9"])
+        expectEqual(some, ["PTF-1", "X1-2", "OPS-77", "AB2-9"])
         for key in ["PTF-0808", "X1-2", "AB2-9", "P" + String(repeating: "T", count: 35) + "-123"] {
             #expect(TicketKeys.isKey(key), "\(key)")
         }

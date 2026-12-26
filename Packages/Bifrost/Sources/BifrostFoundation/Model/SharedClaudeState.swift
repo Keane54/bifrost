@@ -1,9 +1,8 @@
 import Foundation
 
 // The paths of the state that Bifrost shares with Claude Code, under one home: the socket of the
-// Live details mod, the mod folder, the skills folder, the settings file of Claude Code, the
-// backups of that file, the saved status line of the user, the dot folder of Bifrost and the
-// folders of Reviews, the Daily update and the hand-over notes.
+// Live details mod, the mod folder, the skills folder and the folders of Reviews, the Daily update
+// and the hand-over notes.
 //
 // Bifrost Dev owns these paths (user decision, 2026-11-16; the section "Files on disk" of the
 // architecture design). The home is the resolved home (StartPlan.sharedHome), so a test home has
@@ -21,15 +20,6 @@ package struct SharedClaudeState: Sendable, Equatable {
     package let modFolder: URL
     // <home>/.bifrost/skills: the folder that the skills plugin reads.
     package let skillsFolder: URL
-    // <home>/.claude/settings.json: the settings file of Claude Code.
-    package let claudeSettings: URL
-    // <home>/.bifrost/backups: the copies of the settings file of Claude Code before an edit.
-    package let backups: URL
-    // <home>/.bifrost/statusline-original.json: the status line of the user before Bifrost
-    // changed it.
-    package let savedStatusLine: URL
-    // <home>/.bifrost: the dot folder of Bifrost, with the old hook data.
-    package let bifrostHome: URL
     // <home>/.bifrost/reviews: the state, the clones and the worktrees of Reviews.
     package let reviewsFolder: URL
     // <home>/.bifrost/daily-update: the settings and the drafts of the Daily update.
@@ -45,12 +35,6 @@ package struct SharedClaudeState: Sendable, Equatable {
         liveSocket = bifrost.appendingPathComponent("live.sock", isDirectory: false)
         modFolder = bifrost.appendingPathComponent("mod", isDirectory: true)
         skillsFolder = bifrost.appendingPathComponent("skills", isDirectory: true)
-        claudeSettings = home.appendingPathComponent(".claude", isDirectory: true)
-            .appendingPathComponent("settings.json", isDirectory: false)
-        backups = bifrost.appendingPathComponent("backups", isDirectory: true)
-        savedStatusLine = bifrost.appendingPathComponent(
-            "statusline-original.json", isDirectory: false)
-        bifrostHome = bifrost
         reviewsFolder = bifrost.appendingPathComponent("reviews", isDirectory: true)
         dailyUpdateFolder = bifrost.appendingPathComponent("daily-update", isDirectory: true)
         handoversFolder = bifrost.appendingPathComponent("handovers", isDirectory: true)

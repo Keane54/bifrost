@@ -3,4 +3,3 @@ packages:
   - create-module
   - host-check
   - protocol
-  - capcheck

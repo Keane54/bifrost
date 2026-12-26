@@ -48,7 +48,7 @@ struct NotifySamplesTests {
     @Test func callsTheManifestDoesntAskForAreRefused() async {
         let rig = SampleRig(asks: [])
         let refused = CallRefusal.notAllowed.outcome
-        #expect(await rig.call("notify", ["title": .string("Hello")]) == refused)
+        await expectEqual(rig.call("notify", ["title": .string("Hello")]), refused)
         #expect(rig.log.values.isEmpty)
     }
 
@@ -56,9 +56,9 @@ struct NotifySamplesTests {
     // log.
     @Test func notifyAndDiscussOnlyLog() async {
         let rig = SampleRig()
-        #expect(
-            await rig.call("notify", ["title": .string("Hello"), "body": .string("There")])
-                == .value(.null))
-        #expect(rig.log.values == ["Sample data: a notification, Hello"])
+        await expectEqual(
+            rig.call("notify", ["title": .string("Hello"), "body": .string("There")]),
+            .value(.null))
+        expectEqual(rig.log.values, ["Sample data: a notification, Hello"])
     }
 }

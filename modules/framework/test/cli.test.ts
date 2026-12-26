@@ -322,7 +322,7 @@ const tools = [
     hook: failing('typescript', "new Error('typescript was loaded')"),
     reason:
       "The module compiler needs TypeScript 7.1.2, which isn't installed. " +
-      'Run pnpm add -D typescript@7.1.2.',
+      "Run pnpm add -D typescript@7.1.2, then start dev again if it's running.",
   },
 ]
 
@@ -511,16 +511,35 @@ const askToStop =
 const published = (root: string) => existsSync(join(root, 'dist', 'bifrost-publication.json'))
 const lines = (text: string) => text.split('\n').filter(line => line !== '')
 
-// A build that went ahead says nothing until the words for it are approved, and Ctrl-C ends the
-// session with 0, its lock let go.
-test('devSaysNothingForABuildThatWentAheadAndCtrlCEndsIt', async () => {
+// The first build that goes ahead says so in build's own line, and Ctrl-C ends the session with 0,
+// its lock let go.
+test('devSaysWhatItBuiltAndCtrlCEndsIt', async () => {
   const root = tempModule(t)
   const running = devCommand(root)
-  await until(() => published(root))
+  await until(() => running.output.stdout.endsWith('\n'))
   running.child.kill('SIGINT')
   assert.deepEqual(await running.ended, { code: 0, signal: null })
-  assert.deepEqual(running.output, { stdout: '', stderr: '' })
+  assert.deepEqual(running.output, { stdout: builtLine(root), stderr: '' })
   assert.ok(!existsSync(join(root, 'dist', '.bifrost-publish.lock')))
+})
+
+// After an error it says so again once it's fixed, as the error would otherwise stay the last thing
+// in the terminal, and a save after that says nothing more.
+test('devSaysWhenAnErrorIsFixed', async () => {
+  const root = tempModule(t, { 'src/module.tsx': typeError })
+  const running = devCommand(root)
+  await until(() => running.output.stderr.includes(typeErrorLine))
+  assert.equal(running.output.stdout, '')
+  save(root, "__bifrostSend(['fixed'])\n")
+  await until(() => running.output.stdout.endsWith('\n'))
+  const fixed = builtLine(root)
+  assert.equal(running.output.stdout, fixed)
+  save(root, "__bifrostSend(['saved'])\n")
+  const code = join(root, 'dist', 'module.js')
+  await until(() => readFileSync(code, 'utf8').includes('saved'))
+  running.child.kill('SIGINT')
+  assert.deepEqual(await running.ended, { code: 0, signal: null })
+  assert.equal(running.output.stdout, fixed)
 })
 
 // A build the check stops reads exactly as build's does, and the folder stays as it was.
@@ -562,7 +581,7 @@ test('devShowsAWarningOnceUntilItChanges', async () => {
   assert.equal(lines(running.output.stderr).length, 4, running.output.stderr)
   running.child.kill('SIGINT')
   assert.deepEqual(await running.ended, { code: 0, signal: null })
-  assert.equal(running.output.stdout, '')
+  assert.match(running.output.stdout, /^Built dist: .*\n$/)
 })
 
 // With --json, each build is one line of the formatter's JSON as it finishes: what it built, with

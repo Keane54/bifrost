@@ -74,9 +74,14 @@ package enum SessionCommandArgs {
     // no mode give no flag. An empty prompt gives no argument. The rule of the one file to read
     // comes before --name, as --allowedTools takes a list that ends at the next flag, and an
     // absolute path in a Read rule starts with "//".
-    package static func newSession(_ spec: NewSessionSpec) -> [String] {
+    // worktreeNumber is the number of a worktree name that's free (SessionActions.create).
+    package static func newSession(_ spec: NewSessionSpec, worktreeNumber: Int = 1) -> [String] {
         var args = ["--bg", "--settings", noStatusLineSettings]
-        if spec.worktree { args += ["--worktree", NewSessionRules.worktreeName(spec.name)] }
+        if spec.worktree {
+            args += [
+                "--worktree", NewSessionRules.worktreeName(spec.name, number: worktreeNumber),
+            ]
+        }
         if spec.model != .standard { args += ["--model", spec.model.rawValue] }
         if let mode = spec.permissionMode { args += ["--permission-mode", mode.rawValue] }
         if let rule = spec.readFile.flatMap(readRule) { args += ["--allowedTools", rule] }

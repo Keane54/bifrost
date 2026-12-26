@@ -9,13 +9,17 @@ import Observation
 //
 // The monitor takes no focus input: unlike the box alerts, the usage notification shows also
 // while the window has the focus. It gives each notification to notify, and the shell gives it to
-// the notifier.
+// the notifier. When macOS refuses one, its limit is due again after refusedPause.
 @MainActor
 package final class UsageAlertMonitor {
+    // The time after a refused notification in which no limit notifies, so a Mac that has them
+    // off isn't asked again at every new value.
+    package static let refusedPause = Duration.seconds(300)
+
     private let store: UsageAlertStore
     private let home: URL
     private let enabled: @MainActor () -> Bool
-    private let notify: @MainActor (AlertNote) -> Void
+    private let notify: @MainActor (AlertNote, @escaping @MainActor () -> Void) -> Void
     private let limitReached: @MainActor (Int) -> Void
     private let now: () -> Date
     private let zone: TimeZone
@@ -29,6 +33,8 @@ package final class UsageAlertMonitor {
     // clear it. Thus stale account values, for example after a 429 or a network error, keep a
     // known "on" flag.
     private var lastAccountFlag: Bool?
+    // The time of the last notification of a limit that macOS refused.
+    private var refusedAt: Int?
     // The task that follows the values (follow(session:account:)).
     private var following: Task<Void, Never>?
 
@@ -38,7 +44,8 @@ package final class UsageAlertMonitor {
     // The save of the last change of the periods. A test waits for it.
     package private(set) var save: Task<Void, Never>?
 
-    // enabled is true when the setting notifications is on. now gives the wall time of a check.
+    // enabled is true when the setting notifications is on. notify shows a notification, and runs
+    // its closure when macOS refuses it. now gives the wall time of a check.
     // The texts use the zone. The default zone follows each change of the zone of the Mac, so
     // each text uses the zone of its show, and an amount is in the format of the locale. amounts is
     // false while no text may show an amount. limitReached gets the reset time of a limit that a
@@ -46,7 +53,8 @@ package final class UsageAlertMonitor {
     // ~/.claude.json in the home, and a test can give a fake.
     package init(
         store: UsageAlertStore, home: URL, enabled: @escaping @MainActor () -> Bool,
-        notify: @escaping @MainActor (AlertNote) -> Void, now: @escaping () -> Date,
+        notify: @escaping @MainActor (AlertNote, @escaping @MainActor () -> Void) -> Void,
+        now: @escaping () -> Date,
         limitReached: @escaping @MainActor (Int) -> Void = { _ in },
         zone: TimeZone = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent,
         amounts: Bool = ExtraUsageRules.showsAmounts,
@@ -139,7 +147,7 @@ package final class UsageAlertMonitor {
         let text = ExtraUsageRules.text(
             rise, currency: account.credits?.currency, now: now, amounts: amounts, zone: zone,
             locale: locale)
-        notify(AlertNote(title: text.title, body: text.body, source: .extraUsage))
+        notify(AlertNote(title: text.title, body: text.body, source: .extraUsage)) {}
     }
 
     private func check() {
@@ -151,14 +159,15 @@ package final class UsageAlertMonitor {
         // off. With the setting off, the period stays open, so a notification can show after the
         // user turns the setting on, at the next new value in the same period.
         let followed = UsageAlertRules.follow(source.limits, kept, now: now)
-        let due = enabled() ? UsageAlertRules.due(source.limits, followed, now: now) : []
+        let asks = enabled() && !isResting(now)
+        let due = asks ? UsageAlertRules.due(source.limits, followed, now: now) : []
         // Keep the periods before the read of the flag, so a new value during the read does not
         // notify again. Write only a changed value.
         let next = UsageAlertRules.after(followed, due)
         if next != kept { save = store.set(next) }
         guard !due.isEmpty else { return }
         if let known = knownFlag(source) {
-            show(due, extraUsage: known, now: now)
+            show(due, extraUsage: known, before: followed, now: now)
             return
         }
         // The reads can overlap. The texts show in the order of the checks. A cancel of the last
@@ -169,7 +178,7 @@ package final class UsageAlertMonitor {
                 let on = await readFlag(home)
                 await earlier?.value
                 guard !Task.isCancelled else { return }
-                self?.show(due, extraUsage: on, now: now)
+                self?.show(due, extraUsage: on, before: followed, now: now)
             } onCancel: {
                 earlier?.cancel()
             }
@@ -184,10 +193,32 @@ package final class UsageAlertMonitor {
         return fresh ?? (lastAccountFlag == true ? true : nil)
     }
 
-    private func show(_ alerts: [UsageAlert], extraUsage: Bool?, now: Int) {
+    // before: the periods from before these alerts, for one that macOS refuses.
+    private func show(
+        _ alerts: [UsageAlert], extraUsage: Bool?, before: NotifiedPeriods, now: Int
+    ) {
         for alert in alerts {
             let text = UsageAlertRules.text(alert, extraUsage: extraUsage, now: now, zone: zone)
-            notify(AlertNote(title: text.title, body: text.body, source: .usageLimit))
+            notify(AlertNote(title: text.title, body: text.body, source: .usageLimit)) {
+                [weak self] in self?.wasRefused(alert, before: before[alert.limit])
+            }
         }
+    }
+
+    // macOS showed nothing, so the period of the alert didn't notify: put the period from before
+    // it back, unless a later one has notified since.
+    private func wasRefused(_ alert: UsageAlert, before: Int?) {
+        refusedAt = now().millisecondsSince1970
+        guard !UsageAlertRules.isNewPeriod(alert.resetsAt, kept: store.periods[alert.limit]) else {
+            return
+        }
+        var next = store.periods
+        next[alert.limit] = before
+        save = store.set(next)
+    }
+
+    private func isResting(_ now: Int) -> Bool {
+        guard let refusedAt else { return false }
+        return abs(now - refusedAt) < Int(Self.refusedPause / .milliseconds(1))
     }
 }

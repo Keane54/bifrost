@@ -3,6 +3,7 @@
 // session. The fake attach writes files only in the test home. The size read uses a fake
 // process inspector, so no test reads a process that it did not start. Each child that a test
 // starts ends before the test ends.
+import BifrostFoundation
 import BifrostTestSupport
 import Foundation
 import Synchronization
@@ -64,7 +65,7 @@ private final class HiddenAttachFixture {
         let terminal = self.terminal
         let input = SessionInput(
             ptys: ptys, sizes: sessionSizes(),
-            rows: { [weak self] in self?.rows ?? [] },
+            rows: { [weak self] in self?.rows ?? [] }, refresh: { true },
             makeTerminal: { size in
                 terminal.size = size
                 return terminal
@@ -114,17 +115,17 @@ struct SessionInputTests {
         #expect(refusal == nil)
         // The ESC goes 300 ms after the first output, and the close 1 s after the ESC.
         #expect(took >= .milliseconds(1300))
-        #expect(f.spawner.log.arguments == [["attach", shortId]])
-        #expect(f.spawner.log.opens == [sessionSize])
-        #expect(f.terminal.size == sessionSize)
-        #expect(f.spawner.log.signals.map(\.signal) == [.hangup])
+        expectEqual(f.spawner.log.arguments, [["attach", shortId]])
+        expectEqual(f.spawner.log.opens, [sessionSize])
+        expectEqual(f.terminal.size, sessionSize)
+        expectEqual(f.spawner.log.signals.map(\.signal), [.hangup])
         let pids = f.spawner.log.pids
         await waitUntil { pids.allSatisfy { kill($0, 0) != 0 } }
         #expect(f.ptys.list().isEmpty)
         // The fake attach logs each byte of its input: one ESC, and nothing more.
         await waitUntil { !f.sessionInput.isEmpty }
-        #expect(f.sessionInput == [0x1b])
-        #expect(f.attachLines == ["FAKE ATTACH \(shortId)"])
+        expectEqual(f.sessionInput, [0x1b])
+        expectEqual(f.attachLines, ["FAKE ATTACH \(shortId)"])
         #expect(String(decoding: f.terminal.fed, as: UTF8.self).contains("FAKE ATTACH \(shortId)"))
         #expect(f.log.values.isEmpty)
         await f.close()
@@ -149,7 +150,7 @@ struct SessionInputTests {
         #expect(await sending.value == nil)
         let paste = Array("\u{1b}[200~Reply with OK\u{1b}[201~\r".utf8)
         await waitUntil { f.sessionInput == paste }
-        #expect(f.spawner.log.signals.map(\.signal) == [.hangup])
+        expectEqual(f.spawner.log.signals.map(\.signal), [.hangup])
         await f.close()
     }
 }

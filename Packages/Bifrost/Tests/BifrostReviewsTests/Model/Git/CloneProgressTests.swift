@@ -1,4 +1,6 @@
 // How far a clone is, read from output that git 2.98 gave against a slow local server.
+import BifrostFoundation
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -26,19 +28,19 @@ struct CloneProgressTests {
             if let new = reader.read(Data(rest.prefix(size))), new != said.last { said.append(new) }
             rest = Data(rest.dropFirst(size))
         }
-        #expect(said == [.receiving(0), .receiving(30), .receiving(100), .finishing])
+        expectEqual(said, [.receiving(0), .receiving(30), .receiving(100), .finishing])
         var whole = CloneProgressReader()
-        #expect(whole.read(Data(Self.output.utf8)) == .finishing)
+        expectEqual(whole.read(Data(Self.output.utf8)), .finishing)
     }
 
-    // The reason of a failed clone is git's own, and never "Cloning into" or a figure.
+    // The reason of a failed clone is git's own, and never "Cloning into", a figure or a warning.
     @Test func theReasonIsWhatWentWrong() {
-        let stalled =
-            "Cloning into '.'...\nReceiving objects:   9% (1620/18000), 383.88 KiB\r"
-            + "error: RPC failed; curl 28 Operation too slow.\nfatal: early EOF\n"
-        #expect(
-            CloneProgressReader.errors(in: stalled)
-                == "error: RPC failed; curl 28 Operation too slow.\nfatal: early EOF")
-        #expect(CloneProgressReader.errors(in: Self.output).isEmpty)
+        let moved = "Cloning into '.'...\nReceiving objects:   9% (1620/18000), 383.88 KiB\r"
+            + "warning: redirecting to https://github.com/owner-a/new.git/\nfatal: early EOF\n"
+        expectEqual(ExecResult(.exited(128), stderr: moved).gitReason, "fatal: early EOF")
+        expectEqual(ExecResult(.exited(1), stderr: "\nno such thing\n").gitReason, "no such thing")
+        let old = "error: unknown option `merge-base=0123'\nusage: git merge-tree\n"
+        expectEqual(
+            ExecResult(.exited(129), stderr: old).gitReason, "Bifrost needs git 2.40 or newer.")
     }
 }

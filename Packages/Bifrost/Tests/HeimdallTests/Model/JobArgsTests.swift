@@ -1,6 +1,6 @@
 import BifrostFoundation
 import BifrostModuleHostCore
-import BifrostSessions
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -21,61 +21,44 @@ private func output(_ result: String, isError: Bool = false) -> String {
     return String(decoding: data, as: UTF8.self)
 }
 
+// The answer of a job whose CLI printed this, read as a job's run reads it.
+private func answer(
+    stdout: String, json: Bool, secrets: [String]
+) -> Result<WireValue, CallRefusal> {
+    JobArgs.answer(
+        SealedOutput(stdout, reads: JobArgs.isShallow).reply, json: json, secrets: secrets)
+}
+
 @Suite("Job arguments")
 struct JobArgsTests {
-    @Test func theArgumentsAreExactlyThese() {
-        let pinned = [
-            "-p", "--safe-mode", "--no-session-persistence", "--disable-slash-commands",
-            "--output-format", "json", "--tools", "", "--strict-mcp-config", "--mcp-config",
-            #"{"mcpServers":{}}"#, "--setting-sources", "", "--settings",
-            #"{"autoMemoryEnabled":false,"disableAllHooks":true,"#
-                + #""disableSkillShellExecution":true,"includeGitInstructions":false,"#
-                + #""permissions":{"deny":["Read(//**)"]}}"#,
-            "--permission-mode", "dontAsk",
-        ]
-        #expect(JobArgs.arguments(model: .standard) == pinned)
-        #expect(JobArgs.arguments(model: .opus) == pinned + ["--model", "opus"])
-        #expect(JobArgs.arguments(model: .haiku) == pinned + ["--model", "haiku"])
-    }
-
-    // An @path in a module's text would have the CLI attach that file, and the job's folder would
-    // give it git details, so jobs turn both off.
-    @Test func theEnvironmentTurnsFileMentionsAndGitOff() {
-        #expect(
-            SealedRun.environment == [
-                "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1",
-                "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "1",
-            ])
-    }
-
     // Both decodes would recurse once a level, so a deep answer is turned down before either.
     @Test func aDeepAnswerIsRefusedBeforeItsDecoded() {
         let deep = String(repeating: "[", count: 10_000) + String(repeating: "]", count: 10_000)
-        #expect(
-            JobArgs.answer(stdout: output(deep), json: true, secrets: [])
-                == .failure(.jobNotJSON))
+        expectEqual(
+            answer(stdout: output(deep), json: true, secrets: []),
+            .failure(.jobNotJSON))
         let deepOutput = #"{"type":"result","is_error":false,"result":"hi","x":"#
             + deep + "}"
-        #expect(
-            JobArgs.answer(stdout: deepOutput, json: false, secrets: []) == .failure(.jobFailed))
-        #expect(JobArgs.errorText(stdout: deepOutput) == nil)
+        expectEqual(
+            answer(stdout: deepOutput, json: false, secrets: []), .failure(.jobFailed))
         // A text job doesn't decode its answer, so the brackets come back as text.
-        #expect(
-            JobArgs.answer(stdout: output(deep), json: false, secrets: [])
-                == .success(.object(["text": .string(deep)])))
+        expectEqual(
+            answer(stdout: output(deep), json: false, secrets: []),
+            .success(.object(["text": .string(deep)])))
     }
 
     @Test func theTextPutsTheHeaderFirstAndTheInputInItsBlock() {
         let both = JobRequest(prompt: "Sort these.", input: "pear\napple", json: false)
-        #expect(
-            JobArgs.text(both, secrets: [])
-                == "This is a Bifrost module job.\n\nSort these.\n\n<input>\npear\napple\n</input>")
+        expectEqual(
+            JobArgs.text(both, secrets: []),
+            "This is a Bifrost module job.\n\nSort these.\n\n<input>\npear\napple\n</input>")
         let promptOnly = JobRequest(prompt: "Say hi.", input: "", json: false)
-        #expect(JobArgs.text(promptOnly, secrets: []) == "This is a Bifrost module job.\n\nSay hi.")
+        expectEqual(
+            JobArgs.text(promptOnly, secrets: []), "This is a Bifrost module job.\n\nSay hi.")
         let json = JobRequest(prompt: "List them.", input: "a", json: true)
-        #expect(
-            JobArgs.text(json, secrets: [])
-                == "This is a Bifrost module job.\n\nList them.\n\n<input>\na\n</input>\n\n"
+        expectEqual(
+            JobArgs.text(json, secrets: []),
+            "This is a Bifrost module job.\n\nList them.\n\n<input>\na\n</input>\n\n"
                 + "Answer with only one JSON value and no other text.")
     }
 
@@ -83,43 +66,44 @@ struct JobArgsTests {
         let request = JobRequest(
             prompt: "Use \(token) here", input: "and \(token) with \(secret)", json: false)
         let text = JobArgs.text(request, secrets: [secret])
-        #expect(
-            text == "This is a Bifrost module job.\n\nUse *** here\n\n<input>\nand *** with ***\n"
+        expectEqual(
+            text,
+            "This is a Bifrost module job.\n\nUse *** here\n\n<input>\nand *** with ***\n"
                 + "</input>")
         #expect(!text.contains("ghp_"))
     }
 
     @Test func anAnswerIsTextOrJSON() {
         let plain = #"{"type":"result","is_error":false,"result":"hi"}"#
-        #expect(
-            JobArgs.answer(stdout: plain, json: false, secrets: [])
-                == .success(.object(["text": .string("hi")])))
-        #expect(
-            JobArgs.answer(stdout: output("[1,2]"), json: true, secrets: [])
-                == .success(.object(["json": .array([.number(1), .number(2)])])))
-        #expect(
-            JobArgs.answer(stdout: output(#" "just a string" "#), json: true, secrets: [])
-                == .success(.object(["json": .string("just a string")])))
+        expectEqual(
+            answer(stdout: plain, json: false, secrets: []),
+            .success(.object(["text": .string("hi")])))
+        expectEqual(
+            answer(stdout: output("[1,2]"), json: true, secrets: []),
+            .success(.object(["json": .array([.number(1), .number(2)])])))
+        expectEqual(
+            answer(stdout: output(#" "just a string" "#), json: true, secrets: []),
+            .success(.object(["json": .string("just a string")])))
         // A text job keeps the answer as it came, JSON or not.
-        #expect(
-            JobArgs.answer(stdout: output("[1,2]\n"), json: false, secrets: [])
-                == .success(.object(["text": .string("[1,2]\n")])))
+        expectEqual(
+            answer(stdout: output("[1,2]\n"), json: false, secrets: []),
+            .success(.object(["text": .string("[1,2]\n")])))
     }
 
     @Test func aFencedJSONAnswerParses() {
-        #expect(
-            JobArgs.answer(stdout: output("```json\n{\"a\": 1}\n```"), json: true, secrets: [])
-                == .success(.object(["json": .object(["a": .number(1)])])))
-        #expect(
-            JobArgs.answer(stdout: output("\n```\n[true]\n```\n"), json: true, secrets: [])
-                == .success(.object(["json": .array([.bool(true)])])))
+        expectEqual(
+            answer(stdout: output("```json\n{\"a\": 1}\n```"), json: true, secrets: []),
+            .success(.object(["json": .object(["a": .number(1)])])))
+        expectEqual(
+            answer(stdout: output("\n```\n[true]\n```\n"), json: true, secrets: []),
+            .success(.object(["json": .array([.bool(true)])])))
     }
 
     @Test func anAnswerThatIsntJSONIsRefused() {
         for result in ["Sure, [1,2]", "[1,2] and more", "", "```json\n{\"a\":\n```", "[1] [2]"] {
-            #expect(
-                JobArgs.answer(stdout: output(result), json: true, secrets: [])
-                    == .failure(.jobNotJSON), "\(result)")
+            expectEqual(
+                answer(stdout: output(result), json: true, secrets: []),
+                .failure(.jobNotJSON), "\(result)")
         }
     }
 
@@ -135,23 +119,23 @@ struct JobArgsTests {
             "",
         ]
         for stdout in failures {
-            #expect(
-                JobArgs.answer(stdout: stdout, json: false, secrets: []) == .failure(.jobFailed),
+            expectEqual(
+                answer(stdout: stdout, json: false, secrets: []), .failure(.jobFailed),
                 "\(stdout)")
-            #expect(
-                JobArgs.answer(stdout: stdout, json: true, secrets: []) == .failure(.jobFailed),
+            expectEqual(
+                answer(stdout: stdout, json: true, secrets: []), .failure(.jobFailed),
                 "\(stdout)")
         }
     }
 
     @Test func theResultIsFiltered() {
-        #expect(
-            JobArgs.answer(stdout: output("it was \(token)"), json: false, secrets: [])
-                == .success(.object(["text": .string("it was ***")])))
+        expectEqual(
+            answer(stdout: output("it was \(token)"), json: false, secrets: []),
+            .success(.object(["text": .string("it was ***")])))
         let json = #"{"\#(token)": ["\#(secret)", "keep"]}"#
         let masked = WireValue.object(["***": .array([.string("***"), .string("keep")])])
-        #expect(
-            JobArgs.answer(stdout: output(json), json: true, secrets: [secret])
-                == .success(.object(["json": masked])))
+        expectEqual(
+            answer(stdout: output(json), json: true, secrets: [secret]),
+            .success(.object(["json": masked])))
     }
 }

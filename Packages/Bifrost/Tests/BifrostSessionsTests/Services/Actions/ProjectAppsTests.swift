@@ -23,8 +23,8 @@ struct ProjectAppsTests {
             finder, "/Applications/Visual Studio Code.app", "/Applications/Zed.app",
             "/Applications/Ghostty.app", "/Applications/iTerm.app")
         let apps = ProjectApps.projectApps(home: home, exists: exists, terminal: nil)
-        #expect(apps.map(\.app.id) == [.finder, .vscode, .zed, .ghostty])
-        #expect(apps.map(\.path).last == "/Applications/Ghostty.app")
+        expectEqual(apps.map(\.app.id), [.finder, .vscode, .zed, .ghostty])
+        expectEqual(apps.map(\.path).last, "/Applications/Ghostty.app")
     }
 
     @Test func anAppInTheApplicationsFolderOfTheHomeIsFound() {
@@ -32,13 +32,13 @@ struct ProjectAppsTests {
             home: home, exists: have("/home/u/Applications/Zed.app"), terminal: nil)
         let zed = InstalledApp(
             app: ProjectApp(id: .zed, label: "Zed"), path: "/home/u/Applications/Zed.app")
-        #expect(apps == [zed])
+        expectEqual(apps, [zed])
     }
 
     @Test func anAppInTheMainApplicationsFolderComesFirst() {
         let exists = have("/Applications/Zed.app", "/home/u/Applications/Zed.app")
         let apps = ProjectApps.projectApps(home: home, exists: exists, terminal: nil)
-        #expect(apps.map(\.path) == ["/Applications/Zed.app"])
+        expectEqual(apps.map(\.path), ["/Applications/Zed.app"])
     }
 
     // Finder and Terminal are found only at their own paths in the system folders.
@@ -50,25 +50,25 @@ struct ProjectAppsTests {
     @Test func terminalIsTheLastTerminalApp() {
         let apps = ProjectApps.projectApps(
             home: home, exists: have(finder, terminal), terminal: nil)
-        #expect(apps.map(\.app.id) == [.finder, .terminal])
+        expectEqual(apps.map(\.app.id), [.finder, .terminal])
     }
 
     @Test func theChosenTerminalAppComesWhenItIsInstalled() {
         let exists = have(finder, "/Applications/Warp.app", terminal)
         let chosen = ProjectApps.projectApps(home: home, exists: exists, terminal: .terminal)
-        #expect(chosen.map(\.app.id) == [.finder, .terminal])
+        expectEqual(chosen.map(\.app.id), [.finder, .terminal])
     }
 
     @Test func aChosenTerminalAppThatIsNotInstalledGivesTheFirstInstalledOne() {
         let exists = have(finder, "/Applications/Warp.app", terminal)
         let missing = ProjectApps.projectApps(home: home, exists: exists, terminal: .ghostty)
-        #expect(missing.map(\.app.id) == [.finder, .warp])
+        expectEqual(missing.map(\.app.id), [.finder, .warp])
     }
 
     @Test func theTerminalsAreEachInstalledTerminalAppInTheTerminalOrder() {
         let exists = have(terminal, "/Applications/Warp.app", "/Applications/Zed.app")
         let apps = ProjectApps.terminals(home: home, exists: exists)
-        #expect(apps.map(\.app.id) == [.warp, .terminal])
+        expectEqual(apps.map(\.app.id), [.warp, .terminal])
     }
 
     @Test func eachAppHasTheLabelOfTheMenu() {
@@ -78,10 +78,10 @@ struct ProjectAppsTests {
             terminal)
         let labels = ProjectApps.projectApps(home: home, exists: exists, terminal: nil).map(
             \.app.label)
-        #expect(labels == ["Finder", "VS Code", "Zed", "Warp"])
-        #expect(
-            ProjectApps.terminals(home: home, exists: exists).map(\.app.label)
-                == ["Warp", "Ghostty", "iTerm2", "Terminal"])
+        expectEqual(labels, ["Finder", "VS Code", "Zed", "Warp"])
+        expectEqual(
+            ProjectApps.terminals(home: home, exists: exists).map(\.app.label),
+            ["Warp", "Ghostty", "iTerm2", "Terminal"])
     }
 
     @Test func theExistenceCheckSeesAFolderAndNotAMissingPath() throws {

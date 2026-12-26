@@ -1,5 +1,6 @@
 import AppKit
 import BifrostFoundation
+import BifrostLook
 import BifrostSessions
 import BifrostTestSupport
 import Foundation

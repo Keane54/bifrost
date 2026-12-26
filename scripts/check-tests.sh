@@ -14,10 +14,10 @@ test_share() {
     case $1 in
         1) echo BifrostReviewsTests BifrostLayoutTests ;;
         2)
-            echo BifrostWindowsTests BifrostSessionsTests BifrostFoundationTests \
-                BifrostDailyUpdateTests BifrostChatTests BifrostLiveTests BifrostDictationTests \
-                BifrostHealthTests BifrostKeyboardTests BifrostLookTests \
-                BifrostModuleHostCoreTests
+            echo BifrostWindowsTests BifrostReviewsUITests BifrostSessionsTests \
+                BifrostFoundationTests BifrostDailyUpdateTests BifrostChatTests \
+                BifrostLiveTests BifrostDictationTests BifrostHealthTests BifrostKeyboardTests \
+                BifrostLookTests BifrostModuleHostCoreTests
             ;;
         3) echo HeimdallTests BifrostAppTests BifrostSettingsTests ;;
     esac
@@ -64,10 +64,15 @@ mac_module_tests() {
 # spent most of theirs in that queue. run-sandboxed.sh limits how many run at once.
 #
 # With --keep-going every group runs, as one test that fails in the first says nothing about the
-# others, and the step still fails at the end. The share's bundles are built first, so when one
-# doesn't build no group runs against an older one. swift test --skip-build wants every bundle of
-# the package to be there, whatever its filter, unless --test-product names one. swift test --help
-# leaves that option out, and it takes one bundle a run.
+# others, and the step still fails at the end.
+#
+# Every share's bundles build in one go, as a build of each on its own plans it all again and leaves
+# cores idle. check.sh has done that in a step before the shares, so they find nothing left to
+# build, and it's here too for a share that runs by itself after an edit. When that build fails, a
+# share tries its own bundles, so a mistake in one doesn't hide what the others' tests say, and when
+# one of its own doesn't build no group runs against an older one. swift test --skip-build wants
+# every bundle of the package to be there, whatever its filter, unless --test-product names one.
+# swift test --help leaves that option out, and it takes one bundle a run.
 # Usage: package_tests <share>
 package_tests() {
     failed_groups=""
@@ -77,9 +82,15 @@ package_tests() {
         echo "error: there's no share $1 (test_share in scripts/check-tests.sh)"
         return 1
     fi
-    for bundle in $bundles; do
-        package_swift build --product "$bundle" || return 1
-    done
+    build_started=$(date +%s)
+    unbuilt=""
+    if ! package_swift build --build-tests; then
+        for bundle in $bundles; do
+            package_swift build --product "$bundle" || { unbuilt=$bundle && break; }
+        done
+    fi
+    step_built=$(($(date +%s) - build_started))
+    [ -z "$unbuilt" ] || return 1
     for bundle in $bundles; do
         test_bundle "$bundle" || break
     done

@@ -56,7 +56,13 @@ dictation's events to the chat that started it.
   new listen for the same chat ends the old one. Only a chat panel can start a dictation.
 - There's one microphone, so a session begins only after the session before it has ended. If a
   begin hangs, it fails at the engine limit and the engine is released. The next start then boots
-  a new engine without waiting for the stuck begin, which can no longer open the microphone.
+  a new engine without waiting for the stuck begin, which can no longer open the microphone. The
+  release itself never waits either, even when macOS's audio system is what hangs: each boot has a
+  microphone of its own, and the old one stops on another thread as soon as it can.
+- When the audio device changes during a dictation, the microphone starts again on the new device.
+  After three of those, or when it can't start again, the dictation ends with the `failed` error,
+  so a chat never stays green while nothing is heard.
+- With several inputs, as on an audio interface, dictation listens to the loudest one.
 - The engine boots on the first warm-up or start: it downloads the speech model if it has to, then
   loads it. A chat warms the engine when it gets the focus (if it has a dictation key) and each
   time the dictation key goes down. The engine is released after 5 minutes without use, but never
@@ -78,19 +84,23 @@ dictation's events to the chat that started it.
   then gets model-ready, and the notice asks you to hold the key again.
 - Stopping gives the session's final text. The session waits at most 1.5 s for it, then gives
   whatever text it has so far. A stop that comes before the session begins gives an empty end, and
-  the microphone never opens. A dictation stops by itself after 2 minutes.
+  the microphone never opens. If the recognition fails at the very end, the words on the screen
+  stay as they are.
+- A dictation stops by itself after 2 minutes. The chat types the final text, as after a release,
+  and a notice says that it stopped, since the key is still down.
 - On the first start, when macOS hasn't been asked about the microphone yet, Bifrost asks and
   gives the `mic-asked` error straight away. If you refuse, the error is `mic-denied`, and its
   notice has a button that opens the Microphone pane of System Settings. The other error codes are
   `no-model`, `failed` and `no-helper`, which means this build has no speech engine.
-- When macOS has no speech model for the system language, dictation uses English, and the notice
-  says so once for each chat window.
+- Dictation uses the first language in System Settings. When macOS has no speech model for it,
+  dictation uses English, and the notice says so once for each chat window.
 
 ### Vim mode
 
 Dictation stays off while Claude Code's settings turn vim mode on, because in vim mode a dictated
 letter could run as a command, and Bifrost can't see which mode the prompt is in. On each hold,
-Bifrost reads the top level of `~/.claude.json` and `~/.claude/settings.json`. Vim mode is on when
+Bifrost reads the top level of `~/.claude.json` and `~/.claude/settings.json`, or of the same files
+in the folder that `CLAUDE_CONFIG_DIR` names ([process.md](process.md)). Vim mode is on when
 `vimMode`, `vimModeEnabled` or `isVimModeEnabled` is true or "vim", or when `editorMode` or
 `EDITOR_MODES` is "vim". A mode text counts as "vim" after the white space is trimmed
 (`Character.isWhitespace`), in any case. Bifrost reads a file again only when its size or
@@ -117,9 +127,9 @@ keeps revising its guess while you talk, so the typer keeps correcting what it h
 - Bifrost knows what's in the prompt from the typed tail: the last 1,000 Characters that the chat
   has sent to the PTY during this attach. A new attach clears it.
 - The typer never sends Enter, a tab or Esc, and never reads the screen.
-- The final text of a dictation is typed only after you release the key. Escape, Control+C, a
-  blocking choice from Claude Code and the end of the PTY stop the typer at once, and what it has
-  typed stays.
+- The final text of a dictation is typed only after you release the key, or at the 2 minute limit.
+  Escape, Control+C, a blocking choice from Claude Code and the end of the PTY stop the typer at
+  once, and what it has typed stays.
 - A final text waits for any keys you pressed before its dictation began, and a key waits only
   for the final texts of dictations that began before it. If the end doesn't arrive within 2 s of
   the release, the waiting keys go anyway. Keys go as soon as the typer in front of them finishes,
@@ -157,6 +167,7 @@ bottom. Their texts are friendly and match the Electron app:
 | No attach | "This chat window isn't connected to its session, so dictation can't start." | 6 s |
 | Model ready | "The speech model is ready. Hold the key to dictate." | 6 s |
 | English fallback | "Your language has no on-device speech model, so Bifrost uses English." | 12 s, once per chat window |
+| Time limit | "Dictation stopped after 2 minutes. Hold the key to continue." | 12 s |
 | `mic-asked` | "macOS is asking if Bifrost can use the microphone. Answer it, then hold the key again." | 12 s |
 | `mic-denied` | "Bifrost can't use the microphone. Allow it in System Settings.", with an "Open System Settings" button | Until a dictation starts listening |
 | `no-model` | "Bifrost can't get an on-device speech model right now. Hold the key to try again later." | 12 s |

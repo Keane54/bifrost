@@ -145,7 +145,7 @@ struct StoredObject {
 extension String {
     // The text cut to at most limit UTF-16 units, at the end of a whole character. A text within
     // the limit stays as it is.
-    func cut(utf16 limit: Int) -> String {
+    package func cut(utf16 limit: Int) -> String {
         guard utf16.count > limit else { return self }
         var kept = 0
         var end = startIndex

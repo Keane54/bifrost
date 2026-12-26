@@ -11,7 +11,8 @@ question or an error tells you the first time one comes up while the session nee
 covers the rules behind those alerts. The rules live in
 `BifrostSessions/Model/Alerts/AlertRules.swift`, the alert service that applies them in
 `BifrostSessions/Services/Alerts/`, and the two parts that talk to macOS, the system notifier and
-the alert sound, in `BifrostSessions/UI/Alerts/`.
+the alert sound, in `BifrostSessions/UI/Alerts/`. A notification itself, and the notifier that every
+part of Bifrost gives one to, are in `BifrostFoundation/Services/Notifier.swift`.
 `docs/ports/alerts/DELIBERATE-DIFFERENCES.md` lists where they deliberately differ from the
 Electron app.
 
@@ -23,10 +24,11 @@ in between. A notification follows the same rule, and says it a little earlier f
 
 | It counts, once each time | It doesn't count |
 | --- | --- |
-| A permission prompt, a question or an error, whoever started the turn | The next page of the same prompt, or the same error told twice |
+| A permission prompt, a question (also one in ordinary words) or an error, whoever started the turn | The next page of the same prompt, or the same error told twice |
 | A turn you asked for that ended, once nobody has answered it for as long as Settings says | A turn that a background agent, a schedule, another session or Claude Code itself started |
 | The first prompt or error after a finished turn that already told you | A box that clears and comes back, turns red or gets another cause with no work in between |
 | The same session again, after it has worked | The session list saying "busy" while background agents run, or a subagent's tools |
+| | A turn that ended while its agents work on, for as long as they do |
 | | A turn you stopped yourself, a session that ended, and what already waited when Bifrost started |
 
 Two sessions that need you within 2 seconds share a sound. The sections below have the details, and
@@ -82,6 +84,16 @@ sent the session a prompt.
 - Each new yellow box uses up the prompts before it, even when no notification shows because the
   window has the focus or Notifications is off. Once you've seen the answer, a later wake-up won't
   tell you about it again.
+- A turn that ends while the session's agents still work notifies you, as the answer may ask you
+  something, but it doesn't use up your prompt. The ends as the agents report back one by one stay
+  quiet, and the end after the last one notifies you again. This needs a copy of the mod that says
+  which agents run. An agent that nobody has news of any more doesn't count.
+- A turn that ends while a command runs in the background does the same, as the command wakes the
+  session when it ends. One that never ends, such as a server, doesn't make the next ends tell you
+  again.
+- A question in ordinary words is only known once the session list says so, at the poll that
+  follows half a second after the turn ends. The turn has given its own notification by then, and
+  the one for the question takes its place.
 - A prompt you type while a woken turn is still running counts, so the end of that turn notifies
   you.
 - A red box with its own cause alerts the first time in a requirement. The first permission
@@ -91,9 +103,10 @@ sent the session a prompt.
   background agent that stops at a permission prompt after the turn has ended still reaches you.
 - A quiet yellow box that waits long enough to escalate still turns red on the row, but it plays no
   sound and sends no notification, because nothing is waiting for your reply. A yellow box that did
-  notify you escalates as before, with its one sound. An escalated box that starts a requirement
-  by itself, with no yellow box of that requirement before it, follows the yellow rule too: it
-  only notifies you and plays the sound after you've sent the session a prompt.
+  notify you escalates as before, with its one sound, and one whose agents still work waits for the
+  last of them first ("States and alert boxes" in `docs/behaviour/registry.md`). An escalated box
+  that starts a requirement by itself, with no yellow box of that requirement before it, follows the
+  yellow rule too: it only notifies you and plays the sound after you've sent the session a prompt.
 - Bifrost learns who sent each prompt from the Live details mod (see "Who sent a prompt" in
   `docs/behaviour/live.md`), and only while the session's row is live. Without that, for example
   with Live details off or in a session that still runs an older copy of the mod, every new yellow
@@ -103,16 +116,20 @@ sent the session a prompt.
 
 | Box | Title | Body |
 | --- | --- | --- |
-| Yellow | The session name | Claude finished its turn. |
-| Red, with the session in the error state | The session name | The session stopped with an error. |
-| Any other red box (a prompt or an escalated box) | The session name | Claude needs you. |
-| More than 3 new boxes in one update | Bifrost | 8 sessions need you. (with the real count) |
+| Yellow | The session name | Finished |
+| Red, with the session in the error state | The session name | Error |
+| Red, with a question | The session name | Question |
+| Red, with something to approve | The session name | Requires approval |
+| Any other red box (an escalated one, or a prompt that nobody can name) | The session name | Requires attention |
+| More than 3 new boxes in one update | Bifrost | 8 sessions require attention (with the real count) |
 
 ## Notifications
 
 - A notification shows only while Notifications is on in Settings and the main window doesn't
   have the focus. If you're already looking at Bifrost, the box itself is enough. A closed window
-  never has the focus, and a headless test window counts as focused, so it never gets one.
+  never has the focus, and a headless test window counts as focused, so it never gets one. The PR
+  Workspace shows no other session than the one that's up in it, so while it has the focus only that
+  one gives no notification.
 - One update shows at most 3 notifications. When more than 3 boxes appear at once you get a
   single summary instead, and clicking it opens no session.
 - Box notifications are silent, because the alert sound below is their sound.
@@ -128,12 +145,12 @@ sent the session a prompt.
   run.
 - A session has at most one notification, and a newer one takes its place. It goes as soon as the
   session has no box any more, because you answered it, it was stopped or it left the list, say.
-- The notification of a finished turn stays while nobody has answered it, also when the session
-  wakes itself: a background agent reports back, the box goes for a while, and the woken turn ends
-  quietly, so nothing would take the notification's place. A prompt of a person ends that, and so
-  does a permission prompt, a question or an error, a park, or the session leaving the list. It
-  needs the prompts from the Live details mod ("A finished turn" above). Without them the
-  notification goes with the box, and the next finished turn gives a new one.
+- The notification of a finished turn stays until somebody looks at the session or answers it, also
+  when the session wakes itself: a background agent reports back, the box goes for a while, and the
+  woken turn ends quietly, so nothing would take the notification's place. A permission prompt, a
+  question or an error ends that too, and so does a park or the session leaving the list. It needs
+  the prompts from the Live details mod ("A finished turn" above). Without them the notification
+  goes with the box, and the next finished turn gives a new one.
 - The summary goes once no session needs you any more.
 - When Bifrost starts, it takes away in the same way what's left from before, as soon as the session
   list is there. It doesn't save the boxes, though, so it can't tell whether a session that sits
@@ -148,13 +165,30 @@ sent the session a prompt.
 - A test home (a start with `BIFROST_TEST_HOME`) records each notification in memory and shows
   none, so a test run never puts a real notification on screen.
 
+## The number on the Dock icon
+
+- While Notifications is on in Settings, the Dock icon shows how many sessions can't go on without
+  you: the ones with a question, the ones that need an approval, and a start whose folder you
+  haven't trusted yet. They're the ones in Requires attention above the table of an Overview, so the
+  two never disagree. Finished sessions, errors and pull requests don't count, and the number goes
+  with the last answer. The Overview button has a red dot for the same sessions, with Notifications
+  off as well ("The side bar and layouts" in [windows](windows.md)).
+- macOS counts the number as part of the permission for notifications and has a switch of its own
+  for it. Bifrost never asks for that permission just for the number, so on a new Mac it starts
+  after the yes to the first notification.
+- Before it had a number, Bifrost only asked for notifications and sound. Apple says that an app
+  that has its answer doesn't bring the question up again, but not what happens with something it
+  adds later. So Bifrost asks for the number only as part of the first question, and on a Mac that
+  answered before, the number may stay away. The red dot needs no permission.
+- macOS takes the number away when Bifrost quits, and a test home sets none.
+
 ## The alert sound
 
-- While Red box sound is on in Settings, a red box plays the macOS system sound Ping,
-  whether or not the window has the focus. A yellow box never plays it. Each requirement plays it
-  once when its box is red, and once more for its first prompt or error if that comes later: a
-  yellow box that turns red plays it at the red box, a quiet one plays none, and a red box that
-  was already there at the start of Bifrost plays none.
+- While Sound for red alerts is on in Settings, a red box plays the macOS system sound Ping, whether
+  or not the window has the focus. A yellow box never plays it. Each requirement plays it once when
+  its box is red, and once more for its first prompt or error if that comes later: a yellow box that
+  turns red plays it at the red box, a quiet one plays none, and a red box that was already there at
+  the start of Bifrost plays none.
 - The sound plays at most once every 2 seconds, however many sessions need you. The gap is
   measured on a clock that doesn't jump when the Mac's time changes.
 - A test home plays no sound, so a test run is always silent.
@@ -173,5 +207,4 @@ sent the session a prompt.
 - If a newer click comes while a session is still waiting for the window, the newer session
   replaces it.
 - If the session has left the list by the time you click, or it's parked or external, the click
-  still brings the window to the front but opens nothing, just as a double-click on such a row
-  does.
+  still brings the window to the front but opens nothing.

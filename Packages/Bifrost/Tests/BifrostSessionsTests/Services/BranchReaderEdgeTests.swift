@@ -135,8 +135,8 @@ struct BranchReaderEdgeTests {
         let fs = MemoryFileSystem(files: tree.files, folders: tree.folders)
         let runner = FakeRunner(ExecResult(.exited(0), stdout: "from-git\n"))
         let reader = BranchReader(runner: runner, fileSystem: fs, skipRoots: tree.skipRoots)
-        #expect(await reader.read(tree.cwd) == tree.branch)
-        #expect(runner.calls.count == tree.gitCalls)
+        await expectEqual(reader.read(tree.cwd), tree.branch)
+        expectEqual(runner.calls.count, tree.gitCalls)
     }
 
     @Test("a failed git command gives no branch")
@@ -144,7 +144,7 @@ struct BranchReaderEdgeTests {
         let fs = MemoryFileSystem(files: ["/r/.git/HEAD": "junk"], folders: ["/r/.git"])
         let runner = FakeRunner(ExecResult(.exited(128), stderr: "fatal"))
         #expect(await BranchReader(runner: runner, fileSystem: fs).read("/r") == nil)
-        #expect(runner.calls.count == 1)
+        expectEqual(runner.calls.count, 1)
     }
 
     @Test("the cache follows the time of the HEAD file for each folder", arguments: [true, false])
@@ -154,13 +154,13 @@ struct BranchReaderEdgeTests {
             mtimes: ["/r/.git/HEAD": 5])
         let reader = BranchReader(
             runner: FakeRunner(ExecResult(.exited(0), stdout: "from-git\n")), fileSystem: fs)
-        #expect(await reader.read("/r") == "one")
-        #expect(await reader.read("/r/a") == "one")
-        #expect(fs.reads == ["/r/.git/HEAD", "/r/.git/HEAD"])
+        await expectEqual(reader.read("/r"), "one")
+        await expectEqual(reader.read("/r/a"), "one")
+        expectEqual(fs.reads, ["/r/.git/HEAD", "/r/.git/HEAD"])
         // A change of the text with the same time is not seen. A new time reads the file again.
         fs.set("/r/.git/HEAD", text: "ref: refs/heads/two\n", mtime: changes ? 6 : 5)
-        #expect(await reader.read("/r") == (changes ? "two" : "one"))
-        #expect(fs.reads.count == (changes ? 3 : 2))
+        await expectEqual(reader.read("/r"), (changes ? "two" : "one"))
+        expectEqual(fs.reads.count, (changes ? 3 : 2))
     }
 
     @Test
@@ -169,7 +169,7 @@ struct BranchReaderEdgeTests {
         let fs = MemoryFileSystem(files: files, folders: ["/rv/repos/a/.git"])
         let runner = FakeRunner(ExecResult(.exited(0), stdout: "from-git\n"))
         let plain = BranchReader(runner: runner, fileSystem: fs)
-        #expect(await plain.read("/rv/repos/a") == "fix")
+        await expectEqual(plain.read("/rv/repos/a"), "fix")
         let skipping = BranchReader(runner: runner, fileSystem: fs, skipRoots: ["/rv/repos"])
         #expect(await skipping.read("/rv/repos/a") == nil)
         #expect(runner.calls.isEmpty)
@@ -187,6 +187,6 @@ struct BranchReaderEdgeTests {
         #expect(await skipping.read("/w") == nil)
         #expect(runner.calls.isEmpty)
         #expect(fs.reads.isEmpty)
-        #expect(await BranchReader(runner: runner, fileSystem: fs).read("/w") == "fix")
+        await expectEqual(BranchReader(runner: runner, fileSystem: fs).read("/w"), "fix")
     }
 }

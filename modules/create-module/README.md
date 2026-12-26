@@ -6,12 +6,17 @@ Makes a new Bifrost module that's ready to build, test and release:
 pnpm create @bifrost-modules/module my-module
 ```
 
-The folder has to be new or empty. You get a module with one panel, a count that's still there
-next time, plus a test that runs it the way Bifrost does, sample data to try it with and a GitHub
-workflow that releases it when you push a version tag. `--starter notes` gives you a note you can
-save and a Summarise button that asks a module job for a one-line summary instead. The id comes
-from the folder's name unless you pass `--id`, and the name comes from the id unless you pass
-`--name`:
+The folder has to be new or empty, or a repo you've just cloned. You get a module with one panel, a
+count that's still there next time, plus a test that runs it the way Bifrost does, sample data to
+try it with and a GitHub workflow that releases it when you push a version tag. GitHub only runs a
+workflow at the top of a repo, so give the module one of its own.
+
+`--starter` gives you more to begin with: `notes` saves as you type and asks an AI model for a
+summary, `monitor` watches your plan usage, `service-watch` has a list with details, settings and
+notifications, and `slack-reader` shows a channel. They're the framework's recipes, tests and all.
+
+The id comes from the folder's name unless you pass `--id`, and the name comes from the id unless
+you pass `--name`:
 
 ```sh
 pnpm create @bifrost-modules/module notes --id my-notes --name "My notes"
@@ -26,12 +31,11 @@ pnpm test
 pnpm build
 ```
 
-Then, in Bifrost Dev with Developer mode on, use Load from folder… in Settings > Modules and pick
-the `dist` folder, and run `pnpm exec bifrost-module dev` to build it again each time you save, so
-Bifrost reloads it as you work. When you commit, include `pnpm-lock.yaml`, as the release
-workflow installs exactly what's in it. The module's own README covers its commands, trying it in
-Bifrost and releasing, and `pnpm exec bifrost-module inspect guide` lists the framework's guides,
-which cover the rest.
+Then, in Bifrost with Developer mode on, use Load from folder… in Settings > Modules and pick the
+`dist` folder, and run `pnpm dev` to build it again each time you save, so Bifrost reloads it as you
+work. When you commit, include `pnpm-lock.yaml`, as the release workflow installs exactly what's in
+it. The module's own README covers its commands, trying it in Bifrost and releasing, and `pnpm exec
+bifrost-module inspect guide` lists the framework's guides, which cover the rest.
 
 ## Installing with no network
 

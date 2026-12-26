@@ -358,18 +358,23 @@ struct MenuModelTests {
     }
 
     // Close Panel closes the active panel of the top frame that is not minimised. With no frame,
-    // or with only minimised frames, no panel shows.
+    // or with only minimised frames, no panel shows. The same goes with the window closed, and with
+    // it minimised or a dialog over the panels.
     @Test func noPanelShowsWithNoFrameOrOnlyMinimisedFrames() throws {
-        func state(_ layout: WindowLayout?) -> MenuState {
+        func state(_ layout: WindowLayout?, windowOpen: Bool = true, hidden: Bool = false)
+            -> MenuState
+        {
             MenuState(
-                mode: .window, windowOpen: true, layout: layout, settingsOpen: true,
-                canCheckForUpdates: true)
+                mode: .window, windowOpen: windowOpen, layout: layout, panelsHidden: hidden,
+                settingsOpen: true, canCheckForUpdates: true)
         }
         #expect(!state(nil).panelShows)
         var layout = WindowLayout(bounds: LayoutSize(w: 1200, h: 800))
         #expect(!state(layout).panelShows)
         layout.apply(.open(panel("overview:1")))
         #expect(state(layout).panelShows)
+        #expect(!state(layout, windowOpen: false).panelShows)
+        #expect(!state(layout, hidden: true).panelShows)
         let frame = try #require(layout.frames.first)
         layout.apply(.minimise(frame.id))
         #expect(!state(layout).panelShows)

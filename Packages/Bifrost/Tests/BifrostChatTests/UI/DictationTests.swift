@@ -49,7 +49,7 @@ struct DictationTests {
         let engine = try #require(chat.speech)
         chat.keyDown("Space")
         await waitUntil { contains(chat.input(), bytes(final)) }
-        #expect(terminal.dictationView.phase == .listening)
+        expectEqual(terminal.dictationView.phase, .listening)
         chat.keyUp("Space")
         await waitUntil { terminal.dictationView.phase == .off }
         let typed = await chat.inputBeforeMarker()
@@ -58,10 +58,10 @@ struct DictationTests {
         chat.keyDown("Space")
         chat.keyUp("Space")
         await waitUntil { chat.input() == after + bytes(" ") }
-        #expect(await chat.inputBeforeMarker() == after + bytes(" "))
-        #expect(engine.microphoneOpens == 1)
-        #expect(engine.microphoneCloses == 1)
-        #expect(engine.overlaps == 0)
+        await expectEqual(chat.inputBeforeMarker(), after + bytes(" "))
+        expectEqual(engine.microphoneOpens, 1)
+        expectEqual(engine.microphoneCloses, 1)
+        expectEqual(engine.overlaps, 0)
         await chat.close()
     }
 
@@ -97,7 +97,7 @@ struct DictationTests {
         #expect(!view.isDictating)
         chat.keyDown("Space")
         await waitUntil { view.isDictating }
-        #expect(terminal.dictationView.phase == .listening)
+        expectEqual(terminal.dictationView.phase, .listening)
         #expect(!view.titleBar.meter.isHidden)
         #expect(view.dictationParts.allSatisfy { !$0.isHidden })
         // The last level of the fake engine is 0.7. The display link of a window that is not on
@@ -106,16 +106,16 @@ struct DictationTests {
         for _ in 0..<30 { view.smoothDictation(seconds: 1.0 / 60) }
         #expect(view.dictationLevel > 0.6)
         let look = DictationLook.of(level: view.dictationLevel)
-        #expect(view.look.topLine == DictationGlow.green(look.borderAlpha))
-        #expect(view.look.glow == 0)
-        #expect(view.dictationEdgeLayer.backgroundColor == DictationGlow.green(look.borderAlpha))
+        expectEqual(view.look.topLine, DictationGlow.green(look.borderAlpha))
+        expectEqual(view.look.glow, 0)
+        expectEqual(view.dictationEdgeLayer.backgroundColor, DictationGlow.green(look.borderAlpha))
         #expect(abs(view.titleBar.meter.bar.fill - view.dictationLevel) < 1e-9)
         chat.keyUp("Space")
         await waitUntil { !view.isDictating }
         #expect(view.titleBar.meter.isHidden)
         #expect(view.dictationParts.allSatisfy { $0.isHidden })
-        #expect(view.look.topLine == cyan)
-        #expect(view.look.glow == 1)
+        expectEqual(view.look.topLine, cyan)
+        expectEqual(view.look.glow, 1)
         #expect(!view.displayLinkRuns)
         await chat.close()
 
@@ -130,9 +130,9 @@ struct DictationTests {
         #expect(!otherView.isDictating)
         second.speech?.finishDownload()
         await waitUntil { held.dictationView.notice == .modelReady }
-        #expect(held.dictationView.phase == .downloaded)
+        expectEqual(held.dictationView.phase, .downloaded)
         #expect(!otherView.isDictating)
-        #expect(second.speech?.microphoneOpens == 0)
+        expectEqual(second.speech?.microphoneOpens, 0)
         second.keyUp("Space")
         await second.close()
     }
@@ -149,17 +149,18 @@ struct DictationTests {
         await waitUntil { terminal.dictationView.notice == .error(.micDenied) }
         let notice = terminal.body.dictationNotice
         #expect(!notice.isHidden)
-        #expect(notice.label.stringValue == DictationNoticeText.error(.micDenied))
+        expectEqual(notice.label.stringValue, DictationNoticeText.error(.micDenied))
         #expect(!notice.button.isHidden)
-        #expect(notice.button.title == "Open System Settings")
+        expectEqual(notice.button.title, "Open System Settings")
         chat.keyUp("Space")
         await waitUntil { chat.input() == before + bytes(" ") }
         notice.button.performClick(nil)
-        #expect(
-            chat.openedURLs.map(\.absoluteString) == [
+        expectEqual(
+            chat.openedURLs.map(\.absoluteString),
+            [
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
             ])
-        #expect(chat.speech?.microphoneOpens == 0)
+        expectEqual(chat.speech?.microphoneOpens, 0)
         // A notice with no button takes no pointer input.
         #expect(notice.hitTest(NSPoint(x: 1, y: 1)) == nil)
         await chat.close()
@@ -249,8 +250,8 @@ struct DictationTests {
         try await listen()
         service.stopAll()
         await closed("a quit")
-        #expect(engine.microphoneOpens == 10)
-        #expect(engine.overlaps == 0)
+        expectEqual(engine.microphoneOpens, 10)
+        expectEqual(engine.overlaps, 0)
         await chat.close()
     }
 
@@ -264,7 +265,7 @@ struct DictationTests {
         await waitUntil { engine.microphoneOpen && view.isDictating }
         chat.chats.detachAll()
         await waitUntil { !engine.microphoneOpen }
-        #expect(engine.microphoneOpens == engine.microphoneCloses)
+        expectEqual(engine.microphoneOpens, engine.microphoneCloses)
         #expect(!view.isDictating)
         chat.keyUp("Space")
         await chat.close()
@@ -284,7 +285,7 @@ struct DictationTests {
         _ = chat.window.makeFirstResponder(terminal.view)
         // A warm starts the boot in the same turn, so the focus gain started none.
         #expect(!service.isBooted)
-        #expect(engine.downloads == 1)
+        expectEqual(engine.downloads, 1)
         filter.setKeys(.defaults)
         _ = chat.window.makeFirstResponder(nil)
         _ = chat.window.makeFirstResponder(terminal.view)
@@ -321,7 +322,7 @@ struct DictationTests {
         let listen = try #require(chat.chats.dictationListen(FakeSession.first))
         _ = service.listen(for: try #require(SessionID(FakeSession.first)))
         await listen.value
-        #expect(view.dictationTarget == 0.3)
+        expectEqual(view.dictationTarget, 0.3)
         #expect(!terminal.state.ended)
         chat.keyUp("Space")
         await chat.close()
@@ -337,7 +338,7 @@ struct DictationTests {
         terminal.exited(code: 1)
         #expect(terminal.state.ended)
         await waitUntil { !engine.microphoneOpen }
-        #expect(engine.microphoneOpens == engine.microphoneCloses)
+        expectEqual(engine.microphoneOpens, engine.microphoneCloses)
         chat.keyUp("Space")
         await chat.close()
     }
@@ -354,7 +355,7 @@ struct DictationTests {
                 terminal.dictationView.notice == .refused(.noTerminal)
             }
         chat.keyUp("Space")
-        #expect(engine.microphoneOpens == 0)
+        expectEqual(engine.microphoneOpens, 0)
         #expect(engine.prepares <= 1)
         await chat.close()
     }

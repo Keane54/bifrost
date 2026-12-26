@@ -36,6 +36,7 @@ private let everyState: [MachineState] = [
     at(.needsYou, red(.prompt, 10)),
     at(.needsYou, red(.prompt, 10, confirmed: true), "m"),
     at(.needsYou, red(.escalated, 10)),
+    at(.needsYou, red(.question, 10, confirmed: true), "m"),
     at(.error, red(.error, 10), "m"),
     at(.idle, .none, "m"),
     at(.parked),
@@ -348,28 +349,28 @@ private let tickSteps = [
 struct StateMachineTests {
     @Test("a new session is idle with no box")
     func initial() {
-        #expect(MachineState.initial == at(.idle))
-        #expect(MachineState.statusGrace == .seconds(1))
+        expectEqual(MachineState.initial, at(.idle))
+        expectEqual(MachineState.statusGrace, .seconds(1))
     }
 
     @Test("a hook event", arguments: hookEventSteps)
     func hookEvent(_ step: MachineStep) {
-        #expect(step.before.apply(step.input) == step.after)
+        expectEqual(step.before.apply(step.input), step.after)
     }
 
     @Test("a status sample", arguments: sampleSteps)
     func statusSample(_ step: MachineStep) {
-        #expect(step.before.apply(step.input) == step.after)
+        expectEqual(step.before.apply(step.input), step.after)
     }
 
     @Test("the yellow box of a poll", arguments: pollYellowSteps)
     func pollYellow(_ step: MachineStep) {
-        #expect(step.before.apply(step.input) == step.after)
+        expectEqual(step.before.apply(step.input), step.after)
     }
 
     @Test("a tick", arguments: tickSteps)
     func tick(_ step: MachineStep) {
-        #expect(step.before.apply(step.input) == step.after)
+        expectEqual(step.before.apply(step.input), step.after)
     }
 
     @Test(
@@ -380,14 +381,14 @@ struct StateMachineTests {
         let event = HookEvent(
             name, "s", at: 50, toolName: "AskUserQuestion", notificationType: "permission_prompt",
             lastAssistantMessage: "x")
-        #expect(parked.onHookEvent(event) == parked)
+        expectEqual(parked.onHookEvent(event), parked)
     }
 
     @Test("a session start gives a parked session idle and keeps the last message")
     func parkedSessionStart() {
         let parked = at(.parked, .none, "last")
-        #expect(
-            parked.onHookEvent(HookEvent(.sessionStart, "s", at: 50)) == at(.idle, .none, "last"))
+        expectEqual(
+            parked.onHookEvent(HookEvent(.sessionStart, "s", at: 50)), at(.idle, .none, "last"))
     }
 
     @Test(
@@ -395,7 +396,7 @@ struct StateMachineTests {
         arguments: [busy(5000), idle(5000, after: .busy), waiting(5000)])
     func parkedIgnoresSamples(input: MachineInput) {
         let parked = at(.parked, .none, "last")
-        #expect(parked.apply(input) == parked)
+        expectEqual(parked.apply(input), parked)
     }
 
     @Test(
@@ -406,19 +407,19 @@ struct StateMachineTests {
         ])
     func idleGrace(sampledAt: Int, clears: Bool) {
         let box = at(.needsYou, red(.prompt, 10_000, confirmed: true))
-        #expect(box.apply(idle(sampledAt)) == (clears ? at(.idle) : box))
+        expectEqual(box.apply(idle(sampledAt)), (clears ? at(.idle) : box))
     }
 
     @Test("a waiting sample with no reason changes nothing", arguments: [nil, ""] as [String?])
     func waitingWithoutReason(reason: String?) {
         for start in everyState {
-            #expect(start.apply(waiting(99_999, for: reason)) == start, "\(start)")
+            expectEqual(start.apply(waiting(99_999, for: reason)), start, "\(start)")
         }
     }
 
     @Test("an unknown status changes nothing", arguments: everyState)
     func unknownStatus(start: MachineState) {
-        #expect(start.onStatus(StatusSample(.unknown, at: 99_999, prevStatus: .busy)) == start)
+        expectEqual(start.onStatus(StatusSample(.unknown, at: 99_999, prevStatus: .busy)), start)
     }
 
     @Test(
@@ -434,39 +435,95 @@ struct StateMachineTests {
         let now = 1000 + after
         let result = yellowBox.onTick(now: now, escalation: .milliseconds(escalationMs))
         let redBox = at(.needsYou, red(.escalated, now, confirmed: true), "m")
-        #expect(result == (turnsRed ? redBox : yellowBox))
+        expectEqual(result, (turnsRed ? redBox : yellowBox))
     }
 
     @Test(
         "a tick changes nothing for a state with no yellow box",
         arguments: everyState.filter { $0.box.alert.colour != .yellow })
     func tickWithoutYellow(start: MachineState) {
-        #expect(start.onTick(now: 99_999_999, escalation: .milliseconds(1)) == start)
+        expectEqual(start.onTick(now: 99_999_999, escalation: .milliseconds(1)), start)
     }
 
     @Test("a park ends the box and keeps the last message", arguments: everyState)
     func park(start: MachineState) {
-        #expect(start.parked() == at(.parked, .none, start.lastMessage))
+        expectEqual(start.parked(), at(.parked, .none, start.lastMessage))
     }
 
-    // A PR session gets no yellow box.
-    @Test("without yellow, a yellow box goes and each other state stays", arguments: everyState)
-    func withoutYellow(start: MachineState) {
-        if case .yellow = start.box {
-            #expect(start.withoutYellow() == at(.idle, .none, start.lastMessage))
-        } else {
-            #expect(start.withoutYellow() == start)
+    @Test("a look takes the box of a finished turn and no other", arguments: everyState)
+    func look(start: MachineState) {
+        for hasAgents in [false, true] {
+            let after = start.looked(at: 20, hasAgents: hasAgents)
+            switch start.box {
+            case .yellow, .red(.escalated, _, _):
+                expectEqual(after, at(hasAgents ? .working : .idle, .none, start.lastMessage))
+            case .none, .red: expectEqual(after, start)
+            }
+            // The box came after the look.
+            expectEqual(start.looked(at: 9, hasAgents: hasAgents), start)
         }
+    }
+
+    // A PR session gets no box for the end of a turn.
+    @Test("without the end of a turn, each other box stays", arguments: everyState)
+    func withoutTurnEnd(start: MachineState) {
+        switch start.box {
+        case .yellow, .red(.question, _, _):
+            expectEqual(start.withoutTurnEnd(), at(.idle, .none, start.lastMessage))
+        case .none, .red: expectEqual(start.withoutTurnEnd(), start)
+        }
+    }
+
+    // A sample that asks, on each start state: it takes the place of the end of the turn, and an
+    // open prompt, an error and a parked session stay as they are.
+    @Test("a question in ordinary words", arguments: everyState)
+    func question(start: MachineState) {
+        let sample = StatusSample(.idle, at: 500, prevStatus: .busy, job: .blocked, asks: true)
+        let after = start.onStatus(sample)
+        switch start.box {
+        case .none where start.state == .parked: expectEqual(after, start)
+        case .none:
+            expectEqual(
+                after, at(.needsYou, red(.question, 500, confirmed: true), start.lastMessage))
+        case .yellow, .red(.escalated, _, _), .red(.question, _, _):
+            expectEqual(
+                after, at(.needsYou, red(.question, 10, confirmed: true), start.lastMessage))
+        case .red(.prompt, _, _), .red(.error, _, _):
+            expectEqual(after.box.alert, start.box.alert)
+        }
+        // A poll from before the end of the turn says nothing about it.
+        if start.box != .none {
+            expectEqual(
+                start.onStatus(
+                    StatusSample(.idle, at: 10, prevStatus: .busy, job: .blocked, asks: true)),
+                start)
+        }
+    }
+
+    @Test("a question is over once the state of the job changes")
+    func questionOver() {
+        let asked = at(.needsYou, red(.question, 10, confirmed: true), "m")
+        let after = { (status: AgentStatus, job: AgentJobState?) in
+            asked.onStatus(StatusSample(status, at: 500, prevStatus: .idle, job: job))
+        }
+        expectEqual(after(.busy, .working), at(.working, .none, "m"))
+        expectEqual(after(.idle, .working), at(.working, .none, "m"))
+        // The next turn went by between two samples.
+        expectEqual(after(.idle, .done), at(.needsYou, yellow(500, confirmed: true), "m"))
+        expectEqual(after(.idle, nil), asked)
+        expectEqual(
+            asked.onStatus(StatusSample(.waiting, at: 500, waitingFor: "input needed")),
+            at(.needsYou, red(.prompt, 500, confirmed: true), "m"))
     }
 
     @Test("the row gets the colour, the reason and the time of the box")
     func rowValues() {
         #expect(MachineState.Box.none.alert == .none)
-        #expect(yellow(5, confirmed: true).alert == .yellow(since: 5))
-        #expect(red(.error, 5).alert == .red(.error, since: 5))
-        #expect(red(.escalated, 5, confirmed: true).alert == .red(.escalated, since: 5))
+        expectEqual(yellow(5, confirmed: true).alert, .yellow(since: 5))
+        expectEqual(red(.error, 5).alert, .red(.error, since: 5))
+        expectEqual(red(.escalated, 5, confirmed: true).alert, .red(.escalated, since: 5))
         #expect(MachineState.Box.none.since == nil)
-        #expect(yellow(5).since == 5)
-        #expect(red(.prompt, 7).since == 7)
+        expectEqual(yellow(5).since, 5)
+        expectEqual(red(.prompt, 7).since, 7)
     }
 }

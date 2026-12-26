@@ -38,7 +38,7 @@ struct KeyLayerTests {
         for zone in [FocusZone.chat, .sendBox, .text, .control, .other] {
             let outcome = layer.handle(
                 key(.keydown, "n", meta: true), zone: zone, settingsOnTop: false)
-            #expect(outcome.effects == [command("new-session:mod")], "\(zone)")
+            expectEqual(outcome.effects, [command("new-session:mod")], "\(zone)")
             #expect(outcome.consumed, "\(zone)")
         }
         let modal = layer.handle(
@@ -51,7 +51,7 @@ struct KeyLayerTests {
     func singleKey() {
         var layer = KeyLayer(keys: .defaults)
         let other = layer.handle(key(.keydown, "c"), zone: .other, settingsOnTop: false)
-        #expect(other.effects == [command("copy-id:key")])
+        expectEqual(other.effects, [command("copy-id:key")])
         let chat = layer.handle(key(.keydown, "c"), zone: .chat, settingsOnTop: false)
         #expect(chat.effects.isEmpty)
         #expect(!chat.consumed)
@@ -64,7 +64,7 @@ struct KeyLayerTests {
         #expect(down.effects.isEmpty)
         #expect(down.consumed)
         let up = layer.handle(key(.keyup, "o"), zone: .other, settingsOnTop: false)
-        #expect(up.effects == [command("open:key")])
+        expectEqual(up.effects, [command("open:key")])
     }
 
     @Test("a hold key and a row click run the hold command and the key up does nothing")
@@ -72,7 +72,7 @@ struct KeyLayerTests {
         var layer = KeyLayer(keys: .defaults)
         _ = layer.handle(key(.keydown, "3"), zone: .other, settingsOnTop: false)
         layer.holdPress("S1")
-        #expect(layer.holdClick("S1") == keySlot("set-priority.3:hold"))
+        expectEqual(layer.holdClick("S1"), keySlot("set-priority.3:hold"))
         #expect(
             layer.handle(key(.keyup, "3"), zone: .other, settingsOnTop: false).effects
                 .isEmpty)
@@ -85,7 +85,7 @@ struct KeyLayerTests {
         var layer = KeyLayer(keys: .defaults)
         _ = layer.handle(key(.keydown, "o"), zone: .other, settingsOnTop: false)
         let p = layer.handle(key(.keydown, "p"), zone: .other, settingsOnTop: false)
-        #expect(p.effects == [command("open-project:key")])
+        expectEqual(p.effects, [command("open-project:key")])
         #expect(
             layer.handle(key(.keyup, "o"), zone: .other, settingsOnTop: false).effects
                 .isEmpty)
@@ -100,10 +100,30 @@ struct KeyLayerTests {
         _ = layer.handle(key(.keydown, "o"), zone: .other, settingsOnTop: false)
         _ = layer.handle(
             key(.keydown, "o", isRepeat: true), zone: .other, settingsOnTop: false)
-        #expect(
-            layer.handle(key(.keyup, "o"), zone: .other, settingsOnTop: false).effects == [
+        expectEqual(
+            layer.handle(key(.keyup, "o"), zone: .other, settingsOnTop: false).effects,
+            [
                 command("open:key")
             ])
+    }
+
+    // A held Cmd+Shift+J opened one terminal after another.
+    @Test func aHeldKeyMovesOnButRunsAnythingElseOnce() {
+        var layer = KeyLayer(keys: .defaults)
+        func press(_ id: String, shift: Bool = false, meta: Bool = false) -> [Int] {
+            [false, true, true].map { isRepeat in
+                let event = key(.keydown, id, shift: shift, meta: meta, isRepeat: isRepeat)
+                let outcome = layer.handle(event, zone: .other, settingsOnTop: false)
+                #expect(outcome.consumed, "\(id)")
+                return outcome.effects.count
+            }
+        }
+        expectEqual(press("J", shift: true, meta: true), [1, 0, 0])
+        expectEqual(press("d"), [1, 0, 0])
+        expectEqual(press("Backspace"), [1, 0, 0])
+        expectEqual(press("ArrowDown"), [1, 1, 1])
+        expectEqual(press("Tab"), [1, 1, 1])
+        expectEqual(press("]", meta: true), [1, 1, 1])
     }
 
     @Test("Esc waits for the end of the dispatch outside the send box")
@@ -111,14 +131,14 @@ struct KeyLayerTests {
         var layer = KeyLayer(keys: .defaults)
         let other = layer.handle(
             key(.keydown, "Escape"), zone: .other, settingsOnTop: false)
-        #expect(other.effects == [.deferEscape])
+        expectEqual(other.effects, [.deferEscape])
         #expect(!other.consumed)
-        #expect(
-            layer.finishEscape(zone: .other, handled: false, isRepeat: false, settingsOnTop: false)
-                == .openSettings)
+        expectEqual(
+            layer.finishEscape(zone: .other, handled: false, isRepeat: false, settingsOnTop: false),
+            .openSettings)
         let sendBox = layer.handle(
             key(.keydown, "Escape"), zone: .sendBox, settingsOnTop: false)
-        #expect(sendBox.effects == [.escape(.leaveSendBox)])
+        expectEqual(sendBox.effects, [.escape(.leaveSendBox)])
         #expect(sendBox.consumed)
     }
 
@@ -141,8 +161,8 @@ struct KeyLayerTests {
         var layer = KeyLayer(keys: KeyMap(keyChanges(["rename:key": "Shift+7"])))
         let outcome = layer.handle(
             key(.keydown, "/", at: "7", shift: true), zone: .other, settingsOnTop: false)
-        #expect(outcome.effects == [command("run-slash:key")])
-        #expect(score(key(.keydown, "/", at: "7", shift: true), "Shift+7") == .position)
+        expectEqual(outcome.effects, [command("run-slash:key")])
+        expectEqual(score(key(.keydown, "/", at: "7", shift: true), "Shift+7"), .position)
     }
 
     @Test("a menu slot is not registered by the layer")
@@ -163,10 +183,10 @@ struct KeyLayerTests {
                 FocusTarget(kind: .control, inKeyRecorder: true), selectedId: "S2",
                 rows: ["S1", "S2"]) == nil)
         #expect(!layer.gate.isDown(chord("O")))
-        #expect(
+        expectEqual(
             layer.focus(
-                FocusTarget(kind: .text, chatSession: "S1"), selectedId: "S2", rows: ["S1", "S2"])
-                == "S1")
+                FocusTarget(kind: .text, chatSession: "S1"), selectedId: "S2", rows: ["S1", "S2"]),
+            "S1")
     }
 }
 
@@ -194,7 +214,7 @@ struct KeyChangeTests {
             key(.keydown, "o", isRepeat: true), zone: .other, settingsOnTop: false)
         #expect(again.effects.isEmpty)
         let last = layer.handle(key(.keyup, "o"), zone: .other, settingsOnTop: false)
-        #expect(last.effects == [command("open:key")])
+        expectEqual(last.effects, [command("open:key")])
     }
 
     @Test func optionZeroDoesNotMatchOptionO() {
@@ -206,9 +226,9 @@ struct KeyChangeTests {
         #expect(score(optionShiftZero, "Alt+Shift+O") == nil)
         // A match by position stays: Option+O types "ø", and its position is O.
         let optionO = key(.keydown, "ø", at: "o", alt: true)
-        #expect(score(optionO, "Alt+O") == .position)
+        expectEqual(score(optionO, "Alt+O"), .position)
         // A letter still compares with no case, and with its accent.
-        #expect(score(key(.keydown, "o"), "O") == .direct)
+        expectEqual(score(key(.keydown, "o"), "O"), .direct)
         #expect(score(key(.keydown, "é", at: "e"), "E") == nil)
         // The key layer gives no command for Option+0 with a key Alt+O.
         var layer = KeyLayer(keys: KeyMap(keyChanges(["open:mod": "Alt+O"])))
@@ -223,7 +243,7 @@ struct KeyChangeTests {
     @Test func holdLettersDoNothingOnAFocusedControl() throws {
         var layer = KeyLayer(keys: .defaults)
         let holds = KeySlot.all.filter { $0.group == .hold }
-        #expect(holds.count == 10)
+        expectEqual(holds.count, 10)
         for slot in holds {
             let binding = slot.defaultBinding
             let single = KeySlot.all.first { $0.group == .single && $0.defaultBinding == binding }
@@ -238,6 +258,6 @@ struct KeyChangeTests {
         let up = layer.handle(key(.keydown, "o"), zone: .other, settingsOnTop: false)
         #expect(up.consumed)
         let open = layer.handle(key(.keyup, "o"), zone: .other, settingsOnTop: false)
-        #expect(open.effects == [command("open:key")])
+        expectEqual(open.effects, [command("open:key")])
     }
 }

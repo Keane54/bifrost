@@ -97,18 +97,19 @@ struct TestPortFirstLineTests {
 
     // A request in two chunks, under the limit, is one line.
     @Test func aLineInTwoChunksIsOneLine() {
-        #expect(feed([#"{"op":"#, #""state"}"# + "\r\n"]) == .line(Array(#"{"op":"state"}"#.utf8)))
-        #expect(feed([#"{"op":"#]) == .more)
-        #expect(feed([#"{"op":"state"}"#], end: true) == .line(Array(#"{"op":"state"}"#.utf8)))
+        expectEqual(
+            feed([#"{"op":"#, #""state"}"# + "\r\n"]), .line(Array(#"{"op":"state"}"#.utf8)))
+        expectEqual(feed([#"{"op":"#]), .more)
+        expectEqual(feed([#"{"op":"state"}"#], end: true), .line(Array(#"{"op":"state"}"#.utf8)))
     }
 
     // A first chunk of exactly the limit with no break waits for more. The break in the next
     // chunk makes the line one byte over the limit: a bad request.
     @Test func aLongLineWithItsBreakInALaterChunkIsTooLong() {
         let limit = String(repeating: "a", count: TestPortServer.lineLimit)
-        #expect(feed([limit]) == .more)
-        #expect(feed([limit, "a\n"]) == .tooLong)
-        #expect(feed([limit, "\n"]) == .line(Array(limit.utf8)))
+        expectEqual(feed([limit]), .more)
+        expectEqual(feed([limit, "a\n"]), .tooLong)
+        expectEqual(feed([limit, "\n"]), .line(Array(limit.utf8)))
     }
 }
 
@@ -122,10 +123,10 @@ struct TestPortServerTests {
         defer { folder.remove() }
         let (server, socketPath, requests) = try make(folder)
         defer { server.stop() }
-        #expect(socketPath == folder.appending(".bifrost-native-dev/test.sock"))
+        expectEqual(socketPath, folder.appending(".bifrost-native-dev/test.sock"))
         #expect(await server.start())
-        #expect(mode(socketPath) == 0o600)
-        #expect(mode(folder.appending(".bifrost-native-dev")) == 0o700)
+        expectEqual(mode(socketPath), 0o600)
+        expectEqual(mode(folder.appending(".bifrost-native-dev")), 0o700)
         #expect(requests.logs.isEmpty)
         server.stop()
         #expect(!exists(socketPath))
@@ -147,7 +148,7 @@ struct TestPortServerTests {
         #expect(mode(socketPath) != 0o600)
         server.stop()
         bound.open()
-        #expect(await start.value == false)
+        await expectEqual(start.value, false)
         #expect(!exists(socketPath))
     }
 
@@ -161,14 +162,14 @@ struct TestPortServerTests {
         #expect(await server.start())
         let line = #"{"op":"state"}"# + "\n"
         let answer = try await exchange(socketPath, line + line)
-        #expect(answer == #"{"chats":[],"frames":[]}"# + "\n")
-        #expect(requests.handled == [.state])
+        expectEqual(answer, #"{"chats":[],"frames":[]}"# + "\n")
+        expectEqual(requests.handled, [.state])
         // The server calls onAnswered after the send completes. The client can read the answer
         // and the end of the connection before that call.
         await waitUntil { requests.answered == [.state] }
         // A line with no line break, then the end of the stream of the client, is a request too.
-        #expect(try await exchange(socketPath, #"{"op":"quit"}"#, end: true) == "{\"ok\":true}\n")
-        #expect(requests.handled == [.state, .quit])
+        try await expectEqual(exchange(socketPath, #"{"op":"quit"}"#, end: true), "{\"ok\":true}\n")
+        expectEqual(requests.handled, [.state, .quit])
     }
 
     // A line that is not a request gets the bad request line, and the handler does not get it.
@@ -180,11 +181,11 @@ struct TestPortServerTests {
         defer { server.stop() }
         #expect(await server.start())
         let bad = #"{"error":"bad request"}"# + "\n"
-        #expect(try await exchange(socketPath, "state\n") == bad)
-        #expect(try await exchange(socketPath, #"{"op":"type","text":"é"}"# + "\n") == bad)
-        #expect(try await exchange(socketPath, "", end: true) == bad)
+        try await expectEqual(exchange(socketPath, "state\n"), bad)
+        try await expectEqual(exchange(socketPath, #"{"op":"type","text":"é"}"# + "\n"), bad)
+        try await expectEqual(exchange(socketPath, "", end: true), bad)
         let long = String(repeating: "a", count: TestPortServer.lineLimit + 1)
-        #expect(try await exchange(socketPath, long) == bad)
+        try await expectEqual(exchange(socketPath, long), bad)
         #expect(requests.handled.isEmpty)
         #expect(requests.answered.isEmpty)
     }
@@ -200,11 +201,11 @@ struct TestPortServerTests {
         let bad = #"{"error":"bad request"}"# + "\n"
         let head = #"{"op":"type","text":""#
         let first = head + String(repeating: "a", count: TestPortServer.lineLimit - head.count)
-        #expect(try await exchange(socketPath, first + #"a"}"# + "\n") == bad)
-        #expect(
-            try await exchange(socketPath, #"{"op":"state"}"# + "\n")
-                == #"{"chats":[],"frames":[]}"# + "\n")
-        #expect(requests.handled == [.state])
+        try await expectEqual(exchange(socketPath, first + #"a"}"# + "\n"), bad)
+        try await expectEqual(
+            exchange(socketPath, #"{"op":"state"}"# + "\n"),
+            #"{"chats":[],"frames":[]}"# + "\n")
+        expectEqual(requests.handled, [.state])
     }
 
     // The server never listens on a socket of another program, and it logs why.
@@ -216,8 +217,8 @@ struct TestPortServerTests {
         mkdir(folder.appending(".bifrost-native-dev"), 0o700)
         let other = try UnixGreeter(path: socketPath, text: "busy")
         defer { other.close() }
-        #expect(await server.start() == false)
-        #expect(requests.logs == [.notListening(.inUse(socketPath))])
+        await expectEqual(server.start(), false)
+        expectEqual(requests.logs, [.notListening(.inUse(socketPath))])
         #expect(exists(socketPath))
     }
 }

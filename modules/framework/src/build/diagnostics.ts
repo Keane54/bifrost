@@ -94,7 +94,7 @@ export const diagnostics = {
       "When it's your tsconfig, extend the framework's and take your own target, lib and " +
       "types out. When it's a package, there's nothing to change, but its types no longer tell " +
       "you what's there. The build refuses what it's sure is missing with BF-CAP-006. It can't " +
-      'be sure of something a package with code of its own declares, so try that in Bifrost Dev.',
+      'be sure of something a package with code of its own declares, so try that in Bifrost.',
   },
   'BF-CAP-006': {
     about: "A use of an API the module runtime hasn't got, even if a declaration says it's there.",
@@ -272,7 +272,7 @@ export const diagnostics = {
     says: { host: "{who} uses {name}, which modules don't have in Bifrost." },
     instead:
       'It only matters if that part of the package runs, so try what you use it for. A test ' +
-      "can't tell you for certain, so look in Bifrost Dev as well.",
+      "can't tell you for certain, so look in Bifrost as well.",
   },
   'BF-LIM-001': {
     about: 'A module.js over the 4 MiB Bifrost takes.',

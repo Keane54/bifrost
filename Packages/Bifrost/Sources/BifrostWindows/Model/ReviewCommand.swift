@@ -1,17 +1,17 @@
 // What the review window does at a key or from its menu (docs/behaviour/review-window.md, "Keys"),
 // as plain data. No command here approves, requests changes, resolves or merges: those are buttons.
-// Submit and Update Branch only open their sheets.
+// Submit, Request Review and Update Branch only open their sheets.
 import BifrostKeyboard
 
 public enum ReviewCommand: Sendable, Hashable, CaseIterable {
     case overview, files, checks
     case pullRequests, allPullRequests, fileList, notes, codeOnly
     case previousPullRequest, nextPullRequest, search, refresh
-    case previousFile, nextFile, previousChange, nextChange
+    case previousFile, nextFile, previousStop, nextStop, previousChange, nextChange
     case viewed, toggleViewed, hideViewed
     case sinceReview, previousCommit, nextCommit, sideBySide
     case find, nextMatch, previousMatch
-    case comment, note, explain, reply, submit
+    case comment, note, explain, reply, submit, requestReview
     case updateBranch, openOnGitHub, shortcuts
 
     package var title: String {
@@ -30,6 +30,8 @@ public enum ReviewCommand: Sendable, Hashable, CaseIterable {
         case .refresh: "Refresh"
         case .previousFile: "Previous File"
         case .nextFile: "Next File"
+        case .previousStop: "Previous Conversation or Finding"
+        case .nextStop: "Next Conversation or Finding"
         case .previousChange: "Previous Change"
         case .nextChange: "Next Change"
         case .viewed: "Mark as Viewed and Continue"
@@ -47,6 +49,7 @@ public enum ReviewCommand: Sendable, Hashable, CaseIterable {
         case .explain: "Explain"
         case .reply: "Reply"
         case .submit: "Submit\u{2026}"
+        case .requestReview: "Request Review\u{2026}"
         case .updateBranch: "Update Branch\u{2026}"
         case .openOnGitHub: "Open on GitHub"
         case .shortcuts: "Keyboard Shortcuts"
@@ -70,6 +73,7 @@ public enum ReviewCommand: Sendable, Hashable, CaseIterable {
         case .search: "/"
         case .previousFile: "k"
         case .nextFile: "j"
+        case .nextStop: "m"
         case .viewed: "v"
         case .hideViewed: "h"
         case .sinceReview: "s"
@@ -77,8 +81,8 @@ public enum ReviewCommand: Sendable, Hashable, CaseIterable {
         case .previousCommit: "{"
         case .nextCommit: "}"
         case .sideBySide: "u"
-        case .refresh, .previousChange, .nextChange, .toggleViewed, .find, .nextMatch,
-            .previousMatch, .submit, .updateBranch:
+        case .refresh, .previousStop, .previousChange, .nextChange, .toggleViewed, .find,
+            .nextMatch, .previousMatch, .submit, .requestReview, .updateBranch:
             nil
         case .comment: "c"
         case .note: "n"
@@ -105,6 +109,7 @@ public enum ReviewCommand: Sendable, Hashable, CaseIterable {
         switch self {
         case .previousChange: "\u{2325}\u{2191}"
         case .nextChange: "\u{2325}\u{2193}"
+        case .previousStop: "\u{21e7}M"
         case .toggleViewed: "\u{21e7}V"
         case .find: "\u{2318}F"
         case .nextMatch: "\u{2318}G"
@@ -161,10 +166,9 @@ public enum ReviewCommand: Sendable, Hashable, CaseIterable {
         }
         guard case .text(let text) = event.key, text.count == 1, let typed = text.first
         else { return nil }
-        if typed.lowercased() == "v", event.modifiers.contains(.shift),
-            !event.modifiers.contains(.option)
-        {
-            return .toggleViewed
+        if event.modifiers.contains(.shift), !event.modifiers.contains(.option) {
+            if typed.lowercased() == "v" { return .toggleViewed }
+            if typed.lowercased() == "m" { return .previousStop }
         }
         if typed.isLetter, !event.modifiers.isDisjoint(with: [.shift, .option]) { return nil }
         return typed.lowercased().first.flatMap { byKey[$0] }

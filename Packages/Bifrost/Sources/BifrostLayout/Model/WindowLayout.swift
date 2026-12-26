@@ -60,10 +60,23 @@ public struct LayoutSnapshot: Sendable, Equatable {
     package var frames: [SavedFrame]
     package var memory: [PanelID: LayoutRect]
 
+    // A file with more places of sessions than the layout keeps gives only that many. It doesn't
+    // say which are the newest.
     package init(frames: [SavedFrame], memory: [PanelID: LayoutRect]) {
         self.frames = frames
-        self.memory = memory
+        let extra = memory.keys.filter(\.isOfSession).count - WindowLayout.maxSessionPlaces
+        guard extra > 0 else {
+            self.memory = memory
+            return
+        }
+        let gone = Set(memory.keys.filter(\.isOfSession).sorted().prefix(extra))
+        self.memory = memory.filter { !gone.contains($0.key) }
     }
+}
+
+extension PanelID {
+    // A chat or a Show Info panel. Every session adds one, so the layout can't remember them all.
+    fileprivate var isOfSession: Bool { kind == .chat || kind == .showInfo }
 }
 
 public enum WindowAction: Sendable, Equatable {
@@ -71,6 +84,8 @@ public enum WindowAction: Sendable, Equatable {
     case focus(FrameID), setRect(FrameID, LayoutRect), stack(FrameID, onto: FrameID)
     case unstack(PanelID, LayoutRect), activate(PanelID), minimise(FrameID), restore(FrameID)
     case lock(FrameID, Bool), bounds(LayoutSize), load(LayoutSnapshot)
+    // Open a panel that nobody is waiting for, while somebody types: the focus stays where it is.
+    case show(PanelID)
     // A click on the background of the canvas: no frame has the focus now.
     case dropFocus
 }
@@ -79,11 +94,16 @@ public struct WindowLayout: Sendable, Equatable {
     // A new panel with no memory moves this distance down and right while a frame that shows
     // has its rect.
     private static let step = 24.0
+    // The most places of chats and Show Info panels in the memory, or ui-state.json would grow
+    // until it's too large to save.
+    package static let maxSessionPlaces = 200
 
     // In z-order: the last frame is on top.
     public private(set) var frames: [LayoutFrame] = []
     // The rect of each panel when it left a frame. A panel that opens again gets this rect.
     package private(set) var memory: [PanelID: LayoutRect] = [:]
+    // The chats and Show Info panels in the memory, the newest last.
+    private var sessionPlaces: [PanelID] = []
     package private(set) var bounds: LayoutSize
     package private(set) var nextFrame = 1
     // False after a click on the background of the canvas (dropFocus): the frames keep their
@@ -91,6 +111,9 @@ public struct WindowLayout: Sendable, Equatable {
     // open, stack, unstack and restore) gives the focus back. Each other action keeps the value,
     // also a close, a minimise and a load.
     package private(set) var hasFocus = true
+    // The frame that keeps the focus below a panel that came by itself (show), until an action
+    // brings a frame to the front.
+    private var keeper: FrameID?
 
     public init(bounds: LayoutSize) {
         self.bounds = bounds
@@ -115,12 +138,17 @@ public struct WindowLayout: Sendable, Equatable {
         case .lock(let id, let locked): lock(id, locked)
         case .bounds(let size): setBounds(size)
         case .load(let snapshot): load(snapshot)
+        case .show(let panel): show(panel)
         case .dropFocus: dropFocus()
         }
     }
 
-    // The top frame that shows (not minimised).
-    package var topFrame: LayoutFrame? { frames.last { !$0.minimised } }
+    // The top frame that shows (not minimised). While a panel that came by itself lies over the
+    // frame somebody types in, that's still the frame they type in, so Close Panel closes that one.
+    package var topFrame: LayoutFrame? {
+        let shown = frames.filter { !$0.minimised }
+        return shown.first { $0.id == keeper } ?? shown.last
+    }
 
     // The frame that has the focus: the top frame that shows, or nil after a click on the
     // background. The focus look of the frames and the focus of the chats follow it.
@@ -159,6 +187,14 @@ public struct WindowLayout: Sendable, Equatable {
 
     private var lastIndex: Int { frames.count - 1 }
 
+    private mutating func remember(_ panel: PanelID, at rect: LayoutRect) {
+        memory[panel] = rect
+        guard panel.isOfSession else { return }
+        sessionPlaces.removeAll { $0 == panel }
+        sessionPlaces.append(panel)
+        if sessionPlaces.count > Self.maxSessionPlaces { memory[sessionPlaces.removeFirst()] = nil }
+    }
+
     private mutating func moveToTop(_ index: Int, as frame: LayoutFrame) {
         frames.remove(at: index)
         frames.append(frame)
@@ -166,8 +202,9 @@ public struct WindowLayout: Sendable, Equatable {
 
     // Give the focus back to the frames. True when they did not have it.
     private mutating func takeFocus() -> Bool {
-        guard !hasFocus else { return false }
+        guard !hasFocus || keeper != nil else { return false }
         hasFocus = true
+        keeper = nil
         return true
     }
 
@@ -202,6 +239,29 @@ public struct WindowLayout: Sendable, Equatable {
         return true
     }
 
+    // A chat goes below the frame with the focus, as it would cover what's being typed. Any other
+    // panel asks or tells something, so it goes on top. A panel that's a tab of that frame stays
+    // behind the active tab. With no focus in the frames, none of them gets it.
+    private mutating func show(_ panel: PanelID) -> Bool {
+        let before = self
+        guard let holder = focusedFrame else {
+            _ = open(panel)
+            hasFocus = false
+            return self != before
+        }
+        if holder.panels.contains(panel) { return false }
+        if panel.kind == .chat {
+            guard index(holding: panel) == nil else { return false }
+            _ = open(panel)
+            let frame = frames.removeLast()
+            frames.insert(frame, at: index(of: holder.id) ?? frames.count)
+        } else {
+            _ = open(panel)
+        }
+        keeper = holder.id
+        return self != before
+    }
+
     // The first rect from the start rect, in steps down and right, that no frame that shows has.
     // The steps stop at the edge of the area.
     private func freeRect(from start: LayoutRect) -> LayoutRect {
@@ -225,7 +285,7 @@ public struct WindowLayout: Sendable, Equatable {
     private mutating func close(_ panel: PanelID) -> Bool {
         guard let i = index(holding: panel) else { return false }
         let frame = frames[i]
-        memory[panel] = frame.rect
+        remember(panel, at: frame.rect)
         if let rest = frame.without(panel) { frames[i] = rest } else { frames.remove(at: i) }
         return true
     }
@@ -238,7 +298,7 @@ public struct WindowLayout: Sendable, Equatable {
         var frame = frames[i]
         frame.panels = frame.panels.map { $0 == panel ? other : $0 }
         if frame.active == panel { frame.active = other }
-        memory[panel] = frames[i].rect
+        remember(panel, at: frames[i].rect)
         frames[i] = frame
         return true
     }
@@ -257,8 +317,14 @@ public struct WindowLayout: Sendable, Equatable {
         guard let i = index(of: id), !frames[i].locked, !frames[i].minimised, rect.isFinite else {
             return false
         }
-        let clamped = Geometry.clampRect(rect, bounds: bounds)
-        if clamped == frames[i].rect { return false }
+        var clamped = Geometry.clampRect(rect, bounds: bounds)
+        // A small window shows a large frame smaller. A side that wasn't resized keeps the size
+        // the frame has, so it grows back with the window.
+        let saved = frames[i].rect
+        let shown = Geometry.shownRect(saved, bounds: bounds)
+        if clamped.w == shown.w { clamped.w = saved.w }
+        if clamped.h == shown.h { clamped.h = saved.h }
+        if clamped == saved { return false }
         frames[i].rect = clamped
         return true
     }
@@ -273,7 +339,7 @@ public struct WindowLayout: Sendable, Equatable {
         target.active = source.active
         target.panels += source.panels
         // Keep the rect of each source panel. A tear-out gives the panel this size again.
-        for panel in source.panels { memory[panel] = source.rect }
+        for panel in source.panels { remember(panel, at: source.rect) }
         frames.removeAll { $0.id == id || $0.id == targetID }
         frames.append(target)
         _ = takeFocus()
@@ -284,7 +350,7 @@ public struct WindowLayout: Sendable, Equatable {
         guard let i = index(holding: panel), frames[i].panels.count >= 2, !frames[i].locked,
             rect.isFinite, let rest = frames[i].without(panel)
         else { return false }
-        memory[panel] = frames[i].rect
+        remember(panel, at: frames[i].rect)
         frames[i] = rest
         frames.append(
             LayoutFrame(
@@ -336,7 +402,9 @@ public struct WindowLayout: Sendable, Equatable {
     // Replaces the frames and the memory. A panel that an earlier frame has goes. A frame with
     // no panel or with a rect that is not finite goes, but its panels still count as seen. Settings
     // has a window of its own, so it goes too, and a frame that only had Settings with it. Each
-    // frame keeps its rect as saved: the screen shows it inside the current bounds.
+    // frame keeps its rect as saved: the screen shows it inside the current bounds. A panel that
+    // asks something, for trust or Heimdall's, stays on top of a layout without one, as closing it
+    // would answer No.
     private mutating func load(_ snapshot: LayoutSnapshot) -> Bool {
         var seen = Set<PanelID>()
         var loaded: [LayoutFrame] = []
@@ -354,8 +422,17 @@ public struct WindowLayout: Sendable, Equatable {
                     minimised: item.minimised, locked: item.locked))
             number += 1
         }
+        for panel in [PanelID.trust, .heimdall] where !seen.contains(panel) {
+            guard let frame = frame(of: panel) else { continue }
+            loaded.append(
+                LayoutFrame(
+                    id: FrameID(number: number), panels: [panel], active: panel,
+                    rect: frame.rect, minimised: frame.minimised, locked: frame.locked))
+            number += 1
+        }
         frames = loaded
         memory = snapshot.memory
+        sessionPlaces = memory.keys.filter(\.isOfSession).sorted()
         nextFrame = number
         return true
     }

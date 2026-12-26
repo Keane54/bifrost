@@ -52,7 +52,13 @@ export { refusalTexts }
 
 type Refusal = keyof typeof refusalTexts
 
-function refuse(code: Refusal): never {
+/**
+ * Refuses a call from an answer in a test, with Bifrost's own text:
+ * `openModule({ answers: { notify: () => refuse('too-fast') } })`. It takes the codes
+ * `refusalTexts` has. A made-up one stops the run, as Bifrost could never give it.
+ */
+// The run checks the code, so one a later Bifrost adds can still go through with laterValues.
+export function refuse(code: Refusal): never {
   throw new BifrostCallError(code, refusalTexts[code])
 }
 

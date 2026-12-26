@@ -27,20 +27,20 @@ struct GitHubLimitTests {
         let (github, runner) = limit(ExecResult(.exited(0), stdout: answer))
         let points = GitHubPoints(
             remaining: 4321, limit: 5000, reset: Date(timeIntervalSince1970: 1_700_000_000))
-        #expect(await github.read() == .success(points))
+        await expectEqual(github.read(), .success(points))
         // The read costs no points: it asks only for the limits.
-        #expect(runner.calls.map(\.args) == [["api", "rate_limit"]])
-        #expect(runner.commands.first?.environment?["GH_PROMPT_DISABLED"] == "1")
+        expectEqual(runner.calls.map(\.args), [["api", "rate_limit"]])
+        expectEqual(runner.commands.first?.environment?["GH_PROMPT_DISABLED"], "1")
     }
 
     @Test func noGHIsNotInstalled() async {
         let (github, _) = limit(ExecResult(.notStarted))
-        #expect(await github.read() == .failure(.noGH))
-        #expect(GitHubLimitError.noGH.message == "Bifrost can't find GitHub CLI")
+        await expectEqual(github.read(), .failure(.noGH))
+        expectEqual(GitHubLimitError.noGH.message, "Bifrost can't find GitHub CLI")
     }
 
-    // Before the app knows the env of gh, the read starts no gh and gives noGH. The next read
-    // takes the command of that time.
+    // Before the app knows the env of gh, the read starts no gh and says nothing about it. The next
+    // read takes the command of that time.
     @Test func aReadWithNoCommandYetStartsNoGH() async {
         let runner = FakeRunner(ExecResult(.exited(0), stdout: answer))
         let gh = GHCommand(
@@ -48,29 +48,29 @@ struct GitHubLimitTests {
             folder: URL(filePath: "/nonexistent-bifrost-test/folder"), runner: runner)
         let known = Mutex(false)
         let github = GitHubLimit { known.withLock { $0 } ? gh : nil }
-        #expect(await github.read() == .failure(.noGH))
+        #expect(await github.read() == nil)
         #expect(runner.calls.isEmpty)
         known.withLock { $0 = true }
-        #expect(await github.read() != .failure(.noGH))
-        #expect(runner.calls.map(\.args) == [["api", "rate_limit"]])
+        #expect(await github.read() != nil)
+        expectEqual(runner.calls.map(\.args), [["api", "rate_limit"]])
     }
 
     @Test func aLoggedOutGHIsNotSignedIn() async {
         let (byCode, _) = limit(ExecResult(.exited(4), stderr: "error"))
-        #expect(await byCode.read() == .failure(.loggedOut))
+        await expectEqual(byCode.read(), .failure(.loggedOut))
         let (byText, _) = limit(
             ExecResult(.exited(1), stderr: "To get started with GitHub CLI, run: gh auth login"))
-        #expect(await byText.read() == .failure(.loggedOut))
-        #expect(GitHubLimitError.loggedOut.message == "GitHub CLI isn't signed in")
+        await expectEqual(byText.read(), .failure(.loggedOut))
+        expectEqual(GitHubLimitError.loggedOut.message, "GitHub CLI isn't signed in")
     }
 
     @Test func aBadAnswerCannotBeRead() async {
         let (notJSON, _) = limit(ExecResult(.exited(0), stdout: "not json"))
-        #expect(await notJSON.read() == .failure(.failed))
+        await expectEqual(notJSON.read(), .failure(.failed))
         let (noGraphQL, _) = limit(ExecResult(.exited(0), stdout: #"{"resources": {}}"#))
-        #expect(await noGraphQL.read() == .failure(.failed))
+        await expectEqual(noGraphQL.read(), .failure(.failed))
         let (timedOut, _) = limit(ExecResult(.timedOut))
-        #expect(await timedOut.read() == .failure(.failed))
-        #expect(GitHubLimitError.failed.message == "Couldn't read the GitHub limit")
+        await expectEqual(timedOut.read(), .failure(.failed))
+        expectEqual(GitHubLimitError.failed.message, "Couldn't read the GitHub limit")
     }
 }

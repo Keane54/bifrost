@@ -23,6 +23,8 @@ package enum HandOverFailure: Error, Sendable, Equatable {
     case saveFailed(String)
     // The note is saved at the path, but the new session did not start, with the reason.
     case startFailed(notePath: String, String)
+    // The note is saved, and the new session isn't up yet but may still start.
+    case startSlow(notePath: String, String)
     // The session input did not send the request.
     case input(InputRefusal)
 
@@ -42,6 +44,7 @@ package enum HandOverFailure: Error, Sendable, Equatable {
             "Bifrost couldn't save the hand-over note, so it didn't start a new session. \(reason)"
         case .startFailed(let notePath, let reason):
             "The note is saved at \(notePath), but the new session didn't start. \(reason)"
+        case .startSlow(let notePath, let reason): "The note is saved at \(notePath). \(reason)"
         case .input(let refusal): refusal.message
         }
     }
@@ -81,8 +84,12 @@ package enum ParkRefusal: Error, Sendable, Equatable {
     case prompt
     // The row is not idle.
     case busy
+    // The turn is over, but a command that the session started still runs.
+    case command
     // The transcript has a new message or a new reply after the note.
     case newMessage
+    // Somebody typed in the chat of the row and hasn't sent it. A park would lose that.
+    case unsent
     // The transcript cannot be read.
     case unread
 
@@ -96,7 +103,9 @@ package enum ParkRefusal: Error, Sendable, Equatable {
             "\(started) the old one now runs in another terminal, so Bifrost left it running."
         case .prompt: "\(started) the old one is waiting on a prompt, so Bifrost left it running."
         case .busy: "\(started) the old one is busy again, so Bifrost left it running."
+        case .command: "Handed over. The old session still runs a command."
         case .newMessage: "\(started) the old one has a new message, so Bifrost left it running."
+        case .unsent: "\(started) the old one's chat has unsent text, so Bifrost left it running."
         case .unread:
             "\(started) Bifrost couldn't read the old one's transcript, so it left it running."
         }
@@ -109,8 +118,9 @@ package enum ParkRefusal: Error, Sendable, Equatable {
 // The wait for the note follows two kinds of event: each change of the row of the session in
 // the registry (Observations) and each change event of the transcript file
 // (TranscriptReader.changes). At each event, the wait reads the full lines after the baseline.
-// It ends when the reply has the note and the row is idle. A short turn can show no working
-// state in the samples of the registry, so the event of the file is what wakes the wait then.
+// It ends when the reply has the note and the turn of the row is over, also while a command that
+// the session left running keeps its row busy. A short turn can show no working state in the
+// samples of the registry, so the event of the file is what wakes the wait then.
 // The time limit runs on the injected clock, and it is a fail-safe only.
 @MainActor
 package final class HandOver {
@@ -172,7 +182,8 @@ package final class HandOver {
             try await input.send(
                 row.sessionId, HandOverText.prompt(rules: rulesText, requestID: requestID))
         } catch {
-            throw .input(error)
+            // The session may well have the request, and its ID says which note answers it.
+            guard error == .unconfirmed else { throw .input(error) }
         }
         let reply = try await waitForNote(
             row.sessionId, file: file, baseline: baseline, requestID: requestID)
@@ -212,6 +223,9 @@ package final class HandOver {
         let sessionId: String
         do throws(ActionRefusal) {
             sessionId = try await start(spec)
+        } catch .notStarted(let shortId) {
+            throw .startSlow(
+                notePath: notePath, ActionRefusal.notStarted(shortId: shortId).message)
         } catch {
             throw .startFailed(notePath: notePath, error.message)
         }
@@ -236,7 +250,10 @@ package final class HandOver {
         if row.state == .parked { throw .parked }
         if row.kind != .owned { throw .notOwned }
         if row.alert.blocksPrompt { throw .prompt }
+        // A park would take the agent away from the command that it waits for.
+        if row.status == .busy, row.status.ofTurn(row.jobState) == .idle { throw .command }
         if row.status != .idle || row.state == .working { throw .busy }
+        if input.hasUnsentText(row) { throw .unsent }
         let tail: TranscriptTail
         do throws(TailFailure) {
             tail = try await TranscriptReader.tail(of: done.transcript, after: done.readEnd)
@@ -328,13 +345,21 @@ package final class HandOver {
         switch reply {
         case .failed(let reason):
             return .failure(.readFailed(reason))
-        case .done(let note, let model, let mode)
-        where registry.rows.first(where: { $0.sessionId == sessionId })?.status == .idle:
-            return .success(Note(note: note, model: model, mode: mode, end: tail.end))
-        case .done, .waiting:
-            break
+        case .done(let note, let model, let mode):
+            // The list can say busy for as long as a command runs that the session started. When it
+            // doesn't say that the turn is over, the limit decides: a note that's complete by then
+            // counts unless the session works on.
+            let isLate = timeline.now() >= deadline
+            let row = registry.rows.first { $0.sessionId == sessionId }
+            if let row, row.state != .parked,
+                row.status.ofTurn(row.jobState) == .idle || (isLate && row.state != .working)
+            {
+                return .success(Note(note: note, model: model, mode: mode, end: tail.end))
+            }
+            return isLate ? .failure(.timedOut) : nil
+        case .waiting:
+            return timeline.now() >= deadline ? .failure(.timedOut) : nil
         }
-        return timeline.now() >= deadline ? .failure(.timedOut) : nil
     }
 
     // MARK: - Helpers

@@ -1,7 +1,7 @@
 // The Event log's records of what GitHub said no to or didn't answer (docs/behaviour/panels.md,
 // "What gets a record"). The reason is in Bifrost's words, and the line of GitHub or gh is the
 // detail, as it can be another one each time.
-import BifrostSessions
+import BifrostFoundation
 
 extension LogTask {
     // Something Bifrost does on GitHub or in its copy for one pull request.

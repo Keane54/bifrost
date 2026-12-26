@@ -1,3 +1,4 @@
+import BifrostFoundation
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -27,11 +28,11 @@ struct LogRecordTests {
         _ = log.line("Something else.", at: 150)
         let second = log.record(failure(detail: "after 12 s"), at: 200)
         #expect(second.id == first.id && second.at == 200)
-        #expect(second.run == LogRun(first: 100, count: 2))
-        #expect(second.record?.detail == "after 12 s")
+        expectEqual(second.run, LogRun(first: 100, count: 2))
+        expectEqual(second.record?.detail, "after 12 s")
         // It moves to its last time, so it's the newest again.
-        #expect(log.entries.map(\.id) == [2, first.id])
-        #expect(log.entries.map(\.seq) == [2, 3])
+        expectEqual(log.entries.map(\.id), [2, first.id])
+        expectEqual(log.entries.map(\.seq), [2, 3])
     }
 
     @Test func anotherReasonOrAnotherPullRequestIsAnotherRow() {
@@ -44,7 +45,7 @@ struct LogRecordTests {
         // Two reasons that take turns stay two rows.
         _ = log.record(failure(one), at: 4)
         _ = log.record(failure(one, why: "The disk is full."), at: 5)
-        #expect(log.entries.map { $0.run?.count } == [1, 2, 2])
+        expectEqual(log.entries.map { $0.run?.count }, [1, 2, 2])
     }
 
     @Test func itsOverWhenTheTaskWorksAndTheNextFailureIsANewRow() {
@@ -53,12 +54,12 @@ struct LogRecordTests {
         _ = log.record(failure(why: nil), at: 2)
         let other = log.record(failure(LogTask(.modules, "Checking GitHub")), at: 3)
         let over = log.worked(refresh, at: 9)
-        #expect(over.map { $0.run?.worked } == [9, 9])
-        #expect(log.entries.map { $0.run?.worked } == [9, 9, nil])
-        #expect(log.entries.last == other)
+        expectEqual(over.map { $0.run?.worked }, [9, 9])
+        expectEqual(log.entries.map { $0.run?.worked }, [9, 9, nil])
+        expectEqual(log.entries.last, other)
         #expect(log.worked(refresh, at: 10).isEmpty)
-        #expect(log.record(failure(), at: 11).run == LogRun(first: 11))
-        #expect(log.entries.count == 4)
+        expectEqual(log.record(failure(), at: 11).run, LogRun(first: 11))
+        expectEqual(log.entries.count, 4)
     }
 
     @Test func aRecordThatHasLeftTheListStartsAgainAtOne() {
@@ -66,16 +67,16 @@ struct LogRecordTests {
         _ = log.record(failure(), at: 1)
         for i in 0..<EventLog.keptMax { _ = log.line("Line \(i).", at: 2) }
         #expect(log.worked(LogTask(.bifrost, "Something else"), at: 3).isEmpty)
-        #expect(log.record(failure(), at: 4).run == LogRun(first: 4))
-        #expect(log.entries.count == EventLog.keptMax)
+        expectEqual(log.record(failure(), at: 4).run, LogRun(first: 4))
+        expectEqual(log.entries.count, EventLog.keptMax)
     }
 
     @Test func aRecordStaysAfter6000ToolEvents() {
         var log = EventLog()
         let record = log.record(failure(), at: 1)
         _ = log.append((0..<6000).map { HookEvent(.postToolUse, "s1", at: $0, toolName: "Bash") })
-        #expect(log.entries.first == record)
-        #expect(log.worked(refresh, at: 9).count == 1)
+        expectEqual(log.entries.first, record)
+        expectEqual(log.worked(refresh, at: 9).count, 1)
     }
 
     @Test func everyTextIsSafeForTheDisk() {
@@ -85,10 +86,10 @@ struct LogRecordTests {
                 refresh, fault: .bifrost, "Failed\nwith \(token).", why: "Bad \u{202E}\(token)",
                 next: " ", setting: "", detail: "git: /Users/someone/x https://me:pw@host/a.git"),
             at: 1)
-        #expect(entry.record?.text == "Failed with ***.")
-        #expect(entry.record?.why == "Bad ***")
+        expectEqual(entry.record?.text, "Failed with ***.")
+        expectEqual(entry.record?.why, "Bad ***")
         #expect(entry.record?.next == nil && entry.record?.setting == nil)
-        #expect(entry.record?.detail == "git: ~/x https://host/a.git")
+        expectEqual(entry.record?.detail, "git: ~/x https://host/a.git")
     }
 
     // A turn that fails twice for the same reason is one row, until a turn of that session ends
@@ -100,10 +101,10 @@ struct LogRecordTests {
         }
         _ = log.append([HookEvent(.stop, "s2", at: 3)])
         let row = log.entries.first { $0.record != nil }
-        #expect(row?.record?.why == "You've reached a usage limit.")
-        #expect(row?.run == LogRun(first: 1, count: 2))
+        expectEqual(row?.record?.why, "You've reached a usage limit.")
+        expectEqual(row?.run, LogRun(first: 1, count: 2))
         _ = log.append([HookEvent(.stop, "s1", at: 4)])
-        #expect(log.entries.first { $0.record != nil }?.run?.worked == 4)
+        expectEqual(log.entries.first { $0.record != nil }?.run?.worked, 4)
     }
 
     // Claude Code says twice that a turn failed, with the error and without, in either order.
@@ -116,19 +117,30 @@ struct LogRecordTests {
                     HookEvent(.stopFailure, "s1", at: turn * 10 + index, reason: reason)
                 ])
             }
-            #expect(log.entries.count == 1)
-            #expect(log.entries.first?.record == .failedTurn("s1", "rate_limit"))
-            #expect(log.entries.first?.run?.count == turn)
+            expectEqual(log.entries.count, 1)
+            expectEqual(log.entries.first?.record, .failedTurn("s1", "rate_limit"))
+            expectEqual(log.entries.first?.run?.count, turn)
         }
-        #expect(log.entries.first?.id == 1)
+        expectEqual(log.entries.first?.id, 1)
         _ = log.append([HookEvent(.stop, "s1", at: 40)])
-        #expect(log.entries.first?.run?.worked == 40)
+        expectEqual(log.entries.first?.run?.worked, 40)
+    }
+
+    // One without an error that comes later is a turn of its own.
+    @Test func aLaterFailureWithNoErrorIsAnotherOne() {
+        var log = EventLog()
+        _ = log.append([HookEvent(.stopFailure, "s1", at: 0, reason: "rate_limit")])
+        _ = log.append([HookEvent(.stopFailure, "s1", at: 60_000)])
+        expectEqual(log.entries.map(\.record?.detail).count, 2)
+        // Its error comes after all, and it's the one from before.
+        _ = log.append([HookEvent(.stopFailure, "s1", at: 60_500, reason: "rate_limit")])
+        expectEqual(log.entries.map(\.run), [LogRun(first: 0, count: 2)])
     }
 
     @Test func turnsThatFailWithoutAnErrorStillCount() {
         var log = EventLog()
         for at in 1...2 { _ = log.append([HookEvent(.stopFailure, "s1", at: at)]) }
-        #expect(log.entries.map(\.run) == [LogRun(first: 1, count: 2)])
+        expectEqual(log.entries.map(\.run), [LogRun(first: 1, count: 2)])
     }
 
     // A usage limit or a sign-in is nothing the agent did.
@@ -136,7 +148,7 @@ struct LogRecordTests {
         let faults = ["rate_limit", "billing_error", "max_output_tokens", "new_error", nil].map {
             LogRecord.failedTurn("s1", $0).fault
         }
-        #expect(faults == [.outside, .outside, .agent, nil, nil])
+        expectEqual(faults, [.outside, .outside, .agent, nil, nil])
     }
 
     // A link goes to what's still wrong before something later that's over.
@@ -149,9 +161,9 @@ struct LogRecordTests {
         let open = log.record(failure(LogTask(.github, "Merging", about: pr)), at: 2)
         let over = log.record(failure(approving), at: 3)
         _ = log.worked(approving, at: 4)
-        #expect(log.find(pr) == open.id)
+        expectEqual(log.find(pr), open.id)
         _ = log.worked(LogTask(.github, "Merging", about: pr), at: 5)
-        #expect(log.find(pr) == over.id)
+        expectEqual(log.find(pr), over.id)
     }
 
     @Test func anEntryKnowsWhereItComesFromAndHowBadItIs() {
@@ -163,14 +175,14 @@ struct LogRecordTests {
         let line = log.line("Merged.", at: 3, from: .github, about: pr)
         let plain = log.line("Hello.", at: 4)
         let record = log.record(failure(LogTask(.modules, "Starting", about: .module("m"))), at: 5)
-        #expect(
-            (events + [line, plain, record]).map(\.source)
-                == [.sessions, .sessions, .github, .bifrost, .modules])
-        #expect(
-            (events + [line, plain, record]).map(\.severity)
-                == [.info, .error, .info, .info, .error])
-        #expect(
-            (events + [line, plain, record]).map(\.about)
-                == [.session("s1"), .session("s1"), pr, nil, .module("m")])
+        expectEqual(
+            (events + [line, plain, record]).map(\.source),
+            [.sessions, .sessions, .github, .bifrost, .modules])
+        expectEqual(
+            (events + [line, plain, record]).map(\.severity),
+            [.info, .error, .info, .info, .error])
+        expectEqual(
+            (events + [line, plain, record]).map(\.about),
+            [.session("s1"), .session("s1"), pr, nil, .module("m")])
     }
 }

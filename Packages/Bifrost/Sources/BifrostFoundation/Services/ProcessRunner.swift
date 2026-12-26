@@ -73,6 +73,11 @@ package struct Command: Sendable, Equatable {
     // the run. A program that doesn't lead its group is killed straight after the start and ends
     // notStarted with groupRefusedText.
     package var ownsGroup: Bool
+    // The time the streams stay open once the program has ended, on the clock of the runner. nil:
+    // until they close, so something the program left running can hold the result up until the
+    // time limit. Only give one to a program whose output says itself when it's whole, as bytes
+    // that come after it are lost.
+    package var streamGrace: Duration?
 
     // The stderr of a command that owns its group when the program didn't start in one of its
     // own.
@@ -83,7 +88,8 @@ package struct Command: Sendable, Equatable {
         environment: [String: String]? = nil, timeout: Duration = .seconds(10),
         killSignal: KillSignal = .kill, terminateGrace: Duration? = Command.defaultTerminateGrace,
         outputLimit: Int = 1_048_576, input: Data? = nil, waitsForEnd: Bool = false,
-        keepsStdoutBytes: Bool = false, priority: QualityOfService? = nil, ownsGroup: Bool = false
+        keepsStdoutBytes: Bool = false, priority: QualityOfService? = nil,
+        ownsGroup: Bool = false, streamGrace: Duration? = nil
     ) {
         self.executable = executable
         self.arguments = arguments
@@ -98,6 +104,7 @@ package struct Command: Sendable, Equatable {
         self.keepsStdoutBytes = keepsStdoutBytes
         self.priority = priority
         self.ownsGroup = ownsGroup
+        self.streamGrace = streamGrace
     }
 }
 
@@ -192,11 +199,12 @@ func overLimitText(_ limit: Int) -> String { "The output is over the limit of \(
 //
 // The spawn can wait a long time (the endpoint scanner of the Mac checks each exec), so the run
 // uses the blocking executor, not a thread of the cooperative pool. The timeout runs on the
-// clock of the runner: a test gives a manual clock.
+// clock of the runner, which stands still while the Mac sleeps, as the program does too. A test
+// gives a manual clock.
 package struct ProcessRunner: CommandRunner {
     private let clock: any Clock<Duration>
 
-    package init() { clock = ContinuousClock() }
+    package init() { clock = SuspendingClock() }
 
     package init(clock: any Clock<Duration>) { self.clock = clock }
 
@@ -590,6 +598,22 @@ final class Execution: Sendable {
         grace?.cancel()
         writer?.close(flags: .stop)
         waiter?.resume()
+        guard waiter == nil, let streams = command.streamGrace else { return }
+        Task { [self, clock] in
+            guard (try? await clock.sleep(for: streams)) != nil else { return }
+            closeStreams()
+        }
+    }
+
+    // The program ended, and something it left running still holds a stream open at the end of
+    // the grace. The result is that of the program, with the output so far.
+    private func closeStreams() {
+        let readers = state.withLock { s in
+            if isDone(s) { return [DispatchIO]() }
+            defer { s.readers = [] }
+            return s.readers
+        }
+        for reader in readers { reader.close(flags: .stop) }
     }
 
     // Keep the bytes up to the output limit, or give the stdout bytes to the hook. The bytes

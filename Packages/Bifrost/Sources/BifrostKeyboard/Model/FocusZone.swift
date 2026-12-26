@@ -103,6 +103,12 @@ extension KeySlot {
         .named(.arrowLeft), .named(.arrowRight), .named(.home), .named(.end),
     ]
 
+    // Cmd+Up and Cmd+Down go to the start and the end of the text in the send box, as everywhere
+    // on a Mac (user decision, 2026-12-26).
+    private static let textKeys: Set<Chord> = [
+        Chord(.command, key: .named(.arrowUp)), Chord(.command, key: .named(.arrowDown)),
+    ]
+
     // True when the key of the slot may act while the focus is in this zone.
     package func acts(_ chord: Chord, in zone: FocusZone) -> Bool {
         if zone == .modal { return false }
@@ -113,6 +119,7 @@ extension KeySlot {
         case .hold: return zone == .other
         case .always, .single: break
         }
+        if zone == .sendBox, Self.textKeys.contains(chord) { return false }
         if chord.modifiers.contains(.command) { return true }
         if command == .escape { return zone == .other || zone == .control || zone == .sendBox }
         if chord.modifiers.contains(.control) { return zone != .chat }

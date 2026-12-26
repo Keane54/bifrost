@@ -4,6 +4,7 @@ import BifrostHealth
 import BifrostLayout
 import BifrostLive
 import BifrostReviews
+import BifrostReviewsUI
 import BifrostSessions
 import BifrostTestSupport
 import BifrostWindows
@@ -20,17 +21,17 @@ private let chat = "chat:\(fixture)"
 @Suite("test port message")
 struct TestPortMessageTests {
     @Test func aStateRequest() {
-        #expect(TestPortMessage.request(#"{"op":"state"}"#) == .state)
+        expectEqual(TestPortMessage.request(#"{"op":"state"}"#), .state)
         // JSON allows white space around the values.
-        #expect(TestPortMessage.request(#" { "op" : "state" } "#) == .state)
+        expectEqual(TestPortMessage.request(#" { "op" : "state" } "#), .state)
     }
 
     @Test func anOpenRequestNamesAPanel() throws {
         let panel = try #require(PanelID(chat))
-        #expect(TestPortMessage.request(#"{"op":"open","panel":"\#(chat)"}"#) == .open(panel))
+        expectEqual(TestPortMessage.request(#"{"op":"open","panel":"\#(chat)"}"#), .open(panel))
         let overview = try #require(PanelID("overview:1"))
-        #expect(
-            TestPortMessage.request(#"{"panel":"overview:1","op":"open"}"#) == .open(overview))
+        expectEqual(
+            TestPortMessage.request(#"{"panel":"overview:1","op":"open"}"#), .open(overview))
         // A text that is not a panel ID, no panel, or a panel that is not a string.
         #expect(TestPortMessage.request(#"{"op":"open","panel":"chat:5a0e0001"}"#) == nil)
         #expect(TestPortMessage.request(#"{"op":"open"}"#) == nil)
@@ -39,10 +40,10 @@ struct TestPortMessageTests {
 
     // The text is printable ASCII: the keys of a US keyboard type it.
     @Test func aTypeRequestHasPrintableASCIIText() {
-        #expect(TestPortMessage.request(#"{"op":"type","text":"hello"}"#) == .type("hello"))
+        expectEqual(TestPortMessage.request(#"{"op":"type","text":"hello"}"#), .type("hello"))
         let all = (0x20...0x7e).compactMap(Unicode.Scalar.init).map(String.init).joined()
         let line = #"{"op":"type","text":"\#(jsonEscaped(all))"}"#
-        #expect(TestPortMessage.request(line) == .type(all))
+        expectEqual(TestPortMessage.request(line), .type(all))
         for bad in [#""héllo""#, #""a\nb""#, #""a\u001bb""#, #""""#, "1", "null"] {
             #expect(TestPortMessage.request(#"{"op":"type","text":\#(bad)}"#) == nil, "\(bad)")
         }
@@ -62,21 +63,21 @@ struct TestPortMessageTests {
     }
 
     @Test func aQuitRequest() {
-        #expect(TestPortMessage.request(#"{"op":"quit"}"#) == .quit)
+        expectEqual(TestPortMessage.request(#"{"op":"quit"}"#), .quit)
     }
 
     // A sort of the active tab of an Overview: the panel is the ID of an Overview, and the sort
     // is the ID of a column, as the saved config writes it.
     @Test func anOverviewRequestNamesAnOverviewAndAColumn() throws {
         let overview = try #require(PanelID("overview:2"))
-        #expect(
-            TestPortMessage.request(#"{"op":"overview","panel":"overview:2","sort":"name"}"#)
-                == .overview(overview, sort: .name))
+        expectEqual(
+            TestPortMessage.request(#"{"op":"overview","panel":"overview:2","sort":"name"}"#),
+            .overview(overview, sort: .name))
         let reordered = #"{"sort":"activity","panel":"overview:2","op":"overview"}"#
-        #expect(TestPortMessage.request(reordered) == .overview(overview, sort: .activity))
+        expectEqual(TestPortMessage.request(reordered), .overview(overview, sort: .activity))
         for column in OverviewColumn.allCases {
             let line = #"{"op":"overview","panel":"overview:2","sort":"\#(column.rawValue)"}"#
-            #expect(TestPortMessage.request(line) == .overview(overview, sort: column))
+            expectEqual(TestPortMessage.request(line), .overview(overview, sort: column))
         }
         let bad = [
             // A panel that is not an Overview.
@@ -105,12 +106,12 @@ struct TestPortMessageTests {
     // change checks its fields (SettingsPatch), so the parse keeps each field and each value.
     @Test func aSettingRequestHasOnePatchObject() {
         let scale = #"{"op":"setting","patch":{"interfaceScale":120}}"#
-        #expect(TestPortMessage.request(scale) == .setting(["interfaceScale": 120]))
+        expectEqual(TestPortMessage.request(scale), .setting(["interfaceScale": 120]))
         let keys = #"{"patch":{"keys":{"close-panel:mod":"Mod+Shift+K"},"x":null},"op":"setting"}"#
-        #expect(
-            TestPortMessage.request(keys)
-                == .setting(["keys": ["close-panel:mod": "Mod+Shift+K"], "x": .null]))
-        #expect(TestPortMessage.request(#"{"op":"setting","patch":{}}"#) == .setting([:]))
+        expectEqual(
+            TestPortMessage.request(keys),
+            .setting(["keys": ["close-panel:mod": "Mod+Shift+K"], "x": .null]))
+        expectEqual(TestPortMessage.request(#"{"op":"setting","patch":{}}"#), .setting([:]))
         let bad = [
             // A patch that is not an object, or no patch.
             #"{"op":"setting","patch":[]}"#, #"{"op":"setting","patch":null}"#,
@@ -133,11 +134,11 @@ struct TestPortMessageTests {
             ("uninstall", .uninstall),
         ]
         for (name, action) in actions {
-            #expect(
-                TestPortMessage.request(#"{"op":"live","action":"\#(name)"}"#) == .live(action))
-            #expect(
-                TestPortMessage.request(#"{"action":"\#(name)","op":"skills"}"#)
-                    == .skills(action))
+            expectEqual(
+                TestPortMessage.request(#"{"op":"live","action":"\#(name)"}"#), .live(action))
+            expectEqual(
+                TestPortMessage.request(#"{"action":"\#(name)","op":"skills"}"#),
+                .skills(action))
         }
         let bad = [
             // An action that is not one of the four, of another case, or not a string.
@@ -154,17 +155,18 @@ struct TestPortMessageTests {
     }
 
     @Test func aReleaseNotesRequestHasNoOtherField() {
-        #expect(TestPortMessage.request(#"{"op":"releaseNotes"}"#) == .releaseNotes)
+        expectEqual(TestPortMessage.request(#"{"op":"releaseNotes"}"#), .releaseNotes)
         #expect(TestPortMessage.request(#"{"op":"releaseNotes","panel":"settings"}"#) == nil)
         #expect(TestPortMessage.request(#"{"op":"release-notes"}"#) == nil)
     }
 
     // Refresh has no area, and Mark as sent needs the ID of an area.
     @Test func aDailyRequestNamesItsActionAndAnArea() {
-        #expect(TestPortMessage.request(#"{"op":"daily","action":"refresh"}"#) == .daily(.refresh))
-        #expect(
-            TestPortMessage.request(#"{"op":"daily","action":"mark-sent","area":"a-1"}"#)
-                == .daily(.markSent("a-1")))
+        expectEqual(
+            TestPortMessage.request(#"{"op":"daily","action":"refresh"}"#), .daily(.refresh))
+        expectEqual(
+            TestPortMessage.request(#"{"op":"daily","action":"mark-sent","area":"a-1"}"#),
+            .daily(.markSent("a-1")))
         let bad = [
             #"{"op":"daily"}"#, #"{"op":"daily","action":"refresh","area":"a-1"}"#,
             #"{"op":"daily","action":"mark-sent"}"#,
@@ -195,16 +197,16 @@ struct TestPortMessageTests {
             phase: .on, mine: [row(pr, .readyToMerge(offer)), row(other, .waiting)])
         let rows = TestPortMessage.reviews(snapshot, consent: nil, round: { _ in nil })
             .object?["rows"]?.array?.map { $0.object?["state"] }
-        #expect(rows == [.string("merge"), .string("Waiting")])
+        expectEqual(rows, [.string("merge"), .string("Waiting")])
     }
 
     @Test func aReviewsRequestNamesAnActionAndAPullRequest() {
-        #expect(
-            TestPortMessage.request(#"{"op":"reviews","action":"review","pr":"owner-a/repo-a#7"}"#)
-                == .reviews(.review, pr: "owner-a/repo-a#7"))
-        #expect(
-            TestPortMessage.request(#"{"op":"reviews","action":"pause","pr":"Owner-A/Repo.b#12"}"#)
-                == .reviews(.pause, pr: "Owner-A/Repo.b#12"))
+        expectEqual(
+            TestPortMessage.request(#"{"op":"reviews","action":"review","pr":"owner-a/repo-a#7"}"#),
+            .reviews(.review, pr: "owner-a/repo-a#7"))
+        expectEqual(
+            TestPortMessage.request(#"{"op":"reviews","action":"pause","pr":"Owner-A/Repo.b#12"}"#),
+            .reviews(.pause, pr: "Owner-A/Repo.b#12"))
         let bad = [
             #"{"op":"reviews"}"#, #"{"op":"reviews","action":"review"}"#,
             #"{"op":"reviews","pr":"owner-a/repo-a#7"}"#,
@@ -226,7 +228,7 @@ struct TestPortMessageTests {
     // A resume of a session: the session is a session ID.
     @Test func aResumeRequestNamesASessionId() {
         let id = "5a0e0005-0000-4000-8000-000000000005"
-        #expect(TestPortMessage.request(#"{"op":"resume","session":"\#(id)"}"#) == .resume(id))
+        expectEqual(TestPortMessage.request(#"{"op":"resume","session":"\#(id)"}"#), .resume(id))
         let bad = [
             #"{"op":"resume","session":"5a0e0005"}"#, #"{"op":"resume","session":""}"#,
             #"{"op":"resume","session":1}"#, #"{"op":"resume"}"#,
@@ -240,10 +242,11 @@ struct TestPortMessageTests {
     // A hold of the dictation key: the key is "space", and the
     // time is a whole number of milliseconds from 1 to 10,000.
     @Test func aHoldRequestNamesSpaceAndATime() {
-        #expect(TestPortMessage.request(#"{"op":"hold","key":"space","ms":800}"#) == .hold(ms: 800))
-        #expect(TestPortMessage.request(#"{"ms":1,"op":"hold","key":"space"}"#) == .hold(ms: 1))
+        expectEqual(
+            TestPortMessage.request(#"{"op":"hold","key":"space","ms":800}"#), .hold(ms: 800))
+        expectEqual(TestPortMessage.request(#"{"ms":1,"op":"hold","key":"space"}"#), .hold(ms: 1))
         let longest = #"{"op":"hold","key":"space","ms":10000}"#
-        #expect(TestPortMessage.request(longest) == .hold(ms: 10_000))
+        expectEqual(TestPortMessage.request(longest), .hold(ms: 10_000))
         let bad = [
             #"{"op":"hold","key":"space","ms":0}"#, #"{"op":"hold","key":"space","ms":10001}"#,
             #"{"op":"hold","key":"space","ms":-5}"#, #"{"op":"hold","key":"space","ms":1.5}"#,
@@ -261,18 +264,18 @@ struct TestPortMessageTests {
     // name of 1 to 40 characters from a to z, 0 to 9 and "-". The request never names a path.
     @Test func aBenchRequestNamesAPlanChatsAndAFileName() {
         let gate = #"{"op":"bench","plan":"gate","chats":8,"name":"run-1"}"#
-        #expect(
-            TestPortMessage.request(gate)
-                == .bench(TestBench(plan: .gate, chats: 8, name: "run-1", variant: .init())))
+        expectEqual(
+            TestPortMessage.request(gate),
+            .bench(TestBench(plan: .gate, chats: 8, name: "run-1", variant: .init())))
         let short = #"{"name":"a","chats":1,"plan":"short","op":"bench"}"#
-        #expect(
-            TestPortMessage.request(short)
-                == .bench(TestBench(plan: .short, chats: 1, name: "a", variant: .init())))
+        expectEqual(
+            TestPortMessage.request(short),
+            .bench(TestBench(plan: .short, chats: 1, name: "a", variant: .init())))
         let longest = String(repeating: "z9-", count: 13) + "x"
         let line = #"{"op":"bench","plan":"gate","chats":2,"name":"\#(longest)"}"#
-        #expect(
-            TestPortMessage.request(line)
-                == .bench(TestBench(plan: .gate, chats: 2, name: longest, variant: .init())))
+        expectEqual(
+            TestPortMessage.request(line),
+            .bench(TestBench(plan: .gate, chats: 2, name: longest, variant: .init())))
         let names = [
             #""""#, #""Run""#, #""run.jsonl""#, #""../run""#, #""a/b""#, #""run 1""#,
             #""run_1""#, #""é""#, "1", "null", #""\#(longest)a""#,

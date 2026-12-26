@@ -75,12 +75,22 @@ package struct ServiceStatusPanel: View {
         let metrics = model.metrics
         Group {
             if model.isChecking {
-                ViewThatFits(in: .horizontal) {
-                    ServiceList(model: model, metrics: metrics, form: .full)
-                    ServiceList(model: model, metrics: metrics, form: .iconButton)
-                    ServiceList(model: model, metrics: metrics, form: .squareOnly)
+                VStack(alignment: .leading, spacing: metrics.points(12)) {
+                    // A few incidents can take more room than the panel has.
+                    ScrollView(.vertical) {
+                        ViewThatFits(in: .horizontal) {
+                            ServiceList(model: model, metrics: metrics, form: .full)
+                            ServiceList(model: model, metrics: metrics, form: .iconButton)
+                            ServiceList(model: model, metrics: metrics, form: .squareOnly)
+                        }
+                        .keepsShownForm(in: model)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                    }
+                    .scrollIndicators(.automatic)
+                    Text(StatusText.checked(model.checkedAt, zone: model.zone))
+                        .font(Self.font(11, metrics))
+                        .foregroundStyle(ThemeTokens.textDim.color)
                 }
-                .keepsShownForm(in: model)
             } else {
                 Text(StatusText.testHome)
                     .font(Self.font(11, metrics))
@@ -101,7 +111,7 @@ package struct ServiceStatusPanel: View {
     }
 }
 
-// The whole list in one form: the rows, then the time of the last check at the bottom.
+// The rows of all services in one form. The time of the last check stays under them.
 private struct ServiceList: View {
     let model: ServiceStatusModel
     let metrics: CanvasMetrics
@@ -112,10 +122,6 @@ private struct ServiceList: View {
             ForEach(model.services, id: \.id) { service in
                 ServiceBlock(model: model, service: service, metrics: metrics, form: form)
             }
-            Spacer(minLength: 0)
-            Text(StatusText.checked(model.checkedAt, zone: model.zone))
-                .font(ServiceStatusPanel.font(11, metrics))
-                .foregroundStyle(ThemeTokens.textDim.color)
         }
         .reportsForm(form)
     }

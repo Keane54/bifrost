@@ -28,9 +28,10 @@ package struct GitHubRepo: Codable, Sendable, Hashable {
     // Takes owner/name, github.com/owner/name or https://github.com/owner/name, with white space
     // around it, an optional trailing slash and then an optional .git, so a clone link pasted
     // with a slash on the end still names the repo rather than one called name.git. The owner is
-    // 1 to 39 ASCII letters, digits and hyphens, not starting with a hyphen, and the name is 1 to
-    // 100 ASCII letters, digits, ".", "-" and "_", but not "." or "..". Anything else, a query or
-    // another host among them, isn't a repo. Every check is on bytes, so a character from
+    // 1 to 39 ASCII letters, digits, hyphens and underscores, which the accounts a company manages
+    // have, not starting with a hyphen, and the name is 1 to 100 ASCII letters, digits, ".", "-"
+    // and "_", but not "." or "..". Anything else, a query or another host among them, isn't a
+    // repo. Every check is on bytes, so a character from
     // outside ASCII never passes.
     package static func parse(_ input: String) -> GitHubRepo? {
         var text = Substring(input.trimmed())
@@ -62,7 +63,9 @@ package struct GitHubRepo: Codable, Sendable, Hashable {
         guard ownerLength.contains(text.utf8.count), text.utf8.first != UInt8(ascii: "-") else {
             return false
         }
-        return text.utf8.allSatisfy { isLetterOrDigit($0) || $0 == UInt8(ascii: "-") }
+        return text.utf8.allSatisfy {
+            isLetterOrDigit($0) || $0 == UInt8(ascii: "-") || $0 == UInt8(ascii: "_")
+        }
     }
 
     private static func isName(_ text: Substring) -> Bool {

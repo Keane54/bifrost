@@ -13,7 +13,7 @@ private let other: SessionID = "0d5b7c2e-1f3a-4b6c-8d9e-0a1b2c3d4e5f"
 private let oneOfEachKind: [PanelID] = [
     .overview(1), .overviewSettings(2), .selectedItem, .settings, .watchlist, .chat(session),
     .showInfo(session), .eventLog, .usageHud, .serviceStatus, .reviews, .performance, .trust,
-    .answer, .dailyUpdate, .module(id: "ab", panel: "p"), .heimdall,
+    .dailyUpdate, .module(id: "ab", panel: "p"), .heimdall,
 ]
 
 private func route(_ action: WindowAction, opened: [PanelID] = []) -> FixedRoute {
@@ -32,8 +32,8 @@ struct FixedRoutingTests {
         // Heimdall's approval panel and a module's panel open in the middle too, so an approval
         // and a module show in Fixed.
         let middle: [PanelID] = [
-            .showInfo(session), .eventLog, .answer, .trust, .dailyUpdate,
-            .performance, .heimdall, .module(id: "ab", panel: "p"),
+            .showInfo(session), .eventLog, .trust, .dailyUpdate, .performance, .heimdall,
+            .module(id: "ab", panel: "p"),
         ]
         for panel in middle { expectEqual(route(.open(panel)), .openInMiddle(panel)) }
         // Settings has a window of its own.
@@ -48,6 +48,15 @@ struct FixedRoutingTests {
         for panel in oneOfEachKind {
             let inMiddle = route(.open(panel)) == .openInMiddle(panel)
             expectEqual(inMiddle, middleKinds.contains(panel.kind), "\(panel)")
+        }
+    }
+
+    // A panel that comes by itself adds its tab and changes nothing else.
+    @Test func aPanelThatComesByItselfOnlyAddsATab() {
+        for panel in oneOfEachKind {
+            let inMiddle = route(.open(panel)) == .openInMiddle(panel)
+            expectEqual(
+                route(.show(panel)), inMiddle ? .addToMiddle(panel) : .drop, "\(panel)")
         }
     }
 

@@ -25,7 +25,7 @@ struct ModuleHostPathTests {
         let link = folder.url.appending(path: "host-link").path(percentEncoded: false)
         try files.createSymbolicLink(atPath: link, withDestinationPath: host)
 
-        #expect(ModuleHostPath.usable(host) == host)
+        expectEqual(ModuleHostPath.usable(host), host)
         #expect(ModuleHostPath.usable(link) == nil)
         #expect(ModuleHostPath.usable(plain) == nil)
         #expect(ModuleHostPath.usable(folder.url.path(percentEncoded: false)) == nil)
@@ -34,7 +34,7 @@ struct ModuleHostPathTests {
         #expect(ModuleHostPath.usable("$(SRCROOT)/.build/module-host/bifrost-module-host") == nil)
         #expect(ModuleHostPath.usable("") == nil)
         #expect(ModuleHostPath.usable(nil) == nil)
-        #expect(ModuleHostPath.infoKey == "BifrostModuleHost")
+        expectEqual(ModuleHostPath.infoKey, "BifrostModuleHost")
     }
 
     // Only a Debug build takes the key from its Info.plist. A Release build gets nil without the
@@ -46,13 +46,13 @@ struct ModuleHostPathTests {
         let host = folder.url.appending(path: "module-host/bifrost-module-host")
         try makeHost(host)
         let path = host.path(percentEncoded: false)
-        #expect(ModuleHostPath.usable(path) == path)
+        expectEqual(ModuleHostPath.usable(path), path)
 
         let reads = Counter()
         #expect(ModuleHostPath.key(info: reads.read(path), debugBuild: false) == nil)
-        #expect(reads.count == 0)
-        #expect(ModuleHostPath.key(info: reads.read(path), debugBuild: true) == path)
-        #expect(reads.count == 1)
+        expectEqual(reads.count, 0)
+        expectEqual(ModuleHostPath.key(info: reads.read(path), debugBuild: true), path)
+        expectEqual(reads.count, 1)
         #expect(ModuleHostPath.key(info: nil, debugBuild: true) == nil)
         #expect(ModuleHostPath.key(info: 42, debugBuild: true) == nil)
         #expect(ModuleHostPath.key(info: [path], debugBuild: true) == nil)
@@ -68,10 +68,10 @@ struct ModuleHostPathTests {
         try makeHost(host)
         let path = host.path(percentEncoded: false)
 
-        #expect(ModuleHostPath.bundledPath == "Contents/Helpers/bifrost-module-host")
-        #expect(ModuleHostPath.host(key: nil, app: app) == path)
+        expectEqual(ModuleHostPath.bundledPath, "Contents/Helpers/bifrost-module-host")
+        expectEqual(ModuleHostPath.host(key: nil, app: app), path)
         #expect(ModuleHostPath.problem(key: nil, app: app) == nil)
-        #expect(ModuleHostPath.host(key: "", app: app) == path)
+        expectEqual(ModuleHostPath.host(key: "", app: app), path)
         #expect(ModuleHostPath.problem(key: "", app: app) == nil)
     }
 
@@ -85,7 +85,7 @@ struct ModuleHostPathTests {
         try files.createDirectory(
             at: app.appending(path: "Contents/MacOS"), withIntermediateDirectories: true)
         #expect(ModuleHostPath.host(key: nil, app: app) == nil)
-        #expect(ModuleHostPath.problem(key: nil, app: app) == .notBundled)
+        expectEqual(ModuleHostPath.problem(key: nil, app: app), .notBundled)
 
         // A host that can't run doesn't count either.
         let host = app.appending(path: ModuleHostPath.bundledPath)
@@ -93,15 +93,15 @@ struct ModuleHostPathTests {
         try files.setAttributes(
             [.posixPermissions: 0o644], ofItemAtPath: host.path(percentEncoded: false))
         #expect(ModuleHostPath.host(key: nil, app: app) == nil)
-        #expect(ModuleHostPath.problem(key: nil, app: app) == .notBundled)
+        expectEqual(ModuleHostPath.problem(key: nil, app: app), .notBundled)
 
         let missingApp = folder.url.appending(path: "Gone.app", directoryHint: .isDirectory)
-        #expect(ModuleHostPath.problem(key: nil, app: missingApp) == .notBundled)
+        expectEqual(ModuleHostPath.problem(key: nil, app: missingApp), .notBundled)
 
-        #expect(HostProblem.notBundled.text == ModulesRows.notBundledHint)
-        #expect(
-            HostProblem.notBundled.text
-                == "This copy of Bifrost is missing its module host, so download Bifrost again "
+        expectEqual(HostProblem.notBundled.text, ModulesRows.notBundledHint)
+        expectEqual(
+            HostProblem.notBundled.text,
+            "This copy of Bifrost is missing its module host, so download Bifrost again "
                 + "to use modules.")
     }
 
@@ -117,16 +117,16 @@ struct ModuleHostPathTests {
         let keyPath = key.path(percentEncoded: false)
 
         #expect(ModuleHostPath.host(key: keyPath, app: app) == nil)
-        #expect(ModuleHostPath.problem(key: keyPath, app: app) == .notBuilt)
+        expectEqual(ModuleHostPath.problem(key: keyPath, app: app), .notBuilt)
         let unfilled = "$(SRCROOT)/.build/module-host/bifrost-module-host"
         #expect(ModuleHostPath.host(key: unfilled, app: app) == nil)
-        #expect(ModuleHostPath.problem(key: unfilled, app: app) == .notBuilt)
+        expectEqual(ModuleHostPath.problem(key: unfilled, app: app), .notBuilt)
 
         try makeHost(key)
-        #expect(ModuleHostPath.host(key: keyPath, app: app) == keyPath)
+        expectEqual(ModuleHostPath.host(key: keyPath, app: app), keyPath)
         #expect(ModuleHostPath.problem(key: keyPath, app: app) == nil)
 
-        #expect(HostProblem.notBuilt.text == ModulesRows.noHostHint)
+        expectEqual(HostProblem.notBuilt.text, ModulesRows.noHostHint)
     }
 
     // A link where the host or the Helpers folder should be could point the app at a host from
@@ -146,7 +146,7 @@ struct ModuleHostPathTests {
         try files.createSymbolicLink(
             at: linkedHost.appending(path: ModuleHostPath.bundledPath), withDestinationURL: outside)
         #expect(ModuleHostPath.host(key: nil, app: linkedHost) == nil)
-        #expect(ModuleHostPath.problem(key: nil, app: linkedHost) == .notBundled)
+        expectEqual(ModuleHostPath.problem(key: nil, app: linkedHost), .notBundled)
 
         let linkedHelpers = folder.url.appending(path: "Helpers.app", directoryHint: .isDirectory)
         try files.createDirectory(
@@ -154,7 +154,7 @@ struct ModuleHostPathTests {
         try files.createSymbolicLink(
             at: linkedHelpers.appending(path: "Contents/Helpers"), withDestinationURL: elsewhere)
         #expect(ModuleHostPath.host(key: nil, app: linkedHelpers) == nil)
-        #expect(ModuleHostPath.problem(key: nil, app: linkedHelpers) == .notBundled)
+        expectEqual(ModuleHostPath.problem(key: nil, app: linkedHelpers), .notBundled)
 
         let linkedContents = folder.url.appending(path: "Contents.app", directoryHint: .isDirectory)
         let realContents = folder.url.appending(path: "real-contents", directoryHint: .isDirectory)
@@ -163,14 +163,14 @@ struct ModuleHostPathTests {
         try files.createSymbolicLink(
             at: linkedContents.appending(path: "Contents"), withDestinationURL: realContents)
         #expect(ModuleHostPath.host(key: nil, app: linkedContents) == nil)
-        #expect(ModuleHostPath.problem(key: nil, app: linkedContents) == .notBundled)
+        expectEqual(ModuleHostPath.problem(key: nil, app: linkedContents), .notBundled)
 
         let folderHost = folder.url.appending(path: "Folder.app", directoryHint: .isDirectory)
         try files.createDirectory(
             at: folderHost.appending(path: ModuleHostPath.bundledPath, directoryHint: .isDirectory),
             withIntermediateDirectories: true)
         #expect(ModuleHostPath.host(key: nil, app: folderHost) == nil)
-        #expect(ModuleHostPath.problem(key: nil, app: folderHost) == .notBundled)
+        expectEqual(ModuleHostPath.problem(key: nil, app: folderHost), .notBundled)
     }
 
     // Counts how often the key's value is read, so a test can tell a Release build never reads it.

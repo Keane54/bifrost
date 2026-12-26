@@ -125,17 +125,17 @@ let folderCases: [FolderCase] = [
 @Suite("Publication record", .testTimeLimit)
 struct PublicationRecordTests {
     @Test func theWritersRecordReads() {
-        #expect(
-            parse(record())
-                == .success(
-                    PublicationRecord(
-                        codeSha256: hash(code), manifestSha256: hash(manifest),
-                        sampleSha256: hash(sample))))
-        #expect(
-            parse(record(sample: nil))
-                == .success(
-                    PublicationRecord(
-                        codeSha256: hash(code), manifestSha256: hash(manifest), sampleSha256: nil)))
+        expectEqual(
+            parse(record()),
+            .success(
+                PublicationRecord(
+                    codeSha256: hash(code), manifestSha256: hash(manifest),
+                    sampleSha256: hash(sample))))
+        expectEqual(
+            parse(record(sample: nil)),
+            .success(
+                PublicationRecord(
+                    codeSha256: hash(code), manifestSha256: hash(manifest), sampleSha256: nil)))
         // JSON has one number type, so 1.0 is format 1, and the writer's own layout reads too.
         #expect((try? parse(record(format: "1.0")).get()) != nil)
         let pretty = "{\n  \"format\": 1,\n  \"files\": {\n    \"module.js\": \"\(hash(code))\",\n"
@@ -170,7 +170,7 @@ struct PublicationRecordTests {
         ("too big", String(repeating: " ", count: PublicationRecord.maxBytes + 1), .malformed),
     ])
     func aRecordBifrostCantUse(_ name: String, _ text: String, _ state: PublicationState) {
-        #expect(parse(text) == .failure(state), "\(name)")
+        expectEqual(parse(text), .failure(state), "\(name)")
     }
 
     // A later SDK can add to a record within format 1, up to 16 KiB and 8 levels, and this Bifrost
@@ -180,16 +180,16 @@ struct PublicationRecordTests {
         let parent = try TemporaryFolder()
         defer { parent.remove() }
         let folder = try folder(in: parent, record: text)
-        #expect(await state(of: folder) == .complete, "\(name)")
+        await expectEqual(state(of: folder), .complete, "\(name)")
         try Data("globalThis.ready = 2;\n".utf8).write(
             to: folder.appending(path: ModuleFolder.codeName))
-        #expect(await state(of: folder) == .incomplete, "\(name)")
+        await expectEqual(state(of: folder), .incomplete, "\(name)")
     }
 
     @Test func aRecordPastTheNewLimitsIsMalformed() {
         let deep = String(record().dropLast()) + #","more":[[[[[[[[1]]]]]]]]}"#
-        #expect(parse(deep) == .failure(.malformed))
-        #expect(PublicationRecord.maxBytes == 16_384)
+        expectEqual(parse(deep), .failure(.malformed))
+        expectEqual(PublicationRecord.maxBytes, 16_384)
     }
 
     @Test(arguments: folderCases)
@@ -200,7 +200,7 @@ struct PublicationRecordTests {
             in: parent, record: given.record, marker: given.marker, files: given.files)
         // The empty folder with only the marker has nothing to load, but it's still unfinished
         // rather than a legacy folder with no manifest.
-        #expect(await state(of: folder) == given.state)
+        await expectEqual(state(of: folder), given.state)
     }
 
     // A complete publication's files are the build, checked as a Load checks them, with the
@@ -212,15 +212,15 @@ struct PublicationRecordTests {
         let read = try await DevFolder.read(complete, limits: .standard, inventory: .current).get()
         let build = try #require(read.build)
         #expect(build.verified)
-        #expect(build.files.codeSha256 == hash(code))
-        #expect(build.sampleSha256 == hash(sample))
-        #expect(build.module.sampleSha256 == hash(sample))
+        expectEqual(build.files.codeSha256, hash(code))
+        expectEqual(build.sampleSha256, hash(sample))
+        expectEqual(build.module.sampleSha256, hash(sample))
         try FileManager.default.removeItem(
             at: complete.appending(path: PublicationRecord.fileName))
         let legacy = try await DevFolder.read(complete, limits: .standard, inventory: .current)
             .get()
-        #expect(legacy.state == .legacy)
-        #expect(legacy.build?.verified == false)
+        expectEqual(legacy.state, .legacy)
+        expectEqual(legacy.build?.verified, false)
     }
 
     // A legacy folder is refused for what it always was, and a complete one whose manifest
@@ -230,21 +230,21 @@ struct PublicationRecordTests {
         let parent = try TemporaryFolder()
         defer { parent.remove() }
         let noManifest = try folder(in: parent, files: [ModuleFolder.manifestName: nil])
-        #expect(
-            await DevFolder.read(noManifest, limits: .standard, inventory: .current).map(\.state)
-                == .failure(.noManifest))
+        await expectEqual(
+            DevFolder.read(noManifest, limits: .standard, inventory: .current).map(\.state),
+            .failure(.noManifest))
         try FileManager.default.removeItem(at: noManifest)
 
         let badManifest = "{"
         let complete = try folder(
             in: parent, record: record(manifest: hash(badManifest)),
             files: [ModuleFolder.manifestName: badManifest])
-        #expect(
-            await DevFolder.read(complete, limits: .standard, inventory: .current).map(\.state)
-                == .failure(.manifest(.notJSON)))
+        await expectEqual(
+            DevFolder.read(complete, limits: .standard, inventory: .current).map(\.state),
+            .failure(.manifest(.notJSON)))
         try Data().write(to: complete.appending(path: PublicationRecord.markerName))
         try Data("x".utf8).write(to: complete.appending(path: ModuleFolder.codeName))
-        #expect(await state(of: complete) == .incomplete)
+        await expectEqual(state(of: complete), .incomplete)
     }
 
     // A file the record names that's over Bifrost's cap can't be hashed, but the writer only ever
@@ -256,14 +256,14 @@ struct PublicationRecordTests {
         let big = "x" + String(repeating: " ", count: ModuleLimits.standard.codeBytes)
         let over = try folder(
             in: parent, record: record(code: hash(big)), files: [ModuleFolder.codeName: big])
-        #expect(
-            await DevFolder.read(over, limits: .standard, inventory: .current).map(\.state)
-                == .failure(.codeTooLarge))
+        await expectEqual(
+            DevFolder.read(over, limits: .standard, inventory: .current).map(\.state),
+            .failure(.codeTooLarge))
         try Data().write(to: over.appending(path: PublicationRecord.markerName))
-        #expect(await state(of: over) == .incomplete)
+        await expectEqual(state(of: over), .incomplete)
         try FileManager.default.removeItem(at: over.appending(path: PublicationRecord.markerName))
         try Data("{}".utf8).write(to: over.appending(path: ModuleFolder.manifestName))
-        #expect(await state(of: over) == .incomplete)
+        await expectEqual(state(of: over), .incomplete)
     }
 
     // The record and the marker are read through the folder's own open, never through a link: a
@@ -276,11 +276,11 @@ struct PublicationRecordTests {
         let linked = try folder(in: parent)
         try FileManager.default.createSymbolicLink(
             at: linked.appending(path: PublicationRecord.fileName), withDestinationURL: outside)
-        #expect(await state(of: linked) == .malformed)
+        await expectEqual(state(of: linked), .malformed)
         try FileManager.default.removeItem(at: linked.appending(path: PublicationRecord.fileName))
         try FileManager.default.createSymbolicLink(
             at: linked.appending(path: PublicationRecord.markerName), withDestinationURL: outside)
-        #expect(await state(of: linked) == .incomplete)
+        await expectEqual(state(of: linked), .incomplete)
     }
 
     // DevFolder.load, which the tests and the old-client runs use, refuses a folder with no whole
@@ -289,8 +289,8 @@ struct PublicationRecordTests {
         let parent = try TemporaryFolder()
         defer { parent.remove() }
         let marked = try folder(in: parent, marker: true)
-        #expect(
-            await DevFolder.load(marked, limits: .standard, inventory: .current)
-                == .failure(.publication(.incomplete)))
+        await expectEqual(
+            DevFolder.load(marked, limits: .standard, inventory: .current),
+            .failure(.publication(.incomplete)))
     }
 }

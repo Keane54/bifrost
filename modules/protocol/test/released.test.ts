@@ -15,7 +15,7 @@ import { loadSpecs, SpecError } from '../src/check.ts'
 import type { Lock } from '../src/lock.ts'
 import { readLock } from '../src/lock.ts'
 import { planLock, summaryLines } from '../src/plan.ts'
-import { nothingReleased, releasedByTags } from '../src/released.ts'
+import { loadSnapshots, nothingReleased, releasedByTags } from '../src/released.ts'
 import { ReleaseError, releaseCheck } from '../src/releases.ts'
 import type { RunResult } from '../src/run.ts'
 import { run } from '../src/run.ts'
@@ -55,6 +55,16 @@ const without = (call: string) => (spec: Loose) => {
   spec.examples = spec.examples.filter((each: { call: string }) => each.call !== call)
   for (const sample of Object.values<Loose>(spec.samples)) delete sample[call]
 }
+
+// Finder leaves one in a folder somebody has opened, and it isn't a snapshot nobody recorded.
+test('aFileOfFindersIsNoSnapshot', () => {
+  const protocol = ownFolder('snapshots-')
+  const folder = join(protocol, 'released', 'core')
+  mkdirSync(folder, { recursive: true })
+  for (const at of [folder, dirname(folder)]) writeFileSync(join(at, '.DS_Store'), '')
+  writeFileSync(join(folder, '1.json'), '{}')
+  assert.deepEqual([...loadSnapshots(protocol)], [['core/1.json', '{}']])
+})
 
 const reviewOf = (result: RunResult, name: string) =>
   result.plan.find(entry => entry.name === name)?.review

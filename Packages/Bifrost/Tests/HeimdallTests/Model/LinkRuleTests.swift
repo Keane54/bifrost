@@ -1,4 +1,5 @@
 import BifrostModuleHostCore
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -27,7 +28,7 @@ struct LinkRuleTests {
     // escapes.
     @Test func eachBadLinkIsRefused() throws {
         let long = "https://example.com/" + String(repeating: "a", count: 2_029)
-        #expect(long.utf16.count == 2_049)
+        expectEqual(long.utf16.count, 2_049)
         let longest = String(long.dropLast())
         for bad in [
             "http://example.com/", "https://user:pw@example.com/",
@@ -45,14 +46,14 @@ struct LinkRuleTests {
             #expect(LinkRule.web(bad) == nil, "\(bad)")
         }
         let taken = "https://example.com:443/a?b=c#d"
-        #expect(try url(taken).absoluteString == taken)
+        try expectEqual(url(taken).absoluteString, taken)
         let escaped = "https://example.com/a%2Fb?q=%E2%9C%93#top"
-        #expect(try url(escaped).absoluteString == escaped)
-        #expect(try url(longest).absoluteString == longest)
+        try expectEqual(url(escaped).absoluteString, escaped)
+        try expectEqual(url(longest).absoluteString, longest)
         // An xn-- name is taken, and its host stays as it's written.
         let idna = try url("https://xn--bcher-kva.example/")
-        #expect(LinkRule.host(of: idna) == "xn--bcher-kva.example")
-        #expect(LinkRule.maxUnits == 2_048)
+        expectEqual(LinkRule.host(of: idna), "xn--bcher-kva.example")
+        expectEqual(LinkRule.maxUnits, 2_048)
     }
 
     // A link to a host the module may open opens straight away, a plain name only itself and a
@@ -63,7 +64,7 @@ struct LinkRuleTests {
             "https://example.com/a", "https://docs.example.org/b?c=d", "https://a.b.example.org/",
         ] {
             let decision = LinkRule.decide(try url(text), allowed: allowed, secrets: [])
-            #expect(decision == .open, "\(text)")
+            expectEqual(decision, .open, "\(text)")
         }
     }
 
@@ -77,11 +78,11 @@ struct LinkRuleTests {
             "https://example.com.evil.test/", "https://other.test/",
         ] {
             let decision = LinkRule.decide(try url(text), allowed: allowed, secrets: [])
-            #expect(decision == .ask, "\(text)")
+            expectEqual(decision, .ask, "\(text)")
         }
         let link = try url("https://example.com/")
-        #expect(LinkRule.decide(link, allowed: [], secrets: []) == .ask)
-        #expect(LinkRule.decide(link, allowed: nil, secrets: []) == .ask)
+        expectEqual(LinkRule.decide(link, allowed: [], secrets: []), .ask)
+        expectEqual(LinkRule.decide(link, allowed: nil, secrets: []), .ask)
     }
 
     // A link holding a token of a known form, or one of Bifrost's own secrets, is refused even
@@ -99,20 +100,20 @@ struct LinkRuleTests {
             "https://example.com/%67hp%5F" + githubToken.dropFirst(4),
             "https://example.com/\(slackToken)/view", "https://example.com/#k=\(own)",
         ] {
-            #expect(
-                LinkRule.decide(try url(text), allowed: allowed, secrets: [own]) == .refused,
+            expectEqual(
+                LinkRule.decide(try url(text), allowed: allowed, secrets: [own]), .refused,
                 "\(text)")
         }
         // A token can sit in the host too, as a label of a host the module may open.
         let inHost = try url("https://xox" + "b-1234567890-abcdefghij.example.com/")
-        #expect(LinkRule.decide(inHost, allowed: ["*.example.com"], secrets: []) == .refused)
+        expectEqual(LinkRule.decide(inHost, allowed: ["*.example.com"], secrets: []), .refused)
         let fourRounds = "https://example.com/?t=" + githubToken.replacing("_", with: "%2525255F")
-        #expect(LinkRule.decide(try url(fourRounds), allowed: allowed, secrets: [own]) == .open)
+        expectEqual(LinkRule.decide(try url(fourRounds), allowed: allowed, secrets: [own]), .open)
         // A stray % doesn't stop the rest decoding.
         #expect(LinkRule.holdsSecret("https://example.com/%zz?t=\(encoded)", secrets: []))
         // A secret too short to be one, and an ordinary link, open.
         let plain = try url("https://example.com/?page=2&q=bifrost")
-        #expect(LinkRule.decide(plain, allowed: allowed, secrets: ["page", own]) == .open)
+        expectEqual(LinkRule.decide(plain, allowed: allowed, secrets: ["page", own]), .open)
     }
 
     // A link to a Slack message is built from the workspace's own address and the message's ids,
@@ -122,15 +123,15 @@ struct LinkRuleTests {
         let team = "https://example-team.slack.com/"
         let message = LinkRule.slackURL(
             teamURL: team, channel: "C0123ABCD", ts: "1733740000.000100", thread: nil)
-        #expect(
-            message?.absoluteString
-                == "https://example-team.slack.com/archives/C0123ABCD/p1733740000000100")
+        expectEqual(
+            message?.absoluteString,
+            "https://example-team.slack.com/archives/C0123ABCD/p1733740000000100")
         let reply = LinkRule.slackURL(
             teamURL: team, channel: "C0123ABCD", ts: "1733740100.000200",
             thread: "1733740000.000100")
-        #expect(
-            reply?.absoluteString
-                == "https://example-team.slack.com/archives/C0123ABCD/p1733740100000200"
+        expectEqual(
+            reply?.absoluteString,
+            "https://example-team.slack.com/archives/C0123ABCD/p1733740100000200"
                 + "?thread_ts=1733740000.000100&cid=C0123ABCD")
         for bad in [
             "http://example-team.slack.com/", "https://evilslack.com/",
@@ -158,17 +159,17 @@ struct LinkRuleTests {
         let ref: [String: WireValue] = [
             "channel": .string("C0123ABCD"), "ts": .string("1733740000.000100"),
         ]
-        #expect(
-            SourceLinkTarget.slackRef(.object(ref))
-                == .slack(channel: "C0123ABCD", ts: "1733740000.000100", thread: nil))
-        #expect(
-            SourceLinkTarget.slackRef(.object(ref.merging(["thread": .null]) { $1 }))
-                == .slack(channel: "C0123ABCD", ts: "1733740000.000100", thread: nil))
-        #expect(
+        expectEqual(
+            SourceLinkTarget.slackRef(.object(ref)),
+            .slack(channel: "C0123ABCD", ts: "1733740000.000100", thread: nil))
+        expectEqual(
+            SourceLinkTarget.slackRef(.object(ref.merging(["thread": .null]) { $1 })),
+            .slack(channel: "C0123ABCD", ts: "1733740000.000100", thread: nil))
+        expectEqual(
             SourceLinkTarget.slackRef(
-                .object(ref.merging(["thread": .string("1733739000.000001")]) { $1 }))
-                == .slack(
-                    channel: "C0123ABCD", ts: "1733740000.000100", thread: "1733739000.000001"))
+                .object(ref.merging(["thread": .string("1733739000.000001")]) { $1 })),
+            .slack(
+                channel: "C0123ABCD", ts: "1733740000.000100", thread: "1733739000.000001"))
         for bad: [String: WireValue] in [
             ref.merging(["team": .string("T0123ABCD")]) { $1 }, ["channel": .string("C0123ABCD")],
             ref.merging(["channel": .string("general")]) { $1 },

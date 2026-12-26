@@ -1,4 +1,5 @@
 import BifrostSessions
+import BifrostTestSupport
 import Testing
 
 // The form of a slash command that the settings and the dialog history keep. The texts of the
@@ -7,10 +8,10 @@ import Testing
 @Suite("slash command")
 struct SlashCommandTests {
     @Test func aCommandIsTrimmedAndKept() throws {
-        #expect(try SlashCommand.clean("  /compact  ") == "/compact")
-        #expect(try SlashCommand.clean("/a b") == "/a b")
+        try expectEqual(SlashCommand.clean("  /compact  "), "/compact")
+        try expectEqual(SlashCommand.clean("/a b"), "/a b")
         let longest = "/" + String(repeating: "😀", count: SlashCommand.maxLength - 1)
-        #expect(try SlashCommand.clean(longest) == longest)
+        try expectEqual(SlashCommand.clean(longest), longest)
     }
 
     @Test(
@@ -26,7 +27,7 @@ struct SlashCommandTests {
     }
 
     @Test func aCommandOfMoreThan200CharactersIsRefused() {
-        #expect(SlashCommand.maxLength == 200)
+        expectEqual(SlashCommand.maxLength, 200)
         let text = "/" + String(repeating: "😀", count: SlashCommand.maxLength)
         #expect(throws: SlashCommand.Refusal.tooLong) { try SlashCommand.clean(text) }
     }

@@ -53,8 +53,8 @@ import Observation
 // 6. Make the Live details control, with the server on the shared socket of the shared home, and
 //    the skills control, and start the two in the same turn of the main actor, Live details
 //    first. Each start runs as a task in the lock of the plugin changes, in the order of the
-//    calls: the clean-up of the old hook data and the start rule of Live details (LiveControl),
-//    then the start rule of the skills (SkillsControl). The registry does not wait for them. Each
+//    calls: the start rule of Live details (LiveControl), then the start rule of the skills
+//    (SkillsControl). The registry does not wait for them. Each
 //    batch of lines of the mod goes to the registry.
 // 7. Start the registry.
 @MainActor
@@ -71,6 +71,9 @@ public final class AppServices {
     // True once the services stopped with no settings store. start() doesn't begin to open one
     // after stop(), so whatever waits for the settings can stop waiting.
     package private(set) var settingsWontOpen = false
+    // True once the start has looked for claude, whether it found it or not, or the services
+    // stopped. What needs gh waits for it.
+    private var lookedForClaude = false
     package private(set) var registry: RegistryService?
     // The session commands (New session, Stop, Resume, Resume all, Delete and Take control), on
     // the registry, after start() found claude.
@@ -110,6 +113,8 @@ public final class AppServices {
     // The skills folder of the app that the skills control copies to the shared skills folder.
     // With no claude, Skills in Settings still lists its skills.
     package let skillsSource: URL
+    // The steps of each save of the stores that this type opens.
+    private let saveSteps: WriteSteps
     // The report of the one-time import of this start, after the import. nil when no import ran:
     // the plan has no Electron folder, the marker exists, or the check of the marker failed. The
     // debug test port shows it.
@@ -166,6 +171,9 @@ public final class AppServices {
     // The clock of the services. The shell gives it to the chats, to the session input and to
     // the Overviews.
     package let clock: any Clock<Duration>
+    // The same while the Mac is awake. The time limits of an agent's work go by it, as a program
+    // does nothing while the Mac sleeps.
+    package let awakeClock: any Clock<Duration>
     // The wall time of the services. The shell gives it to the Overviews for the age texts.
     package let now: @Sendable () -> Date
     private static let logger = Logger(bifrost: "services")
@@ -200,6 +208,19 @@ public final class AppServices {
         claude.map { Self.gh($0, runner: runner, in: folder) }
     }
 
+    // The same once the start has looked for claude. What's new reads its notes before that, and
+    // would otherwise miss gh at every start.
+    private func ghAfterSearch(in folder: URL) async -> GHCommand? {
+        await claudeSearch()
+        return gh(in: folder)
+    }
+
+    // Ends once the start has looked for claude, whether it found it or not.
+    package func claudeSearch() async {
+        let looked = Observations { self.lookedForClaude }
+        for await done in looked where done { break }
+    }
+
     private static func gh(
         _ claude: ClaudeRunner, runner: any CommandRunner, in folder: URL
     ) -> GHCommand {
@@ -222,6 +243,7 @@ public final class AppServices {
             : nil
         self.init(
             plan: plan, home: home, environment: environment, runner: runner, clock: clock,
+            awakeClock: SuspendingClock(),
             notifier: appNotifier(testHome: plan.recordsNotifications) { SystemNotifier() },
             poller: poller, statusFetcher: plan.checksServiceStatus ? SessionStatusFetcher() : nil,
             releaseNotes: ReleaseNotesService.source(
@@ -237,12 +259,14 @@ public final class AppServices {
     // reads the Keychain or reaches the network. modSource and skillsSource are the mod folder
     // and the skills folder of the app bundle; a test gives the folders of the repo. health is the
     // health reporter of the app and its stream: a poller that the caller makes reports to it.
+    // saveSteps are the steps of each save of the stores opened here, so a test can slow one down.
     package init(
         plan: StartPlan, home: URL, environment: [String: String],
         runner: any CommandRunner = ProcessRunner(),
         processes: any ProcessInspector = SystemProcessInspector(),
         ptySpawner: any PTYSpawner = SystemPTYSpawner(),
         clock: any Clock<Duration> = ContinuousClock(),
+        awakeClock: (any Clock<Duration>)? = nil,
         speechEngine: (StartPlan) -> any SpeechEngine = AppServices.speechEngine(for:),
         now: @escaping @Sendable () -> Date = Date.init,
         notifier: any Notifier = RecordingNotifier(), poller: AccountPoller? = nil,
@@ -250,7 +274,8 @@ public final class AppServices {
         modSource: URL = AppServices.bundledFolder("live-mod"),
         skillsSource: URL = AppServices.bundledFolder("bifrost-skills"),
         health: (reporter: HealthReporter, events: AsyncStream<HealthEvent>) =
-            HealthReporter.make()
+            HealthReporter.make(),
+        saveSteps: WriteSteps = .system
     ) {
         self.plan = plan
         self.home = home
@@ -279,6 +304,7 @@ public final class AppServices {
         self.processes = processes
         self.ptySpawner = ptySpawner
         self.clock = clock
+        self.awakeClock = awakeClock ?? clock
         self.now = now
         sessionSizes = SessionSizeReader(inspector: processes)
         dictation = DictationService(engine: speechEngine(plan), clock: clock)
@@ -301,6 +327,14 @@ public final class AppServices {
         performancePlan = PerformancePlan(plan)
         self.modSource = modSource
         self.skillsSource = skillsSource
+        self.saveSteps = saveSteps
+        // A test home reads its release notes from a file and nowhere else.
+        if plan.releasesFile == nil {
+            self.releaseNotes?.source.readThroughGH { @MainActor [weak self] in
+                guard let self else { return nil }
+                return await self.ghAfterSearch(in: self.supportFolder)
+            }
+        }
     }
 
     // The Releases page of the project on GitHub, from the Info.plist key BifrostReleasesURL (the
@@ -345,16 +379,18 @@ public final class AppServices {
     // save.
     public func openUIStores() async {
         await importElectronData()
-        await eventLog.open(plan.healthLogFolder)
+        await eventLog.open(plan.healthLogFolder, steps: saveSteps)
         if uiState == nil {
-            uiState = await UIStateStore.open(file: plan.uiStateFile, clock: clock, log: storeLog)
+            uiState = await UIStateStore.open(
+                file: plan.uiStateFile, clock: clock, log: storeLog, steps: saveSteps)
         }
         if windowState == nil {
-            windowState = await WindowStateStore.open(file: plan.windowStateFile, log: storeLog)
+            windowState = await WindowStateStore.open(
+                file: plan.windowStateFile, log: storeLog, steps: saveSteps)
         }
         if unsentText == nil {
             unsentText = await UnsentTextStore.open(
-                file: plan.unsentTextFile, clock: clock, log: storeLog)
+                file: plan.unsentTextFile, clock: clock, log: storeLog, steps: saveSteps)
         }
     }
 
@@ -367,7 +403,7 @@ public final class AppServices {
     // Start the services. A second call does nothing. After stop(), nothing more starts, also
     // when the call waits for a step. loginItem is the login item of a release app, or nil when
     // the app must not have one (LoginItemRule). effects runs the effects of a settings change
-    // that reach the app target: the menu, the zoom and the updates.
+    // that reach the app target: the menu and the updates.
     public func start(
         loginItem: (any LoginItemService)? = nil,
         effects: @escaping @MainActor (SettingsEffect) -> Void = { _ in }
@@ -380,7 +416,8 @@ public final class AppServices {
         // openUIStores() first.
         await importElectronData()
         guard phase == .starting else { return }
-        let settings = await SettingsStore.open(file: plan.settingsFile, log: storeLog)
+        let settings = await SettingsStore.open(
+            file: plan.settingsFile, log: storeLog, steps: saveSteps)
         self.settings = settings
         if let loginItem { await Self.takeLoginState(of: loginItem, into: settings) }
         guard phase == .starting else { return }
@@ -394,7 +431,8 @@ public final class AppServices {
         guard phase == .starting else { return }
         if settings.settings.accountUsage { poller?.start() }
         serviceStatus?.start()
-        let store = await Self.openStore(plan.registryFile.path, log: storeLog)
+        let store = await Self.openStore(
+            plan.registryFile.path, log: storeLog, steps: saveSteps)
         guard phase == .starting else { return }
         let claude = await findClaude()
         guard phase == .starting else { return }
@@ -404,6 +442,7 @@ public final class AppServices {
                 settings: settings, store: store.store, saver: store.saver)
             eventLog.record(Self.claudeMissing)
             sessions.claudeMissing()
+            lookedForClaude = true
             return
         }
         startSessions(claude, Opened(settings: settings, store: store.store, saver: store.saver))
@@ -454,6 +493,8 @@ public final class AppServices {
     private func startSessions(_ claude: ClaudeRunner, _ opened: Opened) {
         let settings = opened.settings
         self.claude = claude
+        vimMode.read(claudeFiles)
+        lookedForClaude = true
         eventLog.worked(Self.claudeMissing.task)
         ptys = PTYManager(claude: claude, spawner: ptySpawner)
 
@@ -514,6 +555,7 @@ public final class AppServices {
     // each job and refuses each later command, and sends nothing to a claude rm that runs.
     public func stop() {
         phase = .stopped
+        lookedForClaude = true
         search?.cancel()
         if settings == nil { settingsWontOpen = true }
         // The microphone closes at a quit.
@@ -605,7 +647,7 @@ public final class AppServices {
                 LogRecord(
                     task, result == .failed ? .warning : .info, fault: .outside, text,
                     why: problem?.message,
-                    next: problem == nil ? "Bifrost tries again by itself." : nil,
+                    next: problem == nil ? LogRecord.retrying : nil,
                     setting: problem == .notAllowed ? GeneralRow.accountUsage.rawValue : nil))
         case .liveStart(nil): eventLog.worked(RecordingLiveLog.live)
         case .liveStart(let reason?): eventLog.record(RecordingLiveLog.notStarted(reason))
@@ -634,12 +676,15 @@ public final class AppServices {
     // registry (after step 5) and the account values of the poller.
     private func startUsageAlerts(_ settings: SettingsStore) async {
         let store = await UsageAlertStore.open(
-            file: plan.usageAlertsFile, now: now(), log: storeLog)
+            file: plan.usageAlertsFile, now: now(), log: storeLog, steps: saveSteps)
         guard phase == .starting else { return }
         let monitor = UsageAlertMonitor(
             store: store, home: plan.sharedHome, enabled: { settings.settings.notifications },
-            notify: { [weak self] in self?.notifyUsage($0) }, now: now,
-            limitReached: { [weak self] in self?.poller?.limitReached(resetsAt: $0) })
+            notify: { [weak self] in self?.notifyUsage($0, onRefused: $1) }, now: now,
+            limitReached: { [weak self] in self?.poller?.limitReached(resetsAt: $0) },
+            readFlag: { [weak self] home in
+                await ClaudeJSON.extraUsageFlag(home: self?.claudeFiles.jsonFolder ?? home)
+            })
         monitor.follow(
             session: { [weak self] in self?.registry?.usage },
             account: { [weak self] in self?.poller?.value })
@@ -648,11 +693,14 @@ public final class AppServices {
 
     // A usage notification goes straight to the notifier: unlike a box alert, it shows also
     // while the window has the focus. A click shows the window and opens the Usage HUD.
-    private func notifyUsage(_ note: AlertNote) {
+    private func notifyUsage(_ note: AlertNote, onRefused: @escaping @MainActor () -> Void) {
         notifier.show(
             note,
             onClick: { [weak self] _ in self?.onUsageClick() },
-            onFailed: { [weak self] in self?.notificationRefused() })
+            onFailed: { [weak self] in
+                self?.notificationRefused()
+                onRefused()
+            })
     }
 
     // Step 1: the real state of the login item wins over the file. The user can change the login
@@ -673,8 +721,8 @@ public final class AppServices {
 
     // Step 1: run the effects of each change of the settings, in the order of SettingsEffects.
     // The settings of now are the first old value, so the open runs no effect. The services
-    // change the login item, and effects gets the menu, the zoom and the updates. A failed effect
-    // does not stop the effects after it. stop() ends the observation.
+    // change the login item, and effects gets the menu and the updates. A failed effect does not
+    // stop the effects after it. stop() ends the observation.
     private func followEffects(
         of settings: SettingsStore, loginItem: (any LoginItemService)?,
         effects: @escaping @MainActor (SettingsEffect) -> Void
@@ -686,8 +734,10 @@ public final class AppServices {
                 var old = first
                 for await new in changes {
                     guard !Task.isCancelled, let self else { return }
-                    // The settings only change once they're saved.
-                    eventLog.worked(RecordingStoreLog.saving(SettingsStore.what))
+                    // The settings only change once they're saved, unless saving is off.
+                    if !settings.savesOff {
+                        eventLog.worked(RecordingStoreLog.saving(SettingsStore.what))
+                    }
                     for effect in SettingsEffects.effects(old, new) {
                         runEffect(effect, loginItem: loginItem, effects: effects)
                     }
@@ -722,14 +772,11 @@ public final class AppServices {
                         next: "Look at Login Items in System Settings.",
                         setting: GeneralRow.startAtLogin.rawValue, detail: reason))
             }
-        case .menu, .zoom, .updates:
+        case .menu, .updates:
             effects(effect)
         // The poller polls at once when the setting turns on. Off clears its values.
         case .accountUsage(let on):
             if on { poller?.start() } else { poller?.stop() }
-        case .reviews, .reviewsView, .reviewsPoll, .reviewsAutoFix:
-            // Reviews follows its settings itself (ReviewsParts), so these effects do nothing.
-            break
         }
     }
 
@@ -765,7 +812,7 @@ public final class AppServices {
                 SessionParts(
                     claude: claude, registry: registry, actions: $0, skills: skillsSource,
                     userHome: plan.realHome,
-                    testPrefix: plan.reviewsRemotes != nil)
+                    testPrefix: plan.reviewsRemotes != nil, awake: awakeClock)
             }
         }
         return ReviewsParts(
@@ -779,12 +826,13 @@ public final class AppServices {
             repos: makeRepoStore(claude, layout: layout), readsOnly: plan.readsOnly,
             isTrial: plan.trial != nil, ptys: ptys,
             // With no home for the trust read, nothing gets cloned ahead of you opening it.
-            trustHome: plan.readsOnly ? nil : plan.sharedHome,
+            trustHome: plan.readsOnly ? nil : claudeFiles.jsonFolder,
             sessions: sessions, closed: { [weak self] in self?.onReviewsClose() },
             eventLine: { [weak self] in self?.eventLog.line($0, from: .github) },
             records: eventLog.writer,
             board: BoardTickets(
-                runner: TicketJobRunner(claude: claude, layout: dailyLayout, clock: clock),
+                runner: TicketJobRunner(
+                    claude: claude, layout: dailyLayout, clock: awakeClock),
                 settings: { settings.settings.dailyUpdate ?? .defaults },
                 log: eventLog.writer))
     }
@@ -833,16 +881,17 @@ public final class AppServices {
             }, clock: clock, log: log)
     }
 
-    // <shared home>/.claude/projects: the projects folder of Claude Code, with the transcripts.
-    // The session commands and Hand over only read it.
-    package var claudeProjects: URL {
-        plan.sharedHome.appendingPathComponent(".claude", isDirectory: true)
-            .appendingPathComponent("projects", isDirectory: true)
+    // Where the claude that Bifrost runs keeps its files. A test home has them in the test home,
+    // whatever the environment of the test says.
+    package var claudeFiles: ClaudeFiles {
+        ClaudeFiles(
+            home: plan.sharedHome,
+            environment: plan.pluginHome == nil ? claude?.environment ?? [:] : [:])
     }
 
     // Step 5: the session commands on the registry. git gets the env of the claude runs, so it is
     // the git of the login PATH, and it runs in no folder at or below a skip root. The commands
-    // only read the projects folder of Claude Code (claudeProjects). The signals are the real
+    // only read the projects folder of Claude Code (claudeFiles). The signals are the real
     // signals: only Take control sends one, after its checks.
     private func makeActions(
         _ claude: ClaudeRunner, on registry: RegistryService
@@ -857,7 +906,7 @@ public final class AppServices {
             signals: SystemSignals(),
             worktrees: WorktreeChecker(
                 runner: runner, environment: environment, skipRoots: skipRoots, clock: clock),
-            projects: claudeProjects, clock: clock,
+            projects: claudeFiles.projects, clock: clock,
             log: RecordingSessionsLog(log: eventLog.writer))
     }
 
@@ -880,7 +929,7 @@ public final class AppServices {
                     onEvents: { registry.pushLive($0) })
             },
             registry: registry, modSource: modSource, lock: pluginLock,
-            forceListen: plan.forceListen, log: RecordingLiveLog(log: eventLog.writer), now: now,
+            forceListen: plan.forceListen, log: RecordingLiveLog(log: eventLog.writer),
             health: health)
     }
 
@@ -914,6 +963,7 @@ public final class AppServices {
     // the env of the lookup, so each claude run gets the child env of that env.
     private func findClaude() async -> ClaudeRunner? {
         let noClaude = plan.readsOnly ? "claude" : nil
+        let environment = ChildEnvironment.ofApp(environment)
         switch plan.claude {
         case .environmentPath:
             let path = ClaudeLocator.findOnPath("claude", path: environment["PATH"])
@@ -925,7 +975,11 @@ public final class AppServices {
             // so the lookup does not read the env of the process.
             let login = await LoginShell.load(
                 runner: runner, shell: environment["SHELL"] ?? "/bin/zsh", fallback: environment,
-                home: home)
+                home: home, pauses: LoginShell.pauses, clock: clock,
+                goesOn: {
+                    eventLog.record(LoginShell.retrying)
+                    return phase == .starting
+                })
             if let end = login.failure {
                 eventLog.record(LoginShell.record(end))
             } else {
@@ -939,9 +993,9 @@ public final class AppServices {
 
     // Open registry.json. The read and the parse run off the main actor.
     @concurrent private static func openStore(
-        _ path: String, log: HealthStoreLog
+        _ path: String, log: HealthStoreLog, steps: WriteSteps
     ) async -> (store: RegistryStore, saver: StoreSaver) {
-        StoreFile.open(path: path, log: log)
+        StoreFile.open(path: path, log: log, steps: steps)
     }
 }
 

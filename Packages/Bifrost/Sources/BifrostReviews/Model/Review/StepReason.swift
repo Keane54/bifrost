@@ -18,6 +18,10 @@ package struct StepReason: Sendable, Equatable {
     // True when the words are Claude Code's own and not Bifrost's.
     package let isQuoted: Bool
 
+    // GitHub couldn't be reached or git was too slow, so the same step can work a while later with
+    // nobody doing anything. A reason that Bifrost doesn't know isn't one of those.
+    package var passes: Bool { words != nil && next == .again && !isQuoted }
+
     // words: nil looks for them in the reason itself.
     package init(_ reason: String, words: String? = nil) {
         self.init(reason, words: words, next: Self.known(reason)?.next ?? .again)
@@ -54,7 +58,7 @@ package struct StepReason: Sendable, Equatable {
         func says(_ parts: String...) -> Bool { parts.contains { text.contains($0) } }
         if says(
             "could not resolve host", "failed to connect", "couldn't connect",
-            "network is unreachable", "timed out")
+            "network is unreachable", "timed out", "connection reset", "operation too slow")
         {
             return ("GitHub couldn't be reached.", .again)
         }
@@ -68,6 +72,15 @@ package struct StepReason: Sendable, Equatable {
         }
         if says("couldn't find remote ref") {
             return ("GitHub doesn't have one of its branches any more.", .onGitHub)
+        }
+        if says("no name or email for commits") {
+            return (
+                "git has no name or email for commits, so set user.name and user.email first.",
+                .afterChange
+            )
+        }
+        if says("bifrost needs git") {
+            return ("Bifrost needs git 2.40 or newer.", .afterChange)
         }
         if says("no space left on device") { return ("The disk is full.", .afterChange) }
         if says("git took too long") { return ("git took too long.", .again) }

@@ -21,10 +21,10 @@ struct SerialWorkTests {
         }
         work.add { steps.record("second") }
         #expect(await gate.waitUntilHolding())
-        #expect(steps.values == ["first starts"])
+        expectEqual(steps.values, ["first starts"])
         gate.openAll()
         await work.idle()
-        #expect(steps.values == ["first starts", "first ends", "second"])
+        expectEqual(steps.values, ["first starts", "first ends", "second"])
     }
 
     // run gives the result of its work, after the work that the worker took before it.
@@ -36,8 +36,8 @@ struct SerialWorkTests {
             steps.record(2)
             return 42
         }
-        #expect(result == 42)
-        #expect(steps.values == [1, 2])
+        expectEqual(result, 42)
+        expectEqual(steps.values, [1, 2])
     }
 
     // A cancel of the caller does not reach the work: it runs to its end in the worker.
@@ -53,6 +53,6 @@ struct SerialWorkTests {
         #expect(await gate.waitUntilHolding())
         caller.cancel()
         gate.openAll()
-        #expect(await caller.value == false)
+        await expectEqual(caller.value, false)
     }
 }

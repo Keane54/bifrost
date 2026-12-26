@@ -5,10 +5,10 @@
 // Bifrost's own lines and the turns that failed have a list of their own, so a busy session with
 // thousands of tool events never pushes out why something failed. entries puts the two together.
 //
-// Each text of the log is safe to show (EventLog.safe): the tool of an event and the text of a
+// Each text of the log is safe to show (SafeLogText): the tool of an event and the text of a
 // notice or a line come from Claude Code or from an error, so the log removes the hidden
 // characters and the default-ignorable characters, hides each secret (TokenMask) and cuts the
-// text to textMax Characters, in that order. The clean comes before the mask, so an invisible
+// text to 500 Characters, in that order. The clean comes before the mask, so an invisible
 // character inside a token does not stop the mask. The cut comes after the mask, so a cut never
 // leaves a part of a token. A line and a record also lose the home folder and the sign-in of a web
 // address (LogRecord.safe).
@@ -122,8 +122,6 @@ package struct EventLog: Sendable {
     package static let max = 5000
     // It keeps this many lines of Bifrost and failed turns.
     package static let keptMax = 1000
-    // The most Characters of one text of the log. A longer text ends with an ellipsis.
-    package static let textMax = 500
     // macOS doesn't tell why it showed no notification, and nearly always they're off for Bifrost.
     package static let notificationRefused = LogRecord(
         LogTask(.bifrost, "Showing a notification"), .warning, fault: .outside,
@@ -171,27 +169,41 @@ package struct EventLog: Sendable {
             if event.name == .stop { _ = worked(.turn(event.sessionId), at: event.at) }
             let entry = LogEntry(
                 seq: next, at: event.at, sessionId: event.sessionId, name: event.name,
-                tool: event.toolName.map(Self.safe))
+                tool: event.toolName.map(SafeLogText.of))
             next += 1
             self.events.add(entry)
             return entry
         }
     }
 
+    // The two halves of one failed turn come within this time.
+    static let sameFailure = Duration.seconds(5)
+
     // Claude Code can say twice that one turn failed, once with the error and once without, in
     // either order. So one without an error adds nothing to a failure that has one, and the error
-    // goes to the failure that's still without.
+    // goes to the failure that's still without. An older failure is one of another turn.
     private mutating func failedTurn(_ event: HookEvent) -> LogEntry? {
         let new = LogRecord.failedTurn(event.sessionId, event.reason).safe
         for seq in open[new.task] ?? [] {
-            guard let old = kept[seq], let was = old.record, let run = old.run else { continue }
+            guard let old = kept[seq], let was = old.record, let run = old.run,
+                Self.isNear(event.at, old.at)
+            else { continue }
             if new.detail == nil, was.detail != nil { return nil }
             if new.detail != nil, was.detail == nil {
                 drop(seq, of: new.task)
+                // An earlier turn can have failed with the same error, and that one counts on.
+                let isKnown = open[new.task]?.contains {
+                    kept[$0]?.record?.isSame(as: new) == true
+                }
+                if isKnown == true { return record(new, at: event.at) }
                 return add(new, id: old.id, at: event.at, run: run)
             }
         }
         return record(new, at: event.at)
+    }
+
+    private static func isNear(_ a: Int, _ b: Int) -> Bool {
+        .milliseconds(abs(a - b)) <= sameFailure
     }
 
     // Add a line for the user each time, for example a line of a Daily update run. Return the
@@ -297,30 +309,6 @@ package struct EventLog: Sendable {
         events.removeAll()
         kept.removeAll()
         open = [:]
-    }
-
-    // The text with no hidden or default-ignorable character, with each secret hidden, and cut
-    // to textMax Characters. A line break or a tab becomes a space, so the words stay apart. A
-    // default-ignorable character (for example a soft hyphen, a word joiner or a variation
-    // selector) shows nothing, so it could split a token and stop the mask. A visible mark (a
-    // combining accent or a no-break space) stays. The Event log panel gives the names of the
-    // session rows the same rule (LogView.names).
-    package static func safe(_ text: String) -> String {
-        var spaced = String.UnicodeScalarView()
-        for scalar in text.unicodeScalars where !scalar.properties.isDefaultIgnorableCodePoint {
-            spaced.append(isBreak(scalar) ? " " : scalar)
-        }
-        let masked = TokenMask.mask(withoutHiddenCharacters(String(spaced)), token: nil)
-        guard masked.count > textMax else { return masked }
-        return String(masked.prefix(textMax - 1)) + "…"
-    }
-
-    // A tab, a line break, or the line and paragraph separators.
-    private static func isBreak(_ scalar: Unicode.Scalar) -> Bool {
-        switch scalar.value {
-        case 0x09...0x0D, 0x85, 0x2028, 0x2029: true
-        default: false
-        }
     }
 }
 

@@ -10,7 +10,9 @@
 //   filter of the window takes Cmd+Enter first (Open). Tab and Shift+Tab move the focus, as in a
 //   text area.
 // - The box is off while Send message is off, and read-only while a send of its session runs.
-// - A change of the session gives up the focus at once. Before each change of the text and each
+// - A change of the session, or a box that goes off, takes the focus from the field at once. The
+//   box itself gets it, not the window, where the rest of what's being typed would be commands.
+//   Before each change of the text and each
 //   key, the box reads the selection of now, so a key never types into the draft of another
 //   session (for example after Take control selected it), also before the next turn of
 //   Observations.
@@ -128,6 +130,11 @@ package final class SendBoxView: NSView {
     // True while the field has the key focus.
     package var hasFocus: Bool { window?.firstResponder === field }
 
+    // The box holds the focus for a field that had to let go of it. Its mark keeps the plain keys
+    // from acting, and Esc gives the focus to the window. Tab never stops here.
+    override package var acceptsFirstResponder: Bool { true }
+    override package var canBecomeKeyView: Bool { false }
+
     // MARK: - The follow
 
     override package func viewDidMoveToWindow() {
@@ -159,14 +166,13 @@ package final class SendBoxView: NSView {
         if state.sessionId != sessionId {
             // The focus goes at once, so the next key does not type into the new draft. The
             // field shows the new draft, and an undo cannot bring back the old one.
-            if hasFocus { window?.makeFirstResponder(nil) }
+            if hasFocus { window?.makeFirstResponder(self) }
             sessionId = state.sessionId
             field.show(state.draft)
         } else if field.string != state.draft {
             field.show(state.draft)
         }
-        // A box that is off gives up the focus, as a field that turns off does.
-        if !state.enabled && hasFocus { window?.makeFirstResponder(nil) }
+        if !state.enabled && hasFocus { window?.makeFirstResponder(self) }
         field.isEnabled = state.enabled
         field.isEditable = state.enabled && !state.sending
         field.isSelectable = state.enabled

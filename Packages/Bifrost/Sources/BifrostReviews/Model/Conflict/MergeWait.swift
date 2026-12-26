@@ -2,7 +2,6 @@
 // (docs/behaviour/reviews.md, "Pushing a resolved merge"). Each condition is a yes that Bifrost
 // needs, so what GitHub didn't say makes the merge wait too.
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 
 package enum MergeWait: Sendable, Equatable {

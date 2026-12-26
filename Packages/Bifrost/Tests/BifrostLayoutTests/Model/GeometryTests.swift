@@ -12,48 +12,48 @@ struct MoveRectTests {
     @Test
     func movesByTheDelta() {
         let start = rect(h: 200, w: 300, x: 100, y: 100)
-        #expect(
-            Geometry.moveRect(start, dx: 10, dy: 5, others: [], bounds: bounds)
-                == rect(h: 200, w: 300, x: 110, y: 105))
+        expectEqual(
+            Geometry.moveRect(start, dx: 10, dy: 5, others: [], bounds: bounds),
+            rect(h: 200, w: 300, x: 110, y: 105))
     }
 
     @Test("the left edge snaps to the bounds at 8 pixels")
     func snapsAt8() {
         let start = rect(h: 200, w: 300, x: 20, y: 100)
-        #expect(Geometry.moveRect(start, dx: -12, dy: 0, others: [], bounds: bounds).x == 0)
+        expectEqual(Geometry.moveRect(start, dx: -12, dy: 0, others: [], bounds: bounds).x, 0)
     }
 
     @Test
     func doesNotSnapAt9() {
         let start = rect(h: 200, w: 300, x: 21, y: 100)
-        #expect(Geometry.moveRect(start, dx: -12, dy: 0, others: [], bounds: bounds).x == 9)
+        expectEqual(Geometry.moveRect(start, dx: -12, dy: 0, others: [], bounds: bounds).x, 9)
     }
 
     @Test
     func snapsTheRightEdge() {
         let start = rect(h: 200, w: 300, x: 895, y: 100)
-        #expect(Geometry.moveRect(start, dx: 0, dy: 0, others: [], bounds: bounds).x == 900)
+        expectEqual(Geometry.moveRect(start, dx: 0, dy: 0, others: [], bounds: bounds).x, 900)
     }
 
     @Test
     func snapsToAnotherRect() {
         let other = rect(h: 300, w: 400, x: 0, y: 100)
         let start = rect(h: 200, w: 300, x: 405, y: 150)
-        #expect(Geometry.moveRect(start, dx: 0, dy: 0, others: [other], bounds: bounds).x == 400)
+        expectEqual(Geometry.moveRect(start, dx: 0, dy: 0, others: [other], bounds: bounds).x, 400)
     }
 
     @Test
     func noSnapWithoutAnOverlap() {
         let other = rect(h: 100, w: 400, x: 0, y: 600)
         let start = rect(h: 200, w: 300, x: 405, y: 100)
-        #expect(Geometry.moveRect(start, dx: 0, dy: 0, others: [other], bounds: bounds).x == 405)
+        expectEqual(Geometry.moveRect(start, dx: 0, dy: 0, others: [other], bounds: bounds).x, 405)
     }
 
     @Test
     func alignsLeftEdges() {
         let other = rect(h: 200, w: 200, x: 300, y: 400)
         let start = rect(h: 250, w: 300, x: 306, y: 150)
-        #expect(Geometry.moveRect(start, dx: 0, dy: 0, others: [other], bounds: bounds).x == 300)
+        expectEqual(Geometry.moveRect(start, dx: 0, dy: 0, others: [other], bounds: bounds).x, 300)
     }
 
     @Test
@@ -61,34 +61,34 @@ struct MoveRectTests {
         // The left edge is 4 from the bounds line at 0 and 4 from the other right edge at 8.
         let other = rect(h: 200, w: 8, x: 0, y: 100)
         let start = rect(h: 200, w: 300, x: 4, y: 150)
-        #expect(Geometry.moveRect(start, dx: 0, dy: 0, others: [other], bounds: bounds).x == 0)
+        expectEqual(Geometry.moveRect(start, dx: 0, dy: 0, others: [other], bounds: bounds).x, 0)
     }
 
     @Test
     func prefersTheLeftEdge() {
         let start = rect(h: 200, w: 1192, x: 4, y: 100)
-        #expect(Geometry.moveRect(start, dx: 0, dy: 0, others: [], bounds: bounds).x == 0)
+        expectEqual(Geometry.moveRect(start, dx: 0, dy: 0, others: [], bounds: bounds).x, 0)
     }
 
     @Test
     func snapsTheTopEdge() {
         let start = rect(h: 200, w: 300, x: 100, y: 20)
-        #expect(Geometry.moveRect(start, dx: 0, dy: -12, others: [], bounds: bounds).y == 0)
+        expectEqual(Geometry.moveRect(start, dx: 0, dy: -12, others: [], bounds: bounds).y, 0)
     }
 
     @Test
     func rawWithASnapOf0() {
         let start = rect(h: 200, w: 300, x: 20, y: 100)
-        #expect(
-            Geometry.moveRect(start, dx: -12, dy: 0, others: [], bounds: bounds, snap: 0).x == 8)
+        expectEqual(
+            Geometry.moveRect(start, dx: -12, dy: 0, others: [], bounds: bounds, snap: 0).x, 8)
     }
 
     @Test
     func clampsInsideTheBounds() {
         let start = rect(h: 200, w: 300, x: 100, y: 100)
         let result = Geometry.moveRect(start, dx: 5000, dy: 5000, others: [], bounds: bounds)
-        #expect(result.x == bounds.w - 300)
-        #expect(result.y == bounds.h - 200)
+        expectEqual(result.x, bounds.w - 300)
+        expectEqual(result.y, bounds.h - 200)
     }
 }
 
@@ -100,14 +100,14 @@ struct ResizeRectTests {
     func seSnaps() {
         let result = Geometry.resizeRect(
             start, edge: .se, dx: 797, dy: 497, others: [], bounds: bounds)
-        #expect(result == rect(h: 700, w: 1100, x: 100, y: 100))
+        expectEqual(result, rect(h: 700, w: 1100, x: 100, y: 100))
     }
 
     @Test
     func rawWithASnapOf0() {
         let result = Geometry.resizeRect(
             start, edge: .se, dx: 797, dy: 497, others: [], bounds: bounds, snap: 0)
-        #expect(result == rect(h: 697, w: 1097, x: 100, y: 100))
+        expectEqual(result, rect(h: 697, w: 1097, x: 100, y: 100))
     }
 
     // A pointer step of 10 right and 10 down moves only the sides of the edge or the corner.
@@ -124,39 +124,39 @@ struct ResizeRectTests {
             (.sw, rect(h: 210, w: 290, x: 110, y: 100)),
         ])
     func eachEdgeMovesItsSides(edge: FrameEdge, result: LayoutRect) {
-        #expect(
-            Geometry.resizeRect(start, edge: edge, dx: 10, dy: 10, others: [], bounds: bounds)
-                == result)
+        expectEqual(
+            Geometry.resizeRect(start, edge: edge, dx: 10, dy: 10, others: [], bounds: bounds),
+            result)
     }
 
     @Test
     func keepsTheMinimumSize() {
         let result = Geometry.resizeRect(
             start, edge: .se, dx: -1000, dy: -1000, others: [], bounds: bounds)
-        #expect(result == rect(h: 120, w: 200, x: 100, y: 100))
+        expectEqual(result, rect(h: 120, w: 200, x: 100, y: 100))
     }
 
     @Test
     func nwKeepsTheFixedEdges() {
         let result = Geometry.resizeRect(
             start, edge: .nw, dx: 500, dy: 500, others: [], bounds: bounds)
-        #expect(result == rect(h: 120, w: 200, x: 200, y: 180))
+        expectEqual(result, rect(h: 120, w: 200, x: 200, y: 180))
     }
 
     @Test
     func stopsAnEdge() {
         let result = Geometry.resizeRect(
             start, edge: .e, dx: 5000, dy: 0, others: [], bounds: bounds)
-        #expect(result.x + result.w == bounds.w)
-        #expect(result.y == 100)
-        #expect(result.h == 200)
+        expectEqual(result.x + result.w, bounds.w)
+        expectEqual(result.y, 100)
+        expectEqual(result.h, 200)
     }
 
     @Test
     func stopsTheLeftEdge() {
         let result = Geometry.resizeRect(
             start, edge: .w, dx: -5000, dy: 0, others: [], bounds: bounds)
-        #expect(result == rect(h: 200, w: 400, x: 0, y: 100))
+        expectEqual(result, rect(h: 200, w: 400, x: 0, y: 100))
     }
 
     @Test
@@ -164,7 +164,7 @@ struct ResizeRectTests {
         let other = rect(h: 200, w: 200, x: 600, y: 100)
         let result = Geometry.resizeRect(
             start, edge: .e, dx: 195, dy: 0, others: [other], bounds: bounds)
-        #expect(result.w == 500)
+        expectEqual(result.w, 500)
     }
 
     @Test
@@ -174,7 +174,7 @@ struct ResizeRectTests {
         let other = rect(h: 200, w: 200, x: 295, y: 100)
         let result = Geometry.resizeRect(
             start, edge: .e, dx: -100, dy: 0, others: [other], bounds: bounds)
-        #expect(result.w == 200)
+        expectEqual(result.w, 200)
     }
 }
 
@@ -185,13 +185,13 @@ struct MoveResizeEdgeTests {
     @Test("a fractional delta keeps the fixed edges")
     func fractionalDelta() {
         let w = Geometry.resizeRect(start, edge: .w, dx: 0.5, dy: 0, others: [], bounds: bounds)
-        #expect(w.x + w.w == 400)
+        expectEqual(w.x + w.w, 400)
         let n = Geometry.resizeRect(start, edge: .n, dx: 0, dy: 0.5, others: [], bounds: bounds)
-        #expect(n.y + n.h == 300)
+        expectEqual(n.y + n.h, 300)
         let nw = Geometry.resizeRect(
             start, edge: .nw, dx: 0.5, dy: 0.5, others: [], bounds: bounds)
-        #expect(nw.x + nw.w == 400)
-        #expect(nw.y + nw.h == 300)
+        expectEqual(nw.x + nw.w, 400)
+        expectEqual(nw.y + nw.h, 300)
     }
 
     @Test
@@ -199,17 +199,17 @@ struct MoveResizeEdgeTests {
         // The right edge snaps to the other left edge at 1207. The clamp then moves it to 1200.
         let other = rect(h: 200, w: 100, x: 1207, y: 100)
         let wide = rect(h: 200, w: 300, x: 910, y: 100)
-        #expect(Geometry.moveRect(wide, dx: 0, dy: 0, others: [other], bounds: bounds).x == 900)
+        expectEqual(Geometry.moveRect(wide, dx: 0, dy: 0, others: [other], bounds: bounds).x, 900)
     }
 
     @Test
     func nonFiniteDelta() {
-        #expect(
-            Geometry.moveRect(start, dx: .nan, dy: .infinity, others: [], bounds: bounds)
-                == start)
-        #expect(
+        expectEqual(
+            Geometry.moveRect(start, dx: .nan, dy: .infinity, others: [], bounds: bounds),
+            start)
+        expectEqual(
             Geometry.resizeRect(
-                start, edge: .se, dx: .nan, dy: -.infinity, others: [], bounds: bounds) == start)
+                start, edge: .se, dx: .nan, dy: -.infinity, others: [], bounds: bounds), start)
     }
 
     @Test
@@ -217,7 +217,7 @@ struct MoveResizeEdgeTests {
         let other = rect(h: 100, w: 200, x: 100, y: 600)
         let result = Geometry.resizeRect(
             start, edge: .s, dx: 0, dy: 297, others: [other], bounds: bounds)
-        #expect(result.h == 500)
+        expectEqual(result.h, 500)
     }
 
     @Test
@@ -225,7 +225,7 @@ struct MoveResizeEdgeTests {
         let other = rect(h: 100, w: 50, x: 40, y: 40)
         let result = Geometry.resizeRect(
             start, edge: .nw, dx: -56, dy: -56, others: [other], bounds: bounds)
-        #expect(result == rect(h: 260, w: 360, x: 40, y: 40))
+        expectEqual(result, rect(h: 260, w: 360, x: 40, y: 40))
     }
 
     @Test
@@ -233,7 +233,7 @@ struct MoveResizeEdgeTests {
         let other = rect(h: 100, w: 100, x: 500, y: 40)
         let result = Geometry.resizeRect(
             start, edge: .ne, dx: 97, dy: -57, others: [other], bounds: bounds)
-        #expect(result == rect(h: 260, w: 400, x: 100, y: 40))
+        expectEqual(result, rect(h: 260, w: 400, x: 100, y: 40))
     }
 
     @Test
@@ -243,18 +243,18 @@ struct MoveResizeEdgeTests {
         let other = rect(h: 100, w: 100, x: 405, y: 308)
         let base = rect(h: 200, w: 300, x: 100, y: 100)
         let result = Geometry.moveRect(base, dx: 303, dy: 0, others: [other], bounds: bounds)
-        #expect(result.x == 405)
+        expectEqual(result.x, 405)
         var farther = other
         farther.y = 309
         let far = Geometry.moveRect(base, dx: 303, dy: 0, others: [farther], bounds: bounds)
-        #expect(far.x == 403)
+        expectEqual(far.x, 403)
     }
 
     @Test
     func roundsAfterAFractionalSnap() {
         let other = rect(h: 200, w: 100.4, x: 0, y: 100)
         let moved = rect(h: 200, w: 300, x: 105, y: 100)
-        #expect(Geometry.moveRect(moved, dx: 0, dy: 0, others: [other], bounds: bounds).x == 100)
+        expectEqual(Geometry.moveRect(moved, dx: 0, dy: 0, others: [other], bounds: bounds).x, 100)
     }
 }
 
@@ -300,23 +300,23 @@ struct SnapMarksTests {
         // 300.
         let other = rect(h: 200, w: 300, x: 600, y: 100)
         let result = move(rect(h: 300, w: 300, x: 100, y: 200), 195, 0, [other])
-        #expect(result.raw.x == 295)
-        #expect(result.snapped.x == 300)
-        #expect(result.marks == [mark(.right, x: 600, y: 250)])
+        expectEqual(result.raw.x, 295)
+        expectEqual(result.snapped.x, 300)
+        expectEqual(result.marks, [mark(.right, x: 600, y: 250)])
     }
 
     @Test
     func snapToTheWindowLeftEdge() {
         let result = move(rect(h: 200, w: 300, x: 20, y: 100), -14, 0)
-        #expect(result.raw.x == 6)
-        #expect(result.snapped.x == 0)
-        #expect(result.marks == [mark(.left, x: 0, y: 200)])
+        expectEqual(result.raw.x, 6)
+        expectEqual(result.snapped.x, 0)
+        expectEqual(result.marks, [mark(.left, x: 0, y: 200)])
     }
 
     @Test
     func twoMarksForACorner() {
         let result = move(rect(h: 200, w: 300, x: 20, y: 20), -15, -14)
-        #expect(result.marks == [mark(.left, x: 0, y: 100), mark(.up, x: 150, y: 0)])
+        expectEqual(result.marks, [mark(.left, x: 0, y: 100), mark(.up, x: 150, y: 0)])
     }
 
     @Test
@@ -326,8 +326,8 @@ struct SnapMarksTests {
         // the edge.
         let other = rect(h: 100, w: 300, x: 600, y: 305)
         let result = move(rect(h: 200, w: 300, x: 100, y: 100), 195, 0, [other])
-        #expect(result.snapped == rect(h: 200, w: 300, x: 300, y: 105))
-        #expect(result.marks == [mark(.right, x: 600, y: 297), mark(.down, x: 592, y: 305)])
+        expectEqual(result.snapped, rect(h: 200, w: 300, x: 300, y: 105))
+        expectEqual(result.marks, [mark(.right, x: 600, y: 297), mark(.down, x: 592, y: 305)])
     }
 
     @Test
@@ -335,18 +335,18 @@ struct SnapMarksTests {
         // A resize of the right edge only. The bottom edge at 300 stays 4 from the other at 304.
         let other = rect(h: 100, w: 300, x: 600, y: 304)
         let result = resize(rect(h: 200, w: 300, x: 100, y: 100), .e, 195, 0, [other])
-        #expect(result.marks == [mark(.right, x: 600, y: 302)])
+        expectEqual(result.marks, [mark(.right, x: 600, y: 302)])
     }
 
     @Test
     func noMarkFarFromLines() {
-        #expect(move(rect(h: 200, w: 300, x: 100, y: 100), 10, 5).marks == [])
+        expectEqual(move(rect(h: 200, w: 300, x: 100, y: 100), 10, 5).marks, [])
     }
 
     @Test
     func noMarkOnTheLine() {
         // The release does not change the rect. So no edge snaps.
-        #expect(move(rect(h: 200, w: 300, x: 0, y: 100), 0, 50).marks == [])
+        expectEqual(move(rect(h: 200, w: 300, x: 0, y: 100), 0, 50).marks, [])
     }
 
     @Test
@@ -354,7 +354,7 @@ struct SnapMarksTests {
         // The left edge goes to 395, 5 past the other right edge at 400. The snap moves it right.
         let other = rect(h: 300, w: 400, x: 0, y: 100)
         let result = move(rect(h: 200, w: 300, x: 500, y: 150), -105, 0, [other])
-        #expect(result.marks == [mark(.right, x: 400, y: 250)])
+        expectEqual(result.marks, [mark(.right, x: 400, y: 250)])
     }
 
     @Test
@@ -363,15 +363,15 @@ struct SnapMarksTests {
         // 300.
         let other = rect(h: 100, w: 200, x: 100, y: 600)
         let result = resize(rect(h: 200, w: 300, x: 100, y: 100), .s, 0, 297, [other])
-        #expect(result.raw.h == 497)
-        #expect(result.snapped.h == 500)
-        #expect(result.marks == [mark(.down, x: 200, y: 600)])
+        expectEqual(result.raw.h, 497)
+        expectEqual(result.snapped.h, 500)
+        expectEqual(result.marks, [mark(.down, x: 200, y: 600)])
     }
 
     @Test
     func twoMarksForACornerResize() {
         let result = resize(rect(h: 200, w: 300, x: 100, y: 100), .se, 797, 497)
-        #expect(result.marks == [mark(.right, x: 1200, y: 450), mark(.down, x: 650, y: 800)])
+        expectEqual(result.marks, [mark(.right, x: 1200, y: 450), mark(.down, x: 650, y: 800)])
     }
 
     @Test
@@ -380,8 +380,8 @@ struct SnapMarksTests {
         // 300.
         let other = rect(h: 200, w: 200, x: 295, y: 100)
         let result = resize(rect(h: 200, w: 300, x: 100, y: 100), .e, -100, 0, [other])
-        #expect(result.snapped.w == 200)
-        #expect(result.marks == [])
+        expectEqual(result.snapped.w, 200)
+        expectEqual(result.marks, [])
     }
 
     @Test
@@ -389,15 +389,15 @@ struct SnapMarksTests {
         // The right edge snaps to the other left edge at 1207. The clamp then moves it to 1200.
         let other = rect(h: 200, w: 100, x: 1207, y: 100)
         let result = move(rect(h: 200, w: 300, x: 910, y: 100), 0, 0, [other])
-        #expect(result.snapped.x == 900)
-        #expect(result.marks == [])
+        expectEqual(result.snapped.x, 900)
+        expectEqual(result.marks, [])
     }
 
     @Test
     func roundsAFractionalEdge() {
         let other = rect(h: 200, w: 100.4, x: 0, y: 100)
         let result = move(rect(h: 200, w: 300, x: 105, y: 100), 0, 0, [other])
-        #expect(result.marks == [mark(.left, x: 100, y: 200)])
+        expectEqual(result.marks, [mark(.left, x: 100, y: 200)])
     }
 }
 
@@ -405,30 +405,30 @@ struct SnapMarksTests {
 struct ClampRectTests {
     @Test
     func growsToMin() {
-        #expect(
-            Geometry.clampRect(rect(h: 10, w: 10, x: 50, y: 50), bounds: bounds)
-                == rect(h: 120, w: 200, x: 50, y: 50))
+        expectEqual(
+            Geometry.clampRect(rect(h: 10, w: 10, x: 50, y: 50), bounds: bounds),
+            rect(h: 120, w: 200, x: 50, y: 50))
     }
 
     @Test
     func boundsBelowMin() {
-        #expect(
-            Geometry.clampRect(rect(h: 100, w: 300, x: 50, y: 50), bounds: size(h: 100, w: 150))
-                == rect(h: 100, w: 150, x: 0, y: 0))
+        expectEqual(
+            Geometry.clampRect(rect(h: 100, w: 300, x: 50, y: 50), bounds: size(h: 100, w: 150)),
+            rect(h: 100, w: 150, x: 0, y: 0))
     }
 
     @Test
     func shrinksALargeRect() {
-        #expect(
-            Geometry.clampRect(rect(h: 1500, w: 2000, x: 0, y: 0), bounds: bounds)
-                == rect(h: 800, w: 1200, x: 0, y: 0))
+        expectEqual(
+            Geometry.clampRect(rect(h: 1500, w: 2000, x: 0, y: 0), bounds: bounds),
+            rect(h: 800, w: 1200, x: 0, y: 0))
     }
 
     @Test
     func movesIntoTheBounds() {
-        #expect(
-            Geometry.clampRect(rect(h: 200, w: 300, x: 1500, y: -50), bounds: bounds)
-                == rect(h: 200, w: 300, x: 900, y: 0))
+        expectEqual(
+            Geometry.clampRect(rect(h: 200, w: 300, x: 1500, y: -50), bounds: bounds),
+            rect(h: 200, w: 300, x: 900, y: 0))
     }
 
     // A rect with half units never passes the bounds. The size rounds first. Then the place
@@ -457,7 +457,7 @@ struct ClampRectTests {
         ])
     func halfUnitsStayInTheBounds(input: LayoutRect, area: LayoutSize, expected: LayoutRect) {
         let clamped = Geometry.clampRect(input, bounds: area)
-        #expect(clamped == expected)
+        expectEqual(clamped, expected)
         #expect(clamped.x + clamped.w <= area.w)
         #expect(clamped.y + clamped.h <= area.h)
     }
@@ -468,21 +468,21 @@ struct ShownRectTests {
     @Test
     func keepsAFittingRect() {
         let r = rect(h: 300, w: 400, x: 700, y: 400)
-        #expect(Geometry.shownRect(r, bounds: bounds) == r)
+        expectEqual(Geometry.shownRect(r, bounds: bounds), r)
     }
 
     @Test
     func intoASmallerArea() {
         let area = size(h: 500, w: 800)
-        #expect(
-            Geometry.shownRect(rect(h: 356, w: 420, x: 1052, y: 526), bounds: area)
-                == rect(h: 356, w: 420, x: 380, y: 144))
-        #expect(
-            Geometry.shownRect(rect(h: 900, w: 1440, x: 0, y: 0), bounds: area)
-                == rect(h: 500, w: 800, x: 0, y: 0))
-        #expect(
-            Geometry.shownRect(rect(h: 10, w: 10, x: 5, y: 5), bounds: area)
-                == rect(h: Geometry.minSize.h, w: Geometry.minSize.w, x: 5, y: 5))
+        expectEqual(
+            Geometry.shownRect(rect(h: 356, w: 420, x: 1052, y: 526), bounds: area),
+            rect(h: 356, w: 420, x: 380, y: 144))
+        expectEqual(
+            Geometry.shownRect(rect(h: 900, w: 1440, x: 0, y: 0), bounds: area),
+            rect(h: 500, w: 800, x: 0, y: 0))
+        expectEqual(
+            Geometry.shownRect(rect(h: 10, w: 10, x: 5, y: 5), bounds: area),
+            rect(h: Geometry.minSize.h, w: Geometry.minSize.w, x: 5, y: 5))
     }
 }
 
@@ -490,9 +490,9 @@ struct ShownRectTests {
 struct CentreRectTests {
     @Test
     func centresWithWholeNumbers() {
-        #expect(
-            Geometry.centreRect(size(h: 201, w: 301), bounds: bounds)
-                == rect(h: 201, w: 301, x: 450, y: 300))
+        expectEqual(
+            Geometry.centreRect(size(h: 201, w: 301), bounds: bounds),
+            rect(h: 201, w: 301, x: 450, y: 300))
     }
 }
 
@@ -500,9 +500,9 @@ struct CentreRectTests {
 struct TitleBarAndContainsTests {
     @Test
     func titleBarTop28() {
-        #expect(
-            Geometry.titleBar(rect(h: 200, w: 300, x: 10, y: 20))
-                == rect(h: 28, w: 300, x: 10, y: 20))
+        expectEqual(
+            Geometry.titleBar(rect(h: 200, w: 300, x: 10, y: 20)),
+            rect(h: 28, w: 300, x: 10, y: 20))
     }
 
     @Test("a rect contains its top-left edge and not its bottom-right edge")
@@ -521,18 +521,18 @@ struct TitleBarAndContainsTests {
 @Suite("the rounding of the rects")
 struct RoundingTests {
     @Test func rectsRoundAHalfAwayFromZero() {
-        #expect(
-            Geometry.clampRect(rect(h: 200.5, w: 300.5, x: 10.5, y: 20.5), bounds: bounds)
-                == rect(h: 201, w: 301, x: 11, y: 21))
-        #expect(
-            Geometry.centreRect(size(h: 201, w: 301), bounds: size(h: 800, w: 1200))
-                == rect(h: 201, w: 301, x: 450, y: 300))
-        #expect(
-            Geometry.centreRect(size(h: 801, w: 1201), bounds: size(h: 800, w: 1200))
-                == rect(h: 801, w: 1201, x: -1, y: -1))
+        expectEqual(
+            Geometry.clampRect(rect(h: 200.5, w: 300.5, x: 10.5, y: 20.5), bounds: bounds),
+            rect(h: 201, w: 301, x: 11, y: 21))
+        expectEqual(
+            Geometry.centreRect(size(h: 201, w: 301), bounds: size(h: 800, w: 1200)),
+            rect(h: 201, w: 301, x: 450, y: 300))
+        expectEqual(
+            Geometry.centreRect(size(h: 801, w: 1201), bounds: size(h: 800, w: 1200)),
+            rect(h: 801, w: 1201, x: -1, y: -1))
         let start = rect(h: 200, w: 300, x: 100, y: 100)
-        #expect(
-            Geometry.moveRect(start, dx: -0.5, dy: 0.5, others: [], bounds: bounds, snap: 0)
-                == rect(h: 200, w: 300, x: 100, y: 101))
+        expectEqual(
+            Geometry.moveRect(start, dx: -0.5, dy: 0.5, others: [], bounds: bounds, snap: 0),
+            rect(h: 200, w: 300, x: 100, y: 101))
     }
 }

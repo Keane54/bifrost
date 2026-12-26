@@ -209,15 +209,15 @@ struct HeldPatchTests {
             patch(header(), hunk(3, 3, ["-b", "+a", marker])))
         // A CRLF line still ends at its "\n", with its "\r" kept.
         let crlf = HeldPatch.files(patch(header(), hunk(3, 3, ["-b\r", "+a\r", "+c\r"])))
-        #expect(
-            crlf?.first?.hunks.first?.lines.map { Array($0.utf8) }
-                == ["-b\r", "+a\r", "+c\r"].map { Array($0.utf8) })
+        expectEqual(
+            crlf?.first?.hunks.first?.lines.map { Array($0.utf8) },
+            ["-b\r", "+a\r", "+c\r"].map { Array($0.utf8) })
     }
 
     // Swift's == treats an "e" with a combining accent as the same text as "é", but they're other
     // bytes, so the patch isn't the one the user saw.
     @Test func canonicallyEqualTextIsNotTheSameBytes() {
-        #expect("+e\u{301}" == "+\u{e9}")
+        expectEqual("+e\u{301}", "+\u{e9}")
         expectDifferent(
             patch(header(), hunk(3, 3, ["-a", "+e\u{301}"])),
             patch(header(), hunk(3, 3, ["-a", "+\u{e9}"])))
@@ -255,14 +255,14 @@ struct HeldPatchTests {
     // The stat counts the files and the added and removed lines of the hunks, never the "---" and
     // "+++" lines of a header, even where an added or removed line looks like one.
     @Test func theStatCountsFilesAndLines() {
-        #expect(
-            HeldPatch.stat(patch(header(), ["@@ -12,7 +12,10 @@"], productionLines))
-                == DiffStat(files: 1, added: 5, removed: 2))
+        expectEqual(
+            HeldPatch.stat(patch(header(), ["@@ -12,7 +12,10 @@"], productionLines)),
+            DiffStat(files: 1, added: 5, removed: 2))
         let three =
             patch(header(), hunk(12, 12, productionLines))
             + binary("index 1111111..2222222 100644")
             + patch(header("notes.md"), hunk(1, 1, ["--- a", "+++ b"]))
-        #expect(HeldPatch.stat(three) == DiffStat(files: 3, added: 6, removed: 3))
+        expectEqual(HeldPatch.stat(three), DiffStat(files: 3, added: 6, removed: 3))
     }
 
     // Size never stops a patch from showing: one over the 200,000 bytes the card used to cap it
@@ -273,8 +273,8 @@ struct HeldPatchTests {
         let large = patch(header(), hunk(0, 1, added))
         #expect(large.utf8.count > 200_000)
         let files = try #require(HeldPatch.files(large))
-        #expect(files.first?.hunks.first?.lines == added)
-        #expect(HeldPatch.stat(large) == DiffStat(files: 1, added: 2_500, removed: 0))
+        expectEqual(files.first?.hunks.first?.lines, added)
+        expectEqual(HeldPatch.stat(large), DiffStat(files: 1, added: 2_500, removed: 0))
         #expect(HeldPatch.same(large, patch(header(), hunk(0, 1_000, added))))
     }
 
@@ -294,18 +294,20 @@ struct HeldPatchTests {
             ])
             + binary("index 1111111..2222222 100644")
         let files = try #require(HeldPatch.files(text))
-        #expect(files.map(\.path) == [workflow, "new.sh", "gone.txt", "logo.png"])
-        #expect(files.map(\.binary) == [false, false, false, true])
-        #expect(files[0].header == header())
-        #expect(
-            files[0].hunks == [
+        expectEqual(files.map(\.path), [workflow, "new.sh", "gone.txt", "logo.png"])
+        expectEqual(files.map(\.binary), [false, false, false, true])
+        expectEqual(files[0].header, header())
+        expectEqual(
+            files[0].hunks,
+            [
                 PatchHunk(
                     oldStart: 12, oldCount: 7, newStart: 12, newCount: 10, heading: "on:",
                     lines: productionLines)
             ])
         #expect(files[1].hunks.isEmpty)
-        #expect(
-            files[2].hunks == [
+        expectEqual(
+            files[2].hunks,
+            [
                 PatchHunk(
                     oldStart: 1, oldCount: 1, newStart: 0, newCount: 0, heading: "",
                     lines: ["-bye"])
@@ -316,7 +318,7 @@ struct HeldPatchTests {
     // and git apply takes it that way too. It's still a different line from one with the space.
     @Test func aBlankContextLineMayHaveNoSpace() {
         let bare = patch(header(), ["@@ -3,3 +3,3 @@", " a", "", "-b", "+c"])
-        #expect(HeldPatch.files(bare)?.first?.hunks.first?.lines == [" a", "", "-b", "+c"])
+        expectEqual(HeldPatch.files(bare)?.first?.hunks.first?.lines, [" a", "", "-b", "+c"])
         expectDifferent(bare, patch(header(), ["@@ -3,3 +3,3 @@", " a", " ", "-b", "+c"]))
     }
 
@@ -350,11 +352,12 @@ struct HeldPatchTests {
                 hunk(3, 3, lines)),
         ]
         for text in texts {
+            #expect(!HeldPatch.canShow(text), "\(text.debugDescription)")
             #expect(HeldPatch.files(text) == nil, "\(text.debugDescription)")
             #expect(HeldPatch.stat(text) == nil, "\(text.debugDescription)")
             #expect(!HeldPatch.same(text, text), "\(text.debugDescription)")
         }
-        #expect(HeldPatch.files(good) != nil)
+        #expect(HeldPatch.canShow(good) && HeldPatch.files(good) != nil)
     }
 
     // Nothing hostile makes the parse crash or hang: a huge line, absurd numbers in an @@ line or
@@ -372,10 +375,10 @@ struct HeldPatchTests {
             #expect(HeldPatch.stat(text) == nil)
             #expect(!HeldPatch.same(text, text))
         }
-        // A huge line in a real diff reads whole, and the card clips it for display (HeldDiff).
+        // A huge line in a real diff reads whole.
         let long = patch(header(), hunk(1, 1, ["-a", "+" + huge]))
-        #expect(HeldPatch.files(long)?.first?.hunks.first?.lines == ["-a", "+" + huge])
-        #expect(HeldPatch.stat(long) == DiffStat(files: 1, added: 1, removed: 1))
+        expectEqual(HeldPatch.files(long)?.first?.hunks.first?.lines, ["-a", "+" + huge])
+        expectEqual(HeldPatch.stat(long), DiffStat(files: 1, added: 1, removed: 1))
     }
 
     // A byte that isn't UTF-8 reaches Bifrost as U+FFFD, so the card couldn't show the real byte
@@ -387,8 +390,8 @@ struct HeldPatchTests {
         }
         let lossy = String(decoding: bytes, as: UTF8.self)
         #expect(lossy.unicodeScalars.contains("\u{FFFD}"))
-        #expect(HeldPatch.files(lossy) == nil)
+        #expect(!HeldPatch.canShow(lossy) && HeldPatch.files(lossy) == nil)
         #expect(!HeldPatch.same(lossy, lossy))
-        #expect(HeldPatch.stat(lossy) == DiffStat(files: 1, added: 1, removed: 1))
+        expectEqual(HeldPatch.stat(lossy), DiffStat(files: 1, added: 1, removed: 1))
     }
 }

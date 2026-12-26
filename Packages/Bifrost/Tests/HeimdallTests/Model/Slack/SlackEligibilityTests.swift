@@ -63,9 +63,9 @@ struct SlackEligibilityTests {
             let object = object(row.id, row.flags)
             let expected = row.taken ? SlackChannel(id: row.id, name: "team-chat") : nil
             let listed = try SlackReads.channels(body(SlackFixtures.list([object]))).get()
-            #expect(listed.channels == [expected].compactMap(\.self), "\(row.name)")
+            expectEqual(listed.channels, [expected].compactMap(\.self), "\(row.name)")
             let found = try SlackReads.channel(body(SlackFixtures.info(object))).get().channel
-            #expect(found == expected, "\(row.name)")
+            expectEqual(found, expected, "\(row.name)")
         }
     }
 
@@ -75,7 +75,7 @@ struct SlackEligibilityTests {
         let longest = String(repeating: "A", count: 30)
         for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" {
             for id in ["\(letter)0EXAMPLE01", "\(letter)\(longest)"] {
-                #expect(SlackEligibility.mayRead(id) == (letter == "C"), "\(id)")
+                expectEqual(SlackEligibility.mayRead(id), (letter == "C"), "\(id)")
             }
         }
         for id in ["C0EX", "c0example01", "C\(longest)A", "C0EXAMPLE01 ", "C0123ABC\u{212A}", ""] {
@@ -85,9 +85,9 @@ struct SlackEligibilityTests {
 
     // The words for one channel read as one.
     @Test func theLineForOneChannelIsSingular() {
-        #expect(
-            SlackReader.unprovenLine(1)
-                == "Slack: left 1 channel out of the list, as Slack didn't say if it's public.")
+        expectEqual(
+            SlackReader.unprovenLine(1),
+            "Slack: left 1 channel out of the list, as Slack didn't say if it's public.")
     }
 
     // A list with channels left out because Slack didn't send is_private or is_mpim says how many
@@ -119,15 +119,16 @@ struct SlackEligibilityTests {
         let reading = Task { await reader.publicChannels(seen: seen) }
         #expect(await waitUntil { web.calls(.conversationsList).count == 1 })
         clock.advance(by: .seconds(3))
-        #expect(await ended(reading) == .success([general]))
-        #expect(
-            lines.values == [
+        await expectEqual(ended(reading), .success([general]))
+        expectEqual(
+            lines.values,
+            [
                 "Slack: left 2 channels out of the list, as Slack didn't say if they're public."
             ])
         // A list with nothing left out for that says nothing.
         clock.advance(by: .seconds(600))
-        #expect(await reader.publicChannels(seen: seen) == .success([general]))
-        #expect(lines.values.count == 1)
+        await expectEqual(reader.publicChannels(seen: seen), .success([general]))
+        expectEqual(lines.values.count, 1)
         await reader.stop()
     }
 }

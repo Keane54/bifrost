@@ -26,8 +26,8 @@ where they deliberately differ from the Electron app.
   Dropping a header on one to its right puts it after that one, and on one to its left, before.
 - The table shows the visible columns in the tab order, each at its width. Dragging the edge
   between two headers resizes the column on its left. A width is rounded and kept between 24 and
-  600, and a column with no saved width has its default (184 for Name, 200 for Project and so
-  on).
+  600, and a column with no saved width has its default (184 for Name, 304 for State, 200 for
+  Project and so on).
 - A header click sorts by that column, and a second click reverses it. Context %, Cost and
   Activity start from the highest value. A hidden column never sorts, so hiding the sort column
   switches to Name ascending, or to the first visible column after kind when Name is hidden.
@@ -38,7 +38,12 @@ where they deliberately differ from the Electron app.
 ## Rows
 
 - A tab shows a row when the row's state and kind are in its filter and, if the filter asks, the
-  row has an alert box or is on the watchlist.
+  row has an alert box or is on the watchlist. A session that ended in the middle of a turn shows
+  in All and every other tab that has errors, as well as in those with parked sessions, until D
+  dismisses its error.
+- D on a finished session takes its box away, as a look at its chat does
+  ([chat](chat.md#a-look-at-a-session)), and leaves the row selected. A session that asks something
+  or has an error keeps its box.
 - Name, Project, Branch and Model sort in English order with numbers: case and accents don't
   count, and a run of digits sorts as a number, so `s2` comes before `s10`. Project sorts by the
   label it shows. State sorts by state alone (error, alert, working, idle, parked), so a row stays
@@ -57,22 +62,78 @@ where they deliberately differ from the Electron app.
 - Context % is a whole percent, with a half rounding up. Its bar is low below 40, mid from 40 and
   high from 70, judged on the rounded number, so 39.6 shows 40% in the mid colour.
 - Activity shows the age in whole units (`59 s`, `1 min`, `1 h`, `1 d`), and the table gets the
-  time until the text changes, at most an hour, so it updates the cell just then. Both come from
+  time until the text changes, at most an hour, so it updates the cell just then, unless nobody can
+  see the table, in which case it catches up once somebody can. Both come from
   the shared time texts (`TimeText`, see [usage](usage.md)).
-- State shows Working, Alert, Error, Idle or Parked: red for an error or an alert, yellow for an
-  alert with a yellow box. A message preview shows its first three lines with text, trimmed.
+- State says what the session is doing, in the words that Selected Item uses too
+  (`ActivityWords`): the state in the colour of its box, then the tool with its time, such as
+  "Working, npm test, 2 min". When the column is too narrow the tool's text gets cut and the time
+  stays, or the whole text goes when hardly any of it would fit, and the tooltip has it all.
+  While only the session list is known it says "Working...", or Alert, Error, Idle or Parked. A
+  message preview shows its first three lines with text, trimmed.
 - The icon takes one of eight colours from a 32-bit FNV-1a hash of the repository path, so a
   project's sessions share a colour. Its glyph is the Bifrost mark for an owned session and a
   terminal for an external one, and any parked session shows the Bifrost mark in the parked grey.
   When Bifrost knows which app is showing a session, the icon is that app's icon instead (see
   [Which app the icon shows](#which-app-the-icon-shows)).
 
+## Above the table
+
+Two parts stand above the header of every Overview, whatever its tab filters, and each is only
+there when it has something to show. `OverviewTop` decides what's in them, and `OverviewTopView`
+draws them.
+
+- **Requires attention** has the sessions that wait for an answer or an approval, the longest wait
+  first, so a new one never moves the ones you're reading. Each has the question with its choices,
+  or the command, file or tool it wants to use. A question in ordinary words shows the end of the
+  last response. When more than one call is undecided, or only the
+  wait is known, there's just the button. The blue button opens the chat, or goes to the terminal
+  of an external session, and is left out when Bifrost doesn't know the terminal.
+  A New session start that waits for you to trust its folder comes before all of them, as you've
+  only just made it. It says "Requires trust" with the folder, and its button opens the trust panel.
+  Its Starting… row under the table stays as well.
+  Below them is one line for the pull requests to review and those of yours with failed checks,
+  which opens the review window.
+- **Recent activity** has what happened while you were away, one line for each session, with the
+  time you were away. A question that nothing came after isn't in it, as it's up in Requires
+  attention until you've answered it. A time of another day has the day with it. Click a line, or
+  press E on it, to see its events. D dismisses the line and goes to the next one, and after the
+  last one to the row you came from.
+  "Dismiss all" in the heading clears everything, as D does with the heading selected. It's kept in
+  memory only.
+- The two parts scroll away with the rows, and the header stops at the top of the panel. When
+  something arrives while you're scrolled down, the rows stay where they are. At the very top the
+  list stays at the top, so the new line shows.
+- The arrow keys go through these lines and then the rows. Selecting a line about a session selects
+  the session too, so Selected Item and the session keys act on it. When the line goes, because
+  you've answered for example, the session's row is selected in its place.
+- N selects the next alert and starts again after the last one: the questions and approvals, the
+  pull requests, then the rows with an error, a red box and a yellow box. If the active tab hides
+  that row, the Overview changes to a tab that shows it, and when no tab does, the line at the
+  bottom says "No tab shows <name>.".
+- Cmd+Shift+N goes through the same alerts from anywhere in the main window and opens the session,
+  without the pull requests ([keys](keys.md#which-shortcuts-work-today)). Both keys go on from the
+  session that's selected. If its alert has gone since, because you've answered or read it, they go
+  on from where it was, so you never start again from the top halfway through.
+
+## The keys at the bottom
+
+One line at the bottom of each Overview shows the keys that do something with what's selected
+(`KeyHints`, drawn by `KeyHintLine`). They're the keys of your settings, and each one is a button
+too, which runs the same command as its key and leaves the keyboard and the selection alone unless
+the command itself moves them. Only "Move" is plain text. A key that's Off isn't shown, but Next
+alert, Dismiss and the one for the agents or the events stay as buttons without a key. When the
+panel is too narrow the hints that have another button somewhere go first, and Dismiss and Next
+alert stay. Open isn't there for a parked session, or for one in a terminal that Bifrost doesn't
+know. While the keyboard is somewhere else, such as in a chat, only the way back to that Overview
+shows.
+
 ## The table
 
 Each Overview panel shows the rows of its active tab in an AppKit table (`OverviewRowsView`), with
-the tab bar above it and, when the session list has a problem, an error line below it. All the
-Overviews share one model (`OverviewModel`), so they share the selection and the session rows,
-while each keeps its own config.
+the tab bar above it, the keys below it and, when the session list has a problem, an error line
+between the rows and the keys. All the Overviews share one model (`OverviewModel`), so they share
+the selection and the session rows, while each keeps its own config.
 
 - The table has one column for each visible column of the tab, in the tab's order and at its
   width. Rows are 22 units high and the header 18, and every size follows the Interface scale.
@@ -102,23 +163,24 @@ while each keeps its own config.
 - The header keeps the panel colour, so rows that scroll under it don't show through.
 - While a New session is starting, every tab shows it after its own rows as a Starting… row with
   the name, "Starting…" in the dim colour and the project, until the session list has the real
-  row. While it waits for you to trust its folder, it says "Trust needed" in red. A Starting… row
-  has no icon, takes no click or menu, and scrolls into view when it appears
-  ("New session" in [actions](actions.md)).
+  row. While it waits for you to trust its folder, it says "Requires trust" in red. A Starting… row
+  has no icon, takes no click or menu, and scrolls into view when it appears ("New session" in
+  [actions](actions.md)).
 - Until the session list has loaded, the table says "Looking for your sessions…". With a slow login
   shell that can take 20 s ("Finding claude when the app starts" in [process](process.md)).
 - With no sessions at all the table says "No sessions.", and when the tab's filters hide every
-  session it says "No sessions match the filters of this tab.". None of these shows while a
-  Starting… row is in the table. While the session list fails to load, or when Claude Code can't be
-  found, the error line at the bottom gives the friendly reason. A failed action or message shows
-  there too, with a close button, while no frame shows the Selected Item panel ("Notices and errors"
-  in [actions](actions.md)).
-- One timer for each table updates the Activity texts when the next Activity text is due to
-  change. No timer runs while the Activity column is hidden or the table isn't in a window, and
-  when a hidden Overview comes back, for example after a switch of stack tabs, its texts show the
-  time of now straight away.
-- Until the app has its full set of session actions, a double-click opens the chat of an owned
-  session that isn't parked, and does nothing for any other row.
+  session it says "No matching sessions.". None of these shows while a Starting… row is in the
+  table. While the session list fails to load, the error line under the rows says "Couldn't refresh
+  sessions, retrying." with the time of the last good update, and when Claude Code can't be found it
+  gives that reason. A notice shows there too, and so does a failed action or message, with a close
+  button, while no frame shows the Selected Item panel and no details show ("Notices and errors" in
+  [actions](actions.md)).
+- One timer for each table updates the times in the Activity and State columns and above the table,
+  when the next one is due to change. No timer runs while nothing shows a time or the table isn't in
+  a window, and when a hidden Overview comes back, for example after a switch of stack tabs, its
+  texts show the time of now straight away.
+- A double-click, Return and O open the chat of a session, or go to the terminal of one that runs
+  outside Bifrost. They do nothing for a parked session.
 
 ### Row colours and the icon
 
@@ -186,15 +248,15 @@ config, followed by a + button for adding a tab. It's SwiftUI in its own host vi
 - The + button adds a tab and makes it active. At 12 tabs it's greyed out, and its tooltip says
   "The Overview can have up to 12 tabs." instead of "Add tab".
 - Right-clicking a tab, or Control-clicking it, opens its tab menu at the pointer. It's a Bifrost
-  menu (`docs/behaviour/menu.md`): Rename..., Filter (the five states, "Only rows with a box" and
-  "Only watched sessions"), Columns (every column except kind), Reset, Move left, Move right and
-  Remove tab. A filter or column item is a check box with a tick while it's on: choosing it flips
-  it and the menu stays open, so you can change several in one go. Reset is greyed out for a tab
-  that already has its default columns and filter, and Remove tab for the last tab, and the
-  tooltip of a greyed-out item gives the reason. Moving the first tab left, or the last tab right,
-  does nothing. Rename... shows the name field once the menu has closed. A press outside the menu
-  only closes it, so it doesn't also switch tabs or select a row. With VoiceOver, the "Show menu"
-  action of a tab opens the same menu below the tab.
+  menu (`docs/behaviour/menu.md`): Rename..., Filter (the five states, "Only alerts" and "Only
+  watched sessions"), Columns (every column except kind), Reset, Move left, Move right and Remove
+  tab. A filter or column item is a check box with a tick while it's on: choosing it flips it and
+  the menu stays open, so you can change several in one go. Reset is greyed out for a tab that
+  already has its default columns and filter, and Remove tab for the last tab, and the tooltip of a
+  greyed-out item gives the reason. Moving the first tab left, or the last tab right, does nothing.
+  Rename... shows the name field once the menu has closed. A press outside the menu only closes it,
+  so it doesn't also switch tabs or select a row. With VoiceOver, the "Show menu" action of a tab
+  opens the same menu below the tab.
 - Neither the tabs nor the + button take the keyboard focus, so a frame that moves never makes
   AppKit rebuild the window's Tab loop. Only the name field takes the focus, while you rename.
 
@@ -215,8 +277,8 @@ rules in `OverviewSettingsRules`.
   Light blue, Green, Teal, Blue, Mint, Red, Amber, Yellow, Lime, White and Sky blue).
 - Below that, two tabs switch between the Columns part and the Filters part. Columns has a check
   box for each column and a drag handle, and while you drag a row a line shows where it will land.
-  Filters has the groups States, Kinds (Owned and External), Boxes ("Only rows with a box") and
-  Watchlist ("Only watched sessions").
+  Filters has the groups States, Kinds (Owned and External), Alerts ("Only alerts") and Watchlist
+  ("Only watched sessions").
 - Reset to default at the bottom restores the tab. It stays in view below the part that scrolls,
   and it's greyed out for a tab that already has its default columns and filter, with the tooltip
   "This tab already has the default columns and filter."
@@ -257,6 +319,26 @@ Pressing Enter saves the name and the field then shows the saved name again, so 
 just snaps back to the old one. The field takes at most 40 characters, and leaving it without Enter
 doesn't save. The app gives the canvas the Overview model (`CanvasView.overviews`), and without it
 the menu only has Lock.
+
+## Details
+
+Details at the right end of the tab bar shows the selected session in the Overview itself, with the
+same view as the Selected Item panel ("The Selected Item panel" in [actions](actions.md)), so you
+can move through the rows and read what each one is doing. Shift+I does the same for the Overview in
+front, and either one closes them again. I alone is Show Info.
+
+- They're closed at first, and each Overview remembers whether they're open (`details` in its saved
+  config, which is only there while they're open).
+- They're 300 units wide at the right of the rows. When the Overview is 860 units wide or less, they
+  go under the rows and take 46 % of the height.
+- A click on the button leaves the keyboard on the rows, and so does closing them while the keyboard
+  is in their send box or their list of agents.
+- The button isn't there until the app has its session actions, as there'd be nothing to show.
+- The Selected Item panel stays a panel of its own, and the drafts and the open lists of agents are
+  the same in both.
+
+`OverviewDetails` places the button and the details, and the Overview's body only calls it at the
+end of its layout.
 
 ## The saved config
 

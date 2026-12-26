@@ -1,4 +1,5 @@
 import BifrostModuleHostCore
+import BifrostTestSupport
 import Testing
 
 @testable import Heimdall
@@ -9,16 +10,16 @@ import Testing
 struct CallArgsTests {
     @Test func aKelvinSignKeyIsntTheKeyWithAK() {
         // String's == takes the look-alike, so the checks after it mean something.
-        #expect("\u{212A}ey" == "Key")
+        expectEqual("\u{212A}ey", "Key")
         #expect(exactFields(.object(["\u{212A}ey": .null]), ["Key"]) == nil)
-        #expect(exactFields(.object(["Key": .null]), ["Key"]) == ["Key": .null])
+        expectEqual(exactFields(.object(["Key": .null]), ["Key"]), ["Key": .null])
         #expect(sampleFields(.object(["\u{212A}ey": .null]), ["Key"]) == nil)
-        #expect(sampleFields(.object(["Key": .null]), ["Key"]) == ["Key": .null])
+        expectEqual(sampleFields(.object(["Key": .null]), ["Key"]), ["Key": .null])
     }
 
     @Test func aKelvinSignIsntAnEnumsK() {
-        #expect("\u{212A}" == "K")
+        expectEqual("\u{212A}", "K")
         #expect(wireString(.string("\u{212A}"), in: ["K"]) == nil)
-        #expect(wireString(.string("K"), in: ["K"]) == "K")
+        expectEqual(wireString(.string("K"), in: ["K"]), "K")
     }
 }

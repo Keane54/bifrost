@@ -52,6 +52,10 @@ that a panel opens again where the user left it.
   focused (`docs/behaviour/keys.md`), so Esc opens Settings rather than interrupting a chat. The
   keys that work on the top frame, such as Close Panel and the previous and next tab, still act
   on it, even without its focus look.
+- A panel that opens by itself while you type leaves the focus where it is (`WindowAction.show`): a
+  chat opens just below the frame you're in, and any other panel lies on top of it. Until you click
+  that panel, Close Panel and the tab keys act on the frame you're typing in
+  (`docs/behaviour/keys.md`, "Who may move the keyboard").
 - This also works on the click that brings Bifrost back from another app, but only on the
   background: a first click on a frame just makes the window active, as everywhere in macOS.
 - Clicking a frame, even the one on top, gives the focus back, and so does anything else that
@@ -64,7 +68,11 @@ that a panel opens again where the user left it.
   menu with the check box Lock, and for an Overview also "Overview settings…" and the name of its
   tab set. `docs/behaviour/menu.md` covers the menu and its rows.
 - Loading a layout replaces the frames. A panel that an earlier frame already has is dropped, a
-  frame with no panel or no finite rect is dropped, and each frame gets a new ID.
+  frame with no panel or no finite rect is dropped, and each frame gets a new ID. An open trust
+  panel and Heimdall's panel stay, on top of a layout that doesn't have them, as closing one would
+  answer No to what it asks.
+- A panel that closes leaves its place behind for the next time. Of the chats and Show Info panels
+  only the newest 200 places are kept, as every session adds one.
 - A value that isn't finite stops where it comes in: the layout refuses such a rect or canvas
   size, and a pointer movement that isn't finite counts as 0, so the rules after it only ever see
   finite values (row W18).
@@ -73,6 +81,9 @@ that a panel opens again where the user left it.
 
 These rules decide how a frame follows the pointer and where it lands when the user lets go.
 
+- A move starts once the pointer is 3 units from the press, so a slip in a click moves nothing. A
+  panel that only shows smaller because the window is small keeps its own size when you move it, and
+  a resize of one side leaves the size of the other.
 - A move or a resize follows the pointer with no snapping. On release, each axis snaps to a line
   within the snap distance (the Snap distance setting, 8 units by default): first the edges of the
   canvas, then the edges of the other frames that overlap on the other axis. The closest line
@@ -102,6 +113,8 @@ borderless window that covers the screen, or a native full-screen window.
   screen change follows the full-screen callbacks of AppKit, so it ends when AppKit reports the
   new state or a failure. A failed enter leaves the window in Window, and a failed exit keeps it
   in Fullscreen. During a change, the menu and the file keep the mode from before the change.
+- Borderless hides the menu bar and the Dock until the pointer goes to the edge. They come back for
+  the other windows while the main window is closed.
 - One change runs at a time, and a request that comes during a change waits. A newer request
   replaces the waiting one, and a second toggle cancels a waiting toggle.
 - The Fullscreen toggle goes back to the mode before the full screen, or else to Window, and it
@@ -121,7 +134,9 @@ panels, the two session actions that need no row, the minimised frames and the l
 has saved.
 
 - The Overview button focuses the top Overview that's showing, or else a minimised one, or else
-  opens a new `overview:1`.
+  opens a new `overview:1`. It has a small red dot while a session can't go on without you: it has a
+  question, needs an approval, or is a start whose folder you haven't trusted yet. Those are the
+  sessions in Requires attention, so a finished session, an error or a pull request gives no dot.
 - The New Overview button below it opens another Overview, with the lowest number from 1 to 99
   that isn't in a frame yet. A minimised frame or a back tab of a stack still counts as in a
   frame, and closing an Overview frees its number. With all 99 open, the button is greyed out at
@@ -154,6 +169,9 @@ has saved.
 - Named layouts save the current layout, up to 20 of them, with names of 1 to 40 characters. Two
   names are the same when they're equal Swift strings, so two forms of one accented letter are
   one name. Loading a name that doesn't exist does nothing.
+- Saving under a name that's already there asks first, with Replace and Cancel in the place of
+  Save, and a layout's Delete asks with Delete and Cancel. After a load the list ends with
+  Previous, which brings back the panels as they were before it, and it's there until you quit.
 - A chat or Show Info panel takes the name of its session's row as its title. An Overview's title
   is followed by the name of its tab set in brackets, in the dim text colour, as in "Overview
   (Default)" or "Overview 2 (Waiting)", so two Overviews are easy to tell apart. The name shows in
@@ -198,29 +216,40 @@ title bars, fonts and transparency.
 
 - The left column lists the sessions. New session sits at the top and a Settings button at the
   bottom, with the same warning dot as the side bar's. The sessions come in groups, so the ones
-  that need you are always first: Needs you (which holds the error rows too), Working (a session
-  that's still starting comes first), Idle and Parked. Each header shows the group's name in
-  capitals and a count, and a group with nothing in it doesn't show. Rows keep the order of the
-  session list. The line under a name says what the session is waiting for, or else its project.
+  that need you are always first. Each header shows the group's name in capitals and a count, and a
+  group with nothing in it doesn't show:
+  - Requires attention has the sessions that wait for an answer or an approval, the same ones as in
+    an [Overview](overview.md#above-the-table), with the longest wait first.
+  - Error has every session with an error, also one that ended in the middle of a turn.
+  - Finished has those whose turn is over and that you haven't looked at yet, a red box before a
+    yellow one.
+  - Working has the ones that wait for their agents too, and a session that's still starting comes
+    first. While it waits for your trust in its folder it's at the top of Requires attention.
+  - Idle and Parked have the rest.
+
+  Other than that the rows keep the order of the session list. In Requires attention and Working,
+  the line under a name says what the session asks or does, in the words of the State column, such
+  as "Requires approval" or "Working, npm test, 2 min". In the other groups it's the project. The
+  dot has the colour of the session's state, and is white for one that waits for its agents.
   With no sessions the column says "No sessions yet.", but only once the list has loaded, so it
-  doesn't flash up at the start. A problem with the list, or a missing claude, shows the same
-  line the Overview does.
+  doesn't flash up at the start. A problem with the list, or a missing claude, shows the same line
+  the Overview does.
 - The middle column shows the chat of the picked session. Its header has the context bar and
   percent, Open in terminal, Hand over, a ••• menu with the other row actions, and the toggle for
   the right column. The header always shows, with only the toggle when nothing's picked or a tab is
   in front, so the right column can always come back. While the column is hidden and extra credits
   were used recently, the toggle has the amber dot and the tooltip that the Usage HUD's button has
   in the side bar. A parked or external session shows its note in place of a terminal, as it does in
-  a panel. With nothing picked it says "Pick a session to see its chat." Only the picked chat is
-  attached at a time, so picking a session, even the one already picked, moves the keyboard focus to
-  it. In the ••• menu the picked chat counts as the open one. Anything that closes the picked chat,
-  such as Close window, Stop or a failed Take control, clears the pick, so the middle goes back to
-  "Pick a session to see its chat."
-- Show Info, the Event log, Review, Proposals, Trust, the Daily update, Performance,
-  Heimdall's approval panel and every module panel open as tabs in the middle, after the Chat tab.
-  Esc and the Settings key open Settings there and Esc closes it again, and Close Panel (Cmd+W)
-  closes the front tab. The Overview, its settings and the Watchlist don't open in Fixed, and Send
-  message and Run slash command just show the session's chat.
+  a panel. With nothing picked it says "No session selected." Only the picked chat is attached at a
+  time, so picking a session, even the one already picked, moves the keyboard focus to it. In the
+  ••• menu the picked chat counts as the open one. Anything that closes the picked chat, such as
+  Close window, Stop or a failed Take control, clears the pick, so the middle goes back to "No
+  session selected."
+- Show Info, the Event log, Trust, the Daily update, Performance, Heimdall's approval panel and
+  every module panel open as tabs in the middle, after the Chat tab. Close Panel (Cmd+W) closes the
+  front one. Esc and the Settings key open the Settings window, as they do in Panels. The Overview,
+  its settings and the Watchlist don't open in Fixed, and Send message and Run slash command just
+  show the session's chat.
 - The right column holds Reviews, the usage bars and the service status. Opening one of those
   panels from anywhere shows the column.
 - A module panel's tab is labelled "\<module\>: \<panel\>" and has the panel's icon, or the puzzle
@@ -254,7 +283,8 @@ back as a panel, with whatever it held, such as a review draft that isn't sent y
 that's running, and the tab that was in front ends up on top. Settings has a window of its own, so
 it stays as it is in both directions. The Overview, the Selected Item and the panel keys for stacks
 and the Overview do nothing in Fixed. Of the row keys, only Select row 1 to 9 work there: they pick
-a session of the sessions column, counted from the top.
+a session of the sessions column, counted from the top. Cmd+Shift+N works too, and picks the next
+session that needs you.
 
 ## The Overviews and the dialog history in the UI state
 
@@ -277,8 +307,8 @@ in `BifrostSessions`. `overviewConfig`, `updateOverview` and `dialogHistory`
 The dialog history remembers what you used last, so the next new session starts from it:
 
 - It keeps up to 10 recent folders, newest first, and the model and permission mode of the last
-  session you started. The model is Default, Opus, Sonnet or Haiku, and the mode is acceptEdits,
-  auto, manual, dontAsk or plan, or none for Claude Code's own default.
+  session you started. The model is Default, Fable, Opus, Sonnet or Haiku, and the mode is
+  acceptEdits, auto, manual, dontAsk or plan, or none for Claude Code's own default.
 - It also keeps up to 8 recent slash commands, newest first. Running a command puts its trimmed
   text at the top, and text that Settings wouldn't accept as a slash command isn't remembered.
 - On load, each list keeps its first good entries, without repeats, up to its limit. A folder has

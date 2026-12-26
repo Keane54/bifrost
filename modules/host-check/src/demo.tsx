@@ -132,7 +132,7 @@ function Notify() {
 
 const STATES: Record<SessionState, [string, Tone]> = {
   working: ['Working', 'accent'],
-  'needs-you': ['Needs you', 'warning'],
+  'needs-you': ['Requires attention', 'warning'],
   error: ['Error', 'danger'],
   idle: ['Idle', 'neutral'],
   parked: ['Parked', 'neutral'],

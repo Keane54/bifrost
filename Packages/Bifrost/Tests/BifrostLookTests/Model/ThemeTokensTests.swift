@@ -1,4 +1,5 @@
 import BifrostLook
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -81,17 +82,17 @@ private func terminalSurfaces() -> [(String, RGB)] {
 struct ThemeTokensTests {
     @Test("each token has its approved value with whole 8-bit channels")
     func approvedValues() {
-        #expect(Set(tokens.map(\.css)) == Set(approved.keys))
+        expectEqual(Set(tokens.map(\.css)), Set(approved.keys))
         for (name, token) in tokens {
-            #expect(value(token) == approved[name], "\(name)")
+            expectEqual(value(token), approved[name], "\(name)")
             #expect(isWhole(token), "\(name)")
         }
-        #expect(ThemeTokens.icons.count == 6)
+        expectEqual(ThemeTokens.icons.count, 6)
         // An icon colour has its number, from 1 to 6. A number out of the range gets the
         // nearest colour.
-        #expect((1...6).map(ThemeTokens.icon) == ThemeTokens.icons)
-        #expect(ThemeTokens.icon(0) == ThemeTokens.icons[0])
-        #expect(ThemeTokens.icon(7) == ThemeTokens.icons[5])
+        expectEqual((1...6).map(ThemeTokens.icon), ThemeTokens.icons)
+        expectEqual(ThemeTokens.icon(0), ThemeTokens.icons[0])
+        expectEqual(ThemeTokens.icon(7), ThemeTokens.icons[5])
     }
 
     // The panel colours: the channels of the token and the alpha rule. The alpha of the panel is
@@ -105,22 +106,22 @@ struct ThemeTokensTests {
         let alpha = 1 - Double(percent) / 100
         let plain = ThemeTokens.panel(transparency: percent)
         let top = ThemeTokens.panelFocus(transparency: percent)
-        #expect(Array(value(plain).prefix(3)) == [24, 24, 24])
-        #expect(Array(value(top).prefix(3)) == [8, 8, 8])
-        #expect(plain.a == clamp(alpha))
-        #expect(top.a == clamp(alpha + 0.1))
+        expectEqual(Array(value(plain).prefix(3)), [24, 24, 24])
+        expectEqual(Array(value(top).prefix(3)), [8, 8, 8])
+        expectEqual(plain.a, clamp(alpha))
+        expectEqual(top.a, clamp(alpha + 0.1))
     }
 
     @Test
     func defaultsOfThePanel() {
-        #expect(ThemeTokens.panel(transparency: ThemeTokens.defaultTransparency).a == 0.85)
-        #expect(ThemeTokens.blurRadius == 8)
+        expectEqual(ThemeTokens.panel(transparency: ThemeTokens.defaultTransparency).a, 0.85)
+        expectEqual(ThemeTokens.blurRadius, 8)
     }
 
     @Test
     func accentAndGlow() {
-        #expect(ThemeTokens.accent == TokenColour.rgb(0x8f, 0xdc, 0xec))
-        #expect(ThemeTokens.accentGlow == TokenColour.rgb(143, 220, 236, alpha: 0.28))
+        expectEqual(ThemeTokens.accent, TokenColour.rgb(0x8f, 0xdc, 0xec))
+        expectEqual(ThemeTokens.accentGlow, TokenColour.rgb(143, 220, 236, alpha: 0.28))
     }
 
     @Test("a frame has one light backdrop blur of 6 to 8 px, only over a lower frame")
@@ -138,18 +139,21 @@ struct ThemeTokensTests {
             let rgb = RGB(token)
             return rgb.description + (token.a == 1 ? "" : String(format: "/%.2f", token.a))
         }
-        #expect(
-            ThemeTokens.projects.map(hex) == [
+        expectEqual(
+            ThemeTokens.projects.map(hex),
+            [
                 "#93c5fd", "#60a5fa", "#2dd4bf", "#4ade80", "#34d399", "#7aa2d6", "#38bdf8",
                 "#a3d63a",
             ])
-        #expect(
-            ThemeTokens.tabs.map(hex) == [
+        expectEqual(
+            ThemeTokens.tabs.map(hex),
+            [
                 "#7cc4d6", "#8fb8e8", "#86c48f", "#5fb3a1", "#6f9fe6", "#9fd0c0", "#e0443c",
                 "#d4730a", "#fde68a", "#a3e635", "#f2f2f2", "#7dd3fc",
             ])
-        #expect(
-            ThemeTokens.priorities.map(hex) == [
+        expectEqual(
+            ThemeTokens.priorities.map(hex),
+            [
                 "#d4730a", "#93c5fd", "#5b9cf2", "#3fbfb0", "#7fc77a",
             ])
         let named: [(TokenColour, String)] = [
@@ -158,18 +162,18 @@ struct ThemeTokensTests {
             (ThemeTokens.hover, "#ffffff/0.05"), (ThemeTokens.ctxLow, "#22c55e"),
             (ThemeTokens.ctxMid, "#d4730a"), (ThemeTokens.ctxHigh, "#dc2626"),
         ]
-        for (token, value) in named { #expect(hex(token) == value) }
+        for (token, value) in named { expectEqual(hex(token), value) }
         let watch = [
             ThemeTokens.watchDarkRed, ThemeTokens.watchRed, ThemeTokens.watchAmber,
             ThemeTokens.watchYellow, ThemeTokens.watchGreen, ThemeTokens.watchLightBlue,
             ThemeTokens.watchDarkBlue, ThemeTokens.watchWhite,
         ]
-        #expect(watch.map(RGB.init) == ReadableColours.watch.map(\.colour))
-        #expect(ThemeTokens.watchRowOpacity == ReadableColours.watchRowOpacity)
-        #expect(RGB(ThemeTokens.boxRed) == ReadableColours.boxRed)
-        #expect(RGB(ThemeTokens.boxYellow) == ReadableColours.boxYellow)
+        expectEqual(watch.map(RGB.init), ReadableColours.watch.map(\.colour))
+        expectEqual(ThemeTokens.watchRowOpacity, ReadableColours.watchRowOpacity)
+        expectEqual(RGB(ThemeTokens.boxRed), ReadableColours.boxRed)
+        expectEqual(RGB(ThemeTokens.boxYellow), ReadableColours.boxYellow)
         // The selection is the accent at 15 %.
-        #expect(ThemeTokens.select == ThemeTokens.accent.opacity(0.15))
+        expectEqual(ThemeTokens.select, ThemeTokens.accent.opacity(0.15))
         let overview = ThemeTokens.projects + ThemeTokens.tabs + ThemeTokens.priorities + watch
         #expect((overview + named.map(\.0)).allSatisfy(isWhole))
     }
@@ -178,7 +182,7 @@ struct ThemeTokensTests {
     @Test
     func focusIsDarker() {
         let panel = ThemeTokens.panel(transparency: 15)
-        #expect(panel == TokenColour.rgb(24, 24, 24, alpha: 0.85))
+        expectEqual(panel, TokenColour.rgb(24, 24, 24, alpha: 0.85))
         #expect(level(ThemeTokens.panelFocus(transparency: 15)) < level(panel))
     }
 
@@ -186,11 +190,11 @@ struct ThemeTokensTests {
     func topFrameLessTransparent() {
         for percent in ThemeTokens.transparencyChoices {
             let alpha = ThemeTokens.panel(transparency: percent).a
-            #expect(alpha == 1 - Double(percent) / 100)
-            #expect(ThemeTokens.panelFocus(transparency: percent).a == min(1, alpha + 0.1))
+            expectEqual(alpha, 1 - Double(percent) / 100)
+            expectEqual(ThemeTokens.panelFocus(transparency: percent).a, min(1, alpha + 0.1))
             #expect(ThemeTokens.panelFocus(transparency: percent).a > alpha || alpha == 1)
         }
-        #expect(ThemeTokens.panelFocus(transparency: 0).a == 1)
+        expectEqual(ThemeTokens.panelFocus(transparency: 0).a, 1)
     }
 
     // The values of the Bifrost menu are the values of the table in docs/behaviour/menu.md, "The
@@ -198,37 +202,37 @@ struct ThemeTokensTests {
     // colour square, the gap below a button, the place of a tooltip and a field row.
     @Test func theMenuValuesMatchTheElectronClasses() {
         typealias M = ThemeTokens.Menu
-        #expect(M.minWidth == 144)
-        #expect(M.border == 1)
-        #expect(M.paddingY == 4)
-        #expect(M.textSize == 12)
-        #expect(M.lineHeight == 16)
-        #expect(M.rowHeight == 20)
-        #expect(M.rowPaddingX == 8)
-        #expect(M.rowGap == 8)
-        #expect(value(M.highlight) == [255, 255, 255, 0.1])
+        expectEqual(M.minWidth, 144)
+        expectEqual(M.border, 1)
+        expectEqual(M.paddingY, 4)
+        expectEqual(M.textSize, 12)
+        expectEqual(M.lineHeight, 16)
+        expectEqual(M.rowHeight, 20)
+        expectEqual(M.rowPaddingX, 8)
+        expectEqual(M.rowGap, 8)
+        expectEqual(value(M.highlight), [255, 255, 255, 0.1])
         // The press tint and the open submenu row use the shared values.
-        #expect(value(ThemeTokens.accent.opacity(0.12)) == [0x8f, 0xdc, 0xec, 0.12])
-        #expect(value(ThemeTokens.hover) == [255, 255, 255, 0.05])
-        #expect(M.disabledOpacity == 0.4)
-        #expect(M.separatorHeight == 1)
-        #expect(M.separatorMargin == 4)
-        #expect(M.chevronSize == 12)
-        #expect(M.submenuPaddingRight == 4)
-        #expect(M.submenuRise == 5)
-        #expect(M.checkColumn == 12)
-        #expect(M.checkSize == 12)
-        #expect(M.swatchSize == 8)
-        #expect(M.belowGap == 4)
-        #expect(TooltipPlacement.offset == 6)
-        #expect(M.fieldGap == 4)
-        #expect(M.fieldBoxPaddingX == 8)
-        #expect(M.fieldBoxPaddingY == 4)
-        #expect(value(M.fieldFocusBorder) == [255, 255, 255, 0.3])
+        expectEqual(value(ThemeTokens.accent.opacity(0.12)), [0x8f, 0xdc, 0xec, 0.12])
+        expectEqual(value(ThemeTokens.hover), [255, 255, 255, 0.05])
+        expectEqual(M.disabledOpacity, 0.4)
+        expectEqual(M.separatorHeight, 1)
+        expectEqual(M.separatorMargin, 4)
+        expectEqual(M.chevronSize, 12)
+        expectEqual(M.submenuPaddingRight, 4)
+        expectEqual(M.submenuRise, 5)
+        expectEqual(M.checkColumn, 12)
+        expectEqual(M.checkSize, 12)
+        expectEqual(M.swatchSize, 8)
+        expectEqual(M.belowGap, 4)
+        expectEqual(TooltipPlacement.offset, 6)
+        expectEqual(M.fieldGap, 4)
+        expectEqual(M.fieldBoxPaddingX, 8)
+        expectEqual(M.fieldBoxPaddingY, 4)
+        expectEqual(value(M.fieldFocusBorder), [255, 255, 255, 0.3])
         // A field box is a line of text with py-1 and a border: 26 high. Its row has the label
         // above it, gap-1 between, and 4 above and below: 54 high.
-        #expect(M.fieldBoxHeight == 26)
-        #expect(M.fieldRowHeight == 54)
+        expectEqual(M.fieldBoxHeight, 26)
+        expectEqual(M.fieldRowHeight, 54)
     }
 }
 
@@ -242,7 +246,7 @@ struct TerminalBackgroundTests {
 
     @Test("full transparency is fully transparent")
     func fullyTransparent() {
-        #expect(ThemeTokens.terminalBackground == TokenColour(r: 0, g: 0, b: 0, a: 0))
+        expectEqual(ThemeTokens.terminalBackground, TokenColour(r: 0, g: 0, b: 0, a: 0))
     }
 
     @Test("panel text stays readable at each transparency over bright backdrops")
@@ -253,8 +257,8 @@ struct TerminalBackgroundTests {
             if contrast(text, surface) < 7 { bad.append("text \(label)") }
             if contrast(dim, surface) < 4.5 { bad.append("dim text \(label)") }
         }
-        #expect(surfaces.count == 4 * ThemeTokens.transparencyChoices.count * 2)
-        #expect(bad == [])
+        expectEqual(surfaces.count, 4 * ThemeTokens.transparencyChoices.count * 2)
+        expectEqual(bad, [])
     }
 }
 
@@ -291,6 +295,6 @@ struct TerminalScrollBarTests {
             .map { ($0.0, contrast(mix(RGB(slider), slider.a, $0.1), $0.1)) }
             .filter { $0.1 < 3 }
             .map { "\($0.0): \(String(format: "%.2f", $0.1))" }
-        #expect(bad == [])
+        expectEqual(bad, [])
     }
 }

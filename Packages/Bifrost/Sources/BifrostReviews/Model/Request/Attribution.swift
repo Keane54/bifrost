@@ -6,33 +6,6 @@
 // also catches a text it stored before. With "Add an AI co-author line to commits" on, it then
 // adds one trailer of its own to each commit.
 import BifrostFoundation
-import BifrostSessions
-
-// How one AI provider's credit looks, and how Bifrost names its models in a trailer. The words
-// are in lower case.
-package struct AIProvider: Sendable {
-    // The name of the provider's models in the trailer Bifrost writes, for example "Claude".
-    package var name: String
-    // The program that runs the agent, for a text that says where something goes or what to update.
-    package var program: String
-    // The address of the trailer Bifrost writes.
-    package var address: String
-    // A co-author trailer is the provider's when its address is at one of these domains...
-    package var domains: [String]
-    // ...or its name is a model's: the provider's name with one family and maybe a version
-    // ("Claude Opus 4.5"), or one of the agents ("Claude Code"). The bare name ("Claude") only
-    // counts with a noreply address or none, so a person called Claude keeps their line.
-    package var families: [String]
-    package var agents: [String]
-    // The products a "Generated with" line names.
-    package var products: [String]
-
-    package static let anthropic = AIProvider(
-        name: "Claude", program: "Claude Code", address: "noreply@anthropic.com",
-        domains: ["anthropic.com"],
-        families: ["opus", "sonnet", "haiku", "fable"], agents: ["claude code"],
-        products: ["claude code", "claude"])
-}
 
 // The co-author of a commit: the model of the round, as the trailer Bifrost writes names it.
 package struct CoAuthor: Sendable, Equatable {
@@ -41,7 +14,7 @@ package struct CoAuthor: Sendable, Equatable {
 
     // The model's family after the provider's name, for example "Claude Opus", or the provider's
     // name alone for the standard model, since Bifrost can't tell which model that is.
-    package init(_ model: ModelChoice, provider: AIProvider = Attribution.provider) {
+    package init(_ model: ModelChoice, provider: AIProvider = .current) {
         let family = model.rawValue.prefix(1).uppercased() + model.rawValue.dropFirst()
         name = family.isEmpty ? provider.name : provider.name + " " + family
         address = provider.address
@@ -53,8 +26,6 @@ package struct CoAuthor: Sendable, Equatable {
 package enum Attribution {
     // The providers whose credit Bifrost takes out. Only the current one is in the list.
     package static let providers: [AIProvider] = [.anthropic]
-    // The provider of the sessions now, whose models a trailer names.
-    package static let provider = AIProvider.anthropic
     // The most that commitMessage adds to a message: a blank line and the longest trailer.
     package static let trailerRoom =
         ModelChoice.allCases.map { "\n\n\(CoAuthor($0).trailer)".utf16.count }.max() ?? 0

@@ -68,7 +68,7 @@ struct TakeControlChatTests {
         await h.clock.waitForSleepers(5)
         h.clock.advance(by: SessionActions.resumeSettle)
         await h.settle()
-        #expect(h.runner.error == nil)
+        #expect(h.runner.messages.error == nil)
         // The good Take control: the same window attaches to the moved session.
         #expect(chat.chats.terminal(s3) === terminal)
         try #require(await chat.waitForAttach(s3))
@@ -98,7 +98,7 @@ struct TakeControlChatTests {
             rows.contains { $0.sessionId == s2 && $0.kind == .owned && $0.pid == 7171 }
         }
         await h.settle()
-        expectEqual(h.runner.notice, "Resumed 1 session.")
+        expectEqual(h.runner.messages.notice, "Resumed 1 session.")
         try #require(await chat.waitForAttach(s2))
         expectEqual(chat.fakes.spawns.count, 2)
         await chat.close()

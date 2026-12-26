@@ -31,21 +31,21 @@ struct StoreUnknownFieldsTests {
         let opened = StoreFile.open(path: file, log: log)
         var loaded = RegistryStore(names: ["s1": "alpha"], started: ["s1"])
         loaded.unknown = UnknownFields(["futureField": future, "zoom": 2])
-        #expect(opened.store == loaded)
+        expectEqual(opened.store, loaded)
         // The registry keeps the unknown fields of its store, so each later store has them.
         var registry = SessionRegistry(store: opened.store, escalation: .seconds(600))
         registry.forget("s1")
-        #expect(registry.store().unknown == loaded.unknown)
+        expectEqual(registry.store().unknown, loaded.unknown)
         try opened.saver.save(registry.store())
         var next = RegistryStore(names: ["s3": "gamma"], started: ["s3"])
         next.unknown = loaded.unknown
         try opened.saver.save(next)
         let saved = try fields(file)
-        #expect(saved["futureField"] == future)
-        #expect(saved["zoom"] == 2)
-        #expect(saved["names"] == ["s3": "gamma"])
-        #expect(saved["started"] == ["s3"])
-        #expect(StoreFile.open(path: file, log: log).store == next)
+        expectEqual(saved["futureField"], future)
+        expectEqual(saved["zoom"], 2)
+        expectEqual(saved["names"], ["s3": "gamma"])
+        expectEqual(saved["started"], ["s3"])
+        expectEqual(StoreFile.open(path: file, log: log).store, next)
         #expect(log.values.isEmpty)
     }
 
@@ -59,15 +59,15 @@ struct StoreUnknownFieldsTests {
         try String(#"{"names":{},"prSessions":["s1"],"prNames":["n-review"],"other":1}"#)
             .write(toFile: file, atomically: false, encoding: .utf8)
         let opened = StoreFile.open(path: file, log: Recorder<StoreEvent>())
-        #expect(opened.store.prSessions == ["s1"])
-        #expect(opened.store.unknown.values == ["other": 1])
+        expectEqual(opened.store.prSessions, ["s1"])
+        expectEqual(opened.store.unknown.values, ["other": 1])
         var empty = RegistryStore()
         empty.unknown = opened.store.unknown
         try opened.saver.save(empty)
         let saved = try fields(file)
         #expect(saved["prSessions"] == nil)
         #expect(saved["prNames"] == nil)
-        #expect(saved["other"] == 1)
+        expectEqual(saved["other"], 1)
     }
 }
 
@@ -94,18 +94,19 @@ struct UnreadableRegistryTests {
         try "old".write(toFile: copy, atomically: false, encoding: .utf8)
         let log = Recorder<StoreEvent>()
         let opened = StoreFile.open(path: file, log: log)
-        #expect(opened.store == RegistryStore())
+        expectEqual(opened.store, RegistryStore())
         // The open itself writes nothing.
-        #expect(try text(copy) == "old")
+        try expectEqual(text(copy), "old")
         try opened.saver.save(RegistryStore(names: ["s2": "beta"]))
         // The new copy replaces the old copy.
-        #expect(try text(copy) == stored)
-        #expect(StoreFile.open(path: file, log: log).store == RegistryStore(names: ["s2": "beta"]))
-        #expect(log.values == [.keptUnreadableCopy(file: file, copy: copy)])
+        try expectEqual(text(copy), stored)
+        expectEqual(
+            StoreFile.open(path: file, log: log).store, RegistryStore(names: ["s2": "beta"]))
+        expectEqual(log.values, [.keptUnreadableCopy(file: file, copy: copy)])
         // The second save does not copy again.
         try FileManager.default.removeItem(atPath: copy)
         try opened.saver.save(RegistryStore(names: ["s3": "gamma"]))
-        #expect(try names(dir) == ["registry.json"])
+        try expectEqual(names(dir), ["registry.json"])
     }
 
     // A value with no JSON form in a field of the store is a bad value: the decode drops only
@@ -123,16 +124,16 @@ struct UnreadableRegistryTests {
         ] {
             try stored.write(toFile: file, atomically: false, encoding: .utf8)
             let opened = StoreFile.open(path: file, log: Recorder<StoreEvent>())
-            #expect(opened.store == RegistryStore(names: ["s1": "alpha"], started: ["s1"]))
+            expectEqual(opened.store, RegistryStore(names: ["s1": "alpha"], started: ["s1"]))
             try opened.saver.save(opened.store)
-            #expect(try names(dir) == ["registry.json"])
+            try expectEqual(names(dir), ["registry.json"])
         }
         let future = #"{"names":{"s1":"alpha"},"future":[1e400]}"#
         try future.write(toFile: file, atomically: false, encoding: .utf8)
         let opened = StoreFile.open(path: file, log: Recorder<StoreEvent>())
-        #expect(opened.store == RegistryStore())
+        expectEqual(opened.store, RegistryStore())
         try opened.saver.save(opened.store)
-        #expect(try text("\(file).unreadable") == future)
+        try expectEqual(text("\(file).unreadable"), future)
     }
 
     // While the copy fails nothing is saved, and the log hears of it once. So the file that does
@@ -150,19 +151,20 @@ struct UnreadableRegistryTests {
         let log = Recorder<StoreEvent>()
         let opened = StoreFile.open(path: file, log: log)
         try opened.saver.save(RegistryStore(names: ["s2": "beta"]))
-        #expect(try text(file) == stored)
+        try expectEqual(text(file), stored)
         let error = FileError.system(.copy(to: copy), path: file, code: EISDIR)
-        #expect(
-            log.values == [
+        expectEqual(
+            log.values,
+            [
                 .copyFailed(file: file, copy: copy, what: "the registry store", error: error)
             ])
         try opened.saver.save(RegistryStore(names: ["s3": "gamma"]))
-        #expect(try text(file) == stored)
-        #expect(log.values.count == 1)
+        try expectEqual(text(file), stored)
+        expectEqual(log.values.count, 1)
         try FileManager.default.removeItem(atPath: copy)
         try opened.saver.save(RegistryStore(names: ["s3": "gamma"]))
-        #expect(try text(copy) == stored)
+        try expectEqual(text(copy), stored)
         let saved = StoreFile.open(path: file, log: Recorder<StoreEvent>()).store
-        #expect(saved == RegistryStore(names: ["s3": "gamma"]))
+        expectEqual(saved, RegistryStore(names: ["s3": "gamma"]))
     }
 }

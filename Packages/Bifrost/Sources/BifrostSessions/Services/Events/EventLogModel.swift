@@ -62,7 +62,9 @@ package final class EventLogModel {
     // Read what the file in the folder kept, and save there from now on. A file that can't be read
     // stays as it is, and then nothing goes to disk. One that makes no sense is only a log, so the
     // next save goes over it.
-    package func open(_ folder: URL, log store: any StoreLog = SystemStoreLog()) async {
+    package func open(
+        _ folder: URL, log store: any StoreLog = SystemStoreLog(), steps: WriteSteps = .system
+    ) async {
         guard saves == nil else { return }
         let file = folder.appending(path: Self.file)
         let read = await BlockingExecutor.run { Self.read(file) }
@@ -71,7 +73,7 @@ package final class EventLogModel {
             store.record(.readFailed(file: file.path, what: "the Event log", error: failure))
             return
         case .success(let saved):
-            saves = SaveQueue(FileSaver.new(file, what: "the Event log", log: store))
+            saves = SaveQueue(FileSaver.new(file, what: "the Event log", steps: steps, log: store))
             log.restore(saved, at: now().millisecondsSince1970)
             publish()
             // What was too old goes from the file as well.

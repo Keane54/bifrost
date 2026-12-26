@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -60,8 +59,15 @@ private final class Setup {
     let config: Config
     let store: DailyStateStore
     let service: DailyUpdateService
+    // What a run of the schedule waits for.
+    let network = TestGate()
 
-    init(at time: Date, areas: [WorkArea] = [areaOne], result: String = goodResult) async throws {
+    init(
+        at time: Date, areas: [WorkArea] = [areaOne], result: String = goodResult,
+        hasNetwork: Bool = true
+    ) async throws {
+        if hasNetwork { network.openAll() }
+        let network = network
         home = try RunHome()
         wall = Wall(time)
         try home.write("fake-daily-result.json", output(result))
@@ -78,7 +84,7 @@ private final class Setup {
             store: store, runner: runner, settings: { config.value }, notifier: notifier,
             bounceDock: { calls.bounces += 1 }, openPanel: { calls.opened.append($0) },
             clock: clock, now: { wall.date }, calendar: { zone.calendar },
-            refused: { calls.refused += 1 })
+            refused: { calls.refused += 1 }, networkReady: { await network.pass() })
     }
 
     // Move the wall time and the clock together.
@@ -88,6 +94,7 @@ private final class Setup {
     }
 
     func finish() async {
+        network.openAll()
         service.stop()
         await service.savesEnded()
         await store.close()
@@ -99,9 +106,9 @@ private final class Setup {
 @MainActor
 private func withSetup(
     at time: Date, areas: [WorkArea] = [areaOne], result: String = goodResult,
-    _ body: (Setup) async throws -> Void
+    hasNetwork: Bool = true, _ body: (Setup) async throws -> Void
 ) async throws {
-    let setup = try await Setup(at: time, areas: areas, result: result)
+    let setup = try await Setup(at: time, areas: areas, result: result, hasNetwork: hasNetwork)
     do {
         try await body(setup)
     } catch {
@@ -122,12 +129,12 @@ struct DailyUpdateServiceTests {
             setup.advance(to: wednesday(9, 30))
             await waitUntil { setup.notifier.shown.count == 1 }
             let note = try #require(setup.notifier.shown.first)
-            #expect(note.body == "Your daily update is ready to check.")
-            #expect(note.source == .dailyUpdate)
+            expectEqual(note.body, "Your daily update is ready to check.")
+            expectEqual(note.source, .dailyUpdate)
             #expect(note.sound)
-            #expect(setup.home.runCalls.count == 1)
-            #expect(setup.calls.bounces == 0)
-            #expect(setup.service.snapshot.tabs.first?.draft == "**Daily update**\nDone.")
+            expectEqual(setup.home.runCalls.count, 1)
+            expectEqual(setup.calls.bounces, 0)
+            expectEqual(setup.service.snapshot.tabs.first?.draft, "**Daily update**\nDone.")
             #expect(setup.service.showsMarker)
         }
     }
@@ -136,15 +143,15 @@ struct DailyUpdateServiceTests {
         try await withSetup(at: wednesday(9, 40)) { setup in
             setup.service.start()
             await waitUntil { setup.notifier.shown.count == 1 }
-            #expect(setup.calls.bounces == 0)
+            expectEqual(setup.calls.bounces, 0)
             await setup.clock.waitForSleepers(exactly: 1)
             setup.advance(to: wednesday(9, 50))
             await waitUntil { setup.notifier.shown.count == 2 }
-            #expect(setup.notifier.shown.last?.body == DailyUpdateService.secondText)
-            #expect(setup.notifier.shown.last?.sound == true)
-            #expect(setup.calls.bounces == 1)
+            expectEqual(setup.notifier.shown.last?.body, DailyUpdateService.secondText)
+            expectEqual(setup.notifier.shown.last?.sound, true)
+            expectEqual(setup.calls.bounces, 1)
             // The second reminder runs no new draft.
-            #expect(setup.home.runCalls.count == 1)
+            expectEqual(setup.home.runCalls.count, 1)
         }
     }
 
@@ -157,9 +164,9 @@ struct DailyUpdateServiceTests {
             setup.service.timeChanged()
             await setup.clock.waitForSleepers(exactly: 1)
             await setup.service.settled()
-            #expect(setup.notifier.shown.count == 1)
-            #expect(setup.home.runCalls.count == 1)
-            #expect(setup.notifier.shown.first?.body == "Your daily update is ready to check.")
+            expectEqual(setup.notifier.shown.count, 1)
+            expectEqual(setup.home.runCalls.count, 1)
+            expectEqual(setup.notifier.shown.first?.body, "Your daily update is ready to check.")
         }
     }
 
@@ -167,12 +174,111 @@ struct DailyUpdateServiceTests {
         try await withSetup(at: wednesday(9, 55)) { setup in
             setup.service.start()
             await waitUntil { setup.notifier.shown.count == 1 }
-            #expect(setup.notifier.shown.first?.body == DailyUpdateService.secondText)
-            #expect(setup.calls.bounces == 1)
+            expectEqual(setup.notifier.shown.first?.body, DailyUpdateService.secondText)
+            expectEqual(setup.calls.bounces, 1)
             setup.service.timeChanged()
             await setup.clock.waitForSleepers(exactly: 1)
-            #expect(setup.notifier.shown.count == 1)
-            #expect(setup.home.runCalls.count == 1)
+            expectEqual(setup.notifier.shown.count, 1)
+            expectEqual(setup.home.runCalls.count, 1)
+        }
+    }
+
+    // The Mac wakes before its network does.
+    @Test func aRunOfTheScheduleWaitsForTheNetwork() async throws {
+        try await withSetup(at: wednesday(9, 40), hasNetwork: false) { setup in
+            setup.service.start()
+            await setup.network.waitUntilHolding()
+            #expect(setup.home.calls.isEmpty && !setup.service.snapshot.isRunning)
+            setup.network.openAll()
+            await waitUntil { setup.notifier.shown.count == 1 }
+            expectEqual(setup.home.runCalls.count, 1)
+        }
+    }
+
+    // A quit while the drafts are written: the reminder never came, so the next start gives it.
+    @Test func aQuitDuringTheRunLeavesTheReminder() async throws {
+        try await withSetup(at: wednesday(9, 40)) { setup in
+            try setup.home.write("fake-daily-hang", "")
+            setup.service.start()
+            await waitUntil { setup.home.hangingPid != nil }
+            // A wake meanwhile doesn't give it a second time.
+            setup.service.timeChanged()
+            #expect(!setup.store.state.marks.firstShown)
+            setup.service.stop()
+            await setup.service.savesEnded()
+            #expect(!setup.store.state.marks.firstShown && setup.notifier.shown.isEmpty)
+        }
+        try await withSetup(at: wednesday(9, 40)) { setup in
+            setup.service.start()
+            await waitUntil { setup.notifier.shown.count == 1 }
+            await setup.service.settled()
+            #expect(setup.store.state.marks.firstShown && setup.home.runCalls.count == 1)
+        }
+    }
+
+    // The user is still filling in the settings, and an earlier draft time is no wish for a draft
+    // now.
+    @Test func aSettingsChangeStartsNoRun() async throws {
+        try await withSetup(at: wednesday(9, 0)) { setup in
+            setup.service.start()
+            await setup.clock.waitForSleepers(exactly: 1)
+            setup.config.value.draftTime = ClockTime(hour: 8, minute: 30)
+            setup.service.settingsChanged()
+            await setup.service.settled()
+            #expect(setup.home.calls.isEmpty && setup.notifier.shown.isEmpty)
+            // The timer goes by the new time.
+            await setup.clock.waitForSleepers(exactly: 1)
+            setup.config.value.draftTime = ClockTime(hour: 9, minute: 10)
+            setup.service.settingsChanged()
+            await setup.clock.waitForSleepers(exactly: 1)
+            setup.advance(to: wednesday(9, 10))
+            await waitUntil { setup.notifier.shown.count == 1 }
+            expectEqual(setup.home.runCalls.count, 1)
+        }
+    }
+
+    // The user copied the draft and posts it, then the reminder comes. What Mark as sent keeps has
+    // to be what was posted.
+    @Test func aCopiedDraftIsNotWrittenOver() async throws {
+        try await withSetup(at: wednesday(9, 0)) { setup in
+            setup.service.start()
+            setup.service.refresh()
+            await setup.service.manual?.value
+            expectEqual(setup.service.copy("area-1"), "**Daily update**\nDone.")
+            try setup.home.write(
+                "fake-daily-result.json", output(goodResult.replacing("Done.", with: "New.")))
+            await setup.clock.waitForSleepers(exactly: 1)
+            setup.advance(to: wednesday(9, 30))
+            await waitUntil { setup.notifier.shown.count == 1 }
+            await setup.service.settled()
+            expectEqual(setup.service.snapshot.tabs.first?.draft, "**Daily update**\nDone.")
+            // There's nothing to write for the open panel either.
+            setup.wall.date = wednesday(9, 45)
+            setup.service.panelOpened()
+            #expect(setup.service.manual == nil && setup.home.runCalls.count == 2)
+            // A Refresh is asked for.
+            setup.service.refresh()
+            await setup.service.manual?.value
+            expectEqual(setup.service.snapshot.tabs.first?.draft, "**Daily update**\nNew.")
+        }
+    }
+
+    // Until there's a new one, yesterday's draft shows, and it says so.
+    @Test func aDraftOfAnEarlierDayIsNamed() async throws {
+        try await withSetup(at: wednesday(9, 0)) { setup in
+            setup.service.start()
+            setup.service.refresh()
+            await setup.service.manual?.value
+            #expect(setup.service.snapshot.tabs.first?.oldDraft == nil)
+            setup.wall.date = wednesday(9, 0).addingTimeInterval(86400)
+            setup.service.settingsChanged()
+            expectEqual(setup.service.snapshot.tabs.first?.oldDraft, wednesday(9, 0))
+            // Copying it doesn't keep today's from taking its place.
+            _ = setup.service.copy("area-1")
+            setup.service.panelOpened()
+            await setup.service.manual?.value
+            #expect(setup.service.snapshot.tabs.first?.oldDraft == nil)
+            expectEqual(setup.home.runCalls.count, 2)
         }
     }
 
@@ -181,14 +287,14 @@ struct DailyUpdateServiceTests {
             setup.service.start()
             await setup.clock.waitForSleepers(exactly: 1)
             let first = try #require(setup.clock.nextDeadline)
-            #expect(first == setup.clock.now.advanced(by: .seconds(30 * 60)))
+            expectEqual(first, setup.clock.now.advanced(by: .seconds(30 * 60)))
             // The clock of the Mac jumps to 09:45 with no time on the clock of the service.
             setup.wall.date = wednesday(9, 45)
             setup.service.timeChanged()
             await waitUntil { setup.notifier.shown.count == 1 }
             await setup.clock.waitForSleepers(exactly: 1)
             let next = try #require(setup.clock.nextDeadline)
-            #expect(next == setup.clock.now.advanced(by: .seconds(5 * 60)))
+            expectEqual(next, setup.clock.now.advanced(by: .seconds(5 * 60)))
         }
     }
 
@@ -202,8 +308,8 @@ struct DailyUpdateServiceTests {
             #expect(!setup.service.showsMarker)
             setup.advance(to: wednesday(9, 50))
             await setup.clock.waitForSleepers(exactly: 1)
-            #expect(setup.notifier.shown.count == 1)
-            #expect(setup.calls.bounces == 0)
+            expectEqual(setup.notifier.shown.count, 1)
+            expectEqual(setup.calls.bounces, 0)
         }
     }
 
@@ -212,15 +318,15 @@ struct DailyUpdateServiceTests {
             setup.service.start()
             setup.service.panelOpened()
             await setup.service.manual?.value
-            #expect(setup.home.runCalls.count == 1)
+            expectEqual(setup.home.runCalls.count, 1)
             setup.wall.date = wednesday(9, 4)
             setup.service.panelOpened()
             #expect(setup.service.manual == nil)
-            #expect(setup.home.runCalls.count == 1)
+            expectEqual(setup.home.runCalls.count, 1)
             setup.wall.date = wednesday(9, 6)
             setup.service.panelOpened()
             await setup.service.manual?.value
-            #expect(setup.home.runCalls.count == 2)
+            expectEqual(setup.home.runCalls.count, 2)
         }
     }
 
@@ -235,12 +341,12 @@ struct DailyUpdateServiceTests {
             setup.service.refresh()
             await setup.service.manual?.value
             let tab = try #require(setup.service.snapshot.tabs.first)
-            #expect(tab.draft == "my words")
+            expectEqual(tab.draft, "my words")
             #expect(tab.edited)
-            #expect(tab.pending == "**Daily update**\nNew.")
+            expectEqual(tab.pending, "**Daily update**\nNew.")
             setup.service.usePending("area-1")
-            #expect(setup.service.snapshot.tabs.first?.draft == "**Daily update**\nNew.")
-            #expect(setup.service.copyText("area-1") == "**Daily update**\nNew.")
+            expectEqual(setup.service.snapshot.tabs.first?.draft, "**Daily update**\nNew.")
+            expectEqual(setup.service.copyText("area-1"), "**Daily update**\nNew.")
         }
     }
 
@@ -254,13 +360,13 @@ struct DailyUpdateServiceTests {
             setup.service.redo("area-2")
             await setup.service.manual?.value
             let tabs = setup.service.snapshot.tabs
-            #expect(tabs.map(\.draft) == ["", "**Two**\nDone."])
+            expectEqual(tabs.map(\.draft), ["", "**Two**\nDone."])
             #expect(setup.service.snapshot.failure == nil)
             let folder = try #require(setup.home.runFolders.first)
             let file = setup.home.layout.runsFolder.appending(path: "\(folder)/input.json")
             let input = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: file))
             let areas = input.object?["areas"]?.array?.compactMap { $0.object?["id"]?.string }
-            #expect(areas == ["area-1", "area-2"])
+            expectEqual(areas, ["area-1", "area-2"])
         }
     }
 
@@ -277,8 +383,8 @@ struct DailyUpdateServiceTests {
             setup.wall.date = wednesday(14, 0)
             setup.service.panelOpened()
             await setup.service.manual?.value
-            #expect(
-                setup.service.snapshot.tabs.map(\.draft) == ["**One**\nDone.", "**Two**\nNew."])
+            expectEqual(
+                setup.service.snapshot.tabs.map(\.draft), ["**One**\nDone.", "**Two**\nNew."])
             // With both sent, there's nothing to write, so nothing runs.
             setup.service.markSent("area-2")
             setup.wall.date = wednesday(16, 0)
@@ -287,7 +393,7 @@ struct DailyUpdateServiceTests {
             // A Redo is asked for, so it runs.
             setup.service.redo("area-1")
             await setup.service.manual?.value
-            #expect(setup.service.snapshot.tabs.first?.draft == "**One**\nNew.")
+            expectEqual(setup.service.snapshot.tabs.first?.draft, "**One**\nNew.")
         }
     }
 
@@ -303,7 +409,7 @@ struct DailyUpdateServiceTests {
                 settings: setup.config.value, state: setup.store.state,
                 now: wednesday(9, 30).addingTimeInterval(86400), calendar: calendar(), prs: [],
                 tools: [])
-            #expect(input.since == ["area-1": wednesday(9, 0)])
+            expectEqual(input.since, ["area-1": wednesday(9, 0)])
         }
     }
 
@@ -313,11 +419,12 @@ struct DailyUpdateServiceTests {
             setup.service.start()
             await waitUntil { setup.notifier.shown.count == 1 }
             let note = try #require(setup.notifier.shown.first)
-            #expect(note.body == DailyUpdateService.failedText)
+            expectEqual(note.body, DailyUpdateService.failedText)
             #expect(note.body.hasPrefix("Bifrost couldn't write your daily update."))
             #expect(note.sound)
-            #expect(setup.service.snapshot.failure == DailyFailure(code: .noUser, server: "board"))
-            #expect(setup.service.snapshot.status == .failed)
+            expectEqual(
+                setup.service.snapshot.failure, DailyFailure(code: .noUser, server: "board"))
+            expectEqual(setup.service.snapshot.status, .failed)
             #expect(setup.service.snapshot.lastRefresh == nil)
         }
     }
@@ -329,10 +436,10 @@ struct DailyUpdateServiceTests {
             await waitUntil { setup.notifier.shown.count == 1 }
             setup.service.markSent("area-1")
             setup.notifier.click(0)
-            #expect(setup.calls.opened == ["area-2"])
+            expectEqual(setup.calls.opened, ["area-2"])
             setup.service.markSent("area-2")
             setup.notifier.click(0)
-            #expect(setup.calls.opened == ["area-2", nil])
+            expectEqual(setup.calls.opened, ["area-2", nil])
         }
     }
 
@@ -344,10 +451,10 @@ struct DailyUpdateServiceTests {
             setup.advance(to: wednesday(9, 30))
             await waitUntil { setup.notifier.shown.count == 1 }
             await setup.clock.waitForSleepers(exactly: 1)
-            #expect(setup.clock.sleeperCount == 1)
+            expectEqual(setup.clock.sleeperCount, 1)
             setup.service.settingsChanged()
             await setup.clock.waitForSleepers(exactly: 1)
-            #expect(setup.clock.sleeperCount == 1)
+            expectEqual(setup.clock.sleeperCount, 1)
             setup.service.stop()
             await setup.clock.waitUntilNoSleepers()
         }
@@ -357,9 +464,9 @@ struct DailyUpdateServiceTests {
         try await withSetup(at: wednesday(10, 30)) { setup in
             setup.service.start()
             await waitUntil { setup.notifier.shown.count == 1 }
-            #expect(setup.notifier.shown.first?.body == "Your daily update is ready to check.")
-            #expect(setup.notifier.shown.first?.sound == false)
-            #expect(setup.calls.bounces == 0)
+            expectEqual(setup.notifier.shown.first?.body, "Your daily update is ready to check.")
+            expectEqual(setup.notifier.shown.first?.sound, false)
+            expectEqual(setup.calls.bounces, 0)
         }
     }
 
@@ -377,8 +484,8 @@ struct DailyUpdateServiceTests {
             setup.home.clock.advance(by: DailyRunner.limit)
             await waitUntil { setup.notifier.shown.count == 1 }
             await setup.service.settled()
-            #expect(setup.notifier.shown.count == 1)
-            #expect(setup.calls.bounces == 0)
+            expectEqual(setup.notifier.shown.count, 1)
+            expectEqual(setup.calls.bounces, 0)
         }
     }
 
@@ -393,7 +500,7 @@ struct DailyUpdateServiceTests {
             setup.home.clock.advance(by: DailyRunner.limit)
             await setup.service.settled()
             #expect(setup.notifier.shown.isEmpty)
-            #expect(setup.calls.bounces == 0)
+            expectEqual(setup.calls.bounces, 0)
         }
     }
 
@@ -410,8 +517,8 @@ struct DailyUpdateServiceTests {
             await setup.home.clock.waitForSleepers(1)
             setup.home.clock.advance(by: DailyRunner.limit)
             await waitUntil { setup.notifier.shown.count == 1 }
-            #expect(setup.notifier.shown.first?.body == DailyUpdateService.failedText)
-            #expect(setup.home.runCalls.count == 1)
+            expectEqual(setup.notifier.shown.first?.body, DailyUpdateService.failedText)
+            expectEqual(setup.home.runCalls.count, 1)
         }
     }
 
@@ -420,7 +527,7 @@ struct DailyUpdateServiceTests {
             setup.service.start()
             await waitUntil { setup.notifier.shown.count == 1 }
             setup.notifier.refuse(0)
-            #expect(setup.calls.refused == 1)
+            expectEqual(setup.calls.refused, 1)
         }
     }
 
@@ -432,7 +539,7 @@ struct DailyUpdateServiceTests {
             #expect(setup.service.manual == nil)
             #expect(setup.home.calls.isEmpty)
             #expect(setup.home.gh.commands.isEmpty)
-            #expect(setup.service.snapshot.status == .noArea)
+            expectEqual(setup.service.snapshot.status, .noArea)
         }
     }
 
@@ -440,10 +547,10 @@ struct DailyUpdateServiceTests {
         let off = WorkArea(id: "area-2", on: false, name: "Beta")
         try await withSetup(at: wednesday(9, 0), areas: [areaOne, off]) { setup in
             setup.service.start()
-            #expect(setup.service.snapshot.tabs.count == 1)
+            expectEqual(setup.service.snapshot.tabs.count, 1)
             setup.config.value.areas[1].on = true
             setup.service.settingsChanged()
-            #expect(setup.service.snapshot.tabs.count == 2)
+            expectEqual(setup.service.snapshot.tabs.count, 2)
         }
     }
 
@@ -470,12 +577,12 @@ struct DailyUpdateServiceTests {
             setup.zone.calendar = calendar("Europe/Paris")
             setup.service.timeChanged()
             await waitUntil { setup.notifier.shown.count == 1 }
-            #expect(setup.notifier.shown.first?.body == "Your daily update is ready to check.")
+            expectEqual(setup.notifier.shown.first?.body, "Your daily update is ready to check.")
             #expect(setup.service.showsMarker)
             // The next date is the second reminder at 09:50 in Paris.
             await setup.clock.waitForSleepers(exactly: 1)
             let next = try #require(setup.clock.nextDeadline)
-            #expect(next == setup.clock.now.advanced(by: .seconds(15 * 60)))
+            expectEqual(next, setup.clock.now.advanced(by: .seconds(15 * 60)))
         }
     }
 
@@ -496,10 +603,10 @@ struct DailyUpdateServiceTests {
             #expect(setup.service.snapshot.tabs.first?.sentAt == nil)
             setup.service.markSent("area-1")
             let first = setup.service.snapshot.tabs.first?.sentAt
-            #expect(first == wednesday(9, 0))
+            expectEqual(first, wednesday(9, 0))
             setup.wall.date = wednesday(9, 5)
             setup.service.markSent("area-1")
-            #expect(setup.service.snapshot.tabs.first?.sentAt == first)
+            expectEqual(setup.service.snapshot.tabs.first?.sentAt, first)
             setup.service.undoSent("area-1")
             #expect(setup.service.snapshot.tabs.first?.sentAt == nil)
         }
@@ -513,10 +620,10 @@ struct DailyUpdateServiceTests {
             setup.service.refresh()
             await setup.service.manual?.value
             for text in ["a", "ab", "abc"] { setup.service.edit("area-1", text) }
-            #expect(setup.store.state.areas["area-1"]?.draft == "abc")
+            expectEqual(setup.store.state.areas["area-1"]?.draft, "abc")
             await setup.service.savesEnded()
             let saved = try readSaved(setup.home.layout.stateFile)
-            #expect(saved.object?["areas"]?.object?["area-1"]?.object?["draft"] == "abc")
+            expectEqual(saved.object?["areas"]?.object?["area-1"]?.object?["draft"], "abc")
         }
     }
 
@@ -528,15 +635,15 @@ struct DailyUpdateServiceTests {
             setup.service.refresh()
             let first = try #require(setup.service.manual)
             await waitUntil { setup.home.hangingPid != nil }
-            #expect(setup.service.snapshot.status == .writing)
+            expectEqual(setup.service.snapshot.status, .writing)
             setup.service.refresh()
             setup.service.redo("area-1")
-            #expect(setup.service.manual == first)
+            expectEqual(setup.service.manual, first)
             await setup.home.clock.waitForSleepers(1)
             setup.home.clock.advance(by: DailyRunner.limit)
             await first.value
-            #expect(setup.home.runCalls.count == 1)
-            #expect(setup.service.snapshot.status == .failed)
+            expectEqual(setup.home.runCalls.count, 1)
+            expectEqual(setup.service.snapshot.status, .failed)
         }
     }
 
@@ -548,7 +655,7 @@ struct DailyUpdateServiceTests {
             setup.wall.date = wednesday(8, 0)
             setup.service.panelOpened()
             await setup.service.manual?.value
-            #expect(setup.home.runCalls.count == 2)
+            expectEqual(setup.home.runCalls.count, 2)
         }
     }
 }

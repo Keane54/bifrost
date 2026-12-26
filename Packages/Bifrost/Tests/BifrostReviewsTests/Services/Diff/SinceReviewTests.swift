@@ -141,10 +141,10 @@ struct SinceReviewTests {
         let bases = try await reader.fullBases(pr)
         let answer = try await reader.sinceAnswer(seen, pr, bases)
         if let step = history.step {
-            #expect(answer.step == step)
-            #expect(answer.files == Set(history.shown ?? []))
-            #expect(answer.notSeparated == Set(history.couldNotSeparate ?? []))
-            #expect(answer.target == history.note)
+            expectEqual(answer.step, step)
+            expectEqual(answer.files, Set(history.shown ?? []))
+            expectEqual(answer.notSeparated, Set(history.couldNotSeparate ?? []))
+            expectEqual(answer.target, history.note)
         }
         #expect(!FileManager.default.fileExists(atPath: repo.folder.realPath + "/ran"))
 
@@ -161,10 +161,10 @@ struct SinceReviewTests {
         guard let from = answer.from else {
             // It couldn't be compared, so what's there is the whole pull request.
             #expect(since.scope == .all && since.files == all.files && since.shown == all.shown)
-            if let paths = history.allChanges { #expect(since.files.map(\.path) == paths) }
+            if let paths = history.allChanges { expectEqual(since.files.map(\.path), paths) }
             return
         }
-        #expect(since.scope == .sinceReview)
+        expectEqual(since.scope, .sinceReview)
         let states = Dictionary(grouping: since.files, by: \.path)
         #expect(states.values.allSatisfy { $0.count == 1 })
         func paths(_ isIn: (FileState) -> Bool) -> Set<String> {
@@ -206,7 +206,7 @@ struct SinceReviewTests {
                 let command = GitCommand.patch(from: from, to: pr.head.hex, [file.path])
                 let differs = await repo.git.run(command, in: .clone(repo.name))
                 #expect(differs.succeeded && differs.stdout.isEmpty, "\(file.path)")
-            case .fullDiff: #expect(shown == all.shown[file.path], "\(file.path)")
+            case .fullDiff: expectEqual(shown, all.shown[file.path], "\(file.path)")
             case .changed: #expect(shown != nil, "\(file.path)")
             case .noLongerChanged:
                 #expect(file.hunks.isEmpty && file.old == file.new, "\(file.path)")
@@ -226,12 +226,12 @@ struct SinceReviewTests {
         ]
         // The window says that nothing's left before it says that nothing was pushed.
         let isEmpty = history.name == "head-already-in-the-target-nothing-pushed"
-        #expect(since.says == (isEmpty ? .empty : starts.first { words.hasPrefix($0.0) }?.1))
+        expectEqual(since.says, (isEmpty ? .empty : starts.first { words.hasPrefix($0.0) }?.1))
         if words.contains("Target changed from") {
             let same = history.target?.diff == "same"
-            #expect(since.target == .renamed(from: history.seen.base, sameDiff: same))
+            expectEqual(since.target, .renamed(from: history.seen.base, sameDiff: same))
         } else if words.contains("was rewritten") {
-            #expect(since.target == .rewritten)
+            expectEqual(since.target, .rewritten)
         } else {
             #expect(since.target == .same || since.target == .unknown)
         }
@@ -257,9 +257,9 @@ struct SinceReviewTests {
         func commit(_ name: String) async throws -> String {
             try await repo.run(["rev-parse", "refs/fixture/" + name])
         }
-        #expect(try await base() == commit("main-2"))
+        try await expectEqual(base(), commit("main-2"))
         try await repo.run(copy + ["fetch", "-q", "--depth=1", source, "refs/fixture/work"])
-        #expect(try await base() == commit("start"))
+        try await expectEqual(base(), commit("start"))
     }
 
     // MARK: - What the trial hadn't got
@@ -311,7 +311,7 @@ struct SinceReviewTests {
         let (since, states) = try await Self.since(
             Self.review(seen, [start]), try repo.pr(head, tip, merged: .into(before)), in: repo)
         #expect(since.says == .since && since.target == .same)
-        #expect(states == ["a.txt": .unchanged, "b.txt": .changed])
+        expectEqual(states, ["a.txt": .unchanged, "b.txt": .changed])
         // After a merge commit the head is in the target itself, and nothing's left to compare.
         let pr = try repo.pr(head, tip, merged: .unknown)
         if how == "merge" {
@@ -347,7 +347,7 @@ struct SinceReviewTests {
         try await repo.fetch()
         let (since, states) = try await Self.since(
             Self.review(seen, [start]), try repo.pr(head, tip), in: repo)
-        #expect(states == ["both.txt": .fullDiff(.notSeparated), "own.txt": .changed])
+        expectEqual(states, ["both.txt": .fullDiff(.notSeparated), "own.txt": .changed])
         let text = try #require(try await repo.reader.text(of: since))
         let parts = text.components(separatedBy: "diff --git ")
         let own = parts.filter { $0.hasPrefix("a/own.txt") }
@@ -380,14 +380,14 @@ struct SinceReviewTests {
 
         let pr = try repo.pr(head, start)
         let (since, states) = try await Self.since(Self.review(seen, [start]), pr, in: repo)
-        #expect(states == ["run.sh": .changed, "same.sh": .unchanged, "then.txt": .changed])
+        expectEqual(states, ["run.sh": .changed, "same.sh": .unchanged, "then.txt": .changed])
         let files = Dictionary(uniqueKeysWithValues: since.files.map { ($0.path, $0) })
         let (run, then) = (try #require(files["run.sh"]), try #require(files["then.txt"]))
         for file in [run, then] {
             #expect(try await repo.reader.diff(file, in: since).changes.isEmpty)
             #expect(file.mode == nil && file.oldPath == nil)
         }
-        #expect(run.shownMode == ModeChange(old: .executable, new: .file))
+        expectEqual(run.shownMode, ModeChange(old: .executable, new: .file))
         #expect(run.shownOldPath == nil)
         #expect(then.shownOldPath == "first.txt" && then.shownMode == nil)
         #expect(files["same.sh"]?.shownMode == nil)
@@ -420,9 +420,35 @@ struct SinceReviewTests {
         let all = try await reader.compare(pr, .all, saved: SavedReview())
         let since = try await reader.since(Self.review(seen, [start]), pr, all)
         #expect(since.scope == .sinceReview && all.unread == ["slow.txt"])
-        #expect(since.unread == ["slow.txt"])
-        #expect(since.files.map(\.state) == [.changed, .unchanged])
+        expectEqual(since.unread, ["slow.txt"])
+        expectEqual(since.files.map(\.state), [.changed, .unchanged])
         #expect(since.files[1].hunks.isEmpty && !since.files[0].hunks.isEmpty)
+    }
+
+    // Git was only too slow for what changed since your review, so the hunks of the whole pull
+    // request are there. Nobody has seen those changes, so an approval names the file.
+    @Test(.tags(.realProcess)) func aFileUnreadSinceYourReviewIsNamed() async throws {
+        let repo = try await DiffRepo()
+        defer { repo.folder.remove() }
+        try repo.write("a.txt", "old\n")
+        let start = try await repo.commit()
+        try repo.write("a.txt", "new\n")
+        let seen = try await repo.commit()
+        try repo.write("a.txt", "newer\n")
+        let head = try await repo.commit()
+        try await repo.fetch()
+        let slow = RepoGit(
+            path: testGit, environment: repo.env, layout: repo.git.layout,
+            localRemotesForTestHome: true,
+            runner: SlowOutput { $0.contains("--patch") && $0.contains(seen.hex) })
+        let reader = CloneReader(git: slow, repo: repo.name)
+        let pr = try repo.pr(head, start)
+        let all = try await reader.compare(pr, .all, saved: SavedReview())
+        let since = try await reader.since(Self.review(seen, [start]), pr, all)
+        #expect(since.scope == .sinceReview && since.unread.isEmpty)
+        #expect(since.notShown == ["a.txt"] && all.notShown.isEmpty)
+        expectEqual(ComparisonShown(since)?.notRead, ["a.txt"])
+        expectEqual(ComparisonShown(since, opened: ["a.txt"])?.notRead, [])
     }
 
     // The rule says nothing about a file that wasn't in the pull request at the review. It can't be
@@ -441,9 +467,9 @@ struct SinceReviewTests {
         let all = try await repo.reader.compare(pr, .all, saved: SavedReview())
         let since = try await repo.reader.comparison(
             SinceAnswer(step: 4, from: seen.hex), Self.review(seen, [start]), pr, all)
-        #expect(since.files.map(\.state) == [.unchanged, .fullDiff(.targetChanged)])
+        expectEqual(since.files.map(\.state), [.unchanged, .fullDiff(.targetChanged)])
         let diff = try await repo.reader.diff(since.files[1], in: since)
-        #expect(diff.asPatch == "@@\n-old\n+new\n")
+        expectEqual(diff.asPatch, "@@\n-old\n+new\n")
     }
 
     // Only a submodule moved, and the user's own attributes call each file binary. The agent still
@@ -468,9 +494,9 @@ struct SinceReviewTests {
             return try await repo.reader.text(of: since)
         }
         let sub = "-Subproject commit \(ids[1])\n+Subproject commit \(ids[2])\n"
-        #expect(try await text(seen, moved)?.contains(sub) == true)
-        #expect(try await text(moved, head)?.contains("-new\n+newer\n") == true)
-        #expect(try await text(seen, seen) == "")
+        try await expectEqual(text(seen, moved)?.contains(sub), true)
+        try await expectEqual(text(moved, head)?.contains("-new\n+newer\n"), true)
+        try await expectEqual(text(seen, seen), "")
 
         // A file that's shown whole, whose name git can't be asked for.
         let name = "cafe\u{301}.txt"
@@ -491,7 +517,7 @@ struct SinceReviewTests {
         try await repo.fetch()
         var since = try await Self.since(
             Self.review(base, [base]), try repo.pr(apart, base), in: repo).0
-        #expect(try await repo.reader.text(of: since)?.contains("+new\n") == true)
+        try await expectEqual(repo.reader.text(of: since)?.contains("+new\n"), true)
         since.files[0].state = .fullDiff(.targetChanged)
         #expect(try await repo.reader.text(of: since) == nil)
     }
@@ -535,15 +561,16 @@ struct SinceReviewTests {
         let pr = try repo.pr(head, tip)
         let (since, states) = try await Self.since(Self.review(seen, [start]), pr, in: repo)
         #expect(since.says == .sinceWithoutTarget && since.target == .same)
-        #expect(
-            states == [
+        expectEqual(
+            states,
+            [
                 "run.sh": .changed, "end.txt": .changed, "same.txt": .unchanged,
                 "to.txt": .changed, "back.txt": .noLongerChanged, "drop.txt": .changed,
                 "logo.png": .changed,
             ])
-        #expect(since.shown["to.txt"]?.oldPath == "from.txt")
+        expectEqual(since.shown["to.txt"]?.oldPath, "from.txt")
         let run = try #require(since.files.first { $0.path == "run.sh" })
-        #expect(run.shownMode == ModeChange(old: .file, new: .executable))
+        expectEqual(run.shownMode, ModeChange(old: .file, new: .executable))
         func patch(_ path: String) async throws -> String {
             let file = try #require(since.files.first { $0.path == path })
             return try await repo.reader.diff(file, in: since).asPatch
@@ -551,8 +578,8 @@ struct SinceReviewTests {
         // Only what the author did, and none of the target's line at the top.
         let context = "@@\n line 37\n line 38\n line 39\n"
         let end = "-last\n+last\n\\ No newline at end of file\n"
-        #expect(try await patch("end.txt") == context + end)
-        #expect(try await patch("back.txt") == context + "-last\n+line 40\n")
+        try await expectEqual(patch("end.txt"), context + end)
+        try await expectEqual(patch("back.txt"), context + "-last\n+line 40\n")
         #expect(try await patch("run.sh").isEmpty)
         #expect(try await patch("to.txt").isEmpty)
         #expect(try await patch("logo.png").isEmpty)
@@ -587,15 +614,17 @@ struct SinceReviewTests {
         try await repo.fetch()
         let (since, states) = try await Self.since(
             Self.review(seen, [start]), try repo.pr(head, tip), in: repo)
-        #expect(since.bases.base.mergeBases == [tip])
-        #expect(
-            states == [
+        expectEqual(since.bases.base.mergeBases, [tip])
+        expectEqual(
+            states,
+            [
                 "both.txt": .fullDiff(.notSeparated), "slipped.txt": .changed,
                 "own.txt": .unchanged,
             ])
         let found = try await repo.reader.find("target", in: since).matches.map(\.at)
-        #expect(
-            found == [
+        expectEqual(
+            found,
+            [
                 LinePlace(path: "both.txt", side: .left, line: 1),
                 LinePlace(path: "both.txt", side: .right, line: 1),
                 LinePlace(path: "slipped.txt", side: .right, line: 1),
@@ -635,15 +664,16 @@ struct SinceReviewTests {
         var reviewed = Self.review(seen, [second])
         reviewed.base?.branch = "two"
         var (since, states) = try await Self.since(reviewed, pr, in: repo)
-        #expect(since.says == .sinceWithoutTarget)
-        #expect(states == ["3.txt": .unchanged, "4.txt": .changed])
+        expectEqual(since.says, .sinceWithoutTarget)
+        expectEqual(states, ["3.txt": .unchanged, "4.txt": .changed])
         // The second goes in too, and the third points at main now.
         let main = try #require(CommitID(try await repo.run(["rev-parse", "main"]).trimmed()))
         pr = PRNow(key: pr.key, head: head, target: "main", tip: main)
         (since, states) = try await Self.since(reviewed, pr, in: repo)
-        #expect(since.target == .renamed(from: "two", sameDiff: false))
-        #expect(
-            states == [
+        expectEqual(since.target, .renamed(from: "two", sameDiff: false))
+        expectEqual(
+            states,
+            [
                 "2.txt": .fullDiff(.targetChanged), "3.txt": .unchanged, "4.txt": .changed,
             ])
     }
@@ -670,7 +700,7 @@ struct SinceReviewTests {
         try await repo.fetch()
         let (_, states) = try await Self.since(
             Self.review(seen, [start]), try repo.pr(head, tip), in: repo)
-        #expect(states == ["b.txt": .unchanged, "place": .noLongerChanged])
+        expectEqual(states, ["b.txt": .unchanged, "place": .noLongerChanged])
     }
 
     // The new commits are the author's own, so one that came in from the target doesn't count.
@@ -700,17 +730,17 @@ struct SinceReviewTests {
         }
         let new = try #require(try await commits(seen, head))
         #expect(new.count == 4 && new.at != nil && new.from == seen && new.to == head)
-        #expect(
-            new.list.map(\.title) == ["First", "Second \u{e9} | $(x)", "Merge main", "Last"])
-        #expect(new.list.map(\.isMerge) == [false, false, true, false])
+        expectEqual(
+            new.list.map(\.title), ["First", "Second \u{e9} | $(x)", "Merge main", "Last"])
+        expectEqual(new.list.map(\.isMerge), [false, false, true, false])
         // Each is compared with the one before it, and the merge with the branch.
-        #expect(new.list.map(\.parent) == [seen] + new.list.dropLast().map(\.id))
+        expectEqual(new.list.map(\.parent), [seen] + new.list.dropLast().map(\.id))
         #expect(new.list.allSatisfy { !$0.author.isEmpty && $0.at != nil })
         #expect(try await commits(head, head) == nil)
         // The branch was rewritten, so there's nothing to count from. The list has what's there.
         let replaced = try #require(try await commits(seen, rewritten))
         #expect(replaced.isReplaced && replaced.count == nil)
-        #expect(replaced.list.map(\.title) == ["Again"])
+        expectEqual(replaced.list.map(\.title), ["Again"])
     }
 
     @Test(.tags(.realProcess)) func oneCommitByItself() async throws {
@@ -724,9 +754,10 @@ struct SinceReviewTests {
         _ = try await repo.commit()
         try await repo.fetch()
         let commit = NewCommit(id: one, parent: start, title: "One", author: "user-a")
-        #expect(try await repo.reader.size(of: commit) == DiffStat(files: 1, added: 2, removed: 1))
+        try await expectEqual(
+            repo.reader.size(of: commit), DiffStat(files: 1, added: 2, removed: 1))
         let comparison = try await repo.reader.compare(from: commit.parent, to: commit.id)
-        #expect(comparison.files.map(\.path) == ["a.txt"])
+        expectEqual(comparison.files.map(\.path), ["a.txt"])
     }
 
     // The reviewed commit isn't in the clone. GitHub still has it, never had it, or can't be asked,
@@ -755,8 +786,8 @@ struct SinceReviewTests {
         let never = try #require(CommitID(String(repeating: "7", count: 40)))
         let (gone, _) = try await Self.since(Self.review(never, [start]), pr, in: repo)
         #expect(gone.says == .versionGone && gone.scope == .all && gone.target == .unknown)
-        #expect(gone.files.map(\.path) == ["b.txt"])
-        #expect(gone.commits == NewCommits())
+        expectEqual(gone.files.map(\.path), ["b.txt"])
+        expectEqual(gone.commits, NewCommits())
 
         try FileManager.default.moveItem(atPath: repo.work, toPath: repo.work + "-away")
         await #expect(throws: RepoError.self) {
@@ -789,12 +820,12 @@ struct SinceReviewTests {
         let since = try await repo.reader.compare(
             try repo.pr(head, start), .sinceReview, saved: saved)
         #expect(since.says == .couldntCompare && since.scope == .all)
-        #expect(since.files.map(\.path) == ["b.txt", "c.txt"])
+        expectEqual(since.files.map(\.path), ["b.txt", "c.txt"])
         #expect(since.files.allSatisfy { $0.state == .changed })
         // The head is what you reviewed, but the target can have changed its diff since.
         let same = try await repo.reader.compare(
             try repo.pr(seen, start), .sinceReview, saved: saved)
         #expect(same.says == .couldntCompare && same.scope == .all && same.target == .unknown)
-        #expect(same.files.map(\.path) == ["b.txt"])
+        expectEqual(same.files.map(\.path), ["b.txt"])
     }
 }

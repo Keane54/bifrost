@@ -211,6 +211,21 @@ struct ShellWindowTests {
         expectEqual(p.modes, [.borderless, .window])
     }
 
+    // The menu bar and the Dock are there for the other windows once a borderless one is closed.
+    @Test func aClosedBorderlessWindowGivesTheMenuBarBack() {
+        let p = Parts()
+        p.shell.show()
+        p.shell.modes.request(.borderless)
+        p.window.close()
+        let hidden: NSApplication.PresentationOptions = [.autoHideMenuBar, .autoHideDock]
+        expectEqual(p.options, [hidden, []])
+        p.shell.show()
+        expectEqual(p.options, [hidden, [], hidden])
+        p.shell.modes.request(.window)
+        p.window.close()
+        expectEqual(p.options, [hidden, [], hidden, []])
+    }
+
     // A borderless window covers its screen again after a change of the screens (a new
     // resolution, a display that goes or comes) and after a move to another screen. The test
     // gives the frame that a change of the screens can leave.

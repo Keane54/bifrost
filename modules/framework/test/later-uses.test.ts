@@ -5,7 +5,7 @@
 // real has come later yet. It counts checks and times nothing. Vitest runs this file as it is:
 // pnpm exec vitest run framework/test/later-uses.test.ts, from modules/.
 import assert from 'node:assert/strict'
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
@@ -244,14 +244,10 @@ export const b = <Badge tone="festive">x</Badge>
   test('findNothingInTheRecipesTheStartersAndTheHostChecks', async () => {
     const asked = laterChecks()
     const modules = join(import.meta.dirname, '..', '..')
-    const folders = {
-      minimal: 'framework/recipes/minimal/src',
-      monitor: 'framework/recipes/monitor/src',
-      notes: 'framework/recipes/notes/src',
-      'slack-reader': 'framework/recipes/slack-reader/src',
-      'starter-minimal': 'create-module/template/starters/minimal/src',
-      'starter-notes': 'create-module/template/starters/notes/src',
-      'host-check': 'host-check/src',
+    const folders: Record<string, string> = { 'host-check': 'host-check/src' }
+    for (const recipe of readdirSync(join(modules, 'framework', 'recipes'))) {
+      folders[recipe] = `framework/recipes/${recipe}/src`
+      folders[`starter-${recipe}`] = `create-module/template/starters/${recipe}/src`
     }
     const root = module({})
     for (const [name, from] of Object.entries(folders)) {

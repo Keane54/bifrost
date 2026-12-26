@@ -271,7 +271,7 @@ const inRanges = (ranges: [number, number][], unit: number) =>
   ranges.some(([low, high]) => unit >= low && unit <= high)
 
 // The characters Bifrost refuses in any text a module sends and takes out of any text it hands
-// one (isUnsafeInText in BifrostSessions' Rules.swift): C0 with the tab and LF, DEL and C1, the
+// one (isUnsafeInText in HiddenCharacters.swift): C0 with the tab and LF, DEL and C1, the
 // line and paragraph separators, the bidi controls and marks, and the default-ignorable
 // characters that show nothing.
 export const hiddenRanges: readonly (readonly [number, number])[] = [

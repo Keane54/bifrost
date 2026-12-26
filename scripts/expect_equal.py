@@ -38,6 +38,8 @@ OPERATOR = "/=-+!*%<>&|^~?"
 TIGHTER = {"+", "-", "*", "/", "%", "&+", "&-", "&*", "&", "|", "^", "<<", ">>", "??", "...", "..<"}
 STRING = re.compile(r'#*"')
 ERROR = re.compile(r"^(/.+?\.swift):(\d+):\d+: error: (.*)$", re.M)
+# Swift Build colours what the compiler says and links to its documentation, wherever it writes to.
+COLOURS = re.compile(r"\x1b\[[0-9;]*m|\x1b\]8;;.*?(?:\x1b\\|\x07)")
 
 
 class Unreadable(Exception):
@@ -373,7 +375,7 @@ def build_until_happy(files, command):
         run = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if run.returncode == 0:
             return None
-        output = run.stdout.decode("utf-8", "replace")
+        output = COLOURS.sub("", run.stdout.decode("utf-8", "replace"))
         errors = sorted({(m[1], int(m[2]), m[3]) for m in ERROR.finditer(output)})
         # All the lines first, as putting one back moves the ones below it.
         touched, elsewhere = {}, []

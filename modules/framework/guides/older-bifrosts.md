@@ -83,5 +83,5 @@ add more.
 A call you've tested for can still be refused with `not-allowed`. The two are separate, and
 `inspect` with the call's name keeps them apart.
 
-To try the fallback, give `runModule` an older Bifrost with `inventoryAt`, as the testing guide
+To try the fallback, give `openModule` an older Bifrost with `inventoryAt`, as the testing guide
 shows.

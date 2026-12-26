@@ -51,8 +51,8 @@ package enum SkillsNotice: Sendable, Equatable {
             + #""bifrost-skills", and deletes the folder ~/.bifrost/skills."#,
         confirm: "Remove")
     package static let groupHint =
-        "Listed skills are in Claude's skill list, so Claude can start them by itself. Skills "
-        + "called by name cost no context until you type their name."
+        "The agent can start listed skills itself. Skills called by name use no context until you "
+        + "type the name."
 
     static let notChecked = "Bifrost couldn't check the skills."
     static let filesDiffer =

@@ -27,6 +27,18 @@ A panel is empty before it's full, and any call can be refused. So decide what e
 while it loads, when there's nothing to show and when it can't read something. `Loading`,
 `EmptyState` and `ErrorLine` are for those three.
 
+A component that throws while it draws, on data it didn't expect say, takes its panel with it and no
+other. The panel says it stopped, the error goes in Bifrost's Event log, and Refresh draws the panel
+from the start again.
+
+## A list, its details and its settings
+
+Open a row's details under it, with the button that opened them closing them too, and the list keeps
+its place. Settings are a view of the same panel, as a module can't open a second one. Keep a poll
+above the views, or it stops while the settings show. In a `Row`, put the name in a `Stack`, which
+takes the room that's left. A button with a border never narrows, so keep a long name out of one.
+`inspect recipe service-watch` has all of it.
+
 ## When the code runs
 
 **Bifrost only runs a module while one of its panels is open.** It starts your code when the first
@@ -73,15 +85,23 @@ What means something to your module or to Bifrost is never cut, as part of an id
 same thing. Going over one of these pauses the module, so keep within them yourself:
 
 - a panel's id or an option's value, and a TextField's value
+- the options of a `Select`, 1 to 50, and of a `Segmented`, 2 to 8, each with a value of its own.
+  With no rows yet, draw an `EmptyState` in place of a `Select`
+- the cards of a `DiscussButton`, up to 8, each with a label of 1 to 40 units and a text of 1 to
+  4,000. Cut a long one yourself, as in `log.slice(0, limits.discussText)`, and leave out an empty
+  one
 - 5,000 blocks and texts in the module at once, nested 24 deep, with 400,000 characters between them
-- 20,000 changes in one update.
+- 20,000 changes in one update or one burst, and then 5,000 a second. Each row that comes or goes is
+  a few, so flicking between filters on hundreds of rows gets there
+- 1 MiB for one update as JSON, which about 340,000 Chinese, Japanese or Korean characters fill
 
 A long list goes in a `List`, which only draws the rows in view, but every row in it still counts,
 so show a page at a time. `limits` has the numbers, for the Bifrost the module is running on, and
 `inspect list limit` lists them.
 
-A call is the other way round. Its text is checked rather than cleaned, so Bifrost never sends
-something other than what you gave it, and one that's too long is refused.
+A call is the other way round. Its text is checked rather than cut, so Bifrost never sends part of
+what you gave it, and one that's too long is refused. Only `notify` and `discuss` lose their hidden
+characters first, as a block does, and half an emoji goes out of any call as `\u{FFFD}`.
 
 ## Formatting dates and numbers for the user's locale
 

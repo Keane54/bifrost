@@ -38,7 +38,7 @@ struct ProcessLinesTests {
         let line = await ProcessLines.firstLine(
             Command("/bin/sh", ["-c", script], timeout: wide)
         ) { $0 == "two" }
-        #expect(line == "two")
+        expectEqual(line, "two")
         let pid = try #require(pidIn(pidFile))
         #expect(isGone(pid))
     }
@@ -72,8 +72,8 @@ struct ProcessLinesTests {
             seen.withLock { $0.append(line) }
             return line == "last"
         }
-        #expect(line == "last")
-        #expect(seen.withLock { $0 } == ["one", "two", "last"])
+        expectEqual(line, "last")
+        expectEqual(seen.withLock { $0 }, ["one", "two", "last"])
     }
 
     @Test func aProgramThatEndsWithNoAcceptedLineGivesNil() async {

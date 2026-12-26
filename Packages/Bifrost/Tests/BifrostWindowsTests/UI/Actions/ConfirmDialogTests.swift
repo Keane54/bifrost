@@ -4,7 +4,9 @@
 // click in a window that is never ordered front, so the tests press the buttons through the
 // model of the dialog, and send Esc through the window.
 import AppKit
+import BifrostChatTestSupport
 import BifrostKeyboard
+import BifrostLook
 import BifrostSessions
 import BifrostTestSupport
 import Testing
@@ -13,7 +15,7 @@ import Testing
 @testable import BifrostWindows
 
 private let deleteText = ConfirmText(
-    title: "Delete fix-a", body: "This session has 1 changed file in its worktree.",
+    title: "Delete fix-a", body: "1 changed file in its worktree.",
     confirm: "Delete session", confirmAgain: "Delete anyway", openFolder: "/r")
 
 // A dialog host over the canvas of a window that is never ordered front, and a confirmation
@@ -21,7 +23,7 @@ private let deleteText = ConfirmText(
 @MainActor
 private final class Parts {
     let clock = ManualClock()
-    let fixture = CanvasFixture(bifrostWindow: true)
+    let fixture = CanvasFixture.inBifrostWindow()
     let host: DialogHost
     private(set) var result: Bool?
     private(set) var task: Task<Void, Never>?
@@ -104,6 +106,19 @@ struct ConfirmDialogTests {
         let model = try await p.ask()
         p.host.backdropClick()
         #expect(p.host.isOpen)
+        model.cancel()
+        await expectEqual(p.answer(), false)
+    }
+
+    // A panel that asked can close while its dialog is up. The cancel of its task closes the dialog
+    // and gives false.
+    @Test func aCancelOfTheTaskClosesTheDialog() async throws {
+        let p = Parts()
+        defer { p.close() }
+        let model = try await p.ask()
+        p.task?.cancel()
+        await waitUntil { !p.host.isOpen }
+        #expect(!p.host.isOpen)
         model.cancel()
         await expectEqual(p.answer(), false)
     }

@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -74,17 +75,17 @@ struct ReleaseTests {
             manifest: ReleaseAsset(
                 id: 11, name: "bifrost-module.json", size: 420, sha256: manifestHash),
             code: ReleaseAsset(id: 12, name: "module.js", size: 9_000, sha256: codeHash))
-        #expect(parse(release()) == .success(expected))
+        expectEqual(parse(release()), .success(expected))
         // A tag can leave out the v, a release with no notes has a null or missing body, and
         // GitHub's checksum comes back in lower case whatever case it came in.
         let plain = try parse(release(tag: quoted("1.2.0-rc.1"), body: "null")).get()
-        #expect(plain.tag == "1.2.0-rc.1")
-        #expect(plain.version == ModuleVersion.parse("1.2.0-rc.1"))
-        #expect(plain.notes == "")
-        #expect(try parse(release(body: nil)).get().notes == "")
+        expectEqual(plain.tag, "1.2.0-rc.1")
+        expectEqual(plain.version, ModuleVersion.parse("1.2.0-rc.1"))
+        expectEqual(plain.notes, "")
+        try expectEqual(parse(release(body: nil)).get().notes, "")
         let upper = asset(12, "module.js", size: 9_000, digest: digest(codeHash.uppercased()))
         let lowered = try parse(release(assets: [manifestAsset, upper])).get()
-        #expect(lowered.code.sha256 == codeHash)
+        expectEqual(lowered.code.sha256, codeHash)
         // Files of exactly the caps pass, and so does an answer that nests 16 deep.
         let fullManifest = asset(
             11, "bifrost-module.json", size: 1_048_576, digest: digest(manifestHash))
@@ -162,29 +163,29 @@ struct ReleaseTests {
             ),
         ]
         for (label, json, limits, refusal) in rows {
-            #expect(parse(json, limits: limits) == .failure(refusal), "\(label)")
+            expectEqual(parse(json, limits: limits), .failure(refusal), "\(label)")
         }
         // Without its assets key the answer isn't one of GitHub's.
         let noAssets = #"{"tag_name":"v1.2.0","body":null}"#
-        #expect(parse(noAssets) == .failure(.badAnswer))
+        expectEqual(parse(noAssets), .failure(.badAnswer))
     }
 
     // The notes lose anything that could hide text or turn it round, keep tabs and line breaks,
     // and are cut to 4,000 UTF-16 units between whole characters.
     @Test func notesAreCleanedAndCut() throws {
-        #expect(try notes("a\u{202E}b\u{200B}c\nd\te\r\nf") == "abc\nd\te\nf")
+        try expectEqual(notes("a\u{202E}b\u{200B}c\nd\te\r\nf"), "abc\nd\te\nf")
         let long = try notes(String(repeating: "a", count: 10_000))
-        #expect(long == String(repeating: "a", count: 4_000))
+        expectEqual(long, String(repeating: "a", count: 4_000))
         // A family emoji is 11 units, four people joined by three ZWJs. Straddling the cut it
         // goes whole, and ending right on it, it stays whole.
         let family = "\u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}"
-        #expect(family.utf16.count == 11)
+        expectEqual(family.utf16.count, 11)
         let straddling = String(repeating: "a", count: 3_995) + family + "bbbb"
-        #expect(try notes(straddling) == String(repeating: "a", count: 3_995))
+        try expectEqual(notes(straddling), String(repeating: "a", count: 3_995))
         let ending = String(repeating: "a", count: 3_989) + family + "bbbb"
         let kept = try notes(ending)
-        #expect(kept == String(repeating: "a", count: 3_989) + family)
-        #expect(kept.utf16.count == 4_000)
+        expectEqual(kept, String(repeating: "a", count: 3_989) + family)
+        expectEqual(kept.utf16.count, 4_000)
     }
 
     @Test func aTagRefPeels() {
@@ -195,15 +196,15 @@ struct ReleaseTests {
                 "object":{"sha":"\#(sha)","type":"\#(type)","url":"https://api.github.com/y"}}
                 """#.utf8)
         }
-        #expect(TagTarget.parse(ref(type: "commit", sha: commit)) == .commit(commit))
-        #expect(TagTarget.parse(ref(type: "tag", sha: commit)) == .tag(commit))
-        #expect(TagTarget.parse(ref(type: "commit", sha: commit.uppercased())) == .commit(commit))
+        expectEqual(TagTarget.parse(ref(type: "commit", sha: commit)), .commit(commit))
+        expectEqual(TagTarget.parse(ref(type: "tag", sha: commit)), .tag(commit))
+        expectEqual(TagTarget.parse(ref(type: "commit", sha: commit.uppercased())), .commit(commit))
         // An annotated tag's own sha sits beside its object, and only the object counts.
         let annotated = #"""
             {"tag":"v1.2.0","sha":"\#(String(repeating: "f", count: 40))","message":"Release",
             "object":{"sha":"\#(commit)","type":"commit"}}
             """#
-        #expect(TagTarget.parse(Data(annotated.utf8)) == .commit(commit))
+        expectEqual(TagTarget.parse(Data(annotated.utf8)), .commit(commit))
         let object = #""object":{"sha":"\#(commit)","type":"commit"}"#
         let deep = "{" + #""x":"# + String(repeating: "[", count: 16)
             + String(repeating: "]", count: 16) + "," + object + "}"
@@ -229,8 +230,8 @@ struct ReleaseTests {
             {"id":1296269,"full_name":"example-owner/demo-module","owner":{"id":42},
             "fork":true,"parent":{"id":7,"owner":{"id":8}},"id_like":"x"}
             """#
-        #expect(RepoAnswer.id(Data(fork.utf8), limits: limits) == 1_296_269)
-        #expect(RepoAnswer.id(Data(#"{"id":5.0}"#.utf8), limits: limits) == 5)
+        expectEqual(RepoAnswer.id(Data(fork.utf8), limits: limits), 1_296_269)
+        expectEqual(RepoAnswer.id(Data(#"{"id":5.0}"#.utf8), limits: limits), 5)
         var small = limits
         small.releaseBytes = fork.utf8.count - 1
         let deep = #"{"id":1,"x":"# + String(repeating: "[", count: 16)
@@ -294,26 +295,26 @@ struct ReleaseTests {
             ),
         ]
         for (refusal, text) in rows {
-            #expect(refusal.text == text, "\(refusal)")
+            expectEqual(refusal.text, text, "\(refusal)")
         }
     }
 
     // The standard caps, where the two file caps are the ones Load keeps.
     @Test func theStandardCapsHoldTheirValues() {
         let limits = InstallLimits.standard
-        #expect(limits.manifestBytes == ModuleFolder.manifestBytes)
-        #expect(limits.manifestBytes == 1_048_576)
-        #expect(limits.codeBytes == ModuleLimits.standard.codeBytes)
-        #expect(limits.codeBytes == 4 * 1_048_576)
-        #expect(limits.releaseBytes == 1_048_576)
-        #expect(limits.tagRefBytes == 64 * 1_024)
-        #expect(limits.nesting == 16)
-        #expect(limits.notesUnits == 4_000)
-        #expect(limits.requestTimeout == .seconds(30))
-        #expect(limits.redirectHops == 3)
-        #expect(limits.keptTags == 100)
-        #expect(limits.firstCheck == .seconds(60))
-        #expect(limits.checkEvery == .seconds(86_400))
-        #expect(limits.sampleDataBytes == 1_048_576)
+        expectEqual(limits.manifestBytes, ModuleFolder.manifestBytes)
+        expectEqual(limits.manifestBytes, 1_048_576)
+        expectEqual(limits.codeBytes, ModuleLimits.standard.codeBytes)
+        expectEqual(limits.codeBytes, 4 * 1_048_576)
+        expectEqual(limits.releaseBytes, 1_048_576)
+        expectEqual(limits.tagRefBytes, 64 * 1_024)
+        expectEqual(limits.nesting, 16)
+        expectEqual(limits.notesUnits, 4_000)
+        expectEqual(limits.requestTimeout, .seconds(30))
+        expectEqual(limits.redirectHops, 3)
+        expectEqual(limits.keptTags, 100)
+        expectEqual(limits.firstCheck, .seconds(60))
+        expectEqual(limits.checkEvery, .seconds(86_400))
+        expectEqual(limits.sampleDataBytes, 1_048_576)
     }
 }

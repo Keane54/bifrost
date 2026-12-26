@@ -71,6 +71,25 @@ test('aDetailKeepsItsLineBreaks', async () => {
   assert.equal(textOf(batches[0])[2], 'a\n\tb')
 })
 
+// A message or a name can be empty, or have nothing but hidden characters in it, and a link and a
+// Discuss button can't, so it's an ellipsis rather than a pause for the whole module.
+test('anEmptyTextWhereThereHasToBeOneIsAnEllipsis', () => {
+  const cleaned = [
+    cleanProps('SourceLink', { label: '' }),
+    cleanProps('SourceLink', { label: '\u{200B}' }),
+    cleanProps('DiscussButton', { title: '', label: '' }),
+    cleanProps('SourceLink', { label: 'a' }),
+    cleanProps('Card', { title: '' }),
+  ]
+  assert.deepEqual(cleaned, [
+    { label: '\u{2026}' },
+    { label: '\u{2026}' },
+    { title: '\u{2026}', label: '' },
+    { label: 'a' },
+    { title: '' },
+  ])
+})
+
 test('optionsAndCardsAreCleaned', async () => {
   const options = [
     { value: 'x\u{2066}', label: 'X\u{2066}' },

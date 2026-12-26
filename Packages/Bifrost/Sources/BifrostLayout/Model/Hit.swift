@@ -4,6 +4,8 @@ import Foundation
 package enum Hit {
     // A tab leaves its stack when the pointer goes more than this distance from the title bar.
     package static let tearDistance = 12.0
+    // A move starts once the pointer went this distance from the press.
+    package static let moveDistance = 3.0
     // A move can stack its frame only after the pointer went this distance from the drag start.
     // So a small move of a frame whose title bar is on another title bar does not stack the
     // frames.
@@ -11,6 +13,11 @@ package enum Hit {
     // When a tab leaves its stack, the top left corner of the new frame is 60 units left of the
     // pointer and 14 units above it.
     package static let tearOffset = LayoutPoint(x: 60, y: 14)
+
+    // True when p is moveDistance or more from the press.
+    package static func moved(from start: LayoutPoint, to p: LayoutPoint) -> Bool {
+        hypot(p.x - start.x, p.y - start.y) >= moveDistance
+    }
 
     // True when p is stackDistance or more from the start point of the drag.
     package static func movedToStack(from start: LayoutPoint, to p: LayoutPoint) -> Bool {

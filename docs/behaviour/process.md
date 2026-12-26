@@ -6,9 +6,9 @@ one that keeps running, which environment a child gets, how it finds claude when
 how it reads the details of a process without starting a program.
 
 The code is in `BifrostFoundation` (`Services/ProcessRunner.swift`, `Services/ProcessLines.swift`,
-`Services/CleanSpawn.swift`, `Services/ProcessChannel.swift`, `Model/HomeLocator.swift` and
-`Model/AppIdentity.swift`) and in `BifrostSessions`
-(`Services/ProcessInspector.swift`, `Services/ClaudeCLI.swift`, `Model/ChildEnvironment.swift` and
+`Services/CleanSpawn.swift`, `Services/ProcessChannel.swift`, `Services/ClaudeRunner.swift`,
+`Model/ChildEnvironment.swift`, `Model/HomeLocator.swift` and `Model/AppIdentity.swift`) and in
+`BifrostSessions` (`Services/ProcessInspector.swift`, `Services/ClaudeCLI.swift` and
 `Model/LoginEnvironmentText.swift`). Where the native app deliberately differs from the Electron
 app, `docs/ports/process/DELIBERATE-DIFFERENCES.md` explains how and why.
 
@@ -144,8 +144,13 @@ A child must never see the terminal or the Claude Code session that started Bifr
 Claude Code changes how it behaves when it sees those variables. Started from Finder, Bifrost
 doesn't have them anyway, so removing them keeps a development run the same as a real one.
 
-- The environment drops `CLAUDECODE`, `TERM_PROGRAM`, `TERM_PROGRAM_VERSION`, `TERM_SESSION_ID`
-  and every key that starts with `CLAUDE_CODE_` or `WARP_`. All other keys stay.
+- The environment drops `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_CHILD_SESSION`,
+  `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_SESSION_KIND`, `TERM_PROGRAM`, `TERM_PROGRAM_VERSION`,
+  `TERM_SESSION_ID` and every key that starts with `WARP_`. All other keys stay.
+- A `CLAUDE_CODE_` variable that your shell's start files set, such as the provider or a sign-in
+  token, does reach claude, as it would in a terminal.
+- When Bifrost has to use its own environment instead of the login shell's, every key that starts
+  with `CLAUDE_CODE_` goes, because there it could belong to the session that started Bifrost.
 - A PTY child also gets `TERM=xterm-256color` and `COLORTERM=truecolor`. A claude run without a
   terminal gets neither.
 
@@ -157,20 +162,27 @@ and which environment to run it in.
 
 - The app runs one interactive login shell: the shell it's given, else `SHELL`, else `/bin/zsh`.
   An interactive shell also reads `.zshrc`, which can add claude's folder to the `PATH`.
-- The shell only gets `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG` and `TMPDIR`, so the path of
-  claude comes from the same environment that the claude runs get.
+- The shell only gets `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `TMPDIR` and `SSH_AUTH_SOCK`, so
+  the path of claude comes from the same environment that the claude runs get. macOS gives the
+  socket of its SSH agent to apps and not to shells, and without it a session couldn't push over
+  SSH or sign a commit with a key that has a passphrase.
 - The script prints `command -v claude` between two claude markers, then `/usr/bin/env -0`
   between two env markers. The shell can print a banner or other text outside the markers.
 - The shell has 5 s. If it runs out of time, Bifrost asks it once more and gives it 15 s, because a
   shell that's slow just after a login or on a busy Mac usually answers then. The start waits for
   that second answer: the first claude run can start Claude Code's background service, and every
   session would keep the environment of that moment.
-- On a second timeout, a failure, or output that doesn't parse (a missing marker, an entry with no
+- A shell that ran out of time twice is asked again after 10, 20 and 30 s, with 15 s each time, as
+  a Mac that's still starting up can need a few minutes. The app shows that it's starting for that
+  long, and the Event log has `Couldn't read PATH from the login shell, retrying.`
+- A start file can leave something running that holds the shell's output open. The answer then
+  counts 1 s after the shell itself has ended.
+- On the last timeout, a failure, or output that doesn't parse (a missing marker, an entry with no
   `=` or with an empty key, or no `PATH`), the app uses its own environment, with `~/.local/bin`,
   `/opt/homebrew/bin` and `/usr/local/bin` at the end of its `PATH` so that a `gh` from Homebrew
   still works. The unified log gets one line with the reason and the time the shell took. The Event
-  log gets a warning, `Your login shell didn't say where your tools are, so Bifrost only looks in
-  the usual folders.`, with the reason and what to do when a tool seems to be missing.
+  log gets a warning, `Couldn't read PATH from the login shell. Only the usual folders are
+  searched.`, with the reason and what to do when a tool seems to be missing.
 - The path of claude is the last line between its markers, and only an absolute path counts, so
   an alias doesn't.
 - If the shell gives no path, the first claude on the app's own `PATH` wins, then the first
@@ -186,9 +198,14 @@ and which environment to run it in.
 
 ## Running claude
 
+- Claude Code keeps its transcripts, settings and `.claude.json` in the folder that
+  `CLAUDE_CONFIG_DIR` names, when your shell sets it. `ClaudeFiles` reads the variable from the
+  environment of the claude runs, and everything in Bifrost that reads one of those files asks it
+  where they are. Without the variable, or with a relative path in it, they're in `~/.claude`, with
+  `.claude.json` in your home folder. A test home always has its own.
 - Each claude run gets the child environment made from the login environment, and gets no
-  input, because claude adds piped stdin to its prompt. Module jobs and Explain are the exception,
-  as their whole prompt goes in that way.
+  input, because claude adds piped stdin to its prompt. Module jobs, Explain, the daily update's
+  writer and the ticket jobs are the exception, as their whole prompt goes in that way.
 - A print run (`claude -p`: the daily update, its probe, the ticket jobs, the module jobs and
   Explain) also gets `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1`, on top of the clean environment. Claude
   Code opens every file that an `@path` in a prompt names, anywhere on the Mac, with no tool call

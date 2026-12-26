@@ -3,7 +3,7 @@
 // The app gives each part the Event log's writer (HeimdallLinks.records), and what a module itself
 // logs stays a line. A record's detail stays in memory (SavedLog), as a job's can hold something
 // the agent wrote, so what's worth keeping for a later day goes in why.
-import BifrostSessions
+import BifrostFoundation
 
 extension LogTask {
     static func running(_ module: String) -> LogTask {
@@ -24,6 +24,11 @@ extension LogTask {
         LogTask(.modules, "Running a job", about: .module(module))
     }
 
+    // With no module it's the folder that holds the job folder of each module.
+    static func deletingJobFiles(of module: String?) -> LogTask {
+        LogTask(.modules, "Deleting job files", about: module.map { .module($0) })
+    }
+
     static func savingPermissions(of module: String) -> LogTask {
         LogTask(.modules, "Saving the permissions", about: .module(module))
     }
@@ -34,6 +39,16 @@ extension LogTask {
 
     static func slack(_ method: SlackMethod) -> LogTask {
         LogTask(.modules, "Reading Slack (\(method.rawValue))")
+    }
+}
+
+extension LogRecord {
+    static func jobFilesStay(of module: String?, _ error: FileError) -> LogRecord {
+        LogRecord(
+            .deletingJobFiles(of: module), .warning, fault: .outside,
+            module.map { "Bifrost couldn't delete the job files of \($0)." }
+                ?? "Bifrost couldn't delete the job files that were left over.",
+            detail: error.message)
     }
 }
 

@@ -42,28 +42,75 @@ struct ReviewInputTests {
             baseline: Baseline(kind: .reReview, since: try D.commit(D.oldHex)),
             files: ReviewInput.Files(folder: folder, reReview: true), diff: D.diff)
         let json = input.json
-        #expect(json.object?["version"] == 1)
-        #expect(json.object?["round"] == "t-1")
-        #expect(json.object?["viewer"] == "user-v")
+        expectEqual(json.object?["version"], 1)
+        expectEqual(json.object?["round"], "t-1")
+        expectEqual(json.object?["viewer"], "user-v")
         let pr = try #require(json.object?["pr"]?.object)
-        #expect(pr["key"] == "Owner-A/Repo-A#7")
-        #expect(pr["headSha"] == .string(D.headHex))
-        #expect(pr["mergeBase"] == .string(D.baseHex))
+        expectEqual(pr["key"], "Owner-A/Repo-A#7")
+        expectEqual(pr["headSha"], .string(D.headHex))
+        expectEqual(pr["mergeBase"], .string(D.baseHex))
         let review = try #require(json.object?["review"]?.object)
-        #expect(review["kind"] == "re-review")
-        #expect(review["since"] == .string(D.oldHex))
-        #expect(review["note"] == .null)
-        #expect(
-            review["lastReview"]?.object?["submittedAt"] == "2026-11-10T12:00:00.000Z")
-        #expect(json.object?["changedFiles"] == ["src/a.swift", "img/logo.png"])
+        expectEqual(review["kind"], "re-review")
+        expectEqual(review["since"], .string(D.oldHex))
+        expectEqual(review["note"], .null)
+        expectEqual(
+            review["lastReview"]?.object?["submittedAt"], "2026-11-10T12:00:00.000Z")
+        expectEqual(json.object?["changedFiles"], ["src/a.swift", "img/logo.png"])
         let earlier = try #require(json.object?["earlier"]?.object)
-        #expect(earlier["threads"]?.array?.first?.object?["line"] == .null)
+        expectEqual(earlier["threads"]?.array?.first?.object?["line"], .null)
         // Only a real review with text is an earlier summary.
-        #expect(earlier["summaries"]?.array?.count == 1)
+        expectEqual(earlier["summaries"]?.array?.count, 1)
         let files = try #require(json.object?["files"]?.object)
-        #expect(files["sinceDiff"] == "/io/7/since.diff")
-        #expect(files["result"] == "/io/7/result.json")
-        #expect(input.files.input.path(percentEncoded: false) == "/io/7/input.json")
+        expectEqual(files["sinceDiff"], "/io/7/since.diff")
+        expectEqual(files["result"], "/io/7/result.json")
+        expectEqual(input.files.input.path(percentEncoded: false), "/io/7/input.json")
+    }
+
+    // What an agent found before goes along with a first review of yours too. A part of the place
+    // that isn't there is null.
+    @Test func whatWasFoundBeforeGoesAlong() throws {
+        let commit = try D.commit(D.oldHex)
+        func item(_ id: String, _ state: EarlierFinding.State, _ finding: Finding) -> EarlierFinding
+        {
+            EarlierFinding(id: id, state: state, finding: finding, commit: commit)
+        }
+        let input = ReviewInput(
+            context: try context(), round: nil, viewer: "user-v",
+            baseSHA: try D.commit(D.baseHex), mergeBase: try D.commit(D.baseHex),
+            baseline: Baseline(kind: .first),
+            earlierFindings: [
+                item("a", .open, D.finding(.bug, line: 12, startLine: 11, body: "One.")),
+                item("b", .dismissed, D.finding(.nit, line: 12, side: .left, body: "Two.")),
+                item("c", .sent, D.finding(.minor, body: "Three.")),
+            ],
+            rules: [
+                ReviewRule(
+                    id: "r-1", text: "Names can be short.", finding: "a", title: "One", number: 6)
+            ],
+            files: ReviewInput.Files(
+                folder: URL(filePath: "/io/7", directoryHint: .isDirectory), reReview: false),
+            diff: D.diff)
+        expectEqual(
+            input.json.object?["earlier"]?.object?["findings"],
+            [
+                [
+                    "id": "a", "state": "open", "kind": "bug", "path": "src/a.swift",
+                    "startLine": 11, "line": 12, "side": "RIGHT", "commit": .string(D.oldHex),
+                    "body": "One.",
+                ],
+                [
+                    "id": "b", "state": "dismissed", "kind": "nit", "path": "src/a.swift",
+                    "startLine": .null, "line": 12, "side": "LEFT", "commit": .string(D.oldHex),
+                    "body": "Two.",
+                ],
+                [
+                    "id": "c", "state": "sent", "kind": "minor", "path": .null,
+                    "startLine": .null, "line": .null, "side": .null,
+                    "commit": .string(D.oldHex), "body": "Three.",
+                ],
+            ])
+        expectEqual(
+            input.json.object?["rules"], [["id": "r-1", "text": "Names can be short."]])
     }
 
     // A first review lists no earlier points and has no diff since a baseline.
@@ -76,10 +123,11 @@ struct ReviewInputTests {
                 folder: URL(filePath: "/io/7", directoryHint: .isDirectory), reReview: false),
             diff: D.diff)
         let earlier = try #require(input.json.object?["earlier"]?.object)
-        #expect(earlier["threads"] == [])
-        #expect(earlier["summaries"] == [])
-        #expect(input.json.object?["files"]?.object?["sinceDiff"] == .null)
-        #expect(input.json.object?["review"]?.object?["since"] == .null)
+        expectEqual(earlier["threads"], [])
+        #expect(earlier["summaries"] == [] && earlier["findings"] == [])
+        expectEqual(input.json.object?["checks"], [])
+        expectEqual(input.json.object?["files"]?.object?["sinceDiff"], .null)
+        expectEqual(input.json.object?["review"]?.object?["since"], .null)
     }
 
     // The issues that the PR closes go in pr.linkedIssues, each body cut with the marker. No
@@ -105,17 +153,18 @@ struct ReviewInputTests {
         let issue = try #require(issues.first?.object)
         #expect(issues.count == 1 && issue["number"] == 4 && issue["repo"] == "o/r")
         #expect(issue["title"] == "Retry" && issue["url"] == "https://x/4")
-        #expect(
-            issue["body"]
-                == .string(String(repeating: "a", count: ReviewInput.maxIssueBody)
+        expectEqual(
+            issue["body"],
+            .string(
+                String(repeating: "a", count: ReviewInput.maxIssueBody)
                     + ReviewInput.cutMarker))
-        #expect(try input(context()).json.object?["pr"]?.object?["linkedIssues"] == [])
+        try expectEqual(input(context()).json.object?["pr"]?.object?["linkedIssues"], [])
     }
 
     // A long text is cut at a whole character, with the marker of the mode file.
     @Test func aLongTextIsCutWithTheMarker() {
-        #expect(ReviewInput.cut("short", 10) == "short")
+        expectEqual(ReviewInput.cut("short", 10), "short")
         let cut = ReviewInput.cut("ab\u{1F600}cd", 3)
-        #expect(cut == "ab" + ReviewInput.cutMarker)
+        expectEqual(cut, "ab" + ReviewInput.cutMarker)
     }
 }

@@ -15,11 +15,11 @@ struct USKeyboardTests {
             let stroke = try #require(USKeyboard.keystroke(for: character), "\(value)")
             #expect(USKeyboard.keyCodes[stroke.id] != nil, "\(value)")
             #expect(stroke.mods.isSubset(of: [.shift]), "\(value)")
-            #expect(USKeyboard.characters(stroke.id, stroke.mods).0 == String(character))
+            expectEqual(USKeyboard.characters(stroke.id, stroke.mods).0, String(character))
         }
-        #expect(USKeyboard.keystroke(for: "a")?.mods == [])
-        #expect(USKeyboard.keystroke(for: "A")?.mods == [.shift])
-        #expect(USKeyboard.keystroke(for: " ")?.id == "Space")
+        expectEqual(USKeyboard.keystroke(for: "a")?.mods, [])
+        expectEqual(USKeyboard.keystroke(for: "A")?.mods, [.shift])
+        expectEqual(USKeyboard.keystroke(for: " ")?.id, "Space")
     }
 
     // A character that a US keyboard does not type with Shift alone has no key.

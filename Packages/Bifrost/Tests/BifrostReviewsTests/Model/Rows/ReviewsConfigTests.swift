@@ -1,3 +1,4 @@
+import BifrostFoundation
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
@@ -17,7 +18,7 @@ struct ReviewsConfigTests {
         #expect(!config.watch && config.autoFix && config.teamRequests && !config.signedCommits)
         #expect(!config.resolveConflicts && !config.fixCI && !config.aiCoAuthor)
         #expect(config.rowFlash && config.notifications)
-        #expect(config.maxSessions == 3)
+        expectEqual(config.maxSessions, 3)
         #expect(config.pause == .seconds(3600) && config.pollInterval == .seconds(120))
         #expect(config.requestModel == .standard && config.reviewModel == .standard)
         #expect(config.ignore.isEmpty)

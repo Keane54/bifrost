@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -34,14 +35,14 @@ private func refused(_ value: String?, check: PathCheck = macOS) -> String? {
 struct TestHomeTests {
     @Test("the test home variable sets the home")
     func variable() {
-        #expect(HomeLocator.testHomeKey == "BIFROST_TEST_HOME")
+        expectEqual(HomeLocator.testHomeKey, "BIFROST_TEST_HOME")
     }
 
     @Test
     func givesTheHome() {
-        #expect(config("/tmp/bh") == "/tmp/bh")
+        expectEqual(config("/tmp/bh"), "/tmp/bh")
         // The value is normalised.
-        #expect(config("/tmp//bh/x/../") == "/tmp/bh")
+        expectEqual(config("/tmp//bh/x/../"), "/tmp/bh")
     }
 
     @Test("no value gives no test home")
@@ -59,8 +60,8 @@ struct TestHomeTests {
         // A path that only looks like the real home after normalisation is refused too.
         #expect(config("/Users/o/tmp/..") == nil)
         // A folder that starts with the same letters is not a parent.
-        #expect(config("/Users/ol") == "/Users/ol")
-        #expect(config("/Users/o/tmp/t") == "/Users/o/tmp/t")
+        expectEqual(config("/Users/ol"), "/Users/ol")
+        expectEqual(config("/Users/o/tmp/t"), "/Users/o/tmp/t")
     }
 
     // The app writes its shared state in the test home, so a test home in a folder of the
@@ -76,25 +77,25 @@ struct TestHomeTests {
             "/USERS/O/.CLAUDE/t",
         ] {
             #expect(config(bad) == nil, "\(bad)")
-            #expect(refused(bad) == bad, "\(bad)")
+            expectEqual(refused(bad), bad, "\(bad)")
         }
         // A folder that only starts with the same letters is not a shared folder.
         for good in [
             "/Users/o/.claude-test", "/Users/o/.bifrostx", "/Users/o/Library/Application Support",
             "/Users/o/Library/Application Support/Bifrost Other",
         ] {
-            #expect(config(good) == good, "\(good)")
+            expectEqual(config(good), good, "\(good)")
         }
         // Another file system compares the case.
-        #expect(
-            config("/Users/o/.CLAUDE/t", check: noLinks(ignoresCase: false))
-                == "/Users/o/.CLAUDE/t")
+        expectEqual(
+            config("/Users/o/.CLAUDE/t", check: noLinks(ignoresCase: false)),
+            "/Users/o/.CLAUDE/t")
     }
 
     @Test("a refused value stops the start")
     func refusedValues() {
         for bad in ["x", "/", "/Users/o", "/Users"] {
-            #expect(refused(bad) == bad, "\(bad)")
+            expectEqual(refused(bad), bad, "\(bad)")
         }
         #expect(refused("/tmp/bh") == nil)
         #expect(
@@ -105,14 +106,14 @@ struct TestHomeTests {
     // A variable that is set but empty must not use the real home by mistake.
     @Test("an empty value is refused")
     func emptyValue() {
-        #expect(refused("") == "")
-        #expect(
-            HomeLocator.refusalText("")
-                == "Bifrost can't use the test home (empty). Use an absolute folder that isn't /, "
+        expectEqual(refused(""), "")
+        expectEqual(
+            HomeLocator.refusalText(""),
+            "Bifrost can't use the test home (empty). Use an absolute folder that isn't /, "
                 + "your home folder, a parent of it, or a data folder of Claude Code or Bifrost.")
-        #expect(
-            HomeLocator.refusalText("/Users")
-                == "Bifrost can't use the test home /Users. Use an absolute folder that isn't /, "
+        expectEqual(
+            HomeLocator.refusalText("/Users"),
+            "Bifrost can't use the test home /Users. Use an absolute folder that isn't /, "
                 + "your home folder, a parent of it, or a data folder of Claude Code or Bifrost.")
     }
 
@@ -121,12 +122,12 @@ struct TestHomeTests {
     func ignoresCase() {
         for bad in ["/USERS/O", "/users/O/", "/USERS"] {
             #expect(config(bad) == nil, "\(bad)")
-            #expect(refused(bad) == bad, "\(bad)")
+            expectEqual(refused(bad), bad, "\(bad)")
         }
         // Another file system compares the case.
-        #expect(config("/USERS/O", check: noLinks(ignoresCase: false)) == "/USERS/O")
+        expectEqual(config("/USERS/O", check: noLinks(ignoresCase: false)), "/USERS/O")
         // A child folder of the real home in another case is still accepted.
-        #expect(config("/USERS/O/tmp/t") == "/USERS/O/tmp/t")
+        expectEqual(config("/USERS/O/tmp/t"), "/USERS/O/tmp/t")
     }
 
     // The launch code gives the real home, so the check never reads HOME.
@@ -134,9 +135,9 @@ struct TestHomeTests {
     func testHomeIsHome() {
         let testDir = "/tmp/bifrost-th-home"
         let environment = [key: testDir, "HOME": testDir]
-        #expect(
-            HomeLocator.testHome(environment: environment, realHome: realHome, check: macOS)
-                == testDir)
+        expectEqual(
+            HomeLocator.testHome(environment: environment, realHome: realHome, check: macOS),
+            testDir)
         #expect(
             HomeLocator.refusedTestHome(environment: environment, realHome: realHome, check: macOS)
                 == nil)
@@ -149,9 +150,9 @@ struct TestHomeTests {
             #expect(
                 HomeLocator.testHome(environment: environment, realHome: realHome, check: macOS)
                     == nil, "\(bad)")
-            #expect(
+            expectEqual(
                 HomeLocator.refusedTestHome(
-                    environment: environment, realHome: realHome, check: macOS) == bad, "\(bad)")
+                    environment: environment, realHome: realHome, check: macOS), bad, "\(bad)")
         }
     }
 }
@@ -168,18 +169,18 @@ struct HomeChoiceTests {
 
     @Test func releaseIgnoresTheTestHome() {
         for value in ["/tmp/h", "", "x", "/"] {
-            #expect(choose(.release, [key: value]) == .home(real, isTest: false), "\(value)")
+            expectEqual(choose(.release, [key: value]), .home(real, isTest: false), "\(value)")
         }
-        #expect(choose(.release, [:]) == .home(real, isTest: false))
+        expectEqual(choose(.release, [:]), .home(real, isTest: false))
     }
 
     @Test func developmentUsesAGoodTestHome() {
         let home = URL(fileURLWithPath: "/tmp/h", isDirectory: true)
-        #expect(choose(.development, [key: "/tmp/h/"]) == .home(home, isTest: true))
+        expectEqual(choose(.development, [key: "/tmp/h/"]), .home(home, isTest: true))
     }
 
     @Test func developmentWithoutATestHomeUsesTheRealHome() {
-        #expect(choose(.development, [:]) == .home(real, isTest: false))
+        expectEqual(choose(.development, [:]), .home(real, isTest: false))
     }
 
     // Bifrost Inside never gets the real home, and a test home still wins.
@@ -190,16 +191,16 @@ struct HomeChoiceTests {
                 realHome: real, check: macOS)
         }
         let own = URL(fileURLWithPath: "/Users/o/.bifrost-inside", isDirectory: true)
-        #expect(inside([:]) == .home(own, isTest: false))
+        expectEqual(inside([:]), .home(own, isTest: false))
         let test = URL(fileURLWithPath: "/tmp/h", isDirectory: true)
-        #expect(inside([key: "/tmp/h"]) == .home(test, isTest: true))
-        #expect(inside([key: "/Users/o"]) == .refused("/Users/o"))
+        expectEqual(inside([key: "/tmp/h"]), .home(test, isTest: true))
+        expectEqual(inside([key: "/Users/o"]), .refused("/Users/o"))
     }
 
     // A refused value never falls back to the real home.
     @Test func developmentRefusesABadTestHome() {
         for value in ["", "tmp/h", "/", "/Users/o", "/Users", "/USERS/O"] {
-            #expect(choose(.development, [key: value]) == .refused(value), "\(value)")
+            expectEqual(choose(.development, [key: value]), .refused(value), "\(value)")
         }
     }
 }

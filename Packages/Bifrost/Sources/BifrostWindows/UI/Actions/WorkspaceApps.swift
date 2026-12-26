@@ -108,7 +108,7 @@ package final class WorkspaceOpener: AppOpener {
     package static let notAnApp = "Bifrost can only open an app that macOS knows as an app."
     // An open that ran past openTimeout, which may still finish later. Slack's sign-in tells it
     // apart from a refusal, as its page can still come up.
-    package static let tooSlow = "The app didn't open in time. Try again."
+    package static let tooSlow = "The app didn't open in time, but may still open."
 
     // The check of the app (when the open names one), then the open with its completion handler,
     // both raced against openTimeout. An error of the open gives its text.

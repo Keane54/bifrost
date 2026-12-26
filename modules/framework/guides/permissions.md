@@ -24,11 +24,11 @@ the module loads or installs:
 module that asks for either is marked Permissive in what the user sees. They choose the channels for
 `slack-read`, and see the hosts `open-links` names. Your module never picks either.
 
-Some things no module can do, whatever it asks for, and every approval lists them: access secrets,
-access the network or local files directly, start, read, type into or change a session, change
-Bifrost's settings, skills, hooks or repo trust, or give itself more permissions. With a permission
-the user allowed, such as `slack-read` or `open-links`, it's Bifrost that reads Slack or opens the
-link for the module, and the module's own code still can't reach either.
+Some things no module can do, whatever it asks for, and every approval lists them: access secrets
+or the clipboard, access the network or local files directly, start, read, type into or change a
+session, change Bifrost's settings, skills, hooks or repo trust, or give itself more permissions.
+With a permission the user allowed, such as `slack-read` or `open-links`, it's Bifrost that reads
+Slack or opens the link for the module, and the module's own code still can't reach either.
 
 ## Asking
 
@@ -63,7 +63,7 @@ warning isn't a promise that nothing's missing. Looking one up, with `inspect us
 tells you what it needs.
 
 The user can turn any permission off later, and the module keeps running and gets `not-allowed` for
-those calls. So it should still make sense without each one. `runModule` takes `denied`, to try it.
+those calls. So it should still make sense without each one. `openModule` takes `denied`, to try it.
 
 `inspect` in the module's folder says whether the manifest asks for what a call needs. Whether the
 user has allowed it is only known when the module runs.

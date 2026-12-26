@@ -124,8 +124,9 @@ struct RequestModeFileTests {
                     + "never a part of `commit`."))
         #expect(
             mode.contains(
-                "No text names Claude or says that an AI or a tool did the work; naming the "
-                    + "reviewer, Copilot included, is fine."))
+                "No text names Claude or says that an AI or a tool did the work. You can name the "
+                    + "reviewer, also when that is Copilot."))
+        #expect(mode.contains("Say that you only read it when you did not run it"))
         #expect(mode.contains("## How the texts read"))
         #expect(!mode.contains("The question says that the user must make it."))
         #expect(!mode.contains("question names the check"))

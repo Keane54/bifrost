@@ -13,14 +13,13 @@
 import AppKit
 
 nonisolated package enum IconName: String, Sendable, CaseIterable {
-    // The 18 icons of the panel kinds (PanelIcons).
+    // The 17 icons of the panel kinds (PanelIcons).
     case activity, crosshair, eye
     case filePen = "file-pen"
     case gauge
     case gitPullRequest = "git-pull-request"
     case heartPulse = "heart-pulse"
     case info, list
-    case messageCircleQuestionMark = "message-circle-question-mark"
     case messageSquare = "message-square"
     case messageSquareText = "message-square-text"
     case puzzle

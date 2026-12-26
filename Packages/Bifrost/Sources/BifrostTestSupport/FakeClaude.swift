@@ -29,6 +29,8 @@ package struct FakeClaude {
         package var id: String?
         package var pid: Int?
         package var startedAt: Int
+        // What a session with the status waiting waits for.
+        package var waitingFor: String?
 
         package init(
             sessionId: String, cwd: String, kind: String, name: String, status: String,
@@ -72,7 +74,8 @@ package struct FakeClaude {
     package var environment: [String: String] {
         [
             "PATH": "\(bin):/usr/bin:/bin", "HOME": home.path, "SHELL": shell,
-            "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli", "BIFROST_APP_ONLY": "1",
+            "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli", "CLAUDE_CODE_APP_ONLY": "1",
+            "BIFROST_APP_ONLY": "1",
         ]
     }
 
@@ -202,7 +205,8 @@ package struct FakeClaude {
     }
 
     // Bifrost runs "<shell> -lic <script>". The env of a login shell is the fixed env here, with
-    // CLAUDECODE as a Claude Code session can give it.
+    // CLAUDECODE as a Claude Code session can give it, and a setting of Claude Code from the user's
+    // start files.
     private static func shellScript(
         claude: String, path: String, home: URL, gate: String
     ) -> String {
@@ -218,7 +222,8 @@ package struct FakeClaude {
           exit 0
         fi
         exec /usr/bin/env -i PATH='\(path)' HOME='\(home.path)' CLAUDECODE=1 \\
-          CLAUDE_CODE_ENTRYPOINT=cli BIFROST_FAKE_LOGIN=1 /bin/sh -c "$2"
+          CLAUDE_CODE_ENTRYPOINT=cli CLAUDE_CODE_MAX_OUTPUT_TOKENS=1 BIFROST_FAKE_LOGIN=1 \\
+          /bin/sh -c "$2"
 
         """
     }

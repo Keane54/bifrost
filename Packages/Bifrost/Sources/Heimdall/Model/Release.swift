@@ -1,5 +1,5 @@
+import BifrostFoundation
 import BifrostModuleHostCore
-import BifrostSessions
 import Foundation
 
 // One of a release's two files as GitHub lists it: the id a download asks for, the name, the size

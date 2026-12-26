@@ -1,5 +1,5 @@
 // bifrost-module dev: builds the module, then builds it again after every edit, for as long as it
-// runs, so Bifrost Dev reloads it each time. Each build is the build command's own, through the one
+// runs, so Bifrost reloads it each time. Each build is the build command's own, through the one
 // build path in module-build.ts, so it reads, checks, bundles, refuses and publishes exactly as
 // `bifrost-module build` does. What the session changes is only where the type check runs, in a
 // worker of its own that keeps the compiler loaded (check-worker.ts), so the bundle runs beside it,
@@ -17,7 +17,8 @@
 // files the type check read, leaving out anything in node_modules, as an install shows up in the
 // lockfile and node_modules/.modules.yaml, and the bundle's input record, with the top folders of
 // the module's own files among them as source folders. That's as well as src, the manifest, the
-// sample data and the config files it always watches, and never the out folder. In a pnpm workspace
+// sample data and the config files it always watches, and never the out folder, apart from whether
+// its record is still there, so deleting the folder gives a build. In a pnpm workspace
 // an install writes at the workspace's root, so the files there that it changes are watched as
 // well. A local import the check looked for and didn't find is watched for too, so making it is
 // enough to build again. A file that joins counts as changed when it changed after the build began,
@@ -45,7 +46,7 @@ import {
   OutdatedBuild,
 } from '../build/module-build.ts'
 import type { HeldLock } from '../build/publish.ts'
-import { holdLock } from '../build/publish.ts'
+import { holdLock, publicationNames } from '../build/publish.ts'
 import { CheckWorker, CheckWorkerStopped } from './check-worker.ts'
 import type { WatchOptions, WatchSet } from './watch.ts'
 import { watchModule } from './watch.ts'
@@ -261,8 +262,8 @@ const union = (one: ReadonlySet<string>, other: ReadonlySet<string>) => new Set(
 
 // What the session watches: the files it always watches, what the builds so far read, as source
 // folders, walked for new files, src and the top folder of every file read from inside the module,
-// other than node_modules, dot folders and the out folder, and the local imports the checks looked
-// for and didn't find.
+// other than node_modules, dot folders and the out folder, the local imports the checks looked for
+// and didn't find, and that the out folder still has its record.
 function watchSet(
   root: string,
   out: string,
@@ -279,5 +280,6 @@ function watchSet(
     const folder = join(root, top)
     if (folder !== out) folders.add(folder)
   }
-  return { files: [...files], folders: [...folders], never: [out], missing: [...missing] }
+  const kept = join(out, publicationNames.record)
+  return { files: [...files], folders: [...folders], never: [out], missing: [...missing], kept }
 }

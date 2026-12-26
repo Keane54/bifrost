@@ -2,6 +2,7 @@
 // buttons. The view keeps its parts while the entry says the same, so new entries above it never
 // take a click away.
 import AppKit
+import BifrostFoundation
 import BifrostLook
 
 // Where the panel leads. The shell sets them, and a test only the ones it needs.

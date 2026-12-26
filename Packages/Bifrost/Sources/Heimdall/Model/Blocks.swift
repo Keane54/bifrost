@@ -1,5 +1,5 @@
+import BifrostFoundation
 import BifrostModuleHostCore
-import BifrostSessions
 
 // What a prop can hold.
 package enum PropType: Sendable, Equatable {

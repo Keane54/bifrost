@@ -291,8 +291,8 @@ struct HeimdallRouterTests {
                 $0.on = row.on
                 $0.allowed = row.allowed ? [.notify] : []
             }
-            #expect(await rig.call(row.name, ["title": .number(5)]) == refused(row.refusal))
-            #expect(rig.services.events == row.events, "\(row.refusal)")
+            await expectEqual(rig.call(row.name, ["title": .number(5)]), refused(row.refusal))
+            expectEqual(rig.services.events, row.events, "\(row.refusal)")
         }
     }
 
@@ -405,24 +405,24 @@ struct HeimdallRouterTests {
         for (place, row) in rows.enumerated() {
             let rig = Rig(limits: row.limits)
             rig.services.change(row.edit)
-            #expect(await rig.call(row.name, row.args) == row.outcome, "row \(place)")
-            #expect(rig.services.events == row.events, "row \(place)")
+            await expectEqual(rig.call(row.name, row.args), row.outcome, "row \(place)")
+            expectEqual(rig.services.events, row.events, "row \(place)")
         }
     }
 
     @Test func storageNeedsNoPermission() async {
         let rig = Rig()
         rig.services.change { $0.allowed = [] }
-        #expect(await rig.call("storage.set", setArgs) == .value(.null))
-        #expect(await rig.call("storage.get", getArgs) == .value(.number(1)))
+        await expectEqual(rig.call("storage.set", setArgs), .value(.null))
+        await expectEqual(rig.call("storage.get", getArgs), .value(.number(1)))
         #expect(!rig.services.events.contains { $0.hasPrefix("has ") })
     }
 
     @Test func aPermissionTheUserHasntAllowedIsRefused() async {
         let rig = Rig()
         rig.services.change { $0.allowed.remove(.notify) }
-        #expect(await rig.call("notify", notifyArgs) == refused(.notAllowed))
-        #expect(rig.services.events == ["isOn", "has notify"])
+        await expectEqual(rig.call("notify", notifyArgs), refused(.notAllowed))
+        expectEqual(rig.services.events, ["isOn", "has notify"])
     }
 
     // Each call with good args reaches its own service, and the answer is that service's in the
@@ -449,11 +449,11 @@ struct HeimdallRouterTests {
             ("discuss.request", discussArgs, .value(.null), "discuss Look"),
         ]
         for (name, args, outcome, event) in calls {
-            #expect(await rig.call(name, args) == outcome, "\(name)")
+            await expectEqual(rig.call(name, args), outcome, "\(name)")
             #expect(rig.services.events.contains(event), "\(name)")
         }
         rig.services.change { $0.usage = nil }
-        #expect(await rig.call("usage.get") == .value(.null))
+        await expectEqual(rig.call("usage.get"), .value(.null))
     }
 
     // A service's own refusal goes back to the module as it is, and there's nothing to filter.
@@ -464,9 +464,9 @@ struct HeimdallRouterTests {
             $0.jobAnswer = .failure(.jobCapReached)
             $0.discussAnswer = .failure(.discussOpen)
         }
-        #expect(await rig.call("storage.set", setArgs) == refused(.storageFull))
-        #expect(await rig.call("llm.job", jobArgs) == refused(.jobCapReached))
-        #expect(await rig.call("discuss.request", discussArgs) == refused(.discussOpen))
+        await expectEqual(rig.call("storage.set", setArgs), refused(.storageFull))
+        await expectEqual(rig.call("llm.job", jobArgs), refused(.jobCapReached))
+        await expectEqual(rig.call("discuss.request", discussArgs), refused(.discussOpen))
         #expect(!rig.services.events.contains("secrets"))
     }
 
@@ -482,10 +482,10 @@ struct HeimdallRouterTests {
             }
             var outcomes: [CallOutcome] = []
             for call in calls { outcomes.append(await call.value) }
-            #expect(outcomes.count { $0 == .value(.null) } == 100)
-            #expect(outcomes.count { $0 == refused(.tooFast) } == 1)
-            #expect(rig.services.events.count { $0 == "storage.get k" } == 100 * flood)
-            #expect(rig.services.events.count { $0 == "isOn" } == 200 * flood)
+            expectEqual(outcomes.count { $0 == .value(.null) }, 100)
+            expectEqual(outcomes.count { $0 == refused(.tooFast) }, 1)
+            expectEqual(rig.services.events.count { $0 == "storage.get k" }, 100 * flood)
+            expectEqual(rig.services.events.count { $0 == "isOn" }, 200 * flood)
             rig.clock.advance(by: .seconds(1))
         }
     }
@@ -502,18 +502,18 @@ struct HeimdallRouterTests {
             notes.append(await rig.call("notify", notifyArgs))
         }
         #expect(sets.prefix(10).allSatisfy { $0 == .value(.null) })
-        #expect(sets.last == refused(.tooFast))
+        expectEqual(sets.last, refused(.tooFast))
         #expect(notes.prefix(10).allSatisfy { $0 == .value(.null) })
-        #expect(notes.last == refused(.tooFast))
-        #expect(rig.services.events.count { $0 == "storage.set k" } == 10)
-        #expect(rig.services.events.count { $0 == "notify Hello" } == 10)
-        #expect(await rig.call("storage.get", getArgs) == .value(.number(1)))
+        expectEqual(notes.last, refused(.tooFast))
+        expectEqual(rig.services.events.count { $0 == "storage.set k" }, 10)
+        expectEqual(rig.services.events.count { $0 == "notify Hello" }, 10)
+        await expectEqual(rig.call("storage.get", getArgs), .value(.number(1)))
         rig.clock.advance(by: .seconds(1))
-        #expect(await rig.call("storage.set", setArgs) == .value(.null))
-        #expect(await rig.call("notify", notifyArgs) == refused(.tooFast))
+        await expectEqual(rig.call("storage.set", setArgs), .value(.null))
+        await expectEqual(rig.call("notify", notifyArgs), refused(.tooFast))
         rig.clock.advance(by: .seconds(5))
-        #expect(await rig.call("notify", notifyArgs) == .value(.null))
-        #expect(await rig.call("notify", notifyArgs) == refused(.tooFast))
+        await expectEqual(rig.call("notify", notifyArgs), .value(.null))
+        await expectEqual(rig.call("notify", notifyArgs), refused(.tooFast))
     }
 
     // Bifrost's own data and a job's answer go out masked, and what the module gets is the
@@ -527,13 +527,15 @@ struct HeimdallRouterTests {
             $0.sessions = [session("fix \(secret) now", at: 1)]
             $0.jobAnswer = .success(.object(["text": .string("use \(token)")]))
         }
-        #expect(await rig.call("storage.get", ["key": .string("token")]) == .value(.string(token)))
+        await expectEqual(
+            rig.call("storage.get", ["key": .string("token")]), .value(.string(token)))
         #expect(!rig.services.events.contains("secrets"))
         let masked = session("fix *** now", at: 1)
-        #expect(await rig.call("sessions.list") == .value(.array([masked.wire])))
-        #expect(await rig.call("llm.job", jobArgs)
-            == .value(.object(["text": .string("use ***")])))
-        #expect(rig.services.events.count { $0 == "secrets" } == 2)
+        await expectEqual(rig.call("sessions.list"), .value(.array([masked.wire])))
+        await expectEqual(
+            rig.call("llm.job", jobArgs),
+            .value(.object(["text": .string("use ***")])))
+        expectEqual(rig.services.events.count { $0 == "secrets" }, 2)
     }
 
     // The module goes off while its call waits, as when its last panel closes and its jobs are
@@ -552,18 +554,18 @@ struct HeimdallRouterTests {
         for (name, args, after) in rows {
             let rig = Rig()
             rig.services.change { $0.offAfter = after }
-            #expect(await rig.call(name, args) == refused(.moduleOff), "\(name)")
+            await expectEqual(rig.call(name, args), refused(.moduleOff), "\(name)")
             let checks = after == "isOn" ? ["isOn", "isOn"] : ["isOn", after, "isOn"]
-            #expect(rig.services.events == checks, "\(name)")
+            expectEqual(rig.services.events, checks, "\(name)")
         }
         for (name, args, after) in rows {
             let rig = Rig()
             rig.services.change { $0.cancelAfter = after }
             // A task of its own, so the cancel never reaches the test.
             let outcome = await Task { await rig.call(name, args) }.value
-            #expect(outcome == refused(.moduleOff), "\(name) cancelled")
+            expectEqual(outcome, refused(.moduleOff), "\(name) cancelled")
             let checks = after == "isOn" ? ["isOn"] : ["isOn", after]
-            #expect(rig.services.events == checks, "\(name) cancelled")
+            expectEqual(rig.services.events, checks, "\(name) cancelled")
         }
     }
 
@@ -577,27 +579,28 @@ struct HeimdallRouterTests {
         rig.services.change { $0.chosen = [channelID] }
         let history: [String: WireValue] = ["channel": .string(otherID)]
         let thread: [String: WireValue] = ["channel": .string(otherID), "ts": .string(stamp)]
-        #expect(await rig.call("slack.history", history) == refused(.channelNotChosen))
-        #expect(await rig.call("slack.thread", thread) == refused(.channelNotChosen))
-        #expect(
-            rig.services.events == [
+        await expectEqual(rig.call("slack.history", history), refused(.channelNotChosen))
+        await expectEqual(rig.call("slack.thread", thread), refused(.channelNotChosen))
+        expectEqual(
+            rig.services.events,
+            [
                 "isOn", "has slack-read", "hasChannel \(otherID)", "isOn", "has slack-read",
                 "hasChannel \(otherID)",
             ])
 
         let direct = Rig()
-        #expect(
-            await direct.call("slack.history", ["channel": .string("D0123ABCD")])
-                == refused(.channelNotChosen))
-        #expect(
-            direct.services.events == ["isOn", "has slack-read", "hasChannel D0123ABCD"])
+        await expectEqual(
+            direct.call("slack.history", ["channel": .string("D0123ABCD")]),
+            refused(.channelNotChosen))
+        expectEqual(
+            direct.services.events, ["isOn", "has slack-read", "hasChannel D0123ABCD"])
 
         let quiet = Rig()
         quiet.services.change { $0.allowed.remove(.slackRead) }
-        #expect(
-            await quiet.call("slack.history", ["channel": .string(channelID)])
-                == refused(.notAllowed))
-        #expect(quiet.services.events == ["isOn", "has slack-read"])
+        await expectEqual(
+            quiet.call("slack.history", ["channel": .string(channelID)]),
+            refused(.notAllowed))
+        expectEqual(quiet.services.events, ["isOn", "has slack-read"])
     }
 
     // Each Slack call with good args reaches its own service, and only the two that read a
@@ -637,12 +640,12 @@ struct HeimdallRouterTests {
         ]
         for (name, args, answer, events) in calls {
             rig.services.change { $0.events = [] }
-            #expect(await rig.call(name, args) == .value(answer), "\(name)")
+            await expectEqual(rig.call(name, args), .value(answer), "\(name)")
             let between = rig.services.events.filter { $0 != "isOn" && !$0.hasPrefix("has ") }
-            #expect(between == events + ["secrets"], "\(name)")
+            expectEqual(between, events + ["secrets"], "\(name)")
         }
         rig.services.change { $0.slackRefusal = .slackNotConnected }
-        #expect(await rig.call("slack.channels") == refused(.slackNotConnected))
+        await expectEqual(rig.call("slack.channels"), refused(.slackNotConnected))
     }
 
     // Slack's text is untrusted, so a page goes through the secret filter like Bifrost's own
@@ -675,6 +678,6 @@ struct HeimdallRouterTests {
                     threadTs: nil, replies: 0, edited: false),
             ], fetchedAt: 1_733_740_100_000, pending: false)
         let answer = await rig.call("slack.history", ["channel": .string(channelID)])
-        #expect(answer == .value(masked.wire))
+        expectEqual(answer, .value(masked.wire))
     }
 }

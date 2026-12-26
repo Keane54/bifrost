@@ -1,4 +1,5 @@
 import AppKit
+import BifrostFoundation
 import BifrostLook
 import BifrostSessions
 import BifrostTestSupport
@@ -290,7 +291,7 @@ struct ModulesSectionTests {
         for query in ["developer", "modules", "install"] {
             p.model.navigator.search(query)
             let found = p.model.navigator.results?.contains { $0.target?.page == .modules }
-            #expect(found == false, "\(query)")
+            expectEqual(found, false, "\(query)")
         }
     }
 
@@ -300,11 +301,11 @@ struct ModulesSectionTests {
         let p = try await SettingsParts()
         let fake = FakeModules()
         fake.rows = [ideas]
-        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.links = SettingsLinks(confirm: { _ in true }, modules: fake.links)
         let section = ModulesSection(model: p.model)
         #expect(section.available && !section.developerMode)
         #expect(section.moduleRows.isEmpty)
-        #expect(await shownLabels(SectionRows(model: p.model, section: .modules)) == everyRow)
+        await expectEqual(shownLabels(SectionRows(model: p.model, section: .modules)), everyRow)
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.shows(ModulesRows.developerModeHint) }
@@ -315,7 +316,7 @@ struct ModulesSectionTests {
         }
         // Load does nothing while Developer mode is off.
         await section.load()
-        #expect(fake.loads == 0)
+        expectEqual(fake.loads, 0)
     }
 
     // On, Load from folder… shows under the hint with the empty line, and the loaded modules
@@ -324,10 +325,10 @@ struct ModulesSectionTests {
     @Test func withDeveloperModeOnTheRowsAndLoadShow() async throws {
         let p = try await SettingsParts()
         let fake = FakeModules()
-        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.links = SettingsLinks(confirm: { _ in true }, modules: fake.links)
         try await p.store.edit { $0.developerMode = true }
         let section = ModulesSection(model: p.model)
-        #expect(await shownLabels(SectionRows(model: p.model, section: .modules)) == everyRow)
+        await expectEqual(shownLabels(SectionRows(model: p.model, section: .modules)), everyRow)
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.shows(ModulesRows.emptyList) }
@@ -344,12 +345,11 @@ struct ModulesSectionTests {
         for text in ["Ideas", "ideas", "~/code/ideas-module/dist"] {
             #expect(shown.shows(text), "\(text)")
         }
-        #expect(shown.element("Open")?.press() == true)
-        #expect(shown.element("Reload")?.press() == true)
-        #expect(shown.element("Remove")?.press() == true)
-        await shown.wait { fake.reloaded == ["ideas"] }
-        #expect(fake.opened == ["ideas"])
-        #expect(fake.removed == ["ideas"])
+        expectEqual(shown.element("Open")?.press(), true)
+        expectEqual(shown.element("Reload")?.press(), true)
+        expectEqual(shown.element("Remove")?.press(), true)
+        await shown.wait { fake.reloaded == ["ideas"] && fake.removed == ["ideas"] }
+        expectEqual(fake.opened, ["ideas"])
 
         // Two rows, and the second one's problem shows with no close button.
         fake.rows = [ideas, standup]
@@ -360,7 +360,7 @@ struct ModulesSectionTests {
         }
         #expect(shown.shows("Bifrost couldn't find this module's folder."))
         #expect(!shown.shows("Close"))
-        #expect(section.moduleRows == [ideas, standup])
+        expectEqual(section.moduleRows, [ideas, standup])
     }
 
     // A refused load shows its reason under the button, with a close button, and the list stays
@@ -378,11 +378,11 @@ struct ModulesSectionTests {
         await shown.wait { shown.shows(ModulesRows.loadButton) }
 
         fake.loadAnswer = .refused(noManifest)
-        #expect(shown.element(ModulesRows.loadButton)?.press() == true)
+        expectEqual(shown.element(ModulesRows.loadButton)?.press(), true)
         await shown.wait { shown.shows(noManifest) }
-        #expect(fake.loads == 1)
+        expectEqual(fake.loads, 1)
         #expect(shown.shows("Ideas") && !shown.shows(ModulesRows.emptyList))
-        #expect(shown.element("Close")?.press() == true)
+        expectEqual(shown.element("Close")?.press(), true)
         await shown.wait { !shown.shows(noManifest) }
         #expect(p.model.modules.loadError == nil)
 
@@ -390,21 +390,21 @@ struct ModulesSectionTests {
         await shown.wait { shown.shows(noManifest) }
         fake.loadAnswer = .cancelled
         await section.load()
-        #expect(p.model.modules.loadError == noManifest)
+        expectEqual(p.model.modules.loadError, noManifest)
         #expect(shown.shows(noManifest))
         fake.loadAnswer = .loaded
         await section.load()
         await shown.wait { !shown.shows(noManifest) }
-        #expect(fake.loads == 4)
+        expectEqual(fake.loads, 4)
 
         fake.loadAnswer = .refused(noManifest)
         await section.load()
-        #expect(p.model.modules.loadError == noManifest)
+        expectEqual(p.model.modules.loadError, noManifest)
         try await p.store.edit { $0.developerMode = false }
         await waitUntil { p.model.modules.loadError == nil }
         try await p.store.edit { $0.developerMode = true }
         await section.load()
-        #expect(p.model.modules.loadError == noManifest)
+        expectEqual(p.model.modules.loadError, noManifest)
         p.model.windowClosed()
         #expect(p.model.modules.loadError == nil)
     }
@@ -413,11 +413,11 @@ struct ModulesSectionTests {
     // with the home's, stays as it is.
     @Test func theFolderShowsTheHomeAsATilde() {
         let home = "/Users/someone"
-        #expect(ModulesRows.shortFolder("/Users/someone/code/x", home: home) == "~/code/x")
-        #expect(ModulesRows.shortFolder("/Users/someone", home: home + "/") == "~")
-        #expect(ModulesRows.shortFolder("/Users/someone2/x", home: home) == "/Users/someone2/x")
-        #expect(ModulesRows.shortFolder("/opt/modules/x", home: home) == "/opt/modules/x")
-        #expect(ModulesRows.shortFolder("/x", home: "/") == "/x")
+        expectEqual(ModulesRows.shortFolder("/Users/someone/code/x", home: home), "~/code/x")
+        expectEqual(ModulesRows.shortFolder("/Users/someone", home: home + "/"), "~")
+        expectEqual(ModulesRows.shortFolder("/Users/someone2/x", home: home), "/Users/someone2/x")
+        expectEqual(ModulesRows.shortFolder("/opt/modules/x", home: home), "/opt/modules/x")
+        expectEqual(ModulesRows.shortFolder("/x", home: "/"), "/x")
     }
 
     // Each row shows its tier after the id, and its arrow opens the row, with each permission's
@@ -434,22 +434,22 @@ struct ModulesSectionTests {
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.count("Open") == 2 }
-        #expect(shown.count("Standard") == 2)
+        expectEqual(shown.count("Standard"), 2)
         #expect(shown.button("Ideas") != nil)
         #expect(shown.button("Standup board") != nil)
         #expect(!shown.shows(ModulesRows.permissionsHeading))
         #expect(!shown.shows(notifyPermission.title))
 
-        #expect(shown.button("Ideas")?.press() == true)
+        expectEqual(shown.button("Ideas")?.press(), true)
         await shown.wait { shown.shows(ModulesRows.permissionsHeading) }
         #expect(section.isOpen("ideas") && !section.isOpen("standup-board"))
         for permission in ideasAsking.permissions {
             #expect(shown.shows(permission.title), "\(permission.id)")
             #expect(shown.shows(quoted(permission.reason)), "\(permission.id)")
         }
-        #expect(shown.count(ModulesRows.permissionsHeading) == 1)
+        expectEqual(shown.count(ModulesRows.permissionsHeading), 1)
 
-        #expect(shown.button("Ideas")?.press() == true)
+        expectEqual(shown.button("Ideas")?.press(), true)
         await shown.wait { !shown.shows(ModulesRows.permissionsHeading) }
         #expect(!shown.shows(quoted(notifyPermission.reason)))
         #expect(!section.isOpen("ideas"))
@@ -468,13 +468,14 @@ struct ModulesSectionTests {
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.checkBox(sessionsPermission.title) != nil }
-        #expect(shown.checkBox(notifyPermission.title)?.number == 1)
-        #expect(shown.checkBox(sessionsPermission.title)?.number == 0)
-        #expect(shown.checkBox(notifyPermission.title)?.press() == true)
-        #expect(shown.checkBox(sessionsPermission.title)?.press() == true)
+        expectEqual(shown.checkBox(notifyPermission.title)?.number, 1)
+        expectEqual(shown.checkBox(sessionsPermission.title)?.number, 0)
+        expectEqual(shown.checkBox(notifyPermission.title)?.press(), true)
+        expectEqual(shown.checkBox(sessionsPermission.title)?.press(), true)
         await shown.wait { fake.switched.count == 2 }
-        #expect(
-            fake.switched == [
+        expectEqual(
+            fake.switched,
+            [
                 Switched(module: "ideas", permission: "notify", on: false),
                 Switched(module: "ideas", permission: "read-sessions", on: true),
             ])
@@ -484,8 +485,8 @@ struct ModulesSectionTests {
         drawn.permissions[2].reason = "Drawn again."
         fake.rows = [drawn]
         await shown.wait { shown.shows(quoted("Drawn again.")) }
-        #expect(shown.checkBox(notifyPermission.title)?.number == 1)
-        #expect(shown.checkBox(sessionsPermission.title)?.number == 0)
+        expectEqual(shown.checkBox(notifyPermission.title)?.number, 1)
+        expectEqual(shown.checkBox(sessionsPermission.title)?.number, 0)
 
         var switched = drawn
         switched.permissions[0].on = false
@@ -495,23 +496,23 @@ struct ModulesSectionTests {
             shown.checkBox(notifyPermission.title)?.number == 0
                 && shown.checkBox(sessionsPermission.title)?.number == 1
         }
-        #expect(fake.switched.count == 2)
+        expectEqual(fake.switched.count, 2)
     }
 
     // slack-read's row lists its channels under the reason with Choose channels…, which asks the
     // module system to open Heimdall's picker for that module, and open-links' row says which
     // links open straight away, with no button.
     @Test func aSlackRowShowsItsChannelsAndChooseChannels() async throws {
-        #expect(ModulesRows.channels([]) == "No channels chosen yet.")
-        #expect(ModulesRows.channels(["general", "team-chat"]) == "Channels: #general, #team-chat")
-        #expect(ModulesRows.chooseChannels == "Choose channels\u{2026}")
-        #expect(
-            ModulesRows.channelsWaiting
-                == "The channels you chose come back when you reconnect to their workspace.")
-        #expect(
-            ModulesRows.channelsElsewhere
-                == "No channels chosen in this workspace yet. The ones you chose in another "
-                + "workspace come back when you reconnect to it.")
+        expectEqual(ModulesRows.channels([]), "No channels chosen yet.")
+        expectEqual(
+            ModulesRows.channels(["general", "team-chat"]), "Channels: #general, #team-chat")
+        expectEqual(ModulesRows.chooseChannels, "Choose channels\u{2026}")
+        expectEqual(
+            ModulesRows.channelsWaiting,
+            "Reconnect the workspace to use the chosen channels.")
+        expectEqual(
+            ModulesRows.channelsElsewhere,
+            "No channels chosen in this workspace. Those from another workspace are kept.")
         let p = try await SettingsParts()
         let fake = FakeModules()
         let slack = ModulePermissionRow(
@@ -538,10 +539,10 @@ struct ModulesSectionTests {
         let choose = shown.elements.filter {
             $0.role == .button && $0.label == ModulesRows.chooseChannels
         }
-        #expect(choose.count == 1)
-        #expect(shown.button(ModulesRows.chooseChannels)?.press() == true)
+        expectEqual(choose.count, 1)
+        expectEqual(shown.button(ModulesRows.chooseChannels)?.press(), true)
         await shown.wait { fake.chosen == ["finder"] }
-        #expect(fake.chosen == ["finder"])
+        expectEqual(fake.chosen, ["finder"])
         #expect(fake.switched.isEmpty)
     }
 
@@ -565,8 +566,8 @@ struct ModulesSectionTests {
         defer { shown.close() }
         await shown.wait { shown.checkBox(auto.title) != nil }
         let box = try #require(shown.checkBox(auto.title))
-        #expect(box.object.isAccessibilityEnabled?() == false)
-        #expect(shown.checkBox(jobsOff.title)?.object.isAccessibilityEnabled?() == true)
+        expectEqual(box.object.isAccessibilityEnabled?(), false)
+        expectEqual(shown.checkBox(jobsOff.title)?.object.isAccessibilityEnabled?(), true)
         _ = box.press()
         // Once the section has drawn a later change, the press has had its turn.
         var drawn = asking
@@ -597,23 +598,27 @@ struct ModulesSectionTests {
         fake.rows = [reminders, ideasAsking]
         section.toggle("ideas")
         await shown.wait { shown.shows(ModulesRows.jobsHeading) }
-        #expect(shown.count(ModulesRows.permissionsHeading) == 2)
-        #expect(shown.count(ModulesRows.jobsHeading) == 1)
+        expectEqual(shown.count(ModulesRows.permissionsHeading), 2)
+        expectEqual(shown.count(ModulesRows.jobsHeading), 1)
         #expect(shown.shows(ModulesRows.modelLabel) && shown.shows(ModulesRows.dailyCapLabel))
 
         section.toggle("ideas")
         await shown.wait { !shown.shows(ModulesRows.jobsHeading) }
-        #expect(shown.count(ModulesRows.permissionsHeading) == 1)
+        expectEqual(shown.count(ModulesRows.permissionsHeading), 1)
     }
 
     // The model choices are the New session dialog's, the menu shows the module's model, and a
     // choice reaches setModel. The cap field sets a whole number from 1 to 500 when its edit
     // ends. It keeps anything else and says the range, and the cap it already has clears that.
     @Test func theModelAndCapCallTheirLinks() async throws {
-        #expect(ModulesSection.modelChoices.map(\.text) == ["Default", "Opus", "Sonnet", "Haiku"])
-        #expect(ModulesSection.modelChoices.map(\.value) == [.standard, .opus, .sonnet, .haiku])
-        #expect(ModulesSection.dailyCap(" 12 ") == 12)
-        #expect(ModulesSection.dailyCap("1e2") == 100)
+        expectEqual(
+            ModulesSection.modelChoices.map(\.text),
+            ["Default", "Fable", "Opus", "Sonnet", "Haiku"])
+        expectEqual(
+            ModulesSection.modelChoices.map(\.value),
+            [.standard, .fable, .opus, .sonnet, .haiku])
+        expectEqual(ModulesSection.dailyCap(" 12 "), 12)
+        expectEqual(ModulesSection.dailyCap("1e2"), 100)
         for text in ["0", "501", "-1", "2.5", "ten", ""] {
             #expect(ModulesSection.dailyCap(text) == nil, "\(text)")
         }
@@ -626,18 +631,18 @@ struct ModulesSectionTests {
         let section = ModulesSection(model: p.model)
         section.toggle("ideas")
         section.setModel("ideas", .opus)
-        #expect(fake.models == [Change(module: "ideas", value: .opus)])
+        expectEqual(fake.models, [Change(module: "ideas", value: .opus)])
 
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.field(ModulesRows.dailyCapLabel) != nil }
         let field = try #require(shown.field(ModulesRows.dailyCapLabel))
-        #expect(field.stringValue == "50")
-        #expect(shown.chosenModel() == "Default")
+        expectEqual(field.stringValue, "50")
+        expectEqual(shown.chosenModel(), "Default")
         for text in ["", "0", "501", "-3", "2.5", "ten"] {
             shown.type(text, into: field)
         }
-        #expect(field.stringValue == "ten")
+        expectEqual(field.stringValue, "ten")
         let range = SettingsModel.notSaved(NumberRow.notANumber(ModulesRows.dailyCaps))
         await shown.wait { shown.shows(range) }
         shown.type("50", into: field)
@@ -647,21 +652,52 @@ struct ModulesSectionTests {
         for text in ["120", " 7 ", "1", "500"] {
             shown.type(text, into: field)
         }
-        #expect(fake.caps == [120, 7, 1, 500].map { Change(module: "ideas", value: $0) })
+        expectEqual(fake.caps, [120, 7, 1, 500].map { Change(module: "ideas", value: $0) })
         await shown.wait { field.stringValue == "50" }
 
         var opus = ideasAsking
         opus.jobs?.model = .opus
         fake.rows = [opus]
         await shown.wait { shown.chosenModel() == "Opus" }
-        #expect(fake.models.count == 1)
+        expectEqual(fake.models.count, 1)
+    }
+
+    // The close didn't know of a refused cap, and folding the module away lost its text.
+    @Test func aRefusedCapStopsTheClose() async throws {
+        let p = try await SettingsParts()
+        let fake = FakeModules()
+        fake.rows = [ideasAsking]
+        fake.jobsInAll = (used: 3, cap: 200)
+        p.model.links = SettingsLinks(modules: fake.links)
+        try await p.store.edit { $0.developerMode = true }
+        let section = ModulesSection(model: p.model)
+        section.toggle("ideas")
+        let shown = ShownModules(p.model)
+        defer { shown.close() }
+        await shown.wait { shown.field(ModulesRows.dailyCapLabel) != nil }
+        shown.type("5000", into: try #require(shown.field(ModulesRows.dailyCapLabel)))
+        section.toggle("ideas")
+        await shown.wait { shown.field(ModulesRows.dailyCapLabel) == nil }
+        await expectEqual(p.model.saveAndClose(), false)
+        expectEqual(
+            p.model.navigator.marked, SettingsTarget(.modules(.developerMode), item: "ideas"))
+        await shown.wait { shown.field(ModulesRows.dailyCapLabel)?.stringValue == "5000" }
+        #expect(fake.caps.isEmpty)
+        shown.type("120", into: try #require(shown.field(ModulesRows.dailyCapLabel)))
+        expectEqual(fake.caps, [Change(module: "ideas", value: 120)])
+
+        shown.type("ten", into: try #require(shown.field(ModulesRow.jobsInAll.rawValue)))
+        await expectEqual(p.model.saveAndClose(), false)
+        expectEqual(p.model.navigator.marked, SettingsTarget(.modules(.jobsInAll)))
+        // It asks once, as for any other row.
+        #expect(await p.model.saveAndClose())
     }
 
     // The Module jobs heading reads how many jobs have run today out of the cap, and follows the
     // module system as the count and the cap change.
     @Test func theJobCountReadsUsedOfCap() async throws {
-        #expect(ModulesRows.jobsToday(used: 3, cap: 50) == "3 of 50 today")
-        #expect(ModulesRows.jobsToday(used: 0, cap: 1) == "0 of 1 today")
+        expectEqual(ModulesRows.jobsToday(used: 3, cap: 50), "3 of 50 today")
+        expectEqual(ModulesRows.jobsToday(used: 0, cap: 1), "0 of 1 today")
         let p = try await SettingsParts()
         let fake = FakeModules()
         fake.rows = [ideasAsking]
@@ -685,14 +721,14 @@ struct ModulesSectionTests {
     // ends. It keeps anything else and says the range, and the cap it already has clears that. The
     // search finds it by its label, and a search for another row's label leaves it out.
     @Test func theSettingsRowShowsUsedOfCap() async throws {
-        #expect(ModulesRows.jobsInAll(used: 3, cap: 200) == "3 of 200 used today")
+        expectEqual(ModulesRows.jobsInAll(used: 3, cap: 200), "3 of 200 used today")
         // A count past the cap, from a heimdall.json Heimdall couldn't read or a cap lowered after
         // jobs ran, shows as the cap reached rather than a number bigger than the cap.
-        #expect(ModulesRows.jobsInAll(used: 1_000_000, cap: 200) == "200 of 200 used today")
-        #expect(ModulesRows.jobsInAll(used: 150, cap: 100) == "100 of 100 used today")
-        #expect(ModulesRows.dailyCapsInAll == 1...1000)
-        #expect(ModulesSection.dailyCapInAll(" 12 ") == 12)
-        #expect(ModulesSection.dailyCapInAll("1000") == 1000)
+        expectEqual(ModulesRows.jobsInAll(used: 1_000_000, cap: 200), "200 of 200 used today")
+        expectEqual(ModulesRows.jobsInAll(used: 150, cap: 100), "100 of 100 used today")
+        expectEqual(ModulesRows.dailyCapsInAll, 1...1000)
+        expectEqual(ModulesSection.dailyCapInAll(" 12 "), 12)
+        expectEqual(ModulesSection.dailyCapInAll("1000"), 1000)
         for text in ["0", "1001", "-1", "2.5", "ten", ""] {
             #expect(ModulesSection.dailyCapInAll(text) == nil, "\(text)")
         }
@@ -708,11 +744,11 @@ struct ModulesSectionTests {
         await shown.wait { shown.shows("3 of 200 used today") }
         #expect(shown.shows(ModulesRow.jobsInAll.rawValue))
         let field = try #require(shown.field(ModulesRow.jobsInAll.rawValue))
-        #expect(field.stringValue == "200")
+        expectEqual(field.stringValue, "200")
         for text in ["0", "1001", "-3", "2.5", "ten"] {
             shown.type(text, into: field)
         }
-        #expect(field.stringValue == "ten")
+        expectEqual(field.stringValue, "ten")
         let range = SettingsModel.notSaved(NumberRow.notANumber(ModulesRows.dailyCapsInAll))
         await shown.wait { shown.shows(range) }
         shown.type("200", into: field)
@@ -722,7 +758,7 @@ struct ModulesSectionTests {
         for text in ["300", " 7 ", "1", "1000"] {
             shown.type(text, into: field)
         }
-        #expect(fake.capsInAll == [300, 7, 1, 1000])
+        expectEqual(fake.capsInAll, [300, 7, 1, 1000])
         fake.jobsInAll = (used: 4, cap: 300)
         await shown.wait { shown.shows("4 of 300 used today") }
         await shown.wait { field.stringValue == "300" }
@@ -731,7 +767,7 @@ struct ModulesSectionTests {
         try await p.store.edit { $0.developerMode = true }
         await shown.wait { shown.shows(ModulesRows.loadButton) }
         #expect(shown.shows("4 of 300 used today"))
-        #expect(await shownLabels(SectionRows(model: p.model, section: .modules)) == everyRow)
+        await expectEqual(shownLabels(SectionRows(model: p.model, section: .modules)), everyRow)
     }
 
     // While the cap for all modules can't be saved, its row says so under the count, in the words
@@ -757,9 +793,9 @@ struct ModulesSectionTests {
         fake.capInAllUnsaved = true
         fake.canSave = false
         let section = ModulesSection(model: p.model)
-        #expect(
-            section.capInAllWarning
-                == "Bifrost couldn't save this change, so it may be undone after a restart.")
+        expectEqual(
+            section.capInAllWarning,
+            "Bifrost couldn't save this change, so it may be undone after a restart.")
     }
 
     // A build with no host it can run says why on the page: a Bifrost Dev build made without the
@@ -782,9 +818,9 @@ struct ModulesSectionTests {
 
         fake.hostProblem = ModulesRows.notBundledHint
         await shown.wait { shown.shows(ModulesRows.notBundledHint) }
-        #expect(
-            ModulesRows.notBundledHint
-                == "This copy of Bifrost is missing its module host, so download Bifrost again "
+        expectEqual(
+            ModulesRows.notBundledHint,
+            "This copy of Bifrost is missing its module host, so download Bifrost again "
                 + "to use modules.")
         #expect(!shown.shows(ModulesRows.noHostHint))
         #expect(!shown.shows("Developer mode"))
@@ -811,7 +847,7 @@ struct ModulesSectionTests {
         let line = try ink(
             of: PermissionSwitch(permission: permission, style: style) { _ in }.font(style.font))
         #expect(line.inside > 0)
-        #expect(line.below == 0)
+        expectEqual(line.below, 0)
 
         let overLine = try ink(
             of: VStack(alignment: .leading, spacing: 0) {
@@ -828,7 +864,7 @@ struct ModulesSectionTests {
         for (index, row) in rows.enumerated() {
             let info = try ink(of: ModuleInfo(row: row, style: style).font(style.font))
             #expect(info.inside > 0, "row \(index)")
-            #expect(info.below == 0, "row \(index)")
+            expectEqual(info.below, 0, "row \(index)")
         }
         // An installed row's name and id come from the manifest and its source from the record,
         // so they're clipped the same way.
@@ -840,7 +876,7 @@ struct ModulesSectionTests {
         for (index, row) in installed.enumerated() {
             let info = try ink(of: ModuleInfo(row: row, style: style).font(style.font))
             #expect(info.inside > 0, "installed row \(index)")
-            #expect(info.below == 0, "installed row \(index)")
+            expectEqual(info.below, 0, "installed row \(index)")
         }
     }
 
@@ -860,7 +896,7 @@ struct ModulesSectionTests {
                 of: ClippedErrorLine(text: marks, style: style, close: close)
                     .font(style.font))
             #expect(line.inside > 0, "line \(index)")
-            #expect(line.below == 0, "line \(index)")
+            expectEqual(line.below, 0, "line \(index)")
         }
     }
 
@@ -874,7 +910,7 @@ struct ModulesSectionTests {
         p.model.links = SettingsLinks(modules: fake.links)
         let section = ModulesSection(model: p.model)
         #expect(section.available && !section.developerMode)
-        #expect(await shownLabels(SectionRows(model: p.model, section: .modules)) == everyRow)
+        await expectEqual(shownLabels(SectionRows(model: p.model, section: .modules)), everyRow)
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.shows(ModulesRows.installedEmpty) }
@@ -889,11 +925,11 @@ struct ModulesSectionTests {
         fake.installed = [notes]
         await shown.wait { shown.shows("Notes") }
         #expect(!shown.shows(ModulesRows.installedEmpty))
-        #expect(section.installedRows == [notes])
+        expectEqual(section.installedRows, [notes])
         try await p.store.edit { $0.developerMode = true }
         await shown.wait { shown.shows(ModulesRows.loadButton) }
         #expect(shown.shows("Notes") && shown.shows(ModulesRows.emptyList))
-        #expect(await shownLabels(SectionRows(model: p.model, section: .modules)) == everyRow)
+        await expectEqual(shownLabels(SectionRows(model: p.model, section: .modules)), everyRow)
     }
 
     // A build with no module host shows no installed modules and no buttons, and nothing reaches
@@ -928,15 +964,16 @@ struct ModulesSectionTests {
     // with its updates, and Open and Remove, which reach the links with its id. Its own problem
     // shows under it with no close button.
     @Test func anInstalledRowShowsVersionSourceAndTier() async throws {
-        #expect(ModulesRows.detail(version: "1.2.0", source: "owner-a/notes-module")
-            == "1.2.0 · owner-a/notes-module")
+        expectEqual(
+            ModulesRows.detail(version: "1.2.0", source: "owner-a/notes-module"),
+            "1.2.0 · owner-a/notes-module")
         let p = try await SettingsParts()
         let fake = FakeModules()
         var broken = tasks
         broken.tier = "Trusted"
         broken.problem = "This module's files changed on disk after you installed it."
         fake.installed = [notes, broken]
-        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.links = SettingsLinks(confirm: { _ in true }, modules: fake.links)
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.count("Open") == 2 }
@@ -975,13 +1012,13 @@ struct ModulesSectionTests {
                 id: "ideas", name: "Ideas", folder: "~/code/ideas", problem: ModulesRows.held,
                 tier: "", held: true)
         ]
-        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.links = SettingsLinks(confirm: { _ in true }, modules: fake.links)
         try await p.store.edit { $0.developerMode = true }
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.count("Remove") == 3 }
         #expect(shown.shows("Notes") && shown.shows("3.0.0") && shown.shows("~/code/ideas"))
-        #expect(shown.count(ModulesRows.held) == 3)
+        expectEqual(shown.count(ModulesRows.held), 3)
         for text in ["Open", "Reload", "Standard", "Notes"] {
             #expect(shown.button(text) == nil, "\(text)")
         }
@@ -989,7 +1026,7 @@ struct ModulesSectionTests {
             #expect(button.press())
         }
         await shown.wait { fake.removed.count == 3 }
-        #expect(Set(fake.removed) == ["notes", "maps", "ideas"])
+        expectEqual(Set(fake.removed), ["notes", "maps", "ideas"])
     }
 
     // A permission the module works without says so beside its name, and no other does.
@@ -1007,15 +1044,15 @@ struct ModulesSectionTests {
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.button("Notes") != nil }
-        #expect(shown.button("Notes")?.press() == true)
+        expectEqual(shown.button("Notes")?.press(), true)
         await shown.wait { shown.shows(sessionsPermission.title) }
-        #expect(shown.count("Optional") == 1)
+        expectEqual(shown.count("Optional"), 1)
     }
 
     // A newer version on offer shows Update to… with its version, which runs the update. The
     // button is off while it runs, and Remove isn't. A row with nothing on offer has no Update.
     @Test func anAvailableUpdateShowsItsButton() async throws {
-        #expect(ModulesRows.updateButton("1.3.0") == "Update to 1.3.0…")
+        expectEqual(ModulesRows.updateButton("1.3.0"), "Update to 1.3.0…")
         let p = try await SettingsParts()
         let fake = FakeModules()
         var offered = notes
@@ -1028,11 +1065,11 @@ struct ModulesSectionTests {
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.button("Update to 1.3.0…") != nil }
-        #expect(shown.elements.filter { $0.label?.hasPrefix("Update to") == true }.count == 1)
+        expectEqual(shown.elements.filter { $0.label?.hasPrefix("Update to") == true }.count, 1)
         #expect(!shown.shows(ModulesRows.reviewButton))
-        #expect(shown.button("Update to 1.3.0…")?.press() == true)
+        expectEqual(shown.button("Update to 1.3.0…")?.press(), true)
         #expect(await gate.waitUntilHolding())
-        #expect(fake.updated == ["notes"])
+        expectEqual(fake.updated, ["notes"])
         await shown.wait {
             shown.button("Update to 1.3.0…")?.object.isAccessibilityEnabled?() == false
         }
@@ -1041,7 +1078,7 @@ struct ModulesSectionTests {
         #expect(removes.allSatisfy { $0.object.isAccessibilityEnabled?() == true })
         // A second press while it runs asks for nothing more.
         await ModulesSection(model: p.model).update("notes")
-        #expect(fake.updated == ["notes"])
+        expectEqual(fake.updated, ["notes"])
         gate.openAll()
         await shown.wait {
             shown.button("Update to 1.3.0…")?.object.isAccessibilityEnabled?() == true
@@ -1052,11 +1089,11 @@ struct ModulesSectionTests {
     // with Review… in place of Update to…, which runs the update again so Heimdall's panel asks.
     @Test func aRowThatNeedsAllowSaysSoWithReview() async throws {
         let one = ModulesRows.needsAllow(version: "2.1.0", count: 1, current: "2.0.1")
-        #expect(
-            one == "2.1.0 asks for 1 more permission. 2.0.1 will remain active until you approve.")
-        #expect(
-            ModulesRows.needsAllow(version: "2.1.0", count: 2, current: "2.0.1")
-                == "2.1.0 asks for 2 more permissions. 2.0.1 will remain active until you approve."
+        expectEqual(
+            one, "2.1.0 asks for 1 more permission. 2.0.1 will remain active until you approve.")
+        expectEqual(
+            ModulesRows.needsAllow(version: "2.1.0", count: 2, current: "2.0.1"),
+            "2.1.0 asks for 2 more permissions. 2.0.1 will remain active until you approve."
         )
         let p = try await SettingsParts()
         let fake = FakeModules()
@@ -1069,14 +1106,14 @@ struct ModulesSectionTests {
         defer { shown.close() }
         await shown.wait { shown.shows(one) }
         #expect(!shown.elements.contains { $0.label?.hasPrefix("Update to") == true })
-        #expect(shown.button(ModulesRows.reviewButton)?.press() == true)
+        expectEqual(shown.button(ModulesRows.reviewButton)?.press(), true)
         await shown.wait { fake.updated == ["reports"] }
     }
 
     // Go back to… names the version before, and runs the going back. Its refusal shows under the
     // row with a close button until it's closed. A row with no older version has no Go back.
     @Test func goBackNamesThePreviousVersion() async throws {
-        #expect(ModulesRows.goBackButton("1.1.0") == "Go back to 1.1.0")
+        expectEqual(ModulesRows.goBackButton("1.1.0"), "Go back to 1.1.0")
         let p = try await SettingsParts()
         let fake = FakeModules()
         var kept = notes
@@ -1086,16 +1123,16 @@ struct ModulesSectionTests {
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.button("Go back to 1.1.0") != nil }
-        #expect(shown.elements.filter { $0.label?.hasPrefix("Go back") == true }.count == 1)
-        #expect(shown.button("Go back to 1.1.0")?.press() == true)
+        expectEqual(shown.elements.filter { $0.label?.hasPrefix("Go back") == true }.count, 1)
+        expectEqual(shown.button("Go back to 1.1.0")?.press(), true)
         await shown.wait { fake.wentBack == ["notes"] }
 
         let changed = "This module's files changed on disk after you installed it."
         fake.goBackAnswer = changed
-        #expect(shown.button("Go back to 1.1.0")?.press() == true)
+        expectEqual(shown.button("Go back to 1.1.0")?.press(), true)
         await shown.wait { shown.shows(changed) }
-        #expect(fake.wentBack == ["notes", "notes"])
-        #expect(shown.element("Close")?.press() == true)
+        expectEqual(fake.wentBack, ["notes", "notes"])
+        expectEqual(shown.element("Close")?.press(), true)
         await shown.wait { !shown.shows(changed) }
         #expect(p.model.modules.refusals.isEmpty)
     }
@@ -1113,9 +1150,9 @@ struct ModulesSectionTests {
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.button(ModulesRows.checkForUpdatesButton) != nil }
-        #expect(shown.button(ModulesRows.checkForUpdatesButton)?.press() == true)
+        expectEqual(shown.button(ModulesRows.checkForUpdatesButton)?.press(), true)
         #expect(await gate.waitUntilHolding())
-        #expect(fake.checks == 1)
+        expectEqual(fake.checks, 1)
         fake.installed = [notes, tasks].map {
             var row = $0
             row.update = .checking
@@ -1127,7 +1164,7 @@ struct ModulesSectionTests {
                     .isAccessibilityEnabled?() == false
         }
         await ModulesSection(model: p.model).checkForUpdates()
-        #expect(fake.checks == 1)
+        expectEqual(fake.checks, 1)
         var found = notes
         found.update = .available("1.3.0")
         fake.installed = [found, tasks]
@@ -1154,10 +1191,10 @@ struct ModulesSectionTests {
         await shown.wait { shown.button(ModulesRows.installFromFolderButton) != nil }
 
         fake.folderAnswer = .refused(taken)
-        #expect(shown.button(ModulesRows.installFromFolderButton)?.press() == true)
+        expectEqual(shown.button(ModulesRows.installFromFolderButton)?.press(), true)
         await shown.wait { shown.shows(taken) }
         #expect(fake.folderInstalls == 1 && shown.shows("Notes"))
-        #expect(shown.element("Close")?.press() == true)
+        expectEqual(shown.element("Close")?.press(), true)
         await shown.wait { !shown.shows(taken) }
         #expect(p.model.modules.installError == nil)
 
@@ -1165,21 +1202,21 @@ struct ModulesSectionTests {
         await shown.wait { shown.shows(taken) }
         fake.folderAnswer = .cancelled
         await section.installFromFolder()
-        #expect(p.model.modules.installError == taken)
+        expectEqual(p.model.modules.installError, taken)
         fake.gitHubAnswer = .refused(offline)
-        #expect(shown.button(ModulesRows.installFromGitHubButton)?.press() == true)
+        expectEqual(shown.button(ModulesRows.installFromGitHubButton)?.press(), true)
         await shown.wait { shown.shows(offline) }
         #expect(fake.gitHubInstalls == 1 && !shown.shows(taken))
         fake.gitHubAnswer = .cancelled
         await section.installFromGitHub()
-        #expect(p.model.modules.installError == offline)
+        expectEqual(p.model.modules.installError, offline)
         fake.gitHubAnswer = .loaded
         await section.installFromGitHub()
         await shown.wait { !shown.shows(offline) }
 
         fake.folderAnswer = .refused(taken)
         await section.installFromFolder()
-        #expect(p.model.modules.installError == taken)
+        expectEqual(p.model.modules.installError, taken)
         p.model.windowClosed()
         #expect(p.model.modules.installError == nil)
     }
@@ -1211,22 +1248,22 @@ struct ModulesSectionTests {
         }
         await shown.wait { sampleBoxes().count == 2 }
         let boxes = sampleBoxes()
-        #expect(Set(boxes.compactMap(\.number)) == [0, 1])
-        #expect(shown.count(ModulesRows.sampleDataHint) == 2)
+        expectEqual(Set(boxes.compactMap(\.number)), [0, 1])
+        expectEqual(shown.count(ModulesRows.sampleDataHint), 2)
         // Notes' open row has its permission, and only the dev rows have a switch.
-        #expect(shown.count(ModulesRows.permissionsHeading) == 2)
-        #expect(shown.count(missing) == 1)
+        expectEqual(shown.count(ModulesRows.permissionsHeading), 2)
+        expectEqual(shown.count(missing), 1)
         for box in boxes { #expect(box.press()) }
         await shown.wait { fake.samples.count == 2 }
-        #expect(
-            Set(fake.samples.map { "\($0.module) \($0.value)" })
-                == ["ideas false", "standup-board true"])
+        expectEqual(
+            Set(fake.samples.map { "\($0.module) \($0.value)" }),
+            ["ideas false", "standup-board true"])
 
         section.toggle("ideas")
         section.toggle("standup-board")
         await shown.wait { sampleBoxes().isEmpty }
         #expect(!shown.shows(ModulesRows.sampleDataLabel))
-        #expect(shown.count(missing) == 1)
+        expectEqual(shown.count(missing), 1)
         #expect(shown.shows(notifyPermission.title))
     }
 
@@ -1245,7 +1282,7 @@ struct ModulesSectionTests {
         defer { shown.close() }
         await shown.wait { shown.shows(offline) }
         #expect(!shown.elements.contains { $0.label?.hasPrefix("Update to") == true })
-        #expect(shown.element("Close")?.press() == true)
+        expectEqual(shown.element("Close")?.press(), true)
         await shown.wait { !shown.shows(offline) }
         #expect(section.refusal(of: failed) == nil)
 
@@ -1255,7 +1292,7 @@ struct ModulesSectionTests {
         await shown.wait { shown.shows(ModulesRows.checking) }
         fake.installed = [failed]
         await shown.wait { shown.shows(offline) }
-        #expect(section.refusal(of: failed) == offline)
+        expectEqual(section.refusal(of: failed), offline)
 
         // A Go back refusal shows in place of the update problem, and its close hides only
         // that, so the update problem then shows, until its own close.
@@ -1267,10 +1304,10 @@ struct ModulesSectionTests {
         await section.goBack("notes")
         await shown.wait { shown.shows(changed) }
         #expect(!shown.shows(offline))
-        #expect(shown.element("Close")?.press() == true)
+        expectEqual(shown.element("Close")?.press(), true)
         await shown.wait { shown.shows(offline) }
         #expect(!shown.shows(changed))
-        #expect(shown.element("Close")?.press() == true)
+        expectEqual(shown.element("Close")?.press(), true)
         await shown.wait { !shown.shows(offline) }
     }
 
@@ -1289,9 +1326,9 @@ struct ModulesSectionTests {
         defer { shown.close() }
         await shown.wait { shown.shows(offline) && shown.button("Update to 1.3.0…") != nil }
         #expect(!shown.shows(ModulesRows.reviewButton))
-        #expect(shown.element("Close")?.press() == true)
+        expectEqual(shown.element("Close")?.press(), true)
         await shown.wait { !shown.shows(offline) }
-        #expect(shown.button("Update to 1.3.0…")?.press() == true)
+        expectEqual(shown.button("Update to 1.3.0…")?.press(), true)
         await shown.wait { fake.updated == ["notes"] }
 
         let more = ModulesRows.needsAllow(version: "1.3.0", count: 1, current: "1.2.0")
@@ -1300,7 +1337,7 @@ struct ModulesSectionTests {
         fake.installed = [review]
         await shown.wait { shown.shows(offline) && shown.shows(more) }
         #expect(!shown.elements.contains { $0.label?.hasPrefix("Update to") == true })
-        #expect(shown.button(ModulesRows.reviewButton)?.press() == true)
+        expectEqual(shown.button(ModulesRows.reviewButton)?.press(), true)
         await shown.wait { fake.updated == ["notes", "notes"] }
     }
 
@@ -1312,21 +1349,44 @@ struct ModulesSectionTests {
         var kept = notes
         kept.goBack = "1.1.0"
         fake.installed = [kept]
-        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.links = SettingsLinks(confirm: { _ in true }, modules: fake.links)
         let section = ModulesSection(model: p.model)
         let changed = "This module's files changed on disk after you installed it."
         fake.goBackAnswer = changed
         await section.goBack("notes")
-        #expect(section.refusal(of: kept) == changed)
+        expectEqual(section.refusal(of: kept), changed)
         var failed = notes
         failed.update = .problem(offline)
         p.model.modules.closed["notes"] = failed.update
-        #expect(section.refusal(of: failed) == changed)
-        section.remove("notes")
-        #expect(fake.removed == ["notes"])
+        expectEqual(section.refusal(of: failed), changed)
+        await section.remove("notes", named: "Notes")
+        expectEqual(fake.removed, ["notes"])
         #expect(p.model.modules.refusals.isEmpty && p.model.modules.closed.isEmpty)
         #expect(section.refusal(of: kept) == nil)
-        #expect(section.refusal(of: failed) == offline)
+        expectEqual(section.refusal(of: failed), offline)
+    }
+
+    // A slip beside Go back would delete everything the module stored, so Remove asks first and
+    // names the module. With nothing to ask with it does nothing.
+    @Test func removeAsksFirst() async throws {
+        let p = try await SettingsParts()
+        let fake = FakeModules()
+        fake.installed = [notes]
+        let asked = Recorder<ConfirmText>()
+        p.model.links = SettingsLinks(
+            confirm: { text in
+                asked.record(text)
+                return false
+            }, modules: fake.links)
+        let section = ModulesSection(model: p.model)
+        await section.remove("notes", named: "Notes")
+        #expect(asked.values.first?.title.contains("Notes") == true)
+        p.model.links.confirm = nil
+        await section.remove("notes", named: "Notes")
+        #expect(fake.removed.isEmpty)
+        p.model.links.confirm = { _ in true }
+        await section.remove("notes", named: "Notes")
+        expectEqual(fake.removed, ["notes"])
     }
 
     // With BIFROST_PICTURES=1, the page with an installed module, one of your own that's open and

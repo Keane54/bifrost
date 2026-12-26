@@ -2,6 +2,7 @@
 // Code" shows only for an owned row that runs, the lost note shows when the box is on but the row
 // cannot take /rename now, and a save then keeps the name in Bifrost only. The dialog reads the
 // row of now at each step.
+import BifrostChatTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import Testing

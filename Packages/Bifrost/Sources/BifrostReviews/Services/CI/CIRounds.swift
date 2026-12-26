@@ -1,0 +1,569 @@
+// The CI part of the PR rounds (docs/behaviour/reviews.md, "My PRs"): the poll, the CI question
+// and its answer, and the run and the end of each CI job, as an extension of ReviewRounds, which
+// owns the queue, the gates (the halts, the one start of an untrusted clone, Remove all clones)
+// and the other parts. CIRound holds the steps of one round.
+// - A good poll queues a CI round for each PR of the user that CIRule.startsRound accepts: the
+//   setting "Fix failed checks automatically" and its consent, a failed Actions job on the head,
+//   and one round for each failure (the head and the failed job IDs that the CI mark keeps).
+// - Fix with Huginn queues one too, with the setting on or off (askForCIFix).
+// - A CI round keeps each failure in the CI question of its head, never in lastError, so the row
+//   shows Requires attention and no automatic round starts on that head before the user answers.
+// - An end where Claude did not try the failure (no text, a busy session, the work of a person,
+//   an own request, the trust step, Remove all clones) puts back the job key that the round
+//   replaced, so the same failure can start a round later. An end with no text waits
+//   WorkRule.readRetry on the same head and jobs (in memory, as for the conflict rounds).
+// - A pushed fix joins the chain of the head, and a pushed fix and a re-run poll at once. An
+//   answered question goes at the end of the round that used it.
+// - An answer of the user queues one round into the same session and clears the job key of its
+//   head, so a round that does not try the failure leaves the answer for the next poll; "Dismiss"
+//   marks the head as the head of the user, so no CI round starts on it. A poll that shows the head
+//   passed takes an unanswered question away.
+// - A finished fix that git couldn't read at a start stays in the CI question (CIQuestion.fix), and
+//   the next few polls give it another go as the posting round it was, until it's on a card.
+// - When a commit of Bifrost's was taken off the branch again, no round starts by itself on the
+//   commit below it (CIRule.takenOff). It gets a question, and an answer starts one.
+// - A fix that CIFixRule holds waits as a held change (CIHold), and so does one that may not be
+//   needed any more (CIRule.need), out of date from the start once its head passed or moved. A poll
+//   sends a current one out of date in the same way, and Revise turns it into an answered
+//   CI question, as an answer to the CI card does.
+import BifrostFoundation
+import BifrostSessions
+import Foundation
+
+extension ReviewRounds {
+    // How many polls try a finished fix that git can't read again before the PR gets on without it.
+    static let maxUnreadTries = 3
+
+    // MARK: - The poll
+
+    // Queue a CI round for each PR of the user of the poll that CIRule accepts, unless the same
+    // head and jobs wait after an end with no text. busy is as for the conflict rounds
+    // (conflictBusy). A conflict entry that queueConflicts added first stops the rule.
+    func queueCIWork(_ poll: PollAnswer) {
+        let state = store.state
+        let config = config
+        retryUnreadFixes(poll)
+        guard state.allowsCIFix(config.fixCI) else { return }
+        let keys = poll.mine.filter { pr in
+            !waitsAfterQuietCI(pr)
+                && CIRule.startsRound(
+                    pr, state.prs[pr.key] ?? PRState(), state: state, config: config,
+                    busy: conflictBusy(pr.key))
+        }.map(\.key)
+        guard !keys.isEmpty else { return }
+        let time = now()
+        var added: [PRKey] = []
+        store.change { state in
+            for pr in keys where !state.queue.contains(where: { $0.pr == pr }) {
+                state.queue.append(QueueEntry(pr: pr, kind: .ci, at: time))
+                added.append(pr)
+            }
+        }
+        changed()
+        for pr in added { queue.add(QueuedJob(pr: pr, kind: .ci, since: time)) }
+    }
+
+    // Give each finished fix that git couldn't read another go, as the posting round it was
+    // (CIRound.resumePosting), so it looks on the branch and holds the fix like any start. The
+    // question stays until then. Nothing else may be going on with the PR. After maxUnreadTries it
+    // stops, so a damaged commit never holds up the PR's other rounds.
+    private func retryUnreadFixes(_ poll: PollAnswer) {
+        let isOn = store.state.allowsCIFix(config.fixCI)
+        let free = poll.mine.map(\.key).filter { !conflictBusy($0) }
+        let time = now()
+        var again: [PRKey] = []
+        store.change { state in
+            for pr in free where !state.queue.contains(where: { $0.pr == pr }) {
+                guard let prState = state.prs[pr], let question = prState.ci?.question,
+                    let fix = question.fix, question.answer == nil, prState.round == nil,
+                    isOn || prState.ci?.asked == question.head,
+                    prState.outbox == nil, prState.waiting == nil,
+                    unreadTries(pr, fix) < Self.maxUnreadTries
+                else { continue }
+                state.prs[pr]?.round = ActiveRound(
+                    phase: .posting, startedAt: time, at: time, headSHA: question.head,
+                    baseSHA: question.head, kind: .ci, fixSHA: fix)
+                again.append(pr)
+            }
+        }
+        guard !again.isEmpty else { return }
+        changed()
+        for pr in again { queue.add(QueuedJob(pr: pr, kind: .ci, since: time)) }
+    }
+
+    private func unreadTries(_ pr: PRKey, _ fix: CommitID) -> Int {
+        guard let tried = unreadFixes[pr], tried.fix == fix else { return 0 }
+        return tried.count
+    }
+
+    // A held CI fix goes out of date once a poll shows the head moved off it or passed
+    // (CIHold.polled), so its card only offers Dismiss and it stops blocking a new round.
+    // When the head it moved to is the fix itself, it got there after all, so it's recorded. One
+    // that may be on GitHub (its commit is in the chain) is looked for on the branch first
+    // (lookForCIFix). One that an Apply covers, as it runs or in an applying outbox, stays, so that
+    // Apply can go on. A pass ends the CI question and Re-running checks too.
+    func markStaleCIFixes(_ poll: PollAnswer) {
+        endPassedCI(poll)
+        let state = store.state
+        var (landed, moved, stale): ([PRKey: CommitID], [PRKey], [PRKey]) = ([:], [], [])
+        for pr in poll.mine {
+            guard let prState = state.prs[pr.key] else { continue }
+            switch CIHold.polled(pr, prState, applying: taken(pr.key)) {
+            case .nothing: break
+            case .landed(let commit): landed[pr.key] = commit
+            case .look: moved.append(pr.key)
+            case .outOfDate: stale.append(pr.key)
+            }
+        }
+        for pr in moved { lookForCIFix(pr) }
+        guard !stale.isEmpty || !landed.isEmpty else { return }
+        store.change { state in
+            for (pr, commit) in landed {
+                guard var prState = state.prs[pr] else { continue }
+                CIHold.land(commit, in: &prState)
+                state.prs[pr] = prState
+            }
+            for pr in stale {
+                state.prs[pr]?.questions[CIHold.item]?.outOfDate = true
+                state.prs[pr]?.dropStaleScopeReason()
+            }
+        }
+        changed()
+    }
+
+    // A head that passed has nothing left to ask about and no re-run to wait for, so its unanswered
+    // question and its Re-running checks go, and a later failure there starts afresh. The chain and
+    // its counts stay. An answer you've given goes too once no round waits to read it, and a CI
+    // round that runs ends by itself. A question that keeps a finished fix stays until the fix has
+    // been read (retryUnreadFixes).
+    private func endPassedCI(_ poll: PollAnswer) {
+        let state = store.state
+        var passed: [PRKey: CIMark] = [:]
+        for pr in poll.mine where pr.checks.verdict == .passed {
+            guard let prState = state.prs[pr.key], prState.round?.kind != .ci,
+                let ci = prState.ci
+            else { continue }
+            let waits = state.queue.contains(where: { $0.pr == pr.key && $0.kind == .ci })
+            let after = ci.afterPass(on: pr.headSHA, roundWaits: waits)
+            if after != ci { passed[pr.key] = after }
+        }
+        guard !passed.isEmpty else { return }
+        store.change { state in
+            for (pr, ci) in passed { state.prs[pr]?.ci = ci }
+        }
+        changed()
+    }
+
+    // True while a round ended with no text on this head and these failed jobs less than
+    // WorkRule.readRetry ago (for example, the poll showed the failure and the fresh read showed
+    // the checks still running). A new head or new jobs never wait. The wait is in memory only.
+    private func waitsAfterQuietCI(_ pr: PullRequest) -> Bool {
+        guard let quiet = quietCI[pr.key], quiet.head.hex == pr.headSHA,
+            quiet.key == pr.checks.jobKey
+        else { return false }
+        return timeline.now() - quiet.at < WorkRule.readRetry
+    }
+
+    // MARK: - The question
+
+    // The CI question that the row of the PR counts (CIRule.visibleQuestion): a question with no
+    // answer on the head of the PR of the last poll, while the setting and its consent allow the
+    // CI work. The failed jobs are the names of the failed Actions jobs of that poll, or the names
+    // of the question when the poll has none.
+    package func ciQuestion(of pr: PRKey) -> OpenCIQuestion? {
+        guard let polled = answer()?.mine.first(where: { $0.key == pr }) else { return nil }
+        let state = store.state
+        guard
+            let question = CIRule.visibleQuestion(
+                polled, state.prs[pr]?.ci, allowed: state.allowsCIFix(config.fixCI))
+        else { return nil }
+        let names = polled.checks.failedJobs.map(\.name)
+        return OpenCIQuestion(question: question, failedJobs: names.isEmpty ? question.jobs : names)
+    }
+
+    // The answer of the user to the CI question of the PR (ciQuestion). A text has from 1 to
+    // Question.maxAnswer UTF-16 units after the trim: it becomes the answer of the question, and
+    // one CI round goes into the queue (with one start of an untrusted clone). The same save
+    // clears the job key of the head: the queued entry stops a second round, the round of the
+    // answer saves the key again, and a round that ends with no try leaves no key, so the next
+    // poll starts a round that reads the answer. "Dismiss"
+    // marks the head as the head of the user, the question goes, and no round starts. Nothing
+    // changes while Remove all clones runs, when the question is hidden or answered, while a round
+    // has the fix of the question in hand, or for a text of the wrong length. The result is true
+    // when the state saved the answer.
+    @discardableResult
+    package func answerCI(_ pr: PRKey, _ answer: QuestionAnswer) async -> Bool {
+        guard !removing, let open = ciQuestion(of: pr),
+            open.question.fix == nil || store.state.prs[pr]?.round == nil
+        else { return false }
+        let head = open.question.head
+        switch answer {
+        case .text(let raw):
+            let text = raw.trimmed()
+            guard !text.isEmpty, text.utf16.count <= Question.maxAnswer else { return false }
+            let time = now()
+            let saved = await store.update { state in
+                guard state.prs[pr]?.ci?.answer(text, on: head) == true else { return }
+                if !state.queue.contains(where: { $0.pr == pr && $0.kind == .ci }) {
+                    state.queue.append(QueueEntry(pr: pr, kind: .ci, at: time))
+                }
+            }
+            changed()
+            guard store.state.prs[pr]?.ci?.question?.answer == text else { return false }
+            // An answer on a clone that needs trust gives one start, which claude judges.
+            setup.allowOneStart(pr.repo)
+            queue.add(QueuedJob(pr: pr, kind: .ci, since: time, rank: .asked))
+            return saved
+        case .handleMyself:
+            let saved = await store.update { state in
+                guard var ci = state.prs[pr]?.ci, ci.question?.head == head else { return }
+                ci.userHandles = head
+                ci.asked = nil
+                ci.question = nil
+                state.prs[pr]?.ci = ci
+            }
+            changed()
+            return saved && store.state.prs[pr]?.ci?.userHandles == head
+        }
+    }
+
+    // Try again on the CI card, after a failure that no hint for the agent changes
+    // (CIQuestion.step): the question goes, or the one that the failed round took comes back with
+    // its answer, and one CI round goes into the queue, which looks at the checks of now first. The
+    // same save clears the job key of the head, as an answer does.
+    // The result is true when the state took the click.
+    @discardableResult
+    package func retryCI(_ pr: PRKey) async -> Bool {
+        guard !removing, let question = ciQuestion(of: pr)?.question, question.step != nil,
+            question.fix == nil
+        else { return false }
+        let time = now()
+        var took = false
+        await store.update { state in
+            guard state.prs[pr]?.ci?.tryAgain(question) == true else { return }
+            if !state.queue.contains(where: { $0.pr == pr && $0.kind == .ci }) {
+                state.queue.append(QueueEntry(pr: pr, kind: .ci, at: time))
+            }
+            took = true
+        }
+        guard took else { return false }
+        changed()
+        // The click gives one start on a clone that needs trust, which claude judges.
+        setup.allowOneStart(pr.repo)
+        queue.add(QueuedJob(pr: pr, kind: .ci, since: time, rank: .asked))
+        return true
+    }
+
+    // Revise on the held CI fix of the PR: it goes back to the session as the answer to
+    // a CI question about the head it was made for, which a CI round takes with one more fix, as
+    // an answer to the CI card does (answerCI). The same save drops the held fix and clears the
+    // job key of that head, and the ref of its commit goes after it. The round makes the fix
+    // again, and CIFixRule checks the new one like any other. A fresh read of the head comes first:
+    // when it passed or the PR moved on, there's nothing to redo, so the fix stays and goes out of
+    // date. A round only starts on a head that failed, so while CI runs, or when Bifrost can't read
+    // it, the fix stays too, its line says so, and the notes have to be sent again. Otherwise
+    // nothing changes while Remove all
+    // clones runs, while an Apply holds the card, for a fix that's gone out of date (its head
+    // moved or its checks passed, so a round would have nothing to fix, and its card only offers
+    // Dismiss), for Redo (no notes), while the PR has a CI question about another head,
+    // answered or not, which this one would replace, or for notes of the wrong length. The result
+    // is true when the state took the answer.
+    func reworkCI(_ pr: PRKey, notes: String?) async -> Bool {
+        guard !removing, let notes, let prState = store.state.prs[pr],
+            let held = CIHold.waiting(in: prState), !held.question.outOfDate,
+            ProposalRules.takesAnswer(
+                CIHold.item, in: prState, applying: taken(pr))
+        else { return false }
+        let answer = notes.trimmed()
+        guard !answer.isEmpty, answer.utf16.count <= Question.maxAnswer else { return false }
+        let base = held.change.base
+        if let other = prState.ci?.question, other.head != base { return false }
+        let read = try? await HeadQueries.read(pr, client: github)
+        // The read took a moment, and an Apply or Remove all clones may have started in it.
+        guard !removing else { return false }
+        let applying = taken(pr)
+        switch CIHold.sendBack(read, base: base) {
+        case .redo: break
+        case .outOfDate:
+            await store.update { state in
+                guard let prState = state.prs[pr],
+                    prState.questions[CIHold.item] == held.question,
+                    ProposalRules.takesAnswer(CIHold.item, in: prState, applying: applying)
+                else { return }
+                state.prs[pr]?.questions[CIHold.item]?.outOfDate = true
+                state.prs[pr]?.dropStaleScopeReason()
+            }
+            changed()
+            return false
+        case .say(let why):
+            await store.update { state in
+                guard let prState = state.prs[pr],
+                    prState.questions[CIHold.item] == held.question,
+                    ProposalRules.takesAnswer(CIHold.item, in: prState, applying: applying)
+                else { return }
+                state.prs[pr]?.questions[CIHold.item]?.line = ProposalTexts.ciHeld(
+                    held.question.line, now: why)
+            }
+            changed()
+            return false
+        }
+        let time = now()
+        let asked = CIHold.sentBack(held.question, change: held.change, answer: answer, at: time)
+        var took = false
+        await store.update { state in
+            guard var prState = state.prs[pr], prState.questions[CIHold.item] == held.question,
+                ProposalRules.takesAnswer(CIHold.item, in: prState, applying: applying)
+            else { return }
+            prState.questions[CIHold.item] = nil
+            var ci = prState.ci ?? CIMark(chain: [base])
+            ci.question = asked
+            ci.clearKey(of: base)
+            prState.ci = ci
+            prState.dropStaleScopeReason()
+            state.prs[pr] = prState
+            if !state.queue.contains(where: { $0.pr == pr && $0.kind == .ci }) {
+                state.queue.append(QueueEntry(pr: pr, kind: .ci, at: time))
+            }
+            took = true
+        }
+        guard took else { return false }
+        changed()
+        // The ref goes before the round can start, so the two never meet in the clone.
+        let commit = held.change.commit
+        if store.state.prs[pr]?.heldCommits.contains(commit) != true,
+            await repos.clones.hasClone(pr.repo)
+        {
+            await HeldChanges(git: repos.git).drop([commit], of: pr)
+        }
+        // The answer gives one start on a clone that needs trust, which claude judges.
+        setup.allowOneStart(pr.repo)
+        queue.add(QueuedJob(pr: pr, kind: .ci, since: time, rank: .asked))
+        return true
+    }
+
+    // MARK: - The jobs
+
+    // The round of a CI job. saved: the round of the state, of a job that goes on after a
+    // restart: a running round waits for its session, and a posting round looks for its fix on the
+    // branch.
+    // yields: the times that the job let an own request go first.
+    func runCI(_ job: QueuedJob, saved: ActiveRound?, yields: Int = 0) async {
+        let pr = job.pr
+        let polled = answer()?.mine.first { $0.key == pr }
+        let round = makeCIRound(job, polled: polled)
+        // The failure of the poll waits after an end with no text.
+        let failure = polled.flatMap { pull in
+            CommitID(pull.headSHA).map { (head: $0, key: pull.checks.jobKey) }
+        }
+        if let saved {
+            await settleCI(job, round, failure: failure) { () async throws(CIRound.Stop) in
+                saved.phase == .posting
+                    ? try await round.resumePosting(saved) : try await round.resume(saved)
+            }
+            return
+        }
+        let time = now()
+        await store.update { state in
+            state.queue.removeAll { $0.pr == pr && $0.kind == .ci }
+            var prState = state.prs[pr] ?? PRState()
+            prState.round = ActiveRound(
+                phase: .preparing, startedAt: time, at: job.since, kind: .ci)
+            state.prs[pr] = prState
+        }
+        changed()
+        await settleCI(job, round, failure: failure, yields: yields) {
+            () async throws(CIRound.Stop) in
+            try await round.start()
+        }
+    }
+
+    // One CI round of the job on the services of the rounds. The head and the failed jobs of the
+    // poll name the failure until the round reads the head.
+    private func makeCIRound(_ job: QueuedJob, polled: PullRequest?) -> CIRound {
+        let pr = job.pr
+        return CIRound(
+            pr: pr,
+            parts: CIRound.Parts(
+                store: store, github: github, repos: repos, setup: setup, sessions: sessions,
+                own: own, writes: writes, turns: turns, skills: skills, userHome: userHome,
+                now: now),
+            head: polled.flatMap { CommitID($0.headSHA) },
+            jobNames: polled?.checks.failedJobs.map(\.name) ?? [], title: polled?.title ?? "",
+            model: config.requestModel, byHand: job.rank == .asked,
+            signed: { [weak self] in self?.config.signedCommits ?? false },
+            consent: { [weak self] in
+                guard let self else { return nil }
+                return self.store.state.ciConsent(self.config.fixCI)
+            },
+            hooks: roundHooks(pr))
+    }
+
+    // Run the steps of the CI round, then end it by how they stopped: a pushed fix and a re-run
+    // poll at once, and so does a fix kept because its head passed or moved, with no
+    // notification; a question of Claude, a held fix and the limits question notify once; a
+    // failure gives the CI question its text, and a push or a re-run that GitHub can hold polls at
+    // once; an end where Claude did not try the failure puts the old key back; an own request of
+    // the user goes first, then the round starts again.
+    private func settleCI(
+        _ job: QueuedJob, _ round: CIRound, failure: (head: CommitID, key: [JobID])?,
+        yields: Int = 0, _ steps: () async throws(CIRound.Stop) -> CIRound.Ended
+    ) async {
+        let pr = job.pr
+        let asked = store.state.prs[pr]?.ci.map { $0.asked != nil && $0.asked == $0.chain.last }
+        do throws(CIRound.Stop) {
+            let end = try await steps()
+            quietCI[pr] = nil
+            await endedCI(pr, end, round: round)
+        } catch {
+            // A cancel stops the round, whatever the step that saw it gave.
+            let stop: CIRound.Stop = Task.isCancelled ? .halted : error
+            switch stop {
+            case .failed(let failure):
+                quietCI[pr] = nil
+                await failCI(pr, failure, round: round)
+                switch failure {
+                case .push, .rerun: ended()
+                case .limits, .session, .commit, .unread: break
+                }
+            case .later(let why):
+                waitForPoll(pr, failure)
+                logFailure(why.retryRecord(for: pr))
+                await endCI(round, .quiet(round.saved))
+            case .quiet:
+                waitForPoll(pr, failure)
+                // You asked for this one, so it doesn't just go away.
+                if asked == true {
+                    eventLine(
+                        "Reviews: Fix with Huginn ended without a fix for \(pr.text), as its "
+                            + "commit or its checks have changed.")
+                }
+                // The gate closed before the first re-run write, so no re-run runs.
+                await endCI(
+                    round,
+                    .quiet(round.saved, begun: round.begunFix, unsentRerun: round.unsentRetry))
+            // No poll starts this one again, so the question says why, with Try again.
+            case .untried where asked == true:
+                await failCI(pr, .session(.sessionBusy), round: round)
+            case .untried: await endCI(round, .quiet(round.saved))
+            case .forYou(let waiting): await endCI(round, .forYou(round.saved, waiting))
+            case .ownRequestFirst:
+                await putKeyBack(pr, round)
+                await yieldToOwnRequest(
+                    job, yields: yields, chosen: [],
+                    busy: { await failCI(pr, .session(.sessionBusy), round: round) },
+                    restart: { await runCI($0, saved: nil, yields: $1) })
+            case .waitForTrust(let refused):
+                await putKeyBack(pr, round)
+                await waitForTrust(job, refused: refused)
+            case .halted:
+                // The task of the round is cancelled, so the clean-up runs in a task of its own.
+                // The clones went, so the round did not try the failure.
+                let removed = queue.halt(of: pr) == .clonesRemoved
+                await Task {
+                    if removed { await self.putKeyBack(pr, round) }
+                    await self.halted(job, chosen: [])
+                }.value
+            }
+        }
+    }
+
+    // The failure of the poll waits, so the next polls do not start the same round. A closed gate
+    // keeps no wait, so turning it on works at the next poll.
+    private func waitForPoll(_ pr: PRKey, _ failure: (head: CommitID, key: [JobID])?) {
+        guard let failure, store.state.allowsCIFix(config.fixCI) else { return }
+        quietCI[pr] = (failure.head, failure.key, timeline.now())
+    }
+
+    // MARK: - The ends
+
+    // A good end of a round: the CI mark of the head gets the result (PRState.endCIRound), and the
+    // user hears of it.
+    private func endedCI(_ pr: PRKey, _ end: CIRound.Ended, round: CIRound) async {
+        switch end {
+        case .limits, .takenOff: break
+        case .pushed, .retried, .asked, .held, .unused: log.worked(.round(.ci, pr))
+        }
+        switch end {
+        case .pushed(let commit):
+            await endCI(round, .pushed(commit))
+            ended()
+        case .retried:
+            await endCI(round, .retried)
+            ended()
+        case .asked(let text):
+            await endCI(round, .asked(text))
+            notify(.needsYou(pr, questions: 1))
+        case .held:
+            await endCI(round, .kept)
+            notify(.ciFixHeld(pr))
+        case .unused(let why):
+            // The last poll is behind GitHub, so a new one goes at once.
+            eventLine(why.eventLine(for: pr))
+            await endCI(round, .kept)
+            ended()
+        case .limits: await askWithNoTurn(round, CIStop.limits.question)
+        case .takenOff: await askWithNoTurn(round, ProposalTexts.ciFixTakenOff)
+        }
+    }
+
+    // The round had no session: the mark of its chain keeps the failure, so it asks one time.
+    private func askWithNoTurn(_ round: CIRound, _ text: String) async {
+        await endCI(round, round.mark.map { .noTurn($0, key: round.key, text: text) } ?? .kept)
+        notify(.needsYou(round.pr, questions: 1))
+    }
+
+    // A failed CI round: the round goes, and the CI question of the head gets the text
+    // (CIStop.question), so the row shows Requires attention and no automatic round starts on the
+    // head. An empty text (a moved or a rewritten branch) gives no question. The line of git or of
+    // GitHub goes to the Event log. A fix of an unsigned push whose outcome Bifrost can't tell
+    // joins the chain, so a failure on it keeps the budget. So does one whose push a quit may have
+    // cut off, and a finished fix that git couldn't read, which the question keeps. When a poll
+    // tried that one again, keepUnread takes it from there.
+    func failCI(_ pr: PRKey, _ failure: CIStop, round: CIRound) async {
+        let (asked, unread) = (store.state.prs[pr]?.ci?.question, round.unreadFix)
+        if let unread, asked?.fix == unread {
+            await keepUnread(round, unread, asked)
+            return
+        }
+        logFailure(failure.record(for: pr))
+        await endCI(
+            round,
+            .failed(failure, mayBeThere: round.unknownFix ?? round.begunFix, unread: unread))
+    }
+
+    // git still couldn't read the finished fix at a poll. The question stays as it is, with no line
+    // in the Event log, until the last try, when both say that Bifrost has stopped. A restart gives
+    // it a few more tries, and says nothing twice.
+    private func keepUnread(_ round: CIRound, _ fix: CommitID, _ asked: CIQuestion?) async {
+        let pr = round.pr
+        let count = unreadTries(pr, fix) + 1
+        unreadFixes[pr] = (fix, count)
+        var asked = asked
+        if count >= Self.maxUnreadTries, asked?.text != ProposalTexts.ciFixUnreadable {
+            asked?.text = ProposalTexts.ciFixUnreadable
+            eventLine(
+                "Reviews: git still can't read the finished CI fix for \(pr.text), so Bifrost has "
+                    + "stopped trying.")
+        }
+        await endCI(round, .stillUnread(asked))
+    }
+
+    // The end of a CI round in one save (PRState.endCIRound).
+    private func endCI(_ round: CIRound, _ end: CIRoundEnd) async {
+        let (pr, head, jobs, time) = (round.pr, round.head, round.jobNames, now())
+        await store.update { $0.prs[pr]?.endCIRound(end, head: head, jobs: jobs, at: time) }
+        changed()
+    }
+
+    // The job key that the round saved goes back to the key that it replaced, before the round
+    // yields or waits.
+    private func putKeyBack(_ pr: PRKey, _ round: CIRound) async {
+        guard round.saved != nil else { return }
+        await store.update { state in
+            guard var prState = state.prs[pr] else { return }
+            prState.ci = CIRule.keyBack(prState.ci, round.saved)
+            state.prs[pr] = prState
+        }
+        changed()
+    }
+}

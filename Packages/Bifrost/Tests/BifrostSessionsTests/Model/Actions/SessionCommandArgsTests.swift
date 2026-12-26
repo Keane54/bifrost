@@ -55,54 +55,55 @@ struct SessionCommandArgsTests {
     // A flag on a stopped background session starts a copy with a new session ID.
     @Test func resumeOfAnOwnedRowAddsNoFlag() throws {
         let owned = row(kind: .owned, resumeId: rowId)
-        #expect(try SessionCommandArgs.resume(owned) == resumeArgs(rowId))
+        try expectEqual(SessionCommandArgs.resume(owned), resumeArgs(rowId))
     }
 
     // A failed Take control parks a session that ran in the foreground. It has no saved options,
     // so the flag keeps the same session ID.
     @Test func resumeOfAParkedExternalRowUsesTheTakeControlArguments() throws {
-        #expect(try SessionCommandArgs.resume(row(kind: .external)) == takeControlArgs(rowId))
+        try expectEqual(SessionCommandArgs.resume(row(kind: .external)), takeControlArgs(rowId))
     }
 
     @Test func takeControlHidesTheStatusline() {
-        #expect(SessionCommandArgs.takeControl(SessionID(rowId)!) == takeControlArgs(rowId))
-        #expect(SessionCommandArgs.noStatusLineSettings == settings)
+        expectEqual(SessionCommandArgs.takeControl(SessionID(rowId)!), takeControlArgs(rowId))
+        expectEqual(SessionCommandArgs.noStatusLineSettings, settings)
     }
 
     // The ID of each command after a /clear: an owned row resumes its job, not the row ID or the
     // current ID, and an external row resumes its current ID.
     @Test func afterAClearResumePassesTheResumeIdOfAnOwnedRow() throws {
         let owned = row(kind: .owned, currentId: now, resumeId: job)
-        #expect(try SessionCommandArgs.resume(owned) == resumeArgs(job))
+        try expectEqual(SessionCommandArgs.resume(owned), resumeArgs(job))
     }
 
     @Test func afterAClearResumeOfAnExternalRowPassesTheCurrentId() throws {
         let external = row(kind: .external, currentId: now)
-        #expect(try SessionCommandArgs.resume(external) == takeControlArgs(now))
+        try expectEqual(SessionCommandArgs.resume(external), takeControlArgs(now))
     }
 
     // A resume by another ID would start a second job, so an owned row waits for its resume ID.
     @Test func anOwnedRowWithNoResumeIdIsRefused() {
-        #expect(refusal(row(kind: .owned, currentId: now)) == .noResumeId)
+        expectEqual(refusal(row(kind: .owned, currentId: now)), .noResumeId)
     }
 
     // The ID goes into an argument, so it must be a session ID.
     @Test func anIdThatIsNotASessionIdIsRefused() {
-        #expect(refusal(row(kind: .owned, resumeId: "abc")) == .badSessionId)
-        #expect(refusal(row(kind: .owned, resumeId: "--help")) == .badSessionId)
-        #expect(refusal(row(kind: .external, currentId: "-p")) == .badSessionId)
+        expectEqual(refusal(row(kind: .owned, resumeId: "abc")), .badSessionId)
+        expectEqual(refusal(row(kind: .owned, resumeId: "--help")), .badSessionId)
+        expectEqual(refusal(row(kind: .external, currentId: "-p")), .badSessionId)
     }
 
     @Test func aNewSessionPutsTheFlagsFirstAndThePromptLast() throws {
         let full = try spec(name: "n1", mode: .plan, prompt: "Reply", worktree: true)
-        #expect(
-            SessionCommandArgs.newSession(full) == [
+        expectEqual(
+            SessionCommandArgs.newSession(full),
+            [
                 "--bg", "--settings", settings, "--worktree", "n1", "--model", "haiku",
                 "--permission-mode", "plan", "--name", "n1", "Reply",
             ])
         let plain = try spec(name: "n1", model: .standard)
         let expected = ["--bg", "--settings", settings, "--name", "n1"]
-        #expect(SessionCommandArgs.newSession(plain) == expected)
+        expectEqual(SessionCommandArgs.newSession(plain), expected)
     }
 
     // The one file a session may read without asking gets its own rule, and the next flag ends
@@ -112,8 +113,9 @@ struct SessionCommandArgsTests {
             cwd: "/p", name: "n1", model: .standard, permissionMode: .plan, prompt: "Reply",
             worktree: false, readFile: "/h/a note.md"
         ).get()
-        #expect(
-            SessionCommandArgs.newSession(spec) == [
+        expectEqual(
+            SessionCommandArgs.newSession(spec),
+            [
                 "--bg", "--settings", settings, "--permission-mode", "plan", "--allowedTools",
                 "Read(//h/a note.md)", "--name", "n1", "Reply",
             ])
@@ -132,7 +134,7 @@ struct SessionCommandArgsTests {
             ("/h/\u{D4E}*/n.md", "Read(//h/\u{D4E}\\*/n.md)"),
             ("/h/\u{D4E}[a]/n.md", "Read(//h/\u{D4E}\\[a\\]/n.md)"),
         ] {
-            #expect(SessionCommandArgs.readRule(path) == rule)
+            expectEqual(SessionCommandArgs.readRule(path), rule)
         }
         for character in [
             "?", "\\", "(", ")", "{", ",", "!", "\n", "\u{D4E}?", "\u{D4E})", "*\u{301}",
@@ -143,16 +145,17 @@ struct SessionCommandArgsTests {
                 cwd: "/p", name: "n1", model: .standard, permissionMode: nil, prompt: "Reply",
                 worktree: false, readFile: path
             ).get()
-            #expect(
-                SessionCommandArgs.newSession(spec)
-                    == ["--bg", "--settings", settings, "--name", "n1", "Reply"])
+            expectEqual(
+                SessionCommandArgs.newSession(spec),
+                ["--bg", "--settings", settings, "--name", "n1", "Reply"])
         }
     }
 
     @Test func theWorktreeNameComesFromTheSessionName() throws {
         let named = try spec(name: "My Name", model: .standard, worktree: true)
-        #expect(
-            SessionCommandArgs.newSession(named) == [
+        expectEqual(
+            SessionCommandArgs.newSession(named),
+            [
                 "--bg", "--settings", settings, "--worktree", "my-name", "--name", "My Name",
             ])
     }
@@ -161,20 +164,21 @@ struct SessionCommandArgsTests {
     @Test func aNewSessionAlwaysHidesTheStatuslineWithOneArgument() throws {
         for model in ModelChoice.allCases {
             let args = SessionCommandArgs.newSession(try spec(model: model, prompt: "Reply"))
-            #expect(Array(args.prefix(3)) == ["--bg", "--settings", settings])
-            #expect(args.filter { $0 == "--settings" }.count == 1)
+            expectEqual(Array(args.prefix(3)), ["--bg", "--settings", settings])
+            expectEqual(args.filter { $0 == "--settings" }.count, 1)
         }
         let json = try JSONSerialization.jsonObject(with: Data(settings.utf8)) as? [String: Any]
         let line = json?["statusLine"] as? [String: AnyHashable]
-        #expect(line == ["type": "command", "command": "true", "refreshInterval": 86400])
+        expectEqual(line, ["type": "command", "command": "true", "refreshInterval": 86400])
     }
 
     // Each permission mode gives its flag. bypassPermissions is not a mode of the type.
     @Test(arguments: PermissionMode.allCases)
     func eachPermissionModeGivesItsFlag(mode: PermissionMode) throws {
         let args = SessionCommandArgs.newSession(try spec(model: .standard, mode: mode))
-        #expect(
-            args == [
+        expectEqual(
+            args,
+            [
                 "--bg", "--settings", settings, "--permission-mode", mode.rawValue, "--name",
                 "bifrost-test-n",
             ])
@@ -184,6 +188,6 @@ struct SessionCommandArgsTests {
     // A prompt that holds a command name and more words is a prompt.
     @Test func aPromptWithACommandNameAndMoreWordsGoesLast() throws {
         let args = SessionCommandArgs.newSession(try spec(prompt: "update the docs"))
-        #expect(args.last == "update the docs")
+        expectEqual(args.last, "update the docs")
     }
 }

@@ -47,17 +47,17 @@ struct ApproveGuardTests {
     }
 
     private func refusal(
-        _ read: FreshPR, _ mark: RecommendationMark, panel: Bool = false
+        _ read: FreshPR, _ mark: RecommendationMark
     ) throws -> ApproveRefusal? {
         ApproveGuard.refusal(
-            read, viewer: Rows.viewer, mark: mark, base: try base(), panel: panel)
+            read, viewer: Rows.viewer, mark: mark, base: try base())
     }
 
     private func write(
-        _ read: FreshPR, pr: PRKey, mark: RecommendationMark, panel: PanelApproval? = nil,
+        _ read: FreshPR, pr: PRKey, mark: RecommendationMark,
         click: UserClick
     ) throws -> GitHubWrite? {
-        ApproveGuard.write(read, pr: pr, mark: mark, base: try base(), panel: panel, click: click)
+        ApproveGuard.write(read, pr: pr, mark: mark, base: try base(), click: click)
     }
 
     // The last look before the write holds each rule of a whole review by itself too.
@@ -70,10 +70,10 @@ struct ApproveGuardTests {
         for (base, isWhole) in bases {
             let refusal = ApproveGuard.refusal(
                 try fresh(), viewer: Rows.viewer, mark: mark, base: base)
-            #expect(refusal == (isWhole ? nil : .notWhole))
+            expectEqual(refusal, (isWhole ? nil : .notWhole))
             let write = ApproveGuard.write(
                 try fresh(), pr: pr, mark: mark, base: base, click: click)
-            #expect((write != nil) == isWhole)
+            expectEqual((write != nil), isWhole)
         }
     }
 
@@ -90,26 +90,26 @@ struct ApproveGuardTests {
         #expect(read.key == pr && read.state == .open && read.author == "user-a")
         let first = try ReviewData.node("PRR_1")
         #expect(read.account == Rows.viewer && read.checks.verdict == .passed)
-        #expect(read.pending?.id == first)
+        expectEqual(read.pending?.id, first)
         #expect(read.opinions.map(\.state) == [.approved] && read.ownReviews == ["PRR_0"])
         let other = DraftAnswers.fresh(
             pr, head: try ReviewData.commit(),
             pending: .init(id: "PRR_2", commit: try ReviewData.commit(), mine: false))
         #expect(try FreshPR.decode(other).get().pending == nil)
         let errors = DraftAnswers.json(["errors": [["message": "Bad."]], "data": .null])
-        #expect(FreshPR.decode(errors) == .failure(.refused("Bad.")))
+        expectEqual(FreshPR.decode(errors), .failure(.refused("Bad.")))
         // GitHub can give an error next to a null result, which isn't a commit with no checks.
         let whole = DraftAnswers.fresh(pr, head: try ReviewData.commit(), ci: nil)
-        #expect(try FreshPR.decode(whole).get().checks.verdict == .noChecks)
+        try expectEqual(FreshPR.decode(whole).get().checks.verdict, .noChecks)
         var part = try #require(try JSONDecoder().decode(JSONValue.self, from: whole).object)
         part["errors"] = [["message": "Checks timed out."]]
-        #expect(
-            FreshPR.decode(DraftAnswers.json(.object(part)))
-                == .failure(.refused("Checks timed out.")))
+        expectEqual(
+            FreshPR.decode(DraftAnswers.json(.object(part))),
+            .failure(.refused("Checks timed out.")))
         let noHead = DraftAnswers.json([
             "data": ["repository": ["pullRequest": ["id": "PR_1", "state": "OPEN"]]]
         ])
-        #expect(FreshPR.decode(noHead) == .failure(.badAnswer))
+        expectEqual(FreshPR.decode(noHead), .failure(.badAnswer))
     }
 
     // Once the head has passed, GitHub's test merge decides too. Without a result of its own, or
@@ -125,10 +125,11 @@ struct ApproveGuardTests {
         ]
         for (merge, expected) in table {
             let read = try fresh(testMerge: merge)
-            #expect(try refusal(read, mark) == expected, "\(merge)")
-            #expect((try write(read, pr: pr, mark: mark, click: click) != nil) == (expected == nil))
-            #expect(try refusal(try fresh(ci: .failing, testMerge: merge), mark) == .ciFailing)
-            #expect(try refusal(try fresh(ci: .absent, testMerge: merge), mark) == .noChecks)
+            try expectEqual(refusal(read, mark), expected, "\(merge)")
+            expectEqual(
+                (try write(read, pr: pr, mark: mark, click: click) != nil), (expected == nil))
+            try expectEqual(refusal(try fresh(ci: .failing, testMerge: merge), mark), .ciFailing)
+            try expectEqual(refusal(try fresh(ci: .absent, testMerge: merge), mark), .noChecks)
         }
     }
 
@@ -138,27 +139,27 @@ struct ApproveGuardTests {
         let commit = try ReviewData.commit()
         var closed = try fresh(author: Rows.viewer)
         closed.state = .closed
-        #expect(try refusal(closed, try mark(.approve)) == .closed)
+        try expectEqual(refusal(closed, try mark(.approve)), .closed)
         let own = try fresh(author: Rows.viewer.uppercased())
-        #expect(try refusal(own, try mark(.approve)) == .ownPR)
-        #expect(
-            try refusal(try fresh(), try mark(.comment))
-                == .notSuggested)
+        try expectEqual(refusal(own, try mark(.approve)), .ownPR)
+        try expectEqual(
+            refusal(try fresh(), try mark(.comment)),
+            .notSuggested)
         var moved = try fresh(ci: .failing)
         moved.headSHA = try ReviewData.commit(ReviewData.oldHex)
-        #expect(try refusal(moved, try mark(.approve)) == .headMoved)
-        #expect(
-            try refusal(try fresh(ci: .running), try mark(.approve))
-                == .ciRunning)
+        try expectEqual(refusal(moved, try mark(.approve)), .headMoved)
+        try expectEqual(
+            refusal(try fresh(ci: .running), try mark(.approve)),
+            .ciRunning)
         let approved = try fresh(
             opinions: [ViewerOpinion(state: .approved, commit: head, submittedAt: Rows.now)])
-        #expect(
-            try refusal(approved, try mark(.approve))
-                == .alreadyApproved)
+        try expectEqual(
+            refusal(approved, try mark(.approve)),
+            .alreadyApproved)
         let mine = PendingDraft(id: try ReviewData.node("PRR_mine"), body: "", commit: commit)
-        #expect(
-            try refusal(try fresh(pending: mine), try mark(.approve))
-                == .pendingReview)
+        try expectEqual(
+            refusal(try fresh(pending: mine), try mark(.approve)),
+            .pendingReview)
         #expect(try refusal(try fresh(), try mark(.approve)) == nil)
     }
 
@@ -167,11 +168,11 @@ struct ApproveGuardTests {
     @Test func theWriteGoesOnlyToTheRowAndTheReviewedCommit() throws {
         let pr = try ReviewData.pr()
         let click = UserClick()
-        #expect(
-            try self.write(try fresh(), pr: pr, mark: try mark(.approve), click: click)
-                == .approveCommit(
-                    pr: try ReviewData.node("PR_node7"), commit: try ReviewData.commit(),
-                    click: click))
+        try expectEqual(
+            self.write(try fresh(), pr: pr, mark: try mark(.approve), click: click),
+            .approveCommit(
+                pr: try ReviewData.node("PR_node7"), commit: try ReviewData.commit(),
+                click: click))
         #expect(
             try self.write(
                 try fresh(url: "https://github.com/Owner-A/Repo-A/pull/8"), pr: pr,
@@ -202,75 +203,19 @@ struct ApproveGuardTests {
         #expect(try self.write(try fresh(), pr: pr, mark: deleted, click: click) != nil)
     }
 
-    // An approval from the Review panel with a post is one review write with the event Approve,
-    // the review text and the line comments of the post. An empty post, or none, approves the
-    // reviewed commit with no text.
-    @Test func anApprovalWithAPostGivesOneReviewWrite() throws {
-        let pr = try ReviewData.pr()
-        let click = UserClick()
-        let mark = try findingsMark()
-        func panel(_ ticked: Set<Int>, _ summary: String) -> PanelApproval {
-            PanelApproval(mark: mark, run: FlowFixture.run(mark, ticked: ticked, summary: summary))
-        }
-        let post = FindingsPlan.post(mark.findings, ticked: [0, 2], summary: "Looks good.")
-        #expect(post.threads.count == 1 && !post.body.isEmpty)
-        func write(_ read: FreshPR, _ panel: PanelApproval?) throws -> GitHubWrite? {
-            try self.write(read, pr: pr, mark: mark, panel: panel, click: click)
-        }
-        let full = panel([0, 2], "Looks good.")
-        #expect(
-            try write(try fresh(), full)
-                == .reviewCommit(
-                    pr: try ReviewData.node("PR_node7"), commit: try ReviewData.commit(),
-                    event: .approve, body: post.body, threads: post.threads, click: click))
-        let plain = GitHubWrite.approveCommit(
-            pr: try ReviewData.node("PR_node7"), commit: try ReviewData.commit(), click: click)
-        #expect(try write(try fresh(), panel([], " ")) == plain)
-        #expect(try write(try fresh(), nil) == plain)
-        // A pending review of the user, no pass, another PR or a moved head: no write at all.
-        let mine = PendingDraft(
-            id: try ReviewData.node("PRR_mine"), body: "", commit: try ReviewData.commit())
-        var moved = try fresh()
-        moved.headSHA = try ReviewData.commit(ReviewData.oldHex)
-        let reads = [
-            try fresh(ci: .running), try fresh(pending: mine),
-            try fresh(url: "https://github.com/Owner-A/Repo-A/pull/8"), moved,
-        ]
-        for read in reads {
-            for panel in [full, panel([], ""), nil] { #expect(try write(read, panel) == nil) }
-        }
-    }
-
-    // In the panel the user sees the findings, so they can approve against the suggestion. The row
-    // can't, and a panel that shows another result, or a deleted draft, can't either.
-    @Test func onlyThePanelApprovesAgainstTheSuggestion() throws {
-        let pr = try ReviewData.pr()
-        let click = UserClick()
+    // Nothing approves against the agent's suggestion from the row.
+    @Test func theRowNeverApprovesAgainstTheSuggestion() throws {
         for value in [Recommendation.comment, .requestChanges] {
             let mark = try mark(value)
-            func write(_ shown: RecommendationMark?) throws -> GitHubWrite? {
-                try self.write(
-                    try fresh(), pr: pr, mark: mark,
-                    panel: shown.map { PanelApproval(mark: $0, run: ReviewRun($0)) }, click: click)
-            }
-            #expect(try write(mark) != nil && write(nil) == nil && write(findingsMark()) == nil)
-            #expect(try refusal(try fresh(), mark) == .notSuggested)
-            #expect(
-                try refusal(try fresh(), mark, panel: true) == nil)
-            // Only a pass of the head lets it go there too.
-            #expect(
-                try refusal(try fresh(ci: .absent), mark, panel: true) == .noChecks)
+            expectEqual(try refusal(try fresh(), mark), .notSuggested)
+            let write = try write(
+                try fresh(), pr: try ReviewData.pr(), mark: mark, click: UserClick())
+            #expect(write == nil)
         }
-        let deleted = try mark(.requestChanges, deleted: true)
-        let run = FlowFixture.run(try findingsMark(), ticked: [0], summary: "Looks good.")
-        #expect(
-            try self.write(
-                try fresh(), pr: pr, mark: deleted, panel: PanelApproval(mark: deleted, run: run),
-                click: click) == nil)
     }
 
-    // Approve never submits a draft review: Claude's old Approve draft opens in the Review panel.
-    // So a mark with a draft gives no write, with or without a post, also when the draft is the
+    // Approve never submits a draft review: Claude's old Approve draft opens on GitHub.
+    // So a mark with a draft gives no write, also when the draft is the
     // pending review on the head, and the fresh check refuses it before the head and CI.
     @Test func aMarkWithADraftNeverGivesAWrite() throws {
         let pr = try ReviewData.pr()
@@ -279,27 +224,50 @@ struct ApproveGuardTests {
         let draft = PendingDraft(
             id: try ReviewData.node("PRR_claude"), body: "", commit: try ReviewData.commit())
         let pending = try fresh(pending: draft)
-        let panels: [PanelApproval?] = [
-            nil, PanelApproval(mark: claude, run: FlowFixture.run(claude, ticked: [])),
-            PanelApproval(mark: claude, run: FlowFixture.run(claude, ticked: [0], summary: "Ok.")),
-        ]
         for read in [pending, try fresh()] {
-            for panel in panels {
-                #expect(
-                    try self.write(read, pr: pr, mark: claude, panel: panel, click: click)
-                        == nil)
-            }
+            #expect(try self.write(read, pr: pr, mark: claude, click: click) == nil)
         }
         let old = try mark(.approve, review: "PRR_claude")
         #expect(try self.write(pending, pr: pr, mark: old, click: click) == nil)
-        #expect(try refusal(pending, old) == .notSuggested)
-        #expect(try refusal(try fresh(), claude) == .notSuggested)
+        try expectEqual(refusal(pending, old), .notSuggested)
+        try expectEqual(refusal(try fresh(), claude), .notSuggested)
         var moved = try fresh(ci: .running, pending: draft)
         moved.headSHA = try ReviewData.commit(ReviewData.oldHex)
-        #expect(try refusal(moved, old) == .notSuggested)
+        try expectEqual(refusal(moved, old), .notSuggested)
         var closed = pending
         closed.state = .closed
-        #expect(try refusal(closed, old) == .closed)
+        try expectEqual(refusal(closed, old), .closed)
+    }
+
+    // The texts for what may be on GitHub already, and what the user can do about it.
+    @Test func whatMayBeThereSaysWhatToDo() {
+        let texts: [(ApproveRefusal, String, Bool)] = [
+            (
+                .waitsForPoll,
+                "Bifrost can't tell whether GitHub saved your review, so click Refresh to check.",
+                false
+            ),
+            (
+                .unclear,
+                "GitHub has a new review of yours that isn't the same as the one you sent, so "
+                    + "Bifrost can't tell whether yours went. Look on GitHub, then say whether "
+                    + "it's there.", true
+            ),
+            (
+                .resultUnread,
+                "Bifrost can't read this review, so it can't show or send it. Nothing you typed on "
+                    + "it is deleted. Start a new review, or review on GitHub.", true
+            ),
+            (
+                .pendingReview,
+                "You have a pending review on GitHub. Submit or delete it before submitting this "
+                    + "one.", true
+            ),
+        ]
+        for (refusal, text, links) in texts {
+            expectEqual(refusal.message, text)
+            expectEqual(refusal.linksToGitHub, links)
+        }
     }
 
     // An approval in the answer is done. A review in another state is not an approval, and an
@@ -310,10 +278,10 @@ struct ApproveGuardTests {
             click: UserClick())
         let approved = DraftAnswers.written(write, state: "APPROVED")
         #expect(ApproveGuard.outcome(approved, of: write) == nil)
-        #expect(
-            ApproveGuard.outcome(DraftAnswers.written(write, state: "COMMENTED"), of: write)
-                == .notApproved)
-        #expect(ApproveGuard.outcome(Data("{}".utf8), of: write) == .unknown)
+        expectEqual(
+            ApproveGuard.outcome(DraftAnswers.written(write, state: "COMMENTED"), of: write),
+            .notApproved)
+        expectEqual(ApproveGuard.outcome(Data("{}".utf8), of: write), .unknown)
         #expect(ApproveRefusal.unknown.mayHaveApproved)
         #expect(ApproveRefusal.notApproved.mayHaveApproved)
         #expect(!ApproveRefusal.refusedByGitHub.mayHaveApproved)

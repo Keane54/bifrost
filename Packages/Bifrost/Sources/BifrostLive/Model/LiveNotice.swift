@@ -1,16 +1,24 @@
+import BifrostFoundation
 import BifrostSessions
 
 // The texts and the rules of Live details in Settings, of the warning dot of the side bar and of
 // the Setup dialog (docs/behaviour/live.md, "Live details in Settings"). The rules are pure, so
 // the tests can check each one.
 
+extension LiveStatus {
+    // True when Bifrost read the version of Claude Code and it's too old for the mod of the app.
+    package var isClaudeTooOld: Bool { !versionOk && claudeVersion != nil }
+}
+
 // The state of Live details for the user. A status that Bifrost has not read yet is loading.
 package enum LiveNotice: Sendable, Equatable {
     case loading, notInstalled, off
-    // The plugin is on, Bifrost listens, and the mod folder has the files of the app.
+    // The plugin is on, Bifrost listens, and the mod folder has the files of the app, or the ones
+    // of an earlier Bifrost that the start left there for an older Claude Code.
     case on(sessions: Int)
-    // Bifrost cannot read the plugin state, or the plugin is on with no listener or with other
-    // files. The text tells why.
+    // Bifrost cannot read the plugin state, or the plugin is on with no listener, with files that
+    // this Claude Code is too old for, with other files or with an error of Claude Code. The text
+    // tells why.
     case problem(String)
 
     package static func of(_ status: LiveStatus?) -> LiveNotice {
@@ -21,7 +29,15 @@ package enum LiveNotice: Sendable, Equatable {
         case .disabled: return .off
         case .enabled:
             if !status.listening { return .problem(status.error ?? LiveTexts.notReceiving) }
-            if !status.modCurrent { return .problem(LiveTexts.filesDiffer) }
+            // An older Claude Code refuses the files of the app, so nothing comes from them.
+            if status.modCurrent, status.isClaudeTooOld {
+                return .problem(LiveTexts.liveVersionNote)
+            }
+            // The start copies the files only for a version that's new enough, so other files say
+            // nothing with an older one or with one that Bifrost couldn't read.
+            if !status.modCurrent, status.versionOk { return .problem(LiveTexts.filesDiffer) }
+            // The server listens, so the error is one of the plugin list: the plugin didn't load.
+            if let error = status.error { return .problem(error) }
             return .on(sessions: status.liveSessions)
         }
     }
@@ -62,13 +78,12 @@ package enum LiveTexts {
     package static let reloadNote =
         "Sessions that run now get the change after /reload-plugins or a restart."
     package static let withoutLive =
-        "Without Live details, Bifrost still lists your sessions and shows their boxes from the "
-        + "session list, a little later, but with no model, context % or cost. You can turn it on "
-        + "later in Settings > Sessions."
+        "Without Live details, alerts come a little later and there is no model, context or cost. "
+        + "Can be turned on later in Settings > Sessions."
     package static let removeConfirm = ConfirmText(
         title: "Remove Live details",
-        body: "Bifrost turns off Live details, removes the plugin and the folder ~/.bifrost/mod, "
-            + "and removes any old Bifrost hooks (with a backup first).",
+        body: "Bifrost turns off Live details, and removes the plugin and the folder "
+            + "~/.bifrost/mod.",
         confirm: "Remove")
     // The note for a Claude Code that is older than the minimum of Live details.
     package static let liveVersionNote =
@@ -83,13 +98,8 @@ package enum LiveTexts {
     static let notReceiving =
         "Live details is on, but Bifrost isn't receiving it. Try Turn off, then Turn on."
     static let filesDiffer =
-        "Live details uses files that don't match this Bifrost. Remove it, then install it again."
-    static let oldInstall =
-        "Bifrost found its old hooks in ~/.claude/settings.json. Install or Turn on removes them "
-        + "first and saves a backup."
-    static let stepOldHooks =
-        "Remove Bifrost's old hooks and statusLine wrapper from ~/.claude/settings.json. Your "
-        + "other hooks stay, and Bifrost saves a backup first."
+        "Live details uses files that don't match this Bifrost. "
+        + "Restart Bifrost, or remove it and install it again."
     static let stepCopy = "Copy the Live details plugin files to the folder ~/.bifrost/mod."
     static let stepPlugin =
         #"Add that folder as the plugin marketplace "bifrost-local", then install the plugin "#
@@ -128,22 +138,12 @@ package enum LiveRules {
     // The status when the status read fails. The notice then shows the reason, with Try again.
     package static func unknownStatus(_ message: String) -> LiveStatus {
         LiveStatus(
-            plugin: .unknown, modCurrent: false, oldInstall: false, listening: false,
-            liveSessions: 0, claudeVersion: nil, versionOk: false, error: message)
+            plugin: .unknown, modCurrent: false, listening: false, liveSessions: 0,
+            claudeVersion: nil, versionOk: false, error: message)
     }
 
-    // The note for an old hook install, or nil.
-    package static func oldInstallNote(_ status: LiveStatus?) -> String? {
-        status?.oldInstall == true ? LiveTexts.oldInstall : nil
-    }
-
-    // The changes of Install, in the order that Install makes them. A status that Bifrost has not
-    // read yet counts as no old install.
-    package static func steps(_ status: LiveStatus?) -> [String] {
-        (status?.oldInstall == true ? [LiveTexts.stepOldHooks] : []) + [
-            LiveTexts.stepCopy, LiveTexts.stepPlugin,
-        ]
-    }
+    // The changes of Install, in the order that Install makes them.
+    package static let steps = [LiveTexts.stepCopy, LiveTexts.stepPlugin]
 
     // The general notice about the version of Claude Code, or nil. A version that Bifrost has not
     // read yet gives nil.
@@ -173,10 +173,13 @@ package enum LiveRules {
     }
 
     // The note for a Claude Code that is too old for Live details, or nil. With no version, the
-    // version notice already says why there's none.
+    // version notice already says why there's none, and a state line with the same text is enough.
     package static func liveVersionNote(_ status: LiveStatus?) -> String? {
-        guard let status, !status.versionOk, status.claudeVersion != nil else { return nil }
-        return LiveTexts.liveVersionNote
+        let note = LiveTexts.liveVersionNote
+        guard let status, status.isClaudeTooOld, LiveNotice.of(status) != .problem(note) else {
+            return nil
+        }
+        return note
     }
 
     // True when Bifrost has a warning about Live details or Claude Code: the side bar Settings
@@ -187,7 +190,6 @@ package enum LiveRules {
         _ status: LiveStatus?, _ version: ClaudeVersionCheck?, versionFailed: Bool
     ) -> Bool {
         if LiveNotice.of(status).isProblem { return true }
-        if oldInstallNote(status) != nil { return true }
         if claudeVersionNotice(version, failed: versionFailed) != nil { return true }
         return setupChosen(status) && liveVersionNote(status) != nil
     }
@@ -200,7 +202,8 @@ package enum LiveRules {
         case .notInstalled: return [.install]
         case .disabled: return [.enable, .remove]
         case .enabled:
-            if case .on = LiveNotice.of(status) { return [.disable, .remove] }
+            // Turn on refuses a Claude Code that's too old, so it's no way out of a problem then.
+            if LiveNotice.of(status).isOn || status.isClaudeTooOld { return [.disable, .remove] }
             return [.disable, .enable, .remove]
         }
     }

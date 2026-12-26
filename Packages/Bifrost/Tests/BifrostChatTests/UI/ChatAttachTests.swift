@@ -1,5 +1,6 @@
 import AppKit
 import BifrostChatTestSupport
+import BifrostFoundation
 import BifrostLayout
 import BifrostSessions
 import BifrostTestSupport
@@ -57,34 +58,35 @@ struct ChatAttachTests {
         chat.open()
         let terminal = try chat.terminal()
         chat.sync(loaded: false)
-        #expect(terminal.state.note == AttachRefusal.waitingForList.message)
-        #expect(terminal.body.noteText == AttachRefusal.waitingForList.message)
+        expectEqual(terminal.state.note, AttachRefusal.waitingForList.message)
+        expectEqual(terminal.body.noteText, AttachRefusal.waitingForList.message)
         chat.sync()
-        #expect(terminal.state.note == AttachRefusal.gone.message)
+        expectEqual(terminal.state.note, AttachRefusal.gone.message)
         let home = chat.home
         chat.rows = [FakeSession.row(folder: home, kind: .external)]
         chat.sync()
-        #expect(terminal.state.note == AttachRefusal.external.message)
+        expectEqual(terminal.state.note, AttachRefusal.external.message)
         chat.rows = [FakeSession.row(folder: home, state: .parked)]
         chat.sync()
-        #expect(terminal.state.note == AttachRefusal.parked.message)
+        expectEqual(terminal.state.note, AttachRefusal.parked.message)
         var noId = FakeSession.row(folder: home)
         noId.shortId = nil
         chat.rows = [noId]
         chat.sync()
-        #expect(terminal.state.note == AttachRefusal.waitingForID.message)
+        expectEqual(terminal.state.note, AttachRefusal.waitingForID.message)
         await chat.advance(by: .seconds(1))
         #expect(chat.fakes.spawns.isEmpty)
-        // A row that can attach: the window attaches in the folder of the row.
+        // A row that can attach. The folder of the session can be gone, or belong to the author of
+        // a pull request, so the attach runs in the root folder.
         chat.rows = [FakeSession.row(folder: home)]
         chat.sync()
         await waitUntil { terminal.state.attached }
         #expect(terminal.state.note == nil)
         #expect(terminal.body.noteText == nil)
         let spawn = try #require(chat.fakes.spawns.first)
-        #expect(spawn.arguments == ["attach", FakeSession.shortId(FakeSession.first)])
-        #expect(spawn.directory == home)
-        #expect(chat.fakes.spawns.count == 1)
+        expectEqual(spawn.arguments, ["attach", FakeSession.shortId(FakeSession.first)])
+        expectEqual(spawn.directory, "/")
+        expectEqual(chat.fakes.spawns.count, 1)
         await chat.close()
     }
 
@@ -107,7 +109,7 @@ struct ChatAttachTests {
         await chat.advance(by: .seconds(5))
         // A new attach leaves the end state in the turn of its start.
         #expect(terminal.state.ended)
-        #expect(chat.fakes.spawns.count == 1)
+        expectEqual(chat.fakes.spawns.count, 1)
         await chat.close()
     }
 
@@ -119,6 +121,8 @@ struct ChatAttachTests {
         var worked: [LogTask] = []
         chat.chats.log = LogWriter(
             record: { records.append($0) }, worked: { worked.append($0) })
+        var lists = (started: 3, applied: 2)
+        chat.chats.lists = { lists }
         let (terminal, child) = try await attached(chat)
         let body = terminal.body
         #expect(body.reconnect.isHidden)
@@ -127,9 +131,15 @@ struct ChatAttachTests {
         await waitUntil { terminal.state.ended }
         #expect(!body.reconnect.isHidden)
         #expect(records.isEmpty)
+        // Another change of the rows, and a list that started before the end, prove nothing.
+        chat.sync()
+        lists = (4, 3)
+        chat.sync()
+        #expect(records.isEmpty)
+        lists = (4, 4)
         chat.sync()
         chat.sync()
-        #expect(records.map(\.detail) == ["process ended: code 1"])
+        expectEqual(records.map(\.detail), ["process ended: code 1"])
         body.layoutSubtreeIfNeeded()
         #expect(body.bounds.contains(body.reconnect.frame) && !body.reconnect.frame.isEmpty)
         body.reconnectButton.performClick(nil)
@@ -137,8 +147,8 @@ struct ChatAttachTests {
         #expect(body.reconnect.isHidden)
         await waitUntil { terminal.state.attached }
         await chat.advance(by: .seconds(5))
-        #expect(chat.fakes.spawns.count == 2)
-        #expect(worked == records.map(\.task))
+        expectEqual(chat.fakes.spawns.count, 2)
+        expectEqual(worked, records.map(\.task))
         await chat.close()
     }
 
@@ -164,7 +174,7 @@ struct ChatAttachTests {
         chat.rows = [FakeSession.row(folder: chat.home, state: .parked)]
         chat.sync()
         #expect(terminal.body.reconnect.isHidden)
-        #expect(terminal.state.note == AttachRefusal.parked.message)
+        expectEqual(terminal.state.note, AttachRefusal.parked.message)
         #expect(records.isEmpty)
         await chat.close()
     }
@@ -175,7 +185,7 @@ struct ChatAttachTests {
         let chat = try ChatFixture(fakePTY: true)
         let (terminal, child) = try await attached(chat)
         chat.ptys.closeAll()
-        #expect(child.signals == [.hangup])
+        expectEqual(child.signals, [.hangup])
         await waitUntil { !terminal.hasPTY }
         #expect(terminal.state.attached)
         #expect(!terminal.hasPTY)
@@ -185,7 +195,7 @@ struct ChatAttachTests {
         #expect(child.written.isEmpty)
         await chat.advance(by: .seconds(5))
         #expect(terminal.state.ended)
-        #expect(chat.fakes.spawns.count == 1)
+        expectEqual(chat.fakes.spawns.count, 1)
         await chat.close()
     }
 
@@ -226,9 +236,9 @@ struct ChatAttachTests {
         await gate.waitUntilHolding()
         #expect(terminal.state.blocked)
         #expect(!terminal.state.attached)
-        #expect(first.signals == [.hangup])
+        expectEqual(first.signals, [.hangup])
         #expect(!chat.screen().contains("enter to return"))
-        #expect(history(chat) == [AgentView.quiet])
+        expectEqual(history(chat), [AgentView.quiet])
         terminal.terminalData(bytes("a"))
         gate.open()
         await waitUntil { terminal.state.attached }
@@ -236,9 +246,9 @@ struct ChatAttachTests {
         let second = try #require(chat.fakes.fakes.last)
         #expect(second !== first)
         // The new attach opens at the size of the terminal at the check.
-        #expect(chat.fakes.spawns.last?.size == TerminalSize(cols: grid.cols, rows: grid.rows))
+        expectEqual(chat.fakes.spawns.last?.size, TerminalSize(cols: grid.cols, rows: grid.rows))
         terminal.terminalData(bytes("b"))
-        #expect(second.written == [bytes("b")])
+        expectEqual(second.written, [bytes("b")])
         #expect(first.written.isEmpty)
         await chat.close()
     }
@@ -252,23 +262,24 @@ struct ChatAttachTests {
             try await show(agentScreen, chat)
             await waitUntil { chat.fakes.fakes.count == count && terminal.state.attached }
         }
-        #expect(history(chat) == [250, 500, 750].map(Duration.milliseconds))
+        expectEqual(history(chat), [250, 500, 750].map(Duration.milliseconds))
         try await show(agentScreen, chat)
-        #expect(terminal.state.note == ChatTerminal.giveUpText)
+        expectEqual(terminal.state.note, ChatTerminal.giveUpText)
         #expect(terminal.state.blocked)
         #expect(terminal.state.attached)
+        #expect(!terminal.body.reconnect.isHidden)
         // A window that gave up checks no more, and its input goes nowhere.
         try await show(agentScreen, chat)
         await chat.advance(by: .seconds(1))
         // A reattach leaves the attached state in the turn of the check.
         #expect(terminal.state.attached)
-        #expect(chat.fakes.spawns.count == 4)
+        expectEqual(chat.fakes.spawns.count, 4)
         let last = try #require(chat.fakes.fakes.last)
         terminal.terminalData(bytes("x"))
         #expect(last.written.isEmpty)
         last.emitExit(0)
         await waitUntil { terminal.state.ended }
-        #expect(terminal.state.note == ChatTerminal.giveUpText)
+        expectEqual(terminal.state.note, ChatTerminal.giveUpText)
 
         terminal.restart()
         await waitUntil { terminal.state.attached }
@@ -276,8 +287,8 @@ struct ChatAttachTests {
         #expect(!terminal.state.blocked)
         #expect(!chat.screen().contains("[process ended"))
         try await show(agentScreen, chat)
-        #expect(terminal.state.note == ChatTerminal.giveUpText)
-        #expect(chat.fakes.spawns.count == 5)
+        expectEqual(terminal.state.note, ChatTerminal.giveUpText)
+        expectEqual(chat.fakes.spawns.count, 5)
 
         // After 60 seconds the history is empty, and the next agent view attaches again.
         try #require(chat.fakes.fakes.last).emitExit(0)
@@ -287,7 +298,81 @@ struct ChatAttachTests {
         await waitUntil { chat.fakes.spawns.count == 6 && terminal.state.attached }
         try await show(agentScreen, chat)
         await waitUntil { chat.fakes.spawns.count == 7 }
-        #expect(history(chat).count == 1)
+        expectEqual(history(chat).count, 1)
+        await chat.close()
+    }
+
+    // After it gave up, a press of Reconnect attaches again and forgets the attaches before it.
+    @Test func reconnectAttachesAgainAfterTheGuardGaveUp() async throws {
+        let chat = try ChatFixture(fakePTY: true)
+        let (terminal, _) = try await attached(chat)
+        for count in 2...4 {
+            try await show(agentScreen, chat)
+            await waitUntil { chat.fakes.fakes.count == count && terminal.state.attached }
+        }
+        try await show(agentScreen, chat)
+        expectEqual(terminal.state.note, ChatTerminal.giveUpText)
+        terminal.body.reconnectButton.performClick(nil)
+        await waitUntil { chat.fakes.spawns.count == 5 && terminal.state.attached }
+        #expect(terminal.body.reconnect.isHidden)
+        #expect(terminal.state.note == nil)
+        #expect(!terminal.state.blocked)
+        #expect(history(chat).isEmpty)
+        await chat.close()
+    }
+
+    // Claude Code sets the title before it draws the agent view, so the window attaches again
+    // with no wait for the screen. The title of a session does nothing, even when a session has
+    // the very name of the agent view.
+    @Test func theTitleOfTheAgentViewStopsTheInputAtOnce() async throws {
+        let chat = try ChatFixture(fakePTY: true)
+        let (terminal, first) = try await attached(chat)
+        first.emitData("\u{1b}]0;claude agents\u{7}")
+        await waitUntil { chat.fakes.spawns.count == 2 && terminal.state.attached }
+        expectEqual(history(chat), [.zero])
+
+        var row = FakeSession.row(folder: chat.home)
+        row.name = "claude agents"
+        chat.rows = [row]
+        chat.sync()
+        terminal.titleChanged("claude agents")
+        terminal.titleChanged("fix the build")
+        #expect(terminal.state.attached)
+        expectEqual(history(chat), [.zero])
+        await chat.close()
+    }
+
+    // The left arrow key on an empty prompt can open the agent view, so what's typed after it
+    // waits for the next check, then goes in its order. In the agent view it goes nowhere.
+    @Test func theKeysAfterALeftArrowKeyWaitForTheCheck() async throws {
+        let chat = try ChatFixture(fakePTY: true)
+        let (terminal, first) = try await attached(chat)
+        let left = bytes("\u{1b}[D")
+        terminal.terminalData(left)
+        terminal.terminalData(bytes("a"))
+        terminal.terminalData(bytes("\r"))
+        expectEqual(first.written, [left])
+        // The answer of the session to the key. Before it, no time frees the keys but the limit.
+        await chat.advance(by: AgentView.quiet)
+        expectEqual(first.written, [left])
+        try await show(promptScreen, chat)
+        expectEqual(first.written, [left, bytes("a"), bytes("\r")])
+
+        // A key that the session doesn't answer: the keys go after 1 s.
+        terminal.terminalData(left)
+        terminal.terminalData(bytes("b"))
+        await chat.advance(by: AgentView.maxWait)
+        expectEqual(first.written.last, bytes("b"))
+
+        terminal.terminalData(bytes("\u{15}"))
+        terminal.terminalData(left)
+        terminal.terminalData(bytes("\u{18}"))
+        try await show(agentScreen, chat)
+        await waitUntil { chat.fakes.spawns.count == 2 && terminal.state.attached }
+        expectEqual(first.written.last, left)
+        let second = try #require(chat.fakes.fakes.last)
+        terminal.terminalData(bytes("c"))
+        expectEqual(second.written, [bytes("c")])
         await chat.close()
     }
 
@@ -325,7 +410,7 @@ struct ChatAttachTests {
         #expect(!terminal.state.blocked)
         await chat.advance(by: .milliseconds(1))
         #expect(terminal.state.blocked)
-        #expect(history(chat) == [.seconds(1)])
+        expectEqual(history(chat), [.seconds(1)])
         await gate.waitUntilHolding()
         gate.open()
         await waitUntil { chat.fakes.spawns.count == 2 }
@@ -343,7 +428,7 @@ struct ChatAttachTests {
         #expect(terminal.state.note == nil)
         try await show(agentScreen, chat)
         #expect(terminal.state.blocked)
-        #expect(terminal.state.note == AttachRefusal.parked.message)
+        expectEqual(terminal.state.note, AttachRefusal.parked.message)
         #expect(history(chat).isEmpty)
         terminal.terminalData(bytes("a"))
         #expect(first.written.isEmpty)
@@ -374,9 +459,9 @@ struct ChatAttachTests {
         try await show(agentScreen, chat)
         await waitUntil { terminal.state.ended }
         #expect(chat.screen().contains("[open failed: \(AttachRefusal.notOwnedAttach.message)]"))
-        #expect(first.signals == [.hangup])
+        expectEqual(first.signals, [.hangup])
         #expect(chat.ptys.list().isEmpty)
-        #expect(chat.fakes.spawns.count == 1)
+        expectEqual(chat.fakes.spawns.count, 1)
         await chat.close()
     }
 
@@ -417,8 +502,8 @@ struct ChatAttachTests {
         chat.sync()
         let terminal = try chat.terminal()
         await waitUntil { terminal.state.attached }
-        #expect(chat.fakes.spawns.map(\.size) == [session])
-        #expect(chat.sizes.calls.first == .terminalDevice(4_000_000))
+        expectEqual(chat.fakes.spawns.map(\.size), [session])
+        expectEqual(chat.sizes.calls.first, .terminalDevice(4_000_000))
         await chat.close()
     }
 
@@ -461,10 +546,10 @@ struct ChatAttachTests {
         child.emitData("\r\n   \r\n")
         await waitUntil { terminal.benchOutput > fed }
         #expect(!terminal.isShowingText)
-        #expect(changes.withLock { $0 } == 0)
+        expectEqual(changes.withLock { $0 }, 0)
         child.emitData("hello")
         await waitUntil { terminal.isShowingText }
-        #expect(changes.withLock { $0 } == 1)
+        expectEqual(changes.withLock { $0 }, 1)
         // A reattach is a new attach.
         try await show(agentScreen, chat)
         await waitUntil { chat.fakes.spawns.count == 2 && terminal.state.attached }

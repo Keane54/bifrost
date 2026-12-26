@@ -193,18 +193,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             environment: environment, moduleHost: ModuleHostPath.host(key: hostKey, app: app),
             moduleHostProblem: ModuleHostPath.problem(key: hostKey, app: app),
             temporaryFolder: FileManager.default.temporaryDirectory, identity: identity)
-        // The one-time import of the Electron data runs first, then the two UI stores open. Both
-        // run off the main actor (openUIStores). Then the modules' files are locked, which only
-        // takes time when another copy of Bifrost has them, 4 s at most. Then the window shows.
-        // Then the services start.
+        // The modules' files are locked first, which only takes time when another copy of Bifrost
+        // has them, 4 s at most, and then this one gives way to that. The one-time import of the
+        // Electron data comes next, then the two UI stores open. Both run off the main actor
+        // (openUIStores). Then the window shows. Then the services start.
         Task { [self] in
+            let start = await start.holdingModules(for: services)
+            if Self.gaveWay(start) { return }
             await services.openUIStores()
             guard let uiStore = services.uiState, let windowStore = services.windowState else {
                 return
             }
-            self.openShell(
-                await start.holdingModules(for: services), services: services, uiStore: uiStore,
-                windowStore: windowStore)
+            self.openShell(start, services: services, uiStore: uiStore, windowStore: windowStore)
             #if DEBUG
             if let socket = plan.testPort, let shell = self.shell {
                 self.startTestPort(
@@ -216,6 +216,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             await services.start(
                 loginItem: loginItem, effects: { [weak self] in self?.settingsEffect($0) })
         }
+    }
+
+    /// Brings the other copy of Bifrost on this data to the front and ends this one, before it has
+    /// opened a file. False when there's none.
+    private static func gaveWay(_ start: Shell.Start) -> Bool {
+        let copies = NSRunningApplication.runningApplications(
+            withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+        guard let pid = start.otherCopy(among: copies.map(\.processIdentifier)),
+            let other = copies.first(where: { $0.processIdentifier == pid })
+        else { return false }
+        NSApplication.shared.yieldActivation(to: other)
+        other.activate()
+        NSApplication.shared.terminate(nil)
+        return true
     }
 
     // MARK: - The window
@@ -341,7 +355,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
         if first {
             installMenu()
-            updates?.setAutomatic(settings.autoUpdate)
+            updates?.startAutomatic(settings.autoUpdate)
         }
     }
 
@@ -351,9 +365,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         switch effect {
         case .menu: installMenu()
         case .updates(let on): updates?.setAutomatic(on)
-        // settingsChanged(_:) gives the window the new scale with the rest of its look.
-        case .zoom: break
-        case .loginItem, .accountUsage, .reviews, .reviewsView, .reviewsPoll, .reviewsAutoFix: break
+        case .loginItem, .accountUsage: break
         }
     }
 
@@ -426,12 +438,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     /// Gives each View item of a mode its check mark, and makes an item grey when it cannot
     /// act: Check for Updates while the updater cannot start a check, the mode items and
-    /// Fullscreen while the window is closed, Close Panel while no panel shows, and the Zoom items
-    /// before the settings open. AppKit calls this function each time that the menu opens.
+    /// Fullscreen while the window is closed, Close Panel while no panel shows or a dialog
+    /// lies over them, and the Zoom items before the settings open. AppKit calls this function
+    /// each time that the menu opens.
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         let state = MenuState(
             mode: shell?.window.modes.mode ?? .window, windowOpen: shell?.window.isOpen ?? false,
-            layout: shell?.layout.layout, settingsOpen: services?.settings != nil,
+            layout: shell?.layout.layout, panelsHidden: shell?.panelsHidden ?? false,
+            settingsOpen: services?.settings != nil,
             canCheckForUpdates: updates?.canCheck ?? false, front: shell?.front ?? .main,
             isReviewOnly: services?.readsOnly ?? false)
         return MainMenu.validate(menuItem, state: state)

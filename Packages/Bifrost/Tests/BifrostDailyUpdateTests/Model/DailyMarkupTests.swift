@@ -16,15 +16,15 @@ struct DailyMarkupTests {
     @Test func boldShowsBoldAndCopiesAsTwoStars() {
         let markdown = "**Daily update**\nDone **one** and *two*\n\n**Next**"
         let text = DailyMarkup.attributed(markdown)
-        #expect(String(text.characters) == "Daily update\nDone one and *two*\n\nNext")
-        #expect(boldText(text) == ["Daily update", "one", "Next"])
-        #expect(DailyMarkup.markdown(text) == markdown)
+        expectEqual(String(text.characters), "Daily update\nDone one and *two*\n\nNext")
+        expectEqual(boldText(text), ["Daily update", "one", "Next"])
+        expectEqual(DailyMarkup.markdown(text), markdown)
     }
 
     @Test func aPairWithNothingBetweenIsPlainText() {
         let text = DailyMarkup.attributed("a **** b")
         #expect(boldText(text).isEmpty)
-        #expect(String(text.characters) == "a **** b")
+        expectEqual(String(text.characters), "a **** b")
     }
 
     @Test func aBoldPartDoesNotSpanALine() {
@@ -35,7 +35,7 @@ struct DailyMarkupTests {
     @Test func copyKeepsWhiteSpaceOutsideTheStars() {
         var text = AttributedString(" word ")
         text.inlinePresentationIntent = .stronglyEmphasized
-        #expect(DailyMarkup.markdown(text) == " **word** ")
+        expectEqual(DailyMarkup.markdown(text), " **word** ")
     }
 
     // Every word of a text, with the marks of Markdown or the tags gone.
@@ -91,8 +91,8 @@ struct DailyMarkupTests {
         ]
         for (markdown, html) in cases {
             let made = DailyMarkup.html(markdown)
-            #expect(made == "<meta charset=\"utf-8\">" + html)
-            #expect(words(html: made) == words(markdown))
+            expectEqual(made, "<meta charset=\"utf-8\">" + html)
+            expectEqual(words(html: made), words(markdown))
         }
     }
 
@@ -108,12 +108,12 @@ struct DailyMarkupTests {
         let line = "See (\(address)\(after) Then more"
         let html = DailyMarkup.html(line)
         #expect(html.contains("(<a href=\"\(address)\">\(address)</a>\(after) Then more"))
-        #expect(DailyMarkup.markdown(DailyMarkup.attributed(line)) == line)
-        #expect(words(html: html) == words(line))
+        expectEqual(DailyMarkup.markdown(DailyMarkup.attributed(line)), line)
+        expectEqual(words(html: html), words(line))
     }
 
     @Test func aWindowsLineEndGivesNoExtraEmptyLine() {
         let text = DailyMarkup.attributed("**One**\r\ntwo\r\n")
-        #expect(String(text.characters) == "One\ntwo\n")
+        expectEqual(String(text.characters), "One\ntwo\n")
     }
 }

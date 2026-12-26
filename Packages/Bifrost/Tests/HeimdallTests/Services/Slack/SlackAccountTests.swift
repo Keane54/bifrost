@@ -148,38 +148,38 @@ struct SlackAccountTests {
     @Test func aConnectOpensTheAuthorizeURLAndWaits() async throws {
         let bed = try await Bed()
         defer { bed.remove() }
-        #expect(bed.account.state == .notConnected(nil))
+        expectEqual(bed.account.state, .notConnected(nil))
         await bed.account.connect()
-        #expect(bed.account.state == .waiting)
+        expectEqual(bed.account.state, .waiting)
         let url = try #require(bed.browser.opened.first)
-        #expect(bed.browser.opened.count == 1)
+        expectEqual(bed.browser.opened.count, 1)
         #expect(url.host == "slack.com" && url.path == "/oauth/v2/authorize")
         #expect(url.absoluteString.contains("redirect_uri=bifrost-dev%3A%2F%2Fslack-auth"))
         #expect(bed.web.calls.isEmpty)
         #expect(await bed.clock.waitForSleepers(exactly: 1))
         // A second Connect while one waits starts nothing.
         await bed.account.connect()
-        #expect(bed.browser.opened.count == 1)
+        expectEqual(bed.browser.opened.count, 1)
     }
 
     @Test func aCallbackWithTheRightStateConnects() async throws {
         let bed = try await Bed()
         defer { bed.remove() }
         #expect(await bed.connect())
-        #expect(bed.account.state == .connected(bed.connection))
-        #expect(bed.storedPair == [SlackFixtures.access[0], SlackFixtures.refresh[0]])
-        #expect(bed.savedConnection == bed.connection)
-        #expect(bed.connects == 1)
+        expectEqual(bed.account.state, .connected(bed.connection))
+        expectEqual(bed.storedPair, [SlackFixtures.access[0], SlackFixtures.refresh[0]])
+        expectEqual(bed.savedConnection, bed.connection)
+        expectEqual(bed.connects, 1)
         // The exchange sent the code and the verifier with no token, then auth.test sent the new
         // access token.
         let calls = bed.web.calls
-        #expect(calls.map(\.method) == [.oauthAccess, .authTest])
-        #expect(calls[0].names == ["client_id", "code", "code_verifier", "redirect_uri"])
-        #expect(calls[0].args["code"] == "test-code-1")
-        #expect(calls[0].args["redirect_uri"] == "bifrost-dev://slack-auth")
+        expectEqual(calls.map(\.method), [.oauthAccess, .authTest])
+        expectEqual(calls[0].names, ["client_id", "code", "code_verifier", "redirect_uri"])
+        expectEqual(calls[0].args["code"], "test-code-1")
+        expectEqual(calls[0].args["redirect_uri"], "bifrost-dev://slack-auth")
         #expect(calls[0].token == nil)
-        #expect(calls[1].token == SlackFixtures.access[0])
-        #expect(bed.lines.values == ["Slack: connected to example-team."])
+        expectEqual(calls[1].token, SlackFixtures.access[0])
+        expectEqual(bed.lines.values, ["Slack: connected to example-team."])
         // The wait's timer has gone.
         #expect(await bed.clock.waitUntilNoSleepers())
     }
@@ -198,7 +198,7 @@ struct SlackAccountTests {
         let mode = try FileManager.default.attributesOfItem(
             atPath: SlackConnectionFile.url(in: bed.folder.url).path(percentEncoded: false)
         )[.posixPermissions] as? Int
-        #expect(mode == 0o600)
+        expectEqual(mode, 0o600)
     }
 
     // The real callback twice, or a callback with a guessed state, never makes a second
@@ -213,14 +213,14 @@ struct SlackAccountTests {
         #expect(!bed.account.handle(first))
         await waitUntil { bed.account.state != .waiting }
         #expect(!bed.account.handle(first))
-        #expect(bed.web.calls(.oauthAccess).count == 1)
-        #expect(bed.lines.values.filter { $0 == SlackAccount.ignoredLine }.count == 1)
+        expectEqual(bed.web.calls(.oauthAccess).count, 1)
+        expectEqual(bed.lines.values.filter { $0 == SlackAccount.ignoredLine }.count, 1)
         bed.clock.advance(by: .seconds(60))
         #expect(!bed.account.handle(first))
-        #expect(bed.lines.values.filter { $0 == SlackAccount.ignoredLine }.count == 2)
+        expectEqual(bed.lines.values.filter { $0 == SlackAccount.ignoredLine }.count, 2)
         // A URL at another scheme isn't Slack's sign-in at all, so it isn't logged.
         #expect(!bed.account.handle(URL(string: "https://slack.com/") ?? first))
-        #expect(bed.lines.values.filter { $0 == SlackAccount.ignoredLine }.count == 2)
+        expectEqual(bed.lines.values.filter { $0 == SlackAccount.ignoredLine }.count, 2)
     }
 
     @Test func aConnectTimesOutAfterTenMinutes() async throws {
@@ -230,7 +230,7 @@ struct SlackAccountTests {
         let late = bed.callback()
         #expect(await bed.clock.waitForSleepers(exactly: 1))
         bed.clock.advance(by: .seconds(599))
-        #expect(bed.account.state == .waiting)
+        expectEqual(bed.account.state, .waiting)
         bed.clock.advance(by: .seconds(1))
         await waitUntil { bed.account.state == .notConnected(.timedOut) }
         #expect(!bed.account.handle(late))
@@ -243,7 +243,7 @@ struct SlackAccountTests {
         await bed.account.connect()
         let late = bed.callback()
         bed.account.cancel()
-        #expect(bed.account.state == .notConnected(nil))
+        expectEqual(bed.account.state, .notConnected(nil))
         #expect(await bed.clock.waitUntilNoSleepers())
         #expect(!bed.account.handle(late))
         #expect(bed.web.calls.isEmpty)
@@ -260,13 +260,13 @@ struct SlackAccountTests {
         #expect(bed.account.handle(bed.callback()))
         #expect(await gate.waitUntilHolding(1))
         bed.account.cancel()
-        #expect(bed.account.state == .notConnected(nil))
+        expectEqual(bed.account.state, .notConnected(nil))
         gate.openAll()
         await waitUntil { bed.revoked.count == 2 }
-        #expect(bed.revoked == [SlackFixtures.refresh[0], SlackFixtures.access[0]])
-        #expect(bed.store.writes == 0)
+        expectEqual(bed.revoked, [SlackFixtures.refresh[0], SlackFixtures.access[0]])
+        expectEqual(bed.store.writes, 0)
         #expect(bed.savedConnection == nil)
-        #expect(bed.account.state == .notConnected(nil))
+        expectEqual(bed.account.state, .notConnected(nil))
     }
 
     @Test func aDeniedSignInSaysSo() async throws {
@@ -275,7 +275,7 @@ struct SlackAccountTests {
         await bed.account.connect()
         let denied = URL(string: "bifrost-dev://slack-auth?error=access_denied&state=\(bed.state)")
         #expect(bed.account.handle(try #require(denied)))
-        #expect(bed.account.state == .notConnected(.denied))
+        expectEqual(bed.account.state, .notConnected(.denied))
         #expect(bed.web.calls.isEmpty)
     }
 
@@ -284,7 +284,7 @@ struct SlackAccountTests {
         defer { bed.remove() }
         bed.browser.works = false
         await bed.account.connect()
-        #expect(bed.account.state == .notConnected(.slack("no_browser")))
+        expectEqual(bed.account.state, .notConnected(.slack("no_browser")))
         #expect(await bed.clock.waitUntilNoSleepers())
     }
 
@@ -300,13 +300,13 @@ struct SlackAccountTests {
             : SlackFixtures.grant(scope: "\(SlackFixtures.scopes),im:history")
         bed.web.answer(.oauthAccess, .body(grant))
         #expect(await bed.connect())
-        #expect(bed.account.state == .notConnected(.unexpectedScopes))
+        expectEqual(bed.account.state, .notConnected(.unexpectedScopes))
         let expected = [SlackFixtures.refresh[0], SlackFixtures.access[0]]
             + (bot ? [SlackFixtures.botToken] : [])
-        #expect(bed.revoked == expected)
+        expectEqual(bed.revoked, expected)
         #expect(bed.web.calls(.authRevoke).allSatisfy { $0.names.isEmpty })
         #expect(bed.web.calls(.authTest).isEmpty)
-        #expect(bed.store.writes == 0)
+        expectEqual(bed.store.writes, 0)
         #expect(bed.savedConnection == nil)
         #expect(bed.account.secrets().isEmpty)
     }
@@ -316,11 +316,11 @@ struct SlackAccountTests {
         defer { bed.remove() }
         bed.store.failNextWrite()
         #expect(await bed.connect())
-        #expect(bed.account.state == .notConnected(.keychain))
-        #expect(bed.revoked == [SlackFixtures.refresh[0], SlackFixtures.access[0]])
+        expectEqual(bed.account.state, .notConnected(.keychain))
+        expectEqual(bed.revoked, [SlackFixtures.refresh[0], SlackFixtures.access[0]])
         #expect(bed.store.stored == nil)
         #expect(bed.savedConnection == nil)
-        #expect(bed.connects == 0)
+        expectEqual(bed.connects, 0)
     }
 
     @Test func aFailedExchangeSaysWhy() async throws {
@@ -328,12 +328,13 @@ struct SlackAccountTests {
         defer { bed.remove() }
         bed.web.answer(.oauthAccess, .offline, .body(SlackFixtures.error("invalid_code")))
         #expect(await bed.connect())
-        #expect(bed.account.state == .notConnected(.offline))
+        expectEqual(bed.account.state, .notConnected(.offline))
         #expect(await bed.connect())
-        #expect(bed.account.state == .notConnected(.slack("invalid_code")))
+        expectEqual(bed.account.state, .notConnected(.slack("invalid_code")))
         #expect(bed.web.calls(.authRevoke).isEmpty)
-        #expect(
-            bed.lines.values == [
+        expectEqual(
+            bed.lines.values,
+            [
                 "Bifrost couldn't reach Slack.",
                 "Slack's answer was invalid_code.",
             ])
@@ -344,18 +345,18 @@ struct SlackAccountTests {
     @Test func theKeychainIsntReadUntilATokenIsNeeded() async throws {
         let bed = try await Bed(storedPair: 0)
         defer { bed.remove() }
-        #expect(bed.account.state == .connected(bed.connection))
-        #expect(bed.store.reads == 0)
+        expectEqual(bed.account.state, .connected(bed.connection))
+        expectEqual(bed.store.reads, 0)
         #expect(bed.account.secrets().isEmpty)
-        #expect(try await bed.account.token().get() == SlackFixtures.access[0])
-        #expect(try await bed.account.token().get() == SlackFixtures.access[0])
-        #expect(bed.store.reads == 1)
+        try await expectEqual(bed.account.token().get(), SlackFixtures.access[0])
+        try await expectEqual(bed.account.token().get(), SlackFixtures.access[0])
+        expectEqual(bed.store.reads, 1)
         #expect(bed.web.calls.isEmpty)
         // A Bifrost with no connection never reads it at all.
         let empty = try await Bed()
         defer { empty.remove() }
-        #expect(await empty.account.token() == .failure(.notConnected))
-        #expect(empty.store.reads == 0)
+        await expectEqual(empty.account.token(), .failure(.notConnected))
+        expectEqual(empty.store.reads, 0)
     }
 
     // Two calls when the access token has 5 minutes left make one refresh, and both get the new
@@ -372,13 +373,13 @@ struct SlackAccountTests {
         let second = Task.detached { await source.token() }
         #expect(await gate.waitUntilHolding(1))
         gate.openAll()
-        #expect(try await ended(first).get() == SlackFixtures.access[1])
-        #expect(try await ended(second).get() == SlackFixtures.access[1])
+        try await expectEqual(ended(first).get(), SlackFixtures.access[1])
+        try await expectEqual(ended(second).get(), SlackFixtures.access[1])
         let refreshes = bed.web.calls(.oauthAccess)
-        #expect(refreshes.count == 1)
-        #expect(refreshes.first?.names == ["grant_type", "refresh_token", "client_id"])
-        #expect(refreshes.first?.args["client_id"] == SlackApp.bifrost.clientID)
-        #expect(refreshes.first?.args["refresh_token"] == SlackFixtures.refresh[0])
+        expectEqual(refreshes.count, 1)
+        expectEqual(refreshes.first?.names, ["grant_type", "refresh_token", "client_id"])
+        expectEqual(refreshes.first?.args["client_id"], SlackApp.bifrost.clientID)
+        expectEqual(refreshes.first?.args["refresh_token"], SlackFixtures.refresh[0])
         #expect(refreshes.first?.token == nil)
     }
 
@@ -395,15 +396,15 @@ struct SlackAccountTests {
         // While the keychain writes, the new pair isn't in use anywhere yet.
         #expect(await gate.waitUntilHolding(1))
         #expect(!bed.account.secrets().contains(SlackFixtures.access[1]))
-        #expect(bed.storedPair == [SlackFixtures.access[0], SlackFixtures.refresh[0]])
+        expectEqual(bed.storedPair, [SlackFixtures.access[0], SlackFixtures.refresh[0]])
         gate.openAll()
         let token = try await ended(call).get()
-        #expect(token == SlackFixtures.access[1])
-        #expect(bed.storedPair == [token, SlackFixtures.refresh[1]])
-        #expect(bed.store.writes == 1)
+        expectEqual(token, SlackFixtures.access[1])
+        expectEqual(bed.storedPair, [token, SlackFixtures.refresh[1]])
+        expectEqual(bed.store.writes, 1)
         // The next call has the new token with hours left, so it doesn't refresh.
-        #expect(try await bed.account.token().get() == token)
-        #expect(bed.web.calls(.oauthAccess).count == 1)
+        try await expectEqual(bed.account.token().get(), token)
+        expectEqual(bed.web.calls(.oauthAccess).count, 1)
     }
 
     // A new pair the keychain won't take would be out of reach after a quit, so it's revoked,
@@ -412,20 +413,69 @@ struct SlackAccountTests {
         let bed = try await Bed(storedPair: 0, expiresIn: 200)
         defer { bed.remove() }
         bed.web.answer(.oauthAccess, .body(SlackFixtures.refreshed(1)))
-        bed.store.failNextWrite()
-        #expect(await bed.account.token() == .failure(.needsConnect))
+        bed.store.failNextWrite(with: .refused(-34018))
+        await expectEqual(bed.account.token(), .failure(.needsConnect))
         // The old pair goes too, as a spent refresh token can work once more (Task 5 review,
         // Minor 8).
-        #expect(
-            bed.revoked == [
+        expectEqual(
+            bed.revoked,
+            [
                 SlackFixtures.refresh[1], SlackFixtures.access[1], SlackFixtures.refresh[0],
                 SlackFixtures.access[0],
             ])
-        #expect(bed.account.state == .needsConnect(bed.connection))
+        expectEqual(bed.account.state, .needsConnect(bed.connection))
         #expect(bed.store.stored == nil)
         #expect(bed.savedConnection == nil)
         #expect(bed.account.secrets().isEmpty)
-        #expect(bed.lines.values == [SlackAccount.unsavedLine])
+        expectEqual(bed.lines.values, [SlackAccount.unsavedLine])
+    }
+
+    // Slack spends a refresh token as it gives the new pair, so a keychain that's locked, as it can
+    // be while the screen is, is found out first. The old pair stays, the access token goes on for
+    // the minutes it has left, and the refresh works once the keychain opens.
+    @Test func aLockedKeychainKeepsTheRefreshToken() async throws {
+        let bed = try await Bed(storedPair: 0, expiresIn: 400)
+        defer { bed.remove() }
+        let connected = bed.account.state
+        try await expectEqual(bed.account.token().get(), SlackFixtures.access[0])
+        bed.now.advance(200)
+        bed.store.failNextRead()
+        try await expectEqual(bed.account.token().get(), SlackFixtures.access[0])
+        bed.now.advance(200)
+        bed.store.failNextRead()
+        await expectEqual(bed.account.token(), .failure(.keychain(.locked)))
+        #expect(bed.web.calls.isEmpty)
+        expectEqual(bed.account.state, connected)
+        bed.web.answer(.oauthAccess, .body(SlackFixtures.refreshed(1)))
+        try await expectEqual(bed.account.token().get(), SlackFixtures.access[1])
+        expectEqual(bed.storedPair, [SlackFixtures.access[1], SlackFixtures.refresh[1]])
+    }
+
+    // A keychain that locks between the check and the save doesn't lose the new pair either: it's
+    // used from memory and saved at the next token. One that then won't take it for good signs out,
+    // as before, with the pair revoked.
+    @Test(arguments: [false, true])
+    func aPairTheLockedKeychainMissedIsSavedLater(refused: Bool) async throws {
+        let bed = try await Bed(storedPair: 0, expiresIn: 200)
+        defer { bed.remove() }
+        bed.web.answer(.oauthAccess, .body(SlackFixtures.refreshed(1)))
+        bed.store.failNextWrite()
+        try await expectEqual(bed.account.token().get(), SlackFixtures.access[1])
+        expectEqual(bed.storedPair, [SlackFixtures.access[0], SlackFixtures.refresh[0]])
+        #expect(bed.revoked.isEmpty)
+        if refused {
+            bed.store.failNextWrite(with: .refused(-34018))
+            await expectEqual(bed.account.token(), .failure(.needsConnect))
+            expectEqual(bed.revoked, [SlackFixtures.refresh[1], SlackFixtures.access[1]])
+            #expect(bed.store.stored == nil)
+        } else {
+            try await expectEqual(bed.account.token().get(), SlackFixtures.access[1])
+            expectEqual(bed.storedPair, [SlackFixtures.access[1], SlackFixtures.refresh[1]])
+            // It's saved once, and then the pair in memory is all a token needs.
+            _ = await bed.account.token()
+            expectEqual(bed.store.writes, 2)
+        }
+        expectEqual(bed.web.calls(.oauthAccess).count, 1)
     }
 
     // A keychain item for another workspace, or one that won't read as a whole, can't be used,
@@ -449,26 +499,29 @@ struct SlackAccountTests {
             openInBrowser: { _ in true }, clock: bed.clock, now: { bed.now.date },
             log: { bed.lines.record($0) }, records: .reasons(bed.lines))
         await account.waitForOpen()
-        #expect(await account.token() == .failure(.needsConnect))
-        #expect(bed.revoked == [SlackFixtures.refresh[0], SlackFixtures.access[0]])
+        await expectEqual(account.token(), .failure(.needsConnect))
+        expectEqual(bed.revoked, [SlackFixtures.refresh[0], SlackFixtures.access[0]])
         #expect(store.stored == nil)
-        #expect(account.state == .needsConnect(bed.connection))
+        expectEqual(account.state, .needsConnect(bed.connection))
     }
 
-    @Test(arguments: ["invalid_refresh_token", "token_revoked", "token_expired", "invalid_auth"])
+    @Test(arguments: [
+        "invalid_refresh_token", "token_revoked", "token_expired", "invalid_auth",
+        "invalid_client_id",
+    ])
     func aRefusedRefreshAsksToConnectAgain(code: String) async throws {
         let bed = try await Bed(storedPair: 0, expiresIn: 200)
         defer { bed.remove() }
         bed.web.answer(.oauthAccess, .body(SlackFixtures.error(code)))
-        #expect(await bed.account.token() == .failure(.needsConnect))
-        #expect(bed.account.state == .needsConnect(bed.connection))
+        await expectEqual(bed.account.token(), .failure(.needsConnect))
+        expectEqual(bed.account.state, .needsConnect(bed.connection))
         #expect(bed.store.stored == nil)
-        #expect(bed.store.deletes == 1)
+        expectEqual(bed.store.deletes, 1)
         #expect(bed.savedConnection == nil)
         #expect(bed.account.secrets().isEmpty)
-        #expect(bed.lines.values == [SlackAccount.expiredLine])
-        #expect(await bed.account.token() == .failure(.needsConnect))
-        #expect(bed.web.calls(.oauthAccess).count == 1)
+        expectEqual(bed.lines.values, [SlackAccount.expiredLine])
+        await expectEqual(bed.account.token(), .failure(.needsConnect))
+        expectEqual(bed.web.calls(.oauthAccess).count, 1)
     }
 
     // Task 5 review, Minor 7: a refresh already under way that saves a new pair while the reader
@@ -489,16 +542,17 @@ struct SlackAccountTests {
         let disconnect = Task { await bed.account.disconnect() }
         #expect(await forgetting.waitUntilHolding(1))
         refreshing.openAll()
-        #expect(await ended(token) == .success(SlackFixtures.access[1]))
+        await expectEqual(ended(token), .success(SlackFixtures.access[1]))
         forgetting.openAll()
         await ended(disconnect)
-        #expect(
-            bed.revoked == [
+        expectEqual(
+            bed.revoked,
+            [
                 SlackFixtures.refresh[1], SlackFixtures.access[1], SlackFixtures.refresh[0],
                 SlackFixtures.access[0],
             ])
         #expect(bed.store.stored == nil)
-        #expect(bed.account.state == .notConnected(nil))
+        expectEqual(bed.account.state, .notConnected(nil))
     }
 
     // Task 5 review, Minor 7: a Disconnect while a sign-out has the reader forget leaves Slack
@@ -517,13 +571,13 @@ struct SlackAccountTests {
         let token = Task { await bed.account.token() }
         #expect(await gate.waitUntilHolding(1))
         await bed.account.disconnect()
-        #expect(bed.account.state == .notConnected(nil))
+        expectEqual(bed.account.state, .notConnected(nil))
         gate.openAll()
-        #expect(await ended(token) == .failure(.needsConnect))
-        #expect(bed.account.state == .notConnected(nil))
+        await expectEqual(ended(token), .failure(.needsConnect))
+        expectEqual(bed.account.state, .notConnected(nil))
         #expect(bed.savedConnection == nil)
         #expect(bed.store.stored == nil)
-        #expect(forgets.values.count == 2)
+        expectEqual(forgets.values.count, 2)
     }
 
     // A refresh that fails for now keeps the pair, and the access token still has a few minutes.
@@ -532,16 +586,17 @@ struct SlackAccountTests {
         defer { bed.remove() }
         bed.web.answer(
             .oauthAccess, .rateLimited(.seconds(30)), .body(SlackFixtures.error("internal_error")))
-        #expect(try await bed.account.token().get() == SlackFixtures.access[0])
-        #expect(try await bed.account.token().get() == SlackFixtures.access[0])
-        #expect(bed.account.state == .connected(bed.connection))
-        #expect(bed.store.deletes == 0)
+        try await expectEqual(bed.account.token().get(), SlackFixtures.access[0])
+        try await expectEqual(bed.account.token().get(), SlackFixtures.access[0])
+        expectEqual(bed.account.state, .connected(bed.connection))
+        expectEqual(bed.store.deletes, 0)
         // Once it has run out, there's nothing to hand out until a refresh works.
         bed.now.advance(300)
         bed.web.answer(.oauthAccess, .offline)
-        #expect(await bed.account.token() == .failure(.offline))
-        #expect(
-            bed.lines.values == [
+        await expectEqual(bed.account.token(), .failure(.offline))
+        expectEqual(
+            bed.lines.values,
+            [
                 "Slack's answer was ratelimited.",
                 "Slack's answer was internal_error.",
                 "Bifrost couldn't reach Slack.",
@@ -557,8 +612,8 @@ struct SlackAccountTests {
         let old = try await bed.account.token().get()
         await bed.account.tokenFailed(old)
         await bed.account.tokenFailed(old)
-        #expect(bed.web.calls(.oauthAccess).count == 1)
-        #expect(try await bed.account.token().get() == SlackFixtures.access[1])
+        expectEqual(bed.web.calls(.oauthAccess).count, 1)
+        try await expectEqual(bed.account.token().get(), SlackFixtures.access[1])
     }
 
     // Disconnect revokes the refresh token and then the access token, each as the bearer, then
@@ -568,14 +623,14 @@ struct SlackAccountTests {
         defer { bed.remove() }
         #expect(await bed.connect())
         await bed.account.disconnect()
-        #expect(bed.revoked == [SlackFixtures.refresh[0], SlackFixtures.access[0]])
+        expectEqual(bed.revoked, [SlackFixtures.refresh[0], SlackFixtures.access[0]])
         #expect(bed.web.calls(.authRevoke).allSatisfy { $0.names.isEmpty })
         #expect(bed.store.stored == nil)
         #expect(bed.savedConnection == nil)
         #expect(bed.fileText.contains(#""connection" : null"#))
-        #expect(bed.account.state == .notConnected(nil))
-        #expect(bed.lines.values.last == SlackAccount.disconnectedLine)
-        #expect(await bed.account.token() == .failure(.notConnected))
+        expectEqual(bed.account.state, .notConnected(nil))
+        expectEqual(bed.lines.values.last, SlackAccount.disconnectedLine)
+        await expectEqual(bed.account.token(), .failure(.notConnected))
     }
 
     // A Disconnect before any token was needed reads the pair to revoke it.
@@ -583,7 +638,7 @@ struct SlackAccountTests {
         let bed = try await Bed(storedPair: 0)
         defer { bed.remove() }
         await bed.account.disconnect()
-        #expect(bed.revoked == [SlackFixtures.refresh[0], SlackFixtures.access[0]])
+        expectEqual(bed.revoked, [SlackFixtures.refresh[0], SlackFixtures.access[0]])
         #expect(bed.store.stored == nil)
         #expect(bed.savedConnection == nil)
     }
@@ -597,17 +652,17 @@ struct SlackAccountTests {
         bed.store.failNextRead()
         await bed.account.disconnect()
         #expect(bed.revoked.isEmpty)
-        #expect(bed.account.state == .connected(bed.connection))
+        expectEqual(bed.account.state, .connected(bed.connection))
         #expect(bed.account.disconnectFailed)
-        #expect(bed.savedConnection == bed.connection)
-        #expect(bed.storedPair == [SlackFixtures.access[0], SlackFixtures.refresh[0]])
-        #expect(bed.store.deletes == 0)
-        #expect(bed.lines.values == [SlackAccount.keychainClosedLine])
+        expectEqual(bed.savedConnection, bed.connection)
+        expectEqual(bed.storedPair, [SlackFixtures.access[0], SlackFixtures.refresh[0]])
+        expectEqual(bed.store.deletes, 0)
+        expectEqual(bed.lines.values, [SlackAccount.keychainClosedLine])
 
         await bed.account.disconnect()
-        #expect(bed.revoked == [SlackFixtures.refresh[0], SlackFixtures.access[0]])
+        expectEqual(bed.revoked, [SlackFixtures.refresh[0], SlackFixtures.access[0]])
         #expect(!bed.account.disconnectFailed)
-        #expect(bed.account.state == .notConnected(nil))
+        expectEqual(bed.account.state, .notConnected(nil))
         #expect(bed.store.stored == nil)
         #expect(bed.savedConnection == nil)
     }
@@ -619,12 +674,13 @@ struct SlackAccountTests {
         #expect(await bed.connect())
         bed.web.answer(.authRevoke, .offline, .body(SlackFixtures.error("invalid_auth")))
         await bed.account.disconnect()
-        #expect(bed.revoked == [SlackFixtures.refresh[0], SlackFixtures.access[0]])
+        expectEqual(bed.revoked, [SlackFixtures.refresh[0], SlackFixtures.access[0]])
         #expect(bed.store.stored == nil)
         #expect(bed.savedConnection == nil)
-        #expect(bed.account.state == .notConnected(nil))
-        #expect(
-            bed.lines.values.suffix(3) == [
+        expectEqual(bed.account.state, .notConnected(nil))
+        expectEqual(
+            bed.lines.values.suffix(3),
+            [
                 "Bifrost couldn't reach Slack.", "Slack's answer was invalid_auth.",
                 SlackAccount.disconnectedLine,
             ])
@@ -642,15 +698,16 @@ struct SlackAccountTests {
         #expect(await gate.waitUntilHolding(1))
         await bed.account.disconnect()
         gate.openAll()
-        #expect(await ended(call) == .failure(.notConnected))
-        #expect(
-            bed.revoked == [
+        await expectEqual(ended(call), .failure(.notConnected))
+        expectEqual(
+            bed.revoked,
+            [
                 SlackFixtures.refresh[0], SlackFixtures.access[0], SlackFixtures.refresh[1],
                 SlackFixtures.access[1],
             ])
         #expect(bed.store.stored == nil)
         #expect(bed.account.secrets().isEmpty)
-        #expect(bed.account.state == .notConnected(nil))
+        expectEqual(bed.account.state, .notConnected(nil))
     }
 
     @Test func secretsHoldBothTokensWhileConnected() async throws {
@@ -658,11 +715,13 @@ struct SlackAccountTests {
         defer { bed.remove() }
         #expect(bed.account.secrets().isEmpty)
         #expect(await bed.connect())
-        #expect(Set(bed.account.secrets()) == [SlackFixtures.access[0], SlackFixtures.refresh[0]])
+        expectEqual(
+            Set(bed.account.secrets()), [SlackFixtures.access[0], SlackFixtures.refresh[0]])
         bed.now.advance(pairExpiry)
         bed.web.answer(.oauthAccess, .body(SlackFixtures.refreshed(1)))
         _ = await bed.account.token()
-        #expect(Set(bed.account.secrets()) == [SlackFixtures.access[1], SlackFixtures.refresh[1]])
+        expectEqual(
+            Set(bed.account.secrets()), [SlackFixtures.access[1], SlackFixtures.refresh[1]])
         await bed.account.disconnect()
         #expect(bed.account.secrets().isEmpty)
     }
@@ -681,26 +740,26 @@ struct SlackAccountTests {
         _ = await bed.account.token()
         bed.now.advance(pairExpiry)
         bed.web.answer(.oauthAccess, .body(SlackFixtures.refreshed(2)))
-        bed.store.failNextWrite()
-        #expect(await bed.account.token() == .failure(.needsConnect))
+        bed.store.failNextWrite(with: .refused(-34018))
+        await expectEqual(bed.account.token(), .failure(.needsConnect))
         bed.web.answer(.oauthAccess, .body(SlackFixtures.grant(3)))
         #expect(await bed.connect(code: "test-code-2"))
         states.append(bed.state)
         bed.now.advance(pairExpiry)
         bed.web.answer(.oauthAccess, .body(SlackFixtures.error("invalid_refresh_token")))
-        #expect(await bed.account.token() == .failure(.needsConnect))
+        await expectEqual(bed.account.token(), .failure(.needsConnect))
         #expect(await bed.connect(code: "test-code-3"))
         states.append(bed.state)
         bed.web.answer(.authRevoke, .body(SlackFixtures.error("invalid_auth")))
         await bed.account.disconnect()
-        #expect(bed.account.state == .notConnected(nil))
+        expectEqual(bed.account.state, .notConnected(nil))
         let verifiers = bed.web.calls.compactMap { $0.args["code_verifier"] }
-        #expect(verifiers.count == 3)
+        expectEqual(verifiers.count, 3)
         let secrets =
             SlackFixtures.access + SlackFixtures.refresh + verifiers + states
             + ["test-code-1", "test-code-2", "test-code-3"]
         let lines = bed.lines.values
-        #expect(lines.count == 7)
+        expectEqual(lines.count, 7)
         for line in lines {
             for secret in secrets {
                 #expect(!line.contains(secret), "\(line)")
@@ -720,12 +779,12 @@ struct SlackAccountTests {
         try FileManager.default.createDirectory(
             at: SlackConnectionFile.url(in: bed.folder.url), withIntermediateDirectories: false)
         #expect(await bed.connect())
-        #expect(bed.account.state == .notConnected(.keychain))
-        #expect(bed.revoked == [SlackFixtures.refresh[0], SlackFixtures.access[0]])
-        #expect(bed.store.writes == 1)
+        expectEqual(bed.account.state, .notConnected(.keychain))
+        expectEqual(bed.revoked, [SlackFixtures.refresh[0], SlackFixtures.access[0]])
+        expectEqual(bed.store.writes, 1)
         #expect(bed.store.stored == nil)
         #expect(bed.account.secrets().isEmpty)
-        #expect(bed.connects == 0)
+        expectEqual(bed.connects, 0)
         #expect(bed.lines.values.allSatisfy { !$0.hasPrefix("Slack: connected") })
     }
 
@@ -744,12 +803,12 @@ struct SlackAccountTests {
                 .replacingOccurrences(of: team, with: #""team":null"#)
         bed.web.answer(.oauthAccess, .body(Data(answer.utf8)))
         #expect(await bed.connect())
-        #expect(bed.account.state == .notConnected(.slack("bad_answer")))
+        expectEqual(bed.account.state, .notConnected(.slack("bad_answer")))
         let expected =
             botOnly ? [SlackFixtures.botToken] : [SlackFixtures.refresh[0], SlackFixtures.access[0]]
-        #expect(bed.revoked == expected)
+        expectEqual(bed.revoked, expected)
         #expect(bed.web.calls(.authTest).isEmpty)
-        #expect(bed.store.writes == 0)
+        expectEqual(bed.store.writes, 0)
         #expect(bed.savedConnection == nil)
     }
 
@@ -760,10 +819,10 @@ struct SlackAccountTests {
         defer { bed.remove() }
         let wider = SlackFixtures.refreshed(1, scope: "identify,\(SlackFixtures.scopes),im:history")
         bed.web.answer(.oauthAccess, .body(wider))
-        #expect(try await bed.account.token().get() == SlackFixtures.access[0])
-        #expect(bed.revoked == [SlackFixtures.refresh[1], SlackFixtures.access[1]])
-        #expect(bed.storedPair == [SlackFixtures.access[0], SlackFixtures.refresh[0]])
-        #expect(bed.lines.values == ["Slack's answer was bad_answer."])
+        try await expectEqual(bed.account.token().get(), SlackFixtures.access[0])
+        expectEqual(bed.revoked, [SlackFixtures.refresh[1], SlackFixtures.access[1]])
+        expectEqual(bed.storedPair, [SlackFixtures.access[0], SlackFixtures.refresh[0]])
+        expectEqual(bed.lines.values, ["Slack's answer was bad_answer."])
     }
 
     // A grant belongs to the app that made it, so a refresh names the connection's client ID,
@@ -771,10 +830,10 @@ struct SlackAccountTests {
     @Test func aRefreshNamesTheConnectionsApp() async throws {
         let bed = try await Bed(storedPair: 0, expiresIn: 200, clientID: "1234.5678")
         defer { bed.remove() }
-        #expect(bed.account.app == .bifrost)
+        expectEqual(bed.account.app, .bifrost)
         bed.web.answer(.oauthAccess, .body(SlackFixtures.refreshed(1)))
-        #expect(try await bed.account.token().get() == SlackFixtures.access[1])
-        #expect(bed.web.calls(.oauthAccess).map { $0.args["client_id"] } == ["1234.5678"])
+        try await expectEqual(bed.account.token().get(), SlackFixtures.access[1])
+        expectEqual(bed.web.calls(.oauthAccess).map { $0.args["client_id"] }, ["1234.5678"])
     }
 
     // A first token() that's already reading the keychain when Disconnect reads it too can
@@ -792,16 +851,17 @@ struct SlackAccountTests {
         let off = Task { await bed.account.disconnect() }
         #expect(await gate.waitUntilHolding(2))
         gate.open()
-        #expect(try await ended(call).get() == SlackFixtures.access[1])
+        try await expectEqual(ended(call).get(), SlackFixtures.access[1])
         gate.open()
         await ended(off)
-        #expect(
-            bed.revoked == [
+        expectEqual(
+            bed.revoked,
+            [
                 SlackFixtures.refresh[1], SlackFixtures.access[1], SlackFixtures.refresh[0],
                 SlackFixtures.access[0],
             ])
         #expect(bed.store.stored == nil)
-        #expect(bed.account.state == .notConnected(nil))
+        expectEqual(bed.account.state, .notConnected(nil))
     }
 
     // A callback that comes after the 10 minutes but before the timer's task has run is still
@@ -814,9 +874,113 @@ struct SlackAccountTests {
         #expect(await bed.clock.waitForSleepers(exactly: 1))
         bed.clock.advance(by: .seconds(601))
         #expect(!bed.account.handle(late))
-        #expect(bed.lines.values == [SlackAccount.ignoredLine])
+        expectEqual(bed.lines.values, [SlackAccount.ignoredLine])
         await waitUntil { bed.account.state == .notConnected(.timedOut) }
         #expect(bed.web.calls.isEmpty)
+    }
+
+    // slack.json remembers the sign-out, so Settings still says so after a restart, until the user
+    // connects again or disconnects.
+    @Test(arguments: [false, true])
+    func aSignOutIsRememberedAfterARestart(connects: Bool) async throws {
+        let bed = try await Bed(storedPair: 0, expiresIn: 200)
+        defer { bed.remove() }
+        bed.web.answer(.oauthAccess, .body(SlackFixtures.error("invalid_refresh_token")))
+        await expectEqual(bed.account.token(), .failure(.needsConnect))
+        let later = await relaunched(bed)
+        expectEqual(later.state, .needsConnect(bed.connection))
+        await expectEqual(later.token(), .failure(.needsConnect))
+        if connects {
+            #expect(await bed.connect())
+        } else {
+            await later.disconnect()
+        }
+        await expectEqual(
+            relaunched(bed).state, connects ? .connected(bed.connection) : .notConnected(nil))
+    }
+
+    // slack.json says a Disconnect is under way before the first revoke, so a quit meanwhile leaves
+    // the next start not connected, and it revokes and forgets what the last one didn't get to.
+    @Test func aDisconnectAQuitCutShortIsFinishedAtTheNextStart() async throws {
+        let bed = try await Bed(storedPair: 0)
+        defer { bed.remove() }
+        let gate = TestGate()
+        defer { gate.openAll() }
+        bed.web.hold(.authRevoke, at: gate)
+        let off = Task { await bed.account.disconnect() }
+        #expect(await gate.waitUntilHolding(1))
+        let web = FakeSlackWeb()
+        let later = await relaunched(bed, web: web)
+        expectEqual(later.state, .notConnected(nil))
+        await expectEqual(later.token(), .failure(.notConnected))
+        await later.disconnect()
+        expectEqual(
+            web.calls(.authRevoke).map(\.token),
+            [SlackFixtures.refresh[0], SlackFixtures.access[0]])
+        #expect(bed.store.stored == nil)
+        #expect(!bed.fileText.contains("disconnecting"))
+        #expect(bed.savedConnection == nil)
+        gate.openAll()
+        await ended(off)
+    }
+
+    // When the keychain won't open to finish it, a new sign-in would leave the old pair live with
+    // nothing to revoke it, so Connect tries again first and says what stopped it.
+    @Test func aConnectWaitsForTheDisconnectAQuitCutShort() async throws {
+        let bed = try await Bed(storedPair: 0)
+        defer { bed.remove() }
+        var file = SlackConnectionFile(connection: bed.connection)
+        file.disconnecting = true
+        try JSONFile.write(JSONFile.encode(file), to: SlackConnectionFile.url(in: bed.folder.url))
+        bed.store.failNextRead()
+        let later = await relaunched(bed)
+        await waitUntil { !later.disconnecting }
+        #expect(bed.store.stored != nil)
+        bed.store.failNextRead()
+        await later.connect()
+        expectEqual(later.state, .notConnected(.keychain))
+        await later.connect()
+        expectEqual(later.state, .waiting)
+        expectEqual(bed.revoked, [SlackFixtures.refresh[0], SlackFixtures.access[0]])
+        #expect(bed.store.stored == nil)
+    }
+
+    // A Disconnect can wait on Slack, and Settings has its buttons off meanwhile. A change of app
+    // that comes in the middle waits for it and then goes through.
+    @Test func aChangeOfAppWaitsForTheDisconnectUnderWay() async throws {
+        let bed = try await Bed(storedPair: 0)
+        defer { bed.remove() }
+        let own = try #require(SlackApp.own(ownID))
+        let gate = TestGate()
+        defer { gate.openAll() }
+        bed.web.hold(.authRevoke, at: gate)
+        #expect(!bed.account.disconnecting)
+        let off = Task { await bed.account.disconnect() }
+        #expect(await gate.waitUntilHolding(1))
+        #expect(bed.account.disconnecting)
+        let change = Task { await bed.account.useApp(own) }
+        gate.openAll()
+        await ended(off)
+        await ended(change)
+        #expect(!bed.account.disconnecting)
+        expectEqual(bed.account.app, own)
+        #expect(bed.fileText.contains(ownID))
+        expectEqual(bed.revoked.count, 2)
+    }
+
+    // The user's own app with token rotation off gives a token that never runs out and nothing to
+    // renew, so the sign-in says that rather than that Bifrost can't read the answer.
+    @Test func anAppWithoutTokenRotationSaysSo() async throws {
+        let bed = try await Bed()
+        defer { bed.remove() }
+        let answer = String(decoding: SlackFixtures.grant(), as: UTF8.self)
+            .replacing(#""refresh_token":"\#(SlackFixtures.refresh[0])","expires_in":43199"#,
+                with: #""enterprise_user":null"#)
+        bed.web.answer(.oauthAccess, .body(Data(answer.utf8)))
+        #expect(await bed.connect())
+        expectEqual(bed.account.state, .notConnected(.noRotation))
+        expectEqual(bed.revoked, [SlackFixtures.access[0]])
+        #expect(bed.savedConnection == nil)
     }
 
     // Disconnect after Slack signed Bifrost out has nothing to revoke, and takes the group back
@@ -825,12 +989,12 @@ struct SlackAccountTests {
         let bed = try await Bed(storedPair: 0, expiresIn: 200)
         defer { bed.remove() }
         bed.web.answer(.oauthAccess, .body(SlackFixtures.error("invalid_refresh_token")))
-        #expect(await bed.account.token() == .failure(.needsConnect))
+        await expectEqual(bed.account.token(), .failure(.needsConnect))
         await bed.account.disconnect()
-        #expect(bed.account.state == .notConnected(nil))
+        expectEqual(bed.account.state, .notConnected(nil))
         #expect(bed.revoked.isEmpty)
         #expect(bed.store.stored == nil)
-        #expect(bed.lines.values.last == SlackAccount.disconnectedLine)
+        expectEqual(bed.lines.values.last, SlackAccount.disconnectedLine)
     }
 
     // Disconnect while the code is being swapped ends the sign-in, and the tokens the exchange
@@ -845,13 +1009,13 @@ struct SlackAccountTests {
         #expect(bed.account.handle(bed.callback()))
         #expect(await gate.waitUntilHolding(1))
         await bed.account.disconnect()
-        #expect(bed.account.state == .notConnected(nil))
+        expectEqual(bed.account.state, .notConnected(nil))
         gate.openAll()
         await waitUntil { bed.revoked.count == 2 }
-        #expect(bed.revoked == [SlackFixtures.refresh[0], SlackFixtures.access[0]])
-        #expect(bed.store.writes == 0)
+        expectEqual(bed.revoked, [SlackFixtures.refresh[0], SlackFixtures.access[0]])
+        expectEqual(bed.store.writes, 0)
         #expect(bed.savedConnection == nil)
-        #expect(bed.account.state == .notConnected(nil))
+        expectEqual(bed.account.state, .notConnected(nil))
     }
 
     // A Cancel while the keychain writes lets the write and slack.json finish, then undoes both,
@@ -868,14 +1032,14 @@ struct SlackAccountTests {
         bed.account.cancel()
         gate.openAll()
         await waitUntil { bed.revoked.count == 2 }
-        #expect(bed.revoked == [SlackFixtures.refresh[0], SlackFixtures.access[0]])
+        expectEqual(bed.revoked, [SlackFixtures.refresh[0], SlackFixtures.access[0]])
         // slack.json was written with the workspace before the Cancel was seen, and goes last.
         await waitUntil { bed.store.deletes == 1 && bed.savedConnection == nil }
-        #expect(bed.store.writes == 1)
+        expectEqual(bed.store.writes, 1)
         #expect(bed.store.stored == nil)
         #expect(bed.savedConnection == nil)
-        #expect(bed.account.state == .notConnected(nil))
-        #expect(bed.connects == 0)
+        expectEqual(bed.account.state, .notConnected(nil))
+        expectEqual(bed.connects, 0)
     }
 
     // A refused refresh that lands after a Disconnect and a new connect belongs to the old
@@ -894,11 +1058,11 @@ struct SlackAccountTests {
         #expect(bed.account.handle(bed.callback()))
         #expect(await gate.waitUntilHolding(2))
         gate.open()
-        #expect(await ended(call) == .failure(.notConnected))
+        await expectEqual(ended(call), .failure(.notConnected))
         gate.open()
         await waitUntil { bed.account.state != .waiting }
-        #expect(bed.account.state == .connected(bed.connection))
-        #expect(bed.storedPair == [SlackFixtures.access[0], SlackFixtures.refresh[0]])
+        expectEqual(bed.account.state, .connected(bed.connection))
+        expectEqual(bed.storedPair, [SlackFixtures.access[0], SlackFixtures.refresh[0]])
         #expect(!bed.lines.values.contains(SlackAccount.expiredLine))
     }
 
@@ -912,18 +1076,18 @@ struct SlackAccountTests {
         defer { bed.remove() }
         let own = try #require(SlackApp.own(ownID))
         await bed.account.useApp(own)
-        #expect(bed.account.app == own)
+        expectEqual(bed.account.app, own)
         #expect(bed.web.calls.isEmpty)
         #expect(await bed.connect())
-        #expect(clientID(in: bed.browser.opened.last) == ownID)
-        #expect(bed.web.calls(.oauthAccess).map { $0.args["client_id"] } == [ownID])
-        #expect(bed.account.state == .connected(bed.connection))
-        #expect(bed.savedConnection?.clientID == ownID)
+        expectEqual(clientID(in: bed.browser.opened.last), ownID)
+        expectEqual(bed.web.calls(.oauthAccess).map { $0.args["client_id"] }, [ownID])
+        expectEqual(bed.account.state, .connected(bed.connection))
+        expectEqual(bed.savedConnection?.clientID, ownID)
         #expect(bed.fileText.contains(#""ownClientID" : "\#(ownID)""#))
         bed.now.advance(43_000)
         bed.web.answer(.oauthAccess, .body(SlackFixtures.refreshed(1)))
-        #expect(try await bed.account.token().get() == SlackFixtures.access[1])
-        #expect(bed.web.calls(.oauthAccess).map { $0.args["client_id"] } == [ownID, ownID])
+        try await expectEqual(bed.account.token().get(), SlackFixtures.access[1])
+        expectEqual(bed.web.calls(.oauthAccess).map { $0.args["client_id"] }, [ownID, ownID])
     }
 
     // Changing the app disconnects first: both tokens are revoked and deleted and the workspace
@@ -935,25 +1099,25 @@ struct SlackAccountTests {
         #expect(await bed.connect())
         let own = try #require(SlackApp.own(ownID))
         await bed.account.useApp(own)
-        #expect(bed.revoked == [SlackFixtures.refresh[0], SlackFixtures.access[0]])
+        expectEqual(bed.revoked, [SlackFixtures.refresh[0], SlackFixtures.access[0]])
         #expect(bed.store.stored == nil)
         #expect(bed.savedConnection == nil)
-        #expect(bed.account.state == .notConnected(nil))
-        #expect(bed.account.app == own)
-        #expect(bed.lines.values.last == SlackAccount.disconnectedLine)
+        expectEqual(bed.account.state, .notConnected(nil))
+        expectEqual(bed.account.app, own)
+        expectEqual(bed.lines.values.last, SlackAccount.disconnectedLine)
         #expect(bed.fileText.contains(#""ownClientID" : "\#(ownID)""#))
         await bed.account.useApp(own)
-        #expect(bed.revoked.count == 2)
+        expectEqual(bed.revoked.count, 2)
 
         await bed.account.connect()
-        #expect(bed.account.state == .waiting)
+        expectEqual(bed.account.state, .waiting)
         let late = bed.callback()
         await bed.account.useApp(.bifrost)
-        #expect(bed.account.state == .notConnected(nil))
-        #expect(bed.account.app == .bifrost)
+        expectEqual(bed.account.state, .notConnected(nil))
+        expectEqual(bed.account.app, .bifrost)
         #expect(await bed.clock.waitUntilNoSleepers())
         #expect(!bed.account.handle(late))
-        #expect(bed.web.calls(.oauthAccess).count == 1)
+        expectEqual(bed.web.calls(.oauthAccess).count, 1)
         #expect(bed.fileText.contains(#""ownClientID" : null"#))
     }
 
@@ -965,14 +1129,14 @@ struct SlackAccountTests {
         let own = try #require(SlackApp.own(ownID))
         bed.store.failNextRead()
         await bed.account.useApp(own)
-        #expect(bed.account.app == .bifrost)
+        expectEqual(bed.account.app, .bifrost)
         #expect(bed.account.disconnectFailed)
-        #expect(bed.account.state == .connected(bed.connection))
+        expectEqual(bed.account.state, .connected(bed.connection))
         #expect(!bed.fileText.contains(ownID))
         await bed.account.useApp(own)
-        #expect(bed.account.app == own)
-        #expect(bed.account.state == .notConnected(nil))
-        #expect(bed.revoked == [SlackFixtures.refresh[0], SlackFixtures.access[0]])
+        expectEqual(bed.account.app, own)
+        expectEqual(bed.account.state, .notConnected(nil))
+        expectEqual(bed.revoked, [SlackFixtures.refresh[0], SlackFixtures.access[0]])
     }
 
     // The own app's client ID stays in slack.json whether or not Slack is connected, so the next
@@ -991,11 +1155,11 @@ struct SlackAccountTests {
         await bed.account.disconnect()
         #expect(bed.fileText.contains(#""connection" : null"#))
         #expect(bed.fileText.contains(#""ownClientID" : "\#(ownID)""#))
-        #expect(await relaunched(bed).app == own)
+        await expectEqual(relaunched(bed).app, own)
         for text in ["abc", "1.2.3", " \(ownID)", SlackApp.bifrost.clientID] {
             let file = #"{"connection":null,"ownClientID":"\#(text)","version":1}"#
             try Data(file.utf8).write(to: SlackConnectionFile.url(in: bed.folder.url))
-            #expect(await relaunched(bed).app == .bifrost, "\(text)")
+            await expectEqual(relaunched(bed).app, .bifrost, "\(text)")
         }
     }
 
@@ -1007,20 +1171,20 @@ struct SlackAccountTests {
         defer { bed.remove() }
         await bed.account.useApp(try #require(SlackApp.own(ownID)))
         #expect(await bed.connect())
-        #expect(await bed.account.budget() == .ownApp)
+        await expectEqual(bed.account.budget(), .ownApp)
         await bed.account.useApp(.bifrost)
-        #expect(bed.revoked == [SlackFixtures.refresh[0], SlackFixtures.access[0]])
-        #expect(bed.account.app == .bifrost)
+        expectEqual(bed.revoked, [SlackFixtures.refresh[0], SlackFixtures.access[0]])
+        expectEqual(bed.account.app, .bifrost)
         #expect(bed.fileText.contains(#""ownClientID" : null"#))
-        #expect(await bed.account.budget() == .unlisted)
+        await expectEqual(bed.account.budget(), .unlisted)
         #expect(await bed.connect())
-        #expect(clientID(in: bed.browser.opened.last) == SlackApp.bifrost.clientID)
-        #expect(
-            bed.web.calls(.oauthAccess).map { $0.args["client_id"] }
-                == [ownID, SlackApp.bifrost.clientID])
-        #expect(bed.account.state == .connected(bed.connection))
+        expectEqual(clientID(in: bed.browser.opened.last), SlackApp.bifrost.clientID)
+        expectEqual(
+            bed.web.calls(.oauthAccess).map { $0.args["client_id"] },
+            [ownID, SlackApp.bifrost.clientID])
+        expectEqual(bed.account.state, .connected(bed.connection))
         #expect(bed.savedConnection?.clientID == nil)
-        #expect(await bed.account.budget() == .unlisted)
+        await expectEqual(bed.account.budget(), .unlisted)
     }
 
     // The same app again does nothing, so Use this app, or Enter in the field, with the ID
@@ -1032,10 +1196,10 @@ struct SlackAccountTests {
         await bed.account.useApp(own)
         #expect(await bed.connect())
         await bed.account.useApp(own)
-        #expect(bed.account.state == .connected(bed.connection))
+        expectEqual(bed.account.state, .connected(bed.connection))
         #expect(bed.revoked.isEmpty)
         #expect(bed.store.stored != nil)
-        #expect(bed.savedConnection?.clientID == ownID)
+        expectEqual(bed.savedConnection?.clientID, ownID)
     }
 
     // A slack.json edited so its connection names Bifrost's own client ID reads as a connection
@@ -1045,12 +1209,12 @@ struct SlackAccountTests {
     @Test func aConnectionNamingBifrostsAppKeepsBifrostsLimits() async throws {
         let bed = try await Bed(storedPair: 0, clientID: SlackApp.bifrost.clientID)
         defer { bed.remove() }
-        #expect(bed.account.state == .connected(Bed.connection(at: bed.now.date)))
-        #expect(await bed.account.budget() == .unlisted)
+        expectEqual(bed.account.state, .connected(Bed.connection(at: bed.now.date)))
+        await expectEqual(bed.account.budget(), .unlisted)
         let own = try await Bed(storedPair: 0, clientID: ownID)
         defer { own.remove() }
-        #expect(own.account.state == .connected(own.connection))
-        #expect(await own.account.budget() == .ownApp)
+        expectEqual(own.account.state, .connected(own.connection))
+        await expectEqual(own.account.budget(), .ownApp)
     }
 
     // slack.json's own app is never Bifrost's, so a file that names Bifrost's client ID there
@@ -1062,15 +1226,16 @@ struct SlackAccountTests {
                 .ownClientID
         }
         #expect(try ownClientID(SlackApp.bifrost.clientID) == nil)
-        #expect(try ownClientID(ownID) == ownID)
+        try expectEqual(ownClientID(ownID), ownID)
     }
 
     // A new account on the bed's folder and keychain, as at the next launch.
-    private func relaunched(_ bed: Bed) async -> SlackAccount {
+    private func relaunched(_ bed: Bed, web: FakeSlackWeb? = nil) async -> SlackAccount {
         let now = bed.now
         let account = SlackAccount(
-            variant: .development, support: bed.folder.url, store: bed.store, web: bed.web,
-            openInBrowser: { _ in true }, clock: bed.clock, now: { now.date }, log: { _ in })
+            variant: .development, support: bed.folder.url, store: bed.store,
+            web: web ?? bed.web, openInBrowser: { _ in true }, clock: bed.clock,
+            now: { now.date }, log: { _ in })
         await account.waitForOpen()
         return account
     }

@@ -4,7 +4,7 @@ import SwiftUI
 // A module panel's body: the blocks of the module's Panel node for this manifest panel, with a
 // notice across the top when the module isn't running as it should. Whatever the module last drew
 // stays under a notice, dimmed, with clicks and events off, and a module that never got going
-// has nothing to show there.
+// has nothing to show there. One that runs and draws nothing in this panel gets EmptyPanel.
 @MainActor
 package struct ModulePanelView: View {
     let hub: ModuleHub
@@ -29,10 +29,18 @@ package struct ModulePanelView: View {
         let notice = hub.notice(of: module)
         VStack(alignment: .leading, spacing: 0) {
             if let notice {
-                NoticeLine(notice: notice, style: look) { action in hub.act(action, on: module) }
+                NoticeLine(notice: notice, panels: hub.openCount(of: module), style: look) {
+                    hub.act($0, on: module)
+                }
             }
-            if let node = hub.mirror(of: module)?.panel(panel) {
-                content(node, style: look, live: notice == nil)
+            if let mirror = hub.mirror(of: module) {
+                if let node = mirror.panel(panel) {
+                    content(node, style: look, live: notice == nil)
+                } else if notice == nil, mirror.generation > 0 {
+                    // The generation is new for each run and each time the panels show again.
+                    EmptyPanel(clock: hub.clock, style: look) { hub.act($0, on: module) }
+                        .id(mirror.generation)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -78,6 +86,31 @@ package struct ModulePanelView: View {
     }
 }
 
+// The panel of a module that runs and has drawn nothing in it. A module whose code throws can take
+// its panels away and run on, which left them blank with nothing to press, so after a while the
+// panel says what a crash does, with its Reload. The notice goes as soon as the module draws
+// something. The run isn't ended, as the module may only be slow.
+@MainActor
+private struct EmptyPanel: View {
+    static let wait = Duration.seconds(10)
+
+    let clock: any Clock<Duration>
+    let style: PanelStyle
+    let act: @MainActor (NoticeAction) -> Void
+    @State private var waited = false
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.clear
+            if waited { NoticeLine(notice: .crashed, style: style, act: act) }
+        }
+        .task {
+            do { try await clock.sleep(for: Self.wait) } catch { return }
+            waited = true
+        }
+    }
+}
+
 // A notice in the look of a panel's error line: the full text, which wraps, and the notice's
 // button after it. The notice sits at the top of the panel, so its edge line goes under it.
 @MainActor
@@ -86,12 +119,14 @@ struct NoticeLine: View {
     static let dimmed = 0.35
 
     let notice: ModuleNotice
+    // How many panels the module has open.
+    var panels = 1
     let style: PanelStyle
     let act: @MainActor (NoticeAction) -> Void
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: style.points(8)) {
-            Text(verbatim: notice.text)
+            Text(verbatim: notice.text(panels: panels))
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let action = notice.action {

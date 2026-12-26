@@ -1,3 +1,4 @@
+import BifrostFoundation
 import Foundation
 
 // The folders of Reviews, in the layout of the Electron app (the native app takes them over in
@@ -53,6 +54,17 @@ package struct ReviewsLayout: Sendable, Equatable {
     package func worktree(_ repo: RepoName, number: Int) -> URL {
         clone(repo).appending(path: Self.worktreesFolder, directoryHint: .isDirectory)
             .appending(path: String(number), directoryHint: .isDirectory)
+    }
+
+    // The PR whose copy or input folder a folder is in, or nil. root is reposRoot, and both are
+    // real paths.
+    package static func pr(at folder: String, below root: String) -> PRKey? {
+        guard folder.hasPrefix(root + "/") else { return nil }
+        let parts = folder.dropFirst(root.count + 1).split(separator: "/").map(String.init)
+        guard parts.count >= 4, [worktreesFolder, ioFolder].contains(parts[2]),
+            let repo = RepoName(owner: parts[0], name: parts[1]), let number = Int(parts[3])
+        else { return nil }
+        return PRKey(repo: repo, number: number)
     }
 
     // <clone>/.bifrost-io/<number>

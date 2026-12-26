@@ -26,13 +26,13 @@ struct StoreFileTests {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
         let dir = folder.path
-        #expect(try load("\(dir)/missing.json") == RegistryStore())
+        try expectEqual(load("\(dir)/missing.json"), RegistryStore())
         let bad = "\(dir)/bad.json"
         try write("{ not json", bad)
-        #expect(try load(bad) == RegistryStore())
+        try expectEqual(load(bad), RegistryStore())
         for text in ["null", "[]", "\"text\"", "7"] {
             try write(text, bad)
-            #expect(try load(bad) == RegistryStore())
+            try expectEqual(load(bad), RegistryStore())
         }
     }
 
@@ -46,9 +46,9 @@ struct StoreFileTests {
             #"{"names":{"s1":"alpha","s2":7,"s3":null},"priorities":{},"started":["s1",4,null],"#
                 + #""watch":[],"worktrees":[]}"#,
             file)
-        #expect(try load(file) == RegistryStore(names: ["s1": "alpha"], started: ["s1"]))
+        try expectEqual(load(file), RegistryStore(names: ["s1": "alpha"], started: ["s1"]))
         try write(#"{"names":["x"],"priorities":{},"started":"x"}"#, file)
-        #expect(try load(file) == RegistryStore())
+        try expectEqual(load(file), RegistryStore())
     }
 
     @Test("a saved store loads back the same")
@@ -60,10 +60,10 @@ struct StoreFileTests {
         let store = RegistryStore(
             aliases: ["s1": "Work"], names: ["s1": "alpha", "s2": "beta"], started: ["s2"])
         try save(file, store)
-        #expect(try load(file) == store)
+        try expectEqual(load(file), store)
         let next = RegistryStore(names: ["s3": "gamma"])
         try save(file, next)
-        #expect(try load(file) == next)
+        try expectEqual(load(file), next)
     }
 
     @Test("saving makes the directory and leaves no temporary file")
@@ -74,12 +74,13 @@ struct StoreFileTests {
         let file = "\(dir)/user-data/registry.json"
         try save(file, RegistryStore())
         try save(file, RegistryStore(names: ["s1": "alpha"]))
-        #expect(
-            try FileManager.default.contentsOfDirectory(atPath: "\(dir)/user-data") == [
+        try expectEqual(
+            FileManager.default.contentsOfDirectory(atPath: "\(dir)/user-data"),
+            [
                 "registry.json"
             ])
         let mode = try FileManager.default.attributesOfItem(atPath: file)[.posixPermissions] as? Int
-        #expect(mode.map { $0 & 0o777 } == 0o600)
+        expectEqual(mode.map { $0 & 0o777 }, 0o600)
     }
 
     @Test("loading logs the error of a file that it cannot read")
@@ -90,10 +91,10 @@ struct StoreFileTests {
         let file = "\(dir)/registry.json"
         try FileManager.default.createDirectory(atPath: file, withIntermediateDirectories: false)
         let log = Recorder<StoreEvent>()
-        #expect(StoreFile.open(path: file, log: log).store == RegistryStore())
+        expectEqual(StoreFile.open(path: file, log: log).store, RegistryStore())
         let error = FileError.system(.read, path: file, code: EISDIR)
-        #expect(
-            log.values == [.readFailed(file: file, what: "the registry store", error: error)])
+        expectEqual(
+            log.values, [.readFailed(file: file, what: "the registry store", error: error)])
     }
 
     @Test
@@ -105,9 +106,9 @@ struct StoreFileTests {
         try save(file, RegistryStore(names: ["s1": "alpha"]))
         let log = Recorder<StoreEvent>()
         let opened = StoreFile.open(path: file, log: log)
-        #expect(opened.store == RegistryStore(names: ["s1": "alpha"]))
+        expectEqual(opened.store, RegistryStore(names: ["s1": "alpha"]))
         try opened.saver.save(RegistryStore(names: ["s2": "beta"], started: ["s2"]))
-        #expect(try load(file) == RegistryStore(names: ["s2": "beta"], started: ["s2"]))
+        try expectEqual(load(file), RegistryStore(names: ["s2": "beta"], started: ["s2"]))
         #expect(log.values.isEmpty)
     }
 
@@ -120,14 +121,14 @@ struct StoreFileTests {
         try FileManager.default.createDirectory(atPath: file, withIntermediateDirectories: false)
         let log = Recorder<StoreEvent>()
         let opened = StoreFile.open(path: file, log: log)
-        #expect(opened.store == RegistryStore())
-        #expect(log.values.count == 1)
+        expectEqual(opened.store, RegistryStore())
+        expectEqual(log.values.count, 1)
         try opened.saver.save(RegistryStore(names: ["s1": "alpha"]))
         var isDir: ObjCBool = false
         #expect(
             FileManager.default.fileExists(atPath: file, isDirectory: &isDir) && isDir.boolValue)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: file) == [])
-        #expect(try FileManager.default.contentsOfDirectory(atPath: dir) == ["registry.json"])
+        try expectEqual(FileManager.default.contentsOfDirectory(atPath: file), [])
+        try expectEqual(FileManager.default.contentsOfDirectory(atPath: dir), ["registry.json"])
     }
 
     @Test("a file of the first milestone without priorities loads")
@@ -137,7 +138,7 @@ struct StoreFileTests {
         let dir = folder.path
         let file = "\(dir)/registry.json"
         try write(#"{"names":{"a":"x"},"started":[]}"#, file)
-        #expect(try load(file) == RegistryStore(names: ["a": "x"]))
+        try expectEqual(load(file), RegistryStore(names: ["a": "x"]))
     }
 
     // Only a whole number from 1 to 5 is a priority: 7, the text "2" and 1.5 drop.
@@ -147,7 +148,7 @@ struct StoreFileTests {
         let dir = folder.path
         let file = "\(dir)/registry.json"
         try write(#"{"names":{},"priorities":{"a":3,"b":7,"c":"2","d":1.5},"started":[]}"#, file)
-        #expect(try load(file).priorities == ["a": .p3])
+        try expectEqual(load(file).priorities, ["a": .p3])
     }
 
     @Test
@@ -157,7 +158,7 @@ struct StoreFileTests {
         let dir = folder.path
         let file = "\(dir)/registry.json"
         try write(#"{"names":{"a":"x"},"priorities":{"a":2},"started":[]}"#, file)
-        #expect(try load(file) == RegistryStore(names: ["a": "x"], priorities: ["a": .p2]))
+        try expectEqual(load(file), RegistryStore(names: ["a": "x"], priorities: ["a": .p2]))
     }
 
     @Test
@@ -167,7 +168,7 @@ struct StoreFileTests {
         let dir = folder.path
         let file = "\(dir)/registry.json"
         try write(#"{"lastActive":["a",3,"a",null,"b"]}"#, file)
-        #expect(try load(file).lastActive == ["a", "b"])
+        try expectEqual(load(file).lastActive, ["a", "b"])
     }
 
     @Test("a file without a watchlist gives an empty watchlist")
@@ -177,7 +178,7 @@ struct StoreFileTests {
         let dir = folder.path
         let file = "\(dir)/registry.json"
         try write(#"{"names":{},"started":[]}"#, file)
-        #expect(try load(file).watch == [])
+        try expectEqual(load(file).watch, [])
     }
 
     @Test("good watch entries keep their order")
@@ -190,7 +191,7 @@ struct StoreFileTests {
             #"{"names":{},"started":[],"watch":[{"colour":"dark-blue","sessionId":"s2"},"#
                 + #"{"colour":"amber","sessionId":"s1"}]}"#,
             file)
-        #expect(try load(file).watch == [WatchEntry("s2", .darkBlue), WatchEntry("s1", .amber)])
+        try expectEqual(load(file).watch, [WatchEntry("s2", .darkBlue), WatchEntry("s1", .amber)])
     }
 
     @Test("the old watch colours map to the new ones")
@@ -203,12 +204,12 @@ struct StoreFileTests {
         let watch = names.enumerated().map { #"{"colour":"\#($1)","sessionId":"s\#($0 + 1)"}"# }
             .joined(separator: ",")
         try write(#"{"names":{},"started":[],"watch":[\#(watch)]}"#, file)
-        #expect(
-            try load(file).watch
-                == [
-                    WatchEntry("s1", .amber), WatchEntry("s2", .lightBlue),
-                    WatchEntry("s3", .darkBlue), WatchEntry("s4", .red),
-                ])
+        try expectEqual(
+            load(file).watch,
+            [
+                WatchEntry("s1", .amber), WatchEntry("s2", .lightBlue),
+                WatchEntry("s3", .darkBlue), WatchEntry("s4", .red),
+            ])
     }
 
     @Test("watch entries with a bad colour, a bad ID or a repeated ID drop")
@@ -222,9 +223,9 @@ struct StoreFileTests {
                 + #"{"colour":"pink","sessionId":7},{"colour":"green","sessionId":"s1"},null,"#
                 + #""text",{"colour":"white","sessionId":"s3"}]"#
         try write(#"{"names":{},"started":[],"watch":\#(watch)}"#, file)
-        #expect(try load(file).watch == [WatchEntry("s1", .darkBlue), WatchEntry("s3", .white)])
+        try expectEqual(load(file).watch, [WatchEntry("s1", .darkBlue), WatchEntry("s3", .white)])
         try write(#"{"names":{},"started":[],"watch":"x"}"#, file)
-        #expect(try load(file).watch == [])
+        try expectEqual(load(file).watch, [])
     }
 
     @Test("a full file of the third milestone with no watchlist loads")
@@ -237,11 +238,11 @@ struct StoreFileTests {
             #"{"lastActive":["s1","s2"],"names":{"s1":"alpha","s2":"beta"},"priorities":{"s1":2,"#
                 + #""s2":5},"started":["s1"]}"#,
             file)
-        #expect(
-            try load(file)
-                == RegistryStore(
-                    lastActive: ["s1", "s2"], names: ["s1": "alpha", "s2": "beta"], started: ["s1"],
-                    priorities: ["s1": .p2, "s2": .p5]))
+        try expectEqual(
+            load(file),
+            RegistryStore(
+                lastActive: ["s1", "s2"], names: ["s1": "alpha", "s2": "beta"], started: ["s1"],
+                priorities: ["s1": .p2, "s2": .p5]))
     }
 
     @Test("a damaged watchlist keeps the other fields")
@@ -255,9 +256,9 @@ struct StoreFileTests {
         let want = RegistryStore(
             lastActive: ["s1"], names: ["s1": "alpha"], started: ["s1"], priorities: ["s1": .p3])
         try write(#"{\#(rest),"watch":"broken"}"#, file)
-        #expect(try load(file) == want)
+        try expectEqual(load(file), want)
         try write(#"{\#(rest),"watch":[1,null,{"colour":"red"},[]]}"#, file)
-        #expect(try load(file) == want)
+        try expectEqual(load(file), want)
     }
 
     @Test("a file without worktrees gives no worktrees")
@@ -267,9 +268,9 @@ struct StoreFileTests {
         let dir = folder.path
         let file = "\(dir)/registry.json"
         try write(#"{"names":{},"started":[],"watch":[]}"#, file)
-        #expect(try load(file).worktrees == [:])
+        try expectEqual(load(file).worktrees, [:])
         try write(#"{"names":{},"started":[],"worktrees":"x"}"#, file)
-        #expect(try load(file).worktrees == [:])
+        try expectEqual(load(file).worktrees, [:])
     }
 
     @Test("only worktree entries with a string ID and a worktree path stay")
@@ -287,8 +288,9 @@ struct StoreFileTests {
             {"path":"/q/.claude/worktrees/e","sessionId":"s7"}]
             """
         try write(#"{"names":{},"started":[],"worktrees":\#(worktrees)}"#, file)
-        #expect(
-            try load(file).worktrees == [
+        try expectEqual(
+            load(file).worktrees,
+            [
                 "s1": "/r/.claude/worktrees/a", "s7": "/q/.claude/worktrees/e",
             ])
     }
@@ -301,7 +303,7 @@ struct StoreFileTests {
         let file = "\(dir)/registry.json"
         let store = RegistryStore(started: ["s1"], worktrees: ["s1": "/r/.claude/worktrees/a"])
         try save(file, store)
-        #expect(try load(file) == store)
+        try expectEqual(load(file), store)
     }
 
     @Test("a file without aliases gives no aliases")
@@ -311,7 +313,7 @@ struct StoreFileTests {
         let dir = folder.path
         let file = "\(dir)/old.json"
         try write(#"{"names":{},"priorities":{},"started":[]}"#, file)
-        #expect(try load(file).aliases == [:])
+        try expectEqual(load(file).aliases, [:])
     }
 
     @Test("good aliases stay and bad values drop")
@@ -325,9 +327,9 @@ struct StoreFileTests {
             #"{"aliases":{"s1":"Work","s2":7,"s3":"","s4":"a\u001bb","s5":"\#(long)","#
                 + #""s6":"  pad  "},"names":{}}"#,
             file)
-        #expect(try load(file).aliases == ["s1": "Work", "s6": "pad"])
+        try expectEqual(load(file).aliases, ["s1": "Work", "s6": "pad"])
         try write(#"{"aliases":["x"],"names":{}}"#, file)
-        #expect(try load(file).aliases == [:])
+        try expectEqual(load(file).aliases, [:])
     }
 
     @Test("a file without current IDs and short IDs gives none")
@@ -338,8 +340,8 @@ struct StoreFileTests {
         let file = "\(dir)/old.json"
         try write(#"{"names":{},"started":[]}"#, file)
         let store = try load(file)
-        #expect(store.current == [:])
-        #expect(store.jobs == [:])
+        expectEqual(store.current, [:])
+        expectEqual(store.jobs, [:])
     }
 
     @Test
@@ -358,12 +360,12 @@ struct StoreFileTests {
                 + #""names":{}}"#,
             file)
         let store = try load(file)
-        #expect(store.current == ["r1": B, "r2": B])
-        #expect(store.jobs == [A: "2f493bf0"])
+        expectEqual(store.current, ["r1": B, "r2": B])
+        expectEqual(store.jobs, [A: "2f493bf0"])
         try write(#"{"current":["x"],"jobs":"x","names":{}}"#, file)
         let other = try load(file)
-        #expect(other.current == [:])
-        #expect(other.jobs == [:])
+        expectEqual(other.current, [:])
+        expectEqual(other.jobs, [:])
     }
 
     @Test
@@ -378,7 +380,7 @@ struct StoreFileTests {
             ],
             jobs: ["2f493bf0-1598-4b3b-b419-8acb9cb11bcb": "2f493bf0"])
         try save(file, store)
-        #expect(try load(file) == store)
+        try expectEqual(load(file), store)
     }
 
     @Test("PR sessions survive a save and a load and an empty list adds no key")
@@ -394,7 +396,7 @@ struct StoreFileTests {
         base[row: "s1"].prSession = true
         base[row: "s2"].prSession = true
         try save(file, base)
-        #expect(try load(file).prSessions == ["s1", "s2"])
+        try expectEqual(load(file).prSessions, ["s1", "s2"])
     }
 
     // The Swift type cannot hold the number 3, so the test writes the same JSON text.
@@ -406,7 +408,7 @@ struct StoreFileTests {
         let file = "\(dir)/registry.json"
         #expect(try load(file).prNames.isEmpty)
         try write(#"{"names":{},"prNames":["a-1-review","a-1-review",3]}"#, file)
-        #expect(try load(file).prNames == ["a-1-review"])
+        try expectEqual(load(file).prNames, ["a-1-review"])
     }
 
     // The Swift type cannot hold the number 7, so the test writes the same JSON text.
@@ -435,7 +437,7 @@ struct StoreFileTests {
         ]
         try write(#"{"deferred":[\#(entries.joined(separator: ","))]}"#, file)
         let withoutJob = DeferredDelete(sessionId: "s5", shortId: "1db82d17", worktree: wt)
-        #expect(try load(file).deferred == [good, later, withoutJob])
+        try expectEqual(load(file).deferred, [good, later, withoutJob])
         try write(#"{"deferred":"x","names":{}}"#, file)
         #expect(try load(file).deferred.isEmpty)
     }
@@ -457,7 +459,7 @@ struct DamagedStoreTests {
         #""prNames":[null]"#,
     ])
     func oneBadField(field: String) {
-        #expect(RegistryStore.load(from: Data("{\(good),\(field)}".utf8)) == want)
+        expectEqual(RegistryStore.load(from: Data("{\(good),\(field)}".utf8)), want)
     }
 
     // An unknown field stays in the store, and the known fields load as before.
@@ -465,7 +467,7 @@ struct DamagedStoreTests {
         var expected = want
         expected.unknown = UnknownFields(["unknown": ["deep": [1, 2, ["x": .null]]]])
         let field = #""unknown":{"deep":[1,2,{"x":null}]}"#
-        #expect(RegistryStore.load(from: Data("{\(good),\(field)}".utf8)) == expected)
+        expectEqual(RegistryStore.load(from: Data("{\(good),\(field)}".utf8)), expected)
     }
 
     @Test
@@ -473,16 +475,16 @@ struct DamagedStoreTests {
         let text =
             #"{"names":{"s1":"alpha","s2":false,"s3":{"x":1}},"started":["s1",[],{}],"#
                 + #""priorities":{"s1":2,"s2":"high","s3":9}}"#
-        #expect(RegistryStore.load(from: Data(text.utf8)) == want)
+        expectEqual(RegistryStore.load(from: Data(text.utf8)), want)
     }
 
     @Test("a cut file or a file that is not an object gives an empty store")
     func cutFile() {
         let text = "{\(good)}"
         for end in [1, 10, text.count / 2, text.count - 1] {
-            #expect(RegistryStore.load(from: Data(text.prefix(end).utf8)) == RegistryStore())
+            expectEqual(RegistryStore.load(from: Data(text.prefix(end).utf8)), RegistryStore())
         }
-        #expect(RegistryStore.load(from: Data("[\(text)]".utf8)) == RegistryStore())
+        expectEqual(RegistryStore.load(from: Data("[\(text)]".utf8)), RegistryStore())
     }
 
     @Test("a full file of the earlier app loads with all values")
@@ -498,20 +500,20 @@ struct DamagedStoreTests {
             "worktrees":[{"path":"/r/.claude/worktrees/w","sessionId":"s1"}]}
             """
         let store = RegistryStore.load(from: Data(text.utf8))
-        #expect(
-            store
-                == RegistryStore(
-                    aliases: ["s1": "Work"],
-                    current: ["s1": "1db82d17-d5fd-4e53-a042-7dd67ea654d8"],
-                    deferred: [
-                        DeferredDelete(
-                            sessionId: "s9", shortId: "aa000000",
-                            worktree: "/r/.claude/worktrees/w", job: "aa000000")
-                    ],
-                    jobs: ["s1": "2f493bf0"], lastActive: ["s1"], names: ["s1": "alpha"],
-                    prSessions: ["s2"],
-                    prNames: ["n-review"], started: ["s1"], priorities: ["s1": .p1],
-                    watch: [WatchEntry("s1", .amber)],
-                    worktrees: ["s1": "/r/.claude/worktrees/w"]))
+        expectEqual(
+            store,
+            RegistryStore(
+                aliases: ["s1": "Work"],
+                current: ["s1": "1db82d17-d5fd-4e53-a042-7dd67ea654d8"],
+                deferred: [
+                    DeferredDelete(
+                        sessionId: "s9", shortId: "aa000000",
+                        worktree: "/r/.claude/worktrees/w", job: "aa000000")
+                ],
+                jobs: ["s1": "2f493bf0"], lastActive: ["s1"], names: ["s1": "alpha"],
+                prSessions: ["s2"],
+                prNames: ["n-review"], started: ["s1"], priorities: ["s1": .p1],
+                watch: [WatchEntry("s1", .amber)],
+                worktrees: ["s1": "/r/.claude/worktrees/w"]))
     }
 }

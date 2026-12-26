@@ -139,18 +139,19 @@ struct SourceLinkBlockTests {
         shown.show(
             BlockView(node: panel, depth: 1, limits: .standard).environment(\.moduleLinks, sink))
         await shown.render { shown.enabled("Off") == false }
-        #expect(shown.enabled("Read more") == true)
-        #expect(shown.enabled("Open thread") == true)
-        #expect(shown.enabled("Elsewhere") == false)
-        #expect(SourceLinkBlock.openInSlack == "Open in Slack")
-        #expect(Set(shown.tooltips) == [readMore, "Open in Slack", otherPage])
+        expectEqual(shown.enabled("Read more"), true)
+        expectEqual(shown.enabled("Open thread"), true)
+        expectEqual(shown.enabled("Elsewhere"), false)
+        expectEqual(SourceLinkBlock.openInSlack, "Open in Slack")
+        expectEqual(Set(shown.tooltips), [readMore, "Open in Slack", otherPage])
 
         for label in ["Off", "Elsewhere", "Read more", "Open thread"] {
             _ = try #require(shown.element(label)).press()
         }
         await shown.render { opened.values.count == 2 }
-        #expect(
-            opened.values == [
+        expectEqual(
+            opened.values,
+            [
                 .web(try web(readMore)),
                 .slack(channel: "C0123ABCD", ts: "1733740000.000100", thread: nil),
             ])
@@ -160,7 +161,7 @@ struct SourceLinkBlockTests {
         defer { outside.close() }
         try outside.showPanel()
         await outside.render { outside.enabled("Read more") == false }
-        #expect(outside.enabled("Open thread") == false)
+        expectEqual(outside.enabled("Open thread"), false)
     }
 
     // A press of a link to an allowed host opens it straight away and the module hears nothing
@@ -174,7 +175,7 @@ struct SourceLinkBlockTests {
         defer { shown.close() }
         shown.show(WiredPanel(hub: rig.hub))
         await shown.render { shown.enabled("Read more") == true }
-        #expect(shown.enabled("Elsewhere") == true)
+        expectEqual(shown.enabled("Elsewhere"), true)
 
         let allowed = try web(readMore)
         #expect(try #require(shown.element("Read more")).press())
@@ -186,8 +187,8 @@ struct SourceLinkBlockTests {
             Issue.record("The desk shows \(String(describing: core.desk.current))")
             return
         }
-        #expect(ask.url == (try web(otherPage)))
-        #expect(ask.module == "ideas")
+        expectEqual(ask.url, (try web(otherPage)))
+        expectEqual(ask.module, "ideas")
         // Lines reach the host in order, so once it has the refresh signal it would already have
         // any event a press sent.
         rig.hub.refresh("ideas")
@@ -218,8 +219,8 @@ struct SourceLinkBlockTests {
         await shown.render { shown.enabled("Elsewhere") == true }
         #expect(try #require(shown.element("Elsewhere")).press())
         await shown.render { true }
-        #expect(core.desk.current == busy)
-        #expect(core.desk.held == 1)
+        expectEqual(core.desk.current, busy)
+        expectEqual(core.desk.held, 1)
         #expect(rig.links.opened.values.isEmpty)
         #expect(!rig.log.values.contains { $0.contains("asked to open a link") })
     }
@@ -242,7 +243,7 @@ struct SourceLinkBlockTests {
         defer { shown.close() }
         shown.show(WiredPanel(hub: rig.hub))
         await shown.render { shown.enabled("Direct") == false }
-        #expect(shown.enabled("Group") == false)
+        expectEqual(shown.enabled("Group"), false)
         for (label, id) in [("Direct", "D0123ABCD"), ("Group", "G0123ABCD")] {
             _ = shown.element(label)?.press()
             let target = SourceLinkTarget.slack(
@@ -272,7 +273,7 @@ struct SourceLinkBlockTests {
         if case .channels? = core.desk.current?.kind {
             core.desk.answerPick(nil, item: try #require(core.desk.current?.id))
         }
-        hub.setSampleData(true, for: "ideas")
+        hub.dev.setSampleData(true, for: "ideas")
         hub.panelOpened(mainPanel)
         hub.panelShown(mainPanel, true)
         #expect(await rig.frames { hub.mirror(of: "ideas")?.panel("main")?.children.count == 2 })
@@ -319,7 +320,7 @@ struct SourceLinkBlockTests {
             #"{"version":1,"calls":{"slack.channels":[{"id":"C0123ABCD","name":"general"}]}}"#
         let folder = try rig.linksModule(hosts: [], openLinks: false, sample: sample)
         #expect(try await rig.loadAllowing(folder) == nil)
-        hub.setSampleData(true, for: "ideas")
+        hub.dev.setSampleData(true, for: "ideas")
         hub.panelOpened(mainPanel)
         hub.panelShown(mainPanel, true)
         #expect(await rig.frames { hub.mirror(of: "ideas")?.panel("main")?.children.count == 2 })
@@ -327,7 +328,7 @@ struct SourceLinkBlockTests {
         defer { shown.close() }
         shown.show(WiredPanel(hub: hub))
         await shown.render { shown.enabled("Read more") == false }
-        #expect(shown.enabled("Elsewhere") == false)
+        expectEqual(shown.enabled("Elsewhere"), false)
         let message = SourceLinkTarget.slack(
             channel: "C0123ABCD", ts: "1733740000.000100", thread: nil)
         #expect(!hub.canOpenLink(message, from: "ideas"))

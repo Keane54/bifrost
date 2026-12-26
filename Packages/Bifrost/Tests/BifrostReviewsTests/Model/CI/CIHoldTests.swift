@@ -38,8 +38,8 @@ private func pull(_ rollup: Rollup, _ checks: [HeadCheck], onHead: Bool = true) 
 struct CIHoldTests {
     // The item is its own word, never a GitHub ID, and it reads back from the file.
     @Test func theItemIsReserved() throws {
-        #expect(CIHold.item.text == "bifrost-ci-fix")
-        #expect(NodeID("bifrost-ci-fix") == CIHold.item)
+        expectEqual(CIHold.item.text, "bifrost-ci-fix")
+        expectEqual(NodeID("bifrost-ci-fix"), CIHold.item)
     }
 
     // The question keeps the session's reason as its summary, why it waits as its line and the
@@ -50,20 +50,20 @@ struct CIHoldTests {
             held, why: .notTestsOnly(first: "src/limit.ts", others: 0),
             summary: "The test expects the new limit.", at: R.at(-5))
         #expect(question.text == "The test expects the new limit." && question.ask == .change(held))
-        #expect(
-            question.line == "Pending review - changes src/limit.ts")
-        #expect(question.place == "Failed checks on aaaaaaa")
+        expectEqual(
+            question.line, "Pending review - changes src/limit.ts")
+        expectEqual(question.place, "Failed checks on aaaaaaa")
         #expect(question.at == R.at(-5) && question.answer == nil && !question.outOfDate)
         var prState = PRState()
         prState.questions[CIHold.item] = question
         var dropped = DroppedFields()
-        #expect(PRState(stored: prState.stored, dropped: &dropped).questions == prState.questions)
+        expectEqual(PRState(stored: prState.stored, dropped: &dropped).questions, prState.questions)
         let long = CIHold.question(
             held, why: .weakensTests(String(repeating: "d/", count: 200) + "a.test.ts"),
             summary: String(repeating: "s", count: 600), at: R.at(-5))
-        #expect(long.text.utf16.count == Question.maxText)
+        expectEqual(long.text.utf16.count, Question.maxText)
         let start = "Pending review - removes or skips tests in \u{2026}"
-        #expect(long.line?.hasPrefix(start) == true)
+        expectEqual(long.line?.hasPrefix(start), true)
         #expect((long.line?.utf16.count ?? 0) <= Question.maxLine)
     }
 
@@ -112,21 +112,21 @@ struct CIHoldTests {
     @Test func theLineSaysWhatCIDoesNow() throws {
         let line = ProposalTexts.ciHeld(.changesBehaviour)
         let running = ProposalTexts.ciHeld(line, now: .running)
-        #expect(
-            running
-                == "Pending review - marked as a behaviour change, and CI is running again")
+        expectEqual(
+            running,
+            "Pending review - marked as a behaviour change, and CI is running again")
         #expect(ProposalTexts.ciSays(running, .running) && !ProposalTexts.ciSays(line, .running))
         #expect(!ProposalTexts.ciSays(running, .cantTell))
-        #expect(
-            ProposalTexts.ciHeld(running, now: .cantTell)
-                == ProposalTexts.ciHeld(.changesBehaviour, and: .cantTell))
-        #expect(
-            ProposalTexts.ciHeld(ProposalTexts.ciHeld(.running), now: .cantTell)
-                == ProposalTexts.ciHeld(.cantTell))
-        #expect(
-            ProposalTexts.ciHeld(ProposalTexts.replacingUnused(line), now: .running)
-                == ProposalTexts.replacingUnused(running))
-        #expect(ProposalTexts.ciHeld(nil, now: .running) == ProposalTexts.ciHeld(.running))
+        expectEqual(
+            ProposalTexts.ciHeld(running, now: .cantTell),
+            ProposalTexts.ciHeld(.changesBehaviour, and: .cantTell))
+        expectEqual(
+            ProposalTexts.ciHeld(ProposalTexts.ciHeld(.running), now: .cantTell),
+            ProposalTexts.ciHeld(.cantTell))
+        expectEqual(
+            ProposalTexts.ciHeld(ProposalTexts.replacingUnused(line), now: .running),
+            ProposalTexts.replacingUnused(running))
+        expectEqual(ProposalTexts.ciHeld(nil, now: .running), ProposalTexts.ciHeld(.running))
         // An Apply can't name the jobs, so each way of not knowing counts for the others. A line
         // about the push says nothing of CI.
         for why in [CIHoldReason.ranAgain, .otherFailure, .cantTell] {
@@ -182,14 +182,30 @@ struct CIHoldTests {
     @Test func aCardSaysWhatsKnownOfThePushAndOfCI() throws {
         let off = "this isn't on the branch now, and Bifrost can't tell whether it was removed or "
             + "never got there"
+        let pushed = "Pending review - Bifrost couldn't tell whether this reached GitHub"
+        expectEqual(ProposalTexts.ciHeld(.maybePushed), pushed)
+        expectEqual(
+            ProposalTexts.ciHeld(pushed, now: .cantTell),
+            pushed + ", and Bifrost couldn't tell whether this is still needed")
         let line = ProposalTexts.ciHeld(ProposalTexts.ciHeld(.maybePushed), now: .running)
         let looked = ProposalTexts.ciHeld(line, now: .notOnBranch)
-        #expect(looked == "Pending review - CI is running again, and " + off)
-        #expect(ProposalTexts.ciHeld(looked, now: .notOnBranch) == looked)
+        expectEqual(looked, "Pending review - CI is running again, and " + off)
+        expectEqual(ProposalTexts.ciHeld(looked, now: .notOnBranch), looked)
         let other = ProposalTexts.ciHeld(ProposalTexts.ciHeld(.notOnBranch), now: .running)
-        #expect(other == "Pending review - " + off + ", and CI is running again")
-        #expect(other == ProposalTexts.ciHeld(.notOnBranch, and: .running))
+        expectEqual(other, "Pending review - " + off + ", and CI is running again")
+        expectEqual(other, ProposalTexts.ciHeld(.notOnBranch, and: .running))
         #expect(!ProposalTexts.ciSays(ProposalTexts.ciHeld(.notOnBranch), .cantTell))
+    }
+
+    // The first click on Apply only says what CI does now, and that the next one pushes all the
+    // same.
+    @Test func theFirstClickSaysThatTheNextOnePushes() {
+        expectEqual(
+            ProposalTexts.ciUnclear(.running),
+            "CI is running again. Apply again to push it anyway.")
+        expectEqual(
+            ProposalTexts.ciUnclear(.cantTell),
+            "Bifrost couldn't tell whether this is still needed. Apply again to push it anyway.")
     }
 
     // An Apply that sent the held fix takes its question away and adds the commit on the branch to
@@ -216,7 +232,7 @@ struct CIHoldTests {
         var applied = prState
         applied.dropApplied(outbox)
         #expect(applied.questions.isEmpty && applied.ci?.chain == [held.base, pushed])
-        #expect(applied.ci?.fixes == 1)
+        expectEqual(applied.ci?.fixes, 1)
         var moved = prState
         let mine = try R.commit("e")
         moved.ci = CIMark(chain: [mine])
@@ -226,6 +242,6 @@ struct CIHoldTests {
         var other = outbox
         other.seen = [try R.node("PRRT_1"): R.at(-5)]
         comment.dropApplied(other)
-        #expect(comment.ci?.chain == [held.base])
+        expectEqual(comment.ci?.chain, [held.base])
     }
 }

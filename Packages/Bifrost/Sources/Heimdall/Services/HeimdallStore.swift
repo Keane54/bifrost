@@ -19,7 +19,21 @@ package struct JobsInAll: Codable, Sendable, Equatable {
 
     // The jobs started on that day, so the count starts again from nothing on a new day.
     package func used(on today: String) -> Int {
-        day == today ? count : 0
+        Self.isSame(day, as: today) ? count : 0
+    }
+
+    // Whether what's counted on a day still counts today. The day before it is the same one, as a
+    // flight west after midnight takes the date back, and the count would start again otherwise,
+    // and once more as the day came round for the second time.
+    static func isSame(_ day: String, as today: String) -> Bool {
+        if day == today { return true }
+        guard let counted = date(day), let now = date(today) else { return false }
+        return counted.timeIntervalSince(now) == 86_400
+    }
+
+    // Midnight in GMT, where every day has 24 hours.
+    private static func date(_ day: String) -> Date? {
+        try? Date(day, strategy: .iso8601.year().month().day())
     }
 
     // True for a yyyy-MM-dd date as JobsService.today writes it, ASCII digits with a month from
@@ -631,12 +645,13 @@ package final class HeimdallStore {
     }
 
     // Counts a job that started on the day, at once, so the next start in the same turn sees it,
-    // and saves it. The first of a new day starts the count again, and a count at Int's top stays
-    // there rather than overflowing.
+    // and saves it. The first of a new day starts the count again, one on the day before the
+    // counted one keeps that day, and a count at Int's top stays there rather than overflowing.
     @discardableResult
     package func countJobInAll(on day: String) -> Task<Void, Never> {
         let (count, overflowed) = usedInAll(on: day).addingReportingOverflow(1)
-        jobsInAll = JobsInAll(day: day, count: overflowed ? .max : count)
+        let kept = jobsInAll.flatMap { JobsInAll.isSame($0.day, as: day) ? $0.day : nil }
+        jobsInAll = JobsInAll(day: kept ?? day, count: overflowed ? .max : count)
         return save()
     }
 

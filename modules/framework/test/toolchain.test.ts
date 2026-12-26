@@ -82,7 +82,7 @@ test('aModuleOnAnotherReactIsRefusedWithTheCommandThatFixesIt', async t => {
 
 test('anotherViteIsRefusedWithTheCommandThatFixesIt', t => {
   const root = tempModule(t)
-  const fix = `Run pnpm add -D vite@${requiredVite}.`
+  const fix = `Run pnpm add -D vite@${requiredVite}, then start dev again if it's running.`
   const needs = `The build needs Vite ${requiredVite}`
   assert.throws(() => checkVite(root), {
     message: `${needs}, which isn't installed. ${fix}`,

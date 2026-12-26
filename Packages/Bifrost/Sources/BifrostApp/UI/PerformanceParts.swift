@@ -29,12 +29,13 @@ struct PerformanceEnvironment {
     let clock: any Clock<Duration>
     let now: @Sendable () -> Date
 
-    // The values of the services and of the window. A chat panel counts also as a back tab and
-    // in a minimised frame. gh is the gh of the services in the folder of the plan. modules comes
+    // The values of the services and of the window. chatPanels gives the sessions whose chat a
+    // window has. gh is the gh of the services in the folder of the plan. modules comes
     // from the module hub, which the shell makes after these parts.
     @MainActor
     init(
-        _ app: AppServices, layout: WindowLayoutModel, uiState: UIStateStore,
+        _ app: AppServices, chatPanels: @escaping @MainActor () -> Set<SessionID>,
+        uiState: UIStateStore,
         modules: @escaping @MainActor () -> [ModuleProcess]
     ) {
         events = app.healthEvents
@@ -47,13 +48,7 @@ struct PerformanceEnvironment {
             }
         }
         rows = { [weak app] in app?.registry?.rows ?? [] }
-        chatPanels = { [weak layout] in
-            let panels = (layout?.layout.frames ?? []).flatMap(\.panels)
-            return Set(
-                panels.compactMap { panel in
-                    if case .chat(let session) = panel { session } else { nil }
-                })
-        }
+        self.chatPanels = chatPanels
         self.modules = modules
         let folder = app.performancePlan.ghFolder
         gh = { @MainActor [weak app] in app?.gh(in: folder) }

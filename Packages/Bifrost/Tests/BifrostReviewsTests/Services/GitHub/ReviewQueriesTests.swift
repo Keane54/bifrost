@@ -65,18 +65,18 @@ struct ReviewQueriesTests {
         ])
         let context = try await ReviewQueries.context(
             try ReviewData.pr(), viewer: "user-v", on: GitHubClient(access: github))
-        #expect(context.reviews.map(\.state) == [.approved, .commented, .changesRequested])
-        #expect(context.pending?.id == (try ReviewData.node("PRR_mine")))
-        #expect(context.threads.map(\.url) == ["u1"])
+        expectEqual(context.reviews.map(\.state), [.approved, .commented, .changesRequested])
+        expectEqual(context.pending?.id, (try ReviewData.node("PRR_mine")))
+        expectEqual(context.threads.map(\.url), ["u1"])
         #expect(!context.truncated)
         let names = github.queries.map(\.name)
-        #expect(names == ["reviewContext", "reviewContext", "reviewThreads"])
-        #expect(github.queries[0].variables["head"] == .bool(true))
-        #expect(github.queries[0].variables["after"] == .null)
-        #expect(github.queries[1].variables["head"] == .bool(false))
-        #expect(github.queries[1].variables["after"] == .string("CUR1"))
-        #expect(github.queries[0].variables["login"] == .string("user-v"))
-        #expect(github.queries[0].variables["number"] == .int(7))
+        expectEqual(names, ["reviewContext", "reviewContext", "reviewThreads"])
+        expectEqual(github.queries[0].variables["head"], .bool(true))
+        expectEqual(github.queries[0].variables["after"], .null)
+        expectEqual(github.queries[1].variables["head"], .bool(false))
+        expectEqual(github.queries[1].variables["after"], .string("CUR1"))
+        expectEqual(github.queries[0].variables["login"], .string("user-v"))
+        expectEqual(github.queries[0].variables["number"], .int(7))
         for query in github.queries {
             #expect(query.isRead)
             #expect(!query.text.contains("user-v") && !query.text.contains("Repo-A"))
@@ -91,7 +91,7 @@ struct ReviewQueriesTests {
         let context = try await ReviewQueries.context(
             try ReviewData.pr(), viewer: "user-v", on: GitHubClient(access: github))
         #expect(context.threads.isEmpty)
-        #expect(github.queries.map(\.name) == ["reviewContext"])
+        expectEqual(github.queries.map(\.name), ["reviewContext"])
     }
 
     // A bad field of the linked issues goes to the log of the client one time in the run: a
@@ -107,10 +107,10 @@ struct ReviewQueriesTests {
         let client = GitHubClient(access: github)
         #expect(client.loggedFaults.isEmpty)
         _ = try await ReviewQueries.context(try ReviewData.pr(), viewer: "user-v", on: client)
-        #expect(client.loggedFaults == [.closingIssueNumber])
+        expectEqual(client.loggedFaults, [.closingIssueNumber])
         #expect(client.newFaults([.closingIssueNumber]).isEmpty)
         _ = try await ReviewQueries.context(try ReviewData.pr(), viewer: "user-v", on: client)
-        #expect(client.loggedFaults == [.closingIssueNumber])
+        expectEqual(client.loggedFaults, [.closingIssueNumber])
     }
 
     // A failed page fails the whole read.

@@ -1,5 +1,6 @@
 // The variables that a round's commands don't get (docs/behaviour/reviews.md, "What a round can
 // read").
+import BifrostTestSupport
 import Testing
 
 @testable import BifrostReviews
@@ -11,7 +12,7 @@ struct SecretVariablesTests {
         "SENTRY_DSN", "SSH_AUTH_SOCK", "GH_PAT",
     ])
     func aNameThatSaysSecret(name: String) {
-        #expect(SecretVariables.of([name: "x"]) == [name: "x"])
+        expectEqual(SecretVariables.of([name: "x"]), [name: "x"])
     }
 
     @Test(arguments: [
@@ -25,10 +26,10 @@ struct SecretVariablesTests {
     // A value with the form of a login goes whatever its name is.
     @Test func aValueThatLooksLikeALogin() {
         let token = "ghp_" + String(repeating: "a", count: 36)
-        #expect(SecretVariables.of(["EDITOR_THING": token]).count == 1)
+        expectEqual(SecretVariables.of(["EDITOR_THING": token]).count, 1)
         let database = "postgres://me:" + "pw@localhost/a"
-        #expect(SecretVariables.of(["DATABASE_URL": database]).count == 1)
-        #expect(SecretVariables.of(["GIT_CONFIG_VALUE_0": token]).count == 1)
+        expectEqual(SecretVariables.of(["DATABASE_URL": database]).count, 1)
+        expectEqual(SecretVariables.of(["GIT_CONFIG_VALUE_0": token]).count, 1)
         #expect(SecretVariables.of(["SITE": "https://example.com:80/a@b"]).isEmpty)
     }
 

@@ -2,7 +2,8 @@
 // texts of the dialog, and the reading of the answer of the GitHub releases API. The release
 // workflow writes each body: what somebody wrote about the release, if anything, in Markdown, then
 // a "## <version> (<date>)" heading, and a "### <Title>" heading for each section. Each item of a
-// section is a line "* **scope:** text ([hash](url))", or the same line with no scope.
+// section is a line "* **scope:** text ([hash](url))", or the same line with no scope. A breaking
+// change can go on over the next lines.
 import Foundation
 
 // One line of a section. The scope is the part in bold before the colon, or nil.
@@ -62,6 +63,7 @@ package enum ReleaseNotesText {
     package static let loading = "Loading the release notes…"
     package static let releasesPage = "Open the Releases page on GitHub"
     package static let title = "Release notes"
+    package static let tryAgain = "Try again"
     package static let viewOnGitHub = "View on GitHub"
     package static let whatsNew = "What's new"
 
@@ -113,7 +115,7 @@ package enum ReleaseNotes {
 
     // Split a body into the summary and the sections with their original titles. The summary is all
     // that comes before the heading with the version, or before the first heading in a body without
-    // one. A line that is not an item is dropped.
+    // one. A line that isn't an item goes on with the item before it.
     static func split(_ body: String) -> (summary: String, sections: [ReleaseSection]) {
         var summary: [Substring] = []
         var sections: [ReleaseSection] = []
@@ -136,6 +138,11 @@ package enum ReleaseNotes {
                 summary.append(line)
             } else if inSection, let item = item(of: line) {
                 sections[sections.count - 1].items.append(item)
+            } else if inSection, !line.hasPrefix("#") {
+                let text = withoutCommitLink(String(line)).trimmingCharacters(in: .whitespaces)
+                let last = sections[sections.count - 1].items.count - 1
+                guard last >= 0, !text.isEmpty else { continue }
+                sections[sections.count - 1].items[last].text += " " + text
             }
         }
         let text = summary.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)

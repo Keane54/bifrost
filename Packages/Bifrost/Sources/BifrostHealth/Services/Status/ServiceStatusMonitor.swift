@@ -10,11 +10,17 @@ import Observation
 // went: failed when no page answered, else ok. The end of the show and a stop tell it that the poll
 // stopped, so an old failure doesn't stay a reason.
 //
+// Just after a wake, or when one page is slow, a check gets no answer though nothing changed. So a
+// service that had values keeps them for one failed check while the panel shows, and the next check
+// comes sooner.
+//
 // A check runs as one task. A stop cancels it, so an old check changes nothing.
 @MainActor
 @Observable
 package final class ServiceStatusMonitor {
     package static let interval = Duration.seconds(60)
+    // The time to the next check when a service kept its values.
+    static let retry = Duration.seconds(10)
 
     // The state of each service, in the order of ServiceID.allCases.
     package private(set) var services = ServiceID.allCases.map(ServiceStatus.unchecked)
@@ -37,6 +43,8 @@ package final class ServiceStatusMonitor {
     @ObservationIgnored private var shows = false
     // The end of the last check on the timeline.
     @ObservationIgnored private var checkedAt: Duration?
+    // The services that the last check had no answer of, and that kept their values.
+    @ObservationIgnored private var kept: Set<ServiceID> = []
 
     package init(
         fetcher: any StatusFetcher, health: HealthReporter, clock: any Clock<Duration>,
@@ -97,10 +105,11 @@ package final class ServiceStatusMonitor {
 
     // The time until the next check may start.
     private var untilDue: Duration {
-        checkedAt.map { max(.zero, $0 + Self.interval - timeline.now()) } ?? .zero
+        let wait = kept.isEmpty ? Self.interval : Self.retry
+        return checkedAt.map { max(.zero, $0 + wait - timeline.now()) } ?? .zero
     }
 
-    // While the panel shows: check now, or a minute after the last check.
+    // While the panel shows: check now, or when the next check is due.
     private func next() {
         guard case .waiting = phase, shows else { return }
         let wait = untilDue
@@ -121,7 +130,14 @@ package final class ServiceStatusMonitor {
         let list = await readAll()
         // A stop cancelled this check, so it changes nothing.
         guard !Task.isCancelled else { return }
-        services = list
+        let had = kept
+        kept = []
+        services = zip(services, list).map { old, new in
+            guard shows, new.level == .unknown, old.level != .unknown, !had.contains(new.id)
+            else { return new }
+            kept.insert(new.id)
+            return old
+        }
         // A check fails only when no page answered.
         let answered = list.contains { $0.level != .unknown }
         if shows { health.record(.poll(.serviceStatus, answered ? .ok : .failed)) }

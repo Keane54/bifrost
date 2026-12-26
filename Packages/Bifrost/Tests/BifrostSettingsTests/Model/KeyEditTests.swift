@@ -86,8 +86,8 @@ struct KeyEditTests {
         for (patch, refusal) in refused {
             await #expect(throws: refusal, "\(patch)") { try await seeded.edit(patch) }
         }
-        #expect(seeded.store.settings == before)
-        #expect(try seeded.savedKeys() == keys)
+        expectEqual(seeded.store.settings, before)
+        try expectEqual(seeded.savedKeys(), keys)
     }
 
     // The file has a conflict: the Event log has the key of New session. An edit of another
@@ -96,16 +96,16 @@ struct KeyEditTests {
         let seeded = try await SeededStore(keys: ["event-log:mod": "Mod+N"])
         try await seeded.edit(["open:mod": "Mod+K"])
         let saved: JSONValue = ["event-log:mod": "Mod+N", "open:mod": "Mod+K"]
-        #expect(try seeded.savedKeys() == saved)
+        try expectEqual(seeded.savedKeys(), saved)
         let reopened = await seeded.reopenedKeys()
-        #expect(reopened == saved)
+        expectEqual(reopened, saved)
         let map = KeyMap(stored: reopened)
         let pair = KeyConflict(first: keySlot("new-session:mod"), second: keySlot("event-log:mod"))
-        #expect(map.conflicts == [pair])
-        #expect(map.activeBindings.first { $0.chord == chord("Mod+N") }?.slot == pair.first)
+        expectEqual(map.conflicts, [pair])
+        expectEqual(map.activeBindings.first { $0.chord == chord("Mod+N") }?.slot, pair.first)
         // A recorded key of a third slot saves too.
         try await seeded.record(commandKey("J"), for: keySlot("copy-id:mod"))
-        #expect(KeyMap(stored: seeded.store.settings.keys).conflicts == [pair])
+        expectEqual(KeyMap(stored: seeded.store.settings.keys).conflicts, [pair])
     }
 
     // A saved key edit keeps each other entry of the file as it was: a slot of a later version,
@@ -121,8 +121,8 @@ struct KeyEditTests {
             "future:mod": "Mod+J", "open:mod": "Hyper+K", "copy-id:mod": "cmd+shift+k",
             "rename:key": 5, "stop:key": .null, "dictation:hold": "K",
         ]
-        #expect(try seeded.savedKeys() == saved)
-        #expect(await seeded.reopenedKeys() == saved)
+        try expectEqual(seeded.savedKeys(), saved)
+        await expectEqual(seeded.reopenedKeys(), saved)
     }
 
     // An edit that gives each named slot the key that it has writes nothing.
@@ -131,7 +131,7 @@ struct KeyEditTests {
         let before = seeded.store.settings
         try FileManager.default.removeItem(at: seeded.file)
         try await seeded.edit(["stop:key": .null, "open:mod": "mod+k", "rename:key": "R"])
-        #expect(seeded.store.settings == before)
+        expectEqual(seeded.store.settings, before)
         #expect(!FileManager.default.fileExists(atPath: seeded.file.path(percentEncoded: false)))
     }
 
@@ -143,13 +143,13 @@ struct KeyEditTests {
         let saved: JSONValue = [
             "future:mod": "Mod+J", "open:mod": "Hyper+K", "rename:key": 5, "copy-id:mod": "Mod+K",
         ]
-        #expect(try seeded.savedKeys() == saved)
-        #expect(await seeded.reopenedKeys() == saved)
+        try expectEqual(seeded.savedKeys(), saved)
+        await expectEqual(seeded.reopenedKeys(), saved)
         // A refused key saves nothing: Cmd+L is the key of the Event log.
         await #expect(throws: RecordRefusal.binding(.conflict(with: keySlot("event-log:mod")))) {
             try await seeded.record(commandKey("L"), for: keySlot("open:mod"))
         }
-        #expect(try seeded.savedKeys() == saved)
+        try expectEqual(seeded.savedKeys(), saved)
     }
 
     // Seeded key maps with conflicts, unknown slots and Space go through the store and back:
@@ -167,19 +167,19 @@ struct KeyEditTests {
         let map = KeyMap(stored: seeded.store.settings.keys)
         try await seeded.record(commandKey("G"), for: keySlot("resume:mod"))
         let saved = try #require(try seeded.savedKeys())
-        #expect(await seeded.reopenedKeys() == saved)
+        await expectEqual(seeded.reopenedKeys(), saved)
         // Each old entry stays, and the recorded key is in the file.
         guard case .object(let old) = keys, case .object(let new) = saved else {
             Issue.record("the keys are not objects")
             return
         }
-        #expect(new.filter { $0.key != "resume:mod" } == old)
-        #expect(new["resume:mod"] == "Mod+G")
+        expectEqual(new.filter { $0.key != "resume:mod" }, old)
+        expectEqual(new["resume:mod"], "Mod+G")
         // The key map changed only for the recorded slot.
         var expected = KeyChanges(stored: keys)
         expected.set(.chord(chord("Mod+G")), for: keySlot("resume:mod"))
-        #expect(KeyMap(stored: saved) == KeyMap(expected))
-        #expect(KeyMap(stored: saved).conflicts == map.conflicts)
+        expectEqual(KeyMap(stored: saved), KeyMap(expected))
+        expectEqual(KeyMap(stored: saved).conflicts, map.conflicts)
     }
 
     // Reset all keys gives every slot its default key and saves only the entries that this
@@ -191,8 +191,8 @@ struct KeyEditTests {
         let seeded = try await SeededStore(keys: keys)
         try await seeded.store.edit { $0.keys = KeyEditor.resetAll(keeping: $0.keys) }
         let saved: JSONValue = ["future:mod": "Mod+J", "open:mod": "Hyper+K"]
-        #expect(try seeded.savedKeys() == saved)
-        #expect(KeyMap(stored: seeded.store.settings.keys) == .defaults)
+        try expectEqual(seeded.savedKeys(), saved)
+        expectEqual(KeyMap(stored: seeded.store.settings.keys), .defaults)
         let empty = try await SeededStore(keys: nil)
         try FileManager.default.removeItem(at: empty.file)
         try await empty.store.edit { $0.keys = KeyEditor.resetAll(keeping: $0.keys) }

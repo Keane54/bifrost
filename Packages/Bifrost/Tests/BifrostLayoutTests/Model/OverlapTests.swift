@@ -76,9 +76,9 @@ struct BlurredFramesTests {
 
     @Test("the upper of two overlapping frames blurs and the lower does not")
     func upperFrame() {
-        #expect(blurredFrames([frame(1, a), frame(2, over)]) == [frameID(2)])
+        expectEqual(blurredFrames([frame(1, a), frame(2, over)]), [frameID(2)])
         // The z-order and not the ID sets which frame is upper.
-        #expect(blurredFrames([frame(2, over), frame(1, a)]) == [frameID(1)])
+        expectEqual(blurredFrames([frame(2, over), frame(1, a)]), [frameID(1)])
     }
 
     @Test
@@ -94,13 +94,13 @@ struct BlurredFramesTests {
     @Test
     func eachLowerFrame() {
         let frames = [frame(1, a), frame(2, apart), frame(3, with(over, x: 100))]
-        #expect(blurredFrames(frames) == [frameID(3)])
+        expectEqual(blurredFrames(frames), [frameID(3)])
     }
 
     @Test
     func notForAFrameAbove() {
         let frames = [frame(1, a), frame(2, apart), frame(3, with(apart, y: 100))]
-        #expect(blurredFrames(frames) == [frameID(3)])
+        expectEqual(blurredFrames(frames), [frameID(3)])
     }
 
     @Test("a frame uses its live rect during a drag")
@@ -108,7 +108,7 @@ struct BlurredFramesTests {
         let frames = [frame(1, a), frame(2, apart)]
         // The drag moves f2 over f1.
         let moved = LiveRect(frame: frameID(2), rect: over)
-        #expect(blurredFrames(frames, live: moved) == [frameID(2)])
+        expectEqual(blurredFrames(frames, live: moved), [frameID(2)])
         // The drag moves f2 away from f1.
         let overlapping = [frame(1, a), frame(2, over)]
         #expect(
@@ -119,7 +119,7 @@ struct BlurredFramesTests {
     func liveRectOfALowerFrame() {
         let frames = [frame(1, apart), frame(2, a)]
         let moved = LiveRect(frame: frameID(1), rect: over)
-        #expect(blurredFrames(frames, live: moved) == [frameID(2)])
+        expectEqual(blurredFrames(frames, live: moved), [frameID(2)])
     }
 
     @Test

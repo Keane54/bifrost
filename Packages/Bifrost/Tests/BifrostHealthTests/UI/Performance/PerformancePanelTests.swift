@@ -105,29 +105,30 @@ struct PerformancePanelTests {
     // for each reason. The square and the word have the colour of the level.
     @Test func theHeadlineStates() async throws {
         let f = try await Fixture()
-        #expect(f.panel.headline == .checking)
-        #expect(PerformanceText.checking == "Checking Bifrost…")
+        expectEqual(f.panel.headline, .checking)
+        expectEqual(PerformanceText.checking, "Checking Bifrost…")
         f.shown = snapshot(.ok, headline: okText)
-        #expect(f.panel.headline == .ok(okText))
+        expectEqual(f.panel.headline, .ok(okText))
         let warning = HealthReason(level: .warning, text: "Bifrost's memory is growing.")
         f.shown = snapshot(.warning, reasons: [warning], headline: "Warning")
-        #expect(
-            f.panel.headline
-                == .reasons(
-                    .warning, [ReasonItem(text: warning.text, colour: ThemeTokens.ctxMid)]))
+        expectEqual(
+            f.panel.headline,
+            .reasons(
+                .warning, [ReasonItem(text: warning.text, colour: ThemeTokens.ctxMid)]))
         let problem = HealthReason(level: .problem, text: "Bifrost couldn't check for sessions.")
         f.shown = snapshot(.problem, reasons: [problem, warning], headline: "Problem")
         guard case .reasons(let level, let items) = f.panel.headline else {
             Issue.record("no reasons in the headline")
             return
         }
-        #expect(level == .problem)
-        #expect(items.map(\.text) == [problem.text, warning.text])
-        #expect([HealthLevel.ok, .warning, .problem].map(PerformanceText.word)
-            == ["OK", "Warning", "Problem"])
-        #expect(
-            [HealthLevel.ok, .warning, .problem].map(PerformanceColours.level)
-                == [ThemeTokens.ctxLow, ThemeTokens.ctxMid, ThemeTokens.ctxHigh])
+        expectEqual(level, .problem)
+        expectEqual(items.map(\.text), [problem.text, warning.text])
+        expectEqual(
+            [HealthLevel.ok, .warning, .problem].map(PerformanceText.word),
+            ["OK", "Warning", "Problem"])
+        expectEqual(
+            [HealthLevel.ok, .warning, .problem].map(PerformanceColours.level),
+            [ThemeTokens.ctxLow, ThemeTokens.ctxMid, ThemeTokens.ctxHigh])
         await f.finish()
     }
 
@@ -144,10 +145,10 @@ struct PerformancePanelTests {
             Issue.record("no reasons in the headline")
             return
         }
-        #expect(items.map(\.text) == ["A", "B", "C"])
+        expectEqual(items.map(\.text), ["A", "B", "C"])
         let colours = [ThemeTokens.ctxHigh, ThemeTokens.ctxHigh, ThemeTokens.ctxMid]
-        #expect(items.map(\.colour) == colours)
-        #expect(PerformancePanelModel.reasonGap == 6)
+        expectEqual(items.map(\.colour), colours)
+        expectEqual(PerformancePanelModel.reasonGap, 6)
         // Each more reason adds one line and the gap of 6 points to the panel.
         let three = panelHeight(f.panel)
         f.shown = snapshot(.problem, reasons: Array(reasons.prefix(2)), headline: "Problem")
@@ -170,8 +171,8 @@ struct PerformancePanelTests {
         f.shown = snapshot(.warning, reasons: [live, past], clearable: true, headline: "Warning")
         #expect(f.panel.showsClear)
         f.panel.clear()
-        #expect(f.clears.values == [true])
-        #expect(PerformanceText.clear == "Clear")
+        expectEqual(f.clears.values, [true])
+        expectEqual(PerformanceText.clear, "Clear")
         await f.finish()
     }
 
@@ -185,7 +186,7 @@ struct PerformancePanelTests {
         f.store.change { $0.performance = ["later": 1] }
         f.panel.toggleDetails()
         #expect(f.panel.detailsOpen)
-        #expect(f.store.state.performance == ["later": 1, "detailsOpen": true])
+        expectEqual(f.store.state.performance, ["later": 1, "detailsOpen": true])
         #expect(f.makeModel().detailsOpen)
         // The file keeps the choice.
         await f.store.saveNow()
@@ -195,7 +196,7 @@ struct PerformancePanelTests {
         #expect(PerformanceDetails.isOpen(reopened.state.performance))
         f.panel.toggleDetails()
         #expect(!f.panel.detailsOpen)
-        #expect(f.store.state.performance == ["later": 1, "detailsOpen": false])
+        expectEqual(f.store.state.performance, ["later": 1, "detailsOpen": false])
         // A value of another form is closed.
         #expect(!PerformanceDetails.isOpen(.bool(true)))
         #expect(!PerformanceDetails.isOpen(["detailsOpen": "yes"]))
@@ -218,13 +219,13 @@ struct PerformancePanelTests {
     // The key of the trend line: "Last N min" while the samples cover less than 10 minutes, with
     // the minutes up to the next whole minute, then "Last 10 minutes".
     @Test func theTrendKeyIsLastNMinBeforeTenMinutes() {
-        #expect(PerformanceText.trendKey([]) == "Last 1 min")
-        #expect(PerformanceText.trendKey([sample(at: 15)]) == "Last 1 min")
-        #expect(PerformanceText.trendKey([sample(at: 15), sample(at: 75)]) == "Last 1 min")
-        #expect(PerformanceText.trendKey([sample(at: 0), sample(at: 130)]) == "Last 3 min")
-        #expect(PerformanceText.trendKey([sample(at: 0), sample(at: 540)]) == "Last 9 min")
-        #expect(PerformanceText.trendKey([sample(at: 0), sample(at: 541)]) == "Last 10 minutes")
-        #expect(PerformanceText.trendKey([sample(at: 30), sample(at: 630)]) == "Last 10 minutes")
+        expectEqual(PerformanceText.trendKey([]), "Last 1 min")
+        expectEqual(PerformanceText.trendKey([sample(at: 15)]), "Last 1 min")
+        expectEqual(PerformanceText.trendKey([sample(at: 15), sample(at: 75)]), "Last 1 min")
+        expectEqual(PerformanceText.trendKey([sample(at: 0), sample(at: 130)]), "Last 3 min")
+        expectEqual(PerformanceText.trendKey([sample(at: 0), sample(at: 540)]), "Last 9 min")
+        expectEqual(PerformanceText.trendKey([sample(at: 0), sample(at: 541)]), "Last 10 minutes")
+        expectEqual(PerformanceText.trendKey([sample(at: 30), sample(at: 630)]), "Last 10 minutes")
     }
 
     // The trend line goes from the oldest sample at the left edge to the newest at the right
@@ -235,12 +236,12 @@ struct PerformancePanelTests {
         let lines = TrendGeometry.lines(
             [sample(at: 100, memory: 400, cpu: 0), sample(at: 160, memory: 400, cpu: 50)],
             in: size, padding: 2)
-        #expect(lines.memory.map(\.x) == [0, 200])
+        expectEqual(lines.memory.map(\.x), [0, 200])
         // A flat memory line is in the middle of its range of 64 MB.
-        #expect(lines.memory.map(\.y) == [17, 17])
-        #expect(lines.cpu.map(\.y) == [32, 17])
+        expectEqual(lines.memory.map(\.y), [17, 17])
+        expectEqual(lines.cpu.map(\.y), [32, 17])
         let one = TrendGeometry.lines([sample(at: 100)], in: size, padding: 2)
-        #expect(one.memory.map(\.x) == [200])
+        expectEqual(one.memory.map(\.x), [200])
         #expect(TrendGeometry.lines([], in: size, padding: 2).memory.isEmpty)
     }
 
@@ -250,10 +251,39 @@ struct PerformancePanelTests {
         let f = try await Fixture()
         let use = Use(memory: mb(300), cpu: 1)
         f.panel.stop(SessionUse(row: .test(sessionId: "owned-1", pid: 101), use: use))
-        #expect(f.stops.values == ["owned-1"])
+        expectEqual(f.stops.values, ["owned-1"])
         f.panel.stop(SessionUse(row: .test(sessionId: "external-1", kind: .external), use: use))
         f.panel.stop(SessionUse(row: .test(sessionId: "parked-1", state: .parked), use: use))
-        #expect(f.stops.values == ["owned-1"])
+        expectEqual(f.stops.values, ["owned-1"])
+        await f.finish()
+    }
+
+    // The list sorts itself by memory, so a click on Stop could hit whatever had just moved under
+    // the pointer. While the pointer is over it every session keeps its place, and one that's gone
+    // leaves its place empty.
+    @Test func theSessionsStayInPlaceUnderThePointer() async throws {
+        let f = try await Fixture()
+        func use(_ memory: [String: Double]) -> SessionsUse {
+            let all = memory.sorted { $0.value > $1.value }.map {
+                SessionUse(row: .test(sessionId: $0.key), use: Use(memory: mb($0.value), cpu: 0))
+            }
+            return SessionsUse(total: all.map(\.use).reduce(.zero, +), all: all)
+        }
+        func ids() throws -> [String?] {
+            f.panel.rows(try #require(f.shown.sessions)).map { $0?.row.sessionId }
+        }
+        f.shown.sessions = use(["a": 400, "b": 300, "c": 200, "d": 100])
+        f.panel.pointer(over: true)
+        f.shown.sessions = use(["a": 400, "b": 500, "c": 200, "d": 900])
+        expectEqual(try ids(), ["a", "b", "c"])
+        f.shown.sessions = use(["b": 500, "c": 200, "d": 900])
+        expectEqual(try ids(), [nil, "b", "c"])
+        let sessions = try #require(f.shown.sessions)
+        expectEqual(
+            sessions.more(than: f.panel.rows(sessions)),
+            SessionGroup(count: 1, use: Use(memory: mb(900), cpu: 0)))
+        f.panel.pointer(over: false)
+        expectEqual(try ids(), ["d", "b", "c"])
         await f.finish()
     }
 
@@ -271,11 +301,12 @@ struct PerformancePanelTests {
             mainThreadDelay: .milliseconds(12))
         full.sessions = SessionsUse(
             total: use + use,
-            top: [
+            all: [
                 SessionUse(row: .test(sessionId: "s1", pid: 101), use: use),
                 SessionUse(row: .test(sessionId: "s2", kind: .external, pid: 102), use: use),
-            ],
-            more: SessionGroup(count: 2, use: use))
+                SessionUse(row: .test(sessionId: "s3", pid: 103), use: use),
+                SessionUse(row: .test(sessionId: "s4", pid: 104), use: use),
+            ])
         full.mac = MacValues(
             pressure: .warning, swap: SwapUse(used: mb(10), total: mb(1024)), load: 0.4,
             thermal: .fair, battery: BatteryState(percent: 50, power: .onBattery))
@@ -323,38 +354,41 @@ struct PerformancePanelTests {
 
     // The texts of the values of the sections, and "-" for a value that is not measured.
     @Test func theSectionsGiveTheirValuesInWords() {
-        #expect(PerformanceText.total(Use(memory: mb(712), cpu: 2.4)) == "712 MB · CPU 2%")
-        #expect(PerformanceText.terminals(2) == "Chat terminals (2)")
-        #expect(PerformanceText.frameRate(nil) == "-")
-        #expect(PerformanceText.frameRate(59.6) == "60 fps")
-        #expect(PerformanceText.delay(.milliseconds(212)) == "212 ms")
-        #expect(PerformanceText.pressure(.warning) == "Medium")
-        #expect(PerformanceText.swap(SwapUse(used: 0, total: 0)) == "None")
-        #expect(PerformanceText.swap(SwapUse(used: mb(512), total: mb(2048))) == "512 MB of 2.0 GB")
-        #expect(PerformanceText.load(0.344) == "34%")
-        #expect(PerformanceText.thermal(.nominal) == "Normal")
-        #expect(PerformanceText.battery(BatteryState(percent: 82, power: .pluggedIn))
-            == "82%, plugged in")
-        #expect(PerformanceText.battery(nil) == "-")
+        expectEqual(PerformanceText.total(Use(memory: mb(712), cpu: 2.4)), "712 MB · CPU 2%")
+        expectEqual(PerformanceText.terminals(2), "Chat terminals (2)")
+        expectEqual(PerformanceText.frameRate(nil), "-")
+        expectEqual(PerformanceText.frameRate(59.6), "60 fps")
+        expectEqual(PerformanceText.delay(.milliseconds(212)), "212 ms")
+        expectEqual(PerformanceText.pressure(.warning), "Medium")
+        expectEqual(PerformanceText.swap(SwapUse(used: 0, total: 0)), "None")
+        expectEqual(
+            PerformanceText.swap(SwapUse(used: mb(512), total: mb(2048))), "512 MB of 2.0 GB")
+        expectEqual(PerformanceText.load(0.344), "34%")
+        expectEqual(PerformanceText.thermal(.nominal), "Normal")
+        expectEqual(
+            PerformanceText.battery(BatteryState(percent: 82, power: .pluggedIn)),
+            "82%, plugged in")
+        expectEqual(PerformanceText.battery(nil), "-")
         let wifi = NetworkValues(online: true, kind: .wifi, rates: nil, anthropic: nil, github: nil)
-        #expect(PerformanceText.link(wifi) == "Online · Wi-Fi")
+        expectEqual(PerformanceText.link(wifi), "Online · Wi-Fi")
         var offline = wifi
         offline.online = false
-        #expect(PerformanceText.link(offline) == "Offline")
-        #expect([999.4, 12_300, 1_260_000].map(PerformanceText.rate)
-            == ["999 B/s", "12 KB/s", "1.3 MB/s"])
-        #expect(PerformanceText.responseTime(.noAnswer) == "No answer")
-        #expect(PerformanceText.responseTime(.unreachable) == "Can't reach")
+        expectEqual(PerformanceText.link(offline), "Offline")
+        expectEqual(
+            [999.4, 12_300, 1_260_000].map(PerformanceText.rate),
+            ["999 B/s", "12 KB/s", "1.3 MB/s"])
+        expectEqual(PerformanceText.responseTime(.noAnswer), "No answer")
+        expectEqual(PerformanceText.responseTime(.unreachable), "Can't reach")
         let points = GitHubPoints(
             remaining: 4321, limit: 5000, reset: Date(timeIntervalSince1970: 1_700_000_000))
-        #expect(
-            PerformanceText.points(.success(points), zone: .gmt)
-                == "4,321 of 5,000 left · resets 22:13")
-        #expect(
-            PerformanceText.points(.failure(.loggedOut), zone: .gmt)
-                == "Not available - GitHub CLI isn't signed in")
-        #expect(PerformanceText.disk(123_400_000_000) == "123 GB")
+        expectEqual(
+            PerformanceText.points(.success(points), zone: .gmt),
+            "4,321 of 5,000 left · resets 22:13")
+        expectEqual(
+            PerformanceText.points(.failure(.loggedOut), zone: .gmt),
+            "Not available - GitHub CLI isn't signed in")
+        expectEqual(PerformanceText.disk(123_400_000_000), "123 GB")
         #expect(PerformanceText.attention(.ok) == nil)
-        #expect(PerformanceText.attention(.problem) == "Performance - Problem")
+        expectEqual(PerformanceText.attention(.problem), "Performance - Problem")
     }
 }

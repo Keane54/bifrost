@@ -246,21 +246,21 @@ struct UIStateTests {
         "a value that is not an object with the version 1 gives the empty state",
         arguments: refusedFiles)
     func notVersionOne(value: JSONValue) {
-        #expect(state(value) == UIState())
+        expectEqual(state(value), UIState())
     }
 
     @Test("the version 1.0 is the whole number 1")
     func versionOnePointZero() throws {
         let text = #"{"version":1.0,"layouts":[{"name":"A","snapshot":{}}]}"#
         let decoded = try JSONDecoder().decode(UIState.self, from: Data(text.utf8))
-        #expect(names(decoded) == ["A"])
+        expectEqual(names(decoded), ["A"])
     }
 
     @Test("a stored frame keeps its good panels, active panel, rect and flags",
         arguments: frameCases)
     private func frame(_ item: FrameCase) {
         let decoded = state(["current": ["frames": [item.frame], "memory": [:]]])
-        #expect(decoded.current?.frames == item.kept)
+        expectEqual(decoded.current?.frames, item.kept)
     }
 
     @Test("a bad frame goes alone and the other frames stay in z-order")
@@ -269,7 +269,7 @@ struct UIStateTests {
         let decoded = state([
             "current": ["frames": [frameJSON, with(frameJSON, ["panels": []]), watchlist]]
         ])
-        #expect(decoded.current?.frames == [theFrame, saved(["watchlist"])])
+        expectEqual(decoded.current?.frames, [theFrame, saved(["watchlist"])])
     }
 
     @Test(
@@ -289,8 +289,8 @@ struct UIStateTests {
         arguments: [JSONValue.null, "x", 7, ["settings": 1]])
     func framesNotList(value: JSONValue) {
         let decoded = state(["current": ["frames": value, "memory": ["settings": rectJSON]]])
-        #expect(
-            decoded.current == LayoutSnapshot(frames: [], memory: [panel("settings"): theRect]))
+        expectEqual(
+            decoded.current, LayoutSnapshot(frames: [], memory: [panel("settings"): theRect]))
     }
 
     @Test(
@@ -298,7 +298,7 @@ struct UIStateTests {
         arguments: [JSONValue.null, "x", 7, [rectJSON]])
     func memoryNotObject(value: JSONValue) {
         let decoded = state(["current": ["frames": [frameJSON], "memory": value]])
-        #expect(decoded.current == snap(1))
+        expectEqual(decoded.current, snap(1))
     }
 
     @Test("a memory entry needs a panel ID and a good rect, and the good entries stay")
@@ -312,19 +312,19 @@ struct UIStateTests {
                 ]
             ]
         ])
-        #expect(
-            decoded.current == LayoutSnapshot(frames: [], memory: [panel("settings"): theRect]))
+        expectEqual(
+            decoded.current, LayoutSnapshot(frames: [], memory: [panel("settings"): theRect]))
     }
 
     @Test("a stored layout needs an object with a good name and a snapshot",
         arguments: layoutCases)
     private func storedLayout(_ item: LayoutCase) {
-        #expect(names([item.item]) == (item.kept.map { [$0] } ?? []))
+        expectEqual(names([item.item]), (item.kept.map { [$0] } ?? []))
     }
 
     @Test("a bad layout goes alone and the other layouts stay in file order")
     func badLayoutGoesAlone() {
-        #expect(names([layout("A"), layout(""), .null, layout("B")]) == ["A", "B"])
+        expectEqual(names([layout("A"), layout(""), .null, layout("B")]), ["A", "B"])
     }
 
     @Test("a repeated name goes and the first layout stays")
@@ -333,13 +333,13 @@ struct UIStateTests {
             "layouts": [layout(" a ", snapJSON(1)), layout("a", snapJSON(2)), layout("b")]
         ])
         let a = NamedLayout(name: "a", snapshot: snap(1))
-        #expect(decoded.layouts == [a, NamedLayout(name: "b", snapshot: snap())])
+        expectEqual(decoded.layouts, [a, NamedLayout(name: "b", snapshot: snap())])
     }
 
     @Test("a file keeps at most 20 layouts: the first good ones, in file order")
     func limit() {
         let items = [layout(""), .null] + (0..<25).map { layout(.string("l\($0)")) }
-        #expect(names(items) == (0..<UIState.maxLayouts).map { "l\($0)" })
+        expectEqual(names(items), (0..<UIState.maxLayouts).map { "l\($0)" })
     }
 
     @Test(
@@ -356,11 +356,11 @@ struct UIStateTests {
         let decomposed = "Cafe\u{301}"
         let scalars = { (names: [String]) in names.map { Array($0.unicodeScalars) } }
         let decoded = state(["layouts": [layout(.string(composed)), layout(.string(decomposed))]])
-        #expect(scalars(names(decoded)) == scalars([composed]))
+        expectEqual(scalars(names(decoded)), scalars([composed]))
         var s = decoded
-        #expect(s.saveLayout(decomposed, snap(2)) == .saved)
-        #expect(s.layouts.count == 1)
-        #expect(s.layouts.map(\.snapshot.frames.count) == [2])
+        expectEqual(s.saveLayout(decomposed, snap(2)), .saved)
+        expectEqual(s.layouts.count, 1)
+        expectEqual(s.layouts.map(\.snapshot.frames.count), [2])
         s.deleteLayout(decomposed)
         #expect(s.layouts.isEmpty)
     }
@@ -377,7 +377,7 @@ struct UIStateTests {
         ]
         var expected: [String: JSONValue?] = ["history": nil, "performance": nil]
         expected[key] = .some(value)
-        #expect(raw == expected)
+        expectEqual(raw, expected)
         #expect(decoded.overviews.isEmpty)
     }
 
@@ -387,7 +387,7 @@ struct UIStateTests {
         #expect(decoded.overviews.isEmpty)
         #expect(decoded.history == nil)
         #expect(decoded.performance == nil)
-        #expect(names(decoded) == ["A"])
+        expectEqual(names(decoded), ["A"])
     }
 
     // Only an overview:<n> key stays. A key that is not a panel ID, or that is the ID of another
@@ -404,8 +404,9 @@ struct UIStateTests {
                 "": configJSON,
             ])
         ])
-        #expect(
-            decoded.overviews == [
+        expectEqual(
+            decoded.overviews,
+            [
                 panel("overview:1"): configJSON, panel("overview:99"): 7,
                 panel("overview:7"): .null,
             ])
@@ -417,7 +418,7 @@ struct UIStateTests {
     func overviewsNotObject(value: JSONValue) {
         let decoded = state(["overviews": value, "layouts": [layout("A")]])
         #expect(decoded.overviews.isEmpty)
-        #expect(names(decoded) == ["A"])
+        expectEqual(names(decoded), ["A"])
     }
 
     // The keys are the texts of the panel IDs. JSONFile writes them in sorted text order, so
@@ -435,15 +436,16 @@ struct UIStateTests {
         let two = try #require(text.range(of: "\"overview:2\" :"))
         #expect(one.lowerBound < ten.lowerBound)
         #expect(ten.lowerBound < two.lowerBound)
-        #expect(
-            try encoded(s) == [
+        try expectEqual(
+            encoded(s),
+            [
                 "current": .null, "layouts": [], "version": 1,
                 "overviews": [
                     "overview:1": ["name": "one"], "overview:10": ["name": "ten"],
                     "overview:2": ["name": "two"],
                 ],
             ])
-        #expect(try JSONDecoder().decode(UIState.self, from: data) == s)
+        try expectEqual(JSONDecoder().decode(UIState.self, from: data), s)
     }
 
     // An empty map and no key give the same state, so the encode leaves out an empty map. Code
@@ -452,10 +454,11 @@ struct UIStateTests {
     @Test func theEncodeWritesOnlyTheConfigsOfOverviewPanels() throws {
         var s = UIState()
         s.overviews = [panel("settings"): configJSON, panel("overview-settings:1"): configJSON]
-        #expect(try encoded(s) == ["current": .null, "layouts": [], "version": 1])
+        try expectEqual(encoded(s), ["current": .null, "layouts": [], "version": 1])
         s.overviews[panel("overview:3")] = configJSON
-        #expect(
-            try encoded(s) == [
+        try expectEqual(
+            encoded(s),
+            [
                 "current": .null, "layouts": [], "version": 1,
                 "overviews": ["overview:3": configJSON],
             ])
@@ -465,17 +468,17 @@ struct UIStateTests {
     // not 1, and the encode writes it again.
     @Test func theStateKeepsTheUnknownKeys() throws {
         let decoded = state(["theme": "light", "panels": [1, 2]])
-        #expect(decoded.unknown.values == ["theme": "light", "panels": [1, 2]])
+        expectEqual(decoded.unknown.values, ["theme": "light", "panels": [1, 2]])
         let later = state(.object(["version": 2, "theme": "light", "layouts": [layout("A")]]))
-        #expect(later.unknown.values == ["theme": "light"])
+        expectEqual(later.unknown.values, ["theme": "light"])
         #expect(later.layouts.isEmpty)
         let data = try JSONEncoder().encode(decoded)
-        #expect(try JSONDecoder().decode(UIState.self, from: data) == decoded)
+        try expectEqual(JSONDecoder().decode(UIState.self, from: data), decoded)
     }
 
     @Test("the empty state encodes the version 1, a null current layout and no layouts")
     func encodeEmpty() throws {
-        #expect(try encoded(UIState()) == ["current": .null, "layouts": [], "version": 1])
+        try expectEqual(encoded(UIState()), ["current": .null, "layouts": [], "version": 1])
     }
 
     @Test("a raw value that is null encodes as null, and a nil raw value has no key")
@@ -483,8 +486,9 @@ struct UIStateTests {
         var s = UIState()
         s.history = .null
         s.performance = ["detailsOpen": true]
-        #expect(
-            try encoded(s) == [
+        try expectEqual(
+            encoded(s),
+            [
                 "current": .null, "history": .null, "layouts": [],
                 "performance": ["detailsOpen": true], "version": 1,
             ])
@@ -508,12 +512,12 @@ struct UIStateTests {
         }
         let decoded = state(["current": snapshot(upper)])
         let frame = try #require(decoded.current?.frames.first)
-        #expect(frame.panels == [.chat(session), .overview(2), .module(id: "ab", panel: "p")])
-        #expect(frame.active == .chat(session))
-        #expect(decoded.current?.memory.keys.sorted() == [.chat(session), .overviewSettings(2)])
+        expectEqual(frame.panels, [.chat(session), .overview(2), .module(id: "ab", panel: "p")])
+        expectEqual(frame.active, .chat(session))
+        expectEqual(decoded.current?.memory.keys.sorted(), [.chat(session), .overviewSettings(2)])
         let expected: JSONValue = ["current": snapshot(chat), "layouts": [], "version": 1]
-        #expect(try encoded(decoded) == expected)
-        #expect(try encoded(state(["current": snapshot(chat)])) == expected)
+        try expectEqual(encoded(decoded), expected)
+        try expectEqual(encoded(state(["current": snapshot(chat)])), expected)
     }
 
     // A case made in code can hold a value that no parse gives. Two such module IDs can have one
@@ -522,56 +526,52 @@ struct UIStateTests {
         let a = PanelID.module(id: "ab:c", panel: "d")
         let b = PanelID.module(id: "ab", panel: "c:d")
         #expect(a != b)
-        #expect(a.text == b.text)
+        expectEqual(a.text, b.text)
         let snapshot = LayoutSnapshot(frames: [], memory: [a: theRect, b: theRect])
-        #expect(try encoded(snapshot) == ["frames": [], "memory": ["module:ab:c:d": rectJSON]])
+        try expectEqual(encoded(snapshot), ["frames": [], "memory": ["module:ab:c:d": rectJSON]])
     }
 
-    // A snapshot saved when the Proposals panel (the ID answer) opened at 560 x 420 has no sizes
-    // field, so each rect of that panel, in the memory or in a frame, grows once to at least
-    // 780 x 560 where it was, and the panel opens at that size. The save writes the sizes, so a
-    // size the user sets after that stays, and a snapshot without the panel saves as before.
-    @Test func anOldProposalsRectGrowsOnceToItsNewSize() throws {
-        let empty = LayoutSnapshot(frames: [], memory: [:])
-        let answer = panel("answer")
-        let old: JSONValue = [
-            "frames": [
-                [
-                    "active": "answer", "locked": false, "minimised": false,
-                    "panels": ["settings", "answer"],
-                    "rect": ["h": 420, "w": 560, "x": 100, "y": 50],
-                ]
-            ],
-            "memory": ["answer": ["h": 420, "w": 560, "x": 10, "y": 20], "watchlist": rectJSON],
-        ]
-        let grown = loaded(old, else: empty)
-        #expect(grown.frames.first?.rect == rect(h: 560, w: 780, x: 100, y: 50))
-        #expect(
-            grown.memory == [
-                answer: rect(h: 560, w: 780, x: 10, y: 20), panel("watchlist"): theRect,
-            ])
-        let wide: JSONValue = [
-            "frames": [], "memory": ["answer": ["h": 300, "w": 900, "x": 0, "y": 0]],
-        ]
-        #expect(loaded(wide, else: empty).memory[answer] == rect(h: 560, w: 900, x: 0, y: 0))
-        var layout = WindowLayout(bounds: size(h: 800, w: 1200))
-        layout.apply(.load(LayoutSnapshot(frames: [], memory: grown.memory)))
-        layout.apply(.open(answer))
-        let frame = try #require(layout.frame(of: answer))
-        #expect(frame.rect == rect(h: 560, w: 780, x: 10, y: 20))
-        layout.apply(.setRect(frame.id, rect(h: 400, w: 600, x: 30, y: 40)))
-        layout.apply(.close(answer))
-        let saved = try encoded(layout.snapshot)
-        guard case .object(let fields) = saved else {
-            Issue.record("the snapshot does not encode as an object")
-            return
+    // The file of 2.0.0, which still had the Proposals panel (the ID answer) and wrote the sizes
+    // with it. A frame it shared keeps its place and its other panels, one it had to itself goes,
+    // and the front panel is the first one left. A named layout reads the same way.
+    @Test("a layout with the Proposals panel of 2.0 opens without it", arguments: [nil, "fixed"])
+    func aLayoutWithTheProposalsPanel(mode: String?) throws {
+        func frame(_ panels: [String], active: String, x: Int) -> JSONValue {
+            [
+                "active": .string(active), "locked": true, "minimised": false,
+                "panels": .array(panels.map(JSONValue.string)),
+                "rect": ["h": 560, "w": 780, "x": .int(x), "y": 20],
+            ]
         }
-        #expect(fields["sizes"] == 2)
-        var again = WindowLayout(bounds: size(h: 800, w: 1200))
-        again.apply(.load(loaded(saved, else: empty)))
-        again.apply(.open(answer))
-        #expect(again.frame(of: answer)?.rect == rect(h: 400, w: 600, x: 30, y: 40))
-        #expect(try encoded(snap()) == snapJSON())
+        let snapshot: JSONValue = [
+            "frames": [
+                frame(["answer"], active: "answer", x: 5),
+                frame(["reviews", "answer", "event-log"], active: "answer", x: 10),
+                frame(["usage-hud"], active: "usage-hud", x: 40),
+            ],
+            "memory": ["answer": ["h": 560, "w": 780, "x": 0, "y": 0], "watchlist": rectJSON],
+            "sizes": 2,
+        ]
+        var file: [String: JSONValue] = [
+            "current": snapshot, "layouts": [layout("Work", snapshot)],
+        ]
+        file["layoutMode"] = mode.map(JSONValue.string)
+        let read = state(file)
+        let kept = LayoutSnapshot(
+            frames: [
+                SavedFrame(
+                    panels: [.reviews, .eventLog], active: .reviews,
+                    rect: rect(h: 560, w: 780, x: 10, y: 20), minimised: false, locked: true),
+                SavedFrame(
+                    panels: [.usageHud], active: .usageHud,
+                    rect: rect(h: 560, w: 780, x: 40, y: 20), minimised: false, locked: true),
+            ], memory: [.watchlist: theRect])
+        expectEqual(read.current, kept)
+        expectEqual(read.layouts.map(\.snapshot), [kept])
+        expectEqual(read.layoutMode, mode == nil ? .panels : .fixed)
+        var opened = WindowLayout(bounds: size(h: 800, w: 1200))
+        opened.apply(.load(kept))
+        expectEqual(opened.snapshot, kept)
     }
 
     @Test("a snapshot keeps the frames in z-order with no IDs, and keeps the memory")
@@ -582,8 +582,9 @@ struct UIStateTests {
         layout.apply(.close(panel("settings")))
         layout.apply(.open(panel("overview:1")))
         let snapshot = layout.snapshot
-        #expect(snapshot.frames.map(\.panels) == [[panel("selected-item")], [panel("overview:1")]])
-        #expect(snapshot.memory.keys.sorted() == [panel("settings")])
+        expectEqual(
+            snapshot.frames.map(\.panels), [[panel("selected-item")], [panel("overview:1")]])
+        expectEqual(snapshot.memory.keys.sorted(), [panel("settings")])
         guard case .object(let fields) = try encoded(snapshot),
             case .array(let frames)? = fields["frames"],
             case .object(let memory)? = fields["memory"]
@@ -596,8 +597,8 @@ struct UIStateTests {
             return fields.keys.sorted()
         }
         let frameKeys = ["active", "locked", "minimised", "panels", "rect"]
-        #expect(keys == [frameKeys, frameKeys])
-        #expect(memory.keys.sorted() == ["settings"])
+        expectEqual(keys, [frameKeys, frameKeys])
+        expectEqual(memory.keys.sorted(), ["settings"])
     }
 
     @Test("an encode and a decode give the same state")
@@ -615,38 +616,38 @@ struct UIStateTests {
         s.overviews = [panel("overview:2"): [:]]
         s.history = .null
         let data = try JSONEncoder().encode(s)
-        #expect(try JSONDecoder().decode(UIState.self, from: data) == s)
+        try expectEqual(JSONDecoder().decode(UIState.self, from: data), s)
     }
 
     // A refused save gives badName or full and leaves the state as it was.
     @Test("saving a layout appends or replaces in place and refuses bad names and a full store")
     func saveLayout() {
         var s = store()
-        #expect(s.saveLayout(" one ", snap(1)) == .saved)
-        #expect(s.saveLayout("two", snap(1)) == .saved)
-        #expect(names(s) == ["one", "two"])
+        expectEqual(s.saveLayout(" one ", snap(1)), .saved)
+        expectEqual(s.saveLayout("two", snap(1)), .saved)
+        expectEqual(names(s), ["one", "two"])
         var replaced = s
-        #expect(replaced.saveLayout("one", snap(2)) == .saved)
-        #expect(names(replaced) == ["one", "two"])
-        #expect(replaced.layouts.first?.snapshot.frames.count == 2)
+        expectEqual(replaced.saveLayout("one", snap(2)), .saved)
+        expectEqual(names(replaced), ["one", "two"])
+        expectEqual(replaced.layouts.first?.snapshot.frames.count, 2)
         var blank = s
-        #expect(blank.saveLayout("   ", snap()) == .badName)
-        #expect(blank == s)
+        expectEqual(blank.saveLayout("   ", snap()), .badName)
+        expectEqual(blank, s)
         var long = s
         let tooLong = String(repeating: "x", count: UIState.maxName + 1)
-        #expect(long.saveLayout(tooLong, snap()) == .badName)
-        #expect(long == s)
+        expectEqual(long.saveLayout(tooLong, snap()), .badName)
+        expectEqual(long, s)
         var limit = s
         let longest = String(repeating: "x", count: UIState.maxName)
-        #expect(limit.saveLayout(longest, snap()) == .saved)
-        #expect(limit.layouts.count == 3)
+        expectEqual(limit.saveLayout(longest, snap()), .saved)
+        expectEqual(limit.layouts.count, 3)
         let full = store((0..<UIState.maxLayouts).map { ("n\($0)", snap()) })
         var refused = full
-        #expect(refused.saveLayout("new", snap()) == .full)
-        #expect(refused == full)
+        expectEqual(refused.saveLayout("new", snap()), .full)
+        expectEqual(refused, full)
         var kept = full
-        #expect(kept.saveLayout("n3", snap(2)) == .saved)
-        #expect(kept.layouts.dropFirst(3).first?.snapshot.frames.count == 2)
+        expectEqual(kept.saveLayout("n3", snap(2)), .saved)
+        expectEqual(kept.layouts.dropFirst(3).first?.snapshot.frames.count, 2)
     }
 
     @Test("deleting a layout removes only that name")
@@ -654,38 +655,39 @@ struct UIStateTests {
         let s = store([("a", snap()), ("b", snap())])
         var a = s
         a.deleteLayout("a")
-        #expect(names(a) == ["b"])
+        expectEqual(names(a), ["b"])
         var other = s
         other.deleteLayout("zzz")
-        #expect(other.layouts.count == 2)
+        expectEqual(other.layouts.count, 2)
     }
 
     // MARK: - The layout mode
 
     @Test func theLayoutModeAndTheFoldRoundTrip() throws {
         let decoded = state(["layoutMode": "fixed", "fixedRightFolded": true])
-        #expect(decoded.layoutMode == .fixed)
+        expectEqual(decoded.layoutMode, .fixed)
         #expect(decoded.fixedRightFolded)
-        #expect(
-            try encoded(decoded) == [
+        try expectEqual(
+            encoded(decoded),
+            [
                 "current": .null, "fixedRightFolded": true, "layoutMode": "fixed", "layouts": [],
                 "version": 1,
             ])
         let data = try JSONEncoder().encode(decoded)
-        #expect(try JSONDecoder().decode(UIState.self, from: data) == decoded)
+        try expectEqual(JSONDecoder().decode(UIState.self, from: data), decoded)
     }
 
     // The defaults aren't written, so a file from before the Fixed layout saves just as it did,
     // and so does one that holds the defaults by name.
     @Test func aFileWithoutThemIsPanelsAndGainsNoKeys() throws {
         let plain = state(["layouts": [layout("A")]])
-        #expect(plain.layoutMode == .panels)
+        expectEqual(plain.layoutMode, .panels)
         #expect(!plain.fixedRightFolded)
         let empty: JSONValue = ["current": .null, "layouts": [], "version": 1]
-        #expect(try encoded(state([:])) == empty)
+        try expectEqual(encoded(state([:])), empty)
         let named = state(["layoutMode": "panels", "fixedRightFolded": false])
-        #expect(named == UIState())
-        #expect(try encoded(named) == empty)
+        expectEqual(named, UIState())
+        try expectEqual(encoded(named), empty)
     }
 
     // A bad value of one key gives its default and leaves the other key and the rest of the file
@@ -697,10 +699,10 @@ struct UIStateTests {
                 "layoutMode": mode, "fixedRightFolded": true, "layouts": [layout("A")],
                 "history": ["model": "opus"],
             ])
-            #expect(s.layoutMode == .panels, "\(mode)")
+            expectEqual(s.layoutMode, .panels, "\(mode)")
             #expect(s.fixedRightFolded)
-            #expect(names(s) == ["A"])
-            #expect(s.history == ["model": "opus"])
+            expectEqual(names(s), ["A"])
+            expectEqual(s.history, ["model": "opus"])
         }
         let folds: [JSONValue] = [.null, 1, "true", "yes", [true], [:]]
         for fold in folds {
@@ -708,8 +710,8 @@ struct UIStateTests {
                 "layoutMode": "fixed", "fixedRightFolded": fold, "layouts": [layout("A")],
             ])
             #expect(!s.fixedRightFolded, "\(fold)")
-            #expect(s.layoutMode == .fixed)
-            #expect(names(s) == ["A"])
+            expectEqual(s.layoutMode, .fixed)
+            expectEqual(names(s), ["A"])
         }
     }
 
@@ -719,14 +721,15 @@ struct UIStateTests {
     // set. This file keeps any name, as only the Reviews part of the app knows them.
     @Test func theReviewsFoldRoundTrips() throws {
         let decoded = state(["reviewsFolded": ["comment", "approve"]])
-        #expect(decoded.reviewsFolded == ["approve", "comment"])
-        #expect(
-            try encoded(decoded) == [
+        expectEqual(decoded.reviewsFolded, ["approve", "comment"])
+        try expectEqual(
+            encoded(decoded),
+            [
                 "current": .null, "layouts": [], "reviewsFolded": ["approve", "comment"],
                 "version": 1,
             ])
         let data = try JSONEncoder().encode(decoded)
-        #expect(try JSONDecoder().decode(UIState.self, from: data) == decoded)
+        try expectEqual(JSONDecoder().decode(UIState.self, from: data), decoded)
     }
 
     // Nothing folded writes no key, so a file from before the Reviewed tab saves as it did. A
@@ -734,18 +737,18 @@ struct UIStateTests {
     // while the rest of the file stays.
     @Test func anEmptyFoldWritesNoKey() throws {
         let empty: JSONValue = ["current": .null, "layouts": [], "version": 1]
-        #expect(try encoded(state(["reviewsFolded": []])) == empty)
+        try expectEqual(encoded(state(["reviewsFolded": []])), empty)
         var folded = UIState()
         folded.reviewsFolded = ["approve"]
         folded.reviewsFolded = []
-        #expect(try encoded(folded) == empty)
+        try expectEqual(encoded(folded), empty)
         let values: [JSONValue] = [.null, "approve", 1, true, ["approve": true]]
         for value in values {
             let s = state(["reviewsFolded": value, "layouts": [layout("A")]])
             #expect(s.reviewsFolded.isEmpty, "\(value)")
-            #expect(names(s) == ["A"])
+            expectEqual(names(s), ["A"])
         }
         let mixed = state(["reviewsFolded": ["approve", 1, .null, ["comment"], "comment"]])
-        #expect(mixed.reviewsFolded == ["approve", "comment"])
+        expectEqual(mixed.reviewsFolded, ["approve", "comment"])
     }
 }

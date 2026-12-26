@@ -1,4 +1,5 @@
 import BifrostModuleHostCore
+import BifrostTestSupport
 import Testing
 
 @testable import Heimdall
@@ -57,21 +58,21 @@ struct CallRefusalTests {
                 "This channel is no longer accessible."
             ),
         ]
-        #expect(CallRefusal.allCases == rows.map { $0.0 })
+        expectEqual(CallRefusal.allCases, rows.map { $0.0 })
         for (refusal, code, message) in rows {
-            #expect(refusal.code == code)
-            #expect(refusal.message == message)
-            #expect(refusal.outcome == .refused(code: code, message: message))
+            expectEqual(refusal.code, code)
+            expectEqual(refusal.message, message)
+            expectEqual(refusal.outcome, .refused(code: code, message: message))
         }
-        #expect(CallRefusal.notAvailableYet.code == UnavailableCalls.code)
-        #expect(CallRefusal.notAvailableYet.message == UnavailableCalls.message)
+        expectEqual(CallRefusal.notAvailableYet.code, UnavailableCalls.code)
+        expectEqual(CallRefusal.notAvailableYet.message, UnavailableCalls.message)
     }
 
     // No code is used twice, none clashes with the host's own, and each is lower case words
     // joined by hyphens.
     @Test func codesAreUniqueAndKebabCase() {
         let codes = CallRefusal.allCases.map(\.code)
-        #expect(Set(codes).count == codes.count)
+        expectEqual(Set(codes).count, codes.count)
         let hostCodes: Set<String> = ["too-many-calls", "call-too-large", "bad-call", "bad-answer"]
         #expect(Set(codes).isDisjoint(with: hostCodes))
         for code in codes {

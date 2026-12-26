@@ -11,9 +11,9 @@ import Sparkle
 final class Updates {
     private let controller: SPUStandardUpdaterController
     private let started: Bool
-    /// What the updater does now and when it last checked. Updates in Settings reads it. The
-    /// delegate of Sparkle changes it at the events of the updater: a check starts, and an update
-    /// cycle ends.
+    /// What the updater does now, when it last checked and which update waits for the quit. Updates
+    /// in Settings reads it. The delegate of Sparkle changes it at the events of the updater: a
+    /// check starts, an update cycle ends, and an update is ready or skipped.
     let state = UpdaterState()
     /// Gets the result of each update cycle: true when the cycle ended with no error or found no
     /// update (UpdatePolicy.cycleSucceeded). The app delegate sets it when the shell exists, and
@@ -42,6 +42,7 @@ final class Updates {
         state.lastCheck = started ? controller.updater.lastUpdateCheckDate : nil
         delegate.onStart = { [weak self] in self?.state.phase = .checking }
         delegate.onCycleEnd = { [weak self] in self?.cycleEnded($0) }
+        delegate.onWaiting = { [weak self] in self?.state.waiting = $0 }
     }
 
     /// The version of the app (CFBundleShortVersionString), or nil.
@@ -60,7 +61,9 @@ final class Updates {
             let error = error as NSError
             return (error.domain, error.code)
         }
-        cycleResult?(UpdatePolicy.cycleSucceeded(failure))
+        let ok = UpdatePolicy.cycleSucceeded(failure)
+        state.lastCheckFailed = !ok
+        cycleResult?(ok)
     }
 
     /// True when the updater runs and can start a check now.
@@ -74,22 +77,35 @@ final class Updates {
         controller.checkForUpdates(nil)
     }
 
-    /// Turns the automatic checks and downloads on or off (Check for updates automatically). Off
-    /// stops the scheduled checks, and checksStopped runs. A check from the menu still works.
-    /// Does nothing while the updater is stopped, as in a development build.
-    func setAutomatic(_ on: Bool) {
+    /// Takes Check for updates automatically at the start. It leaves the downloads alone, as
+    /// Sparkle's own window has a tick box for those and remembers it. They start out on
+    /// (SUAutomaticallyUpdate in the Info.plist).
+    func startAutomatic(_ on: Bool) {
         guard started else { return }
         controller.updater.automaticallyChecksForUpdates = on
-        controller.updater.automaticallyDownloadsUpdates = on
         if !on { checksStopped?() }
+    }
+
+    /// Turns the automatic checks and downloads on or off, when Check for updates automatically
+    /// changes. Off stops the scheduled checks, and checksStopped runs. A check from the menu still
+    /// works, and an update that's already downloaded still goes in at the quit. Does nothing
+    /// while the updater is stopped, as in a development build.
+    func setAutomatic(_ on: Bool) {
+        guard started else { return }
+        controller.updater.automaticallyDownloadsUpdates = on
+        startAutomatic(on)
     }
 
     /// The delegate of the updater. Sparkle calls mayPerformUpdateCheck before each check, the
     /// scheduled ones and the ones of the user, and didFinishUpdateCycleFor when the update driver
     /// ends, with or without an error. The window of Sparkle can stay open between the two.
+    /// willInstallUpdateOnQuit comes when an automatic download is ready, which Sparkle itself says
+    /// nothing about for a week.
     private final class Delegate: NSObject, SPUUpdaterDelegate {
         var onStart: (@MainActor () -> Void)?
         var onCycleEnd: (@MainActor ((any Error)?) -> Void)?
+        /// Gets the version that goes in at the quit, and nil once the user has skipped it.
+        var onWaiting: (@MainActor (String?) -> Void)?
 
         func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
             onStart?()
@@ -100,6 +116,22 @@ final class Updates {
             error: (any Error)?
         ) {
             onCycleEnd?(error)
+        }
+
+        /// False leaves the install to Sparkle, and the later checks go on.
+        func updater(
+            _ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
+            immediateInstallationBlock immediateInstallHandler: @escaping () -> Void
+        ) -> Bool {
+            onWaiting?(item.displayVersionString)
+            return false
+        }
+
+        func updater(
+            _ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice,
+            forUpdate updateItem: SUAppcastItem, state: SPUUserUpdateState
+        ) {
+            if choice == .skip { onWaiting?(nil) }
         }
     }
 }

@@ -25,8 +25,9 @@ extension TerminalAppID {
 
 @MainActor
 package final class TerminalLauncher {
-    // The command file stays this long. Then Bifrost removes it.
-    package static let scriptKeep = Duration.seconds(30)
+    // The command file stays this long, as a terminal app can take minutes over its first start.
+    // Then Bifrost removes it.
+    package static let scriptKeep = Duration.seconds(600)
 
     private static let logger = Logger(bifrost: "actions")
 

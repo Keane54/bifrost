@@ -1,5 +1,6 @@
 // The saves that the Save button of Settings waits for, and the rule of a draft field
 // (docs/behaviour/settings.md, "Saving").
+import BifrostTestSupport
 import Testing
 
 @testable import BifrostSettings
@@ -35,44 +36,44 @@ struct SaveTrackerTests {
         let firstEnds = tracker.ended(save: first, ok: false)
         #expect(lastEnds)
         #expect(!firstEnds)
-        #expect(tracker.settle() == .done(true))
+        expectEqual(tracker.settle(), .done(true))
         let gone = tracker.started(row: snap)
         tracker.remove(snap)
         let goneEnds = tracker.ended(save: gone, ok: false)
         let againEnds = tracker.ended(save: gone, ok: false)
         #expect(!goneEnds)
         #expect(!againEnds)
-        #expect(tracker.settle() == .done(true))
+        expectEqual(tracker.settle(), .done(true))
     }
 
     @Test func aSaveIsDoneAtOnceWhenNoSaveRuns() {
         var tracker = SaveTracker<String>()
-        #expect(tracker.settle() == .done(true))
+        expectEqual(tracker.settle(), .done(true))
     }
 
     @Test func aSaveWhileASaveIsSuspendedDoesNotFinishUntilItEnds() {
         var tracker = SaveTracker<String>()
         let save = tracker.started(row: snap)
-        #expect(tracker.settle() == .wait)
-        #expect(tracker.settle() == .wait)
+        expectEqual(tracker.settle(), .wait)
+        expectEqual(tracker.settle(), .wait)
         tracker.ended(save: save, ok: true)
-        #expect(tracker.settle() == .done(true))
+        expectEqual(tracker.settle(), .done(true))
     }
 
     @Test func aFailedSaveKeepsSettingsOpenAlsoAtTheNextSave() {
         var tracker = SaveTracker<String>()
         tracker.save(snap, ok: false)
-        #expect(tracker.settle() == .done(false))
-        #expect(tracker.settle() == .done(false))
+        expectEqual(tracker.settle(), .done(false))
+        expectEqual(tracker.settle(), .done(false))
     }
 
     // The user corrects the value, and the error of the row goes away.
     @Test func aGoodSaveOfTheSameRowClearsItsFailure() {
         var tracker = SaveTracker<String>()
         tracker.save(snap, ok: false)
-        #expect(tracker.settle() == .done(false))
+        expectEqual(tracker.settle(), .done(false))
         tracker.save(snap, ok: true)
-        #expect(tracker.settle() == .done(true))
+        expectEqual(tracker.settle(), .done(true))
     }
 
     // The user closed the error of the row.
@@ -80,14 +81,14 @@ struct SaveTrackerTests {
         var tracker = SaveTracker<String>()
         tracker.save(snap, ok: false)
         tracker.forget(snap)
-        #expect(tracker.settle() == .done(true))
+        expectEqual(tracker.settle(), .done(true))
     }
 
     @Test func aGoodSaveOfAnotherRowDoesNotClearTheFailure() {
         var tracker = SaveTracker<String>()
         tracker.save(snap, ok: false)
         tracker.save(font, ok: true)
-        #expect(tracker.settle() == .done(false))
+        expectEqual(tracker.settle(), .done(false))
     }
 
     @Test func theLastSaveThatARowStartedGivesItsStateInAnyOrderOfTheResults() {
@@ -96,27 +97,27 @@ struct SaveTrackerTests {
         let second = tracker.started(row: snap)
         tracker.ended(save: second, ok: true)
         tracker.ended(save: first, ok: false)
-        #expect(tracker.settle() == .done(true))
+        expectEqual(tracker.settle(), .done(true))
     }
 
     @Test func aSaveAlsoWaitsForASaveThatStartsWhileItWaits() {
         var tracker = SaveTracker<String>()
         let first = tracker.started(row: snap)
-        #expect(tracker.settle() == .wait)
+        expectEqual(tracker.settle(), .wait)
         let second = tracker.started(row: font)
         tracker.ended(save: first, ok: true)
-        #expect(tracker.settle() == .wait)
+        expectEqual(tracker.settle(), .wait)
         tracker.ended(save: second, ok: false)
-        #expect(tracker.settle() == .done(false))
+        expectEqual(tracker.settle(), .done(false))
     }
 
     @Test func aForgetDoesNotStopASaveThatStillRuns() {
         var tracker = SaveTracker<String>()
         let save = tracker.started(row: snap)
         tracker.forget(snap)
-        #expect(tracker.settle() == .wait)
+        expectEqual(tracker.settle(), .wait)
         tracker.ended(save: save, ok: false)
-        #expect(tracker.settle() == .done(false))
+        expectEqual(tracker.settle(), .done(false))
     }
 
     // A row that goes away while its save runs can never close its error, so the tracker ignores
@@ -127,25 +128,25 @@ struct SaveTrackerTests {
         let save = tracker.started(row: font)
         tracker.remove(snap)
         tracker.remove(font)
-        #expect(tracker.settle() == .wait)
+        expectEqual(tracker.settle(), .wait)
         tracker.ended(save: save, ok: false)
-        #expect(tracker.settle() == .done(true))
+        expectEqual(tracker.settle(), .done(true))
     }
 
     @Test func theEndOfAnUnknownSaveChangesNothing() {
         var tracker = SaveTracker<String>()
         tracker.ended(save: 7, ok: false)
-        #expect(tracker.settle() == .done(true))
+        expectEqual(tracker.settle(), .done(true))
         let save = tracker.started(row: snap)
         tracker.ended(save: save, ok: true)
         tracker.ended(save: save, ok: false)
-        #expect(tracker.settle() == .done(true))
+        expectEqual(tracker.settle(), .done(true))
     }
 
     @Test func theSaveNumbersAreUnique() {
         var tracker = SaveTracker<String>()
         let numbers = (0..<100).map { tracker.started(row: $0.isMultiple(of: 2) ? snap : font) }
-        #expect(Set(numbers).count == numbers.count)
+        expectEqual(Set(numbers).count, numbers.count)
         for number in numbers {
             tracker.ended(save: number, ok: true)
         }
@@ -157,58 +158,59 @@ struct SaveTrackerTests {
         tracker.addDraft(1, row: "Empty draft", text: "  ")
         tracker.addDraft(2, row: slashDraft, text: "/b")
         tracker.addDraft(3, row: "Ignore entry", text: "owner/repo")
-        #expect(
-            tracker.settle() == .save([
+        expectEqual(
+            tracker.settle(),
+            .save([
                 slash("/b", id: 2),
                 SaveTracker<String>.Draft(id: 3, row: "Ignore entry", text: "owner/repo"),
             ]))
         let slash = tracker.started(row: slashDraft)
         let ignore = tracker.started(row: "Ignore entry")
-        #expect(tracker.settle() == .wait)
+        expectEqual(tracker.settle(), .wait)
         tracker.ended(save: slash, ok: true)
         tracker.ended(save: ignore, ok: true)
-        #expect(tracker.settle() == .done(true))
+        expectEqual(tracker.settle(), .done(true))
     }
 
     // A copy that the slash list refuses ends with no await.
     @Test func aRefusedDraftKeepsTheResultDoneFalse() {
         var tracker = SaveTracker<String>()
         tracker.addDraft(1, row: slashDraft, text: "/compact")
-        #expect(tracker.settle() == .save([slash("/compact")]))
+        expectEqual(tracker.settle(), .save([slash("/compact")]))
         tracker.save(slashDraft, ok: false)
-        #expect(tracker.settle() == .done(false))
+        expectEqual(tracker.settle(), .done(false))
     }
 
     @Test func aSecondSaveDuringTheWaitGetsWaitNotASecondSave() {
         var tracker = SaveTracker<String>()
         tracker.addDraft(1, row: slashDraft, text: "/b")
-        #expect(tracker.settle() == .save([slash("/b")]))
+        expectEqual(tracker.settle(), .save([slash("/b")]))
         let save = tracker.started(row: slashDraft)
         // The second Save.
-        #expect(tracker.settle() == .wait)
+        expectEqual(tracker.settle(), .wait)
         tracker.ended(save: save, ok: true)
-        #expect(tracker.settle() == .done(true))
+        expectEqual(tracker.settle(), .done(true))
         // After .done, the next Save starts with the drafts again.
-        #expect(tracker.settle() == .save([slash("/b")]))
+        expectEqual(tracker.settle(), .save([slash("/b")]))
     }
 
     @Test func aSaveAfterAnAbandonedSaveGetsTheDraftsAgain() {
         var tracker = SaveTracker<String>()
         tracker.addDraft(1, row: slashDraft, text: "/b")
-        #expect(tracker.settle() == .save([slash("/b")]))
+        expectEqual(tracker.settle(), .save([slash("/b")]))
         tracker.cancelSettle()
-        #expect(tracker.settle() == .save([slash("/b")]))
+        expectEqual(tracker.settle(), .save([slash("/b")]))
     }
 
     // The cancel ends only the Save. A save that still runs still counts.
     @Test func aCancelledSaveKeepsTheSavesThatRun() {
         var tracker = SaveTracker<String>()
         let save = tracker.started(row: snap)
-        #expect(tracker.settle() == .wait)
+        expectEqual(tracker.settle(), .wait)
         tracker.cancelSettle()
-        #expect(tracker.settle() == .wait)
+        expectEqual(tracker.settle(), .wait)
         tracker.ended(save: save, ok: false)
-        #expect(tracker.settle() == .done(false))
+        expectEqual(tracker.settle(), .done(false))
     }
 
     @Test func aDraftGetsItsNewTextAndKeepsItsPlace() {
@@ -220,17 +222,17 @@ struct SaveTrackerTests {
             Issue.record("no drafts to save")
             return
         }
-        #expect(drafts.map(\.text) == ["/c", "/b"])
+        expectEqual(drafts.map(\.text), ["/c", "/b"])
     }
 
     @Test func aRefusedDraftStopsTheNextSaveOnlyWhileItStillHasText() {
         var tracker = SaveTracker<String>()
         tracker.addDraft(1, row: slashDraft, text: "/bad command")
-        #expect(tracker.settle() == .save([slash("/bad command")]))
+        expectEqual(tracker.settle(), .save([slash("/bad command")]))
         tracker.save(slashDraft, ok: false)
-        #expect(tracker.settle() == .done(false))
+        expectEqual(tracker.settle(), .done(false))
         tracker.addDraft(1, row: slashDraft, text: "")
-        #expect(tracker.settle() == .done(true))
+        expectEqual(tracker.settle(), .done(true))
     }
 
     @Test func aRemovedDraftHasNoSaveAndNoFailure() {
@@ -238,7 +240,7 @@ struct SaveTrackerTests {
         tracker.addDraft(1, row: slashDraft, text: "/bad command")
         tracker.save(slashDraft, ok: false)
         tracker.removeDraft(1)
-        #expect(tracker.settle() == .done(true))
+        expectEqual(tracker.settle(), .done(true))
     }
 
     @Test func aDraftWithANewRowDropsTheStateOfItsOldRow() {
@@ -246,15 +248,15 @@ struct SaveTrackerTests {
         tracker.addDraft(1, row: "Old row", text: "/a")
         tracker.save("Old row", ok: false)
         tracker.addDraft(1, row: "New row", text: "")
-        #expect(tracker.settle() == .done(true))
+        expectEqual(tracker.settle(), .done(true))
     }
 }
 
 @Suite("the rule of a draft field")
 struct DraftRuleTests {
     @Test func theTextIsTrimmedBeforeTheSave() {
-        #expect(DraftRule.toSave("  Menlo ", saved: "SF Mono") == "Menlo")
-        #expect(DraftRule.toSave("Menlo", saved: "SF Mono") == "Menlo")
+        expectEqual(DraftRule.toSave("  Menlo ", saved: "SF Mono"), "Menlo")
+        expectEqual(DraftRule.toSave("Menlo", saved: "SF Mono"), "Menlo")
     }
 
     @Test func aTextThatOnlyAddsSpacesToTheSavedValueHasNothingToSave() {
@@ -264,6 +266,6 @@ struct DraftRuleTests {
 
     // The save of an empty text gives the reason of the refusal.
     @Test func anEmptyTextStillSaves() {
-        #expect(DraftRule.toSave("   ", saved: "SF Mono") == "")
+        expectEqual(DraftRule.toSave("   ", saved: "SF Mono"), "")
     }
 }

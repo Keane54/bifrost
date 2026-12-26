@@ -128,7 +128,7 @@ struct FileStampTests {
         let file = folder.appending("settings.json")
         try Data(#"{"a":1}"#.utf8).write(to: URL(fileURLWithPath: file))
         let stamp = VimModeFile.stamp(file)
-        #expect(stamp?.size == 7)
+        expectEqual(stamp?.size, 7)
         #expect(stamp?.seconds ?? 0 > 0)
         #expect(VimModeFile.stamp(folder.appending("none.json")) == nil)
         #expect(VimModeFile.stamp(folder.path) == nil)
@@ -145,7 +145,7 @@ struct FileStampTests {
         try home.write(target, #"{"editorMode":"vim"}"#)
         try FileManager.default.createSymbolicLink(
             atPath: home.settings, withDestinationPath: target)
-        #expect(VimModeFile.stamp(home.settings)?.size == 20)
+        expectEqual(VimModeFile.stamp(home.settings)?.size, 20)
         #expect(await VimModeReader(home: home.url).vimMode())
     }
 
@@ -153,7 +153,7 @@ struct FileStampTests {
     @Test func aFileOverTheLimitIsNotRead() async throws {
         let home = try Home()
         defer { home.remove() }
-        #expect(VimModeFile.maxBytes == 20 * 1024 * 1024)
+        expectEqual(VimModeFile.maxBytes, 20 * 1024 * 1024)
         try home.write(home.json, #"{"vimMode":true}"#, size: VimModeFile.maxBytes + 1)
         #expect(await !VimModeReader(home: home.url).vimMode())
         try home.write(home.json, #"{"vimMode":true}"#, size: VimModeFile.maxBytes)

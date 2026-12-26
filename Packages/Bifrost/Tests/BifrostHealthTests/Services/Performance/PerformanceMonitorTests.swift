@@ -56,7 +56,7 @@ private final class Fixture {
 
     // The watch gets a run loop that never runs, as on a busy Mac the real main thread can be slow
     // enough to change the level that a test checks.
-    init(watch: MainThreadWatch? = nil) throws {
+    init(watch: MainThreadWatch? = nil, github: GitHubLimit? = nil) throws {
         temp = try TemporaryFolder()
         let (reporter, events) = HealthReporter.make()
         self.reporter = reporter
@@ -67,7 +67,7 @@ private final class Fixture {
             mac: MacState(
                 pressure: { nil }, swap: { nil }, cpuTicks: { nil }, thermal: { .nominal },
                 battery: { nil }),
-            network: nil, disk: DiskState(home: temp.url, clones: nil), github: nil,
+            network: nil, disk: DiskState(home: temp.url, clones: nil), github: github,
             mainThread: watch ?? MainThreadWatch(runLoop: idleRunLoop()))
         monitor = PerformanceMonitor(
             events: events, samplers: samplers, log: HealthLog(folder: temp.url), clock: clock,
@@ -102,49 +102,73 @@ struct PerformanceMonitorTests {
     @Test func theTickIs15sAnd2sWhileThePanelShows() async throws {
         let f = try Fixture()
         defer { f.end() }
-        #expect(PerformanceMonitor.tick == .seconds(15))
-        #expect(PerformanceMonitor.panelTick == .seconds(2))
+        expectEqual(PerformanceMonitor.tick, .seconds(15))
+        expectEqual(PerformanceMonitor.panelTick, .seconds(2))
         f.monitor.start()
         f.monitor.start()
         await f.monitor.tickTask?.value
-        #expect(f.processes.reads == 1)
+        expectEqual(f.processes.reads, 1)
         await f.clock.waitForSleepers(exactly: 1)
         f.clock.advance(by: .seconds(14))
-        #expect(f.processes.reads == 1)
+        expectEqual(f.processes.reads, 1)
         await f.nextTick(after: .seconds(1))
-        #expect(f.processes.reads == 2)
+        expectEqual(f.processes.reads, 2)
         // The panel shows: the next tick comes 2 s after the end of the last one.
         f.monitor.panelShown(true)
         await f.nextTick(after: .seconds(2))
-        #expect(f.processes.reads == 3)
+        expectEqual(f.processes.reads, 3)
         await f.nextTick(after: .seconds(2))
-        #expect(f.processes.reads == 4)
+        expectEqual(f.processes.reads, 4)
         // The panel closed: 15 s again.
         f.monitor.panelShown(false)
         await f.clock.waitForSleepers(exactly: 1)
         f.clock.advance(by: .seconds(14))
-        #expect(f.processes.reads == 4)
+        expectEqual(f.processes.reads, 4)
         await f.nextTick(after: .seconds(1))
-        #expect(f.processes.reads == 5)
+        expectEqual(f.processes.reads, 5)
     }
 
     @Test func theFirstTickGivesNoValuesAndTheSecondGivesOK() async throws {
         let f = try Fixture()
         defer { f.end() }
         #expect(f.monitor.snapshot.level == nil)
-        #expect(f.monitor.snapshot.headline == "Checking Bifrost…")
+        expectEqual(f.monitor.snapshot.headline, "Checking Bifrost…")
         f.monitor.start()
         await f.monitor.tickTask?.value
         // The first tick adds no sample, so the monitor still checks.
         #expect(f.monitor.snapshot.level == nil)
         #expect(f.monitor.snapshot.bifrost.use == nil)
         await f.nextTick(after: PerformanceMonitor.tick)
-        #expect(f.monitor.snapshot.level == .ok)
-        #expect(f.monitor.snapshot.headline == "Bifrost is using 400 MB RAM and 1% CPU.")
-        #expect(f.monitor.snapshot.bifrost.use?.app.memory == mb(400))
-        #expect(f.monitor.snapshot.bifrost.trend.count == 1)
+        expectEqual(f.monitor.snapshot.level, .ok)
+        expectEqual(f.monitor.snapshot.headline, "Bifrost is using 400 MB RAM and 1% CPU.")
+        expectEqual(f.monitor.snapshot.bifrost.use?.app.memory, mb(400))
+        expectEqual(f.monitor.snapshot.bifrost.trend.count, 1)
         // The monitor has no network sampler, so the snapshot has no network values.
         #expect(f.monitor.snapshot.network == nil)
+    }
+
+    // While the app still looks for claude there's no gh to ask. That's no answer and no read, so
+    // the ticks go on asking, and the points don't wait for the next minute.
+    @Test func thePointsAreAskedForUntilThereIsAGH() async throws {
+        let runner = FakeRunner(ExecResult(.exited(4)))
+        let gh = GHCommand(
+            path: "/nonexistent-bifrost-test/gh", environment: [:],
+            folder: URL(filePath: "/nonexistent-bifrost-test/folder"), runner: runner)
+        let known = Mutex(false)
+        let f = try Fixture(github: GitHubLimit { known.withLock { $0 } ? gh : nil })
+        defer { f.end() }
+        f.monitor.start()
+        await f.monitor.tickTask?.value
+        f.monitor.panelShown(true)
+        await f.nextTick(after: PerformanceMonitor.panelTick)
+        await f.nextTick(after: PerformanceMonitor.panelTick)
+        #expect(f.monitor.snapshot.limits.github == nil && runner.calls.isEmpty)
+        known.withLock { $0 = true }
+        for _ in 0..<20 where f.monitor.snapshot.limits.github == nil {
+            await f.nextTick(after: PerformanceMonitor.panelTick)
+        }
+        expectEqual(f.monitor.snapshot.limits.github, .failure(.loggedOut))
+        expectEqual(runner.calls.count, 1)
     }
 
     @Test func aGapAfterASleepGivesCheckingAgain() async throws {
@@ -153,14 +177,14 @@ struct PerformanceMonitorTests {
         f.monitor.start()
         await f.monitor.tickTask?.value
         await f.nextTick(after: PerformanceMonitor.tick)
-        #expect(f.monitor.snapshot.level == .ok)
+        expectEqual(f.monitor.snapshot.level, .ok)
         // The Mac slept for 2 minutes: the timer wakes once, and the tick finds the gap.
         await f.nextTick(after: .seconds(120))
-        #expect(f.processes.reads == 3)
+        expectEqual(f.processes.reads, 3)
         #expect(f.monitor.snapshot.level == nil)
         #expect(f.monitor.snapshot.bifrost.trend.isEmpty)
         await f.nextTick(after: PerformanceMonitor.tick)
-        #expect(f.monitor.snapshot.level == .ok)
+        expectEqual(f.monitor.snapshot.level, .ok)
     }
 
     @Test func eachHealthEventIsCounted() async throws {
@@ -168,10 +192,11 @@ struct PerformanceMonitorTests {
         defer { f.end() }
         for _ in 0..<3 { f.reporter.record(.poll(.sessions, .failed)) }
         await waitUntil { f.monitor.snapshot.reasons.count == 1 }
-        #expect(f.monitor.snapshot.level == .warning)
-        #expect(f.monitor.snapshot.headline == "Warning")
-        #expect(
-            f.monitor.snapshot.reasons.map(\.text) == [
+        expectEqual(f.monitor.snapshot.level, .warning)
+        expectEqual(f.monitor.snapshot.headline, "Warning")
+        expectEqual(
+            f.monitor.snapshot.reasons.map(\.text),
+            [
                 "Bifrost couldn't check for sessions 3 times in a row."
             ])
         f.reporter.record(.saveFailed(what: "the settings"))
@@ -180,8 +205,9 @@ struct PerformanceMonitorTests {
         #expect(f.monitor.snapshot.clearable)
         // Each past event also goes to the health log.
         await waitUntil { f.logLines.count == 5 }
-        #expect(
-            f.logLines.map { $0.split(separator: " ", maxSplits: 1).last.map(String.init) } == [
+        expectEqual(
+            f.logLines.map { $0.split(separator: " ", maxSplits: 1).last.map(String.init) },
+            [
                 "poll failed: sessions (1 in a row)", "poll failed: sessions (2 in a row)",
                 "poll failed: sessions (3 in a row)", "save failed: the settings",
                 "live details did not start: No socket.",
@@ -201,11 +227,11 @@ struct PerformanceMonitorTests {
         f.monitor.start()
         await f.monitor.tickTask?.value
         await waitUntil { f.logLines.count == 1 }
-        #expect(f.logLines.first?.hasSuffix(" main thread slow to respond: up to 250 ms") == true)
+        expectEqual(f.logLines.first?.hasSuffix(" main thread slow to respond: up to 250 ms"), true)
         await f.nextTick(after: PerformanceMonitor.tick)
         await f.nextTick(after: PerformanceMonitor.tick)
-        #expect(f.processes.reads == 3)
-        #expect(f.logLines.count == 1)
+        expectEqual(f.processes.reads, 3)
+        expectEqual(f.logLines.count, 1)
         // The next window has a pass that is not slow, and then one that is.
         watch.recordPass(.milliseconds(90))
         time.withLock { $0 = .seconds(130) }
@@ -214,7 +240,7 @@ struct PerformanceMonitorTests {
         time.withLock { $0 = .seconds(190) }
         await f.nextTick(after: PerformanceMonitor.tick)
         await waitUntil { f.logLines.count == 2 }
-        #expect(f.logLines.last?.hasSuffix(" main thread slow to respond: up to 1500 ms") == true)
+        expectEqual(f.logLines.last?.hasSuffix(" main thread slow to respond: up to 1500 ms"), true)
     }
 
     @Test func clearSendsANewSnapshotAtOnce() async throws {
@@ -229,13 +255,14 @@ struct PerformanceMonitorTests {
         #expect(f.monitor.snapshot.clearable)
         f.monitor.clear()
         // No tick ran: the clear builds the snapshot at once. The live measurement stays.
-        #expect(f.processes.reads == 2)
-        #expect(
-            f.monitor.snapshot.reasons.map(\.text) == [
+        expectEqual(f.processes.reads, 2)
+        expectEqual(
+            f.monitor.snapshot.reasons.map(\.text),
+            [
                 "Bifrost's own processes are using 1.2 GB RAM, above the 1 GB limit."
             ])
         #expect(!f.monitor.snapshot.clearable)
-        #expect(f.monitor.snapshot.level == .warning)
+        expectEqual(f.monitor.snapshot.level, .warning)
         await waitUntil { f.logLines.last?.hasSuffix(" cleared by the user") == true }
     }
 
@@ -250,13 +277,14 @@ struct PerformanceMonitorTests {
         // The stop gates only the sampling: the events still count.
         f.reporter.record(.poll(.serviceStatus, .failed))
         await waitUntil { f.monitor.snapshot.reasons.count == 1 }
-        #expect(f.monitor.snapshot.level == .warning)
+        expectEqual(f.monitor.snapshot.level, .warning)
         f.monitor.start()
         await f.monitor.tickTask?.value
         for _ in 0..<7 { f.reporter.record(.poll(.serviceStatus, .failed)) }
         await waitUntil { f.monitor.snapshot.level == .problem }
-        #expect(
-            f.monitor.snapshot.reasons.map(\.text) == [
+        expectEqual(
+            f.monitor.snapshot.reasons.map(\.text),
+            [
                 "Bifrost couldn't check Claude's status 10 times in a row."
             ])
     }
@@ -281,7 +309,7 @@ struct PerformanceMonitorTests {
         monitor?.start()
         await monitor?.tickTask?.value
         let observers = watch.installedObservers
-        #expect(observers.count == 2)
+        expectEqual(observers.count, 2)
         // The owner drops the monitor with no stop() or end().
         monitor = nil
         #expect(!observers.contains(where: CFRunLoopObserverIsValid))
@@ -295,9 +323,9 @@ struct PerformanceMonitorTests {
         #expect(f.monitor.snapshot.reasons.isEmpty)
         f.monitor.panelShown(true)
         f.monitor.frameRate(20)
-        #expect(f.monitor.snapshot.bifrost.frameRate == 20)
+        expectEqual(f.monitor.snapshot.bifrost.frameRate, 20)
         f.monitor.frameRate(25)
-        #expect(f.monitor.snapshot.reasons.map(\.level) == [.warning])
+        expectEqual(f.monitor.snapshot.reasons.map(\.level), [.warning])
         // The counter stopped (the window lost the focus): a new count starts.
         f.monitor.frameCountStopped()
         #expect(f.monitor.snapshot.reasons.isEmpty)

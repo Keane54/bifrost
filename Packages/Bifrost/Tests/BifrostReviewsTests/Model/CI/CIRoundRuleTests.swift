@@ -63,9 +63,9 @@ struct CIRoundRuleTests {
 
     @Test func aRoundStartsOnAFailureItCanActOn() {
         let read = ciRead()
-        #expect(
-            Rule.opening(read, mark: nil, viewer: "Viewer-A", allowed: true)
-                == .turn(CIMark(chain: [head]), allowed: [.fix, .retry], answered: false))
+        expectEqual(
+            Rule.opening(read, mark: nil, viewer: "Viewer-A", allowed: true),
+            .turn(CIMark(chain: [head]), allowed: [.fix, .retry], answered: false))
         let quiet: [(String, HeadRead)] = [
             ("closed", ciRead { $0.state = .closed }), ("merged", ciRead { $0.state = .merged }),
             ("somebody else's", ciRead { $0.author = "user-b" }),
@@ -78,9 +78,9 @@ struct CIRoundRuleTests {
         ]
         for (name, read) in quiet {
             let opening = Rule.opening(read, mark: nil, viewer: Rows.viewer, allowed: true)
-            #expect(opening == .quiet, "\(name)")
+            expectEqual(opening, .quiet, "\(name)")
         }
-        #expect(Rule.opening(read, mark: nil, viewer: Rows.viewer, allowed: false) == .quiet)
+        expectEqual(Rule.opening(read, mark: nil, viewer: Rows.viewer, allowed: false), .quiet)
     }
 
     // Two fixes and one re-run for each chain. An answer of the user on this head buys one more
@@ -94,23 +94,23 @@ struct CIRoundRuleTests {
                 text: "Why?", head: on, jobs: [], at: Rows.now, byClaude: true, answer: answer)
         }
         var mark = CIMark(chain: [head], fixes: 1, retries: 1)
-        #expect(opens(mark) == .turn(mark, allowed: [.fix], answered: false))
+        expectEqual(opens(mark), .turn(mark, allowed: [.fix], answered: false))
         mark.fixes = 2
-        #expect(opens(mark) == .limits(mark))
+        expectEqual(opens(mark), .limits(mark))
         mark.question = asked(head, answer: nil)
-        #expect(opens(mark) == .limits(mark))
+        expectEqual(opens(mark), .limits(mark))
         mark.question = asked(head, answer: "The clock.")
-        #expect(opens(mark) == .turn(mark, allowed: [.fix], answered: true))
+        expectEqual(opens(mark), .turn(mark, allowed: [.fix], answered: true))
         mark.question = asked(ciCommit("c"), answer: "For another head.")
-        #expect(opens(mark) == .limits(mark))
+        expectEqual(opens(mark), .limits(mark))
         mark.chain = [ciCommit("c")]
         let afresh = CIMark(chain: [head])
-        #expect(opens(mark) == .turn(afresh, allowed: [.fix, .retry], answered: false))
+        expectEqual(opens(mark), .turn(afresh, allowed: [.fix, .retry], answered: false))
         // The PR is back below a commit of Bifrost's, so only an answer starts a round there.
         mark = CIMark(chain: [head, fix], fixes: 1)
-        #expect(opens(mark) == .takenOff(mark))
+        expectEqual(opens(mark), .takenOff(mark))
         mark.question = asked(head, answer: "Try once more.")
-        #expect(opens(mark) == .turn(mark, allowed: [.fix, .retry], answered: true))
+        expectEqual(opens(mark), .turn(mark, allowed: [.fix, .retry], answered: true))
     }
 
     // MARK: - The re-run
@@ -119,9 +119,9 @@ struct CIRoundRuleTests {
         func runs(_ read: HeadRead, allowed: Bool = true) -> [Int]? {
             Rule.reruns(read, for: failure, allowed: allowed)?.map(\.value)
         }
-        #expect(runs(ciRead()) == [9001, 9002])
+        expectEqual(runs(ciRead()), [9001, 9002])
         let shared = ciChecks(.failing, ciJob(11, run: 9005), ciJob(12, run: 9005))
-        #expect(runs(ciRead(shared)) == [9005])
+        expectEqual(runs(ciRead(shared)), [9005])
         #expect(runs(ciRead(), allowed: false) == nil)
         let others: [(String, HeadRead)] = [
             ("closed", ciRead { $0.state = .closed }),
@@ -144,15 +144,15 @@ struct CIRoundRuleTests {
         }
         // One of its jobs is enough, also while others run again.
         let one = ciRead(ciChecks(.failing, ciJob(12), ciJob(13, .running)))
-        for read in [ciRead(), one] { #expect(try need(read) == .needed(read)) }
+        for read in [ciRead(), one] { try expectEqual(need(read), .needed(read)) }
         for (name, checks, why) in ciUnclear {
-            #expect(try need(ciRead(checks)) == .unclear(why), "\(name)")
+            try expectEqual(need(ciRead(checks)), .unclear(why), "\(name)")
         }
-        #expect(try need(nil) == .unclear(.cantTell))
-        #expect(try need(ciRead(), nil) == .unclear(.cantTell))
-        #expect(try need(ciRead(ciChecks(.passed, ciJob(11)))) == .over(.passed))
-        #expect(try need(ciRead { $0.head = ciCommit("c") }) == .over(.moved))
-        #expect(try need(ciRead { $0.state = .closed }) == .over(.closed))
+        try expectEqual(need(nil), .unclear(.cantTell))
+        try expectEqual(need(ciRead(), nil), .unclear(.cantTell))
+        try expectEqual(need(ciRead(ciChecks(.passed, ciJob(11)))), .over(.passed))
+        try expectEqual(need(ciRead { $0.head = ciCommit("c") }), .over(.moved))
+        try expectEqual(need(ciRead { $0.state = .closed }), .over(.closed))
         #expect(throws: CIDropped.merged) { try need(ciRead { $0.state = .merged }) }
         #expect(throws: CIDropped.notYours) { try need(ciRead { $0.author = "user-b" }) }
         #expect(throws: CIDropped.notYours) { try need(ciRead { $0.isFork = true }) }
@@ -171,19 +171,19 @@ struct CIRoundRuleTests {
         for checks in [ciChecks(.failing, ciJob(21)), ciChecks(.failing, ciJob(13, name: "e2e"))] {
             let need = try Rule.need(
                 ciRead(checks), for: failure, viewer: Rows.viewer, allowed: true)
-            #expect(need == .unclear(.cantTell))
+            expectEqual(need, .unclear(.cantTell))
         }
     }
 
     // A fix goes by itself only when it's needed and nothing about it wants the user's eyes.
     @Test func onlyANeededTestFixGoesByItself() {
         let read = ciRead(), app = CIHoldReason.notTestsOnly(first: "src/app.ts", others: 0)
-        #expect(Rule.way(.needed(read), .push) == .push(read))
-        #expect(Rule.way(.needed(read), .hold(app)) == .keep(.waiting(app)))
-        #expect(Rule.way(.unclear(.running), .push) == .keep(.waiting(.running)))
-        #expect(Rule.way(.unclear(.running), .hold(app)) == .keep(.waiting(app, and: .running)))
+        expectEqual(Rule.way(.needed(read), .push), .push(read))
+        expectEqual(Rule.way(.needed(read), .hold(app)), .keep(.waiting(app)))
+        expectEqual(Rule.way(.unclear(.running), .push), .keep(.waiting(.running)))
+        expectEqual(Rule.way(.unclear(.running), .hold(app)), .keep(.waiting(app, and: .running)))
         for route in [CIFixRoute.push, .hold(app)] {
-            #expect(Rule.way(.over(.passed), route) == .keep(.unused(.passed)))
+            expectEqual(Rule.way(.over(.passed), route), .keep(.unused(.passed)))
         }
     }
 
@@ -191,26 +191,28 @@ struct CIRoundRuleTests {
 
     @Test func aPushThatDidntGoSaysWhatBecomesOfTheFix() {
         for refusal in [PushRefusal.moved, .rewritten] {
-            #expect(Rule.refused(refusal, signed: false) == .keep(.unused(.moved)))
+            expectEqual(Rule.refused(refusal, signed: false), .keep(.unused(.moved)))
         }
-        // Only an unsigned push knows which commit GitHub may have by now.
-        #expect(Rule.refused(.unknown("timed out"), signed: false) == .fail(mayBeThere: true))
-        #expect(Rule.refused(.unknown("timed out"), signed: true) == .fail(mayBeThere: false))
+        // Only an unsigned push knows which commit GitHub may have by now. A signed one keeps the
+        // fix, for the next poll to find GitHub's commit by.
+        expectEqual(Rule.refused(.unknown("timed out"), signed: false), .fail(mayBeThere: true))
+        expectEqual(
+            Rule.refused(.unknown("timed out"), signed: true), .keep(.maybePushed(question: nil)))
         for refusal in [PushRefusal.refused("no"), .workflowScope("no"), .git("no"), .conflict] {
-            #expect(Rule.refused(refusal, signed: false) == .fail(mayBeThere: false))
+            expectEqual(Rule.refused(refusal, signed: false), .fail(mayBeThere: false))
         }
     }
 
     // After a quit in the push the branch decides, and nothing goes a second time by itself.
     @Test func afterAQuitTheBranchDecides() {
-        #expect(Rule.posted(.yes(fix), state: .closed) == .landed(fix))
-        #expect(Rule.posted(.branchGone, state: .merged) == .drop(.branchGone))
-        #expect(Rule.posted(.branchGone, state: .closed) == .keep(.unused(.closed)))
-        #expect(Rule.posted(.unknown, state: .open) == .keep(.maybePushed(question: nil)))
-        #expect(Rule.posted(.no, state: .open) == .missing)
-        #expect(Rule.missing(.needed(ciRead())) == .waiting(.notOnBranch))
-        #expect(Rule.missing(.unclear(.running)) == .waiting(.notOnBranch, and: .running))
-        #expect(Rule.missing(.over(.moved)) == .unused(.moved))
+        expectEqual(Rule.posted(.yes(fix), state: .closed), .landed(fix))
+        expectEqual(Rule.posted(.branchGone, state: .merged), .drop(.branchGone))
+        expectEqual(Rule.posted(.branchGone, state: .closed), .keep(.unused(.closed)))
+        expectEqual(Rule.posted(.unknown, state: .open), .keep(.maybePushed(question: nil)))
+        expectEqual(Rule.posted(.no, state: .open), .missing)
+        expectEqual(Rule.missing(.needed(ciRead())), .waiting(.notOnBranch))
+        expectEqual(Rule.missing(.unclear(.running)), .waiting(.notOnBranch, and: .running))
+        expectEqual(Rule.missing(.over(.moved)), .unused(.moved))
     }
 }
 
@@ -234,7 +236,7 @@ struct CIApplyRuleTests {
         #expect(now(read) == .needed(read) && now(read, looks: true) == nil)
         #expect(now(ciRead(ciChecks(.passed, ciJob(11)))) == nil)
         for read in [ciRead { $0.state = .closed }, ciRead { $0.headRef = "" }] {
-            #expect(now(read, looks: true) == .goes(read))
+            expectEqual(now(read, looks: true), .goes(read))
         }
         // The failure of another head isn't this fix's.
         let other = CIMark(chain: [base], handledHead: fix, handled: mark.handled)
@@ -245,17 +247,17 @@ struct CIApplyRuleTests {
         let read = ciRead(), passed = ciRead(ciChecks(.passed, ciJob(11)))
         let moved = ciRead { $0.head = ciCommit("c") }
         for read in [read, passed, moved] {
-            #expect(now(read, look: .success(signed)) == .landed(read, signed))
+            expectEqual(now(read, look: .success(signed)), .landed(read, signed))
         }
-        #expect(now(read, look: .success(nil)) == .needed(read))
-        for read in [passed, moved] { #expect(now(read, look: .success(nil)) == .over) }
-        #expect(now(passed, look: .failure(lost)) == .unseen(lost, .cantTell, passed, over: true))
+        expectEqual(now(read, look: .success(nil)), .needed(read))
+        for read in [passed, moved] { expectEqual(now(read, look: .success(nil)), .over) }
+        expectEqual(now(passed, look: .failure(lost)), .unseen(lost, .cantTell, passed, over: true))
         for (name, checks, why) in ciUnclear {
             // An Apply only has the IDs of the failed jobs, so it can't tell which job it is.
             let (read, why) = (ciRead(checks), why == .running ? CIHoldReason.running : .cantTell)
-            #expect(now(read, look: .success(nil)) == .unclear(why, read), "\(name)")
+            expectEqual(now(read, look: .success(nil)), .unclear(why, read), "\(name)")
             let unseen = CIApplyRule.Now.unseen(lost, why, read, over: false)
-            #expect(now(read, look: .failure(lost)) == unseen, "\(name)")
+            expectEqual(now(read, look: .failure(lost)), unseen, "\(name)")
         }
     }
 
@@ -263,29 +265,30 @@ struct CIApplyRuleTests {
     @Test func whatAClickDoes() {
         let read = ciRead()
         for now in [CIApplyRule.Now.needed(read), .goes(read), .landed(read, fix)] {
-            #expect(CIApplyRule.click(now) == .go(read))
+            expectEqual(CIApplyRule.click(now), .go(read))
         }
-        #expect(CIApplyRule.click(.over) == .outOfDate)
-        #expect(CIApplyRule.click(.unclear(.running, read)) == .say(.running, read))
-        #expect(CIApplyRule.click(.unread) == .say(.cantTell, nil))
+        expectEqual(CIApplyRule.click(.over), .outOfDate)
+        expectEqual(CIApplyRule.click(.unclear(.running, read)), .say(.running, read))
+        expectEqual(CIApplyRule.click(.unread), .say(.cantTell, nil))
         let unseen = { CIApplyRule.Now.unseen(self.lost, .running, read, over: $0) }
-        #expect(CIApplyRule.click(unseen(false)) == .say(.running, read))
-        #expect(CIApplyRule.click(unseen(true)) == .fail(lost))
+        expectEqual(CIApplyRule.click(unseen(false)), .say(.running, read))
+        expectEqual(CIApplyRule.click(unseen(true)), .fail(lost))
     }
 
     // An Apply that goes on by itself only sends what plainly never went and is plainly needed.
     @Test func whatAKeptApplyDoesByItself() {
         let read = ciRead()
-        #expect(CIApplyRule.kept(.needed(read), began: false) == .go(read))
-        #expect(CIApplyRule.kept(.needed(read), began: true) == .takeBack(nil))
+        expectEqual(CIApplyRule.kept(.needed(read), began: false), .go(read))
+        expectEqual(CIApplyRule.kept(.needed(read), began: true), .takeBack(nil))
         for began in [false, true] {
-            #expect(CIApplyRule.kept(.goes(read), began: began) == .go(read))
-            #expect(CIApplyRule.kept(.landed(read, fix), began: began) == .go(read))
-            #expect(CIApplyRule.kept(.over, began: began) == .outOfDate)
-            #expect(CIApplyRule.kept(.unclear(.running, read), began: began) == .takeBack(.running))
-            #expect(CIApplyRule.kept(.unread, began: began) == .wait)
-            #expect(
-                CIApplyRule.kept(.unseen(lost, .cantTell, read, over: true), began: began) == .wait)
+            expectEqual(CIApplyRule.kept(.goes(read), began: began), .go(read))
+            expectEqual(CIApplyRule.kept(.landed(read, fix), began: began), .go(read))
+            expectEqual(CIApplyRule.kept(.over, began: began), .outOfDate)
+            expectEqual(
+                CIApplyRule.kept(.unclear(.running, read), began: began), .takeBack(.running))
+            expectEqual(CIApplyRule.kept(.unread, began: began), .wait)
+            expectEqual(
+                CIApplyRule.kept(.unseen(lost, .cantTell, read, over: true), began: began), .wait)
         }
     }
 }

@@ -46,15 +46,15 @@ struct DiscussSamplesTests {
     @Test func callsTheManifestDoesntAskForAreRefused() async {
         let rig = SampleRig(asks: [])
         let refused = CallRefusal.notAllowed.outcome
-        #expect(await rig.call("discuss.request", ["title": .string("Look")]) == refused)
+        await expectEqual(rig.call("discuss.request", ["title": .string("Look")]), refused)
         #expect(rig.log.values.isEmpty)
     }
 
     // A request reaches no one: it gives the module null and leaves one line in the Event log.
     @Test func aDiscussRequestOnlyLogs() async {
         let rig = SampleRig()
-        #expect(await rig.call("discuss.request", ["title": .string("Look")]) == .value(.null))
-        #expect(rig.log.values == ["Sample data: a Discuss request, Look"])
+        await expectEqual(rig.call("discuss.request", ["title": .string("Look")]), .value(.null))
+        expectEqual(rig.log.values, ["Sample data: a Discuss request, Look"])
     }
 
     // With no desk to hold it to one request at a time, a repeat within discussCooldown is
@@ -64,14 +64,14 @@ struct DiscussSamplesTests {
         let rig = SampleRig()
         let ask: [String: WireValue] = ["title": .string("Look")]
         let tooSoon = CallRefusal.discussTooSoon.outcome
-        #expect(await rig.call("discuss.request", ask) == .value(.null))
-        #expect(await rig.call("discuss.request", ask) == tooSoon)
+        await expectEqual(rig.call("discuss.request", ask), .value(.null))
+        await expectEqual(rig.call("discuss.request", ask), tooSoon)
         rig.clock.advance(by: CallLimits.standard.discussCooldown - .milliseconds(1))
-        #expect(await rig.call("discuss.request", ask) == tooSoon)
+        await expectEqual(rig.call("discuss.request", ask), tooSoon)
         rig.clock.advance(by: .milliseconds(1))
-        #expect(await rig.call("discuss.request", ask) == .value(.null))
-        #expect(await rig.call("discuss.request", ask) == tooSoon)
+        await expectEqual(rig.call("discuss.request", ask), .value(.null))
+        await expectEqual(rig.call("discuss.request", ask), tooSoon)
         let line = "Sample data: a Discuss request, Look"
-        #expect(rig.log.values == [line, line])
+        expectEqual(rig.log.values, [line, line])
     }
 }

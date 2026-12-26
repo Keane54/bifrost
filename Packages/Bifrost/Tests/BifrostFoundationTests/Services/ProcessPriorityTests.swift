@@ -35,6 +35,6 @@ struct ProcessPriorityTests {
         let usage = try #require(resourceUsage(of: pid))
         #expect(usage.ri_cpu_time_qos_background > 0)
         try Data().write(to: URL(fileURLWithPath: goFile))
-        #expect(await ended(run).end == .exited(0))
+        await expectEqual(ended(run).end, .exited(0))
     }
 }

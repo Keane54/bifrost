@@ -74,10 +74,10 @@ package enum KeyTable {
         switch command {
         case .newSession, .open, .sendMessage, .runSlash, .interrupt, .rename, .showInfo, .copyId,
             .openProject, .openInTerminal, .takeControl, .resume, .resumeAll, .setPriority, .stop,
-            .delete:
+            .delete, .showAgents, .dismiss:
             .sessions
         case .selectRow, .selectPrev, .selectNext, .focusOverview, .prevStackTab, .nextStackTab,
-            .nextOverviewTab, .prevOverviewTab, .escape:
+            .nextOverviewTab, .prevOverviewTab, .nextAlert, .toggleDetails, .escape:
             .moving
         case .closePanel, .loadLayout, .saveLayout, .eventLog, .usageHud, .openReviewWindow,
             .settings, .toggleFullscreen:

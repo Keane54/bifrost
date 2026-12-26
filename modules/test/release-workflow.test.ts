@@ -4,9 +4,10 @@
 // workspace's code, so it holds no secret, and npm-publish holds npm's publish token, so it runs
 // just GitHub's own actions and npm on the tarballs it's handed, once each matches the SHA-256
 // npm-pack gave for it. The steps that matter run here too: the profile step with a fake security,
-// check-app's keychain step with fake apps, the one that writes each package's version and
-// repository with the real npm, the checksums with the real sha256sum, and the publish and version
-// checks with a fake npm, so nothing reaches the registry.
+// check-app's keychain step with fake apps, the last look at a release's tag and files with a fake
+// git and curl, the question about SDK Compatibility with a fake gh, the one that writes each
+// package's version and repository with the real npm, the checksums with the real sha256sum, and
+// the publish and version checks with a fake npm, so nothing reaches GitHub or the registry.
 import assert from 'node:assert/strict'
 import {
   chmodSync,
@@ -62,6 +63,34 @@ test('theHeaderListsEveryJob', () => {
   for (const name of jobs.keys()) assert.match(header, new RegExp(`\\b${name}\\b`), name)
 })
 
+// One release at a time, so a job that hangs would hold the next one back for GitHub's six hours.
+// Notarising may take two hours for the app and two for the DMG, and the sign job lets it.
+test('everyReleaseJobHasATimeLimit', () => {
+  for (const [name, body] of jobs) {
+    const limit = Number(jobKeys(body).get('timeout-minutes'))
+    assert.ok(limit > 0 && limit < 360, `${name} has a limit of ${limit}`)
+  }
+  assert.ok(Number(jobKeys(job('sign')).get('timeout-minutes')) > 240)
+})
+
+// GitHub cancels a Mac job that gets no runner in 15 minutes, and "Re-run failed jobs" is the way
+// on, which needs what the jobs before it made. So every job's files stay for the seven days that
+// docs/release.md gives, the unsigned app's too. The debug symbols stay for as long as GitHub keeps
+// anything, as a crash report can come in weeks later and nothing else can read it.
+test('everyJobsFilesStayForSevenDays', () => {
+  const kept = [...jobs].flatMap(([name, body]) =>
+    steps(body)
+      .filter(each => each.uses?.startsWith('actions/upload-artifact@'))
+      .map(each => [name, each.with.filter(line => line.startsWith('retention-days'))]),
+  )
+  assert.deepEqual(kept, [
+    ['build', ['retention-days: 7']],
+    ['build', ['retention-days: 90']],
+    ['sign', ['retention-days: 7']],
+    ['npm-pack', ['retention-days: 7']],
+  ])
+})
+
 // check-app starts the signed app, so it holds no secret and can only read. It runs in both modes,
 // and publish needs it, so nothing goes out, on GitHub or on npm, before it passes.
 test('theCheckAppJobHoldsNoSecretAndThePublishWaitsForIt', () => {
@@ -97,7 +126,7 @@ test('theCheckAppJobHoldsNoSecretAndThePublishWaitsForIt', () => {
   ])
   assert.deepEqual(
     found.map(each => each.id),
-    ['checkout', 'download', 'unpack', 'signature', 'host', 'keychain'],
+    ['checkout', 'download', 'unpack', 'signature', 'host', 'keychain', 'start'],
   )
   // check-zip.sh before ditto unpacks anything, and check-unpack.sh right after it.
   const unpack = (step(checkApp, 'unpack').run ?? '').split('\n')
@@ -122,6 +151,9 @@ test('theCheckAppJobHoldsNoSecretAndThePublishWaitsForIt', () => {
   )
   // An app that hangs can't hold the runner for the whole job.
   assert.equal(step(checkApp, 'keychain').timeoutMinutes, '5')
+  // The whole app starts last (scripts/test-release.sh runs the script on fake apps).
+  assert.equal(step(checkApp, 'start').run, 'scripts/release/start-check.sh "$APP"')
+  assert.equal(step(checkApp, 'start').timeoutMinutes, '5')
 })
 
 // Runs check-app's keychain step on a fake app, whose main executable logs its arguments, prints
@@ -218,6 +250,130 @@ test('theKeychainStepPassesSkipsOrFailsOnWhatTheAppSays', t => {
     assert.equal(odd.summary, `Keychain round trip: ${said}\n`)
     assert.ok(odd.stdout.endsWith(`::error::${said}\n`), odd.stdout)
   }
+})
+
+// Runs the publish job's last look at the release with a fake git, which has the tag or hasn't, a
+// fake curl, which gives a file once it's been asked for more than the times given, and a fake
+// sleep, so nothing waits. calls holds each address asked for and each sleep, in order.
+function runTagStep(t: TestContext, github: { tag: boolean; missing?: Record<string, number> }) {
+  const root = tempFolder(t)
+  const bin = join(root, 'bin')
+  mkdirSync(bin)
+  const log = join(root, 'calls.log')
+  writeFileSync(log, '')
+  const missing = Object.entries(github.missing ?? {}).map(([name, times]) => `${name}=${times}`)
+  const fakes = {
+    git: [
+      '[ "$*" = "ls-remote --exit-code --tags origin refs/tags/v1.4.0" ] || exit 64',
+      `exit ${github.tag ? 0 : 2}`,
+    ],
+    curl: [
+      'for address in "$@"; do :; done',
+      'echo "$address" >> "$CALLS_LOG"',
+      'asked=$(grep -c -x -F -- "$address" "$CALLS_LOG")',
+      `times=$(printf '%s\\n' ${missing.join(' ')} | sed -n "s|^\${address##*/}=||p")`,
+      '[ "$asked" -gt "${times:-0}" ] || exit 22',
+    ],
+    sleep: ['echo "sleep $*" >> "$CALLS_LOG"'],
+  }
+  for (const [name, lines] of Object.entries(fakes)) {
+    writeFileSync(join(bin, name), ['#!/bin/sh', ...lines, ''].join('\n'))
+    chmodSync(join(bin, name), 0o755)
+  }
+  const done = runStep(step(job('publish'), 'tag').run ?? '', {
+    cwd: root,
+    env: {
+      PATH: [bin, process.env.PATH].join(delimiter),
+      CALLS_LOG: log,
+      APP_VERSION: '1.4.0',
+      GITHUB_SERVER_URL: 'https://github.com',
+      GITHUB_REPOSITORY: 'owner/repo',
+    },
+  })
+  const calls = readFileSync(log, 'utf8')
+    .split('\n')
+    .filter(line => line !== '')
+  return { status: done.status, stdout: done.stdout, calls }
+}
+
+// The tag goes up before the files do, so after a failed upload a re-run finds it, does nothing and
+// says all is well while the release is still a draft. So the job only passes once anybody can
+// download each of the four files, and otherwise says how to get out of it.
+test('aReleaseWhoseFilesCantBeDownloadedFails', t => {
+  const at = (name: string) => `https://github.com/owner/repo/releases/download/v1.4.0/${name}`
+  const zip = 'Bifrost-1.4.0-arm64-mac.zip'
+  const files = ['Bifrost-arm64.dmg', zip, 'latest-mac.yml', 'appcast.xml'].map(at)
+  const out = runTagStep(t, { tag: true })
+  assert.deepEqual([out.status, out.calls], [0, files])
+
+  // GitHub can take a moment to give a file it's just been sent.
+  const late = runTagStep(t, { tag: true, missing: { [zip]: 2 } })
+  const waits = [at(zip), 'sleep 10', at(zip), 'sleep 10']
+  assert.deepEqual([late.status, late.calls], [0, [files[0], ...waits, ...files.slice(1)]])
+
+  // A draft gives nobody its files, and one that's only missing the last is as broken.
+  for (const name of ['Bifrost-arm64.dmg', 'appcast.xml']) {
+    const draft = runTagStep(t, { tag: true, missing: { [name]: 100 } })
+    assert.equal(draft.status, 1, name)
+    assert.equal(draft.calls.filter(call => call === at(name)).length, 6, name)
+    assert.equal(draft.calls.at(-1), at(name), name)
+    assert.equal(
+      draft.stdout.split('\n').at(-2),
+      `::error::The tag v1.4.0 is on GitHub, but ${name} can't be downloaded. Look at the ` +
+        'releases page. If v1.4.0 is still a draft, delete the draft and the tag, then use ' +
+        'Re-run failed jobs (docs/release.md, "When a release stops halfway").',
+      name,
+    )
+  }
+
+  // With no tag nothing was released at all, so it asks for no file.
+  const none = runTagStep(t, { tag: false })
+  assert.deepEqual([none.status, none.calls], [1, []])
+  assert.match(none.stdout, /^::error::There is no tag v1\.4\.0 on GitHub, so no release was /)
+})
+
+// npm never takes the same version twice, so a release that publishes to npm first asks whether the
+// packages work on the oldest Node they promise. A release without npm and a dry run don't.
+test('aReleaseToNpmWaitsForSDKCompatibility', t => {
+  const asks = step(job('check'), 'sdk-compatibility')
+  assert.equal(asks.if, jobKeys(job('npm-publish')).get('if'))
+  const root = tempFolder(t)
+  const run = (result: string) => {
+    const gh = join(root, 'gh')
+    writeFileSync(
+      gh,
+      `#!/bin/sh\ncase "$*" in\n  "run list --workflow minimum-node.yml --branch main "*) ;;\n` +
+        `  *) exit 64 ;;\nesac\necho "${result}"\n`,
+    )
+    chmodSync(gh, 0o755)
+    const env = { PATH: [root, process.env.PATH].join(delimiter) }
+    const done = runStep(asks.run ?? '', { cwd: root, env })
+    return [done.status, done.stdout]
+  }
+  assert.deepEqual(run('completed success'), [0, ''])
+  for (const result of ['completed failure', 'in_progress ', 'null null']) {
+    assert.deepEqual(run(result), [
+      1,
+      `::error::SDK Compatibility has not passed on main (result: ${result}). Wait for it, fix ` +
+        'main first, or leave publish_npm off.\n',
+    ])
+  }
+})
+
+// The run waits at npm-publish for up to 30 days and no other release starts meanwhile. The summary
+// job only runs after it, so the publish job is the one that says so on the run's page.
+test('aReleaseToNpmSaysThatItHoldsBackTheNextOne', t => {
+  const says = step(job('publish'), 'npm-approval')
+  assert.equal(says.if, 'inputs.publish_npm == true')
+  const root = tempFolder(t)
+  const file = join(root, 'summary.md')
+  const env = { PATH: process.env.PATH ?? '', GITHUB_STEP_SUMMARY: file }
+  assert.equal(runStep(says.run ?? '', { cwd: root, env }).status, 0)
+  assert.equal(
+    readFileSync(file, 'utf8'),
+    'npm-publish waits for your approval, and this run holds back the next release until you ' +
+      'approve or reject it.\n',
+  )
 })
 
 // Each step runs as GitHub runs it, from a file (runStep), so no startup file of the shell runs
@@ -988,7 +1144,12 @@ test.for<{
     when: 'a dry run with nothing new',
     change: { MODE: 'dry-run', NEXT: '', PUBLISH: 'skipped', NPM: 'skipped' },
     title: 'Dry run of 1.4.0 passed',
-    rows: ['| Mode | Dry run |', '| npm | Not published, as this is a dry run |'],
+    rows: [
+      '| Mode | Dry run |',
+      '| npm | Not published, as this is a dry run |',
+      'This build has the version number of the release, so a Mac that has it is never offered ' +
+        "the release. Install the release's DMG over it.",
+    ],
   },
   {
     when: 'a version that is not one',
@@ -1001,6 +1162,7 @@ test.for<{
   assert.equal(text.split('\n')[0], `### ${title}`)
   for (const row of rows) assert.ok(text.includes(`${row}\n`), text)
   assert.doesNotMatch(text, /<img/)
+  assert.equal(/DMG over it/.test(text), change.MODE === 'dry-run')
 })
 
 test('theReleaseSummaryIsShortWithNothingToRelease', t => {

@@ -79,7 +79,8 @@ public struct MenuState: Sendable, Equatable {
     package var mode: DisplayMode
     // The window shows, so a mode item can change its mode.
     package var windowOpen: Bool
-    // A frame that is not minimised shows, so Close Panel has a panel to close.
+    // A frame that is not minimised shows, with the window open and nothing over it, so Close Panel
+    // has a panel to close.
     package var panelShows: Bool
     // The settings store is open, so a Zoom item can save the Interface scale.
     package var settingsOpen: Bool
@@ -102,13 +103,16 @@ public struct MenuState: Sendable, Equatable {
         self.isReviewOnly = isReviewOnly
     }
 
-    // The state of the app. With no layout (before the shell opens), no panel shows.
+    // The state of the app. With no layout (before the shell opens), no panel shows. None does
+    // either while they're hidden: a dialog lies over them, or the window is minimised.
     public init(
-        mode: DisplayMode, windowOpen: Bool, layout: WindowLayout?, settingsOpen: Bool,
-        canCheckForUpdates: Bool, front: FrontWindow = .main, isReviewOnly: Bool = false
+        mode: DisplayMode, windowOpen: Bool, layout: WindowLayout?, panelsHidden: Bool = false,
+        settingsOpen: Bool, canCheckForUpdates: Bool, front: FrontWindow = .main,
+        isReviewOnly: Bool = false
     ) {
         self.init(
-            mode: mode, windowOpen: windowOpen, panelShows: layout?.topFrame != nil,
+            mode: mode, windowOpen: windowOpen,
+            panelShows: windowOpen && !panelsHidden && layout?.topFrame != nil,
             settingsOpen: settingsOpen, canCheckForUpdates: canCheckForUpdates, front: front,
             isReviewOnly: isReviewOnly)
     }
@@ -304,11 +308,12 @@ public struct MenuModel: Sendable, Equatable {
             [.overview, .files, .checks],
             [.pullRequests, .allPullRequests, .fileList, .notes, .codeOnly],
             [.previousPullRequest, .nextPullRequest, .search, .refresh],
-            [.previousFile, .nextFile, .previousChange, .nextChange],
+            [.previousFile, .nextFile, .previousStop, .nextStop, .previousChange, .nextChange],
             [.viewed, .toggleViewed, .hideViewed],
             [.sinceReview, .previousCommit, .nextCommit, .sideBySide],
             [.find, .nextMatch, .previousMatch],
-            [.comment, .note] + (explains ? [.explain] : []) + [.reply, .submit],
+            [.comment, .note] + (explains ? [.explain] : [])
+                + [.reply, .submit, .requestReview],
             [.updateBranch, .openOnGitHub],
             [.shortcuts],
         ]

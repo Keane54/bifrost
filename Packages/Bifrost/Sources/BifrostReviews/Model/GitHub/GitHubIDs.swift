@@ -2,6 +2,7 @@
 // "Safety"). Each init refuses each text that could change the target of a write: a PR key comes
 // only from a GitHub PR address or a state key, a commit ID is full hex, and a branch name is a
 // name that git accepts and that cannot read as a flag, a refspec or a range.
+import BifrostFoundation
 import Foundation
 
 // One pull request: its repository and its number. The text keeps the case that GitHub gave, as

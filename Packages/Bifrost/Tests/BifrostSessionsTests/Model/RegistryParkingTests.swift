@@ -14,7 +14,7 @@ struct KindAndLeaveTests {
     func kinds() {
         var r = registry()
         r.applyAgents([bg(background: false), bg(sessionId: "s2")], sampledAt: 100)
-        #expect(r.rows().map(\.kind) == [.external, .owned])
+        expectEqual(r.rows().map(\.kind), [.external, .owned])
     }
 
     @Test
@@ -23,8 +23,8 @@ struct KindAndLeaveTests {
         r.applyAllAgents([bg()], complete: true)
         r.applyAgents([bg(status: .busy)], sampledAt: 100)
         r.applyAgents([], sampledAt: 200)
-        #expect(r.rows().first?.state == .parked)
-        #expect(r.rows().first?.status == .unknown)
+        expectEqual(r.rows().first?.state, .parked)
+        expectEqual(r.rows().first?.status, .unknown)
         #expect(r.rows().first?.pid == nil)
     }
 
@@ -32,20 +32,57 @@ struct KindAndLeaveTests {
     func leavesGone() {
         var r = registry()
         r.applyAgents([bg()], sampledAt: 100)
-        #expect(r.rows().count == 1)
+        expectEqual(r.rows().count, 1)
         r.applyAgents([], sampledAt: 200)
-        #expect(r.rows() == [])
+        expectEqual(r.rows(), [])
+    }
+
+    // Claude Code can give a list that's cut short, or an empty one. The sessions it lacks stay as
+    // they are until a second list in a row lacks them too.
+    @Test func aListThatCanLackSessionsNeedsASecondOne() {
+        var r = registry()
+        let term = bg(id: nil, background: false, name: "term", pid: 7, sessionId: "e1")
+        r.applyAllAgents([bg()], complete: true)
+        r.applyAgents([bg(status: .busy), term], sampledAt: 100)
+        r.applyAgents([], sampledAt: 200, complete: false)
+        expectEqual(r.row("s1")?.state, .working)
+        expectEqual(r.row("e1")?.state, .idle)
+        // A list that has one of them starts the count for the other one only.
+        r.applyAgents([bg(status: .busy)], sampledAt: 300, complete: false)
+        expectEqual(r.ids, ["s1"])
+        r.applyAgents([], sampledAt: 400, complete: false)
+        expectEqual(r.row("s1")?.state, .working)
+        expectEqual(r.store().lastActive, ["s1"])
+        r.applyAgents([], sampledAt: 500, complete: false)
+        expectEqual(r.row("s1")?.state, .parked)
+    }
+
+    // A session that Bifrost stopped, or whose end the mod told, really has gone.
+    @Test func aSessionThatStoppedLeavesWithTheFirstList() {
+        for isTold in [false, true] {
+            var r = registry()
+            r.applyAllAgents([bg()], complete: true)
+            r.applyAgents([bg()], sampledAt: 100)
+            if isTold {
+                r.applyEvents([ev(.sessionEnd, "s1", 150)], now: 150)
+            } else {
+                r.markStopped("s1")
+            }
+            r.applyAgents([], sampledAt: 200, complete: false)
+            expectEqual(r.row("s1")?.state, .parked)
+            expectEqual(r.row("s1")?.listedActive, false)
+        }
     }
 
     @Test("a parked session that Bifrost did not start goes away after two full lists without it")
     func parkedGoes() {
         var r = registry()
         r.applyAllAgents([bg(pid: nil, status: .unknown)], complete: true)
-        #expect(r.rows().count == 1)
+        expectEqual(r.rows().count, 1)
         r.applyAllAgents([another], complete: true)
-        #expect(r.ids == ["o2", "s1"])
+        expectEqual(r.ids, ["o2", "s1"])
         r.applyAllAgents([another], complete: true)
-        #expect(r.ids == ["o2"])
+        expectEqual(r.ids, ["o2"])
     }
 
     @Test
@@ -54,10 +91,10 @@ struct KindAndLeaveTests {
         var r = registry()
         r.markStarted("s1")
         r.applyAgents([], sampledAt: 100)
-        #expect(r.rows().first?.state == .parked)
+        expectEqual(r.rows().first?.state, .parked)
         r.applyAgents([bg(status: .busy)], sampledAt: 200)
-        #expect(r.rows().first?.pid == 5)
-        #expect(r.rows().first?.state == .working)
+        expectEqual(r.rows().first?.pid, 5)
+        expectEqual(r.rows().first?.state, .working)
     }
 
     @Test
@@ -65,9 +102,9 @@ struct KindAndLeaveTests {
         var r = registry()
         r.applyAgents([bg()], sampledAt: 100)
         r.applyEvents([ev(.sessionEnd, "s1", 150)], now: 150)
-        #expect(r.rows().first?.state == .parked)
+        expectEqual(r.rows().first?.state, .parked)
         r.applyAgents([bg(status: .busy)], sampledAt: 200)
-        #expect(r.rows().first?.state == .working)
+        expectEqual(r.rows().first?.state, .working)
     }
 
     @Test
@@ -77,16 +114,16 @@ struct KindAndLeaveTests {
         r.applyAgents([bg()], sampledAt: 100)
         r.applyEvents([ev(.sessionEnd, "s1", 150)], now: 150)
         r.applyAgents([bg(pid: nil, status: .unknown)], sampledAt: 200)
-        #expect(r.rows().first?.state == .parked)
+        expectEqual(r.rows().first?.state, .parked)
         r.applyAgents([], sampledAt: 300)
-        #expect(r.rows().first?.state == .parked)
+        expectEqual(r.rows().first?.state, .parked)
         r.applyAgents([bg(pid: nil, status: .unknown)], sampledAt: 400)
-        #expect(r.rows().first?.state == .parked)
+        expectEqual(r.rows().first?.state, .parked)
         r.applyAgents([bg()], sampledAt: 500)
-        #expect(r.rows().first?.pid == 5)
-        #expect(r.rows().first?.state == .idle)
+        expectEqual(r.rows().first?.pid, 5)
+        expectEqual(r.rows().first?.state, .idle)
         r.applyAgents([bg(status: .busy)], sampledAt: 600)
-        #expect(r.rows().first?.state == .working)
+        expectEqual(r.rows().first?.state, .working)
     }
 
     @Test
@@ -95,9 +132,9 @@ struct KindAndLeaveTests {
         r.applyAgents([bg()], sampledAt: 1000)
         r.applyEvents([ev(.sessionEnd, "s1", 2500)], now: 2500)
         r.applyAgents([bg()], sampledAt: 2000)
-        #expect(r.rows().first?.state == .parked)
+        expectEqual(r.rows().first?.state, .parked)
         r.applyAgents([bg()], sampledAt: 3000)
-        #expect(r.rows().first?.state == .idle)
+        expectEqual(r.rows().first?.state, .idle)
     }
 
     @Test
@@ -106,9 +143,9 @@ struct KindAndLeaveTests {
         r.markStarted("s1")
         r.applyAgents([], sampledAt: 2500)
         r.applyAgents([bg()], sampledAt: 2000)
-        #expect(r.rows().first?.state == .parked)
+        expectEqual(r.rows().first?.state, .parked)
         r.applyAgents([bg()], sampledAt: 3000)
-        #expect(r.rows().first?.state == .idle)
+        expectEqual(r.rows().first?.state, .idle)
     }
 
     @Test
@@ -118,7 +155,7 @@ struct KindAndLeaveTests {
         r.applyAgents([ended.with { $0.pid = 7; $0.status = .idle }], sampledAt: 100)
         r.applyAgents([], sampledAt: 200)
         r.applyAllAgents([ended], complete: true)
-        #expect(r.rows() == [])
+        expectEqual(r.rows(), [])
     }
 }
 
@@ -127,22 +164,22 @@ struct StoreTests {
     @Test("a poll and a mark change the store only when a stored value changes")
     func storeChanges() {
         var r = registry()
-        #expect(r.store() == RegistryStore())
+        expectEqual(r.store(), RegistryStore())
         r.applyAgents([bg()], sampledAt: 100)
         let polled = r.store()
-        #expect(
-            polled
-                == RegistryStore(
-                    jobs: ["s1": "aaaaaaaa"], lastActive: ["s1"], names: ["s1": "alpha"]))
+        expectEqual(
+            polled,
+            RegistryStore(
+                jobs: ["s1": "aaaaaaaa"], lastActive: ["s1"], names: ["s1": "alpha"]))
         r.applyAgents([bg()], sampledAt: 200)
-        #expect(r.store() == polled)
+        expectEqual(r.store(), polled)
         r.markStarted("s1")
         r.markStarted("s1")
-        #expect(
-            r.store()
-                == RegistryStore(
-                    jobs: ["s1": "aaaaaaaa"], lastActive: ["s1"], names: ["s1": "alpha"],
-                    started: ["s1"])
+        expectEqual(
+            r.store(),
+            RegistryStore(
+                jobs: ["s1": "aaaaaaaa"], lastActive: ["s1"], names: ["s1": "alpha"],
+                started: ["s1"])
         )
     }
 
@@ -150,21 +187,21 @@ struct StoreTests {
     func nameFromAll() {
         var r = registry()
         r.applyAllAgents([bg(name: "beta", pid: nil, status: .unknown)], complete: true)
-        #expect(r.store().names == ["s1": "beta"])
+        expectEqual(r.store().names, ["s1": "beta"])
     }
 
     @Test
     func removesEndedName() {
         var r = registry()
         r.applyAgents([bg(id: nil, background: false, name: "warp")], sampledAt: 100)
-        #expect(r.store().names == ["s1": "warp"])
+        expectEqual(r.store().names, ["s1": "warp"])
         let before = r.store()
         r.applyAgents([], sampledAt: 200)
-        #expect(r.store() == before)
+        expectEqual(r.store(), before)
         r.applyAllAgents([another], complete: true)
-        #expect(r.store().names == ["o2": "gamma", "s1": "warp"])
+        expectEqual(r.store().names, ["o2": "gamma", "s1": "warp"])
         r.applyAllAgents([another], complete: true)
-        #expect(r.store().names == ["o2": "gamma"])
+        expectEqual(r.store().names, ["o2": "gamma"])
     }
 
     @Test("the full list keeps the names of active, listed and started sessions")
@@ -181,7 +218,7 @@ struct StoreTests {
                 bg(id: "bbbbbbbb", name: "", pid: nil, sessionId: "s2", status: .unknown),
             ],
             complete: true)
-        #expect(r.store() == stored)
+        expectEqual(r.store(), stored)
     }
 
     @Test("the full list does not keep the name of an interactive entry")
@@ -189,9 +226,9 @@ struct StoreTests {
         var r = registry(RegistryStore(names: ["s1": "warp"]))
         let ended = bg(background: false, name: "warp", pid: nil, status: .unknown)
         r.applyAllAgents([ended], complete: true)
-        #expect(r.store().names == ["s1": "warp"])
+        expectEqual(r.store().names, ["s1": "warp"])
         r.applyAllAgents([ended], complete: true)
-        #expect(r.store().names == [:])
+        expectEqual(r.store().names, [:])
     }
 
     // A SessionRow is a value, so two calls always give two values. The test changes the copies
@@ -205,12 +242,12 @@ struct StoreTests {
         var copy = r.store()
         copy[row: "s1"].name = "changed"
         copy[row: "s8"].started = true
-        #expect(r.store() == RegistryStore(names: ["s1": "alpha"]))
+        expectEqual(r.store(), RegistryStore(names: ["s1": "alpha"]))
         r.applyAgents([bg(name: "")], sampledAt: 100)
         var row = r.rows().first
         row?.name = "changed"
         row?.state = .error
-        #expect(r.rows().first?.name == "alpha")
-        #expect(r.rows().first?.state == .idle)
+        expectEqual(r.rows().first?.name, "alpha")
+        expectEqual(r.rows().first?.state, .idle)
     }
 }

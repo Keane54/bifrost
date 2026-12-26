@@ -103,11 +103,11 @@ package enum UsageView {
             return UsageBar(label: label, percent: nil, level: .normal, detail: noWindow)
         }
         // After the reset time, the use of the new window is not known until the next message.
-        // The old value is wrong, and 0% is only a guess. So the bar shows "-" and the reset
-        // time, as Show Info does.
+        // The old value is wrong, and 0% is only a guess. So the bar shows "-" and how long ago the
+        // reset was, as Show Info does.
         if window.resetsAt <= now {
-            let at = TimeText.clockOrDay(window.resetsAt, now: now, zone: zone)
-            return UsageBar(label: label, percent: nil, level: .normal, detail: "Reset at \(at).")
+            let detail = "Reset \(TimeText.age(since: window.resetsAt, now: now)) ago"
+            return UsageBar(label: label, percent: nil, level: .normal, detail: detail)
         }
         let detail = "Resets in \(reset(window.resetsAt, now: now, zone: zone))"
         // A value that is not a finite number is not known. It shows "-", not 0%.

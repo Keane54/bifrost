@@ -104,14 +104,21 @@ extension GuardedGet {
         return .seconds(seconds)
     }
 
-    // One HEAD request with no extra header. The answer comes with the headers of the response,
-    // and the body is never read. A redirect is refused, so its status is the answer.
+    // One HEAD request with no extra header. A HEAD answer has no body, so it's done with the
+    // headers of the response. A redirect is refused, so its status is the answer.
     package func head(_ url: URL, timeout: Duration) async -> HeadAnswer {
-        let session = makeSession(timeout: timeout, delegate: RedirectRefusal())
+        await head(url, timeout: timeout, delegate: RedirectRefusal())
+    }
+
+    // The same with the delegate given, so a test can see that it goes with the request. This
+    // can't use bytes(for:), as a body that nobody reads to its end keeps the session, its
+    // connection and its delegate for good, also after the invalidation.
+    func head(_ url: URL, timeout: Duration, delegate: RedirectRefusal) async -> HeadAnswer {
+        let session = makeSession(timeout: timeout, delegate: delegate)
         defer { session.invalidateAndCancel() }
         let request = Self.request(url, method: "HEAD", headers: [:], timeout: timeout)
         do {
-            let (_, response) = try await session.bytes(for: request)
+            let (_, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else { return .failed }
             return .status(http.statusCode)
         } catch let error as URLError where error.code == .timedOut {
@@ -156,7 +163,7 @@ extension GuardedGet {
 // Refuses each redirect. The request then ends with the redirect answer, which is no success. The
 // method has the completion handler form: the Swift 6.3 compiler crashes on the async form of
 // this delegate method.
-private final class RedirectRefusal: NSObject, URLSessionTaskDelegate, Sendable {
+final class RedirectRefusal: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(
         _ session: URLSession, task: URLSessionTask,
         willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,

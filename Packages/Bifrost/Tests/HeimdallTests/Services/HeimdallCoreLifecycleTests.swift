@@ -35,30 +35,32 @@ extension HeimdallCoreTests {
             supportFolder: folder.url.appending(path: "support", directoryHint: .isDirectory),
             jobsRoot: folder.url.appending(path: "jobs/bifrost-test", directoryHint: .isDirectory),
             links: LinkCalls().links, clock: ManualClock(), log: { _ in })
+        core.lists.developerOn = true
         defer {
             core.stopAll()
             folder.remove { await core.waitForWrites() }
         }
         let hearing = HearingService()
         core.listener = hearing
-        #expect(
-            core.services.all.map { ObjectIdentifier($0) }
-                == [
-                    ObjectIdentifier(core.storageService), ObjectIdentifier(core.notifyService),
-                    ObjectIdentifier(core.bifrostDataService),
-                    ObjectIdentifier(core.jobsService), ObjectIdentifier(core.discussService),
-                    ObjectIdentifier(core.slackService), ObjectIdentifier(core.linksService),
-                ])
+        expectEqual(
+            core.services.all.map { ObjectIdentifier($0) },
+            [
+                ObjectIdentifier(core.storageService), ObjectIdentifier(core.notifyService),
+                ObjectIdentifier(core.bifrostDataService),
+                ObjectIdentifier(core.jobsService), ObjectIdentifier(core.discussService),
+                ObjectIdentifier(core.slackService), ObjectIdentifier(core.linksService),
+            ])
 
         core.runEnded("demo")
         core.setPermission(.notify, on: false, module: "demo")
         let forget = core.startForget("demo")
-        #expect(hearing.heard == ["runEnded demo", "revoked notify demo", "runEnded demo"])
+        expectEqual(hearing.heard, ["runEnded demo", "revoked notify demo", "runEnded demo"])
         await ended(forget)
         core.stopAll()
         await core.waitForWrites()
-        #expect(
-            hearing.heard == [
+        expectEqual(
+            hearing.heard,
+            [
                 "runEnded demo", "revoked notify demo", "runEnded demo", "forget demo", "stopAll",
                 "flush",
             ])

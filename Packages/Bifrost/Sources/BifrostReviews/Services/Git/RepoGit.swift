@@ -6,15 +6,16 @@ import BifrostFoundation
 import Foundation
 
 package struct RepoGit: Sendable {
-    // The -c items of each command. A repository cannot run a hook or a file monitor. Paths stay
-    // as they are in the output. gh gives the credentials, and no other helper runs. A symbolic
-    // link of a PR becomes a plain file that holds the link text, so a session that reads its
-    // worktree cannot follow a link out of it. git does not go into submodules. The items apply
-    // to each command, so they also apply to a clone that an earlier version made.
+    // The -c items of each command. A repository cannot run a hook or a file monitor. Paths stay as
+    // they are in the output. gh gives the credentials, and no other helper runs. A symbolic link
+    // of a PR becomes a plain file that holds the link text, so a session that reads its worktree
+    // cannot follow a link out of it. git does not go into submodules. The items apply to each
+    // command, so they also apply to a clone that an earlier version made. git starts no clean-up
+    // of its own in the background, as that would go on after a quit (GitCommand.maintain).
     package static let config = SafeGit.config + [
         "-c", "core.quotePath=false", "-c", "credential.helper=", "-c",
         "credential.helper=!gh auth git-credential", "-c", "advice.detachedHead=false", "-c",
-        "core.symlinks=false", "-c", "submodule.recurse=false",
+        "core.symlinks=false", "-c", "submodule.recurse=false", "-c", "maintenance.auto=false",
     ]
     // The -c items for the network, also for each command. The clones are partial clones, so
     // each command that reads a file (a checkout, a reset, a diff, a merge) can download it from
@@ -26,7 +27,7 @@ package struct RepoGit: Sendable {
         "-c", "core.askPass=", "-c", "protocol.ssh.allow=never", "-c", "protocol.allow=never",
         "-c", "protocol.https.allow=always",
     ]
-    package static let timeout = Duration.seconds(120), checkoutTimeout = Duration.seconds(900)
+    package static let timeout = Duration.seconds(120), downloadTimeout = Duration.seconds(900)
     // A big repository on a slow line can take most of an hour, and it shows how far it is and
     // can be cancelled. One that has stalled ends long before (GitCommand.clone).
     package static let cloneTimeout = Duration.seconds(3600)
@@ -48,6 +49,9 @@ package struct RepoGit: Sendable {
     // The items of a test home. They come before the safe items, so they cannot undo them.
     private let testHomeConfig: [String]
     private let runner: any CommandRunner
+    // Where each repository comes from, once a store has said so (RepoStore).
+    var address: (@Sendable (RepoName) -> URL)?
+    private let locks = StaleLocks()
 
     // path: the git program, a path or a name on the PATH of the env. environment: the env of the
     // claude runs (the login PATH). identity: only for a test home, which has no git config of
@@ -99,22 +103,42 @@ package struct RepoGit: Sendable {
     }
 
     // The full argv of a command at a place: the items of a test home, config, networkConfig, the
-    // pin of the repository and the command.
+    // address, the pin of the repository and the command.
     package func arguments(for command: GitCommand, in place: GitPlace) -> [String] {
-        testHomeConfig + Self.config + Self.networkConfig + place.arguments(layout)
+        testHomeConfig + Self.config + Self.networkConfig + keepingAddress(command, place)
+            + place.arguments(layout) + (command.downloads ? GitCommand.stallLimit : [])
             + command.arguments
+    }
+
+    // A git config can send all of GitHub to ssh with an insteadOf rule, which Bifrost never uses.
+    // git takes the rule with the longest match, so one for the whole address of the repository
+    // keeps that one as it is, for a fetch, a push and what a partial clone downloads on the way.
+    private func keepingAddress(_ command: GitCommand, _ place: GitPlace) -> [String] {
+        let url: URL?
+        switch (command, place) {
+        case (.clone(let source), _): url = source
+        case (_, .newClone): url = nil
+        case (_, .clone(let repo)): url = address?(repo)
+        case (_, .worktree(let pr)), (_, .saved(let pr, _)): url = address?(pr.repo)
+        }
+        guard let text = url?.absoluteString else { return [] }
+        return [
+            "-c", "url.\(text).insteadOf=\(text)", "-c", "url.\(text).pushInsteadOf=\(text)",
+        ]
     }
 
     // Run the command at the place. A refused command (GitCommand.isRefused), a command that the
     // place does not allow, a command in a worktree that does not belong to its clone, and an add
     // (a held one too) or a commit in a worktree with a submodule (holdsSubmodule) start no git. A
-    // CommitProof stands in for the listings of that check (see CommitProof). The clone and the
-    // checkout of a worktree download files, so they get a longer limit. git gets SIGTERM at a
-    // limit or a cancel, so that it removes its lock files, and SIGKILL when it still runs at the
-    // end of stopGrace. After a cancel, the run ends only when git ended, so no git outlives its
-    // caller, and the caller can remove the folder of a stopped clone.
+    // CommitProof stands in for the listings of that check (see CommitProof). What can download a
+    // lot gets a longer limit. git gets SIGTERM at a limit or a cancel, so that it removes its lock
+    // files, and SIGKILL when it still runs at the end of stopGrace, and so does everything it
+    // started, such as the download of a checkout. After a cancel, the run ends only when git
+    // ended, so no git outlives its caller, and the caller can remove the folder of a stopped
+    // clone. within: a lower limit.
     @concurrent package func run(
         _ command: GitCommand, in place: GitPlace, proof: CommitProof? = nil,
+        within most: Duration? = nil,
         onStderr: (@Sendable (Data) -> Void)? = nil
     ) async -> ExecResult {
         guard !command.isRefused else { return Self.notRun("Bifrost won't run this git command.") }
@@ -124,6 +148,7 @@ package struct RepoGit: Sendable {
         if let pair = Self.pair(place, layout), !Self.names(pair.record, pair.copy) {
             return Self.notRun("Bifrost won't run git in a worktree that isn't part of its clone.")
         }
+        await locks.clear(place, layout)
         switch (command, place) {
         // A held add gets the same guard and the same proof as a fix's add.
         case (.add, .worktree(let pr)), (.addHeld, .worktree(let pr)), (.commit, .worktree(let pr)):
@@ -149,8 +174,8 @@ package struct RepoGit: Sendable {
         let limit: Duration
         switch command {
         case .clone: limit = Self.cloneTimeout
-        case .worktreeAdd, .refill: limit = Self.checkoutTimeout
-        default: limit = Self.timeout
+        case .maintain: limit = Self.downloadTimeout
+        default: limit = command.downloads ? Self.downloadTimeout : Self.timeout
         }
         let keepsBytes =
             switch command {
@@ -164,9 +189,9 @@ package struct RepoGit: Sendable {
             }
         let run = Command(
             path, arguments(for: command, in: place), directory: place.folder(layout),
-            environment: environment, timeout: limit, killSignal: .terminate,
+            environment: environment, timeout: min(limit, most ?? limit), killSignal: .terminate,
             terminateGrace: Self.stopGrace, outputLimit: output, waitsForEnd: true,
-            keepsStdoutBytes: keepsBytes)
+            keepsStdoutBytes: keepsBytes, ownsGroup: true)
         if let onStderr { return await runner.run(run, onStderr: onStderr) }
         return await runner.run(run)
     }
@@ -195,6 +220,25 @@ package struct RepoGit: Sendable {
         let holds = await holdsSubmodule(pr)
         return (holds, holds == false ? CommitProof(pr: pr) : nil)
     }
+
+    // Why a round couldn't commit or push a fix on this Mac, whatever the agent writes, or nil. A
+    // round asks before the agent starts, as else all its work would be for nothing.
+    package func commitRefusal(in repo: RepoName) async -> String? {
+        let version = await run(.version, in: .clone(repo))
+        if let found = version.stdout.firstMatch(of: /([0-9]+)\.([0-9]+)[0-9.]*/),
+            let major = Int(found.1), let minor = Int(found.2), (major, minor) < (2, 40)
+        {
+            return "\(Self.tooOld), and this Mac has \(found.0)."
+        }
+        let identity = await run(.identity, in: .clone(repo))
+        if case .exited(let code) = identity.end, code != 0 { return identity.gitReason }
+        return nil
+    }
+
+    // merge-tree has --merge-base from there on, and check-attr --source.
+    static let tooOld = "Bifrost needs git 2.40 or newer"
+    static let noIdentity =
+        "git has no name or email for commits, so set user.name and user.email first."
 
     // The mode of each entry of a listing of ls-files --stage -z or ls-tree -z, in which each
     // entry is the mode, a space, more fields, a tab and the path. nil for an output that does
@@ -229,7 +273,7 @@ package struct RepoGit: Sendable {
         case .newClone, .clone: nil
         case .worktree(let pr): (GitPlace.adminFolder(pr, layout), GitPlace.worktree(pr, layout))
         case .saved(let pr, let id):
-            (CopyFiles.record(pr, id, layout), CopyFiles.copy(pr, id, layout))
+            (GitPlace.savedRecord(pr, id, layout), GitPlace.savedCopy(pr, id, layout))
         }
     }
 

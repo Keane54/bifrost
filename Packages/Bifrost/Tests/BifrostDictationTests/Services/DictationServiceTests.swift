@@ -74,7 +74,7 @@ private final class ServiceFixture {
         let before = of(view).count
         service.start(chat: view)
         try #require(await waitUntil { self.of(view).count >= before + helperEvents.count })
-        #expect(Array(of(view).dropFirst(before)) == helperEvents)
+        expectEqual(Array(of(view).dropFirst(before)), helperEvents)
     }
 
     // Stop the dictation of the chat, and wait for its end.
@@ -118,17 +118,17 @@ struct DictationServiceTests {
         t.service.warm()
         t.service.warm()
         await waitUntil { t.engine.prepares == 1 }
-        #expect(t.engine.downloads == 1)
-        #expect(t.engine.microphoneOpens == 0)
+        expectEqual(t.engine.downloads, 1)
+        expectEqual(t.engine.microphoneOpens, 0)
         try await t.dictate(A)
         #expect(t.engine.microphoneOpen)
         t.service.stop(chat: A)
         await waitUntil { t.of(A).last == .end(final: final) }
-        #expect(t.of(A) == helperEvents + [.end(final: final)])
+        expectEqual(t.of(A), helperEvents + [.end(final: final)])
         #expect(t.closed)
-        #expect(t.engine.downloads == 1)
-        #expect(t.engine.microphoneOpens == 1)
-        #expect(t.engine.overlaps == 0)
+        expectEqual(t.engine.downloads, 1)
+        expectEqual(t.engine.microphoneOpens, 1)
+        expectEqual(t.engine.overlaps, 0)
         #expect(t.of(B).isEmpty)
     }
 
@@ -144,7 +144,7 @@ struct DictationServiceTests {
         // A start of another chat ends the first session before the next begin.
         try await t.dictate(A)
         try await t.dictate(B)
-        #expect(t.engine.microphoneOpens == t.engine.microphoneCloses + 1)
+        expectEqual(t.engine.microphoneOpens, t.engine.microphoneCloses + 1)
         await waitUntil { t.of(A).last == .end(final: final) }
         #expect(await t.release(B))
         // The 2-minute limit.
@@ -152,7 +152,7 @@ struct DictationServiceTests {
         let opens = t.engine.microphoneOpens
         t.clock.advance(by: DictationService.holdLimit)
         await waitUntil { t.closed }
-        #expect(t.engine.microphoneOpens == opens)
+        expectEqual(t.engine.microphoneOpens, opens)
         await waitUntil { t.of(A).last == .end(final: final) }
         // An engine error: the session closes the microphone by itself, and the chat gets the
         // error.
@@ -164,9 +164,9 @@ struct DictationServiceTests {
         try await t.dictate(A)
         t.service.stopAll()
         #expect(t.closed)
-        #expect(t.engine.releases == 1)
-        #expect(t.engine.microphoneOpens == 5 + 1)
-        #expect(t.engine.overlaps == 0)
+        expectEqual(t.engine.releases, 1)
+        expectEqual(t.engine.microphoneOpens, 5 + 1)
+        expectEqual(t.engine.overlaps, 0)
     }
 
     // One dictation at a time, and its events go only to the chat that started it. A second
@@ -179,16 +179,16 @@ struct DictationServiceTests {
         t.service.stop(chat: B)
         t.engine.emit(.level(0.5))
         await waitUntil { t.of(A).last == .level(0.5) }
-        #expect(t.engine.microphoneOpens == 1)
+        expectEqual(t.engine.microphoneOpens, 1)
         t.service.stop(chat: A)
         t.engine.emit(.level(0.2))
         t.engine.emit(.text(final: "late", volatile: ""))
         await waitUntil { t.of(A).last == .end(final: final) }
-        #expect(t.of(A) == helperEvents + [.level(0.5), .end(final: final)])
+        expectEqual(t.of(A), helperEvents + [.level(0.5), .end(final: final)])
         #expect(t.of(B).isEmpty)
         t.service.stop(chat: A)
         await t.drained(A)
-        #expect(t.of(A).count == helperEvents.count + 2)
+        expectEqual(t.of(A).count, helperEvents.count + 2)
     }
 
     // A new start of the same chat before the end of its stopped dictation drops that end. The
@@ -198,9 +198,9 @@ struct DictationServiceTests {
         try await t.dictate(A)
         t.service.stop(chat: A)
         try await t.dictate(A)
-        #expect(t.of(A) == helperEvents + helperEvents)
-        #expect(t.engine.microphoneOpens == 2)
-        #expect(t.engine.overlaps == 0)
+        expectEqual(t.of(A), helperEvents + helperEvents)
+        expectEqual(t.engine.microphoneOpens, 2)
+        expectEqual(t.engine.overlaps, 0)
     }
 
     // A start during the boot waits for the ready, and then begins.
@@ -210,7 +210,7 @@ struct DictationServiceTests {
         let t = ServiceFixture(script)
         t.service.start(chat: A)
         await waitUntil { t.engine.waiting(.prepare) == 1 }
-        #expect(t.engine.microphoneOpens == 0)
+        expectEqual(t.engine.microphoneOpens, 0)
         #expect(t.of(A).isEmpty)
         t.engine.resume(.prepare)
         await waitUntil { t.of(A) == helperEvents }
@@ -231,9 +231,9 @@ struct DictationServiceTests {
         t.engine.resume(.prepare)
         await waitUntil { bootWorks ? t.service.isReady : t.engine.releases == 1 }
         await t.drained(A)
-        #expect(t.of(A) == [.end(final: "")])
-        #expect(t.engine.microphoneOpens == 0)
-        #expect(t.engine.releases == (bootWorks ? 0 : 1))
+        expectEqual(t.of(A), [.end(final: "")])
+        expectEqual(t.engine.microphoneOpens, 0)
+        expectEqual(t.engine.releases, (bootWorks ? 0 : 1))
     }
 
     // A stop before the begin of the session runs opens no microphone. The chat gets ready and
@@ -246,7 +246,7 @@ struct DictationServiceTests {
         t.service.start(chat: B)
         t.service.stop(chat: B)
         await waitUntil { t.of(B) == [ready, .end(final: "")] }
-        #expect(t.engine.microphoneOpens == 1)
+        expectEqual(t.engine.microphoneOpens, 1)
         #expect(t.closed)
     }
 
@@ -264,12 +264,12 @@ struct DictationServiceTests {
         let t = ServiceFixture(script)
         t.service.start(chat: A)
         await waitUntil { t.of(A) == [ready, .error(code)] }
-        #expect(t.engine.microphoneOpens == 0)
-        #expect(t.engine.asks == (permission == .undetermined ? 1 : 0))
+        expectEqual(t.engine.microphoneOpens, 0)
+        expectEqual(t.engine.asks, (permission == .undetermined ? 1 : 0))
         t.service.stop(chat: A)
         await t.drained(A)
-        #expect(t.of(A) == [ready, .error(code)])
-        #expect(t.engine.releases == 0)
+        expectEqual(t.of(A), [ready, .error(code)])
+        expectEqual(t.engine.releases, 0)
     }
 
     // A failed begin gives its code, and the microphone stays closed.
@@ -279,7 +279,7 @@ struct DictationServiceTests {
         let t = ServiceFixture(script)
         t.service.start(chat: A)
         await waitUntil { t.of(A) == [ready, .error(.failed)] }
-        #expect(t.engine.microphoneOpens == 0)
+        expectEqual(t.engine.microphoneOpens, 0)
     }
 
     // A failure of the session ends the dictation with the error in place of the end. After it,
@@ -293,15 +293,15 @@ struct DictationServiceTests {
         t.engine.emit(.level(0.5))
         t.service.stop(chat: A)
         await t.drained(A)
-        #expect(t.of(A) == helperEvents + [.error(.failed)])
-        #expect(t.engine.releases == 0)
+        expectEqual(t.of(A), helperEvents + [.error(.failed)])
+        expectEqual(t.engine.releases, 0)
         #expect(t.closed)
         try await t.dictate(A)
-        #expect(t.engine.downloads == 1)
+        expectEqual(t.engine.downloads, 1)
     }
 
-    // The 2-minute limit stops a dictation, and the chat gets its end. A later stop does
-    // nothing.
+    // The 2-minute limit stops a dictation. The chat hears that it was the limit, then gets its
+    // end. A later stop does nothing.
     @Test func aDictationStopsAfterTwoMinutes() async throws {
         let t = ServiceFixture()
         try await t.dictate(A)
@@ -313,7 +313,7 @@ struct DictationServiceTests {
         #expect(t.closed)
         t.service.stop(chat: A)
         await t.drained(A)
-        #expect(t.of(A) == helperEvents + [.end(final: final)])
+        expectEqual(t.of(A), helperEvents + [.timeLimit, .end(final: final)])
     }
 
     // A start during a model download opens no microphone. The chat gets the progress and
@@ -328,12 +328,12 @@ struct DictationServiceTests {
             .downloading(progress: 0), .downloading(progress: 0.5), .downloading(progress: 1),
             .modelReady,
         ]
-        #expect(t.of(A) == download)
-        #expect(t.engine.microphoneOpens == 0)
+        expectEqual(t.of(A), download)
+        expectEqual(t.engine.microphoneOpens, 0)
         t.service.stop(chat: A)
         await waitUntil { t.of(A).last == .end(final: "") }
         try await t.dictate(A)
-        #expect(t.of(A) == download + [.end(final: "")] + helperEvents)
+        expectEqual(t.of(A), download + [.end(final: "")] + helperEvents)
     }
 
     // Only the chat that dictates gets the progress and model-ready. A stopped dictation gets
@@ -352,10 +352,10 @@ struct DictationServiceTests {
         await waitUntil { t.of(B).last == .downloading(progress: 0.3) }
         t.engine.finishDownload()
         await waitUntil { t.of(B).last == .modelReady }
-        #expect(t.of(A) == [.downloading(progress: 0.2), .end(final: "")])
-        #expect(
-            t.of(B) == [.downloading(progress: 0.2), .downloading(progress: 0.3), .modelReady])
-        #expect(t.engine.microphoneOpens == 0)
+        expectEqual(t.of(A), [.downloading(progress: 0.2), .end(final: "")])
+        expectEqual(
+            t.of(B), [.downloading(progress: 0.2), .downloading(progress: 0.3), .modelReady])
+        expectEqual(t.engine.microphoneOpens, 0)
     }
 
     // A boot that fails gives its code and one log line, and the engine goes. Then a warm boots
@@ -368,13 +368,13 @@ struct DictationServiceTests {
         let t = ServiceFixture(script)
         t.service.start(chat: A)
         await waitUntil { t.of(A) == [.error(code)] }
-        #expect(t.logs == [.bootFailed(code)])
-        #expect(t.engine.releases == 1)
+        expectEqual(t.logs, [.bootFailed(code)])
+        expectEqual(t.engine.releases, 1)
         t.service.warm()
-        #expect(t.engine.downloads == 1)
+        expectEqual(t.engine.downloads, 1)
         t.engine.script.ready = .success(SpeechReady(language: "en-US", fallback: false))
         try await t.dictate(A)
-        #expect(t.engine.downloads == 2)
+        expectEqual(t.engine.downloads, 2)
     }
 
     // The engine fails when its boot gives no ready in the limit. A model download has no
@@ -395,18 +395,18 @@ struct DictationServiceTests {
         t.clock.advance(by: .seconds(60))
         await t.timersSettled()
         await t.drained(A)
-        #expect(t.of(A).last == .downloading(progress: 0))
-        #expect(t.engine.releases == 0)
+        expectEqual(t.of(A).last, .downloading(progress: 0))
+        expectEqual(t.engine.releases, 0)
         t.engine.finishDownload()
         await waitUntil { t.engine.waiting(.prepare) == 1 }
         t.clock.advance(by: DictationService.engineLimit - .milliseconds(1))
         await t.timersSettled()
         await t.drained(A)
-        #expect(t.of(A).last == .downloading(progress: 0))
+        expectEqual(t.of(A).last, .downloading(progress: 0))
         t.clock.advance(by: .milliseconds(1))
         await waitUntil { t.of(A).last == .error(.failed) }
-        #expect(t.engine.releases == 1)
-        #expect(t.logs == [.noReady])
+        expectEqual(t.engine.releases, 1)
+        expectEqual(t.logs, [.noReady])
         t.engine.resume(.prepare)
         t.service.warm()
         await waitUntil { t.engine.downloads == 2 }
@@ -423,16 +423,16 @@ struct DictationServiceTests {
         await waitUntil { t.engine.waiting(.prepare) == 1 }
         t.clock.advance(by: DictationService.engineLimit)
         await waitUntil { t.of(A) == [.error(.failed)] }
-        #expect(t.engine.releases == 1)
+        expectEqual(t.engine.releases, 1)
         t.engine.script.holdsPrepare = false
         try await t.dictate(A)
         t.engine.resume(.prepare)
         await waitUntil { t.engine.waiting(.prepare) == 0 }
         await waitUntil { t.engine.preparesDone == 2 }
         #expect(t.engine.microphoneOpen)
-        #expect(t.engine.releases == 1)
+        expectEqual(t.engine.releases, 1)
         #expect(await t.release(A))
-        #expect(t.engine.overlaps == 0)
+        expectEqual(t.engine.overlaps, 0)
     }
 
     // A begin that gives no session in the limit fails the engine: the chat gets failed and the
@@ -446,19 +446,19 @@ struct DictationServiceTests {
         await waitUntil { t.engine.waiting(.begin) == 1 && t.of(A) == [ready] }
         t.clock.advance(by: DictationService.engineLimit - .milliseconds(1))
         await t.timersSettled()
-        #expect(t.engine.releases == 0)
+        expectEqual(t.engine.releases, 0)
         t.clock.advance(by: .milliseconds(1))
         await waitUntil { t.of(A) == [ready, .error(.failed)] }
-        #expect(t.engine.releases == 1)
-        #expect(t.logs == [.noSession])
+        expectEqual(t.engine.releases, 1)
+        expectEqual(t.logs, [.noSession])
         t.engine.resume(.begin)
         await waitUntil { t.engine.beginsDone == 1 }
-        #expect(t.engine.microphoneOpens == 0)
+        expectEqual(t.engine.microphoneOpens, 0)
         t.engine.script.holdsBegin = false
         try await t.dictate(A)
-        #expect(t.engine.downloads == 2)
-        #expect(t.engine.overlaps == 0)
-        #expect(t.of(A) == [ready, .error(.failed)] + helperEvents)
+        expectEqual(t.engine.downloads, 2)
+        expectEqual(t.engine.overlaps, 0)
+        expectEqual(t.of(A), [ready, .error(.failed)] + helperEvents)
     }
 
     // A begin that hangs and ignores the cancel of its load fails at the engine limit, and the
@@ -479,8 +479,8 @@ struct DictationServiceTests {
         t.engine.resume(.begin)
         await waitUntil { t.engine.beginsDone == 2 }
         #expect(t.engine.microphoneOpen)
-        #expect(t.engine.microphoneOpens == 1)
-        #expect(t.engine.overlaps == 0)
+        expectEqual(t.engine.microphoneOpens, 1)
+        expectEqual(t.engine.overlaps, 0)
         t.service.stop(chat: A)
         await waitUntil { t.closed }
     }
@@ -497,7 +497,7 @@ struct DictationServiceTests {
         t.service.warm()
         t.clock.advance(by: DictationService.idleLimit - .seconds(1))
         await t.timersSettled()
-        #expect(t.engine.releases == 0)
+        expectEqual(t.engine.releases, 0)
         t.clock.advance(by: .seconds(1))
         await waitUntil { t.engine.releases == 1 }
         t.service.warm()
@@ -528,18 +528,18 @@ struct DictationServiceTests {
         await waitUntil { t.of(A).count == before + 1 }
         t.clock.advance(by: .seconds(10) - .milliseconds(1))
         await t.timersSettled()
-        #expect(t.engine.releases == 0)
+        expectEqual(t.engine.releases, 0)
         t.clock.advance(by: .milliseconds(1))
         await waitUntil { t.of(A).last == .error(.noModel) }
-        #expect(t.engine.releases == 1)
-        #expect(t.logs == [.downloadStalled])
+        expectEqual(t.engine.releases, 1)
+        expectEqual(t.logs, [.downloadStalled])
         t.service.warm()
         // A boot starts in the turn of the warm.
         #expect(!t.service.isBooted)
-        #expect(t.engine.downloads == 1)
+        expectEqual(t.engine.downloads, 1)
         t.service.start(chat: A)
         await waitUntil { t.engine.downloads == 2 }
-        #expect(DictationService.downloadStall == .seconds(120))
+        expectEqual(DictationService.downloadStall, .seconds(120))
     }
 
     // The idle rule never releases the engine during a model download. The first progress of
@@ -560,7 +560,7 @@ struct DictationServiceTests {
             t.engine.progress(Double(step) / 40)
             await waitUntil { t.service.downloadProgress == Double(step) / 40 }
         }
-        #expect(t.engine.releases == 0)
+        expectEqual(t.engine.releases, 0)
         // A start during the download gets the last progress, and model-ready at the ready.
         t.service.start(chat: A)
         t.engine.finishDownload()
@@ -582,9 +582,9 @@ struct DictationServiceTests {
         let first = t.listen(A)
         await first?.value
         try await t.dictate(A)
-        #expect(t.of(A) == helperEvents)
+        expectEqual(t.of(A), helperEvents)
         try await t.dictate(B)
-        #expect(t.of(A).last == .end(final: final))
+        expectEqual(t.of(A).last, .end(final: final))
     }
 
     // A stop and stopAll with no engine do nothing.
@@ -592,17 +592,17 @@ struct DictationServiceTests {
         let t = ServiceFixture()
         t.service.stopAll()
         t.service.stop(chat: A)
-        #expect(t.engine.downloads == 0)
-        #expect(t.engine.releases == 0)
+        expectEqual(t.engine.downloads, 0)
+        expectEqual(t.engine.releases, 0)
         #expect(t.of(A).isEmpty)
     }
 
     // The limits of the service, and the end limit of the real engine.
     @Test func theLimits() {
-        #expect(DictationService.idleLimit == .seconds(300))
-        #expect(DictationService.holdLimit == .seconds(120))
-        #expect(DictationService.engineLimit == .seconds(10))
-        #expect(AnalyzerEngine.endLimit == .milliseconds(1500))
+        expectEqual(DictationService.idleLimit, .seconds(300))
+        expectEqual(DictationService.holdLimit, .seconds(120))
+        expectEqual(DictationService.engineLimit, .seconds(10))
+        expectEqual(AnalyzerEngine.endLimit, .milliseconds(1500))
     }
 }
 
@@ -622,16 +622,16 @@ struct LevelMeterTests {
 
     // One level for each 1/30 s: 1,600 frames at 48 kHz. -55 dB gives 0 and -10 dB gives 1.
     @Test func theMeterGivesOneLevelForEach30thOfASecond() throws {
-        var meter = LevelMeter(sampleRate: 48_000)
+        var meter = LevelMeter()
         let levels = meter.feed(try buffer(frames: 4_800, amplitude: 0.1))
-        #expect(levels.count == 3)
+        expectEqual(levels.count, 3)
         // 0.1 is -20 dB: (55 - 20) / 45.
         for level in levels { #expect(abs(level - 35.0 / 45) < 1e-5) }
         // A part of a chunk waits for the next buffer.
         #expect(meter.feed(try buffer(frames: 800, amplitude: 0)).isEmpty)
-        #expect(meter.feed(try buffer(frames: 800, amplitude: 0)) == [0])
-        #expect(LevelMeter.level(rms: 1) == 1)
-        #expect(LevelMeter.level(rms: 0) == 0)
+        expectEqual(meter.feed(try buffer(frames: 800, amplitude: 0)), [0])
+        expectEqual(LevelMeter.level(rms: 1), 1)
+        expectEqual(LevelMeter.level(rms: 0), 0)
     }
 
     // A chunk can start in one buffer and end in a later one. Each split of the same audio gives
@@ -645,7 +645,7 @@ struct LevelMeterTests {
             expected.append(LevelMeter.level(rms: (squares / 1_600).squareRoot()))
         }
         for split in [1, 333, 1_600, 1_601, 8_000] {
-            var meter = LevelMeter(sampleRate: 48_000)
+            var meter = LevelMeter()
             var levels: [Double] = []
             for start in stride(from: 0, to: audio.count, by: split) {
                 let part = audio[start..<min(audio.count, start + split)]
@@ -657,7 +657,7 @@ struct LevelMeterTests {
                 for (index, value) in part.enumerated() { samples[index] = value }
                 levels += meter.feed(buffer)
             }
-            #expect(levels.count == expected.count, "split \(split)")
+            expectEqual(levels.count, expected.count, "split \(split)")
             for (level, want) in zip(levels, expected) {
                 #expect(abs(level - want) < 1e-4, "split \(split)")
             }
@@ -677,20 +677,20 @@ struct DownloadProgressTests {
         let (values, output) = AsyncStream<Double>.makeStream()
         let report = Task { await AnalyzerEngine.report(progress, to: output, clock: clock) }
         var got = values.makeAsyncIterator()
-        #expect(await got.next() == 0)
+        await expectEqual(got.next(), 0)
         await clock.waitForSleepers(1)
         progress.completedUnitCount = 20
         progress.completedUnitCount = 30
         clock.advance(by: AnalyzerEngine.progressStep)
-        #expect(await got.next() == 0.3)
+        await expectEqual(got.next(), 0.3)
         await clock.waitForSleepers(1)
         clock.advance(by: AnalyzerEngine.progressStep)
         progress.completedUnitCount = 100
-        #expect(await got.next() == 1)
+        await expectEqual(got.next(), 1)
         report.cancel()
         await report.value
         output.finish()
         #expect(await got.next() == nil)
-        #expect(AnalyzerEngine.progressStep == .milliseconds(500))
+        expectEqual(AnalyzerEngine.progressStep, .milliseconds(500))
     }
 }

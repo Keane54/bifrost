@@ -125,19 +125,19 @@ struct DiscussServiceTests {
                 {
                     fromCall = cards
                 }
-                #expect(DiscussRequest.cards(value, limits: limits) == fromCall, "\(value)")
+                expectEqual(DiscussRequest.cards(value, limits: limits), fromCall, "\(value)")
                 let pressed = DiscussRequest.parse(
                     title: .string("Look"), cards: value, limits: limits)
-                #expect(pressed?.cards == fromCall, "\(value)")
+                expectEqual(pressed?.cards, fromCall, "\(value)")
                 guard limits == .standard else { continue }
                 let prop: Void? = try? PropType.cards.check(
                     value, key: "cards", node: 1, limits: .standard)
-                #expect((prop != nil) == (fromCall != nil), "\(value)")
+                expectEqual((prop != nil), (fromCall != nil), "\(value)")
                 if fromCall != nil { taken += 1 }
             }
         }
-        #expect(taken == 6)
-        #expect(DiscussRequest.cards(nil, limits: lowered) == [])
+        expectEqual(taken, 6)
+        expectEqual(DiscussRequest.cards(nil, limits: lowered), [])
         #expect(DiscussRequest.parse(title: nil, cards: nil, limits: .standard) == nil)
     }
 
@@ -161,10 +161,10 @@ struct DiscussServiceTests {
                 fromCall = read
             }
             let pressed = DiscussRequest.parse(title: title, cards: nil, limits: .standard)
-            #expect(pressed?.title == fromCall, "\(title)")
+            expectEqual(pressed?.title, fromCall, "\(title)")
             if let fromCall { taken.append(fromCall) }
         }
-        #expect(taken == ["Look", String(repeating: "a", count: cap)])
+        expectEqual(taken, ["Look", String(repeating: "a", count: cap)])
     }
 
     // A Remove takes the module's request off the desk in the same turn it starts, before
@@ -180,7 +180,7 @@ struct DiscussServiceTests {
             folder.remove { await core.waitForWrites() }
         }
         let module = ideasEntry()
-        core.listed = { $0 == module.id ? module : nil }
+        core.lists.list(module)
         let approval = Task { await core.approve(module, kind: .load) }
         #expect(await waitUntil { core.desk.current != nil })
         core.desk.answer(true, item: try #require(core.desk.current?.id))
@@ -189,7 +189,7 @@ struct DiscussServiceTests {
         let router = core.router(for: module, isOn: { true })
         let asked = await router.answer(
             name: "discuss.request", args: .object(["title": .string("Look")]))
-        #expect(asked == .value(.null))
+        expectEqual(asked, .value(.null))
         guard case .discuss? = core.desk.current?.kind else {
             Issue.record("no request on the desk")
             return
@@ -215,7 +215,7 @@ struct DiscussServiceTests {
             folder.remove { await core.waitForWrites() }
         }
         let module = ideasEntry()
-        core.listed = { $0 == module.id ? module : nil }
+        core.lists.list(module)
         let approval = Task { await core.approve(module, kind: .load) }
         #expect(await waitUntil { core.desk.current != nil })
         core.desk.answer(true, item: try #require(core.desk.current?.id))
@@ -224,7 +224,7 @@ struct DiscussServiceTests {
         let router = core.router(for: module, isOn: { true })
         let asked = await router.answer(
             name: "discuss.request", args: .object(["title": .string("Look")]))
-        #expect(asked == .value(.null))
+        expectEqual(asked, .value(.null))
         guard case .discuss(let ask)? = core.desk.current?.kind else {
             Issue.record("no request on the desk")
             return
@@ -249,8 +249,8 @@ struct DiscussServiceTests {
         revoked.discuss = false
         stopped.isOn = false
 
-        #expect(await ended(first) == .failure(.notAllowed))
-        #expect(await ended(second) == .failure(.notAllowed))
+        await expectEqual(ended(first), .failure(.notAllowed))
+        await expectEqual(ended(second), .failure(.notAllowed))
         #expect(rig.desk.current == nil)
         #expect(rig.events.isEmpty)
     }
@@ -264,18 +264,19 @@ struct DiscussServiceTests {
         let module = ideas()
         let cards = [DiscussCard(label: "Finding", text: "Line one")]
         let asked = await discuss("Look", cards: cards, with: rig.service, for: module)
-        #expect(asked == .success(.null))
+        expectEqual(asked, .success(.null))
         let ask = try #require(rig.shown)
         #expect(ask.module == "ideas" && ask.moduleName == "Ideas")
-        #expect(ask.request == DiscussRequest(title: "Look", cards: cards))
-        #expect(await discuss("Again", with: rig.service, for: module) == .failure(.discussOpen))
+        expectEqual(ask.request, DiscussRequest(title: "Look", cards: cards))
+        await expectEqual(discuss("Again", with: rig.service, for: module), .failure(.discussOpen))
 
         try rig.cancel()
         #expect(rig.desk.current == nil)
-        #expect(await discuss("Again", with: rig.service, for: module) == .failure(.discussTooSoon))
+        await expectEqual(
+            discuss("Again", with: rig.service, for: module), .failure(.discussTooSoon))
         rig.service.fromButton(DiscussRequest(title: "Pressed", cards: []), module: module.entry)
-        #expect(rig.shown?.request.title == "Pressed")
-        #expect(rig.events == ["open", "close", "open"])
+        expectEqual(rig.shown?.request.title, "Pressed")
+        expectEqual(rig.events, ["open", "close", "open"])
     }
 
     // A press needs discuss as the record has it now, and does nothing once Bifrost is quitting.
@@ -297,13 +298,13 @@ struct DiscussServiceTests {
     // service hearing that discuss went off, as the core drops the request itself.
     @Test func aRunsEndLeavesTheRequest() async throws {
         let rig = DeskRig()
-        #expect(await discuss("Look", with: rig.service, for: ideas()) == .success(.null))
+        await expectEqual(discuss("Look", with: rig.service, for: ideas()), .success(.null))
         let shown = try #require(rig.desk.current)
         rig.service.runEnded(module: "ideas")
         rig.service.runEnded(module: "ideas")
         rig.service.revoked(.discuss, module: "ideas")
-        #expect(rig.desk.current == shown)
-        #expect(rig.events == ["open"])
+        expectEqual(rig.desk.current, shown)
+        expectEqual(rig.events, ["open"])
     }
 
     // The desk asks the service for the module folders a session can't start in, and hands it
@@ -315,9 +316,9 @@ struct DiscussServiceTests {
         let service = DiscussService(
             desk: rig.desk, folders: { [folder] }, granted: { _ in true },
             addSession: { kept.append($0) })
-        #expect(service.moduleFolders() == [folder])
+        expectEqual(service.moduleFolders(), [folder])
         service.recordSession("abcd1234")
-        #expect(kept == ["abcd1234"])
+        expectEqual(kept, ["abcd1234"])
     }
 
     // In sample mode a request only writes its line to the Event log and the module gets null,
@@ -328,14 +329,15 @@ struct DiscussServiceTests {
         let clock = ManualClock()
         let wait = CallLimits.standard.discussCooldown
         let samples = DiscussSamples(clock: clock, wait: wait, log: { log.record($0) })
-        #expect(await discuss("Look", with: samples, for: ideas()) == .success(.null))
-        #expect(await discuss("Again", with: samples, for: ideas()) == .failure(.discussTooSoon))
+        await expectEqual(discuss("Look", with: samples, for: ideas()), .success(.null))
+        await expectEqual(discuss("Again", with: samples, for: ideas()), .failure(.discussTooSoon))
         clock.advance(by: wait - .milliseconds(1))
-        #expect(await discuss("Again", with: samples, for: ideas()) == .failure(.discussTooSoon))
+        await expectEqual(discuss("Again", with: samples, for: ideas()), .failure(.discussTooSoon))
         clock.advance(by: .milliseconds(1))
-        #expect(await discuss("Later", with: samples, for: ideas()) == .success(.null))
-        #expect(
-            log.values == [
+        await expectEqual(discuss("Later", with: samples, for: ideas()), .success(.null))
+        expectEqual(
+            log.values,
+            [
                 "Sample data: a Discuss request, Look", "Sample data: a Discuss request, Later",
             ])
     }

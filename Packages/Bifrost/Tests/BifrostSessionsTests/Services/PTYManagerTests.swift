@@ -29,7 +29,7 @@ private func manager(
 private func open(_ m: PTYManager, _ view: PTYView, _ shortId: ShortID = "0000aaaa") async throws
     -> PTYAttach?
 {
-    try await m.open(.test(view, shortId: shortId, directory: "/tmp"), size: size)
+    try await m.open(.test(view, shortId: shortId), size: size)
 }
 
 // Reads the output and then the exit of one attach, as an owner reads them.
@@ -64,16 +64,17 @@ struct PTYManagerTests {
         let spawner = FakeSpawner()
         let m = manager(spawner)
         let attach = try #require(try await open(m, .chat(v1), "abcd1234"))
-        #expect(attach.pid == 4242)
-        #expect(attach.view == .chat(v1))
+        expectEqual(attach.pid, 4242)
+        expectEqual(attach.view, .chat(v1))
         #expect(attach.isOpen)
         let spawn = try #require(spawner.spawns.first)
-        #expect(spawn.program == "/bin/claude")
-        #expect(spawn.arguments == ["attach", "abcd1234"])
-        #expect(spawn.size == TerminalSize(cols: 100, rows: 30))
-        #expect(spawn.directory == "/tmp")
-        #expect(spawn.environment["TERM"] == "xterm-256color")
-        #expect(spawn.environment["COLORTERM"] == "truecolor")
+        expectEqual(spawn.program, "/bin/claude")
+        expectEqual(spawn.arguments, ["attach", "abcd1234"])
+        expectEqual(spawn.size, TerminalSize(cols: 100, rows: 30))
+        // Never the folder of the session, which can be gone.
+        expectEqual(spawn.directory, "/")
+        expectEqual(spawn.environment["TERM"], "xterm-256color")
+        expectEqual(spawn.environment["COLORTERM"], "truecolor")
     }
 
     // A spawn can wait a long time (the endpoint scanner checks each program start), so it runs
@@ -85,16 +86,16 @@ struct PTYManagerTests {
             label.withLock { $0 = String(cString: __dispatch_queue_get_label(nil)) }
         }
         _ = try #require(try await open(manager(spawner), .chat(v1)))
-        #expect(label.withLock { $0 } == "bifrost.blocking")
+        expectEqual(label.withLock { $0 }, "bifrost.blocking")
     }
 
     @Test func theChildGetsTheBaseEnvironmentWithoutTheRemovedVariables() async throws {
         let spawner = FakeSpawner()
         let m = manager(spawner, environment: ["PATH": "/login", "WARP_X": "1"])
         _ = try await open(m, .chat(v1))
-        #expect(
-            spawner.spawns.first?.environment
-                == ["COLORTERM": "truecolor", "PATH": "/login", "TERM": "xterm-256color"])
+        expectEqual(
+            spawner.spawns.first?.environment,
+            ["COLORTERM": "truecolor", "PATH": "/login", "TERM": "xterm-256color"])
     }
 
     @Test func theOutputComesToTheAttachInOrder() async throws {
@@ -117,9 +118,9 @@ struct PTYManagerTests {
         let bytes = (0..<700_000).map { UInt8(truncatingIfNeeded: $0 * 7) }
         spawner.fakes[0].emitBytes(bytes)
         await waitUntil { reader.chunks.reduce(0) { $0 + $1.count } == bytes.count }
-        #expect(reader.chunks.map(\.count) == [262_144, 262_144, 175_712])
-        #expect(reader.chunks.flatMap { $0 } == bytes)
-        #expect(spawner.fakes[0].waiting == 0)
+        expectEqual(reader.chunks.map(\.count), [262_144, 262_144, 175_712])
+        expectEqual(reader.chunks.flatMap { $0 }, bytes)
+        expectEqual(spawner.fakes[0].waiting, 0)
     }
 
     // The child keeps its bytes until the reader asks for the next chunk, and each ask takes one
@@ -131,8 +132,8 @@ struct PTYManagerTests {
         let reader = Reader(attach, child: spawner.fakes[0])
         spawner.fakes[0].emitBytes(Array(repeating: 0x61, count: 700_000))
         await waitUntil { reader.waitingSeen.count == 3 }
-        #expect(reader.waitingSeen == [437_856, 175_712, 0])
-        #expect(spawner.fakes[0].drains == 3)
+        expectEqual(reader.waitingSeen, [437_856, 175_712, 0])
+        expectEqual(spawner.fakes[0].drains, 3)
     }
 
     // A cancel of the task of the reader ends its output, as for each async sequence. The attach
@@ -150,7 +151,7 @@ struct PTYManagerTests {
         // The reader runs on the main actor: it waits for output when the test sees the signal.
         await reads.wait(for: "the start of the reader")
         reading.cancel()
-        #expect(await reading.value == 0)
+        await expectEqual(reading.value, 0)
         #expect(attach.isOpen)
     }
 
@@ -163,9 +164,9 @@ struct PTYManagerTests {
         spawner.fakes[0].emitData("bye")
         spawner.fakes[0].emitExit(1)
         await waitUntil { reader.ended }
-        #expect(reader.texts == ["bye"])
+        expectEqual(reader.texts, ["bye"])
         #expect(reader.ended)
-        #expect(reader.code == 1)
+        expectEqual(reader.code, 1)
         #expect(!attach.isOpen)
         #expect(!attach.write(Array("x".utf8)))
         #expect(spawner.fakes[0].written.isEmpty)
@@ -179,13 +180,13 @@ struct PTYManagerTests {
         let old = try #require(try await open(m, .chat(v1)))
         let reader = Reader(old)
         let new = try #require(try await open(m, .chat(v1)))
-        #expect(spawner.fakes[0].signals == [.hangup])
-        #expect(spawner.fakes.count == 2)
+        expectEqual(spawner.fakes[0].signals, [.hangup])
+        expectEqual(spawner.fakes.count, 2)
         #expect(!old.isOpen)
         #expect(m.attach(.chat(v1)) === new)
         #expect(new.write(Array("x".utf8)))
         #expect(!old.write(Array("y".utf8)))
-        #expect(spawner.fakes[1].written == [Array("x".utf8)])
+        expectEqual(spawner.fakes[1].written, [Array("x".utf8)])
         #expect(spawner.fakes[0].written.isEmpty)
         await waitUntil { reader.ended }
         #expect(reader.code == nil)
@@ -206,14 +207,14 @@ struct PTYManagerTests {
         await waitUntil { oldReader.ended && spawner.fakes[0].waiting == 0 }
         #expect(oldReader.chunks.isEmpty)
         #expect(oldReader.code == nil)
-        #expect(spawner.fakes[0].waiting == 0)
+        expectEqual(spawner.fakes[0].waiting, 0)
         #expect(newReader.chunks.isEmpty)
         #expect(!newReader.ended)
         #expect(new.isOpen)
         spawner.fakes[1].emitData("new")
         await waitUntil { newReader.texts == ["new"] }
         #expect(new.write(Array("x".utf8)))
-        #expect(spawner.fakes[1].written == [Array("x".utf8)])
+        expectEqual(spawner.fakes[1].written, [Array("x".utf8)])
     }
 
     // A close ends the output at once, and the exit gives nil. The later output is drained and
@@ -224,12 +225,12 @@ struct PTYManagerTests {
         let attach = try #require(try await open(m, .chat(v1)))
         let reader = Reader(attach)
         attach.close()
-        #expect(spawner.fakes[0].signals == [.hangup])
+        expectEqual(spawner.fakes[0].signals, [.hangup])
         #expect(!attach.isOpen)
         #expect(m.attach(.chat(v1)) == nil)
         spawner.fakes[0].emitData("late")
         await waitUntil { spawner.fakes[0].drains == 1 }
-        #expect(spawner.fakes[0].waiting == 0)
+        expectEqual(spawner.fakes[0].waiting, 0)
         spawner.fakes[0].emitExit(0)
         await waitUntil { reader.ended }
         #expect(reader.chunks.isEmpty)
@@ -243,28 +244,28 @@ struct PTYManagerTests {
         let spawner = FakeSpawner()
         let attach = try #require(try await open(manager(spawner), .chat(v1)))
         spawner.fakes[0].emitData("unread")
-        #expect(spawner.fakes[0].waiting == 6)
+        expectEqual(spawner.fakes[0].waiting, 6)
         attach.close()
         await waitUntil { spawner.fakes[0].waiting == 0 }
         var chunks = 0
         for await _ in attach.output { chunks += 1 }
-        #expect(chunks == 0)
+        expectEqual(chunks, 0)
     }
 
     // The only signals of a close are SIGHUP and SIGTERM. The type has no other value.
     @Test func aCloseSendsSIGHUPOrTheGivenSignalToItsChildOnly() async throws {
-        #expect(CloseSignal.allCases == [.hangup, .terminate])
-        #expect(CloseSignal.hangup.number == SIGHUP)
-        #expect(CloseSignal.terminate.number == SIGTERM)
+        expectEqual(CloseSignal.allCases, [.hangup, .terminate])
+        expectEqual(CloseSignal.hangup.number, SIGHUP)
+        expectEqual(CloseSignal.terminate.number, SIGTERM)
         let spawner = FakeSpawner()
         let m = manager(spawner)
         let first = try #require(try await open(m, .chat(v1)))
         let second = try #require(try await open(m, .chat(v2)))
         first.close()
-        #expect(spawner.fakes[0].signals == [.hangup])
+        expectEqual(spawner.fakes[0].signals, [.hangup])
         #expect(spawner.fakes[1].signals.isEmpty)
         second.close(signal: .terminate)
-        #expect(spawner.fakes[1].signals == [.terminate])
+        expectEqual(spawner.fakes[1].signals, [.terminate])
     }
 
     // A second close sends nothing. A close after the exit (the reap) sends nothing, so no
@@ -276,18 +277,18 @@ struct PTYManagerTests {
         let second = try #require(try await open(m, .chat(v2)))
         first.close()
         first.close(signal: .terminate)
-        #expect(spawner.fakes[0].signals == [.hangup])
+        expectEqual(spawner.fakes[0].signals, [.hangup])
         spawner.fakes[1].emitExit(0)
         // The exit of the attach shows that the manager got the exit of its child.
-        #expect(await second.exit == 0)
+        await expectEqual(second.exit, 0)
         second.close()
         m.closeAll()
         #expect(spawner.fakes[1].signals.isEmpty)
         spawner.fakes[0].emitExit(0)
         first.close()
         m.closeAll()
-        #expect(spawner.fakes[0].signals == [.hangup])
-        #expect(spawner.fakes.map(\.signalsAfterExit) == [0, 0])
+        expectEqual(spawner.fakes[0].signals, [.hangup])
+        expectEqual(spawner.fakes.map(\.signalsAfterExit), [0, 0])
     }
 
     // closeAll sends SIGHUP to each child, also when one child ended and the manager did not see
@@ -301,7 +302,7 @@ struct PTYManagerTests {
         }
         spawner.fakes[0].reap()
         m.closeAll()
-        for fake in spawner.fakes { #expect(fake.signals == [.hangup]) }
+        for fake in spawner.fakes { expectEqual(fake.signals, [.hangup]) }
         #expect(attaches.allSatisfy { !$0.isOpen })
         #expect(m.list().isEmpty)
     }
@@ -313,10 +314,10 @@ struct PTYManagerTests {
         attach.resize(TerminalSize(cols: 80, rows: 0))
         #expect(spawner.fakes[0].resizes.isEmpty)
         attach.resize(TerminalSize(cols: 80, rows: 24))
-        #expect(spawner.fakes[0].resizes == [TerminalSize(cols: 80, rows: 24)])
+        expectEqual(spawner.fakes[0].resizes, [TerminalSize(cols: 80, rows: 24)])
         attach.close()
         attach.resize(TerminalSize(cols: 90, rows: 30))
-        #expect(spawner.fakes[0].resizes == [TerminalSize(cols: 80, rows: 24)])
+        expectEqual(spawner.fakes[0].resizes, [TerminalSize(cols: 80, rows: 24)])
     }
 
     // The list has each open attach one time, in the order of the views. A close and an exit
@@ -330,13 +331,13 @@ struct PTYManagerTests {
         _ = try await open(m, .chat(va))
         // A second open of the chat view of b replaces its attach.
         let b = try #require(try await open(m, .chat(vb)))
-        #expect(m.list().map(\.view) == [.chat(va), .chat(vb), .input("a")])
-        #expect(m.list().map(\.pid) == [102, 103, 101])
+        expectEqual(m.list().map(\.view), [.chat(va), .chat(vb), .input("a")])
+        expectEqual(m.list().map(\.pid), [102, 103, 101])
         b.close()
-        #expect(m.list().map(\.view) == [.chat(va), .input("a")])
+        expectEqual(m.list().map(\.view), [.chat(va), .input("a")])
         spawner.fakes[2].emitExit(0)
         await waitUntil { m.list().map(\.view) == [.input("a")] }
-        #expect(m.attach(.input("a"))?.pid == 101)
+        expectEqual(m.attach(.input("a"))?.pid, 101)
     }
 
     // A chunk with ESC [ 2 J has a full redraw. A sequence that two chunks split is missed.
@@ -358,7 +359,7 @@ struct PTYManagerTests {
         await #expect(throws: error) { try await open(m, .chat(v1)) }
         #expect(m.attach(.chat(v1)) == nil)
         #expect(!old.isOpen)
-        #expect(spawner.fakes[0].signals == [.hangup])
+        expectEqual(spawner.fakes[0].signals, [.hangup])
     }
 }
 
@@ -379,13 +380,13 @@ struct PTYManagerSpawnTests {
         let m = manager(spawner)
         let opening = Task { try await open(m, .chat(v1)) }
         await gate.waitUntilHolding()
-        #expect(gate.holding == 1)
+        expectEqual(gate.holding, 1)
         #expect(m.attach(.chat(v1)) == nil)
         #expect(m.list().isEmpty)
         gate.open()
-        #expect(try await opening.value?.pid == 4242)
+        try await expectEqual(opening.value?.pid, 4242)
         #expect(!gate.ranOnTheMainThread)
-        #expect(m.attach(.chat(v1))?.pid == 4242)
+        expectEqual(m.attach(.chat(v1))?.pid, 4242)
     }
 
     // A cancel of the open task during the spawn cancels the open. When the spawn ends, the new
@@ -403,14 +404,14 @@ struct PTYManagerSpawnTests {
         gate.open()
         #expect(try await opening.value == nil)
         let child = try #require(spawner.fakes.first)
-        #expect(child.signals == [.hangup])
+        expectEqual(child.signals, [.hangup])
         #expect(m.attach(.chat(v1)) == nil)
         #expect(m.list().isEmpty)
         child.emitData("late")
         await waitUntil { child.waiting == 0 }
         // The closed child got its one SIGHUP above. No later call signals a closed attach
         // (noSignalGoesAfterACloseOrAfterTheExit).
-        #expect(child.signals == [.hangup])
+        expectEqual(child.signals, [.hangup])
     }
 
     // closeAll during a spawn cancels the open too.
@@ -425,7 +426,7 @@ struct PTYManagerSpawnTests {
         m.closeAll()
         gate.open()
         #expect(try await opening.value == nil)
-        #expect(spawner.fakes.map(\.signals) == [[.hangup]])
+        expectEqual(spawner.fakes.map(\.signals), [[.hangup]])
         #expect(m.list().isEmpty)
     }
 
@@ -438,13 +439,13 @@ struct PTYManagerSpawnTests {
         let opening = Task { try await open(m, .chat(v1)) }
         opening.cancel()
         #expect(try await opening.value == nil)
-        #expect(spawner.spawns.count == 1)
-        #expect(spawner.fakes[0].signals == [.hangup])
+        expectEqual(spawner.spawns.count, 1)
+        expectEqual(spawner.fakes[0].signals, [.hangup])
         #expect(!old.isOpen)
         #expect(m.attach(.chat(v1)) == nil)
         // A later open of the view starts a child as usual.
-        #expect(try await open(m, .chat(v1))?.pid == 4243)
-        #expect(spawner.spawns.count == 2)
+        try await expectEqual(open(m, .chat(v1))?.pid, 4243)
+        expectEqual(spawner.spawns.count, 2)
     }
 
     // A newer open of the view during the spawn of an older open: the newer child gets the view.
@@ -460,24 +461,24 @@ struct PTYManagerSpawnTests {
         await gate.waitUntilHolding()
         let newer = try #require(try await open(m, .chat(v1)))
         let reader = Reader(newer)
-        #expect(newer.pid == 4242)
-        #expect(m.list().map(\.pid) == [4242])
+        expectEqual(newer.pid, 4242)
+        expectEqual(m.list().map(\.pid), [4242])
         gate.open()
         #expect(try await older.value == nil)
         let fakes = spawner.fakes
         try #require(fakes.count == 2)
         // The newer spawn ended first, so it has the first pid.
         #expect(fakes[0].signals.isEmpty)
-        #expect(fakes[1].signals == [.hangup])
+        expectEqual(fakes[1].signals, [.hangup])
         #expect(m.attach(.chat(v1)) === newer)
         fakes[1].emitData("old")
         fakes[1].emitExit(0)
         fakes[0].emitData("new")
         await waitUntil { reader.texts == ["new"] && fakes[1].waiting == 0 }
         #expect(!reader.ended)
-        #expect(fakes[1].waiting == 0)
+        expectEqual(fakes[1].waiting, 0)
         #expect(newer.write(Array("x".utf8)))
-        #expect(fakes[0].written == [Array("x".utf8)])
+        expectEqual(fakes[0].written, [Array("x".utf8)])
     }
 
     // The output and the exit of a child that come before its spawn ends wait for the end of the
@@ -489,7 +490,7 @@ struct PTYManagerSpawnTests {
         spawner.holdNext(nil) { child in child.emitData("early") }
         let first = try #require(try await open(m, .chat(v1)))
         let firstReader = Reader(first)
-        #expect(first.pid == 4242)
+        expectEqual(first.pid, 4242)
         await waitUntil { firstReader.texts == ["early"] }
         spawner.holdNext(nil) { child in
             child.emitData("last")
@@ -500,8 +501,8 @@ struct PTYManagerSpawnTests {
         #expect(m.attach(.chat(v2)) === second)
         let secondReader = Reader(second)
         await waitUntil { secondReader.ended }
-        #expect(secondReader.texts == ["last"])
-        #expect(secondReader.code == 3)
+        expectEqual(secondReader.texts, ["last"])
+        expectEqual(secondReader.code, 3)
         #expect(m.attach(.chat(v2)) == nil)
     }
 }
@@ -537,21 +538,22 @@ struct PTYManagerTrustTests {
         let run = try #require(try await m.openTrust(clone.run, size: size))
         #expect(run.isOpen)
         let spawn = try #require(spawner.spawns.last)
-        #expect(spawn.program == "/bin/claude")
+        expectEqual(spawn.program, "/bin/claude")
         // The user's own statusline would start in the moment between the accept and the close.
-        #expect(
-            spawn.arguments == [
+        expectEqual(
+            spawn.arguments,
+            [
                 "--settings",
                 #"{"statusLine":{"type":"command","command":"true","refreshInterval":86400}}"#,
             ])
-        #expect(spawn.directory == clone.run.folder)
-        #expect(spawn.environment["TERM"] == "xterm-256color")
-        #expect(m.list().map(\.view) == [.chat(v1)])
+        expectEqual(spawn.directory, clone.run.folder)
+        expectEqual(spawn.environment["TERM"], "xterm-256color")
+        expectEqual(m.list().map(\.view), [.chat(v1)])
         #expect(m.list().allSatisfy { $0 === chat })
         #expect(m.attach(.chat(v1)) === chat)
         // The output and the input of the run go only to the run.
         #expect(run.write(Array("y".utf8)))
-        #expect(spawner.fakes[1].written == [Array("y".utf8)])
+        expectEqual(spawner.fakes[1].written, [Array("y".utf8)])
         #expect(spawner.fakes[0].written.isEmpty)
     }
 
@@ -570,7 +572,7 @@ struct PTYManagerTrustTests {
         spawner.fakes[0].emitData("trust?")
         await waitUntil { chunks == [Array("trust?".utf8)] }
         m.closeAll()
-        #expect(spawner.fakes[0].signals == [.hangup])
+        expectEqual(spawner.fakes[0].signals, [.hangup])
         #expect(!run.isOpen)
         #expect(!run.write(Array("x".utf8)))
         await waitUntil { ended }
@@ -584,13 +586,13 @@ struct PTYManagerTrustTests {
         let m = manager(spawner)
         let first = try #require(try await m.openTrust(clone.run, size: size))
         let second = try #require(try await m.openTrust(clone.run, size: size))
-        #expect(spawner.fakes[0].signals == [.hangup])
+        expectEqual(spawner.fakes[0].signals, [.hangup])
         #expect(!first.isOpen)
         #expect(second.isOpen)
         #expect(spawner.fakes[1].signals.isEmpty)
         // The exit of the second run ends it, with its code.
         spawner.fakes[1].emitExit(0)
-        #expect(await second.exit == 0)
+        await expectEqual(second.exit, 0)
         #expect(!second.isOpen)
     }
 }

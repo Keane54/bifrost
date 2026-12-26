@@ -49,9 +49,13 @@ public final class TooltipController {
         trackers = trackers.filter { $0.value.view != nil }
         let id = ObjectIdentifier(view)
         if let tracker = trackers[id] {
+            let changed = tracker.text != text
             tracker.text = text
             tracker.side = side
             tracker.tipArea = area
+            // The row under the pointer can become another one, so a tip that shows says what's
+            // there now.
+            if changed, shown == id { show(tracker) }
             return
         }
         let tracker = Tracker(controller: self, view: view, text: text, side: side)

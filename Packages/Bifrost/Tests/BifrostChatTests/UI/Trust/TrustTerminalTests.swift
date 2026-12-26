@@ -4,6 +4,7 @@
 // on the manual clock. Safety: no test runs the real claude or reads the real ~/.claude.json, and
 // each child that a test starts ends before the test ends.
 import AppKit
+import BifrostFoundation
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
@@ -97,10 +98,10 @@ struct TrustTerminalTests {
         let f = try TrustFixture()
         let terminal = try await f.open()
         #expect(await waitUntil { f.screen.contains("FAKE TRUST") })
-        #expect(f.spawner.log.arguments == [PTYManager.trustArguments])
+        expectEqual(f.spawner.log.arguments, [PTYManager.trustArguments])
         await waitUntil { !f.lines("trust.log").isEmpty }
-        #expect(f.lines("trust.log") == [f.clone])
-        #expect(terminal.state == .running)
+        expectEqual(f.lines("trust.log"), [f.clone])
+        expectEqual(terminal.state, .running)
         await f.end()
     }
 
@@ -111,22 +112,22 @@ struct TrustTerminalTests {
         let terminal = try await f.open()
         #expect(await waitUntil { f.screen.contains("FAKE TRUST") })
         await f.clock.waitForSleepers(1)
-        #expect(f.checks == 0)
+        expectEqual(f.checks, 0)
         f.clock.advance(by: .milliseconds(499))
         // The timer still sleeps: a settle time below 500 ms would have woken it. The main actor
         // then runs its other work, so a check that the advance woke would run before the expect.
-        #expect(f.clock.sleeperCount == 1)
+        expectEqual(f.clock.sleeperCount, 1)
         await f.clock.waitForSleepers(exactly: 1)
         for _ in 0..<20 { await Task.yield() }
-        #expect(f.checks == 0)
+        expectEqual(f.checks, 0)
         f.clock.advance(by: .milliseconds(1))
         #expect(await waitUntil { f.checks == 1 })
         // claude ends by itself (a stop of the child that the test started).
         let pid = try #require(f.pids.first)
-        #expect(kill(pid, SIGTERM) == 0)
+        expectEqual(kill(pid, SIGTERM), 0)
         #expect(await waitUntil { f.checks == 2 })
-        #expect(terminal.state == .ended)
-        #expect(f.trustedCalls == 0)
+        expectEqual(terminal.state, .ended)
+        expectEqual(f.trustedCalls, 0)
         await f.end()
     }
 
@@ -138,8 +139,8 @@ struct TrustTerminalTests {
         #expect(await waitUntil { f.checks == 1 })
         f.trigger.yield()
         #expect(await waitUntil { f.checks == 2 })
-        #expect(terminal.state == .running)
-        #expect(f.trustedCalls == 0)
+        expectEqual(terminal.state, .running)
+        expectEqual(f.trustedCalls, 0)
         await f.end()
     }
 
@@ -152,14 +153,14 @@ struct TrustTerminalTests {
         f.answer = true
         f.trigger.yield()
         #expect(await waitUntil { f.trustedCalls == 1 })
-        #expect(terminal.state == .trusted)
+        expectEqual(terminal.state, .trusted)
         let pid = try #require(f.pids.first)
-        #expect(f.spawner.log.signals.map(\.signal) == [.hangup])
-        #expect(f.spawner.log.signals.map(\.pid) == [pid])
+        expectEqual(f.spawner.log.signals.map(\.signal), [.hangup])
+        expectEqual(f.spawner.log.signals.map(\.pid), [pid])
         #expect(await waitUntil { kill(pid, 0) != 0 })
         await f.clock.waitUntilNoSleepers()
-        #expect(f.checks == 1)
-        #expect(f.trustedCalls == 1)
+        expectEqual(f.checks, 1)
+        expectEqual(f.trustedCalls, 1)
         await f.end()
     }
 
@@ -175,11 +176,11 @@ struct TrustTerminalTests {
         f.trigger.yield()
         #expect(await waitUntil { f.checks == 2 })
         terminal.close()
-        #expect(terminal.state == .closed)
+        expectEqual(terminal.state, .closed)
         let pid = try #require(f.pids.first)
         #expect(await waitUntil { kill(pid, 0) != 0 })
         #expect(f.input?.isEmpty ?? true)
-        #expect(f.trustedCalls == 0)
+        expectEqual(f.trustedCalls, 0)
         await f.end()
     }
 }

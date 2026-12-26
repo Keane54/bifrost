@@ -21,6 +21,8 @@ import Observation
 @MainActor
 @Observable
 package final class HeimdallCore {
+    // Which modules exist, installed or loaded from a folder.
+    package let lists: ModuleLists
     package let desk: HeimdallDesk
     // Each module's own storage.
     package let storageService: StorageService
@@ -88,16 +90,6 @@ package final class HeimdallCore {
     @ObservationIgnored private var permissiveLog = PermissiveLog()
     @ObservationIgnored private let log: @Sendable (String) -> Void
     @ObservationIgnored private let timeline: Timeline
-    // The listed module of an id, which the hub sets, so a Settings switch can show the approval
-    // for a module that hasn't run yet.
-    @ObservationIgnored var listed: @MainActor (String) -> ModuleEntry? = { _ in nil }
-    // The folders of every module the hub keeps and each folder install's source, which the hub
-    // sets, so Discuss refuses them.
-    @ObservationIgnored var listedFolders: @MainActor () -> [String] = { [] }
-    // Whether a module that came this way may ask now, which the hub sets: a dev module only
-    // while Developer mode is on, so its Load, Reload or Settings switch never asks while it's
-    // off, and an installed module whenever Bifrost runs.
-    @ObservationIgnored var canAsk: @MainActor (ModuleOrigin) -> Bool = { _ in true }
 
     // jobsRoot is this support folder's own folder under the per-user temporary folder, outside
     // any git work tree. Every line of log goes to the Event log, and storeLog hears of what the
@@ -110,6 +102,7 @@ package final class HeimdallCore {
     ) {
         let me = CoreRef()
         let modulesFolder = supportFolder.appending(path: "Modules", directoryHint: .isDirectory)
+        lists = ModuleLists(support: supportFolder)
         self.links = links
         self.limits = limits
         self.clock = clock
@@ -124,6 +117,7 @@ package final class HeimdallCore {
         // A session Discuss started is hidden by the row id and the short id it's recorded under.
         let data = BifrostDataService(
             links: links, hidden: { Set(me.core?.store?.discussSessions ?? []) },
+            hide: { me.core?.discussService.recordSession($0) },
             waitForStart: { await me.core?.desk.waitForStart() })
         bifrostDataService = data
         // The 10-minute wait for a turn counts the time the Mac sleeps, so it's on the
@@ -142,13 +136,7 @@ package final class HeimdallCore {
             },
             count: { id in
                 let today = JobsService.today()
-                me.core?.update(id) { record in
-                    if record.jobDay != today {
-                        record.jobDay = today
-                        record.jobsToday = 0
-                    }
-                    record.jobsToday += 1
-                }
+                me.core?.update(id) { $0.countJob(on: today) }
                 me.core?.countInAll(on: today)
             },
             log: log)
@@ -161,10 +149,16 @@ package final class HeimdallCore {
                 [modulesFolder, jobsRoot] + (me.core?.discussService.moduleFolders() ?? [])
             },
             // The row id a start gives is kept as well as the short id, so the row hides by
-            // either.
-            startSession: { [links] spec, launched in
+            // either. A start whose id couldn't be read may have a session up all the same, and
+            // its row is known by its name and folder.
+            startSession: { [links, data] spec, launched in
+                let before = Set(links.sessions().map(\.id))
                 let result = await links.startSession(spec, launched)
-                if case .success(let row) = result { me.core?.discussService.recordSession(row) }
+                switch result {
+                case .success(let row): me.core?.discussService.recordSession(row)
+                case .failure(.startGaveNoId): data.hideStart(spec, besides: before)
+                case .failure: break
+                }
                 return result
             },
             recordSession: { me.core?.discussService.recordSession($0) },
@@ -179,7 +173,7 @@ package final class HeimdallCore {
             desk: desk,
             folders: {
                 guard let core = me.core else { return [] }
-                return Set(core.listedFolders() + core.modules.values.map(\.folder)).sorted()
+                return Set(core.lists.folders + core.modules.values.map(\.folder)).sorted()
                     .map { URL(filePath: $0, directoryHint: .isDirectory) }
             },
             granted: { module in
@@ -227,7 +221,8 @@ package final class HeimdallCore {
                 return core.record(module.id).allowedHosts(in: module.manifest)
             },
             current: { id in
-                guard let core = me.core, let module = core.listed(id), core.canAsk(module.origin)
+                guard let core = me.core, let module = core.lists.entry(id),
+                    core.lists.canAsk(module.origin)
                 else { return nil }
                 return module
             },
@@ -318,20 +313,23 @@ package final class HeimdallCore {
     // asks whatever Developer mode is. An install and an update always go on the desk, even when
     // nothing's new, so the user sees what's going in (user decisions, 2026-12-07), and an update
     // carries the version it replaces and the release's notes. What the module's start still
-    // asks goes, as this is about the version that takes over from it.
+    // asks goes, as this is about the version that takes over from it. pressed is false for a new
+    // build of a dev module that Bifrost found by itself.
     func ask(
-        _ entry: ModuleEntry, kind: ApprovalRequest.Kind, update: UpdateInfo? = nil
+        _ entry: ModuleEntry, kind: ApprovalRequest.Kind, update: UpdateInfo? = nil,
+        pressed: Bool = true
     ) async -> ApprovalOutcome {
         let manifest = entry.manifest
         let store = await openedStore()
-        guard !stopped, canAsk(entry.origin) else { return .cancelled }
+        guard !stopped, lists.canAsk(entry.origin) else { return .cancelled }
         desk.dropStartAsk(of: manifest.id)
         let unapproved = store.record(manifest.id)
             .unapproved(in: manifest, standardCap: limits.dailyCap)
         let alwaysAsks = kind == .install || kind == .update
         guard alwaysAsks || !unapproved.isEmpty else { return .allowed(PermissionChoice()) }
         return await desk.outcome(
-            of: approval(entry, new: Set(unapproved), kind: kind, update: update))
+            of: approval(entry, new: Set(unapproved), kind: kind, update: update),
+            pressed: pressed)
     }
 
     // What the manifest asks for that the user hasn't answered, the permissions its approval
@@ -352,8 +350,8 @@ package final class HeimdallCore {
         let (id, manifest) = (module.id, module.manifest)
         let store = await openedStore()
         let mayAsk = { [self] in
-            !stopped && forgetting[id] == nil && canAsk(module.origin)
-                && listed(id)?.manifest == manifest
+            !stopped && forgetting[id] == nil && lists.canAsk(module.origin)
+                && lists.entry(id)?.manifest == manifest
         }
         let grants = store.record(id).grants
         guard mayAsk(), !desk.asksAtStart(id), !grants.unapproved(in: manifest).isEmpty else {
@@ -587,7 +585,7 @@ package final class HeimdallCore {
     // module (onChannelsChanged) and a channel it loses is let go of in the reader, so it can't
     // look up who wrote there any more, and a Save of the same channels changes nothing.
     package func setChannels(_ ids: [String], in workspace: String, module id: String) {
-        guard !stopped, forgetting[id] == nil, let module = listed(id) ?? modules[id],
+        guard !stopped, forgetting[id] == nil, let module = lists.entry(id) ?? modules[id],
             module.manifest.permissions.contains(where: { $0.permission == .slackRead })
         else { return }
         let chosen = ModuleRecord.chosen(ids)
@@ -630,7 +628,7 @@ package final class HeimdallCore {
     @discardableResult
     package func chooseChannels(for id: String) -> Task<Void, Never> {
         if let picking = choosing[id] { return picking }
-        guard let module = listed(id) ?? modules[id] else { return Task {} }
+        guard let module = lists.entry(id) ?? modules[id] else { return Task {} }
         return startPicking(module)
     }
 
@@ -732,7 +730,7 @@ package final class HeimdallCore {
     // still isn't connected. Turning slack-read back on takes it off again, and a reconnect
     // leaves it, as the data's still there. Only the user's Clear data clears anything.
     func offerClear(_ id: String, after permission: ModulePermission) {
-        guard clearing[id] == nil, !stopped, forgetting[id] == nil, let module = listed(id),
+        guard clearing[id] == nil, !stopped, forgetting[id] == nil, let module = lists.entry(id),
             !granted(permission, to: module) || !isSlackConnected
         else { return }
         let ask = ClearDataAsk(
@@ -755,14 +753,14 @@ package final class HeimdallCore {
     }
 
     // The user's Clear data. A running module ends first, so it can't write back what it still
-    // holds in memory, then its storage is cleared, the Event log says so, and a module that was
-    // running starts again. Nothing happens for a module that's been removed or is being
-    // forgotten meanwhile, or once Bifrost is quitting.
+    // holds in memory, then its storage is cleared and the Event log says so, unless the files
+    // couldn't be deleted, which has a line of its own. A module that was running starts again
+    // either way. Nothing happens for a module that's been removed or is being forgotten
+    // meanwhile, or once Bifrost is quitting.
     private func clearData(of id: String) async {
-        guard !stopped, forgetting[id] == nil, listed(id) != nil else { return }
+        guard !stopped, forgetting[id] == nil, lists.entry(id) != nil else { return }
         let ran = onClearing(id)
-        await storageService.clear(module: id)
-        log("\(id): stored data cleared.")
+        if await storageService.clear(module: id) { log("\(id): stored data cleared.") }
         onCleared(id, ran)
     }
 
@@ -809,7 +807,7 @@ package final class HeimdallCore {
     private func startPicking(_ module: ModuleEntry) -> Task<Void, Never> {
         let id = module.id
         if let picking = choosing[id] { return picking }
-        guard !stopped, forgetting[id] == nil, canAsk(module.origin),
+        guard !stopped, forgetting[id] == nil, lists.canAsk(module.origin),
             granted(.slackRead, to: module)
         else { return Task {} }
         let pick = ChannelPick(
@@ -823,8 +821,8 @@ package final class HeimdallCore {
             choosing[id] = nil
             taken.yes = true
             let list = slackService.pickerList(keeping: !choosing.isEmpty)
-            guard let picked, !stopped, forgetting[id] == nil, canAsk(module.origin),
-                let now = listed(id) ?? modules[id], granted(.slackRead, to: now)
+            guard let picked, !stopped, forgetting[id] == nil, lists.canAsk(module.origin),
+                let now = lists.entry(id) ?? modules[id], granted(.slackRead, to: now)
             else { return }
             setChannels(picked.channels, in: picked.workspace, module: id)
             let saved = Set(channels(of: id))
@@ -987,26 +985,33 @@ package final class HeimdallCore {
 
     // The Allow of llm-jobs allows the job terms the approval showed too, and the Allow of
     // open-links the hosts it showed, so a higher cap or another model picked before the switch
-    // went off never comes back, nor do hosts from then.
+    // went off never comes back, nor do hosts from then. A Reload or an update can bring another
+    // version while the approval waits: one that doesn't ask for the permission gets nothing, and
+    // one with other terms or hosts than the approval showed is asked about again.
     // slack-read back on reads the channels it kept, and the module hears so, or with none
     // chosen the picker comes up, as the approval said it would. It also takes the offer to clear
     // the module's data off the desk, and calls off a check for one, as the user wants the module
     // reading again.
     private func turnOn(_ permission: ModulePermission, module id: String) async {
         let store = await openedStore()
-        guard let module = listed(id) ?? modules[id], canAsk(module.origin), !stopped else {
-            return
-        }
-        let manifest = module.manifest
-        guard manifest.permissions.contains(where: { $0.permission == permission }),
-            !store.record(id).grants.has(permission, in: manifest)
+        guard var now = lists.entry(id) ?? modules[id], lists.canAsk(now.origin), !stopped,
+            now.manifest.permissions.contains(where: { $0.permission == permission }),
+            !store.record(id).grants.has(permission, in: now.manifest)
         else { return }
-        let allowed = await desk.ask(approval(module, new: [permission], kind: .switchedOn))
-        // The module may have been removed, or Developer mode turned off for a dev module, while
-        // the user answered.
-        guard allowed, !stopped, forgetting[id] == nil, let now = listed(id) ?? modules[id],
-            canAsk(now.origin)
-        else { return }
+        var shown: ModuleManifest
+        repeat {
+            shown = now.manifest
+            let allowed = await desk.ask(approval(now, new: [permission], kind: .switchedOn))
+            // The module may have been removed, or Developer mode turned off for a dev module,
+            // while the user answered.
+            guard allowed, !stopped, forgetting[id] == nil,
+                let next = lists.entry(id) ?? modules[id],
+                lists.canAsk(next.origin),
+                next.manifest.permissions.contains(where: { $0.permission == permission })
+            else { return }
+            now = next
+        } while !hasSameTerms(permission, shown, now.manifest)
+        let manifest = now.manifest
         update(id) { record in
             record.grants.set(permission, on: true)
             if permission == .jobs { record.suggests = manifest.suggests }
@@ -1018,6 +1023,20 @@ package final class HeimdallCore {
             desk.drop(module: id, only: .clearData)
             storageService.dropOffer(module: id)
             if needsChannels(id) { startPicking(now) } else { tell(id, channels(of: id)) }
+        }
+    }
+
+    // Whether the approval of the permission says the same for both manifests.
+    private func hasSameTerms(
+        _ permission: ModulePermission, _ one: ModuleManifest, _ other: ModuleManifest
+    ) -> Bool {
+        switch permission {
+        case .jobs: jobTerms(one) == jobTerms(other)
+        case .openLinks: one.linkHosts == other.linkHosts
+        // These have no terms. A new permission has to say here whether it does.
+        case .notify, .readSessions, .readUsage, .readServiceStatus, .jobsAuto, .discuss,
+            .slackRead:
+            true
         }
     }
 }

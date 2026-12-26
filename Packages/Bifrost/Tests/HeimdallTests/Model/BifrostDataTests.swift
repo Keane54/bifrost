@@ -1,5 +1,6 @@
 import BifrostModuleHostCore
 import BifrostSessions
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -24,25 +25,34 @@ struct BifrostDataTests {
         let session = SessionSummary(
             id: "s-7", shortId: "abcd1234", name: "Fix the build", state: .needsYou,
             folder: "/tmp/repo", branch: nil, lastActivity: 1_764_633_600_000)
-        #expect(try line(session.wire) == result(
-            #"{"branch":null,"folder":"/tmp/repo","name":"Fix the build","state":"needs-you"}"#))
+        try expectEqual(
+            line(session.wire),
+            result(
+                #"{"branch":null,"folder":"/tmp/repo","name":"Fix the build","state":"needs-you"}"#)
+        )
         let onBranch = SessionSummary(
             id: "s-8", shortId: nil, name: "Tidy", state: .working, folder: "/tmp/repo",
             branch: "main", lastActivity: 1)
-        #expect(try line(onBranch.wire) == result(
-            #"{"branch":"main","folder":"/tmp/repo","name":"Tidy","state":"working"}"#))
+        try expectEqual(
+            line(onBranch.wire),
+            result(
+                #"{"branch":"main","folder":"/tmp/repo","name":"Tidy","state":"working"}"#))
 
         let usage = UsageSummary(
             source: "account", updatedAt: 1_764_633_600_000,
             fiveHour: UsageWindow(usedPercent: 42, resetsAt: 1_764_640_800_000),
             sevenDay: UsageWindow(usedPercent: 0, resetsAt: nil))
-        #expect(try line(usage.wire) == result(
-            #"{"fiveHour":{"resetsAt":1764640800000,"usedPercent":42},"#
-                + #""sevenDay":{"resetsAt":null,"usedPercent":0},"#
-                + #""source":"account","updatedAt":1764633600000}"#))
+        try expectEqual(
+            line(usage.wire),
+            result(
+                #"{"fiveHour":{"resetsAt":1764640800000,"usedPercent":42},"#
+                    + #""sevenDay":{"resetsAt":null,"usedPercent":0},"#
+                    + #""source":"account","updatedAt":1764633600000}"#))
         let noWindows = UsageSummary(source: "session", updatedAt: 5, fiveHour: nil, sevenDay: nil)
-        #expect(try line(noWindows.wire) == result(
-            #"{"fiveHour":null,"sevenDay":null,"source":"session","updatedAt":5}"#))
+        try expectEqual(
+            line(noWindows.wire),
+            result(
+                #"{"fiveHour":null,"sevenDay":null,"source":"session","updatedAt":5}"#))
 
         let incident = IncidentSummary(
             name: "Slow answers", impact: "minor", status: "investigating",
@@ -50,16 +60,22 @@ struct BifrostDataTests {
         let service = ServiceSummary(
             id: "api", name: "API", level: "minor", since: 1_764_630_000_000,
             checkedAt: 1_764_633_600_000, incidents: [incident])
-        #expect(try line(service.wire) == result(
-            #"{"checkedAt":1764633600000,"id":"api","incidents":[{"impact":"minor","#
-                + #""name":"Slow answers","startedAt":1764630000000,"status":"investigating"}],"#
-                + #""level":"minor","name":"API","since":1764630000000}"#))
+        try expectEqual(
+            line(service.wire),
+            result(
+                #"{"checkedAt":1764633600000,"id":"api","incidents":[{"impact":"minor","#
+                    + #""name":"Slow answers","startedAt":1764630000000,"#
+                    + #""status":"investigating"}],"#
+                    + #""level":"minor","name":"API","since":1764630000000}"#))
         let quiet = ServiceSummary(
             id: "web", name: "Web", level: "unknown", since: nil, checkedAt: nil,
             incidents: [IncidentSummary(name: "Old", impact: "none", status: "x", startedAt: nil)])
-        #expect(try line(quiet.wire) == result(
-            #"{"checkedAt":null,"id":"web","incidents":[{"impact":"none","name":"Old","#
-                + #""startedAt":null,"status":"x"}],"level":"unknown","name":"Web","since":null}"#))
+        try expectEqual(
+            line(quiet.wire),
+            result(
+                #"{"checkedAt":null,"id":"web","incidents":[{"impact":"none","name":"Old","#
+                    + #""startedAt":null,"status":"x"}],"level":"unknown","#
+                    + #""name":"Web","since":null}"#))
     }
 
     @Test func eachStateHasItsWireName() {
@@ -75,7 +91,7 @@ struct BifrostDataTests {
                 "branch": .null, "folder": .string("/"), "name": .string("n"),
                 "state": .string(name),
             ]
-            #expect(row.wire == .object(fields))
+            expectEqual(row.wire, .object(fields))
         }
     }
 
@@ -93,7 +109,7 @@ struct BifrostDataTests {
         ]
         for session in sessions {
             let read = try #require(SessionSummary(wire: session.wire, id: "sample-0"))
-            #expect(read.wire == session.wire)
+            expectEqual(read.wire, session.wire)
             #expect(read.id == "sample-0" && read.shortId == nil && read.lastActivity == 0)
             #expect(read.state == session.state && read.branch == session.branch)
         }
@@ -132,7 +148,7 @@ struct BifrostDataTests {
         // isn't whole are each nil.
         guard case .object(var row) = sessions[0].wire else { return }
         row["id"] = .string("s-1")
-        #expect(SessionSummary(wire: .object(row))?.wire == sessions[0].wire)
+        expectEqual(SessionSummary(wire: .object(row))?.wire, sessions[0].wire)
         row["id"] = nil
         row["branch"] = nil
         #expect(SessionSummary(wire: .object(row)) == nil)

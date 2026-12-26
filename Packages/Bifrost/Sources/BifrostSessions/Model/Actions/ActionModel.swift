@@ -252,6 +252,8 @@ package enum ActionModel {
         }
         if id == .takeControl {
             if row.state == .working { return ActionReasons.takeBusy }
+            // The session list says busy at rest too, for as long as a command runs.
+            if row.status == .busy { return ActionReasons.takeCommand }
             // Each red box blocks Take control, also an escalated box and an error box.
             if case .red = row.alert { return ActionReasons.takePrompt }
             if row.pid == nil { return ActionReasons.noPid }

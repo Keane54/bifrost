@@ -12,6 +12,7 @@ import { join, relative } from 'node:path'
 import type { TestContext } from 'vitest'
 import { test } from 'vitest'
 
+import type { Step } from './workflow.ts'
 import { jobKeys, readJobs, step, steps, under } from './workflow.ts'
 
 const repo = join(import.meta.dirname, '..', '..')
@@ -66,9 +67,12 @@ test('ciRunsEveryPhaseOfCheckSh', () => {
       })),
       name,
     )
-    // They come right after the last of the set-up, and what they need comes before them.
+    // They come right after the last of the set-up, and what they need comes before them. Only the
+    // save of the tests' build comes between them, and theBuildsOfAnEndedRunAreKept has its place.
     const confirmAt = found.findIndex(each => each.id === 'confirm')
-    const between = found.slice(readyAt + 1, confirmAt)
+    const between = found
+      .slice(readyAt + 1, confirmAt)
+      .filter(each => !['save-tests-times', 'save-tests'].includes(each.id ?? ''))
     assert.ok(readyAt >= 0 && between.every(each => each.run?.includes('--phase')), name)
     const needs = checkSh.matchAll(/^run_step ([\w-]+) --after ([\w,-]+)/gm)
     for (const [, id = '', after = ''] of needs) {
@@ -82,13 +86,10 @@ test('ciRunsEveryPhaseOfCheckSh', () => {
         assert.ok(place >= 0 && place <= own.indexOf(phaseOf(id)), `${name}: ${id} needs ${need}`)
       }
     }
-    // The check of all the results comes next and stops the job, as it has no if of its own. The
-    // build is kept from a failed run too.
+    // The check of all the results comes next and stops the job, as it has no if of its own.
     const confirm = step(body, 'confirm')
     assert.deepEqual([confirm.if, confirm.run], [undefined, 'scripts/check.sh --summary'], name)
     assert.match(step(body, 'summary').run ?? '', /^scripts\/check\.sh --summary >> /)
-    const saves = found.filter(each => each.id === 'save-times')
-    for (const each of saves) assert.match(each.if ?? '', /^\$\{\{ !cancelled\(\) && /)
     assert.equal(step(body, 'logs').if, 'failure()')
     // Only the summary can fail without failing the job, which nothing else can say either.
     const lenient = body.split(/^(?= {6}- )/m).filter(each => /\bcontinue-on-error\b/.test(each))
@@ -106,6 +107,62 @@ test('ciRunsEveryPhaseOfCheckSh', () => {
     if (['resolve', 'modules-install'].includes(id)) assert.ok(has.length > 0, id)
     else assert.equal(has.length, 1, `${id} runs in ${has.join(', ') || 'no job'}`)
   }
+})
+
+// The tests' build saves right after it's made and before any test runs, so a run that's cancelled
+// or fails later keeps it, and the apps' saves at the end, from a failed run too.
+test('theBuildsOfAnEndedRunAreKept', () => {
+  const mac = runners.find(({ body }) => body.includes('ci_build_times.py'))
+  assert.ok(mac !== undefined)
+  const found = steps(mac.body)
+  const at = (id: string) => found.findIndex(each => each.id === id)
+  const built = found.findIndex(each => each.run?.endsWith(' --phase build-tests'))
+  assert.ok(built >= 0)
+  assert.deepEqual([at('save-tests-times'), at('save-tests')], [built + 1, built + 2])
+  assert.match(found[built + 3]?.run ?? '', / --phase tests-1$/)
+  assert.ok(at('save-apps-times') > at('confirm'))
+  assert.equal(at('save-apps'), at('save-apps-times') + 1)
+
+  const timesAt = found.findIndex(each => each.run?.endsWith('ci_build_times.py restore'))
+  // "path: |" as "path:", the way under() looks for a key.
+  const list = (each: Step, key: string) =>
+    under(
+      each.with.map(line => line.replace(/: \|$/, ':')),
+      key,
+      0,
+    )
+  const value = (each: Step, key: string) =>
+    each.with.find(line => line.startsWith(`${key}: `))?.slice(key.length + 2)
+  const folders: string[] = []
+  for (const build of ['tests', 'apps']) {
+    const times = step(mac.body, `save-${build}-times`)
+    assert.equal(times.run, `python3 -I scripts/ci_build_times.py save ${build}`)
+    assert.equal(times.if, `\${{ !cancelled() && steps.node.outcome == 'success' }}`)
+    const save = step(mac.body, `save-${build}`)
+    assert.equal(save.if, `\${{ !cancelled() && steps.save-${build}-times.outcome == 'success' }}`)
+    assert.match(save.uses ?? '', /^actions\/cache\/save@/)
+    // The cache only finds an entry again under the same list of paths, so the two have to agree,
+    // and each build has a name of its own or one could be taken for the other.
+    const restoreAt = found.findIndex(
+      each =>
+        each.uses?.startsWith('actions/cache/restore@') &&
+        value(each, 'key') === value(save, 'key'),
+    )
+    const restore = found[restoreAt]
+    assert.ok(restore !== undefined && restoreAt < timesAt, build)
+    const paths = list(save, 'path')
+    assert.deepEqual(list(restore, 'path'), paths)
+    assert.equal(paths.pop(), `.build/ci-build-times-${build}.json`)
+    folders.push(...paths)
+    const prefix = `build-${build}-\${{ steps.build-cache.outputs.prefix }}`
+    assert.equal(value(save, 'key'), `${prefix}\${{ github.sha }}`)
+    assert.deepEqual(list(restore, 'restore-keys'), [
+      prefix,
+      `build-${build}-\${{ steps.build-cache.outputs.base }}`,
+    ])
+  }
+  // Nothing is in both, as GitHub has 10 GB for all of the repo's caches.
+  assert.equal(new Set(folders).size, folders.length)
 })
 
 const checkTests = join(repo, 'scripts', 'check-tests.sh')
@@ -181,11 +238,12 @@ test('aShareBuildsAndRunsOnlyItsOwnBundles', t => {
   const good = `${started}; echo "Test run with 7 tests in 2 suites passed after 0.1 seconds."`
   const share = (env: Record<string, string> = {}) => {
     const script = `
-      logs=$1; keep_going=\${KEEP_GOING:-yes}; step_tests=""
+      logs=$1; keep_going=\${KEEP_GOING:-yes}; step_tests=""; step_built=""
       test_share() { [ "$1" != 1 ] || echo ATests BTests; }
       package_swift() {
         echo "swift $*" >>"$logs/calls"
         case "$*" in
+          "build --build-tests") [ "$NO_BUILD" = none ] ;;
           "build --product $NO_BUILD") echo "error: no product named $NO_BUILD"; return 1 ;;
           *ATests) [ "$1" = build ] || sh -c "$A" ;;
           *BTests) [ "$1" = build ] || sh -c "$B" ;;
@@ -193,7 +251,7 @@ test('aShareBuildsAndRunsOnlyItsOwnBundles', t => {
       }
       : >"$logs/calls"
       package_tests "\${SHARE:-1}" >"$logs/out"
-      echo "$? $step_tests"`
+      echo "$? $step_tests \${step_built:+built}"`
     const done = spawnSync('/bin/sh', ['-c', `. "$0"\n${script}`, checkTests, logs], {
       encoding: 'utf8',
       env: { PATH: process.env.PATH ?? '', NO_BUILD: 'none', A: good, B: good, ...env },
@@ -202,23 +260,27 @@ test('aShareBuildsAndRunsOnlyItsOwnBundles', t => {
     const read = (name: string) => readFileSync(join(logs, name), 'utf8').trim().split('\n')
     return { result: done.stdout.trim(), calls: read('calls'), last: read('out').at(-1) }
   }
-  const builds = ['swift build --product ATests', 'swift build --product BTests']
+  const all = 'swift build --build-tests'
+  const builds = [all, 'swift build --product ATests', 'swift build --product BTests']
   const runs = ['ATests', 'BTests'].map(name => `swift test --skip-build --test-product ${name}`)
   const passed = share()
-  assert.deepEqual([passed.result, passed.calls], ['0 14', [...builds, ...runs]])
+  assert.deepEqual([passed.result, passed.calls], ['0 14 built', [all, ...runs]])
   // A bundle that doesn't build, or isn't there, stops the share before it runs an older one.
   const unbuilt = share({ NO_BUILD: 'BTests' })
-  assert.deepEqual([unbuilt.result, unbuilt.calls], ['1', builds])
+  assert.deepEqual([unbuilt.result, unbuilt.calls], ['1  built', builds])
   assert.equal(unbuilt.last, 'error: no product named BTests')
+  // One of another share's that doesn't build leaves this share's to run.
+  const other = share({ NO_BUILD: 'CTests' })
+  assert.deepEqual([other.result, other.calls], ['0 14 built', [...builds, ...runs]])
   // One that fails doesn't keep the other from running, unless the run stops at a failure.
   const failed = share({ A: `${started}; exit 1` })
-  assert.deepEqual([failed.result, failed.calls], ['1', [...builds, ...runs]])
+  assert.deepEqual([failed.result, failed.calls], ['1  built', [all, ...runs]])
   assert.equal(failed.last, 'failed test groups: ATests')
-  assert.deepEqual(share({ A: 'exit 1', KEEP_GOING: 'no' }).calls, [...builds, runs[0]])
+  assert.deepEqual(share({ A: 'exit 1', KEEP_GOING: 'no' }).calls, [all, runs[0]])
   // One that leaves part way with exit 0, and one that never started.
   for (const B of [started, 'true']) {
     const left = share({ B })
-    assert.deepEqual([left.result, left.last], ['1', 'failed test groups: BTests'])
+    assert.deepEqual([left.result, left.last], ['1  built', 'failed test groups: BTests'])
   }
   const none = share({ SHARE: '4' })
   assert.deepEqual([none.result, none.calls], ['1', ['']])
@@ -234,6 +296,7 @@ summarise=\${SUMMARISE:-no}
 trap 'exit 1' HUP INT TERM
 . "$STEPS"
 counted() { sh -c "\${B:-true}" && step_tests=12; }
+built() { step_built=\${BUILT:-}; sh -c "\${D:-true}"; }
 begin_steps
 test_share() { echo "ATests BTests"; }
 phase first "First things"
@@ -242,7 +305,7 @@ phase second "Second things"
 run_step b counted
 run_step c --after a sh -c "\${C:-true}"
 phase tests-1 "Third things"
-run_step d --after b,c sh -c "\${D:-true}"
+run_step d --after b,c built
 finish_steps
 `
 
@@ -264,12 +327,14 @@ function checker(t: TestContext) {
         ...env,
       },
     })
-    // How long a fake step takes is a second at most, so any time reads as 0s.
+    // How long a fake step takes is a second at most, so any time reads as 0s. A phase that never
+    // finished only shows its time from a second on, so that reads as none.
     return {
       status: done.status,
       lines: (done.stdout + done.stderr)
         .replaceAll(`${logs}/`, '')
         .replace(/\b\d+s\b/g, '0s')
+        .replace(/ (Not run|Skipped) \| 0s \| /g, ' $1 |  | ')
         .trimEnd()
         .split('\n'),
     }
@@ -410,6 +475,12 @@ test('theSummaryShowsEveryPhase', t => {
   const mine = { PHASE: '', SUMMARISE: 'yes' }
   assert.equal(phase('', { ...mine, CHECK_PHASES: 'first' }).status, 0)
   assert.equal(phase('', { ...mine, CHECK_PHASES: 'first second' }).status, 1)
+  // A Swift step that says how long it built for has that next to its targets, failed or not.
+  for (const D of ['true', 'false']) {
+    run({ BUILT: '0', D })
+    const last = summary().lines.at(-1)
+    assert.equal(last, '- Third things: `ATests`, `BTests` (0s to build, 0s to run)')
+  }
   run({ A: 'echo "<b>from a test</b>"; sleep 1; false' })
   assert.deepEqual(summary({ JOB_STATUS: 'failure', LOGS_URL: 'https://example.com/logs' }).lines, [
     '### Checks failed',

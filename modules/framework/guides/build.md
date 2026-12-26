@@ -83,7 +83,7 @@ The type check covers your own code, and any other source the module imports fro
   `// @ts-ignore` on the call itself doesn't get past the check, but a cast one step away does, such
   as `const host = bifrost as any`. Bifrost still refuses the call if it isn't there.
 - A global that a package with code of its own declares, as the package may well set it. BF-CAP-005
-  warns about its types, so try that part in Bifrost Dev.
+  warns about its types, so try that part in Bifrost.
 - What a bare import such as `import 'some-package'` sets. One could be a polyfill, so a global
   Bifrost hasn't got is only warned about, with BF-CAP-009, in a module that has one, or that brings
   in JavaScript of its own the same way. JSON, a package with `"sideEffects": false` and the SDK

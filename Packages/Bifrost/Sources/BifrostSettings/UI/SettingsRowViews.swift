@@ -113,10 +113,12 @@ extension SettingRow where Detail == EmptyView {
 package struct ErrorLine: View {
     let model: SettingsModel
     let message: String?
+    private var folders: [URL] = []
     let close: @MainActor () -> Void
 
     package init(model: SettingsModel, row: SettingsRowID) {
         self.init(model: model, message: model.errorText(of: row)) { model.closeError(row) }
+        folders = model.errorFolders(of: row)
     }
 
     package init(
@@ -129,19 +131,30 @@ package struct ErrorLine: View {
 
     package var body: some View {
         if let message {
-            RowErrorLine(style: PanelStyle(model), text: message, close: close)
+            RowErrorLine(
+                style: PanelStyle(model), text: message, show: folders.isEmpty ? nil : showFolders,
+                close: close)
         }
+    }
+
+    private func showFolders() {
+        for folder in folders { model.links.reviews.copies.show(folder) }
     }
 }
 
-// How an error looks under its row. With no close it stays until its cause has gone.
+// How an error looks under its row. With no close it stays until its cause has gone. show: opens
+// the folder it's about in Finder.
 struct RowErrorLine: View {
     let style: PanelStyle
     let text: String
+    var show: (@MainActor () -> Void)?
     let close: (@MainActor () -> Void)?
 
     var body: some View {
         SignedNote(style: style, text: text, colour: Look.failed) {
+            if let show {
+                Button("Show in Finder", action: show).buttonStyle(SettingsLook.button(style))
+            }
             if let close {
                 SettingsIconButton(style: style, icon: .x, label: "Close", action: close)
                     .frame(height: style.points(Look.Role.note.line))
@@ -405,7 +418,10 @@ package struct DraftField: View {
             isWrong: draft.isRefused, enabled: !model.isSaving,
             onChange: { draft.text = $0 }, onEnd: commit,
             onEscape: { composing in
-                if composing { return false }
+                // With nothing typed there's nothing to give up, so Esc closes the window.
+                guard !composing, draft.isRefused || draft.text ?? saved != saved else {
+                    return false
+                }
                 giveUp()
                 return true
             }
@@ -421,23 +437,22 @@ package struct DraftField: View {
         }
         switch save(toSave) {
         case .refused(let reason):
-            model.refuse(row, reason: reason, keepsText: true)
-            draft.isRefused = true
+            model.refuse(row, key, reason: reason)
         case .edit(let change):
+            draft.refusal = nil
             let saving = model.save(row, change)
             Task {
+                let saved = await saving.value
                 // A text that the user typed during the save stays.
-                if await saving.value, draft.text == text { showSaved() }
+                guard draft.text == text else { return }
+                if saved { showSaved() } else { model.saveFailed(row, key) }
             }
         }
     }
 
     // The user went back to the saved value, so the reason of a refused text goes too. A reason
     // that another field of the row gave stays.
-    private func giveUp() {
-        if draft.isRefused { model.closeError(row) }
-        showSaved()
-    }
+    private func giveUp() { model.giveUp(row, key) }
 
     // The field shows the saved value again.
     private func showSaved() {
@@ -451,12 +466,13 @@ package struct DraftField: View {
 @Observable
 final class DraftText {
     var text: String?
-    // The last end of the edit refused the text, which is still in the field.
-    var isRefused = false
+    // Why the last end of the edit refused the text, which is still in the field.
+    var refusal: String?
+    var isRefused: Bool { refusal != nil }
 
     func clear() {
         text = nil
-        isRefused = false
+        refusal = nil
     }
 }
 

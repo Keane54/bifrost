@@ -66,6 +66,27 @@ struct ReleaseNotesTests {
         expectEqual(parts.sections.map(\.title), ["Fixed"])
     }
 
+    // A breaking change can be longer than its line.
+    @Test func anItemGoesOnOverTheNextLines() {
+        let body = """
+            ### BREAKING CHANGES
+
+            * **settings:** the key file moved
+            to the new folder, so
+
+            sign in again.
+            * two
+            """
+        expectEqual(
+            ReleaseNotes.parseBody(body).sections.first?.items,
+            [
+                ReleaseItem(
+                    scope: "settings",
+                    text: "the key file moved to the new folder, so sign in again."),
+                ReleaseItem(text: "two"),
+            ])
+    }
+
     @Test func aScopeNeedsTextAfterIt() {
         let body = "### Features\n* **chat:**\n* **chat:** text\n* - dash item\n"
         let items = ReleaseNotes.parseBody(body).sections.first?.items

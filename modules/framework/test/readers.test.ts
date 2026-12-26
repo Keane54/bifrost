@@ -153,16 +153,17 @@ const src = join(import.meta.dirname, '..', 'src')
 const url = (path: string) => JSON.stringify(pathToFileURL(join(src, path)).href)
 const bundlers = ['vite', 'rolldown']
 
-// The build entry's readers and the module compiler read a module with every bundler refused, and
-// only bundle reaches one, Vite, which shows the refusal works. The command's usage and a release
-// with a tag that isn't the version never get as far as a build, so they don't load one either,
-// and nor does fix, which goes through Eir and the compiler, while build does, and builds with
-// nothing refused.
+// The build entry's readers and the module compiler read a module with every bundler refused, the
+// testing entry loads with them, and only bundle reaches one, Vite, which shows the refusal works.
+// The command's usage and a release with a tag that isn't the version never get as far as a build,
+// so they don't load one either, and nor does fix, which goes through Eir and the compiler, while
+// build does, and builds with nothing refused.
 test('onlyBundlingLoadsTheBundler', t => {
   const root = tempModule(t, { 'sample-data.json': '{"version": 1}' })
   const read = `
     const build = await import(${url('build/index.ts')})
     await import(${url('build/compiler/index.ts')})
+    await import(${url('testing/index.ts')})
     console.log(build.readManifest('.').id, build.readSampleData('.').length)
     await build.bundle({ root: '.' })
   `

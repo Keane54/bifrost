@@ -58,12 +58,12 @@ struct PreloadTests {
         await waitUntil { loads.waiting == 1 }
         loads.finish()
         try await prepare.value
-        #expect(try await preload.take("en-US", epoch: preload.epoch) == 1)
+        try await expectEqual(preload.take("en-US", epoch: preload.epoch), 1)
         let next = Task { try await preload.take("en-US", epoch: preload.epoch) }
         await waitUntil { loads.waiting == 1 }
         loads.finish()
-        #expect(try await next.value == 2)
-        #expect(loads.calls == 2)
+        try await expectEqual(next.value, 2)
+        expectEqual(loads.calls, 2)
     }
 
     // A release during a load drops its result. The take of the new epoch gets a new load.
@@ -76,7 +76,7 @@ struct PreloadTests {
         let take = Task { try await preload.take("en-US", epoch: preload.epoch) }
         await waitUntil { loads.waiting == 1 }
         loads.finish()
-        #expect(try await take.value == 2)
+        try await expectEqual(take.value, 2)
     }
 
     // A load that fails runs again, three loads at most. Then the take fails.
@@ -87,14 +87,14 @@ struct PreloadTests {
             loads.finish(failing: true)
         }
         await #expect(throws: Preload<String, Int>.Failure.loadFailed) { try await take.value }
-        #expect(loads.calls == 3)
+        expectEqual(loads.calls, 3)
         // A failed load gets a good load at the next try.
         let next = Task { try await preload.take("en-US", epoch: preload.epoch) }
         await waitUntil { loads.waiting == 1 }
         loads.finish(failing: true)
         await waitUntil { loads.waiting == 1 }
         loads.finish()
-        #expect(try await next.value == 5)
+        try await expectEqual(next.value, 5)
     }
 
     // Two failed loads, then a good one: the take gets the value of the third load.
@@ -106,8 +106,8 @@ struct PreloadTests {
         }
         await waitUntil { loads.calls == 3 && loads.waiting == 1 }
         loads.finish()
-        #expect(try await take.value == 3)
-        #expect(loads.calls == 3)
+        try await expectEqual(take.value, 3)
+        expectEqual(loads.calls, 3)
     }
 
     // After a release, a loadNext of the old epoch loads nothing. A loadNext of the new epoch
@@ -120,7 +120,7 @@ struct PreloadTests {
         #expect(!preload.loadNext("en-US", epoch: preload.epoch))
         await waitUntil { loads.waiting == 1 }
         loads.finish()
-        #expect(loads.calls == 1)
+        expectEqual(loads.calls, 1)
     }
 
     // A take of an older epoch fails, also when a value is ready.
@@ -134,6 +134,6 @@ struct PreloadTests {
         await #expect(throws: Preload<String, Int>.Failure.released) {
             try await preload.take("en-US", epoch: old)
         }
-        #expect(try await preload.take("en-US", epoch: preload.epoch) == 1)
+        try await expectEqual(preload.take("en-US", epoch: preload.epoch), 1)
     }
 }

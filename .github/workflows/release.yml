@@ -63,6 +63,8 @@ jobs:
     # This job is cheap. When no commit needs a release, the run stops here and no macOS runner
     # starts.
     runs-on: ubuntu-latest
+    # Every job has a limit, as one that hangs would hold back the next release for six hours.
+    timeout-minutes: 15
 
     # contents: write: semantic-release checks that it can push a tag, also in a dry run. So the
     # dry run stays in this job, and the build job gets a token that can only read.
@@ -101,6 +103,23 @@ jobs:
           if [ "$result" != "completed success" ]; then
             message="CI has not passed for $SHA (result: ${result:-no run})."
             echo "::error::$message Wait for CI, or fix main first."
+            exit 1
+          fi
+
+      # npm never takes the same version twice, so the packages have to work on the oldest Node they
+      # promise before they go out. That workflow only runs for a push that touches what they're
+      # made of, so its newest run on main speaks for this commit too.
+      - name: Verify SDK compatibility
+        id: sdk-compatibility
+        if: inputs.mode == 'release' && inputs.publish_npm == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          result=$(gh run list --workflow minimum-node.yml --branch main --event push --limit 1 \
+            --json status,conclusion --jq '.[0] | "\(.status) \(.conclusion)"')
+          if [ "$result" != "completed success" ]; then
+            message="SDK Compatibility has not passed on main (result: ${result:-no run}). Wait for"
+            echo "::error::$message it, fix main first, or leave publish_npm off."
             exit 1
           fi
 
@@ -185,6 +204,7 @@ jobs:
     # A release needs a next version. A dry run always builds.
     if: needs.check.outputs.version != '' || inputs.mode == 'dry-run'
     runs-on: xcode-27
+    timeout-minutes: 60
     # The build runs the code of the Swift packages, also their build plug-ins. So this job has no
     # environment and no secret, and its token can only read. It gives the sign job only files.
     permissions:
@@ -263,12 +283,33 @@ jobs:
           name: unsigned-app
           path: ${{ runner.temp }}/unsigned/
           if-no-files-found: error
-          retention-days: 1
+          # As long as the signed files, so the sign job can still be re-run days later.
+          retention-days: 7
+
+      # The app has no symbols of its own (strip-app.sh), so only this turns the addresses of a
+      # crash report back into the names of functions.
+      - name: Package debug symbols
+        env:
+          APP_VERSION: ${{ needs.check.outputs.app_version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/symbols"
+          ditto -c -k --keepParent .build/xcode/Build/Products/Release/Bifrost.app.dSYM \
+            "$RUNNER_TEMP/symbols/Bifrost-$APP_VERSION.dSYM.zip"
+
+      - name: Upload debug symbols
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: debug-symbols
+          path: ${{ runner.temp }}/symbols/
+          if-no-files-found: error
+          retention-days: 90
 
   sign:
     name: Sign & Notarise
     needs: [check, build]
     runs-on: xcode-27
+    # Apple gets two hours for the app and two for the DMG (notarise.sh).
+    timeout-minutes: 270
     # The signing secrets live only in this environment. It allows only main. This job builds
     # nothing and restores no cache. It runs no package plug-in, no npm code and no third-party
     # action: only the actions of GitHub, and the scripts and the tools of Apple.
@@ -496,7 +537,8 @@ jobs:
       APP_VERSION: ${{ needs.check.outputs.app_version }}
 
     steps:
-      # Only for check-zip.sh, check-unpack.sh and host-check.sh, from the app's own commit.
+      # Only for check-zip.sh, check-unpack.sh, host-check.sh and start-check.sh, from the app's own
+      # commit.
       - name: Check out code
         id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -566,6 +608,13 @@ jobs:
             *) echo "::error::$line"; exit 1 ;;
           esac
 
+      # The checks above answer before AppKit starts, so this is the one look at a whole start, on
+      # the oldest macOS the app runs on. A copy that crashes as it starts can't update itself.
+      - name: Verify application start
+        id: start
+        timeout-minutes: 5
+        run: scripts/release/start-check.sh "$APP"
+
   publish:
     name: Publish GitHub Release
     needs: [check, sign, check-app]
@@ -574,6 +623,7 @@ jobs:
     # secret. contents: write lets semantic-release push the tag, make the GitHub release and
     # attach the files. The github plugin makes no comments and no labels (.releaserc.json).
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
 
@@ -630,8 +680,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       # When main moved after the checkout, semantic-release makes no release and still exits 0.
-      # So this step checks that the tag is on GitHub. The repo is public, so it needs no token.
+      # So this step checks that the tag is on GitHub. The tag goes up before the files, and after a
+      # failed upload the release stays a draft while a re-run finds the tag and does nothing, so it
+      # also asks for each file as anybody would. The repo is public, so it needs no token.
       - name: Verify release tag
+        id: tag
         run: |
           if ! git ls-remote --exit-code --tags origin "refs/tags/v$APP_VERSION" > /dev/null; then
             message="There is no tag v$APP_VERSION on GitHub, so no release was made. main moved"
@@ -642,12 +695,41 @@ jobs:
           fi
           echo "The tag v$APP_VERSION is on GitHub."
 
+          files="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$APP_VERSION"
+          for name in Bifrost-arm64.dmg "Bifrost-$APP_VERSION-arm64-mac.zip" latest-mac.yml \
+            appcast.xml; do
+            tries=1
+            # One byte is enough to know it's there.
+            until curl -fsSL --max-time 30 -r 0-0 -o /dev/null "$files/$name"; do
+              if [ "$tries" -ge 6 ]; then
+                message="The tag v$APP_VERSION is on GitHub, but $name can't be downloaded. Look at"
+                message="$message the releases page. If v$APP_VERSION is still a draft, delete the"
+                message="$message draft and the tag, then use Re-run failed jobs (docs/release.md,"
+                echo "::error::$message \"When a release stops halfway\")."
+                exit 1
+              fi
+              tries=$((tries + 1))
+              sleep 10
+            done
+          done
+          echo "Anybody can download the files of v$APP_VERSION."
+
+      # The summary job only runs once npm-publish is over, so what to know while that one waits
+      # goes on the run's page from here.
+      - name: Explain npm approval
+        id: npm-approval
+        if: inputs.publish_npm == true
+        run: |
+          message="npm-publish waits for your approval, and this run holds back the next release"
+          echo "$message until you approve or reject it." >> "$GITHUB_STEP_SUMMARY"
+
   npm-pack:
     name: Package SDK
     needs: check
     # As for the build job, a release needs a next version, and a dry run always packs.
     if: needs.check.outputs.version != '' || inputs.mode == 'dry-run'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     # The install and the build run the workspace's packages, so this job has no environment and no
     # secret, and its token can only read. It hands npm-publish only the two tarballs, and each
     # one's SHA-256 as a job output, which no other job can change.
@@ -733,6 +815,8 @@ jobs:
     # maintainer's approval, which its required reviewer setting enforces (docs/release.md).
     if: inputs.mode == 'release' && inputs.publish_npm == true
     runs-on: ubuntu-latest
+    # The wait for the approval doesn't count.
+    timeout-minutes: 20
     # npm's trusted publisher for each package names this workflow and the npm environment, which
     # allows only main, and npm swaps the job's OIDC token for a short-lived publish token, so no
     # npm secret exists. The job checks nothing out, installs nothing and runs no package's code,
@@ -889,6 +973,7 @@ jobs:
     # It runs when a job failed too, but not for a run from another branch, which starts no job.
     if: ${{ !cancelled() && needs.check.result != 'skipped' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     # It only puts the results GitHub has for the other jobs in a table, so its token can do
     # nothing, and it checks nothing out.
     permissions: {}
@@ -979,5 +1064,9 @@ jobs:
             if [ "$SIGN" = success ] || [ "$PACK" = success ]; then
               printf '\n[Files of this run](%s), kept for seven days\n' \
                 "$repo/actions/runs/$GITHUB_RUN_ID#artifacts"
+            fi
+            if [ "$MODE" = dry-run ] && [ "$SIGN" = success ]; then
+              printf '\nThis build has the version number of the release, so a Mac that has it is '
+              echo "never offered the release. Install the release's DMG over it."
             fi
           } >> "$GITHUB_STEP_SUMMARY"

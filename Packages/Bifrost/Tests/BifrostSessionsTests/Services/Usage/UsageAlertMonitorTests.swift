@@ -16,7 +16,7 @@ private let hour = 60 * minute
 private let day = 24 * hour
 private let fiveReset = start + 2 * hour + 5 * minute
 private let sevenReset = utcMs(2026, 11, 13, 13, 0)
-private let warning = "Warning: extra usage is on"
+private let warning = "Extra usage is on"
 
 private struct Shown: Equatable {
     var title: String
@@ -28,13 +28,11 @@ private let offText = Shown(
     body: "Claude Code stops at 100% until the limit resets at 14:05.")
 private let warningText = Shown(
     title: warning,
-    body: "Your 5-hour limit is at 92%. After 100%, Claude Code spends your extra usage credits, "
-        + "which costs real money. It resets at 14:05.")
+    body: "5-hour limit at 92%. After 100%, extra usage costs real money. Resets at 14:05.")
 
 private let unknownText = Shown(
     title: "5-hour limit at 92%",
-    body: "After 100%, Claude Code stops, or spends your extra usage credits if extra usage is on. "
-        + "The limit resets at 14:05.")
+    body: "After 100%, sessions stop, or cost real money if extra usage is on. Resets at 14:05.")
 
 private func fiveAt(_ usedPercent: Double, _ resetsAt: Int = fiveReset) -> RateLimits {
     RateLimits(fiveHour: RateWindow(usedPercent: usedPercent, resetsAt: resetsAt))
@@ -51,7 +49,7 @@ private func account(_ limits: RateLimits, extraUsage: Bool? = nil, fetchedAt: I
     AccountUsage(fetchedAt: fetchedAt, limits: limits, extraUsage: extraUsage)
 }
 
-private let creditsTitle = "Claude has used extra credits"
+private let creditsTitle = "Extra credits used"
 
 // Account values whose spend went up in the 5 minutes before the time.
 private func rising(at time: Int, _ limits: RateLimits = fiveAt(40)) -> AccountUsage {
@@ -105,6 +103,8 @@ private final class Inputs {
     var enabled = true
     var shown: [Shown] = []
     var sources: [AlertNote.Source] = []
+    // While true, macOS refuses each notification.
+    var refuses = false
     // The reset times of the full limits that the monitor told about.
     var full: [Int] = []
 }
@@ -145,7 +145,8 @@ private final class MonitorFixture {
         _ store: UsageAlertStore, home: URL, inputs: Inputs, flag: FakeFlag?
     ) -> UsageAlertMonitor {
         let enabled: @MainActor () -> Bool = { inputs.enabled }
-        let notify: @MainActor (AlertNote) -> Void = { note in
+        let notify: @MainActor (AlertNote, @escaping @MainActor () -> Void) -> Void = { note, no in
+            if inputs.refuses { return no() }
             inputs.shown.append(Shown(title: note.title, body: note.body))
             inputs.sources.append(note.source)
         }
@@ -231,10 +232,30 @@ struct UsageAlertMonitorTests {
         try await withMonitor { f in
             f.session(snap(fiveAt(91.6)))
             await f.settle()
-            #expect(f.shown == [offText])
-            #expect(f.store.periods == NotifiedPeriods(fiveHour: fiveReset))
+            expectEqual(f.shown, [offText])
+            expectEqual(f.store.periods, NotifiedPeriods(fiveHour: fiveReset))
             let saved = try readSaved(f.file)
-            #expect(saved == ["fiveHour": .int(fiveReset), "sevenDay": .null])
+            expectEqual(saved, ["fiveHour": .int(fiveReset), "sevenDay": .null])
+        }
+    }
+
+    // A notification that macOS refused wasn't shown, so its period stays open: after a pause, the
+    // next value asks again, and the user who allowed notifications meanwhile gets the warning.
+    @Test func aRefusedNotificationIsDueAgain() async throws {
+        try await withMonitor { f in
+            f.inputs.refuses = true
+            f.session(snap(fiveAt(91.6)))
+            await f.settle()
+            expectEqual(f.store.periods, NotifiedPeriods())
+            f.inputs.refuses = false
+            f.inputs.now = start + 5 * minute - 1
+            f.session(snap(fiveAt(91.7)))
+            #expect(f.shown.isEmpty)
+            f.inputs.now = start + 5 * minute
+            f.session(snap(fiveAt(91.8)))
+            await f.settle()
+            expectEqual(f.shown, [offText])
+            expectEqual(f.store.periods, NotifiedPeriods(fiveHour: fiveReset))
         }
     }
 
@@ -245,15 +266,16 @@ struct UsageAlertMonitorTests {
             f.account(rising(at: start))
             for percent in 10..<15 { f.session(snap(fiveAt(Double(percent)))) }
             await f.settle()
-            #expect(
-                f.shown == [
+            expectEqual(
+                f.shown,
+                [
                     Shown(
                         title: creditsTitle,
-                        body: "Your account has used $0.42 in extra credits since 11:55.")
+                        body: "$0.42 since 11:55.")
                 ])
-            #expect(f.inputs.sources == [.extraUsage])
-            #expect(f.store.periods.extraUsageQuietUntil == start + hour)
-            #expect(f.writes.writes == 1)
+            expectEqual(f.inputs.sources, [.extraUsage])
+            expectEqual(f.store.periods.extraUsageQuietUntil, start + hour)
+            expectEqual(f.writes.writes, 1)
         }
     }
 
@@ -266,7 +288,7 @@ struct UsageAlertMonitorTests {
                 f.inputs.now = start + minutes * minute
                 f.account(rising(at: f.inputs.now, fiveAt(40, f.inputs.now + 2 * hour)))
             }
-            #expect(f.shown.map(\.title) == [creditsTitle])
+            expectEqual(f.shown.map(\.title), [creditsTitle])
         }
     }
 
@@ -279,12 +301,12 @@ struct UsageAlertMonitorTests {
             f.account(rising(at: start, week))
             f.inputs.now = start + 50 * minute
             f.account(rising(at: f.inputs.now, week))
-            #expect(credits.count == 1)
+            expectEqual(credits.count, 1)
             f.inputs.now = start + day
             f.account(rising(at: f.inputs.now, week))
-            #expect(credits.count == 2)
-            #expect(
-                credits.last?.body == "Your account has used $0.42 in extra credits since 11:55.")
+            expectEqual(credits.count, 2)
+            expectEqual(
+                credits.last?.body, "$0.42 since 11:55.")
         }
     }
 
@@ -301,7 +323,7 @@ struct UsageAlertMonitorTests {
                     try answer(
                         142, at: f.inputs.now, fiveHour: start + 5 * hour, after: first))
                 let credits = f.shown.filter { $0.title == creditsTitle }
-                #expect(credits.map(\.title) == titles)
+                expectEqual(credits.map(\.title), titles)
             }
         }
     }
@@ -312,12 +334,12 @@ struct UsageAlertMonitorTests {
         try await withMonitor { f in
             f.session(snap(fiveAt(99.6)))
             f.account(account(fiveAt(100), extraUsage: true))
-            #expect(f.inputs.full == [])
+            expectEqual(f.inputs.full, [])
             f.session(snap(fiveAt(100)))
-            #expect(f.inputs.full == [fiveReset])
+            expectEqual(f.inputs.full, [fiveReset])
             f.inputs.now = fiveReset
             f.session(snap(fiveAt(100)))
-            #expect(f.inputs.full == [fiveReset])
+            expectEqual(f.inputs.full, [fiveReset])
             #expect(!f.shown.contains { $0.title == creditsTitle })
         }
     }
@@ -330,7 +352,7 @@ struct UsageAlertMonitorTests {
             f.inputs.now = start + 10 * minute
             f.account(rising(at: f.inputs.now))
             await f.settle()
-            #expect(f.shown == [])
+            expectEqual(f.shown, [])
         }
     }
 
@@ -342,8 +364,8 @@ struct UsageAlertMonitorTests {
             f.inputs.enabled = true
             f.inputs.now = start + 20 * minute
             f.account(rising(at: f.inputs.now))
-            #expect(f.shown == [])
-            #expect(f.store.periods.extraUsageQuietUntil == start + 80 * minute)
+            expectEqual(f.shown, [])
+            expectEqual(f.store.periods.extraUsageQuietUntil, start + 80 * minute)
         }
     }
 
@@ -356,8 +378,8 @@ struct UsageAlertMonitorTests {
                     fetchedAt: start, limits: fiveAt(100), extraUsage: true,
                     credits: ExtraUsageCredits(used: 4000, limit: 5000, currency: "USD")))
             await f.settle()
-            #expect(f.shown.map(\.title) == [warning])
-            #expect(f.inputs.sources == [.usageLimit])
+            expectEqual(f.shown.map(\.title), [warning])
+            expectEqual(f.inputs.sources, [.usageLimit])
             #expect(f.store.periods.extraUsageQuietUntil == nil)
         }
     }
@@ -367,7 +389,7 @@ struct UsageAlertMonitorTests {
         try await withMonitor { f in
             f.inputs.now = start + 16 * minute
             f.account(rising(at: start))
-            #expect(f.shown == [])
+            expectEqual(f.shown, [])
             #expect(f.store.periods.extraUsageQuietUntil == nil)
         }
     }
@@ -378,9 +400,9 @@ struct UsageAlertMonitorTests {
             f.session(nil)
             f.account(nil)
             await f.settle()
-            #expect(f.shown == [])
-            #expect(f.writes.writes == 0)
-            #expect(f.reads == 0)
+            expectEqual(f.shown, [])
+            expectEqual(f.writes.writes, 0)
+            expectEqual(f.reads, 0)
         }
     }
 
@@ -392,14 +414,14 @@ struct UsageAlertMonitorTests {
             // The account values give a reset time 5 minutes later for the same period.
             f.account(account(fiveAt(97, fiveReset + 5 * minute), extraUsage: false))
             await f.settle()
-            #expect(f.shown.count == 1)
+            expectEqual(f.shown.count, 1)
             // The next period notifies again.
             let next = fiveReset + 5 * hour
             f.inputs.now = fiveReset + minute
             f.account(account(fiveAt(93, next), extraUsage: false, fetchedAt: fiveReset))
             await f.settle()
-            #expect(f.shown.count == 2)
-            #expect(f.store.periods.fiveHour == next)
+            expectEqual(f.shown.count, 2)
+            expectEqual(f.store.periods.fiveHour, next)
         }
     }
 
@@ -407,20 +429,20 @@ struct UsageAlertMonitorTests {
         try await withMonitor { f in
             f.session(snap(fiveAt(92)))
             await f.settle()
-            #expect(f.shown.count == 1)
+            expectEqual(f.shown.count, 1)
             f.session(snap(fiveAt(93, fiveReset + 10 * minute)))
             await f.settle()
-            #expect(f.store.periods.fiveHour == fiveReset + 10 * minute)
+            expectEqual(f.store.periods.fiveHour, fiveReset + 10 * minute)
             // 16 minutes after the first reset time, but 6 minutes after the kept value.
             f.session(snap(fiveAt(94, fiveReset + 16 * minute)))
             await f.settle()
-            #expect(f.shown.count == 1)
-            #expect(f.store.periods.fiveHour == fiveReset + 16 * minute)
+            expectEqual(f.shown.count, 1)
+            expectEqual(f.store.periods.fiveHour, fiveReset + 16 * minute)
             // The same value again writes nothing new.
             let writes = f.writes.writes
             f.session(snap(fiveAt(95, fiveReset + 16 * minute)))
             await f.settle()
-            #expect(f.writes.writes == writes)
+            expectEqual(f.writes.writes, writes)
         }
     }
 
@@ -428,8 +450,8 @@ struct UsageAlertMonitorTests {
         try await withMonitor(enabled: false, kept: NotifiedPeriods(fiveHour: fiveReset)) { f in
             f.session(snap(fiveAt(93, fiveReset + 10 * minute)))
             await f.settle()
-            #expect(f.shown == [])
-            #expect(f.store.periods.fiveHour == fiveReset + 10 * minute)
+            expectEqual(f.shown, [])
+            expectEqual(f.store.periods.fiveHour, fiveReset + 10 * minute)
         }
     }
 
@@ -444,8 +466,8 @@ struct UsageAlertMonitorTests {
             f.session(snap(fiveAt(93)))
             gate.open()
             await f.settle()
-            #expect(f.shown == [offText])
-            #expect(f.reads == 1)
+            expectEqual(f.shown, [offText])
+            expectEqual(f.reads, 1)
         }
     }
 
@@ -465,7 +487,7 @@ struct UsageAlertMonitorTests {
             gate.openAll()
             await f.settle()
             #expect(f.shown.isEmpty)
-            #expect(f.reads == 2)
+            expectEqual(f.reads, 2)
             #expect(f.store.periods.fiveHour != nil)
             #expect(f.store.periods.sevenDay != nil)
         }
@@ -475,17 +497,17 @@ struct UsageAlertMonitorTests {
         try await withMonitor { f in
             f.session(snap(fiveAt(92)))
             await f.settle()
-            #expect(f.shown.count == 1)
+            expectEqual(f.shown.count, 1)
             await f.restart()
-            #expect(f.store.periods == NotifiedPeriods(fiveHour: fiveReset))
+            expectEqual(f.store.periods, NotifiedPeriods(fiveHour: fiveReset))
             f.session(snap(fiveAt(92)))
             await f.settle()
-            #expect(f.shown == [])
+            expectEqual(f.shown, [])
             // The other limit has its own period.
             let seven = RateLimits(sevenDay: RateWindow(usedPercent: 90, resetsAt: sevenReset))
             f.session(snap(seven))
             await f.settle()
-            #expect(f.shown.map(\.title) == ["7-day limit at 90%"])
+            expectEqual(f.shown.map(\.title), ["7-day limit at 90%"])
         }
     }
 
@@ -493,13 +515,13 @@ struct UsageAlertMonitorTests {
         try await withMonitor(enabled: false) { f in
             f.session(snap(fiveAt(92)))
             await f.settle()
-            #expect(f.shown == [])
-            #expect(f.writes.writes == 0)
+            expectEqual(f.shown, [])
+            expectEqual(f.writes.writes, 0)
             // The setting goes on. The next value notifies.
             f.inputs.enabled = true
             f.session(snap(fiveAt(92)))
             await f.settle()
-            #expect(f.shown == [offText])
+            expectEqual(f.shown, [offText])
         }
     }
 
@@ -511,8 +533,8 @@ struct UsageAlertMonitorTests {
                         fiveHour: RateWindow(usedPercent: 92, resetsAt: fiveReset),
                         sevenDay: RateWindow(usedPercent: 95, resetsAt: sevenReset))))
             await f.settle()
-            #expect(f.shown.map(\.title) == ["5-hour limit at 92%", "7-day limit at 95%"])
-            #expect(f.reads == 1)
+            expectEqual(f.shown.map(\.title), ["5-hour limit at 92%", "7-day limit at 95%"])
+            expectEqual(f.reads, 1)
         }
     }
 
@@ -522,13 +544,13 @@ struct UsageAlertMonitorTests {
             f.account(account(fiveAt(50), extraUsage: false))
             await f.settle()
             // The session values came first and notified. The account values are below 90%.
-            #expect(f.shown.count == 1)
+            expectEqual(f.shown.count, 1)
         }
         try await withMonitor { f in
             f.account(account(fiveAt(50), extraUsage: false))
             f.session(snap(fiveAt(99)))
             await f.settle()
-            #expect(f.shown == [])
+            expectEqual(f.shown, [])
         }
     }
 
@@ -537,7 +559,7 @@ struct UsageAlertMonitorTests {
             f.account(account(fiveAt(50), fetchedAt: start - 16 * minute))
             f.session(snap(fiveAt(92)))
             await f.settle()
-            #expect(f.shown == [offText])
+            expectEqual(f.shown, [offText])
         }
     }
 
@@ -545,14 +567,14 @@ struct UsageAlertMonitorTests {
         try await withMonitor(flag: FakeFlag(true)) { f in
             f.account(account(fiveAt(92), extraUsage: false))
             await f.settle()
-            #expect(f.shown == [offText])
-            #expect(f.reads == 0)
+            expectEqual(f.shown, [offText])
+            expectEqual(f.reads, 0)
         }
         try await withMonitor { f in
             f.account(account(fiveAt(92), extraUsage: true))
             await f.settle()
-            #expect(f.shown == [warningText])
-            #expect(f.reads == 0)
+            expectEqual(f.shown, [warningText])
+            expectEqual(f.reads, 0)
         }
     }
 
@@ -560,15 +582,15 @@ struct UsageAlertMonitorTests {
         try await withMonitor(flag: FakeFlag(true)) { f in
             f.session(snap(fiveAt(92)))
             await f.settle()
-            #expect(f.flag?.reads == [f.home])
-            #expect(f.shown == [warningText])
+            expectEqual(f.flag?.reads, [f.home])
+            expectEqual(f.shown, [warningText])
         }
         // Fresh account values with no flag also read the file.
         try await withMonitor(flag: FakeFlag(true)) { f in
             f.account(account(fiveAt(92)))
             await f.settle()
-            #expect(f.reads == 1)
-            #expect(f.shown.map(\.title) == [warning])
+            expectEqual(f.reads, 1)
+            expectEqual(f.shown.map(\.title), [warning])
         }
     }
 
@@ -579,18 +601,18 @@ struct UsageAlertMonitorTests {
             try f.writeClaudeJSON(#"{"oauthAccount":{"hasExtraUsageEnabled":true}}"#)
             f.session(snap(fiveAt(92)))
             await f.settle()
-            #expect(f.shown == [warningText])
+            expectEqual(f.shown, [warningText])
         }
         try await withMonitor(flag: nil) { f in
             f.session(snap(fiveAt(92)))
             await f.settle()
-            #expect(f.shown == [unknownText])
+            expectEqual(f.shown, [unknownText])
         }
         try await withMonitor(flag: nil) { f in
             try f.writeClaudeJSON(#"{"oauthAccount":{"hasExtraUsageEnabled":false}}"#)
             f.session(snap(fiveAt(92)))
             await f.settle()
-            #expect(f.shown == [unknownText])
+            expectEqual(f.shown, [unknownText])
         }
     }
 
@@ -604,8 +626,8 @@ struct UsageAlertMonitorTests {
             f.inputs.now = start + 20 * minute
             f.session(snap(fiveAt(92)))
             await f.settle()
-            #expect(f.shown.map(\.title) == [warning])
-            #expect(f.reads == 0)
+            expectEqual(f.shown.map(\.title), [warning])
+            expectEqual(f.reads, 0)
         }
     }
 
@@ -615,13 +637,13 @@ struct UsageAlertMonitorTests {
             f.account(nil)
             f.session(snap(fiveAt(92)))
             await f.settle()
-            #expect(f.shown.map(\.title) == [warning])
+            expectEqual(f.shown.map(\.title), [warning])
         }
         try await withMonitor(flag: FakeFlag(false)) { f in
             f.account(account(fiveAt(50), extraUsage: true))
             f.account(account(fiveAt(92)))
             await f.settle()
-            #expect(f.shown.map(\.title) == [warning])
+            expectEqual(f.shown.map(\.title), [warning])
         }
     }
 
@@ -632,8 +654,8 @@ struct UsageAlertMonitorTests {
             f.account(
                 account(fiveAt(92), extraUsage: false, fetchedAt: start + 5 * minute))
             await f.settle()
-            #expect(f.shown == [offText])
-            #expect(f.reads == 0)
+            expectEqual(f.shown, [offText])
+            expectEqual(f.reads, 0)
         }
     }
 
@@ -649,7 +671,7 @@ struct UsageAlertMonitorTests {
                 RateLimits(sevenDay: RateWindow(usedPercent: 95, resetsAt: sevenReset)),
                 extraUsage: false)
             #expect(await waitUntil { f.shown.count == 2 })
-            #expect(f.shown.last?.title == "7-day limit at 95%")
+            expectEqual(f.shown.last?.title, "7-day limit at 95%")
             // After a stop, a change gives nothing. A second follow of the same values sees the
             // change, so the stopped follow had its turn.
             f.monitor.stop()
@@ -660,7 +682,7 @@ struct UsageAlertMonitorTests {
             sources.session = snap(fiveAt(92, fiveReset + 5 * hour))
             #expect(await waitUntil { seen.values.count == 2 })
             await f.settle()
-            #expect(f.shown.count == 2)
+            expectEqual(f.shown.count, 2)
         }
     }
 
@@ -669,7 +691,7 @@ struct UsageAlertMonitorTests {
     @Test func theMonitorHasNoFocusInput() async throws {
         try await withMonitor { f in
             f.account(account(fiveAt(92), extraUsage: false))
-            #expect(f.shown == [offText])
+            expectEqual(f.shown, [offText])
         }
     }
 
@@ -688,12 +710,12 @@ struct UsageAlertMonitorTests {
                 try f.writeClaudeJSON(text)
                 f.session(snap(fiveAt(92)))
                 await f.settle()
-                #expect(f.shown.count == 1)
+                expectEqual(f.shown.count, 1)
                 for shown in f.shown {
                     #expect(!shown.title.contains(secret))
                     #expect(!shown.body.contains(secret))
                 }
-                #expect(f.log.values == [])
+                expectEqual(f.log.values, [])
                 let saved = try String(contentsOf: f.file, encoding: .utf8)
                 #expect(!saved.contains(secret))
             }

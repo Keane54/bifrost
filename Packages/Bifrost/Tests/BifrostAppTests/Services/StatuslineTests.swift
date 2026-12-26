@@ -88,15 +88,12 @@ struct StatuslineTests {
                 inventory: inventory, step: .board),
             "The check of the ticket tools": RunArgs.inventory(),
             "Ticket edit, the read": TicketJobArgs.prepare(
-                key: "ABC-1", field: .criteria, change: "x", settings: settings,
-                inventory: inventory),
+                settings: settings, inventory: inventory),
             "Ticket edit, the write": try #require(
                 TicketJobArgs.apply(
-                    key: "ABC-1", field: .criteria, expected: "a", new: "b", settings: settings,
-                    inventory: inventory)),
-            "Module job": JobArgs.arguments(model: .standard),
-            "Explain, and the writer of the Daily update": SealedRun.arguments(
-                .events, model: .standard),
+                    field: .criteria, settings: settings, inventory: inventory)),
+            "Explain, the writer of the Daily update and a module job": SealedRun.arguments(
+                model: .standard),
         ]
     }
 
@@ -115,8 +112,8 @@ struct StatuslineTests {
     @Test func aResumeOfABackgroundSessionPassesNoFlag() throws {
         var parked = SessionRow.test(sessionId: id.text, kind: .owned, state: .parked)
         parked.resumeId = id.text
-        #expect(try SessionCommandArgs.resume(parked) == ["--bg", "--resume", id.text])
-        #expect(PRSessionArgs.resume(id, prompt: "x") == ["--bg", "--resume", id.text, "x"])
+        try expectEqual(SessionCommandArgs.resume(parked), ["--bg", "--resume", id.text])
+        expectEqual(PRSessionArgs.resume(id, prompt: "x"), ["--bg", "--resume", id.text, "x"])
     }
 
     // The files that run claude. A new one fails here: put what it starts on the list above, then
@@ -129,38 +126,21 @@ struct StatuslineTests {
             "BifrostDailyUpdate/Services/InventoryReader.swift",
             "BifrostDailyUpdate/Services/TicketJobRunner.swift",
             "BifrostDailyUpdate/Services/Work/WorkReader.swift",
-            "BifrostDailyUpdate/Services/Work/WriterRun.swift",
+            // --version.
+            "BifrostFoundation/Services/ClaudeVersion.swift",
+            // Explain, the writer of the Daily update and the module jobs.
+            "BifrostFoundation/Services/SealedAgent.swift",
             // plugin, which starts no session.
             "BifrostLive/Services/PluginCLI.swift",
-            "BifrostReviews/Services/ExplainRun.swift",
-            "BifrostReviews/Services/PRSessions.swift",
+            "BifrostReviews/Services/Rounds/PRSessions.swift",
             "BifrostSessions/Services/Actions/SessionActions.swift",
             // agents --json.
             "BifrostSessions/Services/ClaudeCLI.swift",
-            // --version.
-            "BifrostSessions/Services/ClaudeVersion.swift",
             "BifrostSessions/Services/PTYManager.swift",
-            "Heimdall/Services/JobRun.swift",
         ]
-        let package = URL(filePath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
-        let sources = package.appending(path: "Sources", directoryHint: .isDirectory)
-        let root = sources.path(percentEncoded: false)
-        let files = try #require(
-            FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
-        var found: Set<String> = []
-        for case let file as URL in files where file.pathExtension == "swift" {
-            let text = try String(contentsOf: file, encoding: .utf8)
-            let runs = text.split(separator: "\n").contains { line in
-                !line.trimmingPrefix(while: \.isWhitespace).hasPrefix("//")
-                    && (line.contains("claude.run(") || line.contains("claude.path"))
-            }
-            let path = file.path(percentEncoded: false)
-            if runs && !path.contains("/BifrostTestSupport/") {
-                found.insert(String(path.dropFirst(root.count)))
-            }
+        let found = try ProductSources.files {
+            $0.contains("claude.run(") || $0.contains("claude.path")
         }
-        #expect(found == known)
+        expectEqual(found, known)
     }
 }

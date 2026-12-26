@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -37,7 +38,7 @@ struct ModuleVersionTests {
         // Long number identifiers still compare as numbers.
         let long = "1.0.0-" + String(repeating: "9", count: 30)
         #expect(try version("1.0.0-1" + String(repeating: "0", count: 30)) > version(long))
-        #expect(try version("0.0.0") == .zero)
+        try expectEqual(version("0.0.0"), .zero)
         #expect(try version("0.0.1-a") > .zero)
     }
 
@@ -46,15 +47,15 @@ struct ModuleVersionTests {
     @Test func equalVersionsHashAlike() throws {
         let one = try version("1.0.0-rc.1")
         let other = try version("1.0.0-rc.1")
-        #expect(one == other)
+        expectEqual(one, other)
         #expect(!(one < other) && !(other < one))
-        #expect(Set([one, other]).count == 1)
+        expectEqual(Set([one, other]).count, 1)
     }
 
     @Test func aTagNamesItsVersion() throws {
-        #expect(try ModuleVersion.fromTag("v1.2.0") == version("1.2.0"))
-        #expect(try ModuleVersion.fromTag("1.2.0") == version("1.2.0"))
-        #expect(try ModuleVersion.fromTag("v1.0.0-beta.1") == version("1.0.0-beta.1"))
+        try expectEqual(ModuleVersion.fromTag("v1.2.0"), version("1.2.0"))
+        try expectEqual(ModuleVersion.fromTag("1.2.0"), version("1.2.0"))
+        try expectEqual(ModuleVersion.fromTag("v1.0.0-beta.1"), version("1.0.0-beta.1"))
         for tag in ["V1.2.0", "release-1.2.0", "v1.2", "vv1.2.0", "v", "", " v1.2.0"] {
             #expect(ModuleVersion.fromTag(tag) == nil, "\(tag)")
         }
@@ -63,12 +64,12 @@ struct ModuleVersionTests {
     // The JSON form is the text, and a text that isn't a version doesn't decode.
     @Test func aVersionRoundTripsAsText() throws {
         let given = try version("1.20.3-beta.2")
-        #expect(given.text == "1.20.3-beta.2")
-        #expect(given.description == "1.20.3-beta.2")
-        #expect(ModuleVersion.zero.text == "0.0.0")
+        expectEqual(given.text, "1.20.3-beta.2")
+        expectEqual(given.description, "1.20.3-beta.2")
+        expectEqual(ModuleVersion.zero.text, "0.0.0")
         let data = try JSONEncoder().encode([given])
-        #expect(String(decoding: data, as: UTF8.self) == #"["1.20.3-beta.2"]"#)
-        #expect(try JSONDecoder().decode([ModuleVersion].self, from: data) == [given])
+        expectEqual(String(decoding: data, as: UTF8.self), #"["1.20.3-beta.2"]"#)
+        try expectEqual(JSONDecoder().decode([ModuleVersion].self, from: data), [given])
         #expect(throws: DecodingError.self) {
             try JSONDecoder().decode([ModuleVersion].self, from: Data(#"["1.2"]"#.utf8))
         }
@@ -79,10 +80,10 @@ struct ModuleVersionTests {
 
     // The longest of each part still parses: six digits a number, 40 characters in all.
     @Test func theLimitsThemselvesPass() throws {
-        #expect(try version("999999.999999.999999").text == "999999.999999.999999")
+        try expectEqual(version("999999.999999.999999").text, "999999.999999.999999")
         let forty = "1.0.0-" + String(repeating: "a", count: 34)
-        #expect(try version(forty).text == forty)
-        #expect(try version("0.0.0-0.x-y-z.--").text == "0.0.0-0.x-y-z.--")
+        try expectEqual(version(forty).text, forty)
+        try expectEqual(version("0.0.0-0.x-y-z.--").text, "0.0.0-0.x-y-z.--")
         #expect(ModuleVersion.parse("1000000.0.0") == nil)
         #expect(ModuleVersion.parse(forty + "a") == nil)
     }

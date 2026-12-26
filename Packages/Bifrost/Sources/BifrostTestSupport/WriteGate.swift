@@ -38,8 +38,8 @@ package final class WriteGate: Sendable {
     // Let each write through, now and later. A test calls it in a defer.
     package func openAll() { gate.openAll() }
 
-    // Wait until a write waits at the gate, for at most 30 s. At the limit the wait records an
-    // issue and gives false.
+    // Wait until a write waits at the gate, for at most testWaitLimit. At the limit the wait
+    // records an issue and gives false.
     @discardableResult
     package func waitUntilWriting(sourceLocation: SourceLocation = #_sourceLocation) async -> Bool {
         await gate.waitUntilHolding(sourceLocation: sourceLocation)

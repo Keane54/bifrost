@@ -60,9 +60,16 @@ Ask the user to commit them or put them aside first.
 
 ## 2. Read the logs
 
-For each failed job, read its log, for example with `gh run view <run> --log-failed`. A log can be
-long: the error is often near the end. Find the first error, and the step and the command that
-failed.
+First see whether the job fails on the base branch too, because then this branch probably did not
+break it. Find the newest finished run there with
+`gh run list --branch <base> --workflow <name> --status completed --limit 1`, list its jobs with
+`gh run view <id> --json jobs`, and compare the job of the same name.
+
+A log can have many thousands of lines, so never print it into the session. Save the log of each
+failed job to a new file in the temporary folder, for example with
+`log=$(mktemp) && gh run view <run> --log-failed > "$log"; echo "$log"`. Search the file for
+`##[error]` and for the first failure, and read only the lines around those. Find the first error,
+and the step and the command that failed. Remove the file at the end.
 
 A failed check of another CI service has no log here. Give the user its name and its link.
 

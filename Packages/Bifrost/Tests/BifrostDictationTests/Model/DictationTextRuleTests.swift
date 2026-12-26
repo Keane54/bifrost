@@ -12,7 +12,7 @@ struct DictationTextRuleTests {
     func whiteSpace(_ item: SpaceCase) throws {
         let c = item.text
         let settings = try JSONEncoder().encode(["editorMode": "\(c)vim\(c)"])
-        #expect(VimMode.of(settings) == item.isSpace)
-        #expect(TypingRules.spaceFirst(after: "a\(c)") == !item.isSpace)
+        expectEqual(VimMode.of(settings), item.isSpace)
+        expectEqual(TypingRules.spaceFirst(after: "a\(c)"), !item.isSpace)
     }
 }

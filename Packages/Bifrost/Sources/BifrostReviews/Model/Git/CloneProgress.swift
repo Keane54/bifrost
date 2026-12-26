@@ -3,6 +3,8 @@
 import Foundation
 
 package enum CloneProgress: Sendable, Equatable {
+    // Another copy or a removal goes first.
+    case waiting
     // GitHub is putting the download together, and there's nothing to count yet.
     case starting
     // The download, in percent.
@@ -30,12 +32,5 @@ struct CloneProgressReader {
             let percent = Int(match.1)
         else { return nil }
         return .receiving(min(percent, 100))
-    }
-
-    // What git says went wrong, without the lines that only tell how far it was.
-    static func errors(in stderr: String) -> String {
-        stderr.split(whereSeparator: \.isNewline).filter { line in
-            line.hasPrefix("fatal:") || line.hasPrefix("error:")
-        }.joined(separator: "\n")
     }
 }

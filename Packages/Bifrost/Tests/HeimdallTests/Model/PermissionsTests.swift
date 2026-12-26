@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -37,36 +38,36 @@ struct PermissionsTests {
             (.slackRead, "slack-read", "Read messages in the public Slack channels you choose"),
             (.openLinks, "open-links", "Open links in your browser"),
         ]
-        #expect(ModulePermission.allCases == rows.map { $0.0 })
+        expectEqual(ModulePermission.allCases, rows.map { $0.0 })
         for (permission, id, title) in rows {
-            #expect(permission.rawValue == id)
-            #expect(permission.title == title)
+            expectEqual(permission.rawValue, id)
+            expectEqual(permission.title, title)
             let permissive = permission == .slackRead || permission == .openLinks
-            #expect(permission.tier == (permissive ? .permissive : .standard), "\(id)")
+            expectEqual(permission.tier, (permissive ? .permissive : .standard), "\(id)")
         }
         let mixed: [ModulePermission] = [.discuss, .notify, .jobsAuto]
-        #expect(mixed.sorted() == [.notify, .jobsAuto, .discuss])
-        #expect([ModuleTier.permissive, .standard].sorted() == [.standard, .permissive])
-        #expect(ModuleTier.standard.badge == "Standard")
-        #expect(ModuleTier.permissive.badge == "Permissive")
+        expectEqual(mixed.sorted(), [.notify, .jobsAuto, .discuss])
+        expectEqual([ModuleTier.permissive, .standard].sorted(), [.standard, .permissive])
+        expectEqual(ModuleTier.standard.badge, "Standard")
+        expectEqual(ModuleTier.permissive.badge, "Permissive")
     }
 
     @Test func aManifestAskingForNothingIsStandard() {
-        #expect(manifest([]).tier == .standard)
-        #expect(manifest([.jobs, .discuss]).tier == .standard)
+        expectEqual(manifest([]).tier, .standard)
+        expectEqual(manifest([.jobs, .discuss]).tier, .standard)
     }
 
     // One Permissive permission is enough for the whole module, whatever else it asks for.
     @Test func thePermissiveOnesMakeAModulePermissive() {
-        #expect(manifest([.slackRead]).tier == .permissive)
-        #expect(manifest([.notify, .openLinks]).tier == .permissive)
-        #expect(manifest([.openLinks, .jobs, .slackRead]).tier == .permissive)
+        expectEqual(manifest([.slackRead]).tier, .permissive)
+        expectEqual(manifest([.notify, .openLinks]).tier, .permissive)
+        expectEqual(manifest([.openLinks, .jobs, .slackRead]).tier, .permissive)
     }
 
     @Test func theApprovalListsThemAfterDiscuss() {
         let mixed: [ModulePermission] = [.openLinks, .notify, .slackRead, .discuss]
-        #expect(mixed.sorted() == [.notify, .discuss, .slackRead, .openLinks])
-        #expect(ModulePermission.allCases.filter(mixed.contains) == mixed.sorted())
+        expectEqual(mixed.sorted(), [.notify, .discuss, .slackRead, .openLinks])
+        expectEqual(ModulePermission.allCases.filter(mixed.contains), mixed.sorted())
     }
 
     // Only a list of hosts goes out, so every permission but open-links writes what it did
@@ -78,20 +79,20 @@ struct PermissionsTests {
         let open = PermissionRequest(permission: .openLinks, reason: "To help.")
         let named = PermissionRequest(
             permission: .openLinks, reason: "To help.", hosts: ["example.com", "*.example.org"])
-        #expect(
-            String(decoding: try encoder.encode(plain), as: UTF8.self)
-                == #"{"id":"notify","reason":"To help."}"#)
-        #expect(
-            String(decoding: try encoder.encode(open), as: UTF8.self)
-                == #"{"id":"open-links","reason":"To help."}"#)
-        #expect(
-            String(decoding: try encoder.encode(named), as: UTF8.self)
-                == #"{"hosts":["example.com","*.example.org"],"id":"open-links","#
+        expectEqual(
+            String(decoding: try encoder.encode(plain), as: UTF8.self),
+            #"{"id":"notify","reason":"To help."}"#)
+        expectEqual(
+            String(decoding: try encoder.encode(open), as: UTF8.self),
+            #"{"id":"open-links","reason":"To help."}"#)
+        expectEqual(
+            String(decoding: try encoder.encode(named), as: UTF8.self),
+            #"{"hosts":["example.com","*.example.org"],"id":"open-links","#
                 + #""reason":"To help."}"#)
         for request in [plain, open, named] {
             let back = try JSONDecoder().decode(
                 PermissionRequest.self, from: try encoder.encode(request))
-            #expect(back == request)
+            expectEqual(back, request)
         }
     }
 
@@ -102,35 +103,36 @@ struct PermissionsTests {
         let bestEffort =
             "Links that look like they hold a token or key won't open, but the check can miss "
             + "some, so only allow sites you trust."
-        #expect(PermissionNotes.bestEffort == bestEffort)
-        #expect(
-            PermissionNotes.wildcard("*.slack.com") == "*.slack.com includes any subdomain of "
+        expectEqual(PermissionNotes.bestEffort, bestEffort)
+        expectEqual(
+            PermissionNotes.wildcard("*.slack.com"),
+            "*.slack.com includes any subdomain of "
                 + "slack.com.")
-        #expect(PermissionNotes.slack(connected: true) == "You'll choose the channels next.")
-        #expect(
-            PermissionNotes.slack(connected: false)
-                == "Connect Slack in Settings > Modules, then choose the channels.")
-        #expect(PermissionNotes.links([]) == "Every link asks you first.")
-        #expect(
-            PermissionNotes.links(["example.com"])
-                == "Links to example.com open straight away, and any other link asks you first. "
+        expectEqual(PermissionNotes.slack(connected: true), "You'll choose the channels next.")
+        expectEqual(
+            PermissionNotes.slack(connected: false),
+            "Connect Slack in Settings > Modules, then choose the channels.")
+        expectEqual(PermissionNotes.links([]), "Every link asks you first.")
+        expectEqual(
+            PermissionNotes.links(["example.com"]),
+            "Links to example.com open straight away, and any other link asks you first. "
                 + bestEffort)
-        #expect(
-            PermissionNotes.links(["*.example.net", "example.com", "*.example.org"])
-                == "Links to *.example.net, example.com and *.example.org open straight away, "
+        expectEqual(
+            PermissionNotes.links(["*.example.net", "example.com", "*.example.org"]),
+            "Links to *.example.net, example.com and *.example.org open straight away, "
                 + "and any other link asks you first. *.example.net includes any subdomain of "
                 + "example.net. *.example.org includes any subdomain of example.org. "
                 + bestEffort)
-        #expect(
-            PermissionNotes.links(["a.example", "b.example", "c.example"])
-                == "Links to a.example, b.example and c.example open straight away, and any "
+        expectEqual(
+            PermissionNotes.links(["a.example", "b.example", "c.example"]),
+            "Links to a.example, b.example and c.example open straight away, and any "
                 + "other link asks you first. \(bestEffort)")
     }
 
     // The manifest's open-links hosts: nil without open-links, and empty when it names none.
     @Test func theLinkHostsComeFromOpenLinks() {
         #expect(manifest([.notify]).linkHosts == nil)
-        #expect(manifest([.openLinks]).linkHosts == [])
+        expectEqual(manifest([.openLinks]).linkHosts, [])
         let named = ModuleManifest(
             id: "finder", name: "Finder", framework: 1,
             panels: [ModulePanel(id: "main", title: "Finder")],
@@ -138,6 +140,6 @@ struct PermissionsTests {
                 PermissionRequest(permission: .notify, reason: "To help."),
                 PermissionRequest(permission: .openLinks, reason: "To help.", hosts: ["a.example"]),
             ])
-        #expect(named.linkHosts == ["a.example"])
+        expectEqual(named.linkHosts, ["a.example"])
     }
 }

@@ -31,7 +31,7 @@ struct WorkTextTests {
         ("SHOP-7", "A change"),
     ])
     func aTitleIsClean(_ raw: String, _ clean: String) {
-        #expect(Scrub.title(raw, names: ["pay/retry-basket"]) == clean)
+        expectEqual(Scrub.title(raw, names: ["pay/retry-basket"]), clean)
     }
 
     @Test func aSecretIsMasked() {
@@ -55,14 +55,15 @@ struct WorkTextTests {
 
             - [x] Tests added
             """
-        #expect(
-            Scrub.why(body)
-                == "The payment screen has to show what's left on a voucher, see the plan.")
-        #expect(Scrub.why("Just a line.\n\n```swift\nlet a = 1\n```") == "Just a line.")
+        expectEqual(
+            Scrub.why(body),
+            "The payment screen has to show what's left on a voucher, see the plan.")
+        expectEqual(Scrub.why("Just a line.\n\n```swift\nlet a = 1\n```"), "Just a line.")
         // Code with no fence, and a list whose lines are only indented.
-        #expect(Scrub.why("Try it again.\n\n    let a = pay()\n\n    pay(a)\n") == "Try it again.")
-        #expect(Scrub.why("- One\n\n    - Two of `it`\n") == "One")
-        #expect(Scrub.why("1. One\n    and more of it")?.hasSuffix("and more of it") == true)
+        expectEqual(
+            Scrub.why("Try it again.\n\n    let a = pay()\n\n    pay(a)\n"), "Try it again.")
+        expectEqual(Scrub.why("- One\n\n    - Two of `it`\n"), "One")
+        expectEqual(Scrub.why("1. One\n    and more of it")?.hasSuffix("and more of it"), true)
         #expect(Scrub.why("## Test plan\n\nRun it.\n\n- [ ] Look") == nil)
         #expect(Scrub.why("") == nil)
         let long = String(repeating: "People lose their basket. ", count: 60)
@@ -76,10 +77,11 @@ struct HubWorkTests {
 
     private func answer(
         state: String = "MERGED", open: Int = 0, pulls: Int = 0, tag: String = "v1",
-        published: String = "2026-11-17T18:00:00Z"
+        published: String = "2026-11-17T18:00:00Z", now: String = "example/shop",
+        mine: Int = 51, given: Int = 1
     ) -> String {
         """
-        {"data":{"viewer":{"login":"me"},"mine":{"issueCount":51,"nodes":[
+        {"data":{"viewer":{"login":"me"},"mine":{"issueCount":\(mine),"nodes":[
         {"number":91,"title":"Keep the basket","url":"https://github.com/example/shop/pull/91",
         "body":"Why","state":"\(state)","isDraft":false,"createdAt":"2026-11-17T10:00:00Z",
         "mergedAt":"2026-11-17T16:00:00Z","headRefName":"basket","headRefOid":"h",
@@ -100,11 +102,11 @@ struct HubWorkTests {
         {"number":3,"title":"Another place","url":"https://github.com/other/x/pull/3",
         "state":"OPEN","headRefName":"b","headRefOid":"o",
         "repository":{"nameWithOwner":"other/x"}}]},
-        "given":{"nodes":[{"number":12,"title":"Refunds",
+        "given":{"issueCount":\(given),"nodes":[{"number":12,"title":"Refunds",
         "url":"https://github.com/example/shop/pull/12",
         "repository":{"nameWithOwner":"example/shop"},
         "viewerLatestReview":{"state":"APPROVED","submittedAt":"2026-11-17T14:00:00Z"}}]},
-        "r0":{"releases":{"nodes":[
+        "r0":{"nameWithOwner":"\(now)","releases":{"nodes":[
         {"tagName":"v2","name":"2.0","publishedAt":"\(published)","isDraft":false,
         "isPrerelease":false},
         {"tagName":"\(tag)","name":"","publishedAt":"2026-06-01T18:00:00Z","isDraft":false,
@@ -117,15 +119,20 @@ struct HubWorkTests {
     @Test func theAnswerGivesThePullRequests() throws {
         let work = try #require(HubQuery.parse(answer(), repos: repos))
         // The one of a repository that isn't picked is dropped, whatever GitHub answers.
-        #expect(work.prs.map(\.number) == [91])
+        expectEqual(work.prs.map(\.number), [91])
         let pr = try #require(work.prs.first)
         #expect(pr.repo == "example/shop" && pr.commits == ["c1"] && !pr.isShared)
         #expect(pr.reviews.count == 1 && pr.reviewed.state == .yes)
         #expect(pr.issues.map(\.title) == ["Basket is lost"] && pr.milestone?.name == "Checkout")
         #expect(work.given.map(\.verdict) == ["approved"] && work.isCut)
         // A beta is no release, and a repository GitHub didn't answer for says nothing.
-        #expect(work.releases["example/shop"]?.map(\.name) == ["2.0", "v1"])
-        #expect(work.releases["example/gone"] == nil)
+        expectEqual(work.releases["example/shop"]?.map(\.name), ["2.0", "v1"])
+        #expect(work.releases["example/gone"] == nil && work.missing == ["example/gone"])
+        // One review too many is cut off as well.
+        let cuts = [(50, 20), (50, 21), (51, 20)].map { mine, given in
+            HubQuery.parse(answer(mine: mine, given: given), repos: repos)?.isCut
+        }
+        expectEqual(cuts, [false, true, true])
         #expect(HubQuery.parse(#"{"message":"Bad credentials"}"#, repos: repos) == nil)
     }
 
@@ -133,10 +140,11 @@ struct HubWorkTests {
         let body = HubQuery.body(repos: repos, since: day(1, 9))
         let fields = try JSONDecoder().decode(JSONValue.self, from: body).object
         let mine = try #require(fields?["variables"]?.object?["mine"]?.string)
-        #expect(
-            mine == "is:pr author:@me updated:>=2026-11-17T09:00:00Z "
+        expectEqual(
+            mine,
+            "is:pr author:@me updated:>=2026-11-17T09:00:00Z sort:updated-desc "
                 + "repo:example/shop repo:example/gone")
-        #expect(fields?["query"]?.string?.lowercased().contains("mutation") == false)
+        expectEqual(fields?["query"]?.string?.lowercased().contains("mutation"), false)
     }
 
     // The last issue of a milestone closing is what the whole outcome rests on. One that's open, or
@@ -147,10 +155,10 @@ struct HubWorkTests {
                 HubQuery.parse(answer(open: open, pulls: pulls), repos: repos))
             return try #require(work.prs.first?.milestone)
         }
-        #expect(try milestone(0, 0).progress == WorkProgress(done: 6, total: 6, left: []))
+        try expectEqual(milestone(0, 0).progress, WorkProgress(done: 6, total: 6, left: []))
         for (open, pulls) in [(1, 0), (0, 1)] {
             let left = WorkProgress(done: 6, total: 7, left: nil)
-            #expect(try milestone(open, pulls).progress == left)
+            try expectEqual(milestone(open, pulls).progress, left)
         }
     }
 
@@ -171,13 +179,31 @@ struct HubWorkTests {
         return (try result.get(), calls)
     }
 
+    // A search finds nothing under the name from before a rename, so GitHub is asked again under
+    // the new one. The rest of Bifrost keeps the name of the remote.
+    @Test func aRenamedRepositoryIsAskedForByItsNewName() async throws {
+        let text = answer().replacing("Example/Shop", with: "Example/Store")
+            .replacing(#""r0":{"nameWithOwner":"example/shop""#,
+                with: #""r0":{"nameWithOwner":"example/store""#)
+        let fake = FakeRunner(ExecResult(.exited(0), stdout: text))
+        let gh = GHCommand(
+            path: "gh", environment: [:], folder: URL(filePath: "/tmp"), runner: fake)
+        let work = try await WorkHub(gh: gh).read(
+            repos: repos, since: day(1, 9), now: wednesday(9, 0), merges: []
+        ).get()
+        let asked = fake.commands.compactMap(\.input).map { String(decoding: $0, as: UTF8.self) }
+        expectEqual(asked.map { $0.contains("repo:example") }, [true, true])
+        #expect(asked.last?.contains("store repo:") == true)
+        #expect(work.prs.map(\.repo) == ["example/shop"] && work.missing == ["example/gone"])
+    }
+
     // Published after the merge and without it, as with a release from an older branch.
     @Test func aReleaseHasToHoldTheMerge() async throws {
         let (with, calls) = try await read(compare: "ahead")
         #expect(with.released["m"]?.state == .yes && with.released["m"]?.source == "release 2.0")
-        #expect(calls == ["repos/example/shop/compare/m...v2?per_page=1"])
-        #expect(try await read(compare: "diverged").0.released["m"]?.state == .no)
-        #expect(try await read(compare: "").0.released["m"]?.state == .unknown)
+        expectEqual(calls, ["repos/example/shop/compare/m...v2?per_page=1"])
+        try await expectEqual(read(compare: "diverged").0.released["m"]?.state, .no)
+        try await expectEqual(read(compare: "").0.released["m"]?.state, .unknown)
     }
 
     // A release of the API has the web's merges in its history and doesn't ship them.
@@ -187,13 +213,13 @@ struct HubWorkTests {
         let lines = ["v2.1", "2.1", "web-v2", "Web-v3.0", "@shop/api@1.2"].map {
             HubRelease(tag: $0, name: $0, at: day(1, 9)).line
         }
-        #expect(lines == ["", "", "web", "web", "@shop/api"])
+        expectEqual(lines, ["", "", "web", "web", "@shop/api"])
     }
 
     // No release since the merge is only a no where releases are still made.
     @Test func anOldReleaseIsNoNo() async throws {
         let recent = try await read(compare: "", published: "2026-11-01T18:00:00Z")
-        #expect(recent.0.released["m"]?.state == .no)
+        expectEqual(recent.0.released["m"]?.state, .no)
         let old = try await read(compare: "", published: "2026-06-02T18:00:00Z")
         #expect(old.0.released["m"]?.state == .unknown && old.1.isEmpty)
     }
@@ -218,9 +244,9 @@ struct BoardWorkTests {
                 + #""changedAt":"2026-11-17T16:10:00Z","blockedBy":null"#)
         let found = try #require(try check(json).get().first)
         #expect(found.why == "People start again, see" && found.blockedBy == nil)
-        #expect(found.criteria == WorkProgress(done: 2, total: 3, left: ["Try twice"]))
+        expectEqual(found.criteria, WorkProgress(done: 2, total: 3, left: ["Try twice"]))
         // Everything's done, so nothing is left, and that's certain.
-        #expect(found.milestone?.progress == WorkProgress(done: 7, total: 7, left: []))
+        expectEqual(found.milestone?.progress, WorkProgress(done: 7, total: 7, left: []))
     }
 
     // "Nothing left" would let a sentence say that it was the last piece.
@@ -235,13 +261,13 @@ struct BoardWorkTests {
         #","milestone":{"why":"No name"}"#,
     ])
     func anythingElseFails(_ more: String) {
-        #expect(check(ticket(more)) == .failure(.badResult))
+        expectEqual(check(ticket(more)), .failure(.badResult))
     }
 
     @Test func aFailureHasItsReason() {
-        #expect(check(#"{"version":1,"failure":"no-user"}"#) == .failure(.noUser))
-        #expect(
-            check(#"{"version":1,"failure":"source-unavailable"}"#)
-                == .failure(.sourceUnavailable(server: "board", status: nil)))
+        expectEqual(check(#"{"version":1,"failure":"no-user"}"#), .failure(.noUser))
+        expectEqual(
+            check(#"{"version":1,"failure":"source-unavailable"}"#),
+            .failure(.sourceUnavailable(server: "board", status: nil)))
     }
 }

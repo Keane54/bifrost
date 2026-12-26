@@ -35,17 +35,17 @@ struct SettingsFileTests {
         ]
         try JSONFile.write(try JSONFile.encode(stored), to: file)
         let settings = try load(file)
-        #expect(
-            settings.unknown.values == ["theme": "light", "future": ["list": [1, 2], "on": true]])
+        expectEqual(
+            settings.unknown.values, ["theme": "light", "future": ["list": [1, 2], "on": true]])
         var changed = settings
         changed.pollSeconds = 5
         try save(changed, file)
         let fields = try #require(try readValue(file)?.fields, "the saved file is an object")
-        #expect(fields["theme"] == "light")
-        #expect(fields["future"] == ["list": [1, 2], "on": true])
-        #expect(fields["terminalApp"] == "warp")
-        #expect(fields["pollSeconds"] == 5)
-        #expect(try load(file) == changed)
+        expectEqual(fields["theme"], "light")
+        expectEqual(fields["future"], ["list": [1, 2], "on": true])
+        expectEqual(fields["terminalApp"], "warp")
+        expectEqual(fields["pollSeconds"], 5)
+        try expectEqual(load(file), changed)
     }
 
     // keys and dailyUpdate stay raw until phases 3 and 5. The save writes them as they came.
@@ -59,23 +59,23 @@ struct SettingsFileTests {
         let stored: JSONValue = ["version": 1, "keys": keys, "dailyUpdate": daily]
         try JSONFile.write(try JSONFile.encode(stored), to: file)
         let settings = try load(file)
-        #expect(settings.keys == keys)
-        #expect(settings.dailyUpdate?.you == "me")
-        #expect(settings.dailyUpdate?.days == [1, 2])
+        expectEqual(settings.keys, keys)
+        expectEqual(settings.dailyUpdate?.you, "me")
+        expectEqual(settings.dailyUpdate?.days, [1, 2])
         var changed = settings
         changed.rowFlash = false
         try save(changed, file)
         let fields = try #require(try readValue(file)?.fields, "the saved file is an object")
-        #expect(fields["keys"] == keys)
+        expectEqual(fields["keys"], keys)
         let block = try #require(fields["dailyUpdate"]?.fields, "the saved block is an object")
-        #expect(block["you"] == "me")
-        #expect(block["days"] == [1, 2])
-        #expect(block["other"] == ["x": 1])
+        expectEqual(block["you"], "me")
+        expectEqual(block["days"], [1, 2])
+        expectEqual(block["other"], ["x": 1])
         // A file with no keys and no dailyUpdate gets none.
         try save(Settings(), file)
         let plain = try #require(try readValue(file)?.fields, "the saved file is an object")
         #expect(plain["keys"] == nil)
         #expect(plain["dailyUpdate"] == nil)
-        #expect(plain["version"] == 1)
+        expectEqual(plain["version"], 1)
     }
 }

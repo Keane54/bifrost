@@ -50,7 +50,8 @@ private final class TestScope {
         testHome: Bool = true, environment: [String: String]? = nil, visible: Bool = true,
         ptySpawner: any PTYSpawner = SystemPTYSpawner(),
         clock: any Clock<Duration> = ContinuousClock(), notifier: any Notifier = FakeNotifier(),
-        poller: AccountPoller? = nil
+        poller: AccountPoller? = nil, gh: FakeRunner? = nil,
+        releaseNotes: ReleaseNotesSource? = nil
     ) throws -> (services: AppServices, plan: StartPlan) {
         let identity = try development()
         let folders = DataFolders(identity: identity, home: fake.home)
@@ -63,8 +64,10 @@ private final class TestScope {
         // The fake speech engine, also with no test home: no test makes the real engine.
         let services = AppServices(
             plan: plan, home: fake.home, environment: environment ?? fake.environment,
-            runner: fake.runner, processes: processes, ptySpawner: ptySpawner, clock: clock,
-            speechEngine: { _ in FakeSpeechEngine() }, notifier: notifier, poller: poller)
+            runner: gh.map { RunnerWithGH(gh: $0, other: fake.runner) } ?? fake.runner,
+            processes: processes, ptySpawner: ptySpawner, clock: clock,
+            speechEngine: { _ in FakeSpeechEngine() }, notifier: notifier, poller: poller,
+            releaseNotes: releaseNotes)
         made.append(services)
         if visible { services.setWindowVisible(true) }
         return (services, plan)
@@ -102,6 +105,28 @@ private func withScope(_ body: (TestScope) async throws -> Void) async throws {
         throw error
     }
     await scope.finish()
+}
+
+// Gives gh to a fake, and every other program to the runner of the fake claude.
+private struct RunnerWithGH: CommandRunner {
+    let gh: FakeRunner
+    let other: any CommandRunner
+
+    func run(_ command: Command) async -> ExecResult {
+        await command.executable == "gh" ? gh.run(command) : other.run(command)
+    }
+}
+
+// GitHub's refusal of a request with no login, once the address has used up its hour.
+private final class RefusedReleases: ReleasesFetcher {
+    private let count = Mutex(0)
+
+    var asked: Int { count.withLock { $0 } }
+
+    func fetch() async -> Data? {
+        count.withLock { $0 += 1 }
+        return nil
+    }
 }
 
 // A Live details line of the mod for a session, sent now.
@@ -171,7 +196,7 @@ private func noClaude(_ fake: FakeClaude) -> [String: String] {
 private enum EffectCall: Equatable, Sendable {
     case loginItem(on: Bool)
     case app(SettingsEffect)
-    case marker(scale: Int)
+    case marker(updates: Bool)
 }
 
 // A login item that changes no real login item. With a failure, each change fails. A test sets
@@ -206,14 +231,18 @@ struct AppServicesTests {
         try await withScope { scope in
             let fake = scope.fake
             let (services, _) = try scope.services()
-            #expect(services.sessions.status == .starting)
+            expectEqual(services.sessions.status, .starting)
             await services.start()
             await waitUntil { services.sessions.rows.count == 2 }
-            #expect(services.sessions.status == .ready)
-            #expect(
-                services.sessions.rows.map(\.sessionId).sorted() == [
+            expectEqual(services.sessions.status, .ready)
+            expectEqual(
+                services.sessions.rows.map(\.sessionId).sorted(),
+                [
                     FakeClaude.alpha.sessionId, FakeClaude.beta.sessionId,
                 ])
+            // With a test home claude gets the env of the app, without a word of Claude Code's.
+            let env = try #require(fake.lastClaudeEnvironment())
+            #expect(env["BIFROST_APP_ONLY"] == "1" && env["CLAUDE_CODE_APP_ONLY"] == nil)
             #expect(fake.runner.refused.isEmpty)
         }
     }
@@ -264,36 +293,71 @@ struct AppServicesTests {
                 return String(decoding: data, as: UTF8.self).contains(FakeClaude.alpha.sessionId)
             }
             #expect(saved)
-            #expect(mode(path) == 0o600)
+            expectEqual(mode(path), 0o600)
         }
     }
 
     // With no test home, claude comes from the fake login shell, and each claude
     // run gets the child env of the env of that shell: the PATH that only the fake login shell
-    // gives, and no variable of a Claude Code session. No variable of the app env goes to claude.
+    // gives and the user's own settings of Claude Code, and no variable of a Claude Code session.
+    // No variable of the app env goes to claude.
     @Test func aClaudeRunGetsTheChildEnvironment() async throws {
         try await withScope { scope in
             let fake = scope.fake
-            #expect(fake.environment["CLAUDECODE"] == "1")
+            expectEqual(fake.environment["CLAUDECODE"], "1")
             let (services, plan) = try scope.services(testHome: false)
-            #expect(plan.claude == .loginShell)
+            expectEqual(plan.claude, .loginShell)
             await services.start()
             await waitUntil { services.sessions.rows.count == 2 }
             let env = try #require(fake.lastClaudeEnvironment())
-            #expect(env["PATH"] == fake.loginPath)
-            #expect(env["BIFROST_FAKE_LOGIN"] == "1")
+            expectEqual(env["PATH"], fake.loginPath)
+            expectEqual(env["BIFROST_FAKE_LOGIN"], "1")
             #expect(env["CLAUDECODE"] == nil)
             #expect(env["CLAUDE_CODE_ENTRYPOINT"] == nil)
+            expectEqual(env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"], "1")
             #expect(env["BIFROST_APP_ONLY"] == nil)
             // gh gets the env of the claude runs, with the folder of its caller.
             let folder = URL(filePath: "/nonexistent-bifrost-test/gh", directoryHint: .isDirectory)
             let gh = try #require(services.gh(in: folder))
-            #expect(gh.environment["PATH"] == fake.loginPath)
-            #expect(gh.environment["GH_PROMPT_DISABLED"] == "1")
-            #expect(gh.folder == folder)
+            expectEqual(gh.environment["PATH"], fake.loginPath)
+            expectEqual(gh.environment["GH_PROMPT_DISABLED"], "1")
+            expectEqual(gh.folder, folder)
             // The fake has no plugin list and the home has no mod, so the server does not listen.
             #expect(services.liveServer?.state.listening != true)
             #expect(fake.runner.refused.isEmpty)
+        }
+    }
+
+    // What's new asks for the notes before the start has found claude, and gh is only known after
+    // that. So the read through gh waits for it, or it'd miss gh at every start.
+    @Test func refusedReleaseNotesComeThroughGHOnceTheStartFoundIt() async throws {
+        let page = try #require(URL(string: "https://github.com/example/bifrost/releases"))
+        let answer = """
+            [{"tag_name":"v1.1.0","published_at":"2026-11-10T09:00:00Z","draft":false,\
+            "prerelease":false,"body":"New.","html_url":"\(page.absoluteString)/tag/v1.1.0"}]
+            """
+        try await withScope { scope in
+            let gh = FakeRunner { _ in ExecResult(.exited(0), stdout: answer) }
+            let refused = RefusedReleases()
+            let source = ReleaseNotesSource(
+                fetcher: refused, releasesPage: page, clock: ManualClock())
+            try scope.fake.holdTheLoginShell()
+            let (services, _) = try scope.services(testHome: false, gh: gh, releaseNotes: source)
+            let start = Task { await services.start() }
+            await waitUntil { scope.fake.loginShellWaits }
+            let list = Task { await source.list() }
+            await waitUntil { refused.asked == 1 }
+            try scope.fake.releaseTheLoginShell()
+            await start.value
+            await expectEqual(list.value?.map(\.version.description), ["1.1.0"])
+            let read = try #require(gh.commands.first)
+            expectEqual(
+                read.arguments,
+                [
+                    "api", "--hostname", "github.com",
+                    "repos/example/bifrost/releases?per_page=10",
+                ])
+            expectEqual(read.directory, services.supportFolder.path(percentEncoded: false))
         }
     }
 
@@ -316,7 +380,7 @@ struct AppServicesTests {
             let live = try #require(runs.firstIndex(of: "plugin list --json"))
             let skills = try #require(runs.firstIndex(of: "plugin marketplace list --json"))
             #expect(live < skills)
-            #expect(seen.values.first.map { $0 == (false, false) } == true)
+            expectEqual(seen.values.first.map { $0 == (false, false) }, true)
             #expect(seen.values.allSatisfy { $0.0 == $0.1 })
         }
     }
@@ -331,7 +395,7 @@ struct AppServicesTests {
             environment["PATH"] = "\(fake.folder.appending("home")):/usr/bin:/bin"
             let (services, _) = try scope.services(environment: environment)
             await services.start()
-            #expect(services.sessions.status == .claudeNotFound)
+            expectEqual(services.sessions.status, .claudeNotFound)
             #expect(services.registry == nil)
             #expect(services.actions == nil)
             #expect(services.ptys == nil)
@@ -341,7 +405,7 @@ struct AppServicesTests {
             #expect(services.liveSources == nil)
             #expect(services.gh(in: URL(filePath: "/nonexistent-bifrost-test/gh")) == nil)
             // The start ended with no registry, so no later poll can change the list.
-            #expect(services.sessions.status == .claudeNotFound)
+            expectEqual(services.sessions.status, .claudeNotFound)
             #expect(!services.sessions.loaded)
             #expect(fake.lastClaudeEnvironment() == nil)
             #expect(fake.runner.refused.isEmpty)
@@ -363,14 +427,14 @@ struct AppServicesTests {
                 at: manifest, withIntermediateDirectories: true)
             try Data("{}".utf8).write(to: manifest.appending(path: "plugin.json"))
             let socket = services.sharedState.liveSocket.path(percentEncoded: false)
-            #expect(socket == fake.home.path + "/.bifrost/live.sock")
+            expectEqual(socket, fake.home.path + "/.bifrost/live.sock")
             await services.start()
             await waitUntil { services.liveServer?.state == LiveServerState(listening: true) }
-            #expect(services.liveServer?.state == LiveServerState(listening: true))
+            expectEqual(services.liveServer?.state, LiveServerState(listening: true))
             #expect(fake.runs().contains("plugin list --json"))
             await waitUntil { services.sessions.rows.count == 2 }
             let alpha = FakeClaude.alpha.sessionId
-            #expect(services.sessions.rows.first { $0.sessionId == alpha }?.live == false)
+            expectEqual(services.sessions.rows.first { $0.sessionId == alpha }?.live, false)
             let answer = Task { try await post(socket, liveLine(alpha)) }
             let server = try #require(services.liveServer)
             await waitUntil { server.batchCount == 1 }
@@ -391,7 +455,7 @@ struct AppServicesTests {
             await services.start()
             let copy = plan.registryFile.path + ".unreadable"
             await waitUntil { FileManager.default.fileExists(atPath: copy) }
-            #expect(FileManager.default.contents(atPath: copy) == Data("not json".utf8))
+            expectEqual(FileManager.default.contents(atPath: copy), Data("not json".utf8))
         }
     }
 
@@ -411,6 +475,24 @@ struct AppServicesTests {
         }
     }
 
+    // Claude Code keeps its transcripts, its settings and .claude.json in the folder that
+    // CLAUDE_CONFIG_DIR of its own environment names, and a test home ignores the variable.
+    @Test func anotherConfigFolderOfClaudeIsRead() async throws {
+        try await withScope { scope in
+            var environment = scope.fake.environment
+            environment["SHELL"] = "/nonexistent-bifrost-test/shell"
+            environment["CLAUDE_CONFIG_DIR"] = "/nonexistent-bifrost-test/config"
+            let (services, plan) = try scope.services(testHome: false, environment: environment)
+            expectEqual(
+                services.claudeFiles, ClaudeFiles(home: plan.sharedHome, environment: [:]))
+            await services.start()
+            expectEqual(
+                services.claudeFiles.projects.path, "/nonexistent-bifrost-test/config/projects")
+            expectEqual(
+                services.claudeFiles.jsonFolder.path, "/nonexistent-bifrost-test/config")
+        }
+    }
+
     // A stop while the login shells run. The shells end after the stop, and nothing more starts.
     @Test func aStopDuringTheClaudeLookupStartsNothing() async throws {
         try await withScope { scope in
@@ -424,7 +506,7 @@ struct AppServicesTests {
             await start.value
             #expect(services.registry == nil)
             #expect(services.liveServer == nil)
-            #expect(services.sessions.status == .starting)
+            expectEqual(services.sessions.status, .starting)
             // The start ended with no registry, so no later claude run can come.
             #expect(fake.runs().isEmpty)
         }
@@ -463,7 +545,7 @@ struct AppServicesTests {
             #expect(!FileManager.default.fileExists(atPath: socket))
             // The start ended with no registry, so no later claude run can come.
             #expect(services.registry == nil)
-            #expect(services.sessions.status == .starting)
+            expectEqual(services.sessions.status, .starting)
             #expect(fake.runs().isEmpty)
         }
     }
@@ -477,8 +559,8 @@ struct AppServicesTests {
             await services.start()
             let registry = try #require(services.registry)
             let settings = try #require(services.settings)
-            #expect(registry.escalation == .seconds(600))
-            #expect(registry.activeInterval == .seconds(2))
+            expectEqual(registry.escalation, .seconds(600))
+            expectEqual(registry.activeInterval, .seconds(2))
             try await settings.edit {
                 $0.escalationMinutes = 3
                 $0.pollSeconds = 5
@@ -491,8 +573,8 @@ struct AppServicesTests {
             let app = scope.observe(Observations { settings.settings.terminalApp })
             try await settings.edit { $0.terminalApp = .warp }
             await waitUntil { app.values.last == .warp }
-            #expect(registry.escalation == .seconds(180))
-            #expect(registry.activeInterval == .seconds(5))
+            expectEqual(registry.escalation, .seconds(180))
+            expectEqual(registry.activeInterval, .seconds(5))
             services.stop()
             // An observer of the settings that the test makes is the marker: it sees the change,
             // and the stopped services do not.
@@ -502,8 +584,8 @@ struct AppServicesTests {
                 $0.pollSeconds = 1
             }
             await waitUntil { seen.values.last == 4 }
-            #expect(registry.escalation == .seconds(180))
-            #expect(registry.activeInterval == .seconds(5))
+            expectEqual(registry.escalation, .seconds(180))
+            expectEqual(registry.activeInterval, .seconds(5))
         }
     }
 
@@ -529,11 +611,11 @@ struct AppServicesTests {
             clock.advance(by: .seconds(5))
             // The tick loop woke and sleeps again. No other loop was due.
             await waitUntil { services.sleepersOfTheRegistry(clock) == 4 }
-            #expect(lists().count == 2)
-            #expect(services.sessions.rows.count == 2)
+            expectEqual(lists().count, 2)
+            expectEqual(services.sessions.rows.count, 2)
             services.setWindowVisible(true)
             await waitUntil { services.sessions.rows.count == 3 }
-            #expect(lists().count == 3)
+            expectEqual(lists().count, 3)
         }
     }
 
@@ -554,7 +636,7 @@ struct AppServicesTests {
                 })
             await waitUntil { !lists.values.isEmpty }
             let first = try #require(lists.values.first)
-            #expect(first.ids == [])
+            expectEqual(first.ids, [])
             #expect(!first.loaded)
             #expect(!first.ptys)
             await services.start()
@@ -592,7 +674,7 @@ struct AppServicesTests {
             await services.start()
             let parts = try #require(services.reviews)
             #expect(await waitUntil { parts.watcher != nil && !base.commands.isEmpty })
-            #expect(services.settings?.settings.reviewsWatch == true)
+            expectEqual(services.settings?.settings.reviewsWatch, true)
             #expect(services.registry == nil && services.ptys == nil && services.actions == nil)
             #expect(services.liveControl == nil && services.skillsControl == nil)
             #expect(parts.rounds == nil && parts.setup == nil && parts.reader != nil)
@@ -606,7 +688,7 @@ struct AppServicesTests {
                 branch: try #require(BranchName("main")))
             let repo = try #require(RepoName("Owner-A/Repo-A"))
             #expect(await !git.run(.push(push), in: .clone(repo)).succeeded)
-            let text = "\(ReadOnlyRunner.refusal) It didn't run git."
+            let text = "\(GitHubError.readOnlyRefusal) It didn't run git."
             #expect(
                 await waitUntil { services.eventLog.entries.contains { $0.record?.text == text } })
         }
@@ -629,7 +711,7 @@ struct AppServicesTests {
                     clock.advance(by: EventBatcher.gap)
                     return row()?.run?.count == 2
                 })
-            #expect(row()?.severity == .warning)
+            expectEqual(row()?.severity, .warning)
             services.health.record(.poll(.accountUsage, .ok))
             #expect(
                 await waitUntil {
@@ -679,7 +761,7 @@ struct AppServicesTests {
             let ptys = try #require(services.ptys)
             let view = PTYView.chat(try #require(SessionID(FakeClaude.alpha.sessionId)))
             let opened = try await ptys.open(
-                .test(view, shortId: "5a0e0001", directory: fake.home.path),
+                .test(view, shortId: "5a0e0001"),
                 size: TerminalSize(cols: 80, rows: 24))
             let attach = try #require(opened)
             let pid = attach.pid
@@ -696,10 +778,10 @@ struct AppServicesTests {
             services.stop()
             #expect(ptys.attach(view) == nil)
             #expect(!attach.isOpen)
-            #expect(spawner.log.kills == [.init(pid, SIGHUP)])
+            expectEqual(spawner.log.kills, [.init(pid, SIGHUP)])
             await waitUntil { spawner.children.allSatisfy(\.reaped) }
             let hups = (try? String(contentsOfFile: fake.attachHupFile, encoding: .utf8)) ?? ""
-            #expect(hups == "hup\n")
+            expectEqual(hups, "hup\n")
         }
     }
 
@@ -715,10 +797,10 @@ struct AppServicesTests {
             await waitUntil { engine.microphoneOpen }
             services.stop()
             #expect(!engine.microphoneOpen)
-            #expect(engine.microphoneOpens == 1)
-            #expect(engine.microphoneCloses == 1)
-            #expect(engine.releases == 1)
-            #expect(engine.overlaps == 0)
+            expectEqual(engine.microphoneOpens, 1)
+            expectEqual(engine.microphoneCloses, 1)
+            expectEqual(engine.releases, 1)
+            expectEqual(engine.overlaps, 0)
         }
     }
 
@@ -736,7 +818,7 @@ struct AppServicesTests {
             } catch {
                 refusal = error
             }
-            #expect(refusal == .cancelled)
+            expectEqual(refusal, .cancelled)
             #expect(!scope.fake.runs().contains { $0.hasPrefix("stop") })
         }
     }
@@ -756,9 +838,9 @@ struct AppServicesTests {
     }
 
     // A change runs its effects in the order of SettingsEffects: the services change the login
-    // item, and the app target gets the menu, the zoom and the updates. The account usage goes to
-    // the poller of the services (none here), and the registry follows the escalation time, so
-    // these give the app target nothing.
+    // item, and the app target gets the menu and the updates. The account usage goes to the poller
+    // of the services (none here), and the registry follows the escalation time, so these give the
+    // app target nothing.
     @Test func aChangeRunsItsEffectsInOrder() async throws {
         try await withScope { scope in
             let (services, _) = try scope.services(environment: noClaude(scope.fake))
@@ -770,22 +852,20 @@ struct AppServicesTests {
                 $0.escalationMinutes = 3
                 $0.accountUsage = true
                 $0.autoUpdate = false
-                $0.interfaceScale = 120
                 $0.keys = ["close-panel:mod": "Mod+Shift+W"]
                 $0.startAtLogin = true
             }
             await waitUntil {
                 calls.values == [
-                    .loginItem(on: true), .app(.menu), .app(.zoom(scale: 120)),
-                    .app(.updates(on: false)),
+                    .loginItem(on: true), .app(.menu), .app(.updates(on: false)),
                 ]
             }
             #expect(loginItem.isOn)
         }
     }
 
-    // The open of the settings and a change with no effect run nothing. A zoom after them is the
-    // first call.
+    // The open of the settings and a change with no effect run nothing. Updates off after them is
+    // the first call.
     @Test func aChangeWithNoEffectRunsNothing() async throws {
         try await withScope { scope in
             let (services, _) = try scope.services(environment: noClaude(scope.fake))
@@ -794,13 +874,13 @@ struct AppServicesTests {
             await services.start(loginItem: loginItem, effects: { calls.record(.app($0)) })
             let settings = try #require(services.settings)
             try await settings.edit { $0.terminalApp = .warp }
-            try await settings.edit { $0.interfaceScale = 120 }
+            try await settings.edit { $0.autoUpdate = false }
             await waitUntil { !calls.values.isEmpty }
-            #expect(calls.values == [.app(.zoom(scale: 120))])
+            expectEqual(calls.values, [.app(.updates(on: false))])
         }
     }
 
-    // After the stop, a change runs no effect. Before the stop, a zoom runs. After it, an
+    // After the stop, a change runs no effect. Before the stop, one runs. After it, an
     // observer of the settings that the test makes records a marker in the same stream: it sees
     // the change, and the stopped services do not.
     @Test func noEffectRunsAfterTheStop() async throws {
@@ -809,21 +889,20 @@ struct AppServicesTests {
             let calls = Recorder<EffectCall>()
             await services.start(effects: { calls.record(.app($0)) })
             let settings = try #require(services.settings)
-            try await settings.edit { $0.interfaceScale = 120 }
-            await waitUntil { calls.values == [.app(.zoom(scale: 120))] }
+            try await settings.edit { $0.autoUpdate = false }
+            await waitUntil { calls.values == [.app(.updates(on: false))] }
             services.stop()
-            let changes = Observations { settings.settings.interfaceScale }
+            let changes = Observations { settings.settings.autoUpdate }
             let markers = Task {
-                for await scale in changes { calls.record(.marker(scale: scale)) }
+                for await isOn in changes { calls.record(.marker(updates: isOn)) }
             }
             defer { markers.cancel() }
-            await waitUntil { calls.values.last == .marker(scale: 120) }
-            try await settings.edit { $0.interfaceScale = 140 }
-            await waitUntil { calls.values.last == .marker(scale: 140) }
-            #expect(
-                calls.values == [
-                    .app(.zoom(scale: 120)), .marker(scale: 120), .marker(scale: 140),
-                ])
+            await waitUntil { calls.values.last == .marker(updates: false) }
+            try await settings.edit { $0.autoUpdate = true }
+            await waitUntil { calls.values.last == .marker(updates: true) }
+            expectEqual(
+                calls.values,
+                [.app(.updates(on: false)), .marker(updates: false), .marker(updates: true)])
         }
     }
 
@@ -841,14 +920,14 @@ struct AppServicesTests {
             try await settings.edit {
                 $0.startAtLogin = true
                 $0.keys = ["close-panel:mod": "Mod+Shift+W"]
-                $0.interfaceScale = 120
+                $0.autoUpdate = false
             }
             await waitUntil {
-                calls.values == [.loginItem(on: true), .app(.menu), .app(.zoom(scale: 120))]
+                calls.values == [.loginItem(on: true), .app(.menu), .app(.updates(on: false))]
             }
             #expect(!loginItem.isOn)
             #expect(settings.settings.startAtLogin)
-            #expect(services.loginItemProblem == .needsApproval)
+            expectEqual(services.loginItemProblem, .needsApproval)
             // A good change clears the problem.
             loginItem.failure = nil
             try await settings.edit { $0.startAtLogin = false }
@@ -873,11 +952,11 @@ struct AppServicesTests {
             try await settings.edit { $0.startAtLogin = true }
             await waitUntil { services.loginItemProblem == .needsApproval }
             services.readLoginItemAgain()
-            #expect(services.loginItemProblem == .needsApproval)
+            expectEqual(services.loginItemProblem, .needsApproval)
             loginItem.isOn = true
             services.readLoginItemAgain()
             #expect(services.loginItemProblem == nil)
-            #expect(calls.values == [.loginItem(on: true)])
+            expectEqual(calls.values, [.loginItem(on: true)])
         }
     }
 
@@ -893,12 +972,12 @@ struct AppServicesTests {
             let loginItem = FakeLoginItem(isOn: realOn, calls: calls)
             await services.start(loginItem: loginItem, effects: { calls.record(.app($0)) })
             let settings = try #require(services.settings)
-            #expect(settings.settings.startAtLogin == realOn)
-            #expect(try savedStartAtLogin(plan.settingsFile) == realOn)
-            // A zoom is the marker: no call of the login item came before it.
-            try await settings.edit { $0.interfaceScale = 120 }
+            expectEqual(settings.settings.startAtLogin, realOn)
+            try expectEqual(savedStartAtLogin(plan.settingsFile), realOn)
+            // Updates off is the marker: no call of the login item came before it.
+            try await settings.edit { $0.autoUpdate = false }
             await waitUntil { !calls.values.isEmpty }
-            #expect(calls.values == [.app(.zoom(scale: 120))])
+            expectEqual(calls.values, [.app(.updates(on: false))])
         }
     }
 
@@ -912,10 +991,10 @@ struct AppServicesTests {
             let settings = try #require(services.settings)
             try await settings.edit { $0.startAtLogin = true }
             #expect(try savedStartAtLogin(plan.settingsFile))
-            // A zoom is the marker: no call came before it.
-            try await settings.edit { $0.interfaceScale = 120 }
+            // Updates off is the marker: no call came before it.
+            try await settings.edit { $0.autoUpdate = false }
             await waitUntil { !calls.values.isEmpty }
-            #expect(calls.values == [.app(.zoom(scale: 120))])
+            expectEqual(calls.values, [.app(.updates(on: false))])
         }
     }
 
@@ -946,9 +1025,9 @@ struct AppServicesTests {
             clock.advance(by: .milliseconds(50))
             #expect(try await answer.value.hasPrefix("HTTP/1.1 204 "))
             await waitUntil { services.eventLog.entries.count > start }
-            #expect(
-                services.eventLog.entries.dropFirst(start).map(\.kind)
-                    == [.event(sessionId: alpha, name: .userPromptSubmit, tool: nil)])
+            expectEqual(
+                services.eventLog.entries.dropFirst(start).map(\.kind),
+                [.event(sessionId: alpha, name: .userPromptSubmit, tool: nil)])
         }
     }
 
@@ -969,11 +1048,11 @@ struct AppServicesTests {
             registry.pushLive(usageLine(FakeClaude.alpha.sessionId, percent: 92))
             await waitUntil { notifier.shown.count == 1 }
             let note = try #require(notifier.shown.first)
-            #expect(note.source == .usageLimit)
+            expectEqual(note.source, .usageLimit)
             let start = try await services.endTheStartOfTheLog(clock)
             #expect(note.title.contains("5-hour") && note.title.hasSuffix(" at 92%"))
             notifier.click(0)
-            #expect(clicks == 1)
+            expectEqual(clicks, 1)
             notifier.refuse(0)
             notifier.refuse(0)
             services.notificationRefused()
@@ -982,9 +1061,9 @@ struct AppServicesTests {
             let gap = services.eventLog.batchTimer
             clock.advance(by: EventBatcher.gap)
             await gap?.value
-            #expect(
-                services.eventLog.entries.dropFirst(start).map(\.record)
-                    == [EventLog.notificationRefused])
+            expectEqual(
+                services.eventLog.entries.dropFirst(start).map(\.record),
+                [EventLog.notificationRefused])
         }
     }
 
@@ -1012,9 +1091,9 @@ struct AppServicesTests {
             #expect(notifier.shown.isEmpty)
             window.focused = false
             watcher.notify(.newRequest(pr))
-            #expect(notifier.shown.map(\.source) == [.reviews])
+            expectEqual(notifier.shown.map(\.source), [.reviews])
             notifier.click(0)
-            #expect(window.clicks == 1)
+            expectEqual(window.clicks, 1)
             notifier.refuse(0)
             // The first poll fails here, as there's no gh, and its record can come before this one
             // and hold it back until the gap ends.
@@ -1023,7 +1102,7 @@ struct AppServicesTests {
                 clock.advance(by: EventBatcher.gap)
                 return services.eventLog.entries.contains { $0.record == refused }
             }
-            #expect(services.eventLog.entries.count { $0.record == refused } == 1)
+            expectEqual(services.eventLog.entries.count { $0.record == refused }, 1)
             await services.reviews?.closeForQuit().value
         }
     }
@@ -1046,7 +1125,7 @@ struct AppServicesTests {
             try await settings.edit { $0.accountUsage = false }
             await waitUntil { poller.lastResult == nil }
             #expect(poller.timerTask == nil)
-            #expect(fetcher.fetches == 0)
+            expectEqual(fetcher.fetches, 0)
         }
     }
 
@@ -1114,10 +1193,10 @@ private final class WindowHooks {
     settings.escalationMinutes = 3
     settings.pollSeconds = 5
     let values = registryValues(settings)
-    #expect(values.escalation == .seconds(180))
+    expectEqual(values.escalation, .seconds(180))
     var timing = RegistryTiming()
     timing.active = .seconds(5)
-    #expect(values.timing == timing)
+    expectEqual(values.timing, timing)
 }
 
 // The shared state comes from the shared home of the plan, also when the home of the services
@@ -1133,7 +1212,7 @@ private final class WindowHooks {
     let services = AppServices(
         plan: plan, home: otherHome, environment: [:], processes: FakeProcessInspector(),
         speechEngine: { _ in FakeSpeechEngine() }, now: { Date(timeIntervalSince1970: 0) })
-    #expect(plan.sharedHome.path == planHome.path)
-    #expect(services.sharedState == SharedClaudeState(home: plan.sharedHome))
-    #expect(services.sharedState.bifrostHome.path == "/tmp/bifrost-plan-home/.bifrost")
+    expectEqual(plan.sharedHome.path, planHome.path)
+    expectEqual(services.sharedState, SharedClaudeState(home: plan.sharedHome))
+    expectEqual(services.sharedState.modFolder.path, "/tmp/bifrost-plan-home/.bifrost/mod")
 }

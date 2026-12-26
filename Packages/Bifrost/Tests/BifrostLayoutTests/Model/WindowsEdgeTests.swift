@@ -21,17 +21,16 @@ struct IdEdgeTests {
             ("overview-settings:99", .overviewSettings(99)), ("settings", .settings),
             ("watchlist", .watchlist), ("selected-item", .selectedItem), ("event-log", .eventLog),
             ("usage-hud", .usageHud), ("service-status", .serviceStatus), ("reviews", .reviews),
-            ("performance", .performance), ("trust", .trust), ("answer", .answer),
-            ("daily-update", .dailyUpdate),
+            ("performance", .performance), ("trust", .trust), ("daily-update", .dailyUpdate),
             ("heimdall", .heimdall), ("chat:\(session)", .chat(sessionID)),
             ("show-info:\(session)", .showInfo(sessionID)),
             ("module:acme-tool:main-panel", .module(id: "acme-tool", panel: "main-panel")),
             ("module:ab:p", .module(id: "ab", panel: "p")),
         ])
     func roundTrip(text: String, id: PanelID) {
-        #expect(PanelID(text) == id)
-        #expect(id.text == text)
-        #expect(id.description == text)
+        expectEqual(PanelID(text), id)
+        expectEqual(id.text, text)
+        expectEqual(id.description, text)
     }
 
     @Test(
@@ -41,24 +40,23 @@ struct IdEdgeTests {
             ("settings", .settings), ("watchlist", .watchlist), ("selected-item", .selectedItem),
             ("event-log", .eventLog), ("usage-hud", .usageHud),
             ("service-status", .serviceStatus), ("reviews", .reviews),
-            ("performance", .performance), ("trust", .trust), ("answer", .answer),
-            ("daily-update", .dailyUpdate),
+            ("performance", .performance), ("trust", .trust), ("daily-update", .dailyUpdate),
             ("heimdall", .heimdall), ("chat:\(session)", .chat),
             ("show-info:\(session)", .showInfo), ("module:ab:p", .module),
         ])
     func kindOfEachID(text: String, kind: PanelKind) {
-        #expect(PanelID(text)?.kind == kind)
-        #expect(PanelID(text)?.text.hasPrefix(kind.rawValue) == true)
+        expectEqual(PanelID(text)?.kind, kind)
+        expectEqual(PanelID(text)?.text.hasPrefix(kind.rawValue), true)
     }
 
     // The words "chat" and "show-info" and the session ID can have upper-case letters. The panel
     // holds the session ID in lower case, so the two forms of one ID are one panel.
     @Test func anUpperCaseSessionIDGivesTheLowerCasePanel() {
         let upper = session.uppercased()
-        #expect(PanelID("CHAT:\(upper)") == .chat(sessionID))
-        #expect(PanelID("Chat:\(upper)")?.text == "chat:\(session)")
-        #expect(PanelID("SHOW-INFO:\(upper)") == .showInfo(sessionID))
-        #expect(Set([PanelID("chat:\(upper)"), PanelID("chat:\(session)")]).count == 1)
+        expectEqual(PanelID("CHAT:\(upper)"), .chat(sessionID))
+        expectEqual(PanelID("Chat:\(upper)")?.text, "chat:\(session)")
+        expectEqual(PanelID("SHOW-INFO:\(upper)"), .showInfo(sessionID))
+        expectEqual(Set([PanelID("chat:\(upper)"), PanelID("chat:\(session)")]).count, 1)
     }
 
     @Test(
@@ -80,8 +78,8 @@ struct IdEdgeTests {
     @Test("a panel ID decodes from a JSON text and encodes as that text")
     func panelCodable() throws {
         let id = try JSONDecoder().decode(PanelID.self, from: Data(#""overview:3""#.utf8))
-        #expect(id == .overview(3))
-        #expect(String(decoding: try JSONEncoder().encode(id), as: UTF8.self) == #""overview:3""#)
+        expectEqual(id, .overview(3))
+        expectEqual(String(decoding: try JSONEncoder().encode(id), as: UTF8.self), #""overview:3""#)
     }
 
     @Test(
@@ -97,7 +95,7 @@ struct IdEdgeTests {
 
     // The order of panel IDs is the order of their texts.
     @Test func panelIDsSortByTheirText() {
-        let ids: [PanelID] = [.settings, .overview(12), .chat(sessionID), .overview(2), .answer]
+        let ids: [PanelID] = [.settings, .overview(12), .chat(sessionID), .overview(2), .trust]
         #expect(ids.sorted().map(\.text) == ids.map(\.text).sorted())
     }
 
@@ -122,7 +120,7 @@ struct IdEdgeTests {
     @Test(
         "each kind has its default frame size",
         arguments: [
-            (PanelKind.answer, 780.0, 560.0), (.chat, 720, 480), (.dailyUpdate, 560, 520),
+            (PanelKind.chat, 720.0, 480.0), (.dailyUpdate, 560, 520),
             (.eventLog, 640, 360), (.heimdall, 520, 520), (.module, 560, 420),
             (.overview, 760, 360), (.overviewSettings, 360, 420), (.performance, 520, 460),
             (.reviews, 480, 420), (.selectedItem, 360, 300),
@@ -131,7 +129,7 @@ struct IdEdgeTests {
         ])
     func defaultSize(kind: PanelKind, w: Double, h: Double) {
         #expect(kind.defaultSize == LayoutSize(w: w, h: h))
-        #expect(PanelKind.allCases.count == 17)
+        #expect(PanelKind.allCases.count == 16)
     }
 }
 

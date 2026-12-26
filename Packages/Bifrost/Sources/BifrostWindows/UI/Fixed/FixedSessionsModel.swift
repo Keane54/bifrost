@@ -1,6 +1,7 @@
 import AppKit
 import BifrostLook
 import BifrostSessions
+import Foundation
 import Observation
 
 // One line of the sessions column: a session's row, or a New session start that isn't listed yet.
@@ -15,8 +16,8 @@ package struct FixedSessionLine: Equatable, Identifiable {
     package var app: String?
 }
 
-// The state of the Fixed layout's sessions column (docs/specs/2026-11-20-fixed-layout.md): New
-// session at the top, the sessions in their groups, then the runner's notice and error and the
+// The state of the Fixed layout's sessions column (docs/behaviour/windows.md, "The fixed layout"):
+// New session at the top, the sessions in their groups, then the runner's notice and error and the
 // Settings button with the side bar's dot at the bottom.
 //
 // The runner, the Bifrost menu and the dot come as closures since the shell has them only after
@@ -36,13 +37,14 @@ package final class FixedSessionsModel {
     @ObservationIgnored private let menu: @MainActor () -> BifrostMenu?
     @ObservationIgnored private let dot: @MainActor () -> SideBarDot?
     @ObservationIgnored private let settings: @MainActor () -> Void
+    @ObservationIgnored private let now: () -> Date
 
     package init(
         fixed: FixedLayoutModel, list: SessionListModel, selection: SelectionModel,
         runner: @escaping @MainActor () -> ActionRunner?, look: PanelLook,
         menu: @escaping @MainActor () -> BifrostMenu?,
         settingsDot: @escaping @MainActor () -> SideBarDot?,
-        openSettings: @escaping @MainActor () -> Void
+        openSettings: @escaping @MainActor () -> Void, now: @escaping () -> Date = { Date() }
     ) {
         self.fixed = fixed
         self.list = list
@@ -52,6 +54,7 @@ package final class FixedSessionsModel {
         self.menu = menu
         dot = settingsDot
         settings = openSettings
+        self.now = now
     }
 
     var style: PanelStyle { PanelStyle(look: look) }
@@ -59,7 +62,7 @@ package final class FixedSessionsModel {
     // The groups in their order, each with the rows of the list and, in Working, the starts that
     // the list doesn't have yet.
     package var groups: [FixedSessionGroup] {
-        FixedSessionGroups.groups(list.rows, starting: runner()?.starting ?? [])
+        FixedSessionGroups.groups(list.rows, starting: runner()?.starter.starting ?? [])
     }
 
     // "No sessions yet." shows only once the list has loaded with nothing in it, so a start doesn't
@@ -92,16 +95,16 @@ package final class FixedSessionsModel {
         line.sessionId != nil && line.sessionId == selectedId
     }
 
-    // The dot takes the colour of the state label, so it matches the Overview. A start shows the
-    // Overview's Starting text in the dim colour, or its Trust needed text in the colour of a
-    // session that needs you.
+    // A start shows the Overview's Starting text in the dim colour, or its Requires trust text in
+    // the colour of a session that needs you.
     package func line(_ item: FixedItem) -> FixedSessionLine {
         switch item {
         case .row(let row):
             let app = row.kind == .external ? row.terminalApp : nil
             return FixedSessionLine(
                 id: row.sessionId, sessionId: row.sessionId, name: row.name,
-                subtitle: FixedSessionGroups.subtitle(row), dot: Self.dot(row),
+                subtitle: FixedSessionGroups.subtitle(row, now: now().millisecondsSince1970),
+                dot: Self.dot(row),
                 app: app?.isEmpty == false ? app : nil)
         case .starting(let start):
             return FixedSessionLine(
@@ -111,9 +114,17 @@ package final class FixedSessionsModel {
         }
     }
 
-    // The colour of a session's state dot, here and in the chat header.
+    // The colour of a session's state dot, here and in the chat header. It's that of its state in
+    // the Overview, but one that asks is red before its box is there too, one that ended in the
+    // middle of a turn is as red as any error, and one that waits for its agents still works.
     package static func dot(_ row: SessionRow) -> TokenColour {
-        CellContent("", .tone(OverviewFormat.stateTone(row))).textColour(parked: false)
+        let tone: Tone =
+            switch row.activity.state {
+            case .question, .approval, .error: .red
+            case .waitingForAgents: .active
+            default: OverviewFormat.stateTone(row)
+            }
+        return CellContent("", .tone(tone)).textColour(parked: false)
     }
 
     // MARK: - New session
@@ -139,11 +150,11 @@ package final class FixedSessionsModel {
 
     // MARK: - The bottom
 
-    package var notice: String? { runner()?.notice }
-    package var error: String? { runner()?.error }
+    package var notice: String? { runner()?.messages.notice }
+    package var error: String? { runner()?.messages.error }
 
     package func closeError() {
-        runner()?.closeError()
+        runner()?.messages.closeError()
     }
 
     package var settingsDot: SideBarDot? { dot() }

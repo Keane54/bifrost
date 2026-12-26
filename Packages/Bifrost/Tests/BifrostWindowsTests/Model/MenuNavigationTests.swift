@@ -185,6 +185,29 @@ struct MenuNavigationTests {
         #expect(menu.takeEffects().isEmpty)
     }
 
+    // When an action leaves the open menu, Return still runs the one that was highlighted, and
+    // nothing when it's the one that left.
+    @Test func theHighlightStaysOnItsRowWhenAnotherLeaves() {
+        func more(_ ids: String...) -> MenuRow {
+            .submenu(MenuItemSpec(id: "more", label: "More"), rows: ids.map { Self.item($0) })
+        }
+        var menu = Self.menu([Self.item("open"), Self.item("stop"), Self.item("hand-over")])
+        menu.hover([1], now: Self.t0)
+        menu.setRows([Self.item("stop"), Self.item("hand-over")])
+        expectEqual(menu.highlighted, [0])
+        menu.setRows([Self.item("hand-over")])
+        #expect(menu.highlighted == nil)
+
+        menu = Self.menu([Self.item("open"), more("copy", "stop")])
+        menu.hover([1], now: Self.t0)
+        menu.key(.right, now: Self.t0)
+        menu.key(.down, now: Self.t0)
+        expectEqual(menu.highlighted, [1, 1])
+        menu.setRows([more("stop")])
+        expectEqual(menu.open, [[0]])
+        expectEqual(menu.highlighted, [0, 0])
+    }
+
     // A check row (a check mark with no box) keeps the menu open, as a check box row does.
     @Test func aCheckRowKeepsTheMenuOpen() {
         let filter = MenuRow.check(MenuItemSpec(id: "box", label: "Box only"), checked: false)

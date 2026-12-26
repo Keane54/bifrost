@@ -1,6 +1,6 @@
 import BifrostDailyUpdate
+import BifrostFoundation
 import BifrostReviews
-import BifrostSessions
 
 // The ticket board of Reviews (docs/behaviour/reviews.md, "Ticket edits"): the daily update's
 // board, reached through its two locked jobs (TicketJobRunner). Reviews can't import the daily
@@ -61,7 +61,7 @@ package final class BoardTickets: TicketBoard {
             let next: String?
             let read: TicketRead
             switch error {
-            case .claudeTooOld: (read, next) = (.later, "Bifrost tries again by itself.")
+            case .claudeTooOld: (read, next) = (.later, LogRecord.retrying)
             case .tooLong: (read, next) = (.tooLong, "Edit the ticket on the board.")
             default: (read, next) = (.failed, "Choose Try again on the ticket's card.")
             }

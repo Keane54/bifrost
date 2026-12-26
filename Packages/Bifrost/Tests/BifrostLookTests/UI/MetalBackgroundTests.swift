@@ -99,16 +99,16 @@ struct MetalBackgroundTests {
         defer { host.close() }
         _ = try #require(background.surfaceLayer)
         let expected = Motion.canvasSize(width: 800 * 2, height: 500 * 2)
-        #expect(background.pixels == expected)
-        #expect(background.linkFrameRates?.maximum == 30)
-        #expect(background.linkFrameRates?.preferred == 30)
+        expectEqual(background.pixels, expected)
+        expectEqual(background.linkFrameRates?.maximum, 30)
+        expectEqual(background.linkFrameRates?.preferred, 30)
         // The layer behind the surfaces has the background colour, so the first paint has no
         // flash.
-        #expect(background.layer?.backgroundColor == ThemeTokens.bg.cgColor)
+        expectEqual(background.layer?.backgroundColor, ThemeTokens.bg.cgColor)
         // The first frame shows: a surface of that size, with four bytes B, G, R and A.
         #expect(await waitUntil { shows(background, expected) })
-        #expect(shown(background)?.pixelFormat == BackgroundRenderer.surfaceFormat)
-        #expect(shown(background)?.bytesPerElement == 4)
+        expectEqual(shown(background)?.pixelFormat, BackgroundRenderer.surfaceFormat)
+        expectEqual(shown(background)?.bytesPerElement, 4)
     }
 
     // The main test of the fix: the main thread never draws. Each try of the render thread
@@ -141,22 +141,22 @@ struct MetalBackgroundTests {
         _ = try #require(background.surfaceLayer)
         // At the start the background is still: the display link stops after the first frame.
         #expect(!background.animating)
-        #expect(background.motionTime == 0)
+        expectEqual(background.motionTime, 0)
         #expect(await waitUntil { shown(background) != nil && !background.linkRunning })
         background.setMoving(true)
         #expect(background.animating)
         #expect(background.linkRunning)
         time.now = 107.5
-        #expect(background.motionTime == 7.5)
+        expectEqual(background.motionTime, 7.5)
         background.setMoving(false)
         #expect(!background.animating)
         time.now = 200
-        #expect(background.motionTime == 7.5)
+        expectEqual(background.motionTime, 7.5)
         // The paused frame shows, then the display link stops.
         #expect(await waitUntil { !background.linkRunning })
         background.setMoving(true)
         time.now = 201
-        #expect(background.motionTime == 8.5)
+        expectEqual(background.motionTime, 8.5)
     }
 
     @Test func eachPhaseOfTheMotionSetsTheBackground() throws {
@@ -174,12 +174,12 @@ struct MetalBackgroundTests {
         motion.setWindowActive(false)
         background.apply(motion)
         #expect(!background.animating)
-        #expect(background.motionTime == 10)
+        expectEqual(background.motionTime, 10)
         // Reduced motion gives the still position: the first step of each cycle.
         motion.setReduceMotion(true)
         background.apply(motion)
         #expect(!background.animating)
-        #expect(background.motionTime == 0)
+        expectEqual(background.motionTime, 0)
     }
 
     // The test that fails when the main thread waits for the render thread again. The gate holds
@@ -236,7 +236,7 @@ struct MetalBackgroundTests {
         #expect(!gate.ranOnTheMainThread)
         // After the gate opens, the render thread draws frames 3 and 4.
         #expect(await waitUntil { reports.all.count == 4 })
-        #expect(reports.outcomes == [.drawn, .drawn, .drawn, .drawn])
+        expectEqual(reports.outcomes, [.drawn, .drawn, .drawn, .drawn])
     }
 
     // With the real check of the window server, the render thread uses its three surfaces in
@@ -262,8 +262,8 @@ struct MetalBackgroundTests {
                 taken.append(surface)
             }
         }
-        #expect(reports.outcomes == Array(repeating: .drawn, count: 6))
-        #expect(taken.count == BackgroundSurfaces.limit)
+        expectEqual(reports.outcomes, Array(repeating: .drawn, count: 6))
+        expectEqual(taken.count, BackgroundSurfaces.limit)
     }
 
     // Each surface is busy, for example because the window server is slow. The render thread
@@ -286,17 +286,17 @@ struct MetalBackgroundTests {
             loop.request(frame(step))
             #expect(await waitUntil { reports.all.count == step })
         }
-        #expect(reports.outcomes == [.drawn, .drawn, .drawn])
+        expectEqual(reports.outcomes, [.drawn, .drawn, .drawn])
         // The window server holds two surfaces, and the third waits for its show.
         loop.request(frame(4))
         #expect(await waitUntil { reports.all.count == 4 })
-        #expect(reports.outcomes.last == .skipped)
+        expectEqual(reports.outcomes.last, .skipped)
         #expect(loop.busy)
         // The window server lets the surfaces go. The retry draws the frame that waits.
         held.on = false
         loop.retry()
         #expect(await waitUntil { reports.all.count == 5 })
-        #expect(reports.outcomes.last == .drawn)
+        expectEqual(reports.outcomes.last, .drawn)
         #expect(reports.all.allSatisfy { !$0.onMainThread })
     }
 
@@ -318,23 +318,23 @@ struct MetalBackgroundTests {
         #expect(!background.linkRunning)
         time.now = 101
         background.update()
-        #expect(background.requestedFrames == start)
+        expectEqual(background.requestedFrames, start)
         // Visible again: the frame of now at once, and the display link runs again.
         host.shows = true
         host.post(NSWindow.didChangeOcclusionStateNotification)
         #expect(background.linkRunning)
-        #expect(background.requestedFrames == start + 1)
+        expectEqual(background.requestedFrames, start + 1)
         // Minimised: the same.
         host.minimised = true
         host.post(NSWindow.didMiniaturizeNotification)
         #expect(!background.linkRunning)
         time.now = 102
         background.update()
-        #expect(background.requestedFrames == start + 1)
+        expectEqual(background.requestedFrames, start + 1)
         host.minimised = false
         host.post(NSWindow.didDeminiaturizeNotification)
         #expect(background.linkRunning)
-        #expect(background.requestedFrames == start + 2)
+        expectEqual(background.requestedFrames, start + 2)
     }
 
     // 120 ticks in one second, as on a display of 120 Hz, give one frame for each step of the
@@ -347,13 +347,13 @@ struct MetalBackgroundTests {
         defer { host.close() }
         _ = try #require(background.surfaceLayer)
         background.setMoving(true)
-        #expect(background.linkFrameRates?.maximum == 30)
+        expectEqual(background.linkFrameRates?.maximum, 30)
         let start = background.requestedFrames
         for tick in 0..<120 {
             time.now = 101 + (Double(tick) + 0.5) / 120
             background.update()
         }
-        #expect(background.requestedFrames - start == 30)
+        expectEqual(background.requestedFrames - start, 30)
     }
 
     // After a resize, the layer shows a new frame with the new size. Until then, Core Animation
@@ -366,9 +366,9 @@ struct MetalBackgroundTests {
         #expect(await waitUntil { shows(background, pixels(of: background)) })
         background.setFrameSize(NSSize(width: 600, height: 200))
         let expected = Motion.canvasSize(width: 1200, height: 400)
-        #expect(pixels(of: background) == expected)
-        #expect(background.pixels == expected)
-        #expect(background.surfaceLayer?.frame == background.bounds)
+        expectEqual(pixels(of: background), expected)
+        expectEqual(background.pixels, expected)
+        expectEqual(background.surfaceLayer?.frame, background.bounds)
         #expect(shown(background) != nil)
         #expect(await waitUntil { shows(background, expected) })
         #expect(await waitUntil { !background.linkRunning })

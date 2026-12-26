@@ -27,17 +27,39 @@ package protocol BranchFileSystem: Sendable {
     func realPath(_ path: String) async -> String?
 }
 
-// The real file system. The calls run off the actor of the caller.
-package struct LocalBranchFileSystem: BranchFileSystem {
-    package init() {}
+// A drive that gave no answer in time, for example a network volume that is offline.
+struct NoAnswerFromDrive: Error {}
 
-    @concurrent package func readFile(_ path: String) async throws -> String {
-        try String(contentsOfFile: path, encoding: .utf8)
+// The real file system. Each call can hang on a dead drive, so it runs on the blocking executor
+// with a time limit.
+package struct LocalBranchFileSystem: BranchFileSystem {
+    static let limit = Duration.seconds(2)
+
+    private let clock: any Clock<Duration>
+
+    package init(clock: any Clock<Duration> = ContinuousClock()) {
+        self.clock = clock
+    }
+
+    func limited<Value: Sendable>(
+        _ call: @escaping @Sendable () throws -> Value
+    ) async throws -> Value {
+        try await BlockingExecutor.run(
+            within: Self.limit, on: clock, else: Result.failure(NoAnswerFromDrive())
+        ) { Result { try call() } }.get()
+    }
+
+    package func readFile(_ path: String) async throws -> String {
+        try await limited { try String(contentsOfFile: path, encoding: .utf8) }
     }
 
     // stat follows a link at the end of the path, so a .git link to a folder is a folder, and a
     // HEAD link gives the time of its target.
-    @concurrent package func info(_ path: String) async throws -> BranchFileInfo {
+    package func info(_ path: String) async throws -> BranchFileInfo {
+        try await limited { try Self.facts(path) }
+    }
+
+    private static func facts(_ path: String) throws -> BranchFileInfo {
         var facts = stat()
         guard stat(path, &facts) == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
@@ -49,8 +71,8 @@ package struct LocalBranchFileSystem: BranchFileSystem {
             isFile: type == S_IFREG, isDirectory: type == S_IFDIR)
     }
 
-    @concurrent package func realPath(_ path: String) async -> String? {
-        RealPath.of(path)
+    package func realPath(_ path: String) async -> String? {
+        try? await limited { RealPath.of(path) }
     }
 }
 
@@ -64,7 +86,12 @@ struct NoGitdir: Error {}
 //
 // A folder in one of skipRoots (SkipRoots) gives nil with no file read and no git command. The
 // check also compares the real paths through the file system. A relative folder has no branch.
+//
+// A folder whose drive gives no answer keeps the branch it had, and the reader leaves it alone for
+// noAnswerPause, so the other folders don't wait for it at each read.
 package actor BranchReader {
+    static let noAnswerPause = Duration.seconds(300)
+
     private struct Cached {
         var head: String
         var modified: Date
@@ -77,12 +104,17 @@ package actor BranchReader {
     private let environment: [String: String]?
     // One entry for each folder of a row, so the cache needs no size limit.
     private var cache: [String: Cached] = [:]
+    // The end of the pause of each folder whose drive gave no answer.
+    private var pauses: [String: Duration] = [:]
+    private let timeline: Timeline
 
     // environment is the env of git. nil gives git the env of the app (a test).
     package init(
         runner: any CommandRunner, fileSystem: any BranchFileSystem = LocalBranchFileSystem(),
-        skipRoots: [String] = [], environment: [String: String]? = nil
+        skipRoots: [String] = [], environment: [String: String]? = nil,
+        clock: any Clock<Duration> = ContinuousClock()
     ) {
+        timeline = Timeline(clock)
         self.runner = runner
         self.fileSystem = fileSystem
         self.skipRoots = SkipRoots(skipRoots)
@@ -90,12 +122,23 @@ package actor BranchReader {
     }
 
     package func read(_ cwd: String) async -> String? {
+        if let end = pauses[cwd] {
+            if timeline.now() < end { return cache[cwd]?.branch }
+            pauses[cwd] = nil
+        }
         guard cwd.hasPrefix("/"), await !inSkipRoot(cwd) else {
             cache[cwd] = nil
             return nil
         }
         // A folder that is gone has no branch. Do not use a parent repo.
-        guard let folder = try? await fileSystem.info(cwd), folder.isDirectory else {
+        do {
+            guard try await fileSystem.info(cwd).isDirectory else {
+                cache[cwd] = nil
+                return nil
+            }
+        } catch is NoAnswerFromDrive {
+            return pause(cwd)
+        } catch {
             cache[cwd] = nil
             return nil
         }
@@ -114,11 +157,18 @@ package actor BranchReader {
                 cache[cwd] = Cached(head: head, modified: modified, branch: branch)
                 return branch
             }
+        } catch is NoAnswerFromDrive {
+            return pause(cwd)
         } catch {
             // A file error uses git.
         }
         cache[cwd] = nil
         return await branchFromGit(cwd)
+    }
+
+    private func pause(_ cwd: String) -> String? {
+        pauses[cwd] = timeline.now() + Self.noAnswerPause
+        return cache[cwd]?.branch
     }
 
     // The branch name that git gives, or nil when git fails.

@@ -42,6 +42,7 @@ private struct Parts {
     let opener = FakeOpener()
     let clipboard = FakeClipboard()
     let clock = ManualClock()
+    let lookupClock = ManualClock()
     let wall = WallClock()
     let panels: ShowInfoPanels
 
@@ -52,7 +53,7 @@ private struct Parts {
         let runner = FakeRunner(results)
         self.runner = runner
         let lookup = PRLookup(
-            runner: runner, environment: [:], skipRoots: [], clock: ManualClock(),
+            runner: runner, environment: [:], skipRoots: [], clock: lookupClock,
             fileKind: { _ in .dir })
         let list = SessionListModel.reading(source)
         let actions = AppActions(
@@ -250,6 +251,64 @@ struct ShowInfoPanelTests {
             host.layoutSubtreeIfNeeded()
             return tips(in: host) == ["Copy session ID", "Close"]
         }
+    }
+
+    // A pull request can open or merge while the panel is open, so the line doesn't keep its first
+    // answer, and it shows that one until the new one is there.
+    @Test func thePanelAsksForThePRAgain() async throws {
+        let merges = Recorder<Bool>()
+        let p = Parts { _ in
+            let state = merges.values.isEmpty ? "OPEN" : "MERGED"
+            return ExecResult(
+                .exited(0), stdout: okJSON.replacingOccurrences(of: "OPEN", with: state))
+        }
+        p.source.apply(rows: [row()], error: nil)
+        let model = try p.model()
+        await waitUntil { model.pr != nil }
+        merges.record(true)
+        func tick() async {
+            await p.clock.waitForSleepers(1)
+            p.wall.date += 30
+            let next = p.wall.date.millisecondsSince1970
+            p.clock.advance(by: PRLookup.failCache)
+            await waitUntil { model.now == next }
+            await model.asking?.value
+        }
+        // Within the time of the lookup's cache gh doesn't run again.
+        await tick()
+        expectEqual(prLine(model), "#12 Fix (open)")
+        p.lookupClock.advance(by: PRLookup.goodCache)
+        await tick()
+        expectEqual(prLine(model), "#12 Fix (merged)")
+    }
+
+    // Nobody sees the panel of a minimised frame or of a covered window, so it doesn't tick, and
+    // its time is right at once when it comes back.
+    @Test func thePanelRestsWhileNobodySeesIt() async throws {
+        let p = Parts()
+        p.source.apply(rows: [row()], error: nil)
+        let model = try p.model()
+        let host = try #require(p.panels.body(for: panelID))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let frame = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
+        window.contentView = frame
+        frame.addSubview(host)
+        await p.clock.waitForSleepers(exactly: 1)
+        let start = model.now
+        frame.isHidden = true
+        await p.clock.waitUntilNoSleepers()
+        p.wall.date += 61
+        frame.isHidden = false
+        expectEqual(model.now, start + 61_000)
+        await p.clock.waitForSleepers(exactly: 1)
+        // This window is never on the screen, so AppKit's notice says that it's covered.
+        NotificationCenter.default.post(
+            name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        await p.clock.waitUntilNoSleepers()
     }
 
     @Test func aReleasedPanelStopsItsTimer() async throws {

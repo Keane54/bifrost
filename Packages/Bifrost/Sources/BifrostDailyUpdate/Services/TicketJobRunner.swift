@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 import OSLog
 import Observation
@@ -24,7 +23,8 @@ import Observation
 // 5. The probe of the MCP servers in that folder (InventoryReader), so the deny list is as new as
 //    it can be. A board that isn't connected fails before claude runs, and so does a board with
 //    no read tool, or no longer the field's write tool.
-// 6. claude -p in the folder with TicketJobArgs, then the check of its answer (TicketJobResult).
+// 6. claude -p in the folder with TicketJobArgs and the prompt on stdin, then the check of its
+//    answer (TicketJobResult).
 // 7. For an apply job, the check of what it really sent to the board against the text the user
 //    approved, from the steps the run printed (TicketWriteCheck). It counts as written only when
 //    the job says so too. A job that failed, ran out of time or was stopped is checked as well,
@@ -119,15 +119,20 @@ package final class TicketJobRunner {
         // tools it needs.
         func args(_ settings: DailySettings, _ inventory: MCPInventory) -> [String]? {
             switch self {
-            case .prepare(let key, let field, let change):
+            case .prepare:
                 guard !RunArgs.allowed(settings, inventory: inventory).isEmpty else { return nil }
-                return TicketJobArgs.prepare(
-                    key: key, field: field, change: change, settings: settings,
-                    inventory: inventory)
+                return TicketJobArgs.prepare(settings: settings, inventory: inventory)
+            case .apply(_, let field, _, _):
+                return TicketJobArgs.apply(field: field, settings: settings, inventory: inventory)
+            }
+        }
+
+        var prompt: String {
+            switch self {
+            case .prepare(let key, let field, let change):
+                TicketJobArgs.preparePrompt(key: key, field: field, change: change)
             case .apply(let key, let field, let expected, let new):
-                return TicketJobArgs.apply(
-                    key: key, field: field, expected: expected, new: new, settings: settings,
-                    inventory: inventory)
+                TicketJobArgs.applyPrompt(key: key, field: field, expected: expected, new: new)
             }
         }
     }
@@ -244,7 +249,8 @@ package final class TicketJobRunner {
         return await claude.run(
             args, directory: folder.path(percentEncoded: false), timeout: TicketJobArgs.limit,
             killSignal: .terminate, waitsForEnd: true,
-            outputLimit: job.isApply ? TicketRecord.maxOutput : RunResult.maxOutput)
+            outputLimit: job.isApply ? TicketRecord.maxOutput : RunResult.maxOutput,
+            input: Data(job.prompt.utf8))
     }
 
     private func stopIfCancelled() throws(TicketJobFailure) {

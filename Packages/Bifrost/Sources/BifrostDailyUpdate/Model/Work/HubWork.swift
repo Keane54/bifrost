@@ -78,8 +78,10 @@ package struct HubWork: Sendable, Equatable {
     // The published releases of each repository, newest first. A repository that GitHub didn't
     // answer for isn't in it, so nothing's said about its releases.
     package var releases: [String: [HubRelease]]
-    // True when there were more pull requests than Bifrost reads.
+    // True when there were more pull requests or reviews than Bifrost reads.
     package var isCut: Bool
+    // The repositories that GitHub didn't answer for: they're gone, or the login can't see them.
+    package var missing: [String] = []
     // Whether a release holds a merge, by the commit of the merge.
     package var released: [String: Fact] = [:]
 }
@@ -88,13 +90,15 @@ package enum HubQuery {
     static let most = 50
     static let mostGiven = 20
 
-    // One read for everything but the releases' contents. The names go in as variables.
+    // One read for everything but the releases' contents. The names go in as variables. The newest
+    // come first, so what's cut off is the oldest.
     static func body(repos: [String], since: Date) -> Data {
         var variables: [String: JSONValue] = [:]
         let scope = repos.map { "repo:\($0)" }.joined(separator: " ")
         let time = MergedPRs.isoSeconds(since)
-        variables["mine"] = .string("is:pr author:@me updated:>=\(time) \(scope)")
-        variables["given"] = .string("is:pr reviewed-by:@me -author:@me updated:>=\(time) \(scope)")
+        let which = "updated:>=\(time) sort:updated-desc \(scope)"
+        variables["mine"] = .string("is:pr author:@me \(which)")
+        variables["given"] = .string("is:pr reviewed-by:@me -author:@me \(which)")
         var parts: [String] = []
         var names = ["$mine: String!", "$given: String!"]
         for (index, repo) in repos.enumerated() {
@@ -105,9 +109,9 @@ package enum HubQuery {
             names += ["$o\(index): String!", "$n\(index): String!"]
             parts.append(
                 """
-                r\(index): repository(owner: $o\(index), name: $n\(index)) { releases(first: 10, \
-                orderBy: {field: CREATED_AT, direction: DESC}) { nodes { tagName name publishedAt \
-                isDraft isPrerelease } } }
+                r\(index): repository(owner: $o\(index), name: $n\(index)) { nameWithOwner \
+                releases(first: 10, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { \
+                tagName name publishedAt isDraft isPrerelease } } }
                 """)
         }
         let query = """
@@ -123,7 +127,7 @@ package enum HubQuery {
             author { login __typename } commit { oid } } } \
             commits(first: 100) { nodes { commit { oid authors(first: 5) { nodes { email \
             user { login } } } } } } } } } \
-            given: search(type: ISSUE, query: $given, first: \(mostGiven)) { nodes { \
+            given: search(type: ISSUE, query: $given, first: \(mostGiven)) { issueCount nodes { \
             ... on PullRequest { number title url repository { nameWithOwner } \
             viewerLatestReview { state submittedAt } } } } \
             \(parts.joined(separator: " ")) }
@@ -135,16 +139,17 @@ package enum HubQuery {
     }
 
     // The answer, or nil when it isn't one. GitHub can answer for some repositories and not for
-    // others, and gh then ends with an error although the rest is there.
+    // others, and gh then ends with an error although the rest is there. repos has the names of
+    // the remotes, and what comes back goes by those.
     static func parse(_ answer: String, repos: [String]) -> HubWork? {
-        guard let value = try? JSONDecoder().decode(JSONValue.self, from: Data(answer.utf8)),
-            let data = value.object?["data"]?.object,
+        guard let data = data(of: answer),
             let login = data["viewer"]?.object?["login"]?.string,
             let mine = data["mine"]?.object, let nodes = mine["nodes"]?.array
         else { return nil }
+        let now = names(data, repos: repos)
         let picked = Dictionary(
-            repos.map { ($0.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
-        let count = mine["issueCount"]?.wholeNumber ?? 0
+            repos.map { ((now[$0] ?? $0).lowercased(), $0) },
+            uniquingKeysWith: { first, _ in first })
         let given = nodesOf(data["given"]).compactMap { review($0, picked: picked) }
         var releases: [String: [HubRelease]] = [:]
         for (index, repo) in repos.enumerated() {
@@ -155,7 +160,35 @@ package enum HubQuery {
         return HubWork(
             login: login,
             prs: nodes.compactMap { pullRequest($0, login: login, picked: picked) }, given: given,
-            releases: releases, isCut: count > most)
+            releases: releases,
+            isCut: count(mine) > most || count(data["given"]?.object ?? [:]) > mostGiven,
+            missing: repos.filter { now[$0] == nil })
+    }
+
+    // The names that the repositories have now, for a remote with the name from before a rename.
+    // GitHub still finds the repository by that one, and a search doesn't.
+    static func newNames(_ answer: String, repos: [String]) -> [String]? {
+        guard let data = data(of: answer) else { return nil }
+        let now = names(data, repos: repos)
+        let names = repos.map { now[$0] ?? $0 }
+        return names.map { $0.lowercased() } == repos.map { $0.lowercased() } ? nil : names
+    }
+
+    private static func data(of answer: String) -> [String: JSONValue]? {
+        let value = try? JSONDecoder().decode(JSONValue.self, from: Data(answer.utf8))
+        return value?.object?["data"]?.object
+    }
+
+    private static func names(_ data: [String: JSONValue], repos: [String]) -> [String: String] {
+        var names: [String: String] = [:]
+        for (index, repo) in repos.enumerated() {
+            names[repo] = data["r\(index)"]?.object?["nameWithOwner"]?.string
+        }
+        return names
+    }
+
+    private static func count(_ search: [String: JSONValue]) -> Int {
+        search["issueCount"]?.wholeNumber ?? 0
     }
 
     private static func nodesOf(_ value: JSONValue?) -> [JSONValue] {

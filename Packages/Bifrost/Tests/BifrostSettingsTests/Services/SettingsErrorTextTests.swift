@@ -23,8 +23,8 @@ struct SettingsErrorTextTests {
         let log = Recorder<StoreEvent>()
         _ = await SettingsStore.open(file: file, log: log)
         let text = FileError.system(.read, path: path(file), code: EISDIR)
-        #expect(text.message == "Cannot read \(path(file)): Is a directory.")
-        #expect(log.values == [.readFailed(file: path(file), what: "the settings", error: text)])
+        expectEqual(text.message, "Cannot read \(path(file)): Is a directory.")
+        expectEqual(log.values, [.readFailed(file: path(file), what: "the settings", error: text)])
     }
 
     @Test func aFailedSettingsCopyLogsTheReason() async throws {
@@ -39,11 +39,11 @@ struct SettingsErrorTextTests {
         let store = await SettingsStore.open(file: file, log: log)
         _ = try await store.edit { $0.rowFlash = false }
         let text = FileError.system(.copy(to: path(backup)), path: path(file), code: EISDIR)
-        #expect(text.message == "Cannot copy \(path(file)) to \(path(backup)): Is a directory.")
-        #expect(
-            log.values.last
-                == .copyFailed(
-                    file: path(file), copy: path(backup), what: "the settings", error: text))
+        expectEqual(text.message, "Cannot copy \(path(file)) to \(path(backup)): Is a directory.")
+        expectEqual(
+            log.values.last,
+            .copyFailed(
+                file: path(file), copy: path(backup), what: "the settings", error: text))
     }
 
     // A folder that only the owner can read and open makes the open of the temporary file fail
@@ -57,12 +57,12 @@ struct SettingsErrorTextTests {
         }
         let file = dir.appending(path: "settings.json")
         try Data("{}".utf8).write(to: file)
-        #expect(chmod(path(dir), 0o500) == 0)
+        expectEqual(chmod(path(dir), 0o500), 0)
         let store = await SettingsStore.open(file: file, log: Recorder<StoreEvent>())
         let error = await #expect(throws: SettingsError.self) {
             try await store.edit { $0.rowFlash = false }
         }
-        #expect(error == .notSaved(.system(.save, path: path(file), code: EACCES)))
-        #expect(error?.message == "Cannot save \(path(file)): Permission denied.")
+        expectEqual(error, .notSaved(.system(.save, path: path(file), code: EACCES)))
+        expectEqual(error?.message, "Cannot save \(path(file)): Permission denied.")
     }
 }

@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -63,7 +62,7 @@ struct StoredProposalsTests {
             held.message = Attribution.commitMessage(long, coAuthor: CoAuthor(model))
             let original = question(.change(held))
             var dropped = DroppedFields()
-            #expect(Question(stored: original.stored, dropped: &dropped) == original)
+            expectEqual(Question(stored: original.stored, dropped: &dropped), original)
         }
     }
 
@@ -77,10 +76,10 @@ struct StoredProposalsTests {
         let value = try JSONDecoder().decode(JSONValue.self, from: Data(file.utf8))
         var dropped = DroppedFields()
         let old = try #require(Question(stored: value, dropped: &dropped))
-        #expect(old.ask == .question(.asked))
+        expectEqual(old.ask, .question(.asked))
         #expect(old.line == nil)
-        #expect(old.outOfDate == false)
-        #expect(old.text == "Keep the old name?")
+        expectEqual(old.outOfDate, false)
+        expectEqual(old.text, "Keep the old name?")
         #expect(old.place == "src/a.swift line 3" && old.at == asked && old.seenUntil == seen)
         #expect(dropped.names.isEmpty)
     }
@@ -109,7 +108,7 @@ struct StoredProposalsTests {
                 ])))
         for original in kept {
             var dropped = DroppedFields()
-            #expect(Question(stored: original.stored, dropped: &dropped) == original)
+            expectEqual(Question(stored: original.stored, dropped: &dropped), original)
             #expect(dropped.names.isEmpty)
         }
     }
@@ -122,10 +121,10 @@ struct StoredProposalsTests {
         #expect(Choice(stored: bare) == plain && plain.stored == bare)
         var full = plain
         full.detail = String(repeating: "d", count: Choice.maxDetail)
-        #expect(Choice(stored: full.stored) == full)
-        #expect(Choice(stored: ["label": "Drop it", "detail": 7]) == plain)
+        expectEqual(Choice(stored: full.stored), full)
+        expectEqual(Choice(stored: ["label": "Drop it", "detail": 7]), plain)
         full.detail? += "d"
-        #expect(Choice(stored: full.stored) == plain)
+        expectEqual(Choice(stored: full.stored), plain)
     }
 
     // The two marks are only in the file when they're true, so an older Bifrost reads the rest as
@@ -138,7 +137,7 @@ struct StoredProposalsTests {
         var doubtful = ticket(texts: TicketTexts(current: "Old.", new: "New."))
         doubtful.doubtful = true
         for edit in [long, doubtful] {
-            #expect(read(question(.ticket(edit)).stored) == question(.ticket(edit)))
+            expectEqual(read(question(.ticket(edit)).stored), question(.ticket(edit)))
         }
     }
 
@@ -196,14 +195,14 @@ struct StoredProposalsTests {
         let current = question(.change(try change()))
         #expect(current.stored.object?["outOfDate"] == nil)
         let stale = question(.change(try change()), outOfDate: true)
-        #expect(stale.stored.object?["outOfDate"] == .bool(true))
-        #expect(read(stale.stored)?.outOfDate == true)
+        expectEqual(stale.stored.object?["outOfDate"], .bool(true))
+        expectEqual(read(stale.stored)?.outOfDate, true)
         // A flag of the wrong form costs only that flag.
         var fields = try #require(stale.stored.object)
         fields["outOfDate"] = "yes"
         var dropped = DroppedFields()
-        #expect(Question(stored: .object(fields), dropped: &dropped)?.outOfDate == false)
-        #expect(dropped.names == ["prs.questions.outOfDate"])
+        expectEqual(Question(stored: .object(fields), dropped: &dropped)?.outOfDate, false)
+        expectEqual(dropped.names, ["prs.questions.outOfDate"])
     }
 
     // Only a workflow or action at the root of the repository counts, with any case.
@@ -214,18 +213,13 @@ struct StoredProposalsTests {
         #expect(try change([".GitHub/Workflows/ci.yml"]).touchesWorkflow)
     }
 
-    // Every kind but a plain question is a proposal. A held change, a ticket edit and a held reply
-    // are ready to apply as they are, while choices still wait for a pick, so only those three
-    // count as ready for the panel's intro.
-    @Test func eachAskKnowsWhetherItIsAProposalAndWhetherItIsReady() throws {
+    // Every kind but a plain question is a proposal.
+    @Test func eachAskKnowsWhetherItIsAProposal() throws {
         for ask in try everyAsk() {
-            switch ask {
-            case .question:
-                #expect(!ask.isProposal && !ask.allReady, "\(ask)")
-            case .change, .ticket, .reply:
-                #expect(ask.isProposal && ask.allReady, "\(ask)")
-            case .choices:
-                #expect(ask.isProposal && !ask.allReady, "\(ask)")
+            if case .question = ask {
+                #expect(!ask.isProposal, "\(ask)")
+            } else {
+                #expect(ask.isProposal, "\(ask)")
             }
         }
     }
@@ -243,7 +237,7 @@ struct StoredProposalsTests {
                     viewerCanReply: true)
             ])
         for item in try ["PRRT_1", "PRRT_9"].map(Rows.node) {
-            let made = RequestRound.question(
+            let made = Question.of(
                 "Can I read the other repo?", item: item, full: full, at: asked, seenUntil: seen)
             #expect(made.ask == .question(.offLimits) && made.line == nil && !made.outOfDate)
         }

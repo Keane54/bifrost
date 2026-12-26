@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -78,7 +79,7 @@ struct ModuleGrantsTests {
         var grants = ModuleGrants()
         grants.allow(first)
         grants.allow(manifest([.notify]))
-        #expect(grants.unapproved(in: first) == [.discuss])
+        expectEqual(grants.unapproved(in: first), [.discuss])
         #expect(!grants.has(.discuss, in: first))
         #expect(grants.has(.notify, in: first))
     }
@@ -86,13 +87,14 @@ struct ModuleGrantsTests {
     // A module that asks for nothing needs no approval, and one the user removed isn't asked
     // again. The rest come in the list's order.
     @Test func unapprovedListsOnlyNewOnes() {
-        #expect(ModuleGrants().unapproved(in: manifest([])) == [])
-        #expect(ModuleGrants().unapproved(in: manifest([.discuss, .notify])) == [.notify, .discuss])
+        expectEqual(ModuleGrants().unapproved(in: manifest([])), [])
+        expectEqual(
+            ModuleGrants().unapproved(in: manifest([.discuss, .notify])), [.notify, .discuss])
         var grants = ModuleGrants()
         grants.allow(manifest([.notify, .readUsage]))
         grants.set(.readUsage, on: false)
-        #expect(grants.unapproved(in: manifest([.notify, .readUsage])) == [])
-        #expect(grants.unapproved(in: manifest([.discuss, .notify, .readUsage])) == [.discuss])
+        expectEqual(grants.unapproved(in: manifest([.notify, .readUsage])), [])
+        expectEqual(grants.unapproved(in: manifest([.discuss, .notify, .readUsage])), [.discuss])
     }
 
     // heimdall.json gets each list in the same order every save, and an id from a later Bifrost
@@ -102,7 +104,7 @@ struct ModuleGrantsTests {
         encoder.outputFormatting = .sortedKeys
         let grants = granted([.discuss, .notify, .readUsage], removed: [.jobs])
         let text = String(decoding: try encoder.encode(grants), as: UTF8.self)
-        #expect(text == #"{"allowed":["notify","read-usage","discuss"],"removed":["llm-jobs"]}"#)
+        expectEqual(text, #"{"allowed":["notify","read-usage","discuss"],"removed":["llm-jobs"]}"#)
         let later = Data(
             #"{"allowed":["notify","calendar-read"],"removed":["calendar-read"]}"#.utf8)
         let read = try JSONDecoder().decode(ModuleGrants.self, from: later)
@@ -114,7 +116,7 @@ struct ModuleGrantsTests {
     @Test func aPermissionInBothListsCountsAsRemoved() throws {
         let both = Data(#"{"allowed":["notify","discuss"],"removed":["notify"]}"#.utf8)
         let grants = try JSONDecoder().decode(ModuleGrants.self, from: both)
-        #expect(grants == granted([.discuss], removed: [.notify]))
+        expectEqual(grants, granted([.discuss], removed: [.notify]))
     }
 
     // MARK: The record's targets
@@ -136,7 +138,7 @@ struct ModuleGrantsTests {
         #expect(noneText.contains(#""hosts":[]"#))
         for record in [never, none, named] {
             let back = try JSONDecoder().decode(ModuleRecord.self, from: encoder.encode(record))
-            #expect(back == record)
+            expectEqual(back, record)
         }
         let old = Data(#"{"grants":{"allowed":["notify"],"removed":[]},"jobsToday":1}"#.utf8)
         let read = try JSONDecoder().decode(ModuleRecord.self, from: old)
@@ -169,9 +171,9 @@ struct ModuleGrantsTests {
         let json = try JSONSerialization.data(withJSONObject: fields)
         let record = try JSONDecoder().decode(ModuleRecord.self, from: json)
         let kept = ModuleRecord(channels: ["T0EXAMPLE1": Array(valid.prefix(20))])
-        #expect(record.settings.slack == kept.settings.slack)
-        #expect(record.channels.count == 20)
-        #expect(record.hosts == Array(goodHosts.prefix(10)))
+        expectEqual(record.settings.slack, kept.settings.slack)
+        expectEqual(record.channels.count, 20)
+        expectEqual(record.hosts, Array(goodHosts.prefix(10)))
         let grants = #""grants":{"allowed":["open-links","slack-read"],"removed":["notify"]}"#
         let lists = [
             (#""C0123ABCD""#, #""example.com""#), (#"{"T0EXAMPLE1":[1]}"#, "[1]"),
@@ -183,8 +185,8 @@ struct ModuleGrantsTests {
             let read = try JSONDecoder().decode(
                 ModuleRecord.self, from: Data("{\(grants),\(settings)}".utf8))
             #expect(!read.keepsChannels && read.hosts == [], "\(bad)")
-            #expect(read.grants.allowed == [.openLinks, .slackRead], "\(bad)")
-            #expect(read.grants.removed == [.notify], "\(bad)")
+            expectEqual(read.grants.allowed, [.openLinks, .slackRead], "\(bad)")
+            expectEqual(read.grants.removed, [.notify], "\(bad)")
         }
     }
 
@@ -195,25 +197,25 @@ struct ModuleGrantsTests {
         var record = ModuleRecord(hosts: ["example.com", "*.example.org"])
         let first = manifest([.notify, .openLinks], hosts: ["example.com", "*.example.org"])
         record.grants.allow(first)
-        #expect(record.unapproved(in: first, standardCap: 50) == [])
-        #expect(record.allowedHosts(in: first) == ["example.com", "*.example.org"])
+        expectEqual(record.unapproved(in: first, standardCap: 50), [])
+        expectEqual(record.allowedHosts(in: first), ["example.com", "*.example.org"])
 
         let more = manifest([.notify, .openLinks], hosts: ["b.example", "example.com"])
-        #expect(record.unapproved(in: more, standardCap: 50) == [.openLinks])
-        #expect(record.allowedHosts(in: more) == ["example.com"])
+        expectEqual(record.unapproved(in: more, standardCap: 50), [.openLinks])
+        expectEqual(record.allowedHosts(in: more), ["example.com"])
         let fewer = manifest([.notify, .openLinks], hosts: ["*.example.org"])
-        #expect(record.unapproved(in: fewer, standardCap: 50) == [])
-        #expect(record.allowedHosts(in: fewer) == ["*.example.org"])
+        expectEqual(record.unapproved(in: fewer, standardCap: 50), [])
+        expectEqual(record.allowedHosts(in: fewer), ["*.example.org"])
         let none = manifest([.notify, .openLinks])
-        #expect(record.unapproved(in: none, standardCap: 50) == [])
-        #expect(record.allowedHosts(in: none) == [])
+        expectEqual(record.unapproved(in: none, standardCap: 50), [])
+        expectEqual(record.allowedHosts(in: none), [])
 
         // A new permission and a new host both show, in the approval's order.
         let both = manifest([.discuss, .openLinks, .notify], hosts: ["b.example"])
-        #expect(record.unapproved(in: both, standardCap: 50) == [.discuss, .openLinks])
+        expectEqual(record.unapproved(in: both, standardCap: 50), [.discuss, .openLinks])
 
         record.grants.set(.openLinks, on: false)
-        #expect(record.unapproved(in: more, standardCap: 50) == [])
+        expectEqual(record.unapproved(in: more, standardCap: 50), [])
         #expect(record.allowedHosts(in: more) == nil)
         #expect(ModuleRecord().allowedHosts(in: first) == nil)
     }
@@ -221,7 +223,7 @@ struct ModuleGrantsTests {
     @Test func channelsAreChannelIDsOnlyAndTwentyAtMost() {
         let valid = (0..<22).map { String(format: "C%08d", $0) }
         let given = ["D0123ABCD", valid[1], "G0123ABCD", valid[1], "U0123ABCD"] + valid
-        #expect(ModuleRecord.chosen(given) == Array([valid[1], valid[0]] + valid[2..<20]))
-        #expect(ModuleRecord.chosen([]) == [])
+        expectEqual(ModuleRecord.chosen(given), Array([valid[1], valid[0]] + valid[2..<20]))
+        expectEqual(ModuleRecord.chosen([]), [])
     }
 }

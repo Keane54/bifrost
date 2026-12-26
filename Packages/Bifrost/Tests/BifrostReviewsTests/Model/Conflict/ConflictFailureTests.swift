@@ -1,13 +1,13 @@
 // The texts of a conflict round that put no merge on GitHub (docs/behaviour/reviews.md, "Merging
 // the base branch"). The details of git and of the push go only to the Event log.
-import BifrostSessions
+import BifrostFoundation
 import BifrostTestSupport
 import Foundation
 import Testing
 
 @testable import BifrostReviews
 
-private let again = " Choose Resolve now to try again."
+private let again = " Choose Resolve conflicts to try again."
 
 @Suite("the texts of a conflict failure", .testTimeLimit)
 struct ConflictFailureTests {
@@ -16,17 +16,17 @@ struct ConflictFailureTests {
             (
                 .noConflict,
                 "Bifrost merged the base branch without any conflicts, so GitHub may not have "
-                    + "caught up yet. Click Refresh, or choose Resolve now to try again."
+                    + "caught up yet. Click Refresh, or choose Resolve conflicts to try again."
             ),
             (
                 .tooMany,
                 "This merge has conflicts in more than \(ConflictMerge.maxFiles) files, which is "
-                    + "too many for the agent. Resolve them yourself."
+                    + "too many for Huginn. Resolve them yourself."
             ),
             (
                 .notText,
                 "Some of these conflicts aren't plain text changes (a file was deleted, renamed or "
-                    + "is binary), so the agent didn't try. Resolve them yourself."
+                    + "is binary), so Huginn didn't try. Resolve them yourself."
             ),
             (
                 .forbidden(.workflow),
@@ -36,46 +36,72 @@ struct ConflictFailureTests {
             (
                 .forbidden(.repositoryWithSubmodule),
                 "This repository has a submodule, and Bifrost won't commit in a repository with "
-                    + "one, so the agent didn't try. Resolve the conflicts yourself."
+                    + "one, so Huginn didn't try. Resolve the conflicts yourself."
             ),
             (
                 .claude("The two changes mean different things"),
-                "The agent couldn't resolve these conflicts: The two changes mean different "
-                    + "things. Resolve them yourself, or choose Resolve now to try again."
+                "Huginn couldn't resolve these conflicts: The two changes mean different "
+                    + "things. Resolve them yourself, or choose Resolve conflicts to try again."
             ),
             (
                 .claude("  Which name is right?\n"),
-                "The agent couldn't resolve these conflicts: Which name is right? Resolve them "
-                    + "yourself, or choose Resolve now to try again."
+                "Huginn couldn't resolve these conflicts: Which name is right? Resolve them "
+                    + "yourself, or choose Resolve conflicts to try again."
             ),
             (
                 .claude(" "),
-                "The agent couldn't resolve these conflicts: The agent gave no reason. Resolve "
-                    + "them yourself, or choose Resolve now to try again."
+                "Huginn couldn't resolve these conflicts: Huginn gave no reason. Resolve "
+                    + "them yourself, or choose Resolve conflicts to try again."
             ),
             (
                 .markersLeft,
-                "The agent left conflict markers in a file, so Bifrost didn't push the "
+                "Huginn left conflict markers in a file, so Bifrost didn't push the "
                     + "merge." + again
             ),
             (
                 .otherFiles,
-                "The agent changed files that weren't in conflict, so Bifrost didn't push the "
+                "Huginn changed files that weren't in conflict, so Bifrost didn't push the "
                     + "merge."
                     + again
             ),
             (
                 .commitRefused(.tooLarge),
-                "Bifrost didn't commit the agent's merge. Bifrost won't commit a file over 1 MB. "
+                "Bifrost didn't commit Huginn's merge. Bifrost won't commit a file over 1 MB. "
                     + "Resolve it yourself."
             ),
             (
                 .git("fatal: bad object"),
                 "Bifrost couldn't make the merge. The Event log has the details." + again
             ),
+            (
+                .notWorkedOut,
+                "GitHub hasn't worked out yet whether this pull request still has conflicts. "
+                    + "Choose Resolve conflicts to try again in a moment."
+            ),
+            (
+                .mayHold(.token, path: "src/app.ts"),
+                "Nothing was pushed, as the merge may contain a token in src/app.ts. Resolve it "
+                    + "yourself, or choose Resolve conflicts to try again."
+            ),
+            // Bifrost couldn't read the lines of the merge, so there's no file to name.
+            (
+                .mayHold(.unread, path: ""),
+                "Nothing was pushed, as the merge may contain something Bifrost couldn't check. "
+                    + "Resolve it yourself, or choose Resolve conflicts to try again."
+            ),
+            (
+                .notOnBranch,
+                "This merge isn't on the branch now, and Bifrost can't tell whether it was "
+                    + "removed or never got there. Choose Push merge to push it."
+            ),
+            (
+                .maybePushed,
+                "Bifrost couldn't tell whether this merge reached GitHub. Choose Push merge to "
+                    + "check again, and push it if it isn't there."
+            ),
         ]
         for (failure, text) in texts {
-            #expect(failure.message == text, "\(failure)")
+            expectEqual(failure.message, text, "\(failure)")
         }
     }
 
@@ -90,56 +116,61 @@ struct ConflictFailureTests {
 
     // What the same again can't get past says what comes first, or leaves it to the user.
     @Test func eachFailureHasItsNextStep() {
-        #expect(ConflictFailure.markersLeft.next == .again)
-        #expect(ConflictFailure.notWorkedOut.next == .later)
-        #expect(ConflictFailure.tooMany.next == .byHand)
-        #expect(ConflictFailure.push(.unknown("")).next == .onGitHub)
+        expectEqual(ConflictFailure.markersLeft.next, .again)
+        expectEqual(ConflictFailure.notWorkedOut.next, .later)
+        expectEqual(ConflictFailure.tooMany.next, .byHand)
+        expectEqual(ConflictFailure.push(.unknown("")).next, .onGitHub)
         let full = ConflictFailure.git("error: No space left on device")
-        #expect(full.next == .afterChange)
-        #expect(full.message.hasSuffix("The disk is full. Choose Resolve now once that's sorted."))
+        expectEqual(full.next, .afterChange)
+        #expect(
+            full.message.hasSuffix(
+                "The disk is full. Choose Resolve conflicts once that's sorted."))
         #expect(full.message(kept: true).hasSuffix(" Choose Push merge once that's sorted."))
     }
 
     // The reason of Claude goes in the tip of the row as one line of at most 300 UTF-16 units.
     @Test func aLongOrMultiLineReasonIsOneShortLine() {
-        let start = "The agent couldn't resolve these conflicts: "
-        let end = " Resolve them yourself, or choose Resolve now to try again."
+        let start = "Huginn couldn't resolve these conflicts: "
+        let end = " Resolve them yourself, or choose Resolve conflicts to try again."
         let lines = ConflictFailure.claude("The names differ.\nOne side renamed it.\r\n\n  The end")
-        #expect(lines.message == start + "The names differ. One side renamed it. The end." + end)
+        expectEqual(lines.message, start + "The names differ. One side renamed it. The end." + end)
         let long = ConflictFailure.claude(String(repeating: "word ", count: 100)).message
         #expect(long.hasPrefix(start) && long.hasSuffix(end))
         let reason = String(long.dropFirst(start.count).dropLast(end.count))
         #expect(reason.utf16.count <= ConflictFailure.maxReason && reason.hasSuffix("d\u{2026}"))
+        // One that just fits keeps its end.
+        let fits = String(repeating: "w", count: ConflictFailure.maxReason - 1) + "."
+        expectEqual(ConflictFailure.claude(fits).message, start + fits + end)
     }
 
     @Test func eachSessionFailureHasItsText() {
         let texts: [(RoundFailure, String)] = [
-            (.stopped, "You stopped the agent, so Bifrost pushed nothing." + again),
+            (.stopped, "You stopped Huginn, so Bifrost pushed nothing." + again),
             (
                 .sessionEnded,
-                "The agent's session ended before it finished, so Bifrost pushed nothing."
+                "Huginn's session ended before it finished, so Bifrost pushed nothing."
                     + again
             ),
             (
                 .timeout,
-                "The agent took more than 30 minutes, so Bifrost stopped it and pushed nothing."
+                "Huginn took more than 30 minutes, so Bifrost stopped it and pushed nothing."
                     + again
             ),
-            (.noResult, "The agent finished without a result, so Bifrost pushed nothing." + again),
+            (.noResult, "Huginn finished without a result, so Bifrost pushed nothing." + again),
             (
                 .badResult(ResultRefusal("files")),
-                "The agent wrote a result Bifrost couldn't use (files), so Bifrost pushed nothing."
+                "Huginn wrote a result Bifrost couldn't use (files), so Bifrost pushed nothing."
                     + again
             ),
             (
                 .blocked,
-                "The agent stopped to ask for approval, for example to change a settings, git or "
+                "Huginn stopped to ask for approval, for example to change a settings, git or "
                     + "tool file, which it can't do here. Bifrost stopped it and pushed nothing."
             ),
             (
                 .sessionBusy,
                 "A session is still working in Bifrost's copy of this pull request, so Bifrost "
-                    + "didn't start. Choose Resolve now when it's finished."
+                    + "didn't start. Choose Resolve conflicts when it's finished."
             ),
             (
                 .readFailed(.timedOut),
@@ -148,44 +179,44 @@ struct ConflictFailureTests {
             ),
             (
                 .startFailed(.unknown),
-                "Bifrost couldn't get the agent started on these conflicts." + again
+                "Bifrost couldn't get Huginn started on these conflicts." + again
             ),
             (
                 .prepareFailed(.unknown),
-                "Bifrost couldn't get the agent started on these conflicts." + again
+                "Bifrost couldn't get Huginn started on these conflicts." + again
             ),
         ]
         for (failure, text) in texts {
-            #expect(ConflictFailure.session(failure).message == text, "\(failure)")
+            expectEqual(ConflictFailure.session(failure).message, text, "\(failure)")
         }
     }
 
     // The Event log says why in each case but a quiet end, and never what the session wrote.
     @Test func theRecordsSayWhy() throws {
         let pr = try ReviewData.pr()
-        #expect(
-            ConflictFailure.session(.timeout).record(for: pr)
-                == LogRecord(
-                    .round(.conflict, pr), fault: .agent,
-                    "Bifrost couldn't resolve the conflicts of \(pr.text).",
-                    why: "The session took more than 30 minutes.",
-                    next: "Choose Resolve now to try again."))
+        expectEqual(
+            ConflictFailure.session(.timeout).record(for: pr),
+            LogRecord(
+                .round(.conflict, pr), fault: .agent,
+                "Bifrost couldn't resolve the conflicts of \(pr.text).",
+                why: "The session took more than 30 minutes.",
+                next: "Choose Resolve conflicts to try again."))
         let gaveUp = try #require(ConflictFailure.claude("Only you can pick.").record(for: pr))
-        #expect(gaveUp.why == "The session said that it can't resolve them.")
+        expectEqual(gaveUp.why, "The session said that it can't resolve them.")
         #expect(gaveUp.detail == nil && gaveUp.next?.hasPrefix("Resolve them yourself") == true)
         let odd = "fatal: bad object"
-        #expect(ConflictFailure.git(odd).record(for: pr)?.detail == odd)
+        expectEqual(ConflictFailure.git(odd).record(for: pr)?.detail, odd)
         // A merge that's kept goes on with Push merge, and one that may be there says so.
         let kept = ConflictFailure.push(.git("")).record(for: pr, kept: true)
-        #expect(kept?.next == "Choose Push merge to try again.")
+        expectEqual(kept?.next, "Choose Push merge to try again.")
         let unsure = ConflictFailure.push(.unknown("")).record(for: pr, kept: true)
-        #expect(unsure?.text.hasPrefix("Bifrost can't tell whether") == true)
-        #expect(unsure?.next == "Look at the pull request on GitHub.")
+        expectEqual(unsure?.text.hasPrefix("Bifrost can't tell whether"), true)
+        expectEqual(unsure?.next, "Look at the pull request on GitHub.")
         for quiet in [ConflictFailure.session(.stopped), .noConflict, .push(.moved)] {
             #expect(quiet.record(for: pr) == nil, "\(quiet)")
         }
         // A click that no row can answer leaves a trace, and nothing is broken.
-        #expect(ConflictFailure.notWorkedOut.record(for: pr, shown: false)?.severity == .info)
+        expectEqual(ConflictFailure.notWorkedOut.record(for: pr, shown: false)?.severity, .info)
         let offline = ConflictFailure.git("fatal: Could not resolve host: github.com")
         #expect(offline.message.hasPrefix("Bifrost couldn't make the merge. GitHub couldn't be"))
     }
@@ -204,7 +235,7 @@ struct ConflictFailureTests {
                 .workflowScope("[remote rejected] (workflow scope)"),
                 "GitHub refused the merge because it changes a workflow file and your GitHub login "
                     + "can't push workflow changes, so run gh auth refresh -h github.com -s "
-                    + "workflow in a terminal and then click Resolve now."
+                    + "workflow in a terminal and then click Resolve conflicts."
             ),
             (
                 .git("fatal: unable to access"),
@@ -221,7 +252,7 @@ struct ConflictFailureTests {
             (.moved, ""), (.rewritten, ""),
         ]
         for (refusal, text) in texts {
-            #expect(ConflictFailure.push(refusal).message == text, "\(refusal)")
+            expectEqual(ConflictFailure.push(refusal).message, text, "\(refusal)")
         }
         let pr = try ReviewData.pr()
         let details: [(ConflictFailure, String?)] = [
@@ -230,7 +261,7 @@ struct ConflictFailureTests {
         ]
         for (failure, detail) in details {
             let record = try #require(failure.record(for: pr))
-            #expect(record.detail == detail, "\(failure)")
+            expectEqual(record.detail, detail, "\(failure)")
         }
         let line = "fatal: secret/path"
         for failure in [ConflictFailure.git(line), .push(.git(line)), .push(.refused(line))] {

@@ -111,7 +111,8 @@ package enum BifrostDataCall: Sendable, Equatable {
     func serviceStatus(for module: CallingModule) async -> Result<[ServiceSummary], CallRefusal>
 }
 
-// One row of the session list, with its git branch, or null when it has none.
+// One row of the session list, with its git branch, or null when it has none. There's no id in it,
+// and two rows can be the same, so don't save one or tell two apart by name.
 package struct Session: Sendable, Equatable {
     package let name: String
     package let state: String

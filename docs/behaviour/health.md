@@ -16,8 +16,9 @@ coloured square and the level in words ("Operational", "Minor issue", "Major out
 outage" or "Maintenance"), the time the trouble began when the level isn't "Operational", the
 name of the service, and an "Open status page" button that opens the page of the service in your
 browser. An open incident gets a line of its own under the row, such as "API errors - major
-(investigating), for 1 h 02 min". At the bottom, the panel says when the last check happened
-("Checked at 09:03.", or "Not checked yet." before the first check).
+(investigating), for 1 h 02 min". When they take more room than the panel has, the rows scroll. At
+the bottom, the panel says when the last check happened ("Checked at 09:03.", or "Not checked yet."
+before the first check).
 
 The times follow the style that every panel uses (see `usage.md`, "Time texts"): the clock on the
 day of the problem, and the weekday and the clock when it began on an earlier day ("since Wed
@@ -39,10 +40,11 @@ those components and those incidents, and takes the level from the components th
 incident that names only ignored components is dropped, and an incident that names no component
 stays.
 
-The level is the worse of what the page says and what the open incidents say. An incident weighs
-as much as its impact (minor, major or critical), except an incident that Claude's team is
-monitoring after a fix, which weighs at most a minor issue. The time shown beside the level is the
-start of the oldest incident at that level. When the status answer is missing, isn't JSON or has an
+The level is the worse of what the page says and what the open incidents say. An incident weighs as
+much as its impact (minor, major or critical), except an incident that Claude's team is monitoring
+after a fix, which weighs at most a minor issue. The time shown beside the level is the start of the
+oldest incident at that level, and there's none when only the page itself gives the level, as a
+milder incident can be from long before. When the status answer is missing, isn't JSON or has an
 indicator that Bifrost doesn't know, the service is "No data". A bad answer for the components or
 the incidents only leaves that part out.
 
@@ -55,10 +57,15 @@ layout, or when macOS says the whole window is covered, minimised or on another 
 stop. When you can see it again it shows the last values with their "Checked at" straight away, and
 the new ones once the check is back.
 
+Just after the Mac wakes, or when one page is slow, a check can get no answer though nothing
+changed. So while you can see the panel, a service keeps its last values for one failed check, and
+the next check comes after 10 seconds. If that gets no answer either, the service says "No data".
+
 A module that asks for the service status gets values from the last minute too, so its call starts a
 check when the last one is older than that. Calls that come together wait for the same check, and
-however often a module asks, there's never more than one a minute. A service that doesn't answer has
-the level `unknown` for the module, where the panel says "No data".
+however often a module asks, there's never more than one a minute, but for the sooner one after a
+failed check. A service that doesn't answer has the level `unknown` for the module, where the panel
+says "No data".
 
 One check reads all three pages, and a check never starts while another is still running. Each page
 of a check has its own limits: the request waits at most 5 seconds, the answer may be at most
@@ -115,10 +122,11 @@ using 712 MB RAM and 2% CPU.", with the real totals of the app and its chat term
 ### The checks
 
 A chat terminal is the small `claude attach` process that Bifrost starts behind each chat window
-(and briefly behind a send to a session with no chat window open). Each chat window has its own,
-so the memory limits leave them out: a few open chats would otherwise look like a leak. One chat
-terminal that grows on its own gets its own check instead. CPU is a percentage of one core, as in
-Activity Monitor, so a busy Bifrost can go above 100%.
+(and briefly behind a send to a session with no chat window open). The chat of the Fixed layout and
+the session in the PR Workspace count as chat windows too. Each chat window has its own, so the
+memory limits leave them out: a few open chats would otherwise look like a leak. One chat terminal
+that grows on its own gets its own check instead. CPU is a percentage of one core, as in Activity
+Monitor, so a busy Bifrost can go above 100%.
 
 The processes Bifrost runs for modules, the host of each running module and the Claude Code CLI of
 each module job, stay out of Bifrost's own memory and CPU, its total and every check below until
@@ -131,7 +139,7 @@ but never becomes a reason, so it can't turn Bifrost's level amber.
 | --- | --- | --- |
 | Bifrost's own memory, without the chat terminals | above 1 GB | above 1.5 GB |
 | The memory of one chat terminal | above 500 MB | - |
-| Memory growth over the last 60 minutes (a least-squares slope) | above 300 MB an hour | above 800 MB an hour |
+| Memory growth over the last 60 minutes (a least-squares slope, see below) | above 300 MB an hour | above 800 MB an hour |
 | Bifrost's own CPU, the average of the last 2 minutes, with each sample weighted by the time it covers | above 50% | above 100% |
 | The frame rate of the Performance panel, in two bursts in a row | below 30 fps | - |
 | The longest pass of the main run loop in the last full 60 seconds | above 200 ms | above 1 s |
@@ -143,19 +151,23 @@ but never becomes a reason, so it can't turn Bifrost's level amber.
 Problems come first in the list, then warnings. A check with nothing to go on stays quiet, and
 silence alone never adds up to OK.
 
-The growth check only speaks once the samples cover a whole 60 minutes, so one jump in memory can't
-trigger it, and the CPU check waits for its 2 minutes in the same way. The very first tick after a
-start adds no sample, because a CPU figure needs two readings. When more than 60 seconds pass
-between two readings, usually because the Mac slept, the monitor drops its history and starts
-again, so the trend needs a new full hour and the CPU average a new 2 minutes.
+The growth check only speaks once the samples cover a whole 60 minutes. It takes the slope of the
+hour and of each of its halves and goes by the smallest, so one jump in memory, as when a few chats
+open, can't trigger it: the other half of the hour didn't grow. Each sample counts for the time
+since the one before it, so the quick samples while the panel shows don't outweigh the rest. The CPU
+check waits for its 2 minutes in the same way. The very first tick after a start adds no sample,
+because a CPU figure needs two readings. When more than 60 seconds pass between two readings,
+usually because the Mac slept, the monitor drops its history and starts again, so the trend needs a
+new full hour and the CPU average a new 2 minutes.
 
 While the Mac is offline (as `NWPathMonitor` sees it), a failed poll of a part that needs the
 network counts as no data. Its streak doesn't grow, and a streak from before shows no reason until
 the Mac is back online. The session list only reads local files, so its failures always count.
 
-A reason always shows a value above its limit. The size of a chat terminal (in MB), the growth,
-the CPU and the delay are rounded to whole numbers before they're compared with their limits, so a
-terminal of 500.3 MB, which would read "500 MB", gives no reason. Bifrost's own memory is shown in
+A reason always shows a value past its limit. The size of a chat terminal (in MB), the growth, the
+CPU, the frame rate and the delay are rounded to whole numbers before they're compared with their
+limits, so a terminal of 500.3 MB, which would read "500 MB", gives no reason, and neither does a
+display of 30 Hz that measures 29.97 fps. Bifrost's own memory is shown in
 GB with the one decimal that the check uses, and it gets a second decimal, rounded up, when one
 decimal would show the limit itself, as in "1.01 GB".
 
@@ -187,7 +199,7 @@ the system can give it directly.
 | Online and the kind of link | `NWPathMonitor`, which tells Bifrost about each change. A `utun` or `ipsec` interface counts as a VPN | each change |
 | Download and upload rates | The byte counters of the interface from `getifaddrs` | each tick while the panel shows |
 | Response times | One HEAD request each to `https://api.anthropic.com` and `https://api.github.com`, with no token, no cookie and a 5-second limit. Any HTTP status counts as an answer, a timeout is "no answer" and a DNS or connection error is "can't reach" | at most every 60 s while the panel shows |
-| GitHub points | `gh api rate_limit`, which costs no points, through the same `gh` set-up as the Daily update | at most every 60 s while the panel shows |
+| GitHub points | `gh api rate_limit`, which costs no points, through the same `gh` set-up as the Daily update. Until Bifrost has found Claude Code there's no `gh` to ask, so the row shows "-" | at most every 60 s while the panel shows |
 | Free disk | The available capacity of the volume that holds your home folder | at most every 60 s while the panel shows |
 | The Reviews copies | A walk of the clones folder that adds up the size of each file | at most every 10 minutes while the panel shows |
 
@@ -211,17 +223,18 @@ in UTC with milliseconds, and reads like one of these:
 - `main thread slow to respond: up to 450 ms`
 - `module stopped: ideas used 300 MB of memory (2.4 s of CPU)`
 - `module stopped: ideas wasn't responding (5.1 s of CPU)`
+- `module stopped: ideas kept a processor core busy (58.4 s of CPU)`
 - `cleared by the user`
 
 A slow main thread gets one line for each 60-second window that has a pass above 200 ms, so a
 freeze leaves a trace even when the panel isn't open.
 
-A module whose host the watchdog stopped, for going over its memory cap or for missing its pings,
-gets one of the two `module stopped` lines, with the module's id, its footprint in whole MB rounded
-down, as the Event log's line has it, and the CPU time its host had used, in seconds with one
-decimal. In the rare case that no read of the host's CPU time ever worked, the line leaves the
-bracket out. A crash or a pause writes nothing here, and a stop never adds a reason to the panel or
-changes its level (user decision, 2026-12-16).
+A module whose host the watchdog stopped, for going over its memory cap, missing its pings or
+keeping a processor core busy, gets one of the three `module stopped` lines, with the module's id,
+its footprint in whole MB rounded down, as the Event log's line has it, and the CPU time its host
+had used, in seconds with one decimal. In the rare case that no read of the host's CPU time ever
+worked, the line leaves the bracket out. A crash or a pause writes nothing here, and a stop never
+adds a reason to the panel or changes its level (user decision, 2026-12-16).
 
 Clear doesn't touch the file. When it reaches 1 MB, it becomes `health.old.log` and a new file
 starts, and a write error never gets in Bifrost's way. A test home writes its log inside the test
@@ -273,7 +286,9 @@ Stop shows only for a session that Bifrost owns and that's running: an external 
 one in Warp, never gets one, and a parked session has nothing to stop. Stop is the same Stop action
 as everywhere else, with its checks: an idle session stops at once, a session where Claude is
 working asks you to confirm first, and a click on a session that's busy with another action does
-nothing.
+nothing. While the pointer is over the list the sessions keep their places, though their numbers
+still change, and the place of one that ends stays empty, so Stop never lands on another session
+than the one you saw. The list sorts itself again once the pointer leaves.
 
 The panel counts as showing while it's the active tab of a frame that isn't minimised, in a window
 that's on screen. Then the monitor samples every 2 seconds, and while the window also has the focus

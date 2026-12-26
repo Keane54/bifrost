@@ -18,7 +18,7 @@ struct DebouncerTests {
         clock.advance(by: .milliseconds(100))
         debouncer.schedule(after: .milliseconds(150)) { fired.append("second") }
         // A new event moves the deadline: the task stays the same.
-        #expect(debouncer.task == task)
+        expectEqual(debouncer.task, task)
         clock.advance(by: .milliseconds(100))
         // The task woke at the old deadline and sleeps again to the new one.
         await clock.waitForSleepers(1)
@@ -42,7 +42,7 @@ struct DebouncerTests {
         await waitUntil { fired == 1 }
         clock.advance(by: .seconds(10))
         await late?.value
-        #expect(fired == 1)
+        expectEqual(fired, 1)
     }
 
     // The task holds no reference to the debouncer while it sleeps, so a dropped debouncer
@@ -62,7 +62,7 @@ struct DebouncerTests {
         #expect(weakDebouncer == nil)
         clock.advance(by: .milliseconds(200))
         await task?.value
-        #expect(fired == 0)
+        expectEqual(fired, 0)
     }
 
     @Test func aCancelMeansTheActionNeverRuns() async {
@@ -76,7 +76,7 @@ struct DebouncerTests {
         #expect(!debouncer.isPending)
         clock.advance(by: .seconds(1))
         await task?.value
-        #expect(fired == 0)
+        expectEqual(fired, 0)
     }
 
     // The action can schedule the next run.

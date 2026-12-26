@@ -35,7 +35,8 @@ struct RowRecord: Sendable, Equatable {
     }
 
     // True when the gone count of the counted --all lists watches the row: the record has a
-    // value other than the PR flag and lastActive. A lastActive value goes after its grace time.
+    // value other than the PR flag and lastActive. A lastActive value goes after its grace time,
+    // and the registry watches the ones that Resume all still offers itself.
     var countsForGone: Bool {
         var values = self
         values.prSession = false

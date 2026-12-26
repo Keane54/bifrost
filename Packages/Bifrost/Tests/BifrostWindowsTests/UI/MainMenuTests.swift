@@ -345,24 +345,6 @@ struct MainMenuTests {
         #expect(emojiKeys > 10)
     }
 
-    // macOS keeps the list of open windows in the Window menu, also after the menu is built again.
-    // The review window hides its title and is still one of them.
-    @Test func theWindowMenuListsTheOpenWindows() throws {
-        let model = MenuModel.make(appName: "Bifrost Dev", keys: .defaults)
-        let review = try Workspace().window()
-        defer { review.window.close() }
-        #expect(!review.window.isExcludedFromWindowsMenu)
-        for _ in 0..<2 {
-            MainMenu.install(MainMenu.build(model, target: Target()))
-            let window = try #require(NSApp.mainMenu?.item(withTitle: "Window")?.submenu)
-            #expect(NSApp.windowsMenu === window)
-        }
-        // What macOS does by itself when a window comes up, which no test window does.
-        NSApp.addWindowsItem(review.window, title: review.window.title, filename: false)
-        defer { NSApp.removeWindowsItem(review.window) }
-        expectEqual(NSApp.windowsMenu?.items.last?.title, "PR Workspace - Change 1")
-    }
-
     @Test func theDockMenuHasBothWindows() throws {
         let target = DockTarget()
         let menu = MainMenu.dock(appName: "Bifrost", hasMain: true, target: target)

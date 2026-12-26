@@ -1,3 +1,4 @@
+import BifrostFoundation
 import BifrostTestSupport
 import Testing
 
@@ -35,9 +36,11 @@ private struct Flow {
     }
 
     // One state event of the session, then an update.
-    mutating func event(_ name: HookEventName) {
+    mutating func event(_ name: HookEventName, _ doing: LiveDoing? = nil) {
         now += 1000
-        registry.applyEvents([ev(name, "s1", now)], now: now)
+        var event = ev(name, "s1", now)
+        event.doing = doing
+        registry.applyEvents([event], now: now)
         update()
     }
 
@@ -61,10 +64,14 @@ private struct Flow {
     }
 
     // One poll of the session list 30 s on, with the status and the question it shows.
-    mutating func poll(_ status: AgentStatus, waitingFor: String? = nil, live: Bool = true) {
+    mutating func poll(
+        _ status: AgentStatus, waitingFor: String? = nil, live: Bool = true,
+        state: AgentJobState? = nil
+    ) {
         now += 30_000
         if live { registry.applyUsage("s1", LiveUsage(), at: now) }
-        registry.applyAgents([bg(status: status, waitingFor: waitingFor)], sampledAt: now)
+        registry.applyAgents(
+            [bg(status: status, waitingFor: waitingFor, state: state)], sampledAt: now)
         registry.tick(now: now)
         update()
     }
@@ -73,7 +80,7 @@ private struct Flow {
     var bodies: [String] { notes.map(\.body) }
 }
 
-private let finished = "Claude finished its turn."
+private let finished = "Finished"
 
 @Suite("prompt lines in the registry")
 struct RegistryPromptTests {
@@ -85,14 +92,14 @@ struct RegistryPromptTests {
         r.applyAgents([bg(), second], sampledAt: 100)
         #expect(r.row("s1")?.personPrompt == nil)
         r.applyPrompt("s1", person: false, at: 200)
-        #expect(r.row("s1")?.personPrompt == 0)
+        expectEqual(r.row("s1")?.personPrompt, 0)
         r.applyPrompt("s1", person: true, at: 300)
         r.applyPrompt("s2", person: true, at: 400)
         r.applyPrompt("s1", person: false, at: 500)
-        #expect(r.row("s1")?.personPrompt == 1)
-        #expect(r.row("s2")?.personPrompt == 2)
+        expectEqual(r.row("s1")?.personPrompt, 1)
+        expectEqual(r.row("s2")?.personPrompt, 2)
         r.applyPrompt("s1", person: true, at: 600)
-        #expect(r.row("s1")?.personPrompt == 3)
+        expectEqual(r.row("s1")?.personPrompt, 3)
     }
 
     // A prompt line is a line of the mod, so it keeps the row live. It is not activity.
@@ -101,8 +108,8 @@ struct RegistryPromptTests {
         r.applyAgents([bg()], sampledAt: 100)
         let before = r.row("s1")?.lastActivity
         r.applyPrompt("s1", person: true, at: 200)
-        #expect(r.row("s1")?.live == true)
-        #expect(r.row("s1")?.lastActivity == before)
+        expectEqual(r.row("s1")?.live, true)
+        expectEqual(r.row("s1")?.lastActivity, before)
     }
 
     // The prompt counts only while the row is live. With Live details off, it does not count.
@@ -113,7 +120,7 @@ struct RegistryPromptTests {
         r.tick(now: 91_001)
         #expect(r.row("s1")?.personPrompt == nil)
         r.applyPrompt("s1", person: false, at: 91_001)
-        #expect(r.row("s1")?.personPrompt == 1)
+        expectEqual(r.row("s1")?.personPrompt, 1)
         r.clearLive()
         #expect(r.row("s1")?.personPrompt == nil)
     }
@@ -123,7 +130,7 @@ struct RegistryPromptTests {
         var r = registry()
         r.applyPrompt("s1", person: true, at: 100)
         r.applyAgents([bg()], sampledAt: 200)
-        #expect(r.row("s1")?.personPrompt == 1)
+        expectEqual(r.row("s1")?.personPrompt, 1)
     }
 
     @Test func aForgottenSessionLosesItsPrompts() {
@@ -140,14 +147,14 @@ struct PromptAlertTests {
     @Test func aFinishedTurnAfterAPromptOfAPersonNotifies() {
         var flow = Flow()
         flow.turn(person: true)
-        #expect(flow.bodies == [finished])
+        expectEqual(flow.bodies, [finished])
     }
 
     // A background task wakes the session. Its turn gives a yellow box and no notification.
     @Test func aFinishedTurnAfterATaskNotificationDoesNotNotify() {
         var flow = Flow()
         flow.turn(person: false)
-        #expect(flow.registry.row("s1")?.alert.colour == .yellow)
+        expectEqual(flow.registry.row("s1")?.alert.colour, .yellow)
         #expect(flow.notes.isEmpty)
     }
 
@@ -158,9 +165,9 @@ struct PromptAlertTests {
         flow.turn(person: true)
         flow.turn(person: false)
         flow.turn(person: false)
-        #expect(flow.bodies == [finished])
+        expectEqual(flow.bodies, [finished])
         flow.turn(person: true)
-        #expect(flow.bodies == [finished, finished])
+        expectEqual(flow.bodies, [finished, finished])
     }
 
     // A prompt of the person while a woken turn runs still counts for the end of that turn.
@@ -170,15 +177,15 @@ struct PromptAlertTests {
         flow.event(.userPromptSubmit)
         flow.registry.applyPrompt("s1", person: true, at: flow.now + 1)
         flow.event(.stop)
-        #expect(flow.bodies == [finished])
+        expectEqual(flow.bodies, [finished])
     }
 
     // A red box keeps its alert, also in a turn that a background task started.
     @Test func aRedBoxStillNotifiesAndPlaysTheSound() {
         var flow = Flow()
         flow.turn(person: false, end: .permissionRequest)
-        #expect(flow.bodies == ["Claude needs you."])
-        #expect(flow.sounds == 1)
+        expectEqual(flow.bodies, ["Requires approval"])
+        expectEqual(flow.sounds, 1)
     }
 
     // A quiet yellow box that escalates turns red on the row, with no notification and no sound.
@@ -188,9 +195,9 @@ struct PromptAlertTests {
         flow.now += 600_001
         flow.registry.tick(now: flow.now)
         flow.update()
-        #expect(flow.registry.row("s1")?.alert.colour == .red)
+        expectEqual(flow.registry.row("s1")?.alert.colour, .red)
         #expect(flow.notes.isEmpty)
-        #expect(flow.sounds == 0)
+        expectEqual(flow.sounds, 0)
     }
 
     // A yellow box that notified keeps the old rule: its escalation plays the sound once.
@@ -200,9 +207,9 @@ struct PromptAlertTests {
         flow.now += 600_001
         flow.registry.tick(now: flow.now)
         flow.update()
-        #expect(flow.registry.row("s1")?.alert.colour == .red)
-        #expect(flow.bodies == [finished])
-        #expect(flow.sounds == 1)
+        expectEqual(flow.registry.row("s1")?.alert.colour, .red)
+        expectEqual(flow.bodies, [finished])
+        expectEqual(flow.sounds, 1)
     }
 
     // The session list shows the session busy for 20 minutes after its turn, with a new busy
@@ -212,10 +219,10 @@ struct PromptAlertTests {
         var flow = Flow()
         flow.turn(person: true)
         flow.backgroundPolls(40)
-        #expect(flow.registry.row("s1")?.live == true)
-        #expect(flow.registry.row("s1")?.alert.reason == .escalated)
-        #expect(flow.bodies == [finished])
-        #expect(flow.sounds == 1)
+        expectEqual(flow.registry.row("s1")?.live, true)
+        expectEqual(flow.registry.row("s1")?.alert.reason, .escalated)
+        expectEqual(flow.bodies, [finished])
+        expectEqual(flow.sounds, 1)
     }
 
     // With Live details off, the box of the last turn stays on the row while the list shows the
@@ -229,10 +236,10 @@ struct PromptAlertTests {
         flow.turn(person: true)
         flow.registry.clearLive()
         flow.backgroundPolls(40, live: false)
-        #expect(flow.registry.row("s1")?.live == false)
-        #expect(flow.registry.row("s1")?.alert.reason == .escalated)
-        #expect(flow.bodies == [finished, finished])
-        #expect(flow.sounds == 1)
+        expectEqual(flow.registry.row("s1")?.live, false)
+        expectEqual(flow.registry.row("s1")?.alert.reason, .escalated)
+        expectEqual(flow.bodies, [finished, finished])
+        expectEqual(flow.sounds, 1)
     }
 
     // The row stops being live in the middle of a busy run, as when the mod stops sending lines.
@@ -243,9 +250,9 @@ struct PromptAlertTests {
         flow.turn(person: true)
         flow.backgroundPolls(3)
         flow.backgroundPolls(40, live: false)
-        #expect(flow.registry.row("s1")?.live == false)
-        #expect(flow.bodies == [finished])
-        #expect(flow.sounds == 1)
+        expectEqual(flow.registry.row("s1")?.live, false)
+        expectEqual(flow.bodies, [finished])
+        expectEqual(flow.sounds, 1)
     }
 
     // A turn that ends in an error while the list keeps the session busy alerts once.
@@ -253,9 +260,9 @@ struct PromptAlertTests {
         var flow = Flow()
         flow.turn(person: true, end: .stopFailure)
         flow.backgroundPolls(40)
-        #expect(flow.registry.row("s1")?.alert.reason == .error)
-        #expect(flow.bodies == ["The session stopped with an error."])
-        #expect(flow.sounds == 1)
+        expectEqual(flow.registry.row("s1")?.alert.reason, .error)
+        expectEqual(flow.bodies, ["Error"])
+        expectEqual(flow.sounds, 1)
     }
 
     // While a permission prompt is open, background agents can make the list switch between
@@ -268,9 +275,9 @@ struct PromptAlertTests {
         for status in [AgentStatus.waiting, .busy, .waiting, .busy, .waiting] {
             flow.poll(status, waitingFor: status == .waiting ? "permission" : nil)
         }
-        #expect(flow.registry.row("s1")?.alert.reason == .prompt)
-        #expect(flow.bodies == ["Claude needs you."])
-        #expect(flow.sounds == 1)
+        expectEqual(flow.registry.row("s1")?.alert.reason, .prompt)
+        expectEqual(flow.bodies, ["Requires approval"])
+        expectEqual(flow.sounds, 1)
     }
 
     // A background agent can stop at a permission prompt after the session's finished turn has
@@ -286,9 +293,9 @@ struct PromptAlertTests {
         flow.event(.permissionRequest)
         flow.now += 5000
         flow.event(.stopFailure)
-        #expect(flow.registry.row("s1")?.alert.reason == .error)
-        #expect(flow.bodies == [finished, "Claude needs you."])
-        #expect(flow.sounds == 2)
+        expectEqual(flow.registry.row("s1")?.alert.reason, .error)
+        expectEqual(flow.bodies, [finished, "Requires approval"])
+        expectEqual(flow.sounds, 2)
     }
 
     // A live session that really works again, in a new turn, ends the requirement, so the end of
@@ -298,8 +305,86 @@ struct PromptAlertTests {
         flow.turn(person: true)
         flow.backgroundPolls(3)
         flow.turn(person: true)
-        #expect(flow.registry.row("s1")?.status == .busy)
-        #expect(flow.bodies == [finished, finished])
+        expectEqual(flow.registry.row("s1")?.status, .busy)
+        expectEqual(flow.bodies, [finished, finished])
+    }
+
+    // A turn that ends while a command runs, and the turn that the command wakes.
+    private func woken(_ flow: inout Flow, asks: Bool) {
+        flow.now += 1000
+        flow.registry.applyPrompt("s1", person: true, at: flow.now)
+        flow.event(.userPromptSubmit, LiveDoing(turn: flow.now + 1000))
+        flow.event(.stop, LiveDoing(end: .init(at: flow.now + 1000), background: ["npm test"]))
+        flow.poll(.busy, state: .done)
+        flow.registry.applyPrompt("s1", person: false, at: flow.now)
+        flow.event(.userPromptSubmit, LiveDoing(turn: flow.now + 1000))
+        flow.event(.stop, LiveDoing(end: .init(at: flow.now + 1000)))
+        flow.poll(.idle, state: asks ? .blocked : .done)
+        flow.poll(.idle, state: asks ? .blocked : .done)
+    }
+
+    // The first end tells and leaves the prompt open, so the turn that the command wakes tells as
+    // well. When that one asks something, it's an alert like any other question.
+    @Test(arguments: [false, true]) func aCommandThatWakesTheSessionTellsAgain(asks: Bool) {
+        var flow = Flow()
+        woken(&flow, asks: asks)
+        expectEqual(
+            flow.bodies, [finished, finished] + (asks ? ["Question"] : []))
+        expectEqual(flow.sounds, asks ? 1 : 0)
+        // The prompt is used up now.
+        flow.turn(person: false)
+        expectEqual(flow.notes.count, asks ? 3 : 2)
+    }
+
+    // The first answer was looked at while an agent worked. The agent that reports back wakes the
+    // session, which is still no news, and the end after the last one is.
+    @Test func aLookLeavesTheEndAfterTheLastAgentToTell() {
+        var flow = Flow()
+        func doing(_ agents: Int, ended: Bool) -> LiveDoing {
+            LiveDoing(
+                turn: ended ? nil : flow.now + 1000,
+                end: ended ? .init(at: flow.now + 1000) : nil,
+                agents: (0..<agents).map { SessionAgent(id: "a\($0)") })
+        }
+        flow.registry.applyPrompt("s1", person: true, at: flow.now)
+        flow.event(.userPromptSubmit, doing(2, ended: false))
+        flow.event(.stop, doing(2, ended: true))
+        expectEqual(flow.bodies, [finished])
+        _ = flow.registry.markSeen("s1", at: flow.now + 1)
+        flow.update()
+        expectEqual(flow.registry.row("s1")?.state, .working)
+        expectEqual(flow.registry.row("s1")?.activity.state, .waitingForAgents)
+        for left in [1, 0] {
+            flow.registry.applyPrompt("s1", person: false, at: flow.now)
+            flow.event(.userPromptSubmit, doing(left, ended: false))
+            flow.event(.stop, doing(left, ended: true))
+            expectEqual(flow.registry.row("s1")?.alert.colour, .yellow)
+            expectEqual(flow.bodies.count, left == 0 ? 2 : 1)
+        }
+    }
+
+    // A server that never ends keeps the prompt open, and still doesn't tell at every wake-up.
+    @Test func aCommandThatNeverEndsTellsOnce() {
+        var flow = Flow()
+        flow.registry.applyPrompt("s1", person: true, at: flow.now)
+        for _ in 0..<4 {
+            flow.event(.userPromptSubmit, LiveDoing(turn: flow.now + 1000))
+            flow.event(.stop, LiveDoing(end: .init(at: flow.now + 1000), background: ["serve"]))
+        }
+        expectEqual(flow.bodies, [finished])
+    }
+
+    // A question in ordinary words alerts once, however many lists have it, and again once the
+    // session has worked.
+    @Test func aQuestionInOrdinaryWordsAlertsOnce() {
+        var flow = Flow()
+        for count in 1...2 {
+            flow.turn(person: false)
+            for _ in 0..<3 { flow.poll(.idle, state: .blocked) }
+            expectEqual(flow.registry.row("s1")?.alert.reason, .question)
+            expectEqual(flow.bodies, Array(repeating: "Question", count: count))
+            expectEqual(flow.sounds, count)
+        }
     }
 
     // A mod with no prompt lines, and Live details off, keep the old rule: each new yellow box
@@ -308,7 +393,7 @@ struct PromptAlertTests {
         var flow = Flow()
         flow.turn(person: nil)
         flow.turn(person: nil)
-        #expect(flow.bodies == [finished, finished])
+        expectEqual(flow.bodies, [finished, finished])
     }
 
     @Test func withLiveDetailsOffEachFinishedTurnNotifies() {
@@ -322,7 +407,7 @@ struct PromptAlertTests {
         flow.now += 1000
         flow.registry.applyAgents([bg(status: .idle)], sampledAt: flow.now)
         flow.update()
-        #expect(flow.registry.row("s1")?.alert.colour == .yellow)
-        #expect(flow.bodies == [finished])
+        expectEqual(flow.registry.row("s1")?.alert.colour, .yellow)
+        expectEqual(flow.bodies, [finished])
     }
 }

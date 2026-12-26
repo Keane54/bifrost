@@ -1,8 +1,23 @@
 import Foundation
 
-
 // The time from start to end of two times in milliseconds since 1970.
 private func elapsed(from start: Int, to end: Int) -> Duration { .milliseconds(end - start) }
+
+extension Int {
+    fileprivate mutating func cap(at most: Int) { self = Swift.min(self, most) }
+}
+
+extension MachineState.Box {
+    fileprivate mutating func cap(at most: Int) {
+        switch self {
+        case .none: break
+        case .yellow(let since, let confirmed):
+            self = .yellow(since: min(since, most), confirmed: confirmed)
+        case .red(let reason, let since, let confirmed):
+            self = .red(reason, since: min(since, most), confirmed: confirmed)
+        }
+    }
+}
 
 // The data that the registry keeps for one session. sessionId is the row ID: the first session ID
 // that Bifrost saw for the session. It never changes.
@@ -23,11 +38,31 @@ struct Session {
     var lastEventSeq: Int?
     // The sample time of the last status change, nil when none came.
     var statusChangedAt: Int?
-    // The sample time of the last busy sample of the session list, nil when none came.
+    // The sample time of the last sample of the session list with a turn that ran, nil when none
+    // came.
     var lastBusyAt: Int?
     // The time of the last park. nil when the session never parked.
     var parkedAt: Int?
+    // When the mod last said that a turn began.
+    var turnStartedAt: Int?
     var machine = MachineState.initial
+    // How the last turn ended, its answer and its error, from the lines of the mod, as the views
+    // show them (ActivityText).
+    var end: LiveDoing.End?
+    var lastResponse: String?
+    var problem: String?
+    // Whether the open prompt is a question, as far as an event said so.
+    var promptIsQuestion: Bool?
+    // When somebody looked at the last turn and its box went, until the next box or prompt.
+    var lookedAt: Int?
+    // The session went in the middle of a turn, and nobody stopped it as far as Bifrost knows.
+    var lost: Lost?
+
+    struct Lost {
+        var at: Int
+        // The full list says that nobody stopped it from a terminal either.
+        var isConfirmed = false
+    }
 
     init(sessionId: String) {
         self.sessionId = sessionId
@@ -44,14 +79,38 @@ struct Session {
         jobState = entry.jobState
         startedAt = entry.startedAt
     }
-}
 
-// The last usage line of a session. A line without rate limits keeps the rate limits of the
-// session. limitsAt is the time of the line that had them.
-struct UsageLine {
-    var usage: LiveUsage
-    var updatedAt: Int
-    var limitsAt: Int?
+    mutating func forgetFacts() {
+        end = nil
+        lastResponse = nil
+        problem = nil
+        promptIsQuestion = nil
+    }
+
+    // Keep what an event says about the end of a turn and about a prompt.
+    mutating func keepFacts(of ev: HookEvent) {
+        switch ev.name {
+        case .stop, .turnAborted:
+            end = LiveDoing.End(at: ev.at, isInterrupted: ev.name == .turnAborted)
+            lastResponse = ActivityText.ending(
+                ev.answerEnd ?? ev.lastAssistantMessage, max: ActivityText.responseMax)
+        case .stopFailure:
+            // The same error comes twice, and only one of the two has the reason.
+            if end?.isError != true { problem = nil }
+            end = LiveDoing.End(at: ev.at, isError: true)
+            problem = ActivityText.problem(ev.errorMessage, kind: ev.reason) ?? problem
+        case .userPromptSubmit:
+            end = nil
+            problem = nil
+            lookedAt = nil
+            // How the job was doing was about the turn before.
+            turnStartedAt = ev.at
+            jobState = nil
+        case .preToolUse: promptIsQuestion = ev.toolName == "AskUserQuestion"
+        case .permissionRequest: promptIsQuestion = false
+        case .sessionStart, .sessionEnd, .postToolUse, .notification: break
+        }
+    }
 }
 
 // The run state of one row ID in this run of the app: the values of the list rules and the time
@@ -61,6 +120,8 @@ struct UsageLine {
 struct RowRun: Equatable {
     // The sample time when a session of lastActive was first not active.
     var inactiveSince: Int?
+    // The time when Bifrost stopped the session, until it runs again.
+    var stoppedAt: Int?
     // The count of the counted --all lists in a row without the row.
     var missing = 0
     // The time of the defer of a deferred delete in this run, and the count of the counted
@@ -72,6 +133,7 @@ struct RowRun: Equatable {
     // row first.
     mutating func forgetRow() {
         inactiveSince = nil
+        stoppedAt = nil
         missing = 0
     }
 }
@@ -130,11 +192,6 @@ private func sameFolder(_ a: String, _ b: String) -> Bool {
     a.isEmpty || b.isEmpty || checkoutPlace(a) == checkoutPlace(b)
 }
 
-// True when the use value a is higher than b. A value that is not finite never wins.
-private func beats(_ a: Double, _ b: Double) -> Bool {
-    a.isFinite && (!b.isFinite || a > b)
-}
-
 // Merge the session list, the state events and the usage lines of the mod, and the git branches
 // into rows. Each session has its own state machine. The registry is a value: a copy is a
 // separate registry. store() gives the values to save. The service compares it with the last
@@ -147,17 +204,18 @@ package struct SessionRegistry: Sendable {
     // The oldest goes first. So a flood of lines with new session IDs cannot fill the memory.
     package static let maxPendingEvents = 1000
     package static let maxUnknownSessions = 256
-    // A rate limit window counts only when it resets within this time from now.
-    package static let rateWindowHorizon = Duration.seconds(8 * 24 * 60 * 60)
     // A session is live for this long after its last line of the mod. The mod sends a usage line
     // each 30 s, so a live idle session stays live.
     package static let liveTime = Duration.seconds(90)
     // A session that is not active stays in lastActive this long.
     package static let lastActiveGrace = Duration.seconds(60)
+    // A turn that ended with no text and this soon before its session was stopped. The trial with
+    // real sessions had 36 ms between the two.
+    static let stopTime = Duration.seconds(1)
     // The registry forgets a session after this many counted --all lists without it.
     package static let goneLists = 2
-    // Two rate window readings with resetsAt values within this time are the same window.
-    static let sameWindowTime = Duration.seconds(10 * 60)
+    // The wall clock can be this far behind the times of the registry before it counts as set back.
+    static let clockSlack = Duration.seconds(60)
 
     // The time from a yellow box to the escalation to red. 0 stops the escalation.
     package private(set) var escalation: Duration
@@ -172,18 +230,13 @@ package struct SessionRegistry: Sendable {
     var resumable: Set<String>
     // The run state of each row ID (RowRun). No entry is empty.
     var runs: [String: RowRun] = [:]
-    // The terminal app of each PID of an external row, and the PIDs of external rows that have
-    // no terminal app.
-    var terminals: [pid_t: TerminalApp] = [:]
-    var noTerminal: Set<pid_t> = []
-    // The terminal app of each owned row that a "claude attach" client in a terminal shows, by
-    // row ID, from the last scan of the attach clients (applyAttachClients).
-    var attachApps: [String: TerminalApp] = [:]
-    // The owned rows that an attach client has open, with or without an app.
-    var attached: Set<String> = []
+    // The terminal apps that show the sessions.
+    var terminals = SessionTerminals()
     var sessions: [String: Session] = [:]
     // The row IDs of the last active list.
     var active: Set<String> = []
+    // The ones of them that the last list lacked, though it can have been cut short.
+    var doubted: Set<String> = []
     // The rows that an --all read added, with the turn of that read, until an active list of a
     // later turn also lacks them. The --all list can have a new background entry
     // with no pid before an active list has it, for example a session that starts. Such a row
@@ -210,6 +263,9 @@ package struct SessionRegistry: Sendable {
     // The time of the newest line of the mod for each session ID.
     var liveAt: [String: Int] = [:]
     var usageLines: [String: UsageLine] = [:]
+    // What each session does now, by session ID, and what happened in them all.
+    var doings: [String: DoingLine] = [:]
+    var history = ActivityHistory()
     // The newest prompt of a person for each session ID that sent a prompt line: the order number
     // of that prompt, or 0 when no prompt of the session came from a person (applyPrompt).
     var personPrompts: [String: Int] = [:]
@@ -241,8 +297,12 @@ package struct SessionRegistry: Sendable {
     // MARK: - The active list
 
     // Apply the output of "claude agents --json". sampledAt is the time when the poll started,
-    // and turn its turn in the lock of the lists (nil: after each list before it).
-    package mutating func applyAgents(_ entries: [AgentEntry], sampledAt: Int, turn: Int? = nil) {
+    // and turn its turn in the lock of the lists (nil: after each list before it). complete is
+    // false for a list that can lack sessions that run: a session then only leaves once a second
+    // list in a row lacks it, unless it stopped as far as Bifrost knows.
+    package mutating func applyAgents(
+        _ entries: [AgentEntry], sampledAt: Int, turn: Int? = nil, complete: Bool = true
+    ) {
         let turn = nextTurn(turn)
         advance(sampledAt)
         var matches: [Match] = []
@@ -251,7 +311,7 @@ package struct SessionRegistry: Sendable {
         }
         let ids = Set(matches.map(\.rowId))
         for m in matches {
-            let entry = m.entry
+            var entry = m.entry
             let rowId = m.rowId
             let known = sessions[rowId]
             if known == nil { add(rowId) }
@@ -260,10 +320,14 @@ package struct SessionRegistry: Sendable {
             keepName(rowId, entry)
             keepJob(rowId, entry)
             guard var s = sessions[rowId] else { continue }
+            entry.jobState = jobOfTurn(s, entry, sampledAt: sampledAt)
             // The status before this sample. A new session has none.
-            let prevStatus = known?.status
+            let prevStatus = known.map { $0.status.ofTurn($0.jobState) }
             if let known, known.status != entry.status { s.statusChangedAt = sampledAt }
-            if entry.status == .busy { s.lastBusyAt = sampledAt }
+            let isAtRest = isAtRest(s, entry)
+            if entry.status == .busy, entry.status.ofTurn(entry.jobState) == .busy, !isAtRest {
+                s.lastBusyAt = sampledAt
+            }
             // Without the mod, only the session list can clear the parked state. A sample that
             // started before the park is too old to clear it.
             let restarted = entry.pid != nil && s.parkedAt.map { sampledAt > $0 } ?? true
@@ -277,23 +341,55 @@ package struct SessionRegistry: Sendable {
                 s.jobId = entry.sessionId
             }
             sessions[rowId] = s
+            if entry.status == .waiting, isAnswered(rowId, since: sampledAt) { continue }
+            // This poll started before the look, so it would bring the same turn's end back.
+            if let looked = s.lookedAt, sampledAt <= looked { continue }
             let sample = StatusSample(
                 entry.status, at: sampledAt, waitingFor: entry.waitingFor, prevStatus: prevStatus,
-                live: liveOf(rowId))
+                live: liveOf(rowId), job: entry.jobState, asks: asks(rowId, entry),
+                isAtRest: isAtRest)
             setMachine(rowId, s.machine.onStatus(sample))
             keepWorktree(rowId)
         }
-        for id in active where !ids.contains(id) {
+        let missing = active.subtracting(ids)
+        let kept: Set<String> =
+            complete ? [] : missing.filter { !doubted.contains($0) && !hasEnded($0) }
+        for id in missing where !kept.contains(id) {
             leave(id, sampledAt: sampledAt)
         }
-        active = ids
+        active = ids.union(kept)
+        doubted = kept
         unconfirmed = unconfirmed.filter { !ids.contains($0.key) && $0.value > turn }
         activeTurn = max(activeTurn ?? turn, turn)
         lastSample = Set(entries.map(\.sessionId))
-        activeBackground = Set(matches.filter { $0.entry.isBackground }.map(\.rowId))
-        for id in ids { self[run: id].missing = 0 }
+        activeBackground = activeBackground.intersection(kept)
+            .union(matches.filter { $0.entry.isBackground }.map(\.rowId))
+        for id in active { self[run: id].missing = 0 }
         parkStarted(sampledAt: sampledAt)
         trackLastActive(matches, sampledAt: sampledAt)
+    }
+
+    // True when the session stopped as far as Bifrost knows, so a list that lacks it is right.
+    private func hasEnded(_ rowId: String) -> Bool {
+        sessions[rowId]?.machine.state == .parked || self[run: rowId].stoppedAt != nil
+    }
+
+    // How the job is doing, or nil while that can still be about the turn before. The list takes a
+    // moment to notice that a turn began, and believing a "done" from before it would end a turn
+    // that runs. The mod knows of the start at once.
+    private func jobOfTurn(
+        _ s: Session, _ entry: AgentEntry, sampledAt: Int
+    ) -> AgentJobState? {
+        guard entry.jobState == .done || entry.jobState == .blocked, entry.status != .waiting else {
+            return entry.jobState
+        }
+        if let began = s.turnStartedAt,
+            elapsed(from: began, to: sampledAt) <= MachineState.statusGrace
+        {
+            return nil
+        }
+        if let turn = turnNow(s.sessionId), turn > s.end?.at ?? .min { return nil }
+        return entry.jobState
     }
 
     // The turn of a list: the turn that the service gave, or the turn after the newest one.
@@ -412,7 +508,7 @@ package struct SessionRegistry: Sendable {
         sessions[rowId] != nil || stored[row: rowId].makesRowKnown
     }
 
-    private func currentOf(_ rowId: String) -> String { stored[row: rowId].current ?? rowId }
+    func currentOf(_ rowId: String) -> String { stored[row: rowId].current ?? rowId }
 
     // The row whose current ID is sessionId. nil when sessionId is the row ID of a row with another
     // current ID: then sessionId is the old conversation of that row.
@@ -440,7 +536,7 @@ package struct SessionRegistry: Sendable {
     // True when the row gets the live lines of its current ID.
     private func ownsCurrent(_ rowId: String) -> Bool { rowOf(currentOf(rowId)) == rowId }
 
-    private func liveOf(_ rowId: String) -> Bool {
+    func liveOf(_ rowId: String) -> Bool {
         ownsCurrent(rowId) && isLive(currentOf(rowId))
     }
 
@@ -453,6 +549,9 @@ package struct SessionRegistry: Sendable {
             stored[row: rowId].current = id == rowId ? nil : id
             if byCurrent[old] == rowId { byCurrent[old] = nil }
             if let at = liveAt[old] { touch(id, at: at) }
+            // Another conversation, so what the last one said and did isn't its own.
+            doings[old] = nil
+            sessions[rowId]?.forgetFacts()
         }
         let owner = rowOf(id)
         if owner == rowId { return }
@@ -475,11 +574,15 @@ package struct SessionRegistry: Sendable {
         stored[row: rowId].job = short
     }
 
-    // A background entry with a pid is active. The other sessions of lastActive start a grace.
+    // A background entry with a pid is active, unless the list began before Bifrost stopped the
+    // session. The other sessions of lastActive start a grace, except one that the list may only
+    // have left out.
     private mutating func trackLastActive(_ matches: [Match], sampledAt: Int) {
-        var running: Set<String> = []
+        var running = doubted
         for m in matches where m.entry.isBackground && m.entry.pid != nil {
             running.insert(m.rowId)
+            if let stopped = self[run: m.rowId].stoppedAt, sampledAt <= stopped { continue }
+            self[run: m.rowId].stoppedAt = nil
             stored[row: m.rowId].lastActive = true
             resumable.remove(m.rowId)
             self[run: m.rowId].inactiveSince = nil
@@ -528,6 +631,7 @@ package struct SessionRegistry: Sendable {
             }
             if m.isNew { setCurrent(m.rowId, m.entry.sessionId, listed: active) }
             sessions[m.rowId]?.copy(m.entry)
+            confirmLost(m.rowId, m.entry.jobState)
             keepJobId(m.rowId, m.entry)
             park(m.rowId)
         }
@@ -553,7 +657,8 @@ package struct SessionRegistry: Sendable {
     // Orphan rule: a worktree is in use when a row, an entry of any kind with a pid, or a
     // background entry without a pid (not of a deferred session) has it as its root. A deferred
     // delete of a worktree that is not in use goes, and its session gets its worktree and its job
-    // back.
+    // back. Its claude rm doesn't run by itself: the worktree would go with its ignored files, long
+    // after a dialog that said the folder is kept.
     private mutating func checkDeferred(_ found: [Match], _ entries: [AgentEntry]) {
         let given = Set(found.map(\.rowId))
         for id in stored.deferred.map(\.sessionId) {
@@ -591,6 +696,9 @@ package struct SessionRegistry: Sendable {
         advance(now)
         for ev in events {
             touch(ev.sessionId, at: ev.at)
+            if let doing = ev.doing {
+                keepDoing(ev.sessionId, doing, at: ev.at, seq: ev.seq)
+            }
             if let rowId = rowOf(ev.sessionId), sessions[rowId] != nil {
                 applyEvent(rowId, ev)
             } else {
@@ -607,8 +715,8 @@ package struct SessionRegistry: Sendable {
     // Keep the newest usage line of a session. The session can be unknown. A usage line is not
     // activity (D8). A line without rate limits keeps the last rate limits and their time. The
     // rate limits count only for a session of a row, and each window only when it resets within
-    // rateWindowHorizon from now (the newest time of the registry), so a line of another program
-    // cannot set the windows of the plan.
+    // UsageWindows.horizon from now (the newest time of the registry), so a line of another
+    // program cannot set the windows of the plan.
     package mutating func applyUsage(_ sessionId: String, _ usage: LiveUsage, at: Int) {
         advance(at)
         touch(sessionId, at: at)
@@ -617,7 +725,7 @@ package struct SessionRegistry: Sendable {
         let old = usageLines[sessionId]
         if let old, at < old.updatedAt { return }
         var usage = usage
-        usage.rateLimits = known ? trusted(usage.rateLimits) : nil
+        usage.rateLimits = known ? UsageWindows.trusted(usage.rateLimits, now: clock) : nil
         var line = UsageLine(usage: usage, updatedAt: at)
         if usage.rateLimits != nil {
             line.limitsAt = at
@@ -644,15 +752,16 @@ package struct SessionRegistry: Sendable {
         }
     }
 
-    // The windows that reset from now to now + rateWindowHorizon, or nil when none does.
-    private func trusted(_ limits: RateLimits?) -> RateLimits? {
-        let last = clock + Int(Self.rateWindowHorizon / .milliseconds(1))
-        let inRange = { (window: RateWindow?) in
-            window.flatMap { (clock...last).contains($0.resetsAt) ? $0 : nil }
-        }
-        let kept = RateLimits(
-            fiveHour: inRange(limits?.fiveHour), sevenDay: inRange(limits?.sevenDay))
-        return kept == RateLimits() ? nil : kept
+    // A line of the mod came for a session, which can be unknown.
+    mutating func hear(_ sessionId: String, at: Int, now: Int) {
+        advance(now)
+        touch(sessionId, at: at)
+        if !hasRow(sessionId) { noteUnknown(sessionId) }
+    }
+
+    // The known row that gets the lines of the mod of this session ID.
+    func rowId(hearing sessionId: String) -> String? {
+        rowOf(sessionId).flatMap { sessions[$0] == nil ? nil : $0 }
     }
 
     // True when a row gets the lines of the mod of this session ID.
@@ -673,56 +782,20 @@ package struct SessionRegistry: Sendable {
             liveAt[id] = nil
             usageLines[id] = nil
             personPrompts[id] = nil
+            doings[id] = nil
             pending.removeAll { $0.sessionId == id }
         }
     }
 
-    // The newest value of each window, chosen on its own from the usage lines of all sessions:
-    // the latest resetsAt wins; readings within sameWindowTime are one window; in one window the
-    // highest use wins. name, sessionId and updatedAt come from the line of the 7-day value,
-    // else of the 5-hour value. nil when no session has a window.
+    // The account's limits from the usage lines of all sessions (UsageWindows), with the name of
+    // the session that they came from. nil when no session has a window.
     package func usage() -> UsageSnapshot? {
-        let fiveHour = pickWindow(\.fiveHour)
-        let sevenDay = pickWindow(\.sevenDay)
-        guard let source = sevenDay ?? fiveHour else { return nil }
-        let limits = RateLimits(fiveHour: fiveHour?.window, sevenDay: sevenDay?.window)
+        guard let source = UsageWindows(usageLines, isLive: isLive) else { return nil }
         let s = sessions[rowIdOf(source.sessionId)]
         return UsageSnapshot(
             sessionId: s?.sessionId ?? source.sessionId,
             name: s.map(shownName) ?? String(source.sessionId.prefix(8)),
-            updatedAt: source.at, limits: limits)
-    }
-
-    private struct Reading {
-        var window: RateWindow
-        var sessionId: String
-        var at: Int
-    }
-
-    // The readings go in the order of their session IDs, so a tie has one result (D8).
-    private func pickWindow(_ key: KeyPath<RateLimits, RateWindow?>) -> Reading? {
-        var readings: [Reading] = []
-        for (sessionId, line) in usageLines.sorted(by: { $0.key < $1.key }) {
-            guard let window = line.usage.rateLimits?[keyPath: key], let at = line.limitsAt else {
-                continue
-            }
-            readings.append(Reading(window: window, sessionId: sessionId, at: at))
-        }
-        guard let latestReset = readings.map(\.window.resetsAt).max() else { return nil }
-        var best: Reading?
-        for r in readings
-        where elapsed(from: r.window.resetsAt, to: latestReset) <= Self.sameWindowTime {
-            guard let b = best else {
-                best = r
-                continue
-            }
-            if beats(r.window.usedPercent, b.window.usedPercent)
-                || (r.window.usedPercent == b.window.usedPercent && r.at > b.at)
-            {
-                best = r
-            }
-        }
-        return best
+            updatedAt: source.at, limits: source.limits)
     }
 
     // The number of rows that are live and not parked.
@@ -756,8 +829,10 @@ package struct SessionRegistry: Sendable {
             pending.removeAll { $0.sessionId == id }
             usageLines[id] = nil
             personPrompts[id] = nil
+            doings[id] = nil
             liveAt[id] = nil
         }
+        history.forget(sessionId)
         if byCurrent[current] == sessionId { byCurrent[current] = nil }
         sessions[sessionId] = nil
         active.remove(sessionId)
@@ -790,30 +865,30 @@ package struct SessionRegistry: Sendable {
     // Remove the name after a remove that worked.
     package mutating func releasePrSession(_ name: String) { stored.prNames.remove(name) }
 
-    // A stopped session is no candidate for Resume all.
-    package mutating func markStopped(_ sessionId: String) {
+    // A stopped session is no candidate for Resume all, also when a list that began before the stop
+    // (at, or the newest time of the registry) still has it.
+    package mutating func markStopped(_ sessionId: String, at: Int? = nil) {
         stored[row: sessionId].lastActive = false
         resumable.remove(sessionId)
         self[run: sessionId].inactiveSince = nil
+        self[run: sessionId].stoppedAt = at ?? clock
+        // It ends because the user said so, before or after the list says it's gone.
+        doings[currentOf(sessionId)] = nil
+        sessions[sessionId]?.lost = nil
     }
 
-    // Merge the terminal apps of a read by PID. Remove the PIDs that no external row has.
+    // Take in a read of the terminal apps of external rows (SessionTerminals).
     package mutating func applyTerminals(_ read: TerminalApps) {
-        terminals.merge(read.apps) { _, new in new }
-        noTerminal.subtract(read.apps.keys)
-        for pid in read.noApp { terminals[pid] = nil }
-        noTerminal.formUnion(read.noApp)
         let pids = Set(
             sessions.values.filter { $0.kind == .external }.compactMap(\.pid))
-        terminals = terminals.filter { pids.contains($0.key) }
-        noTerminal.formIntersection(pids)
+        terminals.apply(read, external: pids)
     }
 
     // The PIDs of the running external rows that have no terminal entry, in the row order.
     package func pidsWithoutTerminal() -> [pid_t] {
         sorted().compactMap { s in
             guard s.kind == .external, s.machine.state != .parked, let pid = s.pid,
-                terminals[pid] == nil, !noTerminal.contains(pid)
+                !terminals.knows(pid)
             else { return nil }
             return pid
         }
@@ -824,60 +899,22 @@ package struct SessionRegistry: Sendable {
     // session that parks and runs again never shows an old app.
     package var hasOwnedSession: Bool { sessions.values.contains { $0.kind == .owned } }
 
-    // Apply a scan of the "claude attach" clients. Each owned row gets the app of its newest
-    // client that has an app: the client with the latest start time, and with the higher PID
-    // when two start at the same time. The newest client is the window that the user opened
-    // last. A client with no app (tmux, ssh) gives no app, so an older client in a terminal
-    // app still shows, but the row still counts as open in a terminal. A client whose argument
-    // matches no owned row, or more than one, does not count (attachRow). True when a row changed.
+    // Take in a scan of the "claude attach" clients (SessionTerminals). True when a row changed.
     @discardableResult
     package mutating func applyAttachClients(_ clients: [AttachClient]) -> Bool {
-        let owned = sorted().filter { $0.kind == .owned }
-        var newest: [String: AttachClient] = [:]
-        var open: Set<String> = []
-        for client in clients {
-            guard let rowId = attachRow(client.argument, owned) else { continue }
-            open.insert(rowId)
-            guard client.app != nil else { continue }
-            if let best = newest[rowId], (best.started, best.pid) >= (client.started, client.pid) {
-                continue
-            }
-            newest[rowId] = client
+        let owned = sessions.values.filter { $0.kind == .owned }.map { s in
+            SessionTerminals.Owned(
+                rowId: s.sessionId,
+                ids: [s.shortId?.text, s.sessionId, currentOf(s.sessionId), s.jobId]
+                    .compactMap(\.self),
+                name: stored[row: s.sessionId].name)
         }
-        let apps = newest.compactMapValues(\.app)
-        guard apps != attachApps || open != attached else { return false }
-        attachApps = apps
-        attached = open
-        return true
+        return terminals.apply(clients, owned: owned)
     }
 
-    // The owned row that the argument of claude attach names, as Claude Code reads it: the start
-    // of an ID matches the short ID and each session ID of a row (the row ID, the current ID and
-    // the original ID of the job), and a name matches the Claude Code name of a row. Claude Code
-    // refuses an argument that matches more than one session, so such an argument gives no row.
-    private func attachRow(_ argument: AttachArgument, _ owned: [Session]) -> String? {
-        let matches = owned.filter { s in
-            switch argument {
-            case .idStart(let start):
-                [s.shortId?.text, s.sessionId, currentOf(s.sessionId), s.jobId]
-                    .contains { $0?.hasPrefix(start) == true }
-            case .name(let name):
-                stored[row: s.sessionId].name == name
-            }
-        }
-        return matches.count == 1 ? matches.first?.sessionId : nil
-    }
-
-    // The terminal app of a session: for an external session, the app of its process; for an
-    // owned session that is not parked, the app of its newest attach client in a terminal.
+    // The terminal app that shows a session (SessionTerminals).
     package func terminalOf(_ sessionId: String) -> TerminalApp? {
-        guard let s = sessions[sessionId] else { return nil }
-        switch s.kind {
-        case .external:
-            return s.pid.flatMap { terminals[$0] }
-        case .owned:
-            return s.machine.state == .parked ? nil : attachApps[sessionId]
-        }
+        sessions[sessionId].flatMap(terminals.app)
     }
 
     // Record a session that Bifrost started.
@@ -894,21 +931,47 @@ package struct SessionRegistry: Sendable {
         let machines = sessions.mapValues(\.machine)
         let live = liveRows()
         let store = stored
+        let isSetBack = elapsed(from: now, to: clock) > Self.clockSlack
+        if isSetBack { setBack(to: now) }
         advance(now)
         for id in sessions.keys {
-            if let machine = sessions[id]?.machine {
-                setMachine(id, machine.onTick(now: now, escalation: escalation))
+            if let machine = sessions[id]?.machine, let start = escalatesFrom(id) {
+                setMachine(id, machine.onTick(now: now, escalation: escalation, from: start))
             }
         }
         dropOldEvents(now: now)
-        for id in stored.lastActive {
+        // What Resume all still offers stays for the next start too.
+        for id in stored.lastActive where !resumable.contains(id) {
             guard let since = self[run: id].inactiveSince,
                 elapsed(from: since, to: now) >= Self.lastActiveGrace
             else { continue }
             stored[row: id].lastActive = false
             self[run: id].inactiveSince = nil
         }
-        return sessions.mapValues(\.machine) != machines || liveRows() != live || stored != store
+        return isSetBack || sessions.mapValues(\.machine) != machines || liveRows() != live
+            || stored != store
+    }
+
+    // Somebody set the clock of the Mac back. Each time that a new line, list or event is compared
+    // with becomes now at most, as they'd all count as older until the clock had caught up.
+    private mutating func setBack(to now: Int) {
+        clock = now
+        liveAt = liveAt.mapValues { min($0, now) }
+        for id in usageLines.keys { usageLines[id]?.updatedAt.cap(at: now) }
+        for id in doings.keys { doings[id]?.at.cap(at: now) }
+        for id in sessions.keys {
+            sessions[id]?.lastEventAt?.cap(at: now)
+            sessions[id]?.parkedAt?.cap(at: now)
+            sessions[id]?.turnStartedAt?.cap(at: now)
+            sessions[id]?.lookedAt?.cap(at: now)
+            sessions[id]?.end?.at.cap(at: now)
+            sessions[id]?.machine.box.cap(at: now)
+        }
+        for id in runs.keys {
+            self[run: id].inactiveSince?.cap(at: now)
+            self[run: id].stoppedAt?.cap(at: now)
+            self[run: id].deferredAt?.cap(at: now)
+        }
     }
 
     // The row IDs of the rows that are live now.
@@ -1041,7 +1104,8 @@ package struct SessionRegistry: Sendable {
     // is not in the list.
     package func cwds() -> [String] {
         var seen: Set<String> = []
-        return sorted().map(branchDir).filter { !$0.isEmpty && seen.insert($0).inserted }
+        return (sorted().map(branchDir) + agentFolders())
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 
     // The values that the store file keeps.
@@ -1100,17 +1164,39 @@ package struct SessionRegistry: Sendable {
         if ev.name == .sessionEnd && ev.reason == "clear" { return }
         s.lastEventAt = ev.at
         s.lastEventSeq = ev.seq
-        if ev.name == .sessionEnd { s.parkedAt = max(s.parkedAt ?? ev.at, ev.at) }
+        if ev.name == .sessionEnd {
+            s.parkedAt = max(s.parkedAt ?? ev.at, ev.at)
+            // Somebody stopped it at an open prompt: Claude Code then says that the turn ended with
+            // an answer, but there's no text, and the session goes at once.
+            if let end = s.end, s.lastResponse == nil,
+                elapsed(from: end.at, to: ev.at) <= Self.stopTime
+            {
+                history.interrupt(rowId, at: end.at)
+            }
+        }
+        s.keepFacts(of: ev)
         sessions[rowId] = s
-        setMachine(rowId, s.machine.onHookEvent(ev))
+        // The main agent works on while one of its agents waits at a prompt. That's no answer, and
+        // taking the box away would bring the same prompt back as a new one, with its own alert.
+        let isOwnWork = ev.name == .postToolUse || ev.name == .userPromptSubmit
+        if !isOwnWork || !hasOpenPrompt(rowId) { setMachine(rowId, s.machine.onHookEvent(ev)) }
+        if ev.name == .stopFailure { history.explainError(rowId, s.problem) }
+        if ev.name == .turnAborted {
+            history.add(rowId, name: shownName(s), at: ev.at, .interrupted)
+        }
     }
 
-    // A PR session gets no yellow box (docs/behaviour/registry.md, "States and alert boxes").
-    private mutating func setMachine(_ rowId: String, _ machine: MachineState) {
-        sessions[rowId]?.machine = stored[row: rowId].prSession ? machine.withoutYellow() : machine
+    // A PR session gets no box for the end of a turn (docs/behaviour/registry.md, "States and
+    // alert boxes").
+    mutating func setMachine(_ rowId: String, _ machine: MachineState) {
+        let old = sessions[rowId]?.machine.box ?? .none
+        sessions[rowId]?.machine = stored[row: rowId].prSession ? machine.withoutTurnEnd() : machine
+        if machine.state != .parked { sessions[rowId]?.lost = nil }
+        if sessions[rowId]?.machine.box != MachineState.Box.none { sessions[rowId]?.lookedAt = nil }
+        noteBox(rowId, from: old)
     }
 
-    // The clock never goes back.
+    // The clock only goes back when the one of the Mac did (setBack).
     private mutating func advance(_ at: Int) { clock = max(clock, at) }
 
     private mutating func touch(_ sessionId: String, at: Int) {
@@ -1154,6 +1240,7 @@ package struct SessionRegistry: Sendable {
     // in --all, stay as parked rows. All other sessions go away.
     private mutating func leave(_ sessionId: String, sampledAt: Int) {
         guard let s = sessions[sessionId] else { return }
+        noteLost(sessionId, at: sampledAt)
         if (s.kind == .owned && all.contains(sessionId)) || stored[row: sessionId].started {
             park(sessionId, at: sampledAt)
         } else {
@@ -1163,11 +1250,13 @@ package struct SessionRegistry: Sendable {
 
     // Count each session that a counted --all list does not have, and forget the session after
     // goneLists counted lists in a row without it. The sessions are the owned rows, each record
-    // that counts (RowRecord.countsForGone), and each session with a usage line or a line time
-    // of the mod. The count goes back to 0 when the last active list has the session, when
-    // this list has its background entry, or when this list has any entry of a started session.
+    // that counts (RowRecord.countsForGone), what Resume all still offers, and each session with
+    // a usage line or a line time of the mod. The count goes back to 0 when the last active list
+    // has the session, when this list has its background entry, or when this list has any entry
+    // of a started session.
     private mutating func forgetGone(listed: Set<String>) -> [String] {
         var ids = Set(stored.rows.filter { $0.value.countsForGone }.keys)
+        ids.formUnion(resumable)
         ids.formUnion(usageLines.keys.map(rowIdOf))
         ids.formUnion(liveAt.keys.map(rowIdOf))
         ids.formUnion(
@@ -1240,7 +1329,7 @@ package struct SessionRegistry: Sendable {
     }
 
     // The name that Bifrost shows: the local name, else the Claude Code name.
-    private func shownName(_ s: Session) -> String { stored[row: s.sessionId].alias ?? nameOf(s) }
+    func shownName(_ s: Session) -> String { stored[row: s.sessionId].alias ?? nameOf(s) }
 
     // The stored name (the last real entry name), the short ID, or the first 8 characters of the
     // row ID.
@@ -1279,9 +1368,11 @@ package struct SessionRegistry: Sendable {
             branch: branches[branchDir(s)],
             worktree: record.worktree, priority: record.priority, watch: watch,
             prSession: record.prSession)
+        row.isSeen = s.lookedAt != nil
+        row.activity = activityOf(s)
         row.resumable = m.state == .parked && resumable.contains(s.sessionId) && !row.prSession
-        row.terminalApp = terminalOf(s.sessionId)?.name
-        row.inTerminal = attached.contains(s.sessionId)
+        row.terminalApp = terminals.app(of: s)?.name
+        row.inTerminal = terminals.isAttached(s.sessionId)
         return row
     }
 }

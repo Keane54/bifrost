@@ -44,7 +44,9 @@ package struct OutgoingCheck: Sendable {
 
     // The first hit of the lines that a patch adds, with the names of new files.
     package func hit(patch: String) -> Hit? {
-        hit(Self.added(patch, marks: "+"))
+        hit(
+            Self.lines(patch).filter { $0.starts(with: "+".utf8) }
+                .map { Self.text($0.dropFirst()) }.joined(separator: "\n"))
     }
 
     // The same for a patch that git may not have given: nobody has looked at those lines.
@@ -53,25 +55,32 @@ package struct OutgoingCheck: Sendable {
         return hit(patch: patch)
     }
 
-    // The first file of a merge's patch (git diff-tree --cc) with a hit in a line that neither
-    // side had, which git marks with "++".
+    // The first file of a merge's patch (git diff-tree --cc) with a hit in the lines that neither
+    // side had, which git marks with "++". The lines of a file go together, as a key block runs
+    // over more than one, and the line with the file's name is among them.
     package func hit(merge patch: String) -> (hit: Hit, path: String)? {
-        var file = ""
-        for part in patch.split(separator: "\n", omittingEmptySubsequences: false) {
-            if part.hasPrefix("diff --cc ") {
-                file = String(part.dropFirst("diff --cc ".count))
-            } else if part.hasPrefix("++"), !part.hasPrefix("+++ "), let hit = hit(String(part)) {
-                return (hit, file)
+        var files: [(path: String, lines: [String])] = [("", [])]
+        for part in Self.lines(patch) {
+            if part.starts(with: "diff --cc ".utf8) {
+                files.append((Self.text(part.dropFirst("diff --cc ".utf8.count)), []))
+            } else if part.starts(with: "++".utf8) {
+                files[files.count - 1].lines.append(Self.text(part.dropFirst(2)))
             }
         }
-        // A key block runs over more than one line.
-        return hit(Self.added(patch, marks: "++")).map { ($0, file) }
+        for file in files {
+            if let hit = hit(file.lines.joined(separator: "\n")) { return (hit, file.path) }
+        }
+        return nil
     }
 
-    private static func added(_ patch: String, marks: String) -> String {
-        patch.split(separator: "\n", omittingEmptySubsequences: false)
-            .filter { $0.hasPrefix(marks) }.map { $0.dropFirst(marks.count) }
-            .joined(separator: "\n")
+    // The lines of a patch by its bytes, as git writes them. "\r\n" is one Character, and so is a
+    // plus with a combining mark behind it, so by Characters an added line could be missed.
+    private static func lines(_ patch: String) -> [Substring.UTF8View] {
+        patch.utf8.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
+    }
+
+    private static func text(_ line: Substring.UTF8View) -> String {
+        String(Substring(line))
     }
 
     // True when the text has the home folder as a path of its own or the start of a longer one,
@@ -84,24 +93,5 @@ package struct OutgoingCheck: Sendable {
             rest = rest[at.upperBound...]
         }
         return false
-    }
-}
-
-extension OutgoingCheck {
-    // What the check finds in the message of a held change or in the lines it adds.
-    func hit(_ change: HeldChange, of pr: PRKey, in repos: RepoStore) async -> Hit? {
-        await hit(
-            change.commit, from: change.base, paths: change.paths, message: change.message, of: pr,
-            in: repos)
-    }
-
-    // The same for a commit on the base.
-    func hit(
-        _ commit: CommitID, from base: CommitID, paths: [String], message: String, of pr: PRKey,
-        in repos: RepoStore
-    ) async -> Hit? {
-        if let hit = hit(message) { return hit }
-        let patch = try? await repos.diff(pr.repo, from: base, to: commit, paths: paths)
-        return hit(read: patch)
     }
 }

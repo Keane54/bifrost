@@ -74,7 +74,7 @@ package struct SettingsEntry: Sendable, Equatable {
 
     package var lead: Lead
     package var name: String
-    // Where it lives, for example "Pull requests › The agent". Empty for a page.
+    // Where it lives, for example "Pull requests › Huginn". Empty for a page.
     package var place: String
     // Other words for it.
     package var words: String
@@ -153,14 +153,14 @@ package enum SettingsFinder {
 
     // The button at the foot of the sidebar, and its tooltip.
     package static func changesText(_ count: Int) -> String { "\(count) changed" }
-    package static let changesHelp = "What isn't on its default"
+    package static let changesHelp = "Changed settings"
 
     // The title over the results of a search.
     package static func titleText(_ count: Int) -> String {
         count == 0 ? "No results" : count == 1 ? "1 result" : "\(count) results"
     }
 
-    package static let noChangesText = "Everything is as it came."
+    package static let noChangesText = "No changed settings"
 
     private struct Ranked {
         var index: Int
@@ -360,6 +360,9 @@ package enum SettingsEntries {
         case .showInfo: "details"
         case .resume: "continue"
         case .openInTerminal: "shell"
+        case .nextAlert: "attention question approval needs you"
+        case .showAgents: "details subagents recent"
+        case .dismiss: "clear recent activity"
         case .openProject: "editor code folder"
         case .setPriority: "order important"
         case .selectRow: "jump"

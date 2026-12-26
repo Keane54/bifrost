@@ -57,21 +57,21 @@ struct DevModuleStoreTests {
         let support = try TemporaryFolder()
         defer { support.remove() }
         let folder = support.appending("Modules")
-        #expect(mkdir(folder, 0o755) == 0)
-        #expect(chmod(folder, 0o755) == 0)
+        expectEqual(mkdir(folder, 0o755), 0)
+        expectEqual(chmod(folder, 0o755), 0)
         let store = await openStore(support)
-        #expect(store.modules == [])
+        expectEqual(store.modules, [])
         let modules = [devModule("ideas"), devModule("notes", folder: "/Users/someone/notes")]
         await ended(store.replace(modules))
-        #expect(store.modules == modules)
+        expectEqual(store.modules, modules)
         let file = DevModuleStore.file(in: support.url)
-        #expect(file.path(percentEncoded: false) == support.appending("Modules/dev-modules.json"))
-        #expect(try mode(folder) == 0o700)
-        #expect(try mode(file.path(percentEncoded: false)) == 0o600)
+        expectEqual(file.path(percentEncoded: false), support.appending("Modules/dev-modules.json"))
+        try expectEqual(mode(folder), 0o700)
+        try expectEqual(mode(file.path(percentEncoded: false)), 0o600)
         let object = try readObject(file)
-        #expect(object?["version"] as? Int == 1)
-        #expect((object?["modules"] as? [Any])?.count == 2)
-        #expect(await openStore(support).modules == modules)
+        expectEqual(object?["version"] as? Int, 1)
+        expectEqual((object?["modules"] as? [Any])?.count, 2)
+        await expectEqual(openStore(support).modules, modules)
     }
 
     // A dev module whose requires this build can't meet, as one a later Bifrost loaded has once
@@ -86,7 +86,7 @@ struct DevModuleStoreTests {
         #expect(HostInventory.current.incompatibility(of: later.manifest) != nil)
         let store = await openStore(support)
         await ended(store.replace([later]))
-        #expect(await openStore(support).modules == [later])
+        await expectEqual(openStore(support).modules, [later])
     }
 
     // The store's check runs the manifest's encode through Load's parse, so the encode has to
@@ -116,7 +116,7 @@ struct DevModuleStoreTests {
         let store = await openStore(support)
         await ended(store.replace(modules))
         let log = Recorder<StoreEvent>()
-        #expect(await openStore(support, log: log).modules == modules)
+        await expectEqual(openStore(support, log: log).modules, modules)
         #expect(log.values.isEmpty)
     }
 
@@ -131,7 +131,7 @@ struct DevModuleStoreTests {
             + #""sha256":"\#(hash)"}"#
         try writeStore(support, #"{"modules":[\#(ideas)],"version":1}"#)
         let log = Recorder<StoreEvent>()
-        #expect(await openStore(support, log: log).modules == [devModule("ideas")])
+        await expectEqual(openStore(support, log: log).modules, [devModule("ideas")])
         #expect(log.values.isEmpty)
     }
 
@@ -150,13 +150,13 @@ struct DevModuleStoreTests {
         let store = await openStore(support, log: log)
         #expect(log.values.isEmpty)
         let module = try #require(store.modules.first)
-        #expect(module.manifest.id == "notes")
-        #expect(module.manifest.version == .zero)
-        #expect(module.manifest.permissions.map(\.permission) == [.notify])
+        expectEqual(module.manifest.id, "notes")
+        expectEqual(module.manifest.version, .zero)
+        expectEqual(module.manifest.permissions.map(\.permission), [.notify])
         await ended(store.replace(store.modules))
         let saved = try #require((try readObject(file))?["modules"] as? [[String: Any]])
-        #expect((saved.first?["manifest"] as? [String: Any])?["version"] as? String == "0.0.0")
-        #expect(await openStore(support).modules == store.modules)
+        expectEqual((saved.first?["manifest"] as? [String: Any])?["version"] as? String, "0.0.0")
+        await expectEqual(openStore(support).modules, store.modules)
     }
 
     // Use sample data is saved with each entry and comes back on, and an entry saved before it,
@@ -171,10 +171,10 @@ struct DevModuleStoreTests {
         await ended(store.replace(modules))
         let saved = try #require(
             (try readObject(DevModuleStore.file(in: support.url)))?["modules"] as? [[String: Any]])
-        #expect(saved.map { $0["sampleData"] as? Bool } == [true, false])
+        expectEqual(saved.map { $0["sampleData"] as? Bool }, [true, false])
         let reopened = await openStore(support).modules
-        #expect(reopened == modules)
-        #expect(reopened.map(\.entry.sampleData) == [true, false])
+        expectEqual(reopened, modules)
+        expectEqual(reopened.map(\.entry.sampleData), [true, false])
     }
 
     // The encode writes only the keys Load reads, so a panel with no icon and a manifest with no
@@ -197,18 +197,18 @@ struct DevModuleStoreTests {
         let store = await openStore(support)
         await ended(store.replace(modules))
         let log = Recorder<StoreEvent>()
-        #expect(await openStore(support, log: log).modules == modules)
+        await expectEqual(openStore(support, log: log).modules, modules)
         #expect(log.values.isEmpty)
         let file = DevModuleStore.file(in: support.url)
         let saved = try #require((try readObject(file))?["modules"] as? [[String: Any]])
         let manifests = saved.compactMap { $0["manifest"] as? [String: Any] }
-        #expect(manifests.count == 2)
-        #expect(manifests.first?["version"] as? String == "1.2.0-beta.1")
-        #expect(manifests.first?["codeSha256"] as? String == hash)
+        expectEqual(manifests.count, 2)
+        expectEqual(manifests.first?["version"] as? String, "1.2.0-beta.1")
+        expectEqual(manifests.first?["codeSha256"] as? String, hash)
         let panels = manifests.first?["panels"] as? [[String: Any]]
-        #expect(panels?.map { $0.keys.sorted() } == [["icon", "id", "title"], ["id", "title"]])
+        expectEqual(panels?.map { $0.keys.sorted() }, [["icon", "id", "title"], ["id", "title"]])
         let plainKeys = manifests.last.map { $0.keys.sorted() }
-        #expect(plainKeys == ["framework", "id", "name", "panels", "permissions", "version"])
+        expectEqual(plainKeys, ["framework", "id", "name", "panels", "permissions", "version"])
     }
 
     @Test func aCorruptStoreOpensEmpty() async throws {
@@ -218,9 +218,9 @@ struct DevModuleStoreTests {
             defer { support.remove() }
             try writeStore(support, text)
             let store = await openStore(support)
-            #expect(store.modules == [], "\(text)")
+            expectEqual(store.modules, [], "\(text)")
             await ended(store.replace([devModule("ideas")]))
-            #expect(await openStore(support).modules == [devModule("ideas")], "\(text)")
+            await expectEqual(openStore(support).modules, [devModule("ideas")], "\(text)")
         }
     }
 
@@ -236,9 +236,9 @@ struct DevModuleStoreTests {
             support, #"{"modules":[\#(ideas),\#(noHash),\#(maps)],"version":1}"#)
         let log = Recorder<StoreEvent>()
         let modules = await openStore(support, log: log).modules
-        #expect(modules == [devModule("ideas"), devModule("maps")])
+        expectEqual(modules, [devModule("ideas"), devModule("maps")])
         let path = file.path(percentEncoded: false)
-        #expect(log.values == [.defaulted(file: path, keys: ["modules[1]"])])
+        expectEqual(log.values, [.defaulted(file: path, keys: ["modules[1]"])])
     }
 
     // A file edited by hand can't bring in a manifest Load would refuse, or a second module with
@@ -253,10 +253,10 @@ struct DevModuleStoreTests {
         let entries = try modules.map(entry).joined(separator: ",")
         let file = try writeStore(support, #"{"modules":[\#(entries)],"version":1}"#)
         let log = Recorder<StoreEvent>()
-        #expect(
-            await openStore(support, log: log).modules == [devModule("ideas"), devModule("notes")])
+        await expectEqual(
+            openStore(support, log: log).modules, [devModule("ideas"), devModule("notes")])
         let dropped = ["modules[1] (?ad?id)", "modules[2] (ideas)"]
-        #expect(log.values == [.defaulted(file: file.path(percentEncoded: false), keys: dropped)])
+        expectEqual(log.values, [.defaulted(file: file.path(percentEncoded: false), keys: dropped)])
     }
 
     // A dropped id goes into the log with only the characters an id can hold, cut at 40 scalars,
@@ -269,10 +269,10 @@ struct DevModuleStoreTests {
         let file = try writeStore(
             support, #"{"modules":[\#(entries.joined(separator: ","))],"version":1}"#)
         let log = Recorder<StoreEvent>()
-        #expect(await openStore(support, log: log).modules == [])
+        await expectEqual(openStore(support, log: log).modules, [])
         let cut = "x" + String(repeating: "?", count: 39)
         let dropped = ["modules[0] (bad?id?)", "modules[1] (\(cut))"]
-        #expect(log.values == [.defaulted(file: file.path(percentEncoded: false), keys: dropped)])
+        expectEqual(log.values, [.defaulted(file: file.path(percentEncoded: false), keys: dropped)])
     }
 
     @Test func anUnknownTopLevelKeySurvivesASave() async throws {
@@ -282,8 +282,8 @@ struct DevModuleStoreTests {
         let store = await openStore(support)
         await ended(store.replace([devModule("ideas")]))
         let object = try readObject(file)
-        #expect(object?["later"] as? [String: Int] == ["a": 1])
-        #expect((object?["modules"] as? [Any])?.count == 1)
+        expectEqual(object?["later"] as? [String: Int], ["a": 1])
+        expectEqual((object?["modules"] as? [Any])?.count, 1)
     }
 
     // A file of a later version opens empty and is copied once, before the first save over it.
@@ -295,15 +295,15 @@ struct DevModuleStoreTests {
         let text = #"{"extra":true,"modules":[\#(ideas)],"version":2}"#
         let file = try writeStore(support, text)
         let store = await openStore(support)
-        #expect(store.modules == [])
+        expectEqual(store.modules, [])
         await ended(store.replace([devModule("notes")]))
         await ended(store.replace([devModule("maps")]))
         let backup = support.appending("Modules/dev-modules.v2.backup.json")
-        #expect(try Data(contentsOf: URL(filePath: backup)) == Data(text.utf8))
+        try expectEqual(Data(contentsOf: URL(filePath: backup)), Data(text.utf8))
         let object = try readObject(file)
-        #expect(object?["version"] as? Int == 1)
-        #expect(object?["extra"] as? Bool == true)
-        #expect(await openStore(support).modules == [devModule("maps")])
+        expectEqual(object?["version"] as? Int, 1)
+        expectEqual(object?["extra"] as? Bool, true)
+        await expectEqual(openStore(support).modules, [devModule("maps")])
     }
 
     // A file where the Modules folder should be: the open logs the failed create as a save
@@ -320,6 +320,6 @@ struct DevModuleStoreTests {
         }
         #expect(saveFailed)
         await ended(store.replace([devModule("ideas")]))
-        #expect(try Data(contentsOf: URL(filePath: folder)) == Data())
+        try expectEqual(Data(contentsOf: URL(filePath: folder)), Data())
     }
 }

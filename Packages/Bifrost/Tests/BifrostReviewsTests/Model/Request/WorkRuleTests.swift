@@ -1,5 +1,6 @@
 // What is work for a request round (docs/behaviour/reviews.md, "Request rounds"), on full reads
 // that the tests build, at the fixed time of the row tests.
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -56,10 +57,10 @@ struct WorkRuleTests {
                 try Rows.comment("IC_b", by: otherBot), try Rows.comment("IC_v", by: viewer),
                 try Rows.comment("IC_m", by: member, at: Rows.at(-60)),
             ])
-        #expect(items(pr) == ["PRRT_m", "IC_m"])
-        // Address now and Address Copilot comments change nothing for them.
-        #expect(items(pr, trigger: .handleNow) == ["PRRT_m", "IC_m"])
-        #expect(items(pr, trigger: .copilot) == ["PRRT_m", "IC_m"])
+        expectEqual(items(pr), ["PRRT_m", "IC_m"])
+        // Address comments and Address Copilot comments change nothing for them.
+        expectEqual(items(pr, trigger: .handleNow), ["PRRT_m", "IC_m"])
+        expectEqual(items(pr, trigger: .copilot), ["PRRT_m", "IC_m"])
     }
 
     // The threads of the first Copilot review are work; the threads of a later Copilot review
@@ -75,13 +76,13 @@ struct WorkRuleTests {
                 try Rows.thread("PRRT_1", by: Rows.copilot, at: Rows.at(-300), review: "PRR_first"),
                 try Rows.thread("PRRT_2", by: Rows.copilot, at: Rows.at(-200), review: "PRR_later"),
             ], reviews: reviews)
-        #expect(items(pr) == ["PRRT_1"])
-        #expect(items(pr, trigger: .copilot) == ["PRRT_1", "PRRT_2"])
+        expectEqual(items(pr), ["PRRT_1"])
+        expectEqual(items(pr, trigger: .copilot), ["PRRT_1", "PRRT_2"])
         var saved = PRState()
         saved.firstCopilotReview = try Rows.node("PRR_later")
-        #expect(items(pr, saved) == ["PRRT_2"])
+        expectEqual(items(pr, saved), ["PRRT_2"])
         // With the automatic rounds off, Address Copilot comments takes only the later threads.
-        #expect(items(pr, trigger: .copilot, autoFix: false) == ["PRRT_2"])
+        expectEqual(items(pr, trigger: .copilot, autoFix: false), ["PRRT_2"])
     }
 
     // A handled item stays out until a trusted person comments after the last reply of Bifrost.
@@ -104,25 +105,25 @@ struct WorkRuleTests {
         let quiet = try full(threads: [try thread("PRRT_1", [before] + untrusted)])
         #expect(items(quiet, state).isEmpty)
         let newer = try Rows.comment("r4", by: member, at: Rows.at(-50))
-        #expect(items(try full(threads: [try thread("PRRT_1", [newer])]), state) == ["PRRT_1"])
+        expectEqual(items(try full(threads: [try thread("PRRT_1", [newer])]), state), ["PRRT_1"])
         #expect(items(try full(threads: [try thread("PRRT_2", [newer])]), state).isEmpty)
     }
 
-    // An item from before fixFrom waits for Address now (or Try again); an item after it is new
-    // work.
+    // An item from before fixFrom waits for Address comments (or Try again); an item after it is
+    // new work.
     @Test func itemsBeforeFixFromWaitForHandleNow() throws {
         let pr = try full(
             threads: [try Rows.thread("PRRT_old", by: member, at: Rows.at(-2 * 24 * 60))],
             comments: [try Rows.comment("IC_new", by: member, at: Rows.at(-60))])
-        #expect(items(pr) == ["IC_new"])
-        #expect(items(pr, trigger: .handleNow) == ["PRRT_old", "IC_new"])
-        #expect(items(pr, trigger: .tryAgain) == ["PRRT_old", "IC_new"])
+        expectEqual(items(pr), ["IC_new"])
+        expectEqual(items(pr, trigger: .handleNow), ["PRRT_old", "IC_new"])
+        expectEqual(items(pr, trigger: .tryAgain), ["PRRT_old", "IC_new"])
     }
 
-    // A click counts only through the trigger of its round. A saved Address now or Address Copilot
-    // comments mark with no click (one that the Electron app kept, or one that a stopped round
-    // left) never makes an old, held or later Copilot item work, and a poll starts no round for
-    // it. The click itself still takes them.
+    // A click counts only through the trigger of its round. A saved Address comments or Address
+    // Copilot comments mark with no click (one that the Electron app kept, or one that a stopped
+    // round left) never makes an old, held or later Copilot item work, and a poll starts no round
+    // for it. The click itself still takes them.
     @Test func aSavedClickMakesNoWorkByItself() throws {
         var stale = PRState()
         stale.handleOlder = true
@@ -145,12 +146,12 @@ struct WorkRuleTests {
         let polled = try Rows.pull(
             "Owner-A/Repo-A#7", author: Rows.viewer, reviews: reviews, threads: threads)
         #expect(!WorkRule.startsRound(polled, stale, fixFrom: fixFrom, viewer: Rows.viewer))
-        #expect(items(pr, stale, trigger: .handleNow) == ["PRRT_old", "PRRT_held"])
-        #expect(items(pr, stale, trigger: .copilot) == ["PRRT_cop"])
+        expectEqual(items(pr, stale, trigger: .handleNow), ["PRRT_old", "PRRT_held"])
+        expectEqual(items(pr, stale, trigger: .copilot), ["PRRT_cop"])
     }
 
-    // A held item of a failed round waits for Try again or Address now. A trusted comment after
-    // the full read of the failed round makes it work again; an earlier one does not.
+    // A held item of a failed round waits for Try again or Address comments. A trusted comment
+    // after the full read of the failed round makes it work again; an earlier one does not.
     @Test func aHeldItemWaitsForTryAgain() throws {
         var state = PRState()
         state.held = [try Rows.node("PRRT_1")]
@@ -159,20 +160,20 @@ struct WorkRuleTests {
         let held = try full(
             threads: [try Rows.thread("PRRT_1", by: member, at: Rows.at(-200), replies: [early])])
         #expect(items(held, state).isEmpty)
-        #expect(items(held, state, trigger: .tryAgain) == ["PRRT_1"])
-        #expect(items(held, state, trigger: .handleNow) == ["PRRT_1"])
+        expectEqual(items(held, state, trigger: .tryAgain), ["PRRT_1"])
+        expectEqual(items(held, state, trigger: .handleNow), ["PRRT_1"])
         let later = try Rows.comment("r2", by: member, at: Rows.at(-50))
         let reopened = try full(
             threads: [
                 try Rows.thread("PRRT_1", by: member, at: Rows.at(-200), replies: [early, later])
             ])
-        #expect(items(reopened, state) == ["PRRT_1"])
+        expectEqual(items(reopened, state), ["PRRT_1"])
     }
 
     // A trusted comment from before fixFrom never makes work by itself, also when it is after the
     // read of the failed round, the last reply or the question: a held item stays held, and a
-    // handled item or an open question waits for Address now. A comment from fixFrom on is work.
-    // This is the case of an item that the take-over held, or that the Electron app handled.
+    // handled item or an open question waits for Address comments. A comment from fixFrom on is
+    // work. This is the case of an item that the take-over held, or that the Electron app handled.
     @Test func aCommentFromBeforeFixFromNeverMakesWork() throws {
         let mark = fixFrom.addingTimeInterval(-24 * 60 * 60)
         var state = PRState()
@@ -192,20 +193,20 @@ struct WorkRuleTests {
         }
         let old = try pr(replyAt: fixFrom.addingTimeInterval(-60))
         #expect(items(old, state).isEmpty)
-        #expect(items(old, state, trigger: .handleNow) == ids.sorted())
-        #expect(items(old, state, trigger: .tryAgain) == ids.sorted())
+        expectEqual(items(old, state, trigger: .handleNow), ids.sorted())
+        expectEqual(items(old, state, trigger: .tryAgain), ids.sorted())
         #expect(
             !WorkRule.startsRound(
                 try Rows.pull(
                     "Owner-A/Repo-A#7", author: Rows.viewer, threads: old.prThreads),
                 state, fixFrom: fixFrom, viewer: Rows.viewer))
-        // The rows show them as waiting for Address now.
+        // The rows show them as waiting for Address comments.
         let open = OpenItems(
             threads: old.prThreads, reviews: [], comments: [], viewer: Rows.viewer, state: state,
             baseline: [], since: fixFrom)
         #expect(Set(open.older.map(\.id.text)) == Set(ids) && open.questions.isEmpty)
-        #expect(items(try pr(replyAt: fixFrom), state) == ids.sorted())
-        #expect(items(try pr(replyAt: Rows.at(-60)), state) == ids.sorted())
+        expectEqual(items(try pr(replyAt: fixFrom), state), ids.sorted())
+        expectEqual(items(try pr(replyAt: Rows.at(-60)), state), ids.sorted())
     }
 
     // A round takes at most 30 items, the oldest first by the time of their first comment.
@@ -215,12 +216,12 @@ struct WorkRuleTests {
         }
         let pr = try full(threads: threads)
         let chosen = items(pr)
-        #expect(chosen == (0..<30).map { "PRRT_\($0)" })
+        expectEqual(chosen, (0..<30).map { "PRRT_\($0)" })
         let wanted = WorkRule.wanted(
             pr, PRState(), fixFrom: fixFrom, viewer: Rows.viewer, trigger: .newWork,
             autoFix: true)
-        #expect(wanted.count == 35)
-        #expect(wanted.first?.since == Rows.at(-100))
+        expectEqual(wanted.count, 35)
+        expectEqual(wanted.first?.since, Rows.at(-100))
     }
 
     // A PR from a fork has no work, also after a click, and a poll starts no round for it.
@@ -236,7 +237,7 @@ struct WorkRuleTests {
     }
 
     // With the automatic rounds off, a round takes only the items of its click or of an answer:
-    // new work waits, an answered question goes, and Address now takes all the work.
+    // new work waits, an answered question goes, and Address comments takes all the work.
     @Test func withTheGateClosedOnlyTheClickedItemsGo() throws {
         var state = PRState()
         state.questions[try Rows.node("PRRT_q")] = Question(
@@ -247,13 +248,13 @@ struct WorkRuleTests {
                 try Rows.thread("PRRT_q", by: member, at: Rows.at(-90)),
                 try Rows.thread("PRRT_new", by: member, at: Rows.at(-60)),
             ])
-        #expect(items(pr, state, trigger: .answer, autoFix: false) == ["PRRT_q"])
-        #expect(items(pr, state, trigger: .newWork, autoFix: false) == ["PRRT_q"])
-        #expect(items(pr, state, trigger: .handleNow, autoFix: false) == ["PRRT_q", "PRRT_new"])
-        #expect(items(pr, state, autoFix: true) == ["PRRT_q", "PRRT_new"])
+        expectEqual(items(pr, state, trigger: .answer, autoFix: false), ["PRRT_q"])
+        expectEqual(items(pr, state, trigger: .newWork, autoFix: false), ["PRRT_q"])
+        expectEqual(items(pr, state, trigger: .handleNow, autoFix: false), ["PRRT_q", "PRRT_new"])
+        expectEqual(items(pr, state, autoFix: true), ["PRRT_q", "PRRT_new"])
     }
 
-    // A rework round (Ask for changes or Redo it) takes only the answered items, also with the
+    // A rework round (Revise or Redo) takes only the answered items, also with the
     // automatic rounds on and other new work open. A proposal that still waits for the user stays
     // out, and so does the new comment, which gets a round of its own.
     @Test func aReworkRoundTakesOnlyTheAnsweredItemsWithAutomaticRoundsOn() throws {
@@ -272,12 +273,12 @@ struct WorkRuleTests {
                 try Rows.thread("PRRT_open", by: member, at: Rows.at(-90)),
                 try Rows.thread("PRRT_new", by: member, at: Rows.at(-60)),
             ])
-        #expect(items(pr, state, trigger: .rework) == ["PRRT_sent"])
-        #expect(items(pr, state, trigger: .rework, autoFix: false) == ["PRRT_sent"])
-        #expect(items(pr, state, trigger: .newWork) == ["PRRT_sent", "PRRT_new"])
+        expectEqual(items(pr, state, trigger: .rework), ["PRRT_sent"])
+        expectEqual(items(pr, state, trigger: .rework, autoFix: false), ["PRRT_sent"])
+        expectEqual(items(pr, state, trigger: .newWork), ["PRRT_sent", "PRRT_new"])
     }
 
-    // A thread where the user has the last word on GitHub waits for Address now, so no round
+    // A thread where the user has the last word on GitHub waits for Address comments, so no round
     // answers it a second time. A reply that Bifrost posted doesn't count, and neither does one
     // that a reviewer answered since.
     @Test func aThreadTheUserAnsweredWaitsForHandleNow() throws {
@@ -301,8 +302,8 @@ struct WorkRuleTests {
                     autoFix: true, posted: [try Rows.node("PRRC_2")]
                 ).map(\.id.text))
         }
-        #expect(try items(.newWork) == ["PRRT_bifrost", "PRRT_back"])
-        #expect(try items(.handleNow) == ["PRRT_mine", "PRRT_bifrost", "PRRT_back"])
+        try expectEqual(items(.newWork), ["PRRT_bifrost", "PRRT_back"])
+        try expectEqual(items(.handleNow), ["PRRT_mine", "PRRT_bifrost", "PRRT_back"])
     }
 
     // The answer doesn't say whether the conversation is resolved, so no round starts on it, not
@@ -323,7 +324,7 @@ struct WorkRuleTests {
     }
 
     // Notes the user sent before the conversation was resolved don't start a round once it's
-    // reopened, since they were about something that was finished. Address now takes them.
+    // reopened, since they were about something that was finished. Address comments takes them.
     @Test func anOldAnswerDoesNotRunAfterAReopen() throws {
         var state = PRState()
         let id = try Rows.node("PRRT_1")
@@ -332,11 +333,29 @@ struct WorkRuleTests {
             place: "src/a.swift line 4", at: Rows.at(-30), answer: "Say why it's safe.",
             seenUntil: Rows.at(-90))
         let pr = try full(threads: [try Rows.thread("PRRT_1", by: member, at: Rows.at(-90))])
-        #expect(items(pr, state) == ["PRRT_1"])
+        expectEqual(items(pr, state), ["PRRT_1"])
         state.questions[id]?.hear(resolved: true)
         state.questions[id]?.hear(resolved: false)
         #expect(items(pr, state).isEmpty && items(pr, state, trigger: .rework).isEmpty)
-        #expect(items(pr, state, trigger: .handleNow) == ["PRRT_1"])
+        expectEqual(items(pr, state, trigger: .handleNow), ["PRRT_1"])
+    }
+
+    // The user's own submission still has a reply for the conversation, so a round would leave it
+    // out and a poll starts none for it alone.
+    @Test func whatASubmissionHoldsStartsNoRound() throws {
+        let pr = try Rows.pull(
+            "Owner-A/Repo-A#7", author: Rows.viewer,
+            threads: [
+                try Rows.thread("PRRT_1", by: member, at: Rows.at(-60)),
+                try Rows.thread("PRRT_2", by: member, at: Rows.at(-60)),
+            ])
+        func starts(holding ids: String...) throws -> Bool {
+            WorkRule.startsRound(
+                pr, PRState(), fixFrom: fixFrom, viewer: Rows.viewer,
+                held: Set(try ids.map(Rows.node)))
+        }
+        #expect(try starts(holding: "PRRT_1"))
+        #expect(try !starts(holding: "PRRT_1", "PRRT_2"))
     }
 
     // A poll starts a round for a cut thread list that changed after the last full read, which

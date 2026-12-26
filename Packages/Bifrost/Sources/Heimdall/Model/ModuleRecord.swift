@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 
 extension ModulePermission {
     // Where the permission's settings are in a module's record, or nil when being on or off is all
@@ -88,7 +87,14 @@ package struct ModuleRecord: Codable, Sendable, Equatable {
 
     // The jobs it started on that day, so the count starts again from nothing on a new day.
     package func usedToday(_ day: String) -> Int {
-        jobDay == day ? jobsToday : 0
+        jobDay.map { JobsInAll.isSame($0, as: day) } == true ? jobsToday : 0
+    }
+
+    // Counts one more, the first of a new day starting the count again.
+    mutating func countJob(on day: String) {
+        let used = usedToday(day)
+        if used == 0 { jobDay = day }
+        jobsToday = used + 1
     }
 
     // What the manifest asks for that the user hasn't answered yet, in the order the approval

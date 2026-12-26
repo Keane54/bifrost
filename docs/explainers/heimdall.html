@@ -196,6 +196,8 @@ and nothing else. Each part below has one job, and the parts only talk through l
     folder&hellip;, updates and Go back, then Developer mode and Load from folder&hellip;</div>
     <div class="inner"><div class="t">InstalledModules</div>installs, update checks, updates and going back,
     and the record in <code>installed.json</code></div>
+    <div class="inner"><div class="t">DevModules</div>Load, Reload, the watch on each folder, and the list in
+    <code>dev-modules.json</code></div>
     <div class="inner"><div class="t">ModuleHub</div>one session for each module with a panel open: starts,
     stops, notices</div>
     <div class="inner"><div class="t">The panels</div>the mirror tree and the building block views that draw
@@ -1087,7 +1089,9 @@ nothing above depends on it.</p></div>
   <code>ModulePanels.swift</code>, <code>ModulePanelView.swift</code> and the blocks in
   <code>Heimdall/UI/Blocks</code></td></tr>
   <tr><td>Loading and the list</td><td><code>Heimdall/Services/DevFolder.swift</code>,
-  <code>ModuleFolder.swift</code>, <code>DevModuleStore.swift</code>, <code>Heimdall/Model/ModuleEntry.swift</code>,
+  <code>ModuleFolder.swift</code>, <code>ModuleLists.swift</code>, <code>DevModules.swift</code>,
+  <code>DevModuleStore.swift</code>, <code>ModuleProblems.swift</code>,
+  <code>Heimdall/Model/ModuleEntry.swift</code>,
   <code>PublicationRecord.swift</code>,
   <code>ModuleVersion.swift</code> and <code>Heimdall/UI/ModuleHub.swift</code>,
   <code>ModuleHub+Runs.swift</code></td></tr>
@@ -1103,7 +1107,7 @@ nothing above depends on it.</p></div>
   <code>Heimdall/Model/SampleData.swift</code>,
   <code>Heimdall/Services/Capabilities/CapabilitySamples.swift</code></td></tr>
   <tr><td>The wiring</td><td><code>BifrostApp/UI/Shell.swift</code>,
-  <code>BifrostApp/UI/ShellHeimdall.swift</code>, <code>BifrostApp/Services/ModuleHostPath.swift</code>,
+  <code>BifrostApp/UI/ShellModules.swift</code>, <code>BifrostApp/Services/ModuleHostPath.swift</code>,
   <code>BifrostSettings/UI/ModulesSection.swift</code>, <code>InstalledModulesSection.swift</code>,
   <code>BifrostWindows/UI/Actions/InstallModuleDialog.swift</code>, and the side bar's and the Fixed tab strip's
   module parts</td></tr>

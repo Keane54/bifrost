@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -21,16 +22,16 @@ struct PermissiveLogTests {
             log.line(module: who, part: part, target: target, at: .seconds(seconds))
         }
         let read = "\(module): read Slack channel \(channel)."
-        #expect(line(.history, channel, at: 0) == read)
+        expectEqual(line(.history, channel, at: 0), read)
         #expect(line(.history, channel, at: 30) == nil)
         #expect(line(.history, channel, at: 59) == nil)
-        #expect(line(.history, channel, at: 61) == read)
+        expectEqual(line(.history, channel, at: 61), read)
         #expect(line(.history, channel, at: 91) == nil)
-        #expect(line(.history, "C0123WXYZ", at: 91) == "\(module): read Slack channel C0123WXYZ.")
-        #expect(line(.channels, "", at: 91) == "\(module): listed its Slack channels.")
-        #expect(
-            line(.history, channel, at: 91, by: "other") == "other: read Slack channel \(channel).")
-        #expect(line(.history, channel, at: 121) == read)
+        expectEqual(line(.history, "C0123WXYZ", at: 91), "\(module): read Slack channel C0123WXYZ.")
+        expectEqual(line(.channels, "", at: 91), "\(module): listed its Slack channels.")
+        expectEqual(
+            line(.history, channel, at: 91, by: "other"), "other: read Slack channel \(channel).")
+        expectEqual(line(.history, channel, at: 121), read)
     }
 
     // R4: a thread's ts and a user's id are the module's to pick, so those two log once a minute
@@ -51,14 +52,15 @@ struct PermissiveLogTests {
                 lines.append(line)
             }
         }
-        #expect(
-            lines == [
+        expectEqual(
+            lines,
+            [
                 "\(module): looked up Slack users.",
                 "\(module): read a Slack thread in C000000000.",
             ])
-        #expect(
-            log.line(module: module, part: .user, target: "U0123ABCD", at: .seconds(60))
-                == "\(module): looked up Slack users.")
+        expectEqual(
+            log.line(module: module, part: .user, target: "U0123ABCD", at: .seconds(60)),
+            "\(module): looked up Slack users.")
     }
 
     // Each part has its line, naming its target, apart from a user lookup's, and nothing it read.
@@ -79,7 +81,7 @@ struct PermissiveLogTests {
         for (part, target, text) in rows {
             var log = PermissiveLog()
             let line = log.line(module: "demo", part: part, target: target, at: .zero)
-            #expect(line == "demo: \(text)")
+            expectEqual(line, "demo: \(text)")
         }
     }
 }

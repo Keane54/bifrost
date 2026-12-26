@@ -37,13 +37,21 @@ package struct NewSessionForm: Sendable, Equatable {
     package private(set) var worktree: Bool
 
     // The first form: the newest folder, the model and the mode of the last new session, and
-    // the suggested name of that folder.
-    package static func initial(_ history: History, suffix: String) -> NewSessionForm {
-        let cwd = history.recentDirs.first ?? ""
+    // the suggested name of that folder. After a start that failed it has the values of that one,
+    // so its prompt never runs in another folder. A name that was suggested gets a new suffix.
+    package static func initial(_ history: History, failed: NewSessionSpec? = nil, suffix: String)
+        -> NewSessionForm
+    {
+        let cwd = failed?.cwd ?? history.recentDirs.first ?? ""
+        let suggested = suggestName(cwd, suffix: suffix)
+        let ownName = failed.map(\.name).flatMap { name in
+            name.dropLast(suffix.count) == suggested.dropLast(suffix.count) ? nil : name
+        }
         return NewSessionForm(
-            cwd: cwd, name: suggestName(cwd, suffix: suffix), nameEdited: false, suffix: suffix,
-            model: history.model, permissionMode: history.permissionMode, prompt: "",
-            worktree: false)
+            cwd: cwd, name: ownName ?? suggested, nameEdited: ownName != nil, suffix: suffix,
+            model: failed?.model ?? history.model,
+            permissionMode: failed.map(\.permissionMode) ?? history.permissionMode, prompt: "",
+            worktree: failed?.worktree ?? false)
     }
 
     // A new folder gives the suggested name of the folder, while the user did not change the

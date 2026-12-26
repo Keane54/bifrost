@@ -90,6 +90,9 @@ struct GitTestRepo {
         let added = await git.run(
             .worktreeAdd(layout.worktree(pr.repo, number: pr.number), head), in: .clone(pr.repo))
         try #require(added.succeeded, "worktree add: \(added.stderr)")
+        let written = await git.run(.checkout(head), in: .worktree(pr))
+        try #require(written.succeeded, "checkout: \(written.stderr)")
+        try fm.removeItem(atPath: GitPlace.adminFolder(pr, layout) + "/locked")
         return GitTestRepo(
             folder: folder, root: root, layout: layout, pr: pr, env: env, git: git, head: head)
     }

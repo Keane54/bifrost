@@ -99,12 +99,12 @@ package enum PushRefusal: Error, Sendable, Equatable {
             return "This pull request comes from a fork, where Bifrost can't push, so it posted "
                 + "nothing."
         case .rewritten:
-            return "Someone rewrote this branch while the agent worked, so Bifrost didn't push the "
-                + "fix. Bifrost posted the other replies. Choose Try again to let the agent fix it "
+            return "Someone rewrote this branch while Huginn worked, so Bifrost didn't push the "
+                + "fix. Bifrost posted the other replies. Choose Try again to let Huginn fix it "
                 + "on the new code."
         case .conflict:
-            return "Someone pushed to this branch, and the agent's fix doesn't merge cleanly. "
-                + "Bifrost posted the other replies. Choose Try again to let the agent fix it on "
+            return "Someone pushed to this branch, and Huginn's fix doesn't merge cleanly. "
+                + "Bifrost posted the other replies. Choose Try again to let Huginn fix it on "
                 + "the new code."
         case .moved:
             return "The branch kept changing while Bifrost pushed. Bifrost posted the other "
@@ -116,24 +116,24 @@ package enum PushRefusal: Error, Sendable, Equatable {
             return "The branch was deleted on GitHub while Bifrost pushed, so the push made it "
                 + "again. Delete it on GitHub if you don't need it."
         case .tooLarge:
-            return "The agent's fix is over 4 MB, which is too large for a commit that GitHub "
+            return "Huginn's fix is over 4 MB, which is too large for a commit that GitHub "
                 + "signs. Nothing was posted. \(unsigned)"
         case .fileMode:
-            return "The agent's fix changes a link or a file that must stay executable, and GitHub "
+            return "Huginn's fix changes a link or a file that must stay executable, and GitHub "
                 + "can't keep that in a commit it signs. Nothing was posted. \(unsigned)"
         case .refused:
-            return "GitHub didn't accept the agent's fix, so Bifrost posted nothing. The branch "
+            return "GitHub didn't accept Huginn's fix, so Bifrost posted nothing. The branch "
                 + "may be protected. The Event log has GitHub's reason."
         case .workflowScope:
-            return "GitHub refused the agent's fix because it changes a workflow file and your "
+            return "GitHub refused Huginn's fix because it changes a workflow file and your "
                 + "GitHub login can't push workflow changes, so run \(PushRefusal.refreshCommand) "
                 + "in a terminal and then try again."
         case .git(let line):
             let why = StepReason.words(line) ?? "The Event log has the details."
-            return "Bifrost couldn't push the agent's fix, so it posted nothing. \(why) Choose Try "
+            return "Bifrost couldn't push Huginn's fix, so it posted nothing. \(why) Choose Try "
                 + "again."
         case .unknown:
-            return "Bifrost can't tell if the agent's fix reached GitHub. Check the pull request "
+            return "Bifrost can't tell if Huginn's fix reached GitHub. Check the pull request "
                 + "on GitHub, then choose Try again."
         }
     }
@@ -169,6 +169,17 @@ package struct PushTarget: Sendable, Equatable {
             branch: branch, base: read.baseRef, defaultBranch: read.defaultBranch,
             isFork: read.isFork)
     }
+}
+
+// Whether a commit whose push a quit cut off is on the branch now (Pusher.look).
+enum PushedLook: Sendable, Equatable {
+    // On the branch, as this commit.
+    case yes(CommitID)
+    case no
+    // Bifrost can't look.
+    case unknown
+    // The PR isn't open and its branch is gone.
+    case branchGone
 }
 
 // The values of the remote origin of the clone, from local git only.

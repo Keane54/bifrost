@@ -13,11 +13,11 @@ package enum StoreFile {
     // Loading a file). The store keeps the unknown fields of the file, so each save writes them
     // again.
     package static func open(
-        path: String, log: any StoreLog = SystemStoreLog()
+        path: String, log: any StoreLog = SystemStoreLog(), steps: WriteSteps = .system
     ) -> (store: RegistryStore, saver: StoreSaver) {
         let opened = FileSaver.openNow(
             URL(fileURLWithPath: path, isDirectory: false), default: RegistryStore(),
-            what: what, log: log)
+            what: what, steps: steps, log: log)
         return (opened.value, StoreSaver(opened.saver))
     }
 }

@@ -180,7 +180,8 @@ export function isUsableLocale(locale: string): boolean {
   }
 }
 
-// The caps the host keeps on a module's calls.
+// The caps the host keeps on a module's calls, and the one Heimdall keeps on the lines it reads
+// from it.
 export const hostLimits = Object.freeze({
   // The calls a module can have waiting on a result at once.
   callsInFlight: 32,
@@ -191,6 +192,8 @@ export const hostLimits = Object.freeze({
   // How deep arrays and objects can nest in a line. A call's args sit inside the line's own
   // braces, so they get one level less.
   nesting: 16,
+  // The longest line Heimdall takes, in UTF-8 bytes, where a batch is the big one.
+  replyLineBytes: 1_048_576,
 })
 
 // What the host's sendCall gives the prelude when it turns a call down itself, which the prelude

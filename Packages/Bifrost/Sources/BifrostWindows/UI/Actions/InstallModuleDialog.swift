@@ -8,7 +8,6 @@
 import AppKit
 import BifrostFoundation
 import BifrostLook
-import BifrostSessions
 import Observation
 import SwiftUI
 

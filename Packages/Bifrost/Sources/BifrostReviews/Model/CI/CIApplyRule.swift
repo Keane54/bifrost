@@ -1,6 +1,6 @@
 // What Bifrost does about a held CI fix that isn't pushed yet, or may be, by a fresh read of the
-// head and a look on the branch (docs/behaviour/reviews.md, "CI"). ProposalApply reads, asks here,
-// and does what the answer says.
+// head and a look on the branch (docs/behaviour/reviews.md, "CI"). ApplyChecks reads and asks here,
+// ProposalApply asks here for a kept Apply, and both do what the answer says.
 import BifrostFoundation
 
 enum CIApplyRule {

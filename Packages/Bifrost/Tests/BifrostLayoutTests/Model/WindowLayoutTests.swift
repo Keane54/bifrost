@@ -58,65 +58,57 @@ private func openedSize(_ raw: String) -> LayoutSize? {
 struct WindowLayoutTests {
     @Test
     func selectedItemSize() {
-        #expect(defaultSize(.selectedItem) == size(h: 300, w: 360))
-        #expect(openedSize("selected-item") == size(h: 300, w: 360))
+        expectEqual(defaultSize(.selectedItem), size(h: 300, w: 360))
+        expectEqual(openedSize("selected-item"), size(h: 300, w: 360))
     }
 
     @Test("the event log is a panel kind")
     func eventLog() {
-        #expect(kind("event-log") == .eventLog)
-        #expect(defaultSize(.eventLog) == size(h: 360, w: 640))
-        #expect(openedSize("event-log") == size(h: 360, w: 640))
+        expectEqual(kind("event-log"), .eventLog)
+        expectEqual(defaultSize(.eventLog), size(h: 360, w: 640))
+        expectEqual(openedSize("event-log"), size(h: 360, w: 640))
     }
 
     @Test("the service status is a panel kind")
     func serviceStatus() {
-        #expect(kind("service-status") == .serviceStatus)
-        #expect(defaultSize(.serviceStatus) == size(h: 240, w: 420))
-        #expect(openedSize("service-status") == size(h: 240, w: 420))
-    }
-
-    // The Proposals panel keeps the panel ID "answer".
-    @Test("the answer is a panel kind")
-    func answer() {
-        #expect(kind("answer") == .answer)
-        #expect(defaultSize(.answer) == size(h: 560, w: 780))
-        #expect(openedSize("answer") == size(h: 560, w: 780))
+        expectEqual(kind("service-status"), .serviceStatus)
+        expectEqual(defaultSize(.serviceStatus), size(h: 240, w: 420))
+        expectEqual(openedSize("service-status"), size(h: 240, w: 420))
     }
 
     @Test("trust is a panel kind")
     func trust() {
-        #expect(kind("trust") == .trust)
-        #expect(defaultSize(.trust) == size(h: 380, w: 640))
-        #expect(openedSize("trust") == size(h: 380, w: 640))
+        expectEqual(kind("trust"), .trust)
+        expectEqual(defaultSize(.trust), size(h: 380, w: 640))
+        expectEqual(openedSize("trust"), size(h: 380, w: 640))
     }
 
     @Test("reviews is a panel kind")
     func reviews() {
-        #expect(kind("reviews") == .reviews)
-        #expect(defaultSize(.reviews) == size(h: 420, w: 480))
-        #expect(openedSize("reviews") == size(h: 420, w: 480))
+        expectEqual(kind("reviews"), .reviews)
+        expectEqual(defaultSize(.reviews), size(h: 420, w: 480))
+        expectEqual(openedSize("reviews"), size(h: 420, w: 480))
     }
 
     @Test("performance is a panel kind")
     func performance() {
-        #expect(kind("performance") == .performance)
-        #expect(defaultSize(.performance) == size(h: 460, w: 520))
-        #expect(openedSize("performance") == size(h: 460, w: 520))
+        expectEqual(kind("performance"), .performance)
+        expectEqual(defaultSize(.performance), size(h: 460, w: 520))
+        expectEqual(openedSize("performance"), size(h: 460, w: 520))
     }
 
     @Test("the daily update is a panel kind")
     func dailyUpdate() {
-        #expect(kind("daily-update") == .dailyUpdate)
-        #expect(defaultSize(.dailyUpdate) == size(h: 520, w: 560))
-        #expect(openedSize("daily-update") == size(h: 520, w: 560))
+        expectEqual(kind("daily-update"), .dailyUpdate)
+        expectEqual(defaultSize(.dailyUpdate), size(h: 520, w: 560))
+        expectEqual(openedSize("daily-update"), size(h: 520, w: 560))
     }
 
     @Test("the usage HUD is a panel kind")
     func usageHUD() {
-        #expect(kind("usage-hud") == .usageHud)
-        #expect(defaultSize(.usageHud) == size(h: 286, w: 360))
-        #expect(openedSize("usage-hud") == size(h: 286, w: 360))
+        expectEqual(kind("usage-hud"), .usageHud)
+        expectEqual(defaultSize(.usageHud), size(h: 286, w: 360))
+        expectEqual(openedSize("usage-hud"), size(h: 286, w: 360))
     }
 
     // It opens whole in the middle of a small laptop's window, and of about what the smallest
@@ -130,28 +122,28 @@ struct WindowLayoutTests {
             (size(h: 290, w: 480), rect(h: 286, w: 360, x: 60, y: 2)),
         ] {
             let layout = run([.open(hud)], from: WindowLayout(bounds: area))
-            #expect(layout.frames.first?.rect == place)
+            expectEqual(layout.frames.first?.rect, place)
         }
         let saved = rect(h: 200, w: 360, x: 40, y: 50)
         var layout = withMemory([hud: saved])
         layout.apply(.open(hud))
-        #expect(layout.frames.first?.rect == saved)
-        #expect(Geometry.minSize == size(h: 120, w: 200))
+        expectEqual(layout.frames.first?.rect, saved)
+        expectEqual(Geometry.minSize, size(h: 120, w: 200))
     }
 
     @Test
     func fixedIDs() {
-        #expect(kind("overview:1") == .overview)
-        #expect(kind("overview:99") == .overview)
-        #expect(kind("overview-settings:1") == .overviewSettings)
-        #expect(kind("overview-settings:99") == .overviewSettings)
-        #expect(kind("selected-item") == .selectedItem)
-        #expect(kind("watchlist") == .watchlist)
-        #expect(defaultSize(.watchlist) == size(h: 280, w: 320))
-        #expect(kind("settings") == .settings)
-        #expect(kind(chat) == .chat)
+        expectEqual(kind("overview:1"), .overview)
+        expectEqual(kind("overview:99"), .overview)
+        expectEqual(kind("overview-settings:1"), .overviewSettings)
+        expectEqual(kind("overview-settings:99"), .overviewSettings)
+        expectEqual(kind("selected-item"), .selectedItem)
+        expectEqual(kind("watchlist"), .watchlist)
+        expectEqual(defaultSize(.watchlist), size(h: 280, w: 320))
+        expectEqual(kind("settings"), .settings)
+        expectEqual(kind(chat), .chat)
         let upper = chat.uppercased().replacing("CHAT", with: "chat", maxReplacements: 1)
-        #expect(kind(upper) == .chat)
+        expectEqual(kind(upper), .chat)
         let bad = [
             "overview:0", "overview:100", "overview:x", "chat:abc", "foo", "overview:01",
             "overview-settings:0", "overview-settings:100", "overview-settings",
@@ -162,33 +154,33 @@ struct WindowLayoutTests {
     @Test("show info takes a session ID and refuses a bad one")
     func showInfo() {
         let id = "0f8fad5b-d9cb-469f-a165-70867728950e"
-        #expect(kind("show-info:\(id)") == .showInfo)
-        #expect(kind("show-info:\(id.uppercased())") == .showInfo)
+        expectEqual(kind("show-info:\(id)"), .showInfo)
+        expectEqual(kind("show-info:\(id.uppercased())"), .showInfo)
         let bad = ["show-info:x", "show-info:", "show-info", "show-info:\(id)0", "info:\(id)"]
         #expect(bad.allSatisfy { PanelID($0) == nil })
-        #expect(defaultSize(.showInfo) == size(h: 560, w: 460))
+        expectEqual(defaultSize(.showInfo), size(h: 560, w: 460))
     }
 
     @Test("the overview settings panel has its own ID and the size 360 by 420")
     func overviewSettings() {
-        #expect(panel("overview-settings:12") == .overviewSettings(12))
-        #expect(defaultSize(.overviewSettings) == size(h: 420, w: 360))
+        expectEqual(panel("overview-settings:12"), .overviewSettings(12))
+        expectEqual(defaultSize(.overviewSettings), size(h: 420, w: 360))
         let s = run([open("overview-settings:2")])
-        #expect(s.frames.first?.rect == Geometry.centreRect(size(h: 420, w: 360), bounds: bounds))
+        expectEqual(s.frames.first?.rect, Geometry.centreRect(size(h: 420, w: 360), bounds: bounds))
     }
 
     @Test
     func openAddsACentredFrame() {
         let s = run([open("settings")])
-        #expect(s.frames.count == 1)
+        expectEqual(s.frames.count, 1)
         // A frame has no opacity field.
-        #expect(
-            s.frames.first
-                == LayoutFrame(
-                    id: frameID(1), panels: [panel("settings")], active: panel("settings"),
-                    rect: Geometry.centreRect(defaultSize(.settings), bounds: bounds),
-                    minimised: false, locked: false))
-        #expect(s.nextFrame == 2)
+        expectEqual(
+            s.frames.first,
+            LayoutFrame(
+                id: frameID(1), panels: [panel("settings")], active: panel("settings"),
+                rect: Geometry.centreRect(defaultSize(.settings), bounds: bounds),
+                minimised: false, locked: false))
+        expectEqual(s.nextFrame, 2)
     }
 
     // No integration panel exists. The Settings panel has the Live details section.
@@ -203,22 +195,22 @@ struct WindowLayoutTests {
 
     @Test("settings is a panel kind")
     func acceptsSettings() {
-        #expect(kind("settings") == .settings)
+        expectEqual(kind("settings"), .settings)
         #expect(PanelID("settings:2") == nil)
     }
 
     @Test("opening settings uses the default size 720 x 540")
     func settingsSize() {
-        #expect(defaultSize(.settings) == size(h: 540, w: 720))
+        expectEqual(defaultSize(.settings), size(h: 540, w: 720))
         let s = run([open("settings")])
-        #expect(s.frames.first?.rect == Geometry.centreRect(size(h: 540, w: 720), bounds: bounds))
+        expectEqual(s.frames.first?.rect, Geometry.centreRect(size(h: 540, w: 720), bounds: bounds))
     }
 
     @Test
     func openUsesTheMemory() {
         let base = withMemory([panel("overview:1"): rect(h: 360, w: 760, x: 1000, y: 10)])
         let s = run([open("overview:1")], from: base)
-        #expect(s.frames.first?.rect == rect(h: 360, w: 760, x: 440, y: 10))
+        expectEqual(s.frames.first?.rect, rect(h: 360, w: 760, x: 440, y: 10))
     }
 
     @Test
@@ -227,33 +219,34 @@ struct WindowLayoutTests {
         s = run([.stack(frameID(1), onto: frameID(2))], from: s)
         s = run([.minimise(frameID(2)), open("overview:1")], from: s)
         let f = s.frame(of: panel("overview:1"))
-        #expect(f?.active == panel("overview:1"))
-        #expect(f?.minimised == false)
-        #expect(s.frames.count == 1)
+        expectEqual(f?.active, panel("overview:1"))
+        expectEqual(f?.minimised, false)
+        expectEqual(s.frames.count, 1)
 
         var t = run([open("overview:1"), open("overview:2"), .minimise(frameID(1))])
         t = run([open("overview:1")], from: t)
-        #expect(t.frames.map(\.id) == [frameID(2), frameID(1)])
-        #expect(t.frames.last?.minimised == false)
+        expectEqual(t.frames.map(\.id), [frameID(2), frameID(1)])
+        expectEqual(t.frames.last?.minimised, false)
     }
 
     @Test("a new panel without memory opens 24 pixels from a frame with the same rect")
     func openSteps24() {
         let centre = Geometry.centreRect(defaultSize(.overview), bounds: bounds)
         let s = run([open("overview:1"), open("overview:2"), open("overview:3")])
-        #expect(
-            s.frames.map(\.rect) == [
+        expectEqual(
+            s.frames.map(\.rect),
+            [
                 centre,
                 LayoutRect(x: centre.x + 24, y: centre.y + 24, w: centre.w, h: centre.h),
                 LayoutRect(x: centre.x + 48, y: centre.y + 48, w: centre.w, h: centre.h),
             ])
         // A minimised frame is not on the screen, so it does not count.
         let min = run([open("overview:1"), .minimise(frameID(1)), open("overview:2")])
-        #expect(min.frames.last?.rect == centre)
+        expectEqual(min.frames.last?.rect, centre)
         // A saved position from memory does not move.
         let saved = withMemory([panel("overview:2"): centre])
         let reopened = run([open("overview:1"), open("overview:2")], from: saved)
-        #expect(reopened.frames.last?.rect == centre)
+        expectEqual(reopened.frames.last?.rect, centre)
     }
 
     @Test
@@ -262,8 +255,9 @@ struct WindowLayoutTests {
         let s = run(
             [open("overview:1"), open("overview:2"), open("overview:3")],
             from: WindowLayout(bounds: area))
-        #expect(
-            s.frames.map(\.rect) == [
+        expectEqual(
+            s.frames.map(\.rect),
+            [
                 rect(h: 360, w: 760, x: 10, y: 10),
                 rect(h: 360, w: 760, x: 20, y: 20),
                 rect(h: 360, w: 760, x: 20, y: 20),
@@ -282,8 +276,8 @@ struct WindowLayoutTests {
         let r = s.frames.first?.rect
         let c = run([.close(panel("settings"))], from: s)
         #expect(c.frames.isEmpty)
-        #expect(c.memory[panel("settings")] == r)
-        #expect(run([open("settings")], from: c).frame(of: panel("settings"))?.rect == r)
+        expectEqual(c.memory[panel("settings")], r)
+        expectEqual(run([open("settings")], from: c).frame(of: panel("settings"))?.rect, r)
     }
 
     @Test
@@ -291,25 +285,54 @@ struct WindowLayoutTests {
         var s = run([open("overview:1"), open("overview:2"), open("overview:3")])
         s = run(
             [.stack(frameID(2), onto: frameID(1)), .stack(frameID(3), onto: frameID(1))], from: s)
-        #expect(s.frames.first?.panels == ["overview:1", "overview:2", "overview:3"].map(panel))
+        expectEqual(s.frames.first?.panels, ["overview:1", "overview:2", "overview:3"].map(panel))
         s = run([.close(panel("overview:3"))], from: s)
-        #expect(tabs(s.frames.first) == tabs("overview:2", ["overview:1", "overview:2"]))
+        expectEqual(tabs(s.frames.first), tabs("overview:2", ["overview:1", "overview:2"]))
         s = run([.activate(panel("overview:1")), .close(panel("overview:1"))], from: s)
-        #expect(tabs(s.frames.first) == tabs("overview:2", ["overview:2"]))
+        expectEqual(tabs(s.frames.first), tabs("overview:2", ["overview:2"]))
     }
 
     @Test("close active closes the active panel of the top frame")
     func closeActive() {
         let s = run([open("overview:1"), open("settings"), .minimise(frameID(2))])
         let c = run([.closeActive], from: s)
-        #expect(c.frames.map(\.id) == [frameID(2)])
-        #expect(s.topFrame?.id == frameID(1))
+        expectEqual(c.frames.map(\.id), [frameID(2)])
+        expectEqual(s.topFrame?.id, frameID(1))
     }
 
     @Test("focusing a frame moves it to the top")
     func focus() {
         let s = run([open("overview:1"), open("overview:2"), .focus(frameID(1))])
-        #expect(s.frames.map(\.id) == [frameID(2), frameID(1)])
+        expectEqual(s.frames.map(\.id), [frameID(2), frameID(1)])
+    }
+
+    // A panel that comes by itself leaves the focus with the frame somebody types in: a chat opens
+    // below it, and any other panel on top, until a click or an open moves the focus.
+    @Test func aPanelThatComesByItselfLeavesTheFocus() {
+        let typed = run([open("overview:1"), open("event-log")])
+        let below = run([.show(panel(chat))], from: typed)
+        expectEqual(below.frames.map(\.id), [frameID(1), frameID(3), frameID(2)])
+        expectEqual(below.focusedFrame?.id, frameID(2))
+        #expect(unchanged(below, .show(panel(chat))))
+
+        let above = run([.show(panel("trust"))], from: typed)
+        expectEqual(above.frames.map(\.id), [frameID(1), frameID(2), frameID(3)])
+        expectEqual(above.focusedFrame?.id, frameID(2))
+        expectEqual(above.topFrame?.id, frameID(2))
+        expectEqual(run([.focus(frameID(3))], from: above).focusedFrame?.id, frameID(3))
+        expectEqual(run([open("trust")], from: above).focusedFrame?.id, frameID(3))
+        expectEqual(run([.closeActive], from: above).frames.map(\.id), [frameID(1), frameID(3)])
+
+        // A tab behind the one with the focus stays there, and a minimised panel comes back.
+        let stacked = run([.stack(frameID(1), onto: frameID(2))], from: typed)
+        #expect(unchanged(stacked, .show(panel("event-log"))))
+        let back = run([.minimise(frameID(1)), .show(panel("overview:1"))], from: typed)
+        expectEqual(back.frame(of: panel("overview:1"))?.minimised, false)
+        expectEqual(back.focusedFrame?.id, frameID(2))
+
+        // With the focus in no frame, the new one doesn't get it either.
+        #expect(run([.show(panel(chat))]).focusedFrame == nil)
+        #expect(run([.dropFocus, .show(panel(chat))], from: typed).focusedFrame == nil)
     }
 
     // A click on the background takes the focus from the frames. The frames keep their z-order.
@@ -323,12 +346,12 @@ struct WindowLayoutTests {
             .stack(frameID(3), onto: frameID(2)),
         ])
         #expect(s.hasFocus)
-        #expect(s.focusedFrame?.id == frameID(2))
+        expectEqual(s.focusedFrame?.id, frameID(2))
         let dropped = run([.dropFocus], from: s)
         #expect(!dropped.hasFocus)
         #expect(dropped.focusedFrame == nil)
-        #expect(dropped.topFrame?.id == frameID(2))
-        #expect(dropped.frames == s.frames)
+        expectEqual(dropped.topFrame?.id, frameID(2))
+        expectEqual(dropped.frames, s.frames)
         #expect(unchanged(dropped, .dropFocus))
         let kept: [WindowAction] = [
             .close(panel("settings")), .closeActive, .minimise(frameID(2)),
@@ -352,7 +375,7 @@ struct WindowLayoutTests {
             let changed = next.apply(action)
             #expect(changed)
             #expect(next.focusedFrame != nil)
-            #expect(next.focusedFrame == next.topFrame)
+            expectEqual(next.focusedFrame, next.topFrame)
         }
         #expect(unchanged(dropped, .focus(frameID(99))))
     }
@@ -361,7 +384,7 @@ struct WindowLayoutTests {
     func setRect() {
         var s = run([open("overview:1")])
         s = run([.setRect(frameID(1), rect(h: 300, w: 400, x: 5000, y: -20))], from: s)
-        #expect(s.frames.first?.rect == rect(h: 300, w: 400, x: 800, y: 0))
+        expectEqual(s.frames.first?.rect, rect(h: 300, w: 400, x: 800, y: 0))
         let locked = run([.lock(frameID(1), true)], from: s)
         let move = WindowAction.setRect(frameID(1), rect(h: 300, w: 400, x: 1, y: 1))
         #expect(unchanged(locked, move))
@@ -369,12 +392,47 @@ struct WindowLayoutTests {
         #expect(unchanged(min, move))
     }
 
+    // A small window shows a large panel smaller, and moving it there keeps the size it has.
+    @Test func aMovedPanelGrowsBackWithTheWindow() {
+        let small = size(h: 500, w: 600)
+        var s = run([
+            open("overview:1"), .setRect(frameID(1), rect(h: 700, w: 900, x: 100, y: 50)),
+            .bounds(small),
+        ])
+        expectEqual(s.shownFrames.first?.rect, rect(h: 500, w: 600, x: 0, y: 0))
+        s = run([.setRect(frameID(1), rect(h: 500, w: 600, x: 0, y: 0))], from: s)
+        expectEqual(s.frames.first?.rect, rect(h: 700, w: 900, x: 0, y: 0))
+        // Only the side that was resized gets a new size.
+        s = run([.setRect(frameID(1), rect(h: 500, w: 400, x: 0, y: 0))], from: s)
+        expectEqual(s.frames.first?.rect, rect(h: 700, w: 400, x: 0, y: 0))
+    }
+
+    // Every session adds a chat, so only the newest places stay, in the layout and from a file.
+    @Test func theOldestPlacesOfSessionsGo() throws {
+        let most = WindowLayout.maxSessionPlaces
+        let chats = try (0...most).map {
+            try #require(PanelID("chat:123e4567-e89b-12d3-a456-\(426_614_000_000 + $0)"))
+        }
+        var s = run([open("watchlist"), .close(panel("watchlist"))])
+        for chat in chats { s = run([.open(chat), .close(chat)], from: s) }
+        #expect(s.memory[chats[0]] == nil)
+        #expect(s.memory[chats[1]] != nil && s.memory[chats[most]] != nil)
+        #expect(s.memory[panel("watchlist")] != nil)
+
+        let place = rect(h: 300, w: 400, x: 1, y: 1)
+        var memory = Dictionary(uniqueKeysWithValues: chats.map { ($0, place) })
+        memory[panel("watchlist")] = place
+        let read = LayoutSnapshot(frames: [], memory: memory).memory
+        expectEqual(read.count, most + 1)
+        expectEqual(read[panel("watchlist")], place)
+    }
+
     @Test("stacking moves the panels of the source into the target")
     func stack() {
         let s = run([open("overview:1"), open("overview:2"), open("overview:3")])
         let t = run([.stack(frameID(1), onto: frameID(2))], from: s)
-        #expect(t.frames.map(\.id) == [frameID(3), frameID(2)])
-        #expect(tabs(t.frames.last) == tabs("overview:1", ["overview:2", "overview:1"]))
+        expectEqual(t.frames.map(\.id), [frameID(3), frameID(2)])
+        expectEqual(tabs(t.frames.last), tabs("overview:1", ["overview:2", "overview:1"]))
     }
 
     @Test
@@ -383,7 +441,7 @@ struct WindowLayoutTests {
         let own = rect(h: 356, w: 420, x: 700, y: 40)
         s = run([.setRect(frameID(2), own)], from: s)
         s = run([.stack(frameID(2), onto: frameID(1))], from: s)
-        #expect(s.memory[panel("settings")] == own)
+        expectEqual(s.memory[panel("settings")], own)
         #expect(s.memory[panel("overview:1")] == nil)
     }
 
@@ -403,14 +461,14 @@ struct WindowLayoutTests {
         var s = run([open("overview:1"), open("overview:2"), .stack(frameID(2), onto: frameID(1))])
         let old = s.frames.first?.rect
         s = run([.unstack(panel("overview:2"), rect(h: 300, w: 400, x: 50, y: 60))], from: s)
-        #expect(s.frames.map(\.id) == [frameID(1), frameID(3)])
-        #expect(tabs(s.frames.first) == tabs("overview:1", ["overview:1"]))
+        expectEqual(s.frames.map(\.id), [frameID(1), frameID(3)])
+        expectEqual(tabs(s.frames.first), tabs("overview:1", ["overview:1"]))
         let created = s.frames.last
         #expect(
             created?.locked == false && created?.panels == [panel("overview:2")]
                 && created?.rect == rect(h: 300, w: 400, x: 50, y: 60))
-        #expect(s.memory[panel("overview:2")] == old)
-        #expect(s.nextFrame == 4)
+        expectEqual(s.memory[panel("overview:2")], old)
+        expectEqual(s.nextFrame, 4)
     }
 
     @Test("unstacking refuses a frame with one panel or a locked frame")
@@ -429,8 +487,8 @@ struct WindowLayoutTests {
     func boundsKeepsTheRects() {
         let before = run([open("overview:1"), open("settings")])
         let s = run([.bounds(size(h: 400, w: 600))], from: before)
-        #expect(s.bounds == size(h: 400, w: 600))
-        #expect(s.frames.map(\.rect) == before.frames.map(\.rect))
+        expectEqual(s.bounds, size(h: 400, w: 600))
+        expectEqual(s.frames.map(\.rect), before.frames.map(\.rect))
         for f in s.frames {
             let shown = Geometry.shownRect(f.rect, bounds: s.bounds)
             #expect(shown.x >= 0)
@@ -456,16 +514,16 @@ struct WindowLayoutTests {
         }
         var s = run(
             [.load(LayoutSnapshot(frames: frames, memory: [:]))], from: WindowLayout(bounds: small))
-        #expect(s.frames.map(\.rect) == saved)
+        expectEqual(s.frames.map(\.rect), saved)
         for f in s.shownFrames {
             #expect(f.rect.x + f.rect.w <= small.w)
             #expect(f.rect.y + f.rect.h <= small.h)
         }
         #expect(s.shownFrames.map(\.rect) != saved)
         // The save keeps the saved rects, not the shown rects.
-        #expect(s.snapshot.frames.map(\.rect) == saved)
+        expectEqual(s.snapshot.frames.map(\.rect), saved)
         s = run([.bounds(large)], from: s)
-        #expect(s.shownFrames.map(\.rect) == saved)
+        expectEqual(s.shownFrames.map(\.rect), saved)
     }
 
     @Test
@@ -474,8 +532,8 @@ struct WindowLayoutTests {
         s = run([.setRect(frameID(2), rect(h: 300, w: 400, x: 700, y: 400))], from: s)
         let shown = run([.bounds(size(h: 600, w: 1000))], from: s).shownFrames
         // A frame is a value: the same frame is an equal frame.
-        #expect(shown.first == s.frames.first)
-        #expect(shown.last?.rect == rect(h: 300, w: 400, x: 600, y: 300))
+        expectEqual(shown.first, s.frames.first)
+        expectEqual(shown.last?.rect, rect(h: 300, w: 400, x: 600, y: 300))
     }
 
     @Test("loading replaces the frames, drops invalid and repeated panels and keeps the rects")
@@ -503,13 +561,30 @@ struct WindowLayoutTests {
                         mk(["overview:2", "selected-item"], "selected-item"),
                     ], memory: memory)))
         #expect(changed)
-        #expect(s.frames.map(\.id) == [frameID(2), frameID(3)])
-        #expect(tabs(s.frames.first) == tabs("overview:1", ["overview:1"]))
-        #expect(s.frames.first?.rect == r)
-        #expect(s.shownFrames.first?.rect == rect(h: 300, w: 400, x: 800, y: 500))
-        #expect(s.frames.last?.panels == [panel("overview:2"), panel("selected-item")])
-        #expect(s.memory == memory)
-        #expect(s.nextFrame == 4)
+        expectEqual(s.frames.map(\.id), [frameID(2), frameID(3)])
+        expectEqual(tabs(s.frames.first), tabs("overview:1", ["overview:1"]))
+        expectEqual(s.frames.first?.rect, r)
+        expectEqual(s.shownFrames.first?.rect, rect(h: 300, w: 400, x: 800, y: 500))
+        expectEqual(s.frames.last?.panels, [panel("overview:2"), panel("selected-item")])
+        expectEqual(s.memory, memory)
+        expectEqual(s.nextFrame, 4)
+    }
+
+    // Closing the trust panel says no to its question, so a layout without it leaves it open.
+    @Test func aLoadKeepsAnOpenTrustPanel() {
+        func saved(_ raw: String) -> SavedFrame {
+            SavedFrame(
+                panels: [panel(raw)], active: panel(raw), rect: rect(h: 300, w: 400, x: 20, y: 20),
+                minimised: false, locked: false)
+        }
+        let place = rect(h: 300, w: 500, x: 40, y: 60)
+        let asks = run([open("overview:1"), open("trust"), .setRect(frameID(2), place)])
+        let s = run([.load(LayoutSnapshot(frames: [saved("watchlist")], memory: [:]))], from: asks)
+        expectEqual(s.frames.map(\.panels), [[panel("watchlist")], [panel("trust")]])
+        expectEqual(s.topFrame?.rect, place)
+        // A layout with the panel puts it where it was saved.
+        let own = run([.load(LayoutSnapshot(frames: [saved("trust")], memory: [:]))], from: asks)
+        expectEqual(own.frames.map(\.rect), [rect(h: 300, w: 400, x: 20, y: 20)])
     }
 
     // Settings was a panel, and a saved layout can still have it. It goes at the load, with its
@@ -529,15 +604,40 @@ struct WindowLayoutTests {
                 saved(["settings", "usage-hud"], active: "usage-hud"),
             ], memory: [:])
         let s = run([.load(snapshot)])
-        #expect(
-            s.frames.map(\.panels) == [
+        expectEqual(
+            s.frames.map(\.panels),
+            [
                 [panel("overview:1")], [panel("event-log"), panel("watchlist")],
                 [panel("usage-hud")],
             ])
-        #expect(
-            s.frames.map(\.active)
-                == [panel("overview:1"), panel("event-log"), panel("usage-hud")])
-        #expect(s.shownFrames.count == 3)
+        expectEqual(
+            s.frames.map(\.active),
+            [panel("overview:1"), panel("event-log"), panel("usage-hud")])
+        expectEqual(s.shownFrames.count, 3)
+    }
+
+    // Closing Heimdall's panel answers No to what it asks, so a load leaves it open in a frame of
+    // its own, on top. A saved layout that has the panel puts it where it was saved.
+    @Test("a load keeps Heimdall's panel")
+    func loadKeepsHeimdall() throws {
+        let r = rect(h: 300, w: 400, x: 20, y: 20)
+        func saved(_ name: String) -> SavedFrame {
+            SavedFrame(
+                panels: [panel(name)], active: panel(name), rect: r, minimised: false,
+                locked: false)
+        }
+        let asking = run([open("event-log"), open("heimdall")])
+        let frame = try #require(asking.frame(of: panel("heimdall")))
+        let loaded = run(
+            [.load(LayoutSnapshot(frames: [saved("overview:1")], memory: [:]))], from: asking)
+        expectEqual(loaded.frames.map(\.panels), [[panel("overview:1")], [panel("heimdall")]])
+        expectEqual(loaded.frames.last?.rect, frame.rect)
+        #expect(loaded.frame(of: panel("event-log")) == nil)
+
+        let placed = run(
+            [.load(LayoutSnapshot(frames: [saved("heimdall")], memory: [:]))], from: asking)
+        expectEqual(placed.frames.map(\.panels), [[panel("heimdall")]])
+        expectEqual(placed.frames.last?.rect, r)
     }
 
     @Test("an action that changes nothing returns the same state")
@@ -573,10 +673,10 @@ struct WindowLayoutTests {
         s = run([.setRect(frameID(1), moved)], from: s)
         let rectAtClose = s.frames.first?.rect
         s = run([.close(panel("settings"))], from: s)
-        #expect(s.frames.count == 1)
+        expectEqual(s.frames.count, 1)
         s = run([open("settings")], from: s)
-        #expect(s.frame(of: panel("settings"))?.rect == rectAtClose)
-        #expect(s.frame(of: panel("settings"))?.rect == moved)
+        expectEqual(s.frame(of: panel("settings"))?.rect, rectAtClose)
+        expectEqual(s.frame(of: panel("settings"))?.rect, moved)
     }
 
     @Test("apply does not change its input")
@@ -585,7 +685,7 @@ struct WindowLayoutTests {
         let base = run([open("overview:1"), open("settings"), open("selected-item")])
         let stacked = run([.stack(frameID(2), onto: frameID(1))], from: base)
         let s = run([.close(panel("selected-item"))], from: stacked)
-        #expect(s.frames.count == 1)
+        expectEqual(s.frames.count, 1)
         #expect(!s.memory.isEmpty)
         let second = run([open("overview:2")], from: s)
         let first = second.frames[0].id
@@ -614,8 +714,8 @@ struct WindowLayoutTests {
             changed.apply(action)
             results.append(changed)
         }
-        #expect(second == copy)
-        #expect(results.count == actions.count)
+        expectEqual(second, copy)
+        expectEqual(results.count, actions.count)
     }
 
     @Test("bounds under 1 in width or height change nothing")
@@ -641,11 +741,11 @@ struct ReplaceTests {
     func putsTheNewPanel() throws {
         let before = run([open(oldChat)])
         let after = run([replace(oldChat, newChat)], from: before)
-        #expect(after.frames.count == 1)
+        expectEqual(after.frames.count, 1)
         var expected = try #require(before.frames.first)
         expected.active = panel(newChat)
         expected.panels = [panel(newChat)]
-        #expect(after.frames.first == expected)
+        expectEqual(after.frames.first, expected)
         #expect(after.frame(of: panel(oldChat)) == nil)
     }
 
@@ -660,11 +760,11 @@ struct ReplaceTests {
                 .activate(panel(oldChat)),
             ], from: s)
         let before = try #require(stacked.frame(of: panel(oldChat)))
-        #expect(before.panels.count == 3)
+        expectEqual(before.panels.count, 3)
         let after = run([replace(oldChat, newChat)], from: stacked).frame(of: panel(newChat))
-        #expect(after?.panels == before.panels.map { $0 == panel(oldChat) ? panel(newChat) : $0 })
-        #expect(after?.active == panel(newChat))
-        #expect(after?.id == before.id)
+        expectEqual(after?.panels, before.panels.map { $0 == panel(oldChat) ? panel(newChat) : $0 })
+        expectEqual(after?.active, panel(newChat))
+        expectEqual(after?.id, before.id)
     }
 
     @Test
@@ -672,16 +772,16 @@ struct ReplaceTests {
         let s = run([open("watchlist"), open(oldChat)])
         let stacked = run([.stack(s.frames[1].id, onto: s.frames[0].id)], from: s)
         let after = run([.activate(panel("watchlist")), replace(oldChat, newChat)], from: stacked)
-        #expect(after.frame(of: panel(newChat))?.active == panel("watchlist"))
-        #expect(after.frame(of: panel(newChat))?.panels == [panel("watchlist"), panel(newChat)])
+        expectEqual(after.frame(of: panel(newChat))?.active, panel("watchlist"))
+        expectEqual(after.frame(of: panel(newChat))?.panels, [panel("watchlist"), panel(newChat)])
     }
 
     @Test
     func closesOnlyTheOldPanel() {
         let s = run([open(oldChat), open(newChat)])
         let after = run([replace(oldChat, newChat)], from: s)
-        #expect(after.frames.map(\.panels) == [[panel(newChat)]])
-        #expect(after.frames.first?.id == s.frames.last?.id)
+        expectEqual(after.frames.map(\.panels), [[panel(newChat)]])
+        expectEqual(after.frames.first?.id, s.frames.last?.id)
     }
 
     @Test
@@ -710,10 +810,10 @@ struct RestoreOpenTests {
     func restoresAndFocuses() throws {
         let s = run([open(chat), open("watchlist")])
         let minimised = try minimise(s, chat)
-        #expect(minimised.frame(of: panel(chat))?.minimised == true)
+        expectEqual(minimised.frame(of: panel(chat))?.minimised, true)
         let next = run([open(chat)], from: minimised)
-        #expect(next.frame(of: panel(chat))?.minimised == false)
-        #expect(next.topFrame?.active == panel(chat))
+        expectEqual(next.frame(of: panel(chat))?.minimised, false)
+        expectEqual(next.topFrame?.active, panel(chat))
     }
 
     @Test
@@ -723,13 +823,13 @@ struct RestoreOpenTests {
         let source = try #require(s.frame(of: panel(chat)))
         let stacked = run([.stack(source.id, onto: target.id)], from: s)
         let back = run([open("watchlist")], from: stacked)
-        #expect(back.frame(of: panel(chat))?.active == panel("watchlist"))
+        expectEqual(back.frame(of: panel(chat))?.active, panel("watchlist"))
         let minimised = try minimise(back, chat)
         let next = run([open(chat)], from: minimised)
         let frame = next.frame(of: panel(chat))
-        #expect(frame?.minimised == false)
-        #expect(frame?.active == panel(chat))
-        #expect(next.topFrame?.id == frame?.id)
+        expectEqual(frame?.minimised, false)
+        expectEqual(frame?.active, panel(chat))
+        expectEqual(next.topFrame?.id, frame?.id)
     }
 
     @Test
@@ -737,8 +837,8 @@ struct RestoreOpenTests {
         let s = run([open(chat), open("watchlist"), open("event-log")])
         let minimised = try minimise(s, chat)
         let next = run([open(chat)], from: minimised)
-        #expect(next.topFrame?.active == panel(chat))
+        expectEqual(next.topFrame?.active, panel(chat))
         #expect(next.frames.filter(\.minimised).isEmpty)
-        #expect(next.frames.count == 3)
+        expectEqual(next.frames.count, 3)
     }
 }

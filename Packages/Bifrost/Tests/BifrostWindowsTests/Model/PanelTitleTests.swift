@@ -26,8 +26,7 @@ struct PanelTitleTests {
             ("watchlist", "Watchlist"), ("event-log", "Event log"), ("usage-hud", "Usage HUD"),
             ("service-status", "Service status"), ("reviews", "Reviews"),
             ("performance", "Performance"), ("daily-update", "Daily update"),
-            ("trust", "Trust a folder"), ("answer", "Proposals"),
-            ("heimdall", "Heimdall"), ("module:abc:main", "Module"),
+            ("trust", "Trust a folder"), ("heimdall", "Heimdall"), ("module:abc:main", "Module"),
         ]
         for (raw, title) in titles {
             expectEqual(PanelTitle.of(try panelID(raw), rows: []), title, "\(raw)")

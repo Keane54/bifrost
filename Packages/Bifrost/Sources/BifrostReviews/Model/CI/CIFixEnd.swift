@@ -29,7 +29,7 @@ package enum CIUnused: Sendable, Equatable {
 // Why a finished fix is dropped.
 package enum CIDropped: Error, Sendable, Equatable {
     case merged
-    // "Fix failing CI automatically" went off while the round ran.
+    // "Fix failed checks automatically" went off while the round ran.
     case turnedOff
     // The PR isn't the user's any more, or comes from a fork.
     case notYours
@@ -41,7 +41,7 @@ package enum CIDropped: Error, Sendable, Equatable {
         let why =
             switch self {
             case .merged: "the pull request was merged"
-            case .turnedOff: "\"Fix failing CI automatically\" is off"
+            case .turnedOff: "\"Fix failed checks automatically\" is off"
             case .notYours: "Bifrost can't push to its branch"
             case .branchGone: "its branch isn't on GitHub any more"
             }

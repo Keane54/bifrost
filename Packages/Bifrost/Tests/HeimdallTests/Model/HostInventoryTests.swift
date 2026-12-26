@@ -181,7 +181,7 @@ struct HostInventoryTests {
             let seen = inventory.unmet(each.requires).map {
                 RequiresTable.ExpectedUnmet(capability: $0.capability, needs: $0.needs, has: $0.has)
             }
-            #expect(seen == each.unmet, "\(each.name)")
+            expectEqual(seen, each.unmet, "\(each.name)")
         }
     }
 
@@ -194,13 +194,13 @@ struct HostInventoryTests {
         #expect(table.cases.filter { $0.logLine != nil }.count >= 4)
         for each in table.cases {
             let found = inventory.incompatibility(of: try table.manifest(requiring: each.requires))
-            #expect(found?.logLine == each.logLine, "\(each.name)")
+            expectEqual(found?.logLine, each.logLine, "\(each.name)")
             guard let found else { continue }
-            #expect(found.text == "Incompatible with this version of Bifrost.", "\(each.name)")
-            #expect(
-                found.updateText(keeping: "1.4.2")
-                    == "\(table.module.version) is incompatible. Keeping 1.4.2.", "\(each.name)")
-            #expect(found.goBackText == "Previous version incompatible with Bifrost.")
+            expectEqual(found.text, "Incompatible with this version of Bifrost.", "\(each.name)")
+            expectEqual(
+                found.updateText(keeping: "1.4.2"),
+                "\(table.module.version) is incompatible. Keeping 1.4.2.", "\(each.name)")
+            expectEqual(found.goBackText, "Previous version incompatible with Bifrost.")
         }
     }
 
@@ -208,21 +208,21 @@ struct HostInventoryTests {
     // comes back byte for byte, and a small one gives this JSON, with its arg keys sorted.
     @Test func wireIsTheCodeLinesJSON() throws {
         let table = try RequiresTable.read()
-        #expect(try line(table.hostInventory().wire) == line(table.inventory))
+        try expectEqual(line(table.hostInventory().wire), line(table.inventory))
         let small = HostInventory(capabilities: [
             "links": .init(revision: 1),
             "storage": .init(
                 revision: 1, calls: ["storage.set": ["value", "key"], "storage.get": ["key"]],
                 limits: ["storageKey": 64, "storageBytes": 1_048_576]),
         ])
-        #expect(
-            try line(small.wire)
-                == #"{"capabilities":{"links":{"calls":{},"limits":{},"revision":1},"#
+        try expectEqual(
+            line(small.wire),
+            #"{"capabilities":{"links":{"calls":{},"limits":{},"revision":1},"#
                 + #""storage":{"calls":{"storage.get":["key"],"storage.set":["key","value"]},"#
                 + #""limits":{"storageBytes":1048576,"storageKey":64},"revision":1}},"#
                 + #""schema":1}"#)
         let empty = try line(HostInventory(capabilities: [:]).wire)
-        #expect(empty == #"{"capabilities":{},"schema":1}"#)
+        expectEqual(empty, #"{"capabilities":{},"schema":1}"#)
     }
 
     // HostInventory.current is the catalogue's inventory, which the SDK's tools and the
@@ -230,7 +230,7 @@ struct HostInventoryTests {
     @Test func currentIsTheCataloguesInventory() throws {
         let catalogue = try repoJSON("modules/framework/src/client/generated/catalogue.json")
         let inventory = try #require(catalogue["inventory"])
-        #expect(try line(HostInventory.current.wire) == line(inventory))
+        try expectEqual(line(HostInventory.current.wire), line(inventory))
     }
 
     // This build has each capability wire.lock.json has, at the lock's revision, with the calls
@@ -240,17 +240,17 @@ struct HostInventoryTests {
         let locked = try LockedCapability.read()
         let current = HostInventory.current
         #expect(locked.count >= 8)
-        #expect(Set(current.capabilities.keys) == Set(locked.keys))
+        expectEqual(Set(current.capabilities.keys), Set(locked.keys))
         for (name, entry) in locked {
             let has = current.capabilities[name]
-            #expect(has?.revision == entry.revision, "\(name)")
-            #expect(has?.calls == entry.calls.mapValues(\.args), "\(name)")
+            expectEqual(has?.revision, entry.revision, "\(name)")
+            expectEqual(has?.calls, entry.calls.mapValues(\.args), "\(name)")
         }
         let jobs = try #require(locked["jobs"]?.revision)
-        #expect(current.unmet(["jobs": jobs]) == [])
-        #expect(
-            current.unmet(["jobs": jobs + 1])
-                == [UnmetRequirement(capability: "jobs", needs: jobs + 1, has: jobs)])
+        expectEqual(current.unmet(["jobs": jobs]), [])
+        expectEqual(
+            current.unmet(["jobs": jobs + 1]),
+            [UnmetRequirement(capability: "jobs", needs: jobs + 1, has: jobs)])
     }
 
     // Every call this build lists is one Heimdall's router knows, needing the permission the lock
@@ -261,9 +261,9 @@ struct HostInventoryTests {
         let known = CapabilityExamples.calls
         let current = HostInventory.current.capabilities
         let called = current.filter { !$0.value.calls.isEmpty }
-        #expect(Set(called.keys) == Set(known.keys))
+        expectEqual(Set(called.keys), Set(known.keys))
         for (name, calls) in known {
-            #expect(Set(current[name]?.calls.keys.map { $0 } ?? []) == Set(calls), "\(name)")
+            expectEqual(Set(current[name]?.calls.keys.map { $0 } ?? []), Set(calls), "\(name)")
         }
         let locked = try LockedCapability.read()
         for (name, capability) in current {
@@ -271,7 +271,7 @@ struct HostInventoryTests {
                 let permission = locked[name]?.calls[wire]?.permission
                 let needs = permission.flatMap(ModulePermission.init(rawValue:))
                 #expect(permission == nil || needs != nil, "\(wire)")
-                #expect(ModuleCall.permission(forName: wire) == .some(needs), "\(wire)")
+                expectEqual(ModuleCall.permission(forName: wire), .some(needs), "\(wire)")
             }
         }
     }

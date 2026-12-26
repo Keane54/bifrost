@@ -1,5 +1,5 @@
-// The word diff of a ticket edit, for the open fold of its card (docs/behaviour/reviews.md, "The
-// Proposals panel"). Words are compared and white space isn't, so the kept and inserted pieces
+// The word diff of a ticket edit, for its card (docs/behaviour/reviews.md, "Huginn's
+// proposals"). Words are compared and white space isn't, so the kept and inserted pieces
 // give back the new text exactly, line breaks and all, while a removed piece holds the old words
 // that went, with the old spacing between them. A run of letters and digits is one word, and
 // every other mark is a word of its own, so "repository," and "repository" still share

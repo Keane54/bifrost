@@ -33,7 +33,7 @@ struct DictationKeyTests {
             (KeyEvent(keyCode: KeyCode(.space)), space, false),
         ])
     func onlyThePlainDictationKeyStartsAHold(_ event: KeyEvent, _ code: KeyCode?, _ starts: Bool) {
-        #expect(event.isDictationKey(code: code) == starts)
+        expectEqual(event.isDictationKey(code: code), starts)
     }
 }
 

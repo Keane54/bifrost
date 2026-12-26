@@ -608,6 +608,21 @@ test('aChangeInTheOutFolderStartsNoBuild', async () => {
   assert.equal(running.events.length, 1)
 })
 
+// Bifrost can't find a module whose dist somebody has deleted, so it's built again rather than wait
+// for the next save, and the session has its lock there again.
+test('deletingTheOutFolderBuildsAgain', async () => {
+  const root = tempModule(t, { 'src/module.tsx': labelled('main') })
+  const running = await dev(root, { watch: { pollInterval: 50 } })
+  built(await running.next())
+  const code = read(root, publicationNames.code)
+  rmSync(join(root, 'dist'), { recursive: true })
+  built(await running.next())
+  assert.deepEqual(read(root, publicationNames.code), code)
+  assert.ok(readdirSync(join(root, 'dist')).includes(publicationNames.lock))
+  await pause(500)
+  assert.equal(running.events.length, 2)
+})
+
 // Vite sets NODE_ENV in the process it builds in, and the session puts it back after each build,
 // so the next build, and anything else in the process, sees the environment the session started
 // with.

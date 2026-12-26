@@ -20,15 +20,16 @@ import Testing
 // A runner of the plugin commands of one plugin of Bifrost that runs no program. It keeps a
 // small plugin state: the plugin, on or off, and the marketplace of Bifrost after an add. Each
 // list command adds one to its count. A write of the verb in failing fails with the stderr
-// "boom". While hold is set, each write waits at the gate first. After holdLists(n), the next n
-// plugin lists read the state, then wait at the list gate, so each one gives the state from
-// before the wait.
+// "boom". problem is an error that the list gives for the plugin. While hold is set, each write
+// waits at the gate first. After holdLists(n), the next n plugin lists read the state, then wait at
+// the list gate, so each one gives the state from before the wait.
 final class FakePlugins: CommandRunner {
     struct State {
         var installed: Bool
         var enabled: Bool
         var listFails = false
         var failing: String?
+        var problem: String?
         var marketplace: String?
         var lists = 0
         var writes: [String] = []
@@ -68,7 +69,8 @@ final class FakePlugins: CommandRunner {
         case ["plugin", "list", "--json"]:
             let (fails, list, held) = state.withLock { s in
                 s.lists += 1
-                let entry = #"[{"id":"\#(ids.plugin)","enabled":\#(s.enabled)}]"#
+                let errors = s.problem.map { #","errors":["\#($0)"]"# } ?? ""
+                let entry = #"[{"id":"\#(ids.plugin)","enabled":\#(s.enabled)\#(errors)}]"#
                 let held = s.listHolds > 0
                 if held { s.listHolds -= 1 }
                 return (s.listFails, s.installed ? entry : "[]", held)
@@ -132,9 +134,11 @@ final class LiveParts {
         version: "2.1.300", ok: true, minimum: ClaudeVersionCheck.appMinimum)
     private(set) var versionChecks = 0
     // The version that the Live details control gets.
-    var liveVersion: ClaudeCodeVersion = "2.1.300"
+    var liveVersion: ClaudeCodeVersion = "2.1.332"
 
-    init(live: FakePlugins? = nil, skills: FakePlugins? = nil) throws {
+    init(
+        live: FakePlugins? = nil, skills: FakePlugins? = nil, registry: RegistryService? = nil
+    ) throws {
         try TestSandbox.require()
         folder = try TemporaryFolder(short: true)
         paths = SharedClaudeState(home: URL(fileURLWithPath: folder.path, isDirectory: true))
@@ -156,7 +160,7 @@ final class LiveParts {
                     socketPath: socket.path(percentEncoded: false), clock: commandClock,
                     batchWindow: .zero, onEvents: { _ in })
             },
-            registry: nil, modSource: resources.appending(path: "live-mod"), lock: lock,
+            registry: registry, modSource: resources.appending(path: "live-mod"), lock: lock,
             forceListen: false, log: SystemLiveLog())
         skillsControl = SkillsControl(
             paths: paths,

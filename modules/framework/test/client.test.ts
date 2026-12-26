@@ -163,6 +163,37 @@ test('aCallResolvesWithItsValue', async () => {
   ])
 })
 
+// Slicing a text to a limit can leave half an emoji, which Bifrost's decoder refuses with the whole
+// call, so it goes out as U+FFFD, in a key as well. A whole one stays, and so does a text that only
+// spells an escape out.
+test('aTextCutThroughAnEmojiGoesOutMended', async () => {
+  const calls = stand(name => (name === 'llm.job' ? { text: 'Hi' } : null))
+  const cut = 'Done 🎉'.slice(0, 6)
+  assert.ok(!cut.isWellFormed())
+  await bifrost.job({ prompt: 'Sum this up.', input: cut })
+  const [emoji, spelt] = ['Whole 🎉', String.raw`\ud83c and \\ud83c`]
+  await bifrost.storage.set('note', { [cut]: ['🎉'.slice(1), emoji, spelt, 3, null] })
+  assert.deepEqual(calls, [
+    ['llm.job', { prompt: 'Sum this up.', input: 'Done \u{FFFD}' }],
+    [
+      'storage.set',
+      { key: 'note', value: { 'Done \u{FFFD}': ['\u{FFFD}', emoji, spelt, 3, null] } },
+    ],
+  ])
+})
+
+// Bifrost refuses a notification or a request with a tab or a hidden character where it doesn't
+// take one, and a text from Slack can have either, so both are cleaned as a drawn text is.
+test('notifyAndDiscussCleanTheirTexts', async () => {
+  const calls = stand(() => null)
+  await bifrost.notify('Build\tfinished\u{200B}', 'One\ttwo\nThree\u{202E}')
+  await bifrost.discuss('Fix\nit\u{FEFF}', [{ label: 'The\tlog', text: 'One\n\tTwo\u{0007}' }])
+  assert.deepEqual(calls, [
+    ['notify', { title: 'Build finished', body: 'One two\nThree' }],
+    ['discuss.request', { title: 'Fix it', cards: [{ label: 'The log', text: 'One\n\tTwo' }] }],
+  ])
+})
+
 test('aRefusalRejectsWithItsCode', async () => {
   const message = "This module doesn't have the permission this call needs."
   stand(() => {
@@ -265,7 +296,7 @@ test('useStorageLoadsThenSets', async () => {
   let refuseSets = false
   const calls = stand(name => {
     if (name === 'storage.get') return 3
-    if (refuseSets) throw refusal('too-fast', 'Slow down')
+    if (refuseSets) throw refusal('storage-full', 'Full.')
     return null
   })
   const counter = probe(() => useStorage<number>('count', 0))
@@ -288,12 +319,12 @@ test('useStorageLoadsThenSets', async () => {
   assert.equal(await counter()[1](5), false)
   await waitFor(() => counter()[2].error !== null, 'the refusal')
   assert.equal(counter()[0], 4)
-  assert.equal(counter()[2].error?.code, 'too-fast')
+  assert.equal(counter()[2].error?.code, 'storage-full')
   assert.equal(counter()[2].loading, false)
 })
 
 test('useStorageKeepsTheStoredValueWhenASetBeatsTheLoad', async () => {
-  const slow = 'Slow down'
+  const full = 'Full.'
   const calls = hold()
   const counter = probe(() => useStorage<number>('beaten', 0))
   await waitFor(() => calls.length === 1, 'the load')
@@ -305,7 +336,7 @@ test('useStorageKeepsTheStoredValueWhenASetBeatsTheLoad', async () => {
   await waitFor(() => !counter()[2].loading, 'the load answer')
   assert.equal(counter()[0], 5)
   // The set is refused, so the panel goes back to what the load said Bifrost holds.
-  calls[1].refuse(refusal('too-fast', slow))
+  calls[1].refuse(refusal('storage-full', full))
   await waitFor(() => counter()[2].error !== null, 'the refusal')
   assert.equal(counter()[0], 3)
 
@@ -315,16 +346,16 @@ test('useStorageKeepsTheStoredValueWhenASetBeatsTheLoad', async () => {
   await waitFor(() => again.length === 1, 'the second load')
   void other()[1](7)
   await waitFor(() => again.length === 2, 'the second set')
-  again[1].refuse(refusal('too-fast', slow))
+  again[1].refuse(refusal('storage-full', full))
   await waitFor(() => other()[2].error !== null, 'the second refusal')
   again[0].answer(2)
   await waitFor(() => !other()[2].loading, 'the second load answer')
   assert.equal(other()[0], 2)
-  assert.equal(other()[2].error?.code, 'too-fast')
+  assert.equal(other()[2].error?.code, 'storage-full')
 })
 
 test('useStorageGoesBackOnlyForTheNewestSet', async () => {
-  const slow = () => refusal('too-fast', 'Slow down')
+  const full = () => refusal('storage-full', 'Full.')
   const calls = hold()
   const counter = probe(() => useStorage<number>('newest', 0))
   await waitFor(() => calls.length === 1, 'the load')
@@ -335,7 +366,7 @@ test('useStorageGoesBackOnlyForTheNewestSet', async () => {
   void counter()[1](2)
   void counter()[1](3)
   await waitFor(() => calls.length === 3 && counter()[0] === 3, 'two sets')
-  calls[1].refuse(slow())
+  calls[1].refuse(full())
   calls[2].answer(null)
   await settle()
   assert.equal(counter()[0], 3)
@@ -353,9 +384,94 @@ test('useStorageGoesBackOnlyForTheNewestSet', async () => {
   // A refused set goes back to 5, the newest value Bifrost took.
   void counter()[1](6)
   await waitFor(() => calls.length === 6, 'the last set')
-  calls[5].refuse(slow())
+  calls[5].refuse(full())
   await waitFor(() => counter()[2].error !== null, 'the refusal')
   assert.equal(counter()[0], 5)
+})
+
+// Somebody holding Delete saves faster than Bifrost takes it. Going back to an older value would
+// put the letters they've deleted in the field again, so the newest save stays and goes again.
+test('useStorageSendsTheNewestSaveAgainWhenItCameTooFast', async t => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  for (const code of ['too-fast', 'too-many-calls']) {
+    const calls = hold()
+    const read = mount(t, () => useStorage(code, 'load'))
+    await drain()
+    calls[0].answer('abcd')
+    await drain()
+    const older = read()[1]('abc')
+    const newer = read()[1]('ab')
+    calls[1].refuse(refusal(code, 'Slow down'))
+    assert.equal(await older, false)
+    calls[2].refuse(refusal(code, 'Slow down'))
+    await drain()
+    assert.deepEqual([read()[0], read()[2]], ['ab', { loading: false, error: null }], code)
+
+    // A newer one takes its place, so it never goes in over it.
+    const newest = read()[1]('a')
+    vi.advanceTimersByTime(10_000)
+    assert.equal(await newer, false)
+    assert.equal(calls.length, 4)
+    calls[3].refuse(refusal(code, 'Slow down'))
+    await drain()
+    vi.advanceTimersByTime(10_000)
+    await drain()
+    assert.deepEqual([calls.length, calls[4]?.args.value, read()[0]], [5, 'a', 'a'])
+    calls[4].answer(null)
+    assert.equal(await newest, true)
+    assert.deepEqual([read()[0], read()[2]], ['a', { loading: false, error: null }], code)
+  }
+})
+
+// Nothing Bifrost says while a save waits to go again is newer than it.
+test('useStorageShowsASaveThatWaitsOverALoad', async t => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const calls = hold()
+  const read = mount(t, () => useStorage('waits', ''))
+  await drain()
+  calls[0].refuse(refusal('call-failed', 'Refused.'))
+  await drain()
+  const saved = read()[1]('typed')
+  calls[1].refuse(refusal('too-fast', 'Slow down'))
+  await drain()
+  signal('refresh', null)
+  calls[2].answer('stored')
+  await drain()
+  assert.deepEqual([read()[0], read()[2].loading], ['typed', false])
+  vi.advanceTimersByTime(10_000)
+  await drain()
+  calls[3].answer(null)
+  assert.equal(await saved, true)
+  await drain()
+  assert.equal(read()[0], 'typed')
+})
+
+// Bifrost isn't going to take it any more, so the panel shows what's stored and says why.
+test('useStorageGivesUpOnASaveThatKeepsBeingTurnedAway', async t => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const { calls, state } = standOrRefuse(() => 'stored')
+  const read = mount(t, () => useStorage('gives-up', ''))
+  await drain()
+  state.code = 'too-fast'
+  let answer: boolean | undefined
+  void read()[1]('typed').then(took => {
+    answer = took
+  })
+  await drain()
+  for (let passed = 0; passed < 9_000; passed += 250) {
+    assert.deepEqual([read()[0], read()[2].error, answer], ['typed', null, undefined])
+    vi.advanceTimersByTime(250)
+    await drain()
+  }
+  for (let passed = 0; passed < 10_000; passed += 250) {
+    vi.advanceTimersByTime(250)
+    await drain()
+  }
+  assert.deepEqual([read()[0], read()[2].error?.code, answer], ['stored', 'too-fast', false])
+  const count = calls.length
+  vi.advanceTimersByTime(60_000)
+  await drain()
+  assert.equal(calls.length, count)
 })
 
 // Two components on one key read the same value, so what either saves shows in both. Until the load
@@ -747,7 +863,8 @@ test('useStorageLoadsForTheNextComponentAfterARefusalNothingHeard', async t => {
   assert.deepEqual([next()[0], next()[2].loading], ['old', false])
 })
 
-// Bifrost takes 32 calls at a time, so a panel with a key for each day has some turned away.
+// Bifrost takes 32 calls at a time, so a panel with a key for each day loads 16 at a time, which
+// leaves room for the module's other calls and has none turned away.
 test('useStorageLoadsMoreKeysThanBifrostTakesAtOnce', async () => {
   const code = await bundle(`
     import { Panels, render, Text, useStorage } from '../src/index.ts'
@@ -758,19 +875,44 @@ test('useStorageLoadsMoreKeysThanBifrostTakesAtOnce', async () => {
     const days = Array.from({ length: 40 }, (_, day) => day)
     render(<Panels panels={{ main: () => days.map(day => <Day key={day} day={day} />) }} />)
   `)
+  let answerAll = () => {}
+  const answered = new Promise<void>(resolve => {
+    answerAll = resolve
+  })
   const run = runModule(code, {
     manifest: { panels: [{ id: 'main' }] },
-    answer: (_name, args) => `Stored ${(args as { key: string }).key}`,
+    answer: async (_name, args) => {
+      await answered
+      return `Stored ${(args as { key: string }).key}`
+    },
   })
+  await run.settle()
+  assert.equal(run.calls.length, 16)
+  answerAll()
   await run.settle()
   const texts = () => run.tree().flatMap(panel => (typeof panel === 'string' ? [] : panel.children))
   const shown = () => texts().map(text => (typeof text === 'string' ? text : text.children[0]))
-  assert.equal(shown().filter(text => text === 'Loading').length, 8)
-  await run.advance(10_000)
   assert.deepEqual(
     shown(),
     Array.from({ length: 40 }, (_, day) => `Stored day.${day}`),
   )
+})
+
+// A null removes the key, so it shows the initial at once, as it will the next time, rather than a
+// null that's gone once the panel has closed.
+test('useStorageShowsTheInitialOnceANullIsSaved', async t => {
+  const calls = hold()
+  const read = mount(t, () => useStorage<string | null>('cleared', 'everything'))
+  await waitFor(() => calls.length === 1, 'the load')
+  calls[0].answer('one')
+  await waitFor(() => read()[0] === 'one', 'the stored value')
+  const saved = read()[1](null)
+  await waitFor(() => read()[0] === 'everything', 'the initial while the save is out')
+  assert.deepEqual(calls[1].args, { key: 'cleared', value: null })
+  calls[1].answer(null)
+  assert.equal(await saved, true)
+  await settle()
+  assert.equal(read()[0], 'everything')
 })
 
 // A component that takes over from another in one render, as one with a new React key does, carries
@@ -1026,7 +1168,7 @@ test('theGuidesThreadFillsInWithItsUpdateOrWithoutIt', async () => {
   const code = await bundle(`
     import { useEffect } from 'react'
     import {
-      bifrost, ErrorLine, Loading, onSignal, Panels, render, slackText, Text, useCall,
+      bifrost, ErrorLine, Loading, onSignal, Panels, render, slackText, Stack, Text, useCall,
     } from '../src/index.ts'
     ${sample}
     const thread = { channel: 'C0123ABCD', ts: '1765101600.000100' }
@@ -1046,6 +1188,8 @@ test('theGuidesThreadFillsInWithItsUpdateOrWithoutIt', async () => {
       },
     })
     await run.settle()
+    // The replies Bifrost has so far show above the spinner.
+    run.find('Text', 'Before')
     run.find('Loading', 'Waiting for Slack')
     assert.equal(run.calls.length, 1)
     return run
@@ -1085,6 +1229,7 @@ test('theGuidesThreadFillsInWithItsUpdateOrWithoutIt', async () => {
   failing = true
   await updated(failed)
   failed.find('ErrorLine', "Couldn't read this thread (call-failed).")
+  failed.find('Text', 'Before')
   await failed.advance(600_000)
   assert.equal(failed.calls.length, 2)
 })
@@ -1199,8 +1344,37 @@ test('useCallAsksAgainEveryWhile', async t => {
   await asked(before + 2, 'the wait after the Refresh')
 })
 
+// A read that was turned away before it was made goes again by itself without an every too, six
+// times at most, and Refresh starts the count again. One that was read and refused doesn't.
+test('useCallAsksAgainAfterAReadThatWasTurnedAway', async t => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const { calls, state } = standOrRefuse(() => [])
+  const counted = async (wait: number, count: number, what: string) => {
+    vi.advanceTimersByTime(wait)
+    await drain()
+    assert.equal(calls.length, count, what)
+  }
+  state.code = 'too-many-calls'
+  const read = mount(t, () => useCall(bifrost.sessions))
+  await counted(0, 1, 'the first ask')
+  assert.equal(read().error?.code, 'too-many-calls')
+  await counted(9_999, 1, 'just before the wait ends')
+  await counted(1, 2, 'the first retry')
+  for (let retry = 2; retry <= 6; retry++) await counted(10_000, retry + 1, `retry ${retry}`)
+  await counted(600_000, 7, 'after six')
+  signal('refresh', null)
+  await counted(0, 8, 'the Refresh')
+  state.code = null
+  await counted(10_000, 9, 'the retry after the Refresh')
+  assert.deepEqual([read().value, read().error], [[], null])
+  await counted(600_000, 9, 'once it has an answer')
+  state.code = 'call-failed'
+  signal('refresh', null)
+  await counted(600_000, 10, 'a read that failed')
+})
+
 // Bifrost says too-fast without saying for how long, so a quick poll backs off to the 10 seconds
-// the Slack hooks wait. A read that doesn't poll isn't asked again on its own.
+// the Slack hooks wait.
 test('useCallWaitsLongerAfterTooFast', async t => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const { calls, state } = standOrRefuse(() => [])
@@ -1733,7 +1907,7 @@ for (const [what, named, code] of [
 
 // too-fast and too-many-calls never reached Bifrost's reader, so they don't stop the asking
 // again while the page is pending, as Bifrost's update may still be lost. call-failed says the
-// read has ended, so it stops it, as does an access refusal.
+// read has ended, so the next ask is a minute off, and an access refusal stops it.
 test('aPassingRefusalDoesntStopAskingAgain', async t => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const { calls, state } = standOrRefuse(() => pageOf('Waiting', true))
@@ -1756,8 +1930,8 @@ test('aPassingRefusalDoesntStopAskingAgain', async t => {
   vi.advanceTimersByTime(10_000)
   await asked(5, 'the retry Slack fails')
   assert.deepEqual([textOf(slack().page), slack().error?.code], ['Waiting', 'call-failed'])
-  vi.advanceTimersByTime(60_000)
-  await asked(5, 'a minute after call-failed')
+  vi.advanceTimersByTime(59_999)
+  await asked(5, 'nearly a minute after call-failed')
 
   state.code = null
   signal('refresh', null)
@@ -1770,11 +1944,78 @@ test('aPassingRefusalDoesntStopAskingAgain', async t => {
   await asked(7, 'after the access refusal')
 })
 
+// The first read asks again too when it's turned away, though there's no page yet to be pending.
+test('useSlackAsksAgainAfterAFirstReadThatWasTurnedAway', async t => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const { calls, state } = standOrRefuse(() => pageOf('First'))
+  state.code = 'too-many-calls'
+  const slack = mount(t, () => useSlack(channel))
+  await drain()
+  assert.deepEqual([calls.length, slack().error?.code], [1, 'too-many-calls'])
+  vi.advanceTimersByTime(10_000)
+  await drain()
+  state.code = null
+  vi.advanceTimersByTime(10_000)
+  await drain()
+  assert.deepEqual([calls.length, textOf(slack().page), slack().error], [3, 'First', null])
+  vi.advanceTimersByTime(600_000)
+  await drain()
+  assert.equal(calls.length, 3)
+})
+
+// A panel left open gets over a Slack that was down without anybody pressing Refresh. Each wait is
+// twice the last, up to 16 minutes, also when each ask first gets a pending page and hears of the
+// failure from the update for it, as it does in Bifrost. A page that's been read, or a Refresh,
+// starts the waits again from a minute.
+test('useSlackTriesAgainAfterLongerAndLongerWaits', async t => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  let page = pageOf('Waiting', true)
+  const { calls, state } = standOrRefuse(() => page)
+  const slack = mount(t, () => useSlack(channel))
+  // The update for the read that's just failed, which finds call-failed and starts the next wait.
+  const fails = async () => {
+    await drain()
+    state.code = 'call-failed'
+    signal('update', { slack: [channel] })
+    await drain()
+    assert.deepEqual([textOf(slack().page), slack().error?.code], ['Waiting', 'call-failed'])
+    state.code = null
+  }
+  const waits = async (minutes: number) => {
+    const before = calls.length
+    vi.advanceTimersByTime(minutes * 60_000 - 1)
+    await drain()
+    assert.equal(calls.length, before, `just before ${minutes} minutes`)
+    vi.advanceTimersByTime(1)
+    await drain()
+    assert.equal(calls.length, before + 1, `after ${minutes} minutes`)
+  }
+  await fails()
+  for (const minutes of [1, 2, 4, 8, 16, 16]) {
+    await waits(minutes)
+    await fails()
+  }
+  signal('refresh', null)
+  await fails()
+  await waits(1)
+  await fails()
+
+  page = pageOf('Read')
+  await waits(2)
+  assert.deepEqual([textOf(slack().page), slack().error], ['Read', null])
+  vi.advanceTimersByTime(3_600_000)
+  await drain()
+  page = pageOf('Waiting', true)
+  signal('update', { slack: [channel] })
+  await fails()
+  await waits(1)
+})
+
 // F1: a Slack that keeps failing can't keep a read loop going. Hooks on two channels whose reads
 // Slack fails get call-failed when the update for the failed read wakes them, keep their pages
-// with the error, and ask nothing more however many updates come, until Refresh, reload or
+// with the error, and don't ask any sooner however many updates come, until Refresh, reload or
 // another channel. A hook whose page is pending is still woken by its update (I1).
-test('aFailedReadWaitsForRefresh', async t => {
+test('aFailedReadTakesNoNoticeOfUpdates', async t => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const { calls, state } = standOrRefuse(() => pageOf('Waiting', true))
   let latest: ReturnType<typeof useSlack> | undefined
@@ -1808,12 +2049,12 @@ test('aFailedReadWaitsForRefresh', async t => {
   for (const hook of hooks) {
     assert.deepEqual([textOf(hook().page), hook().error?.code], ['Waiting', 'call-failed'])
   }
-  for (let minute = 0; minute < 10; minute++) {
+  for (let round = 0; round < 10; round++) {
     signal('update', both)
     signal('update', { slack: [otherChannel] })
-    vi.advanceTimersByTime(60_000)
+    vi.advanceTimersByTime(5_000)
   }
-  await asked(9, 'ten minutes of updates')
+  await asked(9, 'updates for most of a minute')
 
   state.code = null
   signal('refresh', null)
@@ -1827,7 +2068,7 @@ test('aFailedReadWaitsForRefresh', async t => {
   root.render(h(Moving, { id: otherChannel }))
   await asked(17, 'another channel')
   signal('update', both)
-  vi.advanceTimersByTime(60_000)
+  vi.advanceTimersByTime(50_000)
   await asked(17, 'more updates')
 })
 
@@ -2226,7 +2467,8 @@ test('useSlackUserLooksUpEachPersonOnce', async t => {
 })
 
 // A name that came back null or refused is asked for again on Refresh and on Bifrost's update,
-// while the card that shows it stays, and one that's found isn't.
+// while the card that shows it stays. One that's found is only asked for again on Refresh, as
+// people change theirs, and the old one shows until the answer.
 test('useSlackUserAsksAgainForANameThatHasntCome', async t => {
   const calls = hold()
   const userC = 'U0USERC01'
@@ -2243,14 +2485,48 @@ test('useSlackUserAsksAgainForANameThatHasntCome', async t => {
   await waitFor(() => calls.length === 3, 'the lookup on an update')
   calls[2].answer({ id: userC, name: 'user-c' })
   await waitFor(() => name() === 'user-c', 'the name')
-  signal('refresh', null)
   signal('update', { slack: [channel] })
   await settle()
   assert.equal(calls.length, 3)
+  signal('refresh', null)
+  await waitFor(() => calls.length === 4, 'the lookup of a name it knows')
+  assert.equal(name(), 'user-c')
+  calls[3].answer({ id: userC, name: 'new-c' })
+  await waitFor(() => name() === 'new-c', 'the new name')
+  signal('refresh', null)
+  await waitFor(() => calls.length === 5, 'the next lookup')
+  calls[4].answer(null)
+  await settle()
+  assert.equal(name(), 'new-c')
   assert.deepEqual(
     calls.map(call => [call.name, call.args]),
-    Array.from({ length: 3 }, () => ['slack.user', { id: userC }]),
+    Array.from({ length: 5 }, () => ['slack.user', { id: userC }]),
   )
+})
+
+// Bifrost gives null when it's still waiting its turn to read Slack, and no update tells of the
+// name once it's there, so the hook asks again by itself, six times at most and once a person.
+test('useSlackUserAsksAgainByItselfAfterANull', async t => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const [found, lost] = ['U0LATE001', 'U0LOST001']
+  let known = false
+  const calls = stand((_, { id }) => (known && id === found ? { id, name: 'user-late' } : null))
+  const names = [found, found, lost].map(id => mount(t, () => useSlackUser(id)))
+  const asked = async (wait: number, count: number, what: string) => {
+    vi.advanceTimersByTime(wait)
+    await drain()
+    assert.equal(calls.length, count, what)
+  }
+  await asked(0, 2, 'the first lookups')
+  await asked(9_999, 2, 'just before the wait ends')
+  known = true
+  await asked(1, 4, 'the first retry')
+  assert.deepEqual(
+    names.map(name => name()),
+    ['user-late', 'user-late', null],
+  )
+  for (let retry = 2; retry <= 6; retry++) await asked(10_000, retry + 3, `retry ${retry}`)
+  await asked(600_000, 9, 'after six')
 })
 
 // A lookup Slack failed ends it, so the name is asked for again on Refresh but not on an update,
@@ -2484,7 +2760,7 @@ for (const [index, [what, value]] of accessChanges.entries()) {
     await drain()
     assert.deepEqual(shown(), [undefined, undefined])
     assert.deepEqual([slack().error?.code, list().error?.code], ['call-failed', 'call-failed'])
-    vi.advanceTimersByTime(600_000)
+    vi.advanceTimersByTime(59_999)
     await drain()
     assert.equal(calls.length, 8)
   })

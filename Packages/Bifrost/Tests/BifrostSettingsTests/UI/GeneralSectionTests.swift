@@ -39,19 +39,19 @@ struct GeneralSectionTests {
     @Test func eachGeneralRowShowsItsLabel() async throws {
         let p = try await SettingsParts()
         let labels = await shownLabels(SectionRows(model: p.model, section: .general))
-        #expect(labels.count == GeneralRow.allCases.count)
-        #expect(Set(labels) == Set(GeneralRow.allCases.map(\.rawValue)))
+        expectEqual(labels.count, GeneralRow.allCases.count)
+        expectEqual(Set(labels), Set(GeneralRow.allCases.map(\.rawValue)))
     }
 
     // The background shifts slowly. A check row with a friendly hint turns the motion off.
     @Test func theAnimatedBackgroundRowHasItsHint() async throws {
-        #expect(
-            GeneralSection.hint(.animatedBackground)
-                == "Slowly shifting colours behind the panels. Turn it off to save battery.")
-        #expect(GeneralSection.checkSetting(.animatedBackground) == \Settings.animatedBackground)
+        expectEqual(
+            GeneralSection.hint(.animatedBackground),
+            "Slowly shifting colours behind the panels. Turn it off to save battery.")
+        expectEqual(GeneralSection.checkSetting(.animatedBackground), \Settings.animatedBackground)
         let p = try await SettingsParts()
         let section = GeneralSection(model: p.model)
-        #expect(await section.setCheck(.animatedBackground, false)?.value == true)
+        await expectEqual(section.setCheck(.animatedBackground, false)?.value, true)
         #expect(!p.store.settings.animatedBackground)
     }
 
@@ -64,18 +64,18 @@ struct GeneralSectionTests {
             (.redBoxSound, \.redBoxSound), (.startAtLogin, \.startAtLogin),
             (.accountUsage, \.accountUsage), (.animatedBackground, \.animatedBackground),
         ]
-        #expect(GeneralRow.allCases.filter { GeneralSection.checkSetting($0) != nil }.count == 6)
+        expectEqual(GeneralRow.allCases.filter { GeneralSection.checkSetting($0) != nil }.count, 6)
         for (row, setting) in checks {
-            #expect(GeneralSection.checkSetting(row) == setting)
+            expectEqual(GeneralSection.checkSetting(row), setting)
             var expected = p.store.settings
             expected[keyPath: setting].toggle()
-            #expect(await section.setCheck(row, expected[keyPath: setting])?.value == true)
-            #expect(p.store.settings == expected, "\(row)")
+            await expectEqual(section.setCheck(row, expected[keyPath: setting])?.value, true)
+            expectEqual(p.store.settings, expected, "\(row)")
         }
-        #expect(
-            GeneralSection.hint(.accountUsage)
-                == "Shows usage from all your devices. Bifrost reads your Claude Code login from "
-                + "the Keychain. macOS may ask you to allow this.")
+        expectEqual(
+            GeneralSection.hint(.accountUsage),
+            "Usage from all your devices. Reads the Claude Code login from the Keychain, macOS may "
+                + "ask to allow this.")
         #expect(GeneralSection.hint(.startAtLogin) == nil)
     }
 
@@ -86,17 +86,17 @@ struct GeneralSectionTests {
         let rows = SectionRows(model: p.model, section: .general)
         UITestApp.prepare()
         let before = NSHostingView(rootView: rows).fittingSize
-        #expect(
-            CanvasMetrics.scaleChoices.map(GeneralSection.scaleText)
-                == ["80%", "90%", "100%", "110%", "120%", "130%", "140%", "150%"])
+        expectEqual(
+            CanvasMetrics.scaleChoices.map(GeneralSection.scaleText),
+            ["80%", "90%", "100%", "110%", "120%", "130%", "140%", "150%"])
         #expect(await section.choose(scale: 120).value)
-        #expect(p.store.settings.interfaceScale == 120)
+        expectEqual(p.store.settings.interfaceScale, 120)
         let after = NSHostingView(rootView: rows).fittingSize
         #expect(after.height > before.height * 1.1)
-        #expect(GeneralSection.transparencyText(0) == "0% (solid)")
-        #expect(GeneralSection.transparencyText(15) == "15%")
+        expectEqual(GeneralSection.transparencyText(0), "0% (solid)")
+        expectEqual(GeneralSection.transparencyText(15), "15%")
         #expect(await section.choose(transparency: 30).value)
-        #expect(p.store.settings.panelTransparency == 30)
+        expectEqual(p.store.settings.panelTransparency, 30)
     }
 
     // The Poll interval row edits the setting. The registry follows the setting
@@ -104,11 +104,11 @@ struct GeneralSectionTests {
     @Test func aPollChangeReachesTheRegistry() async throws {
         let p = try await SettingsParts()
         let section = GeneralSection(model: p.model)
-        #expect(
-            Settings.pollChoices.map(GeneralSection.pollText)
-                == ["1 second", "2 seconds", "3 seconds", "5 seconds", "10 seconds"])
+        expectEqual(
+            Settings.pollChoices.map(GeneralSection.pollText),
+            ["1 second", "2 seconds", "3 seconds", "5 seconds", "10 seconds"])
         #expect(await section.choose(poll: 5).value)
-        #expect(p.store.settings.pollSeconds == 5)
+        expectEqual(p.store.settings.pollSeconds, 5)
     }
 
     // The Terminal app select offers Automatic, then the installed terminal apps in their order.
@@ -116,19 +116,41 @@ struct GeneralSectionTests {
     @Test func theTerminalSelectListsTheInstalledTerminals() async throws {
         let p = try await SettingsParts()
         let section = GeneralSection(model: p.model)
-        #expect(section.terminalChoices == [RowChoice(nil, GeneralSection.autoTerminal)])
+        expectEqual(section.terminalChoices, [RowChoice(nil, GeneralSection.autoTerminal)])
         #expect(await section.choose(terminalApp: .ghostty).value)
-        #expect(section.terminalChoices.last == RowChoice(.ghostty, "Ghostty"))
+        expectEqual(section.terminalChoices.last, RowChoice(.ghostty, "Ghostty"))
         p.model.links.appFinder = Self.fakeFinder
         await p.model.findApps()
-        #expect(
-            section.terminalChoices == [
+        expectEqual(
+            section.terminalChoices,
+            [
                 RowChoice(nil, GeneralSection.autoTerminal), RowChoice(.warp, "Warp"),
                 RowChoice(.terminal, "Terminal"), RowChoice(.ghostty, "Ghostty (not installed)"),
             ])
         #expect(await section.choose(terminalApp: .terminal).value)
-        #expect(p.store.settings.terminalApp == .terminal)
-        #expect(section.terminalChoices.count == 3)
+        expectEqual(p.store.settings.terminalApp, .terminal)
+        expectEqual(section.terminalChoices.count, 3)
+    }
+
+    // A search shows the two menus from any page, and an app can be installed while Bifrost runs,
+    // so each open of the window looks for them, and so does a new Terminal app.
+    @Test func eachOpenOfTheWindowFindsTheApps() async throws {
+        let p = try await SettingsParts()
+        p.model.links.appFinder = Self.fakeFinder
+        #expect(p.model.apps == nil)
+        p.model.windowOpened()
+        #expect(await waitUntil { p.model.apps?.projectApps.map(\.id) == [.finder, .zed, .warp] })
+        #expect(await GeneralSection(model: p.model).choose(terminalApp: .terminal).value)
+        #expect(
+            await waitUntil { p.model.apps?.projectApps.map(\.id) == [.finder, .zed, .terminal] })
+    }
+
+    // The terminal shows SF Mono in place of a family that this Mac doesn't have.
+    @Test func aFontThatIsNotInstalledSaysSo() {
+        for family in ["SF Mono", "sf mono", "Menlo"] {
+            #expect(GeneralSection.fontNote(family) == nil, "\(family)")
+        }
+        #expect(GeneralSection.fontNote("Menlo Sans Nowhere") != nil)
     }
 
     // The default app of Open project is never Finder: Finder is not a choice, even when it is
@@ -138,18 +160,19 @@ struct GeneralSectionTests {
         p.model.links.appFinder = Self.fakeFinder
         await p.model.findApps()
         let section = GeneralSection(model: p.model)
-        #expect(p.model.apps?.projectApps.map(\.id) == [.finder, .zed, .warp])
-        #expect(
-            section.projectChoices == [
+        expectEqual(p.model.apps?.projectApps.map(\.id), [.finder, .zed, .warp])
+        expectEqual(
+            section.projectChoices,
+            [
                 RowChoice(nil, GeneralSection.autoProject), RowChoice(.zed, "Zed"),
                 RowChoice(.warp, "Warp"),
             ])
         #expect(await section.choose(terminalApp: .terminal).value)
         await p.model.findApps()
-        #expect(section.projectChoices.map(\.value) == [nil, .zed, .terminal])
+        expectEqual(section.projectChoices.map(\.value), [nil, .zed, .terminal])
         #expect(await section.choose(projectApp: .zed).value)
-        #expect(p.store.settings.projectApp == .zed)
-        #expect(section.shownProjectApp == .zed)
+        expectEqual(p.store.settings.projectApp, .zed)
+        expectEqual(section.shownProjectApp, .zed)
     }
 
     // The list of Open project has only the chosen terminal app. A saved default app that is an
@@ -161,17 +184,18 @@ struct GeneralSectionTests {
         #expect(await section.choose(terminalApp: .warp).value)
         await p.model.findApps()
         #expect(await section.choose(projectApp: .warp).value)
-        #expect(section.projectChoices.last == RowChoice(.warp, "Warp"))
+        expectEqual(section.projectChoices.last, RowChoice(.warp, "Warp"))
         #expect(await section.choose(terminalApp: .terminal).value)
         await p.model.findApps()
-        #expect(p.model.apps?.projectApps.map(\.id) == [.finder, .zed, .terminal])
-        #expect(
-            section.projectChoices == [
+        expectEqual(p.model.apps?.projectApps.map(\.id), [.finder, .zed, .terminal])
+        expectEqual(
+            section.projectChoices,
+            [
                 RowChoice(nil, GeneralSection.autoProject), RowChoice(.zed, "Zed"),
                 RowChoice(.terminal, "Terminal"), RowChoice(.warp, "Warp"),
             ])
         #expect(await section.choose(projectApp: .vscode).value)
-        #expect(section.projectChoices.last == RowChoice(.vscode, "VS Code (not installed)"))
+        expectEqual(section.projectChoices.last, RowChoice(.vscode, "VS Code (not installed)"))
     }
 
     // A file of an older app can hold Finder as the default app. The select shows Automatic for
@@ -182,10 +206,10 @@ struct GeneralSectionTests {
         await p.model.findApps()
         let section = GeneralSection(model: p.model)
         #expect(await section.choose(projectApp: .finder).value)
-        #expect(p.store.settings.projectApp == .finder)
+        expectEqual(p.store.settings.projectApp, .finder)
         #expect(section.shownProjectApp == nil)
         #expect(!section.projectChoices.contains { $0.value == .finder })
-        #expect(section.projectChoices.first == RowChoice(nil, GeneralSection.autoProject))
+        expectEqual(section.projectChoices.first, RowChoice(nil, GeneralSection.autoProject))
     }
 
     // The family field saves its trimmed text when its edit ends, and not while the user types.
@@ -194,31 +218,63 @@ struct GeneralSectionTests {
         let s = try await ShownSettings(.appearance)
         defer { s.close() }
         let family = try #require(await s.field("Terminal font family"))
-        #expect(family.stringValue == "SF Mono")
+        expectEqual(family.stringValue, "SF Mono")
         s.type("  Menlo  ", into: family)
-        #expect(s.store.settings.terminalFont.family == "SF Mono")
+        expectEqual(s.store.settings.terminalFont.family, "SF Mono")
         #expect(s.window.makeFirstResponder(nil))
         #expect(await waitUntil { s.store.settings.terminalFont.family == "Menlo" })
         // The field ends its draft in a task after the save, so the test waits with no thread.
         #expect(await waitUntil { family.stringValue == "Menlo" })
         s.type("Bad;Font", into: family)
         #expect(s.window.makeFirstResponder(nil))
-        #expect(s.model.error(of: .general(.font)) == SettingsRefusal.fontFamily.message)
-        #expect(s.store.settings.terminalFont.family == "Menlo")
-        #expect(family.stringValue == "Bad;Font")
+        expectEqual(s.model.error(of: .general(.font)), SettingsRefusal.fontFamily.message)
+        expectEqual(s.store.settings.terminalFont.family, "Menlo")
+        expectEqual(family.stringValue, "Bad;Font")
         // A family of the menu saves at once. A draft of the field saves first, so the draft
         // cannot replace the pick at a later blur.
-        #expect(GeneralSection.fontFamilies == ["SF Mono", "Menlo", "Monaco", "Courier New"])
+        expectEqual(GeneralSection.fontFamilies, ["SF Mono", "Menlo", "Monaco", "Courier New"])
         s.type("Courier New", into: family)
         #expect(await GeneralSection(model: s.model).choose(fontFamily: "Monaco").value)
-        #expect(s.store.settings.terminalFont.family == "Monaco")
+        expectEqual(s.store.settings.terminalFont.family, "Monaco")
         #expect(s.model.error(of: .general(.font)) == nil)
         #expect(s.window.firstResponder === s.window)
         #expect(await waitUntil { family.stringValue == "Monaco" })
         #expect(s.window.makeFirstResponder(family))
         #expect(s.window.makeFirstResponder(nil))
         await s.store.waitForWrites()
-        #expect(s.store.settings.terminalFont.family == "Monaco")
+        expectEqual(s.store.settings.terminalFont.family, "Monaco")
+    }
+
+    // The size and the family are in one row. The refused size still stops the close, with its
+    // reason, after a family saved.
+    @Test func aRefusedSizeKeepsItsReasonWhenTheFamilySaves() async throws {
+        let s = try await ShownSettings(.appearance)
+        defer { s.close() }
+        let row = SettingsRowID.general(.font)
+        let size = try #require(await s.field("Terminal font size"))
+        let family = try #require(await s.field("Terminal font family"))
+        s.type("200", into: size)
+        #expect(s.window.makeFirstResponder(nil))
+        let reason = try #require(s.model.error(of: row))
+        s.type("Menlo", into: family)
+        #expect(s.window.makeFirstResponder(nil))
+        #expect(await waitUntil { s.store.settings.terminalFont.family == "Menlo" })
+        // The close waits for the end of that save.
+        await expectEqual(s.model.saveAndClose(), false)
+        expectEqual(s.model.error(of: row), reason)
+        expectEqual(s.model.errorText(of: row), SettingsModel.notSaved(reason))
+        #expect(await render(s.host) { family.isEnabled && size.isEnabled })
+        // A refused family goes with a pick from the menu, and the reason of the size is left.
+        s.type("Bad;Font", into: family)
+        #expect(s.window.makeFirstResponder(nil))
+        #expect(await GeneralSection(model: s.model).choose(fontFamily: "Monaco").value)
+        #expect(await waitUntil { family.stringValue == "Monaco" })
+        expectEqual(s.model.error(of: row), reason)
+        s.type("14", into: size)
+        #expect(s.window.makeFirstResponder(nil))
+        #expect(await waitUntil { s.model.error(of: row) == nil })
+        #expect(await s.model.saveAndClose())
+        expectEqual(s.store.settings.terminalFont.size, 14)
     }
 
     // The size field and the number rows refuse a text that is not a whole number in their
@@ -229,19 +285,19 @@ struct GeneralSectionTests {
             Issue.record("A size of 30 saved.")
             return
         }
-        #expect(reason == "Enter a whole number from 9 to 24.")
+        expectEqual(reason, "Enter a whole number from 9 to 24.")
         guard case .edit(let change) = GeneralSection.saveSize("14") else {
             Issue.record("A size of 14 was refused.")
             return
         }
         change(&settings)
-        #expect(settings.terminalFont.size == 14)
+        expectEqual(settings.terminalFont.size, 14)
         guard case .refused(let escalation) = NumberRow.save("500", range: 0...120, { _, _ in })
         else {
             Issue.record("An escalation of 500 saved.")
             return
         }
-        #expect(escalation == "Enter a whole number from 0 to 120.")
+        expectEqual(escalation, "Enter a whole number from 0 to 120.")
         guard case .refused = GeneralSection.saveFamily("   ") else {
             Issue.record("An empty family saved.")
             return
@@ -261,17 +317,17 @@ struct GeneralSectionTests {
         p.model.links.loginItemProblem = { links.problem }
         p.model.links.openLoginItems = { links.opened += 1 }
         links.problem = .needsApproval
-        #expect(
-            section.loginItemNote
-                == LoginItemNote(text: LoginItemError.needsApproval.message, opensSettings: true))
+        expectEqual(
+            section.loginItemNote,
+            LoginItemNote(text: LoginItemError.needsApproval.message, opensSettings: true))
         section.openLoginItems()
-        #expect(links.opened == 1)
+        expectEqual(links.opened, 1)
         #expect(NSHostingView(rootView: rows).fittingSize.height > plain.height)
         links.problem = .failed(code: 5)
-        #expect(
-            section.loginItemNote
-                == LoginItemNote(
-                    text: LoginItemError.failed(code: 5).message, opensSettings: false))
+        expectEqual(
+            section.loginItemNote,
+            LoginItemNote(
+                text: LoginItemError.failed(code: 5).message, opensSettings: false))
         links.problem = nil
         #expect(section.loginItemNote == nil)
     }
@@ -288,7 +344,7 @@ struct GeneralSectionTests {
         links.usageProblem = problem
         #expect(NSHostingView(rootView: rows).fittingSize.height > plain.height)
         links.usageProblem = nil
-        #expect(NSHostingView(rootView: rows).fittingSize.height == plain.height)
+        expectEqual(NSHostingView(rootView: rows).fittingSize.height, plain.height)
     }
 
     // The display mode is not a setting: the row asks the window for the mode and changes no
@@ -296,13 +352,14 @@ struct GeneralSectionTests {
     @Test func theDisplayModeRowAsksTheWindow() async throws {
         let p = try await SettingsParts()
         let section = GeneralSection(model: p.model)
-        #expect(GeneralSection.displayChoices.map(\.text) == ["Window", "Borderless", "Fullscreen"])
+        expectEqual(
+            GeneralSection.displayChoices.map(\.text), ["Window", "Borderless", "Fullscreen"])
         let links = LinkValues()
         p.model.links.requestDisplayMode = { links.modes.append($0) }
         let before = p.store.settings
         section.choose(displayMode: .fullscreen)
-        #expect(links.modes == [.fullscreen])
-        #expect(p.store.settings == before)
+        expectEqual(links.modes, [.fullscreen])
+        expectEqual(p.store.settings, before)
     }
 
     // The layout isn't a setting either: the row shows the mode of the link, with its hint, and
@@ -310,19 +367,19 @@ struct GeneralSectionTests {
     @Test func theLayoutRowAsksTheShell() async throws {
         let p = try await SettingsParts()
         let section = GeneralSection(model: p.model)
-        #expect(GeneralSection.layoutChoices.map(\.text) == ["Panels", "Fixed"])
-        #expect(GeneralSection.layoutChoices.map(\.value) == [.panels, .fixed])
-        #expect(
-            GeneralSection.hint(.layoutMode)
-                == "Fixed puts your sessions, the chat and Reviews in three set columns. Your "
+        expectEqual(GeneralSection.layoutChoices.map(\.text), ["Panels", "Fixed"])
+        expectEqual(GeneralSection.layoutChoices.map(\.value), [.panels, .fixed])
+        expectEqual(
+            GeneralSection.hint(.layoutMode),
+            "Fixed puts your sessions, the chat and Reviews in three set columns. Your "
                 + "panels, saved layouts and modules stay as they are.")
-        #expect(p.model.links.layoutMode() == .panels)
+        expectEqual(p.model.links.layoutMode(), .panels)
         let links = LinkValues()
         p.model.links.requestLayoutMode = { links.layouts.append($0) }
         let before = p.store.settings
         section.choose(layoutMode: .fixed)
-        #expect(links.layouts == [.fixed])
-        #expect(p.store.settings == before)
+        expectEqual(links.layouts, [.fixed])
+        expectEqual(p.store.settings, before)
     }
 
     // MARK: - Helpers

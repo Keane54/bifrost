@@ -20,11 +20,11 @@ extension AgentEntry {
 func bg(
     cwd: String = "/p", id: ShortID? = "aaaaaaaa", background: Bool = true, name: String = "alpha",
     pid: pid_t? = 5, sessionId: String = "s1", startedAt: Int = 1, status: AgentStatus = .idle,
-    waitingFor: String? = nil
+    waitingFor: String? = nil, state: AgentJobState? = nil
 ) -> AgentEntry {
     AgentEntry(
         sessionId: sessionId, cwd: cwd, isBackground: background, startedAt: startedAt,
-        name: name, status: status, pid: pid, id: id, waitingFor: waitingFor)
+        name: name, status: status, pid: pid, id: id, waitingFor: waitingFor, jobState: state)
 }
 
 func ev(_ name: HookEventName, _ sessionId: String, _ at: Int) -> HookEvent {

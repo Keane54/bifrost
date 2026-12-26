@@ -1,6 +1,7 @@
 // The strict check of the result file of a request round (docs/behaviour/reviews.md, "Request
 // rounds"): one good file and one bad file per rule. A refusal names a field or a limit only.
 import BifrostFoundation
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -264,8 +265,9 @@ struct RequestResultTests {
         let outcome = try RequestResult.check(
             RequestData.result(), input: input, changed: ["src/a.swift", "notes.txt"]
         ).get()
-        #expect(
-            outcome.items == [
+        expectEqual(
+            outcome.items,
+            [
                 ItemResult(id: try ReviewData.node("PRRT_1"), outcome: .fixed(by: nil)),
                 ItemResult(
                     id: try ReviewData.node("IC_2"),
@@ -275,12 +277,12 @@ struct RequestResultTests {
                     id: try ReviewData.node("PRRT_4"),
                     outcome: .needsYou(question: "Keep the old name?")),
             ])
-        #expect(
-            outcome.commit
-                == CommitPlan(
-                    message: "fix: check the upper limit\n\nThe body.", paths: ["src/a.swift"]))
-        #expect(outcome.checks == .passed)
-        #expect(outcome.fixedByRound == [try ReviewData.node("PRRT_1")])
+        expectEqual(
+            outcome.commit,
+            CommitPlan(
+                message: "fix: check the upper limit\n\nThe body.", paths: ["src/a.swift"]))
+        expectEqual(outcome.checks, .passed)
+        expectEqual(outcome.fixedByRound, [try ReviewData.node("PRRT_1")])
     }
 
     // An item that an earlier commit of the PR fixed names it, and needs no commit of the round.
@@ -292,7 +294,7 @@ struct RequestResultTests {
         }
         let outcome = try RequestResult.check(data, input: try RequestData.input()).get()
         let earlier = try ReviewData.commit(ReviewData.oldHex)
-        #expect(outcome.items.first?.outcome == .fixed(by: earlier))
+        expectEqual(outcome.items.first?.outcome, .fixed(by: earlier))
         #expect(outcome.commit == nil && outcome.fixedByRound.isEmpty)
     }
 
@@ -300,7 +302,7 @@ struct RequestResultTests {
     @Test(arguments: BadResult.all) func aBadFileIsRefused(_ bad: BadResult) throws {
         let result = RequestResult.check(
             bad.data, input: try RequestData.input(), changed: bad.changed)
-        #expect(result.failure == ResultRefusal(bad.refusal))
+        expectEqual(result.failure, ResultRefusal(bad.refusal))
     }
 
     // A commit message that asks GitHub to skip CI is refused, in each form and case.
@@ -314,9 +316,9 @@ struct RequestResultTests {
             let data = RequestData.result {
                 RequestData.commit(&$0) { $0["message"] = .string(message) }
             }
-            #expect(
-                RequestResult.check(data, input: input).failure
-                    == ResultRefusal("the commit message asks to skip CI"), "\(message)")
+            expectEqual(
+                RequestResult.check(data, input: input).failure,
+                ResultRefusal("the commit message asks to skip CI"), "\(message)")
         }
         let plain = RequestData.result {
             RequestData.commit(&$0) { $0["message"] = "fix: skip the CI cache [ci]" }
@@ -329,16 +331,16 @@ struct RequestResultTests {
     @Test func failedChecksCannotHaveACommit() throws {
         let input = try RequestData.input()
         let failed = RequestData.result { $0["checks"] = "failed" }
-        #expect(
-            RequestResult.check(failed, input: input).failure
-                == ResultRefusal("a commit with failed checks", isFinal: true))
+        expectEqual(
+            RequestResult.check(failed, input: input).failure,
+            ResultRefusal("a commit with failed checks", isFinal: true))
         // The same when the file breaks another rule first, and a slip alone can be corrected.
         let both = RequestData.result { ($0["checks"], $0["round"]) = ("failed", "t0") }
-        #expect(RequestResult.check(both, input: input).failure?.isFinal == true)
+        expectEqual(RequestResult.check(both, input: input).failure?.isFinal, true)
         let slip = RequestData.result { $0["checks"] = "green" }
-        #expect(RequestResult.check(slip, input: input).failure?.isFinal == false)
+        expectEqual(RequestResult.check(slip, input: input).failure?.isFinal, false)
         let blocked = RequestData.result { $0["checks"] = "blocked" }
-        #expect(try RequestResult.check(blocked, input: input).get().checks == .blocked)
+        try expectEqual(RequestResult.check(blocked, input: input).get().checks, .blocked)
     }
 }
 
@@ -357,10 +359,10 @@ extension RequestResultTests {
         let outcome = try RequestResult.check(data, input: input, changed: changed).get()
         let four = try ReviewData.node("PRRT_4")
         let plan = CommitPlan(message: "ci: read-only jobs", paths: [workflow])
-        #expect(outcome.items[2].outcome == .proposal(Self.plan(.sameChange(as: four))))
-        #expect(outcome.items[3].outcome == .proposal(Self.plan(.change(plan))))
-        #expect(
-            outcome.heldPlans == [HeldPlan(owner: four, message: plan.message, paths: plan.paths)])
+        expectEqual(outcome.items[2].outcome, .proposal(Self.plan(.sameChange(as: four))))
+        expectEqual(outcome.items[3].outcome, .proposal(Self.plan(.change(plan))))
+        expectEqual(
+            outcome.heldPlans, [HeldPlan(owner: four, message: plan.message, paths: plan.paths)])
         let ticket = TicketPlan(
             key: "PTF-0808", field: .criteria,
             change: "add 'except Dependabot PRs' to the first criterion",
@@ -378,7 +380,7 @@ extension RequestResultTests {
         for (name, value, kind) in kinds {
             let data = RequestData.result { RequestData.propose(&$0, 3, name, value) }
             let outcome = try RequestResult.check(data, input: input, changed: changed).get()
-            #expect(outcome.items[3].outcome == .proposal(Self.plan(kind)), "\(name)")
+            expectEqual(outcome.items[3].outcome, .proposal(Self.plan(kind)), "\(name)")
             #expect(outcome.heldPlans.isEmpty, "\(name)")
         }
     }
@@ -387,13 +389,13 @@ extension RequestResultTests {
     @Test func aQuestionAloneStillReads() throws {
         let input = try RequestData.input()
         let outcome = try RequestResult.check(RequestData.result(), input: input).get()
-        #expect(outcome.items[3].outcome == .needsYou(question: "Keep the old name?"))
+        expectEqual(outcome.items[3].outcome, .needsYou(question: "Keep the old name?"))
         #expect(outcome.heldPlans.isEmpty)
         for field in ["summary", "proposal", "change", "ticket", "reply", "choices"] {
             let data = RequestData.result { RequestData.item(&$0, 3) { $0[field] = "x" } }
-            #expect(
-                RequestResult.check(data, input: input).failure
-                    == ResultRefusal("item 4 has a \(field) field next to its question"))
+            expectEqual(
+                RequestResult.check(data, input: input).failure,
+                ResultRefusal("item 4 has a \(field) field next to its question"))
         }
     }
 
@@ -431,7 +433,7 @@ extension RequestResultTests {
             ),
         ]
         for (refusal, data) in cases {
-            #expect(RequestResult.check(data, input: input).failure == ResultRefusal(refusal))
+            expectEqual(RequestResult.check(data, input: input).failure, ResultRefusal(refusal))
         }
     }
 
@@ -443,17 +445,17 @@ extension RequestResultTests {
         let inCommit = RequestData.result {
             RequestData.propose(&$0, 3, "change", RequestData.change(["b.txt", "src/a.swift"]))
         }
-        #expect(RequestResult.check(inCommit, input: input).failure == shared)
+        expectEqual(RequestResult.check(inCommit, input: input).failure, shared)
         let twoChanges = RequestData.result {
             RequestData.propose(&$0, 2, "change", RequestData.change(["b.txt"]))
             RequestData.propose(&$0, 3, "change", RequestData.change(["c.txt", "b.txt"]))
         }
-        #expect(RequestResult.check(twoChanges, input: input).failure == shared)
+        expectEqual(RequestResult.check(twoChanges, input: input).failure, shared)
         let apart = RequestData.result {
             RequestData.propose(&$0, 2, "change", RequestData.change(["b.txt"]))
             RequestData.propose(&$0, 3, "change", RequestData.change(["c.txt"]))
         }
-        #expect(try RequestResult.check(apart, input: input).get().heldPlans.count == 2)
+        try expectEqual(RequestResult.check(apart, input: input).get().heldPlans.count, 2)
     }
 
     // A change follows the rules of the commit, its paths included: each one changed in the
@@ -463,9 +465,9 @@ extension RequestResultTests {
         let data = RequestData.result {
             RequestData.propose(&$0, 3, "change", RequestData.change(["b.txt"]))
         }
-        #expect(
-            RequestResult.check(data, input: input, changed: ["src/a.swift"]).failure
-                == ResultRefusal("path 1 of the change of item 4 did not change"))
+        expectEqual(
+            RequestResult.check(data, input: input, changed: ["src/a.swift"]).failure,
+            ResultRefusal("path 1 of the change of item 4 did not change"))
         #expect(
             RequestResult.check(data, input: input, changed: ["src/a.swift", "b.txt"]).failure
                 == nil)
@@ -482,7 +484,7 @@ extension RequestResultTests {
         ]
         for (refusal, value) in cases {
             let data = RequestData.result { RequestData.propose(&$0, 3, "change", value) }
-            #expect(RequestResult.check(data, input: input).failure == ResultRefusal(refusal))
+            expectEqual(RequestResult.check(data, input: input).failure, ResultRefusal(refusal))
         }
     }
 
@@ -516,9 +518,9 @@ extension RequestResultTests {
             ),
         ]
         for (refusal, change) in cases {
-            #expect(
-                RequestResult.check(RequestData.result(change), input: input).failure
-                    == ResultRefusal(refusal))
+            expectEqual(
+                RequestResult.check(RequestData.result(change), input: input).failure,
+                ResultRefusal(refusal))
         }
     }
 
@@ -549,21 +551,21 @@ extension RequestResultTests {
             ("the reply of the ticket of item 4 is empty", { $0["reply"] = "" }),
         ]
         for (refusal, change) in cases {
-            #expect(
-                RequestResult.check(ticket(change), input: input).failure
-                    == ResultRefusal(refusal))
+            expectEqual(
+                RequestResult.check(ticket(change), input: input).failure,
+                ResultRefusal(refusal))
         }
         let notObject = RequestData.result { RequestData.propose(&$0, 3, "ticket", "PTF-1") }
-        #expect(
-            RequestResult.check(notObject, input: input).failure
-                == ResultRefusal("the ticket of item 4 is not a JSON object"))
+        expectEqual(
+            RequestResult.check(notObject, input: input).failure,
+            ResultRefusal("the ticket of item 4 is not a JSON object"))
         let short = try RequestResult.check(ticket { $0["key"] = "X1-2" }, input: input).get()
         guard case .proposal(let plan) = short.items[3].outcome, case .ticket(let edit) = plan.kind
         else {
             Issue.record("item 4 is not a ticket")
             return
         }
-        #expect(edit.key == "X1-2")
+        expectEqual(edit.key, "X1-2")
         let longest = "P" + String(repeating: "T", count: 35) + "-123"
         #expect(
             RequestResult.check(ticket { $0["key"] = .string(longest) }, input: input).failure
@@ -605,7 +607,7 @@ extension RequestResultTests {
         ]
         for (refusal, value) in cases {
             let data = RequestData.result { RequestData.propose(&$0, 3, "choices", value) }
-            #expect(RequestResult.check(data, input: input).failure == ResultRefusal(refusal))
+            expectEqual(RequestResult.check(data, input: input).failure, ResultRefusal(refusal))
         }
         let four = RequestData.result {
             RequestData.propose(&$0, 3, "choices", RequestData.numbered(4, suggested: 2))
@@ -624,16 +626,16 @@ extension RequestResultTests {
             }
         }
         for text in ["Two\nlines", "Two\r\nlines", "Two\rlines", "Two\u{2028}lines"] {
-            #expect(
-                RequestResult.check(reply("summary", text), input: input).failure
-                    == ResultRefusal("the summary of item 4 has a line break"))
-            #expect(
-                RequestResult.check(reply("proposal", text), input: input).failure
-                    == ResultRefusal("the proposal of item 4 has a line break"))
+            expectEqual(
+                RequestResult.check(reply("summary", text), input: input).failure,
+                ResultRefusal("the summary of item 4 has a line break"))
+            expectEqual(
+                RequestResult.check(reply("proposal", text), input: input).failure,
+                ResultRefusal("the proposal of item 4 has a line break"))
         }
-        #expect(
-            RequestResult.check(reply("summary", "A\ttab"), input: input).failure
-                == ResultRefusal("the summary of item 4 has a control character"))
+        expectEqual(
+            RequestResult.check(reply("summary", "A\ttab"), input: input).failure,
+            ResultRefusal("the summary of item 4 has a control character"))
     }
 
     // An item whose proposal the user answered comes back as needs-you, since the user still
@@ -653,9 +655,9 @@ extension RequestResultTests {
             let data = RequestData.result {
                 RequestData.item(&$0, 3) { $0 = other.merging(["id": "PRRT_4"]) { old, _ in old } }
             }
-            #expect(
-                RequestResult.check(data, input: input, changed: changed).failure
-                    == ResultRefusal("item 4 answers a proposal, so its outcome is needs-you"),
+            expectEqual(
+                RequestResult.check(data, input: input, changed: changed).failure,
+                ResultRefusal("item 4 answers a proposal, so its outcome is needs-you"),
                 "\(other)")
         }
     }

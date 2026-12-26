@@ -56,7 +56,8 @@ that leaves the path empty for a moment, but Claude Code still never sees a half
   dot folders.
 - A mod copy is current when each of the four files has the bundled bytes. A skills copy is
   current when it has the same files as the bundle, with the same bytes and nothing extra, and the
-  bundle has at least one file. A missing folder, or a file that can't be read, makes a copy not
+  bundle has at least one file. A `.DS_Store` doesn't count, as Finder leaves one in each folder you
+  open. A missing folder, or a file that can't be read, makes a copy not
   current.
 - A sync of a current copy does nothing. Otherwise it reads every bundled file first, so a missing
   file stops the sync before anything changes, and a bundled skills folder with no files stops it
@@ -117,6 +118,15 @@ it only runs when you type it. With `false`, it's listed, which means Claude Cod
 description to every session and Claude can start it by itself. A skill without the field has no
 group.
 
+### What a skill keeps for you
+
+Nothing of yours goes in `~/.bifrost/skills`, because the sync replaces that folder whole and Remove
+deletes it. A skill that keeps something puts it next to it, in a folder of its own.
+`bifrost-hand-over` saves its notes in `~/.bifrost/handovers`, and `bifrost-release-notes` reads how
+you like release notes written from `~/.bifrost/writing/release-notes.md`. That's a short Markdown
+file of yours. The skill adds a line to it when you say yes, or by itself once the file says
+`Save new preferences without asking: yes`, and Bifrost itself never reads or changes it.
+
 ## The skills list
 
 The skills list reads the skills that the app ships from the bundled skills folder, so the
@@ -134,7 +144,7 @@ Settings window can show them.
 `SkillsControl` is what the Skills section of Settings talks to. It installs, turns on, turns off
 and removes the skills plugin, keeps the installed skills folder current when the app starts, and
 reads the status that the section shows. It works like the Live details control (see "The Live
-details control" in `live.md`), but it has no server and no old hooks to clean up. The two
+details control" in `live.md`), but it has no server. The two
 controls share one plugin lock ("One change at a time" in `live.md`), so every sync and every
 removal of `~/.bifrost/skills` happens inside that lock, whether it comes from the start or from
 an action.
@@ -234,13 +244,13 @@ the files to `~/.bifrost/skills` and the marketplace and plugin install, with In
 under them. Remove asks with the confirm dialog: "Remove skills", "Bifrost turns off its skills,
 removes the plugin "bifrost" and the marketplace "bifrost-skills", and deletes the folder
 ~/.bifrost/skills.", and Remove. Only one plugin change runs at a time across the two plugins, so
-the Skills buttons are also greyed out while a Live details action runs.
+the Skills buttons are also greyed out while a Live details action runs, and the other way round.
 
 Below the top part, the section lists the app's skills, even before you install them. Above the
-list, a dim hint explains the two groups: "Listed skills are in Claude's skill list, so Claude can
-start them by itself. Skills called by name cost no context until you type their name." Each skill
-shows its name as you'd type it, such as `/bifrost-review`, then its group label, "Listed" in the
-normal text colour or "Called by name" in the dim one, and its description underneath.
+list, a dim hint explains the two groups: "The agent can start listed skills itself. Skills called
+by name use no context until you type the name." Each skill shows its name as you'd type it, such as
+`/bifrost-review`, then its group label, "Listed" in the normal text colour or "Called by name" in
+the dim one, and its description underneath.
 
 With no claude there's no skills control, so the section says `claude was not found.` with Try
 again, which looks for claude again ([live.md](live.md), "Live details in Settings"), but it still

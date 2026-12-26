@@ -1,9 +1,26 @@
 // The texts, the tips and the colours of the rows (docs/behaviour/reviews.md, "The rows"). The
 // texts are in-app texts: friendly, plain English.
-import BifrostSessions
+import BifrostFoundation
 import Foundation
 
 package enum RowText {
+    // MARK: - Shared with the PR Workspace and the notifications
+
+    package static let requiresAttention = "Requires attention"
+    package static let requiresTrust = "Requires trust"
+    package static let agentError = "Huginn error"
+    package static let reviewReady = "Review ready"
+    package static let reviewFailed = "Review failed"
+    package static let awaitingReview = "Awaiting review"
+    package static let conflictsResolved = "Conflicts resolved"
+    package static let notApplied = "Change not applied"
+    package static let unpushed = "Unpushed changes"
+    package static let question = "Question"
+
+    package static func suggests(_ value: Recommendation) -> String {
+        "Suggests: \(recommendation(value))"
+    }
+
     // MARK: - Line 2
 
     // How long ago a time was: under one minute is "just now", then "5m ago", "3h ago", "2d ago".
@@ -56,12 +73,12 @@ package enum RowText {
     package static func toReview(_ state: ToReviewState, now: Date) -> String {
         switch state {
         case .newRequest: ""
-        case .draftReady: "Draft ready"
-        case .reviewed: "Looks good"
+        case .draftReady: reviewReady
+        case .reviewed: suggests(.approve)
         case .newCommits: "New commits"
-        case .failed: "Review failed"
+        case .failed: reviewFailed
         case .waitingForYou: "Waiting for you"
-        case .trustNeeded: "Trust needed"
+        case .trustNeeded: requiresTrust
         case .reviewing: "Reviewing"
         case .queued: "Queued"
         case .paused(let until):
@@ -75,14 +92,13 @@ package enum RowText {
     }
 
     // The agent of a review waits for your answer.
-    static let asks = RowLabel(
-        text: "Needs you", tone: .red, tip: "The agent is waiting for your answer in the session.")
+    static let asks = RowLabel(text: question, tone: .red, tip: "Answer in the session.")
 
     // Why a queued round waits: for something else on its PR (heldUp), or for a slot.
     private static func queued(_ heldUp: Bool, slot: String) -> String {
         heldUp
-            ? "Waiting until Bifrost has finished something else on this pull request."
-            : "Waiting for a free \(slot) slot."
+            ? "Waiting for other work on this pull request"
+            : "Waiting for a \(slot) slot"
     }
 
     // The tip of the text of a state, or nil. heldUp: why a queued round waits (queued).
@@ -90,70 +106,57 @@ package enum RowText {
         switch state {
         case .failed(let reason): reason
         case .queued: queued(heldUp, slot: "review")
-        case .reviewing: "The agent is reviewing this pull request."
-        case .youApproved: "You approved this pull request on GitHub."
-        case .youRequestedChanges: "You requested changes on this pull request on GitHub."
-        case .youCommented: "You commented on this pull request on GitHub."
         case .trustNeeded: trustTip
         case .newCommits: newCommitsTip
-        case .newRequest, .draftReady, .reviewed, .waitingForYou, .paused, .approvedByOthers,
-            .teamRequest:
+        case .newRequest, .draftReady, .reviewed, .waitingForYou, .reviewing, .paused,
+            .youApproved, .youRequestedChanges, .youCommented, .approvedByOthers, .teamRequest:
             nil
         }
     }
 
     // The tip of a row whose Claude review is on an older commit than the head.
     static let newCommitsTip =
-        "The agent reviewed an older commit. Review again to check the new changes."
+        "Huginn reviewed an older commit. Review again to check the new changes."
 
     // The tip of a row whose work waits for the trust of its repository.
-    static let trustTip =
-        "Bifrost needs you to trust this repository first. Click Trust at the top of the panel."
+    static let trustTip = "Click Trust at the top of the panel to start."
 
     static let ciFailing = "Checks failed"
     static let ciRunning = "Checks running"
-    static let ciFailingTip =
-        "Checks failed on this pull request, so Bifrost won't review or approve it. It can be "
-        + "reviewed again when they pass."
+    static let ciFailingTip = "Review and approval are off until the checks pass."
     static let optionalFailingTip =
-        "Only optional checks failed. An agent can review now, but you can approve only when "
-        + "they've passed."
-    static let ciRunningTip =
-        "The checks are still running. An agent can review now, but you can approve only when "
-        + "they've passed."
+        "Only optional checks failed. Huginn can review now, approval needs them to pass."
+    static let ciRunningTip = "Huginn can review now, approval needs the checks to pass."
 
     // The text of Claude's result on the right of a row, and the colour of the text and of the
     // dot.
     static func text(_ result: ClaudeResult) -> RowLabel {
         switch result {
-        case .approve: RowLabel(text: "Approval recommended", tone: .green, tip: nil)
-        case .comment: RowLabel(text: "Draft ready", tone: .amber, tip: nil)
-        case .changes: RowLabel(text: "Changes required", tone: .red, tip: nil)
-        case .deleted:
-            RowLabel(
-                text: "Draft deleted", tone: .dim,
-                tip: "You deleted the agent's draft. Click Approve to approve this pull request.")
+        case .approve: RowLabel(text: suggests(.approve), tone: .green, tip: nil)
+        case .comment: RowLabel(text: reviewReady, tone: .amber, tip: nil)
+        case .changes: RowLabel(text: suggests(.requestChanges), tone: .red, tip: nil)
+        case .deleted: RowLabel(text: "Draft deleted", tone: .dim, tip: nil)
         case .others: RowLabel(text: "Approved by others", tone: .dim, tip: nil)
         }
     }
 
     // The tip of a mark of Claude: what Claude suggests and why, and what to do next, in one flow
-    // of text. On a Looks good row, the next step follows the findings: nothing, only nits (which
-    // Approve does not post), or a finding above a nit (Approve opens the Review panel).
+    // of text. On a row that suggests Approve, the next step follows the findings: nothing, only
+    // nits (which Approve does not post), or a finding above a nit (Approve opens the Review
+    // panel).
     static func suggestion(_ mark: RecommendationMark, _ state: ToReviewState) -> String? {
         let name = recommendation(mark.value)
         switch state {
         case .reviewed:
             if mark.findings.isEmpty { return sentence(name, mark.why) }
             guard mark.findings.aboveNits else {
-                return "\(clause(name, mark.why)), so approving won't post nits. To read them, "
-                    + "check the agent's review from the menu."
+                return "\(sentence(name, mark.why)) Nits aren't posted."
             }
-            return "\(sentence(name, mark.why)) Click Approve to check the agent's findings."
+            return "\(sentence(name, mark.why)) Click Approve to check Huginn's findings."
         case .draftReady:
             let next =
                 mark.value == .approve
-                ? "Click Approve to check the agent's draft."
+                ? "Click Approve to check Huginn's draft."
                 : "Click \(name) to check the draft and send it."
             return "\(sentence(name, mark.why)) \(next)"
         case .newRequest, .newCommits, .failed, .waitingForYou, .trustNeeded, .reviewing, .queued,
@@ -163,19 +166,10 @@ package enum RowText {
         }
     }
 
-    // "Claude suggests: <name> - <why>", or "Claude suggests: <name>" with no why. The review
-    // skill asks for a why in lower case with no full stop at the end (bifrost-mode.md), so this
-    // text adds the punctuation. A why of an old result keeps its capital letter.
-    private static func clause(_ name: String, _ why: String) -> String {
-        guard !why.isEmpty else { return "The agent suggests: \(name)" }
-        // A comma follows the clause, so a full stop at the end of the why goes.
-        let reason = why.hasSuffix(".") ? String(why.dropLast()) : why
-        return "The agent suggests: \(name) - \(reason)"
-    }
-
-    // The recommendation line as a sentence. A why that ends a sentence gets no second full stop.
+    // The recommendation as a sentence, "Huginn suggests: <name> - <why>.". The review skill
+    // asks for a why in lower case with no full stop at the end (bifrost-mode.md).
     private static func sentence(_ name: String, _ why: String) -> String {
-        "The agent suggests: \(name)\(sentenceEnd(why))"
+        "Huginn suggests: \(name)\(sentenceEnd(why))"
     }
 
     // The end of the recommendation line after the name: " - <why>." or "." with no why. A why
@@ -220,17 +214,16 @@ package enum RowText {
     }
 
     // The line of an Approve of Claude with no draft: the count of the findings of each kind
-    // that is not 0, in the order bugs, minor points, nits. "Claude found nothing to change." for
-    // no findings, and "Claude found only 2 nits." for nits alone.
+    // that is not 0, in the order bugs, minor points, nits, or that there are none.
     package static func found(_ findings: [Finding]) -> String {
-        guard !findings.isEmpty else { return "The agent found nothing to change." }
-        guard findings.aboveNits else { return "The agent found only \(findingsList(findings))." }
-        return "The agent found \(findingsList(findings))."
+        findings.isEmpty ? noFindings : findingsList(findings)
     }
+
+    package static let noFindings = "No findings"
 
     // The count of the findings of each kind that is not 0, in the order bugs, minor points,
     // nits, joined "a and b" or "a, b and c": "2 minor points and 1 nit". The line of a row and
-    // the notification of a Looks good round use it.
+    // the notification of a round that suggests Approve use it.
     package static func findingsList(_ findings: [Finding]) -> String {
         let kinds: [(FindingKind, String, String)] = [
             (.bug, "bug", "bugs"), (.minor, "minor point", "minor points"), (.nit, "nit", "nits"),
@@ -248,19 +241,19 @@ package enum RowText {
     static func line(_ result: ClaudeResult, drafted: Drafted?, approvals: Int) -> String {
         switch result {
         case .deleted:
-            return "You deleted the agent's draft. Approve when you're ready."
+            return "Huginn review deleted"
         case .others:
             let who = approvals == 0 ? "Others" : count(approvals, "person", "people")
-            return "\(who) approved it, so you don't need to review it."
+            return "\(who) approved"
         case .approve, .comment, .changes:
-            guard let drafted else { return "The agent drafted a review." }
+            guard let drafted else { return "Huginn drafted a review." }
             let comments = count(drafted.comments, "comment", "comments")
             if drafted.summary && drafted.comments > 0 {
-                return "The agent drafted a summary and \(comments)."
+                return "Huginn drafted a summary and \(comments)."
             }
-            if drafted.summary { return "The agent drafted a summary." }
+            if drafted.summary { return "Huginn drafted a summary." }
             return drafted.comments > 0
-                ? "The agent drafted \(comments)." : "The agent found nothing to change."
+                ? "Huginn drafted \(comments)." : noFindings
         }
     }
 
@@ -318,28 +311,24 @@ package enum RowText {
         case .changesRequested: RowLabel(text: "Changes requested", tone: .red, tip: tip)
         case .comments: RowLabel(text: "Comments", tone: .blue, tip: tip)
         case .approved: RowLabel(text: "Approved", tone: .green, tip: tip)
-        case .pending: RowLabel(text: "Pending review", tone: .dim, tip: tip)
+        case .pending: RowLabel(text: awaitingReview, tone: .dim, tip: tip)
         case .drafted: RowLabel(text: "In draft", tone: .dim, tip: tip)
         }
     }
 
     static let forkReason =
-        "This pull request comes from a fork. Bifrost can't push there, so the agent leaves its "
+        "This pull request comes from a fork. Bifrost can't push there, so Huginn leaves its "
         + "comments to you."
 
     static let unpushedTip =
-        "Bifrost won't merge the base branch over changes that aren't on GitHub. Ask the agent to "
-        + "commit them, or discard them."
+        "Blocks the merge. Ask Huginn to commit the changes, or discard them."
     static let unpushedCommentsTip =
-        "Bifrost won't address new comments over changes that aren't on GitHub. Ask the agent to "
-        + "commit them, or discard them."
+        "Blocks new comments. Ask Huginn to commit the changes, or discard them."
     static let unpushedCITip =
-        "Bifrost won't fix failing CI over changes that aren't on GitHub. Ask the agent to commit "
-        + "them, or discard them."
+        "Blocks the fix for failed checks. Ask Huginn to commit the changes, or discard them."
     static let askAgainTip =
-        "Bifrost didn't apply your change, because the agent was busy resolving conflicts. Discard "
-        + "the edits the agent made for your request so the merge can be resolved first, then ask "
-        + "again."
+        "Not applied, conflicts come first. Discard the changes, then ask again once the merge is "
+        + "done."
 
     static let mergeReadyTip =
         "The merge is ready on this Mac and hasn't been pushed. Choose Push merge or Discard merge."
@@ -352,52 +341,51 @@ package enum RowText {
                 text: pending(proposals: proposals, questions: questions), tone: .amber,
                 tip: reason)
         case .waitsForYou(let reason):
-            RowLabel(text: "Needs you", tone: .red, tip: reason)
+            RowLabel(text: requiresAttention, tone: .red, tip: reason)
         case .unpushedChanges:
-            RowLabel(text: "Unpushed changes", tone: .amber, tip: unpushedTip)
+            RowLabel(text: unpushed, tone: .amber, tip: unpushedTip)
         case .unpushedComments:
-            RowLabel(text: "Unpushed changes", tone: .amber, tip: unpushedCommentsTip)
+            RowLabel(text: unpushed, tone: .amber, tip: unpushedCommentsTip)
         case .askAgain:
-            RowLabel(text: "Ask again", tone: .amber, tip: askAgainTip)
+            RowLabel(text: notApplied, tone: .amber, tip: askAgainTip)
         case .unpushedCI:
-            RowLabel(text: "Unpushed changes", tone: .amber, tip: unpushedCITip)
+            RowLabel(text: unpushed, tone: .amber, tip: unpushedCITip)
         case .fixing(let items):
             RowLabel(
-                text: "Fixing \(items)", tone: .plain,
-                tip: "The agent is working on \(count(items, "comment", "comments")).")
+                text: "Addressing \(items)", tone: .plain,
+                tip: "Huginn is working on \(count(items, "comment", "comments")).")
         case .resolvingConflicts:
             RowLabel(
                 text: "Resolving conflicts", tone: .plain,
-                tip: "The agent is resolving the merge conflicts with the base branch.")
+                tip: "Huginn is resolving the merge conflicts with the base branch.")
         case .fixingCI:
-            RowLabel(
-                text: "Fixing CI", tone: .plain, tip: "The agent is looking at the failed checks.")
+            RowLabel(text: "Fixing checks", tone: .plain, tip: nil)
         case .retryingCI:
             RowLabel(
-                text: "Retrying CI", tone: .dim,
+                text: "Re-running checks", tone: .dim,
                 tip: "Bifrost re-ran the failed jobs and is waiting for the result.")
         case .mergeReady(let reason):
-            RowLabel(text: "Conflicts resolved", tone: .amber, tip: reason ?? mergeReadyTip)
+            RowLabel(text: conflictsResolved, tone: .amber, tip: reason ?? mergeReadyTip)
         case .conflicts(let reason?):
-            RowLabel(text: "Has conflicts", tone: .red, tip: reason)
+            RowLabel(text: "Conflicts", tone: .red, tip: reason)
         case .conflicts(nil):
             RowLabel(
-                text: "Has conflicts", tone: .amber,
-                tip: "This branch has conflicts with its base branch. Choose Resolve now to let "
-                    + "the agent resolve them.")
+                text: "Conflicts", tone: .amber,
+                tip: "This branch has conflicts with its base branch. Choose Resolve conflicts to "
+                    + "let Huginn resolve them.")
         case .queued:
             RowLabel(text: "Queued", tone: .dim, tip: queued(heldUp, slot: "session"))
         case .trustNeeded:
-            RowLabel(text: "Trust needed", tone: .dim, tip: trustTip)
+            RowLabel(text: requiresTrust, tone: .dim, tip: trustTip)
         case .cloning:
-            RowLabel(text: "Cloning", tone: .dim, tip: "Bifrost is copying this repository.")
+            RowLabel(text: "Copying", tone: .dim, tip: nil)
         case .waiting:
             RowLabel(text: "Waiting", tone: .dim, tip: nil)
         // The Merge button shows in place of the text.
         case .readyToMerge:
             RowLabel(text: "", tone: .plain, tip: nil)
         case .error(let reason):
-            RowLabel(text: "Error", tone: .red, tip: reason)
+            RowLabel(text: agentError, tone: .red, tip: reason)
         case .fork:
             RowLabel(text: "Fork", tone: .dim, tip: forkReason)
         }

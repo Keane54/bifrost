@@ -67,7 +67,7 @@ package enum OwnRequestFile {
     }
 }
 
-// How a check or a run of Discard these changes ended (ReviewRounds.discardChanges). message is
+// How a check or a run of Discard changes ended (ReviewRounds.discardChanges). message is
 // the friendly text of the panel's error line when nothing was discarded.
 package enum DiscardOutcome: Sendable, Equatable {
     // The check: these files of the copy of the PR go with the discard.
@@ -86,7 +86,7 @@ package enum DiscardOutcome: Sendable, Equatable {
         case .nothing:
             "There's nothing to discard: Bifrost's copy of this pull request has no changes now."
         case .notNow:
-            "Bifrost can't discard the changes now, because the agent is using this pull "
+            "Bifrost can't discard the changes now, because Huginn is using this pull "
                 + "request's copy. Try again when it's finished."
         case .failed:
             "Bifrost couldn't discard the changes, so they're still there. The Event log has "
@@ -96,7 +96,7 @@ package enum DiscardOutcome: Sendable, Equatable {
 }
 
 // Why Bifrost did not commit or push an own request of the user. message is the reason of the
-// row (Needs you), in friendly text; the Event log keeps the details of git and GitHub.
+// row (Requires attention), in friendly text; the Event log keeps the details of git and GitHub.
 package enum OwnRequestStop: Error, Sendable, Equatable {
     // The own request file broke a rule.
     case badFile(ResultRefusal)
@@ -113,33 +113,33 @@ package enum OwnRequestStop: Error, Sendable, Equatable {
 
     // The end of a text whose change is still in the worktree, as changes.
     private static let kept = "Your change is still in Bifrost's copy of this pull request."
-    private static let askAgain = "Ask the agent in its session to try again."
+    private static let askAgain = "Ask Huginn in its session to try again."
     private static let look =
         "Open the session to look at it, then choose Try again to push it as it is, or Don't send "
         + "the rest to keep it in Bifrost's copy."
     private static let unsigned =
-        "Turn off Sign commits through GitHub, then ask the agent in its session to try again."
+        "Turn off Sign commits through GitHub, then ask Huginn in its session to try again."
     // The way out when the branch on GitHub moved: the worktree can move to the new head only
     // when the change is out of it.
     private static let startAgain =
-        "Ask the agent in its session to undo it, choose Address now, then ask for it again."
+        "Ask Huginn in its session to undo it, choose Address comments, then ask for it again."
 
     package var message: String {
         switch self {
         case .badFile(let refusal):
-            "The agent wrote a commit request Bifrost couldn't use (\(refusal.message)), so "
+            "Huginn wrote a commit request Bifrost couldn't use (\(refusal.message)), so "
                 + "Bifrost didn't commit your change. \(Self.kept) \(Self.askAgain)"
         case .noWorktree:
             "Bifrost couldn't read its copy of this pull request, so it didn't commit your "
                 + "change. \(Self.askAgain)"
         case .notSaved:
             "Bifrost couldn't save its state, so it didn't commit your change. \(Self.kept) "
-                + Self.askAgain
+                + "Choose Try again to commit and push it."
         case .wrote(let failure): Self.message(failure)
         case .conflictMerge:
-            "The agent was resolving merge conflicts in Bifrost's copy of this pull request, so "
+            "Huginn was resolving merge conflicts in Bifrost's copy of this pull request, so "
                 + "Bifrost didn't commit your change or push the merge. \(Self.kept) Choose "
-                + "Discard these changes, then ask the agent again."
+                + "Discard changes, then ask Huginn again."
         }
     }
 

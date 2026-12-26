@@ -38,14 +38,16 @@ struct GHRunnerTests {
         let runner = FakeRunner(ExecResult(.exited(0), stdout: "{}"))
         _ = try await gh(runner).read(read)
         let run = try #require(runner.commands.first)
-        #expect(run.executable == "/opt/homebrew/bin/gh")
-        #expect(
-            run.environment == [
+        expectEqual(run.executable, "/opt/homebrew/bin/gh")
+        expectEqual(
+            run.environment,
+            [
                 "PATH": "/opt/homebrew/bin:/usr/bin", "HOME": "/Users/someone",
                 "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "CLICOLOR_FORCE": "0",
+                "GH_HOST": "github.com",
             ])
-        #expect(run.timeout == .seconds(30))
-        #expect(run.outputLimit == 16 * 1_048_576)
+        expectEqual(run.timeout, .seconds(30))
+        expectEqual(run.outputLimit, 16 * 1_048_576)
         // After a cancel, the call ends when gh ended.
         #expect(run.waitsForEnd)
     }
@@ -58,9 +60,9 @@ struct GHRunnerTests {
         let scopes = try await gh(runner).scopes()
         #expect(scopes?.names == ["gist", "repo"] && scopes?.lacksWorkflow == true)
         let run = try #require(runner.commands.first)
-        #expect(run.arguments == ["api", "--include", "user"])
-        #expect(run.directory == folder.path(percentEncoded: false))
-        #expect(run.timeout == .seconds(30))
+        expectEqual(run.arguments, ["api", "--include", "user"])
+        expectEqual(run.directory, folder.path(percentEncoded: false))
+        expectEqual(run.timeout, .seconds(30))
         let silent = FakeRunner(ExecResult(.exited(0), stdout: "HTTP/2.0 200 OK\n\n{}"))
         #expect(try await gh(silent).scopes() == nil)
         let failed = FakeRunner(ExecResult(.exited(4)))
@@ -69,13 +71,13 @@ struct GHRunnerTests {
 
     // The texts that tell the user to log in ask for the workflow scope too.
     @Test func theLoginTextsAskForTheWorkflowScope() {
-        #expect(
-            GitHubError.notInstalled.message
-                == "Bifrost can't find GitHub CLI (gh). Install it with Homebrew (brew install "
+        expectEqual(
+            GitHubError.notInstalled.message,
+            "Bifrost can't find GitHub CLI (gh). Install it with Homebrew (brew install "
                 + "gh), log in with gh auth login -s workflow, then click Refresh.")
-        #expect(
-            GitHubError.notLoggedIn.message
-                == "GitHub CLI (gh) isn't logged in. Run gh auth login -s workflow in a terminal, "
+        expectEqual(
+            GitHubError.notLoggedIn.message,
+            "GitHub CLI (gh) isn't logged in. Run gh auth login -s workflow in a terminal, "
                 + "then click Refresh.")
     }
 
@@ -84,19 +86,20 @@ struct GHRunnerTests {
         let runner = FakeRunner(ExecResult(.exited(0), stdout: "{}"))
         _ = try await gh(runner).read(read)
         _ = try await gh(runner).write(.resolveThread(try node("PRRT_1")))
-        #expect(runner.commands.count == 2)
+        expectEqual(runner.commands.count, 2)
         #expect(runner.commands.allSatisfy { $0.directory == folder.path(percentEncoded: false) })
     }
 
     @Test func aReadSendsItsQueryOnStdin() async throws {
         let runner = FakeRunner(ExecResult(.exited(0), stdout: #"{"data":{}}"#))
         let answer = try await gh(runner).read(read)
-        #expect(answer == Data(#"{"data":{}}"#.utf8))
+        expectEqual(answer, Data(#"{"data":{}}"#.utf8))
         let run = try #require(runner.commands.first)
-        #expect(run.arguments == ["api", "graphql", "--input", "-"])
+        expectEqual(run.arguments, ["api", "graphql", "--input", "-"])
         let body = try JSONDecoder().decode(JSONValue.self, from: try #require(run.input))
-        #expect(
-            body == [
+        expectEqual(
+            body,
+            [
                 "query": "query Viewer($n: Int) { viewer { login } }",
                 "variables": ["n": 1, "s": "x", "z": .null],
             ])
@@ -107,9 +110,9 @@ struct GHRunnerTests {
         let write = GitHubWrite.resolveThread(try node("PRRT_1"))
         _ = try await gh(runner).write(write)
         let run = try #require(runner.commands.first)
-        #expect(run.arguments == write.arguments)
-        #expect(run.input == write.input)
-        #expect(run.timeout == .seconds(30))
+        expectEqual(run.arguments, write.arguments)
+        expectEqual(run.input, write.input)
+        expectEqual(run.timeout, .seconds(30))
     }
 
     // The signed commit can carry 4 MiB of files, so it gets more time.
@@ -120,8 +123,8 @@ struct GHRunnerTests {
             expectedHead: try #require(CommitID(String(repeating: "a", count: 40))),
             headline: "Fix", body: "", changes: [])
         _ = try await gh(runner).write(.createSignedCommit(commit))
-        #expect(runner.commands.first?.timeout == .seconds(120))
-        #expect(GHRunner.signedCommitTimeout == .seconds(120))
+        expectEqual(runner.commands.first?.timeout, .seconds(120))
+        expectEqual(GHRunner.signedCommitTimeout, .seconds(120))
     }
 
     @Test func aQueryWithAMutationIsRefusedBeforeGhRuns() async {
@@ -195,7 +198,7 @@ struct GHRunnerTests {
     @Test func aReadKeepsAnAnswerWithDataAndErrors() async throws {
         let partial = #"{"data":{"viewer":{"login":"me"}},"errors":[{"message":"bad"}]}"#
         let runner = FakeRunner(ExecResult(.exited(1), stdout: partial, stderr: "GraphQL: bad"))
-        #expect(try await gh(runner).read(read) == Data(partial.utf8))
+        try await expectEqual(gh(runner).read(read), Data(partial.utf8))
         // A write with errors next to a result ran, so its outcome is not known.
         let write = GitHubWrite.resolveThread(try node("PRRT_1"))
         await #expect(throws: GitHubError.unknownOutcome("bad")) {
@@ -276,18 +279,19 @@ struct GHRunnerTests {
     @Test func aLogReadIsAGetWithNoBodyInTheReviewsFolder() async throws {
         let runner = FakeRunner(ExecResult(.exited(0), stdout: "log text"))
         let answer = try await gh(runner).fetch(try jobLog())
-        #expect(answer == Data("log text".utf8))
+        expectEqual(answer, Data("log text".utf8))
         let run = try #require(runner.commands.first)
-        #expect(
-            run.arguments == [
+        expectEqual(
+            run.arguments,
+            [
                 "api", "--allow-escape-sequences", "repos/Owner-A/Repo-A/actions/jobs/101/logs",
             ])
         #expect(!run.arguments.contains("--method"))
         #expect(run.input == nil)
-        #expect(run.directory == folder.path(percentEncoded: false))
-        #expect(run.timeout == .seconds(60))
-        #expect(GHRunner.logTimeout == .seconds(60))
-        #expect(run.outputLimit == 16 * 1_048_576)
+        expectEqual(run.directory, folder.path(percentEncoded: false))
+        expectEqual(run.timeout, .seconds(60))
+        expectEqual(GHRunner.logTimeout, .seconds(60))
+        expectEqual(run.outputLimit, 16 * 1_048_576)
         #expect(run.waitsForEnd)
     }
 
@@ -313,9 +317,10 @@ struct GHRunnerTests {
                 : ExecResult(.exited(0), stdout: "plain log")
         }
         let answer = try await gh(old).fetch(try jobLog())
-        #expect(answer == Data("plain log".utf8))
-        #expect(
-            old.commands.map(\.arguments) == [
+        expectEqual(answer, Data("plain log".utf8))
+        expectEqual(
+            old.commands.map(\.arguments),
+            [
                 ["api", "--allow-escape-sequences", "repos/Owner-A/Repo-A/actions/jobs/101/logs"],
                 ["api", "repos/Owner-A/Repo-A/actions/jobs/101/logs"],
             ])
@@ -326,7 +331,7 @@ struct GHRunnerTests {
         await #expect(throws: GitHubError.unknownOutcome(flag)) {
             try await gh(both).fetch(try jobLog())
         }
-        #expect(both.commands.count == 2)
+        expectEqual(both.commands.count, 2)
     }
 
     @Test func anyOtherFailureOfALogReadIsNotReadAgain() async throws {
@@ -344,7 +349,7 @@ struct GHRunnerTests {
         for result in results {
             let runner = FakeRunner(result)
             await #expect(throws: (any Error).self) { try await gh(runner).fetch(try jobLog()) }
-            #expect(runner.commands.count == 1, "\(result.stderr)")
+            expectEqual(runner.commands.count, 1, "\(result.stderr)")
         }
     }
 
@@ -353,16 +358,17 @@ struct GHRunnerTests {
         let state = consentingState()
         let write = GitHubWrite.rerunFailedJobs(
             try #require(RepoName("Owner-A/Repo-A")), try #require(RunID(55)),
-            consent: try #require(state.ciConsent(true)))
+            by: .setting(try #require(state.ciConsent(true))))
         _ = try await gh(runner).write(write)
         let run = try #require(runner.commands.first)
-        #expect(
-            run.arguments == [
+        expectEqual(
+            run.arguments,
+            [
                 "api", "--method", "POST", "repos/Owner-A/Repo-A/actions/runs/55/rerun-failed-jobs",
                 "--input", "-",
             ])
-        #expect(run.input == Data("{}".utf8))
-        #expect(run.timeout == .seconds(30))
+        expectEqual(run.input, Data("{}".utf8))
+        expectEqual(run.timeout, .seconds(30))
     }
 
     // The fake of the tests answers by name, records each call and refuses a mutation as gh does.
@@ -371,7 +377,7 @@ struct GHRunnerTests {
         let fake = FakeGitHub(answers: [
             "viewer": .success(Data("{}".utf8)), "resolveReviewThread": .failure(.timedOut),
         ])
-        #expect(try await fake.read(read) == Data("{}".utf8))
+        try await expectEqual(fake.read(read), Data("{}".utf8))
         await #expect(throws: GitHubError.timedOut) { try await fake.write(write) }
         let mutation = GitHubQuery(name: "m", text: "mutation { x }", variables: [:])
         await #expect(throws: GitHubError.notSent) { try await fake.read(mutation) }
@@ -379,14 +385,14 @@ struct GHRunnerTests {
         await #expect(throws: GitHubError.refused("FakeGitHub has no answer for other.")) {
             try await fake.read(other)
         }
-        #expect(fake.calls == [.read("viewer"), .write(write), .read("other")])
-        #expect(FakeGitHub.key(write) == "resolveReviewThread")
+        expectEqual(fake.calls, [.read("viewer"), .write(write), .read("other")])
+        expectEqual(FakeGitHub.key(write), "resolveReviewThread")
         let rerun = GitHubWrite.rerunFailedJobs(
             try #require(RepoName("o/r")), try #require(RunID(5)),
-            consent: try #require(consentingState().ciConsent(true)))
-        #expect(FakeGitHub.key(rerun) == FakeGitHub.rerunKey)
+            by: .setting(try #require(consentingState().ciConsent(true))))
+        expectEqual(FakeGitHub.key(rerun), FakeGitHub.rerunKey)
         let logs = FakeGitHub(answers: ["job-log 101": .success(Data("log".utf8))])
-        #expect(try await logs.fetch(try jobLog()) == Data("log".utf8))
-        #expect(logs.calls == [.fetch("job-log 101")])
+        try await expectEqual(logs.fetch(try jobLog()), Data("log".utf8))
+        expectEqual(logs.calls, [.fetch("job-log 101")])
     }
 }

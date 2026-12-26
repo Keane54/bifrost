@@ -22,29 +22,29 @@ private let old = row("a", state: .parked, worktree: wt)
 struct FolderSharerTests {
     @Test func aRunningRowInTheWorktreeOfAParkedRowSharesTheFolder() {
         let other = row("b", cwd: "\(wt)/src", state: .working)
-        #expect(folderSharer(of: old, in: [old, other]) == other)
+        expectEqual(folderSharer(of: old, in: [old, other]), other)
     }
 
     @Test func aParkedRowAlsoSharesTheFolder() {
         let other = row("b", cwd: wt, state: .parked)
-        #expect(folderSharer(of: old, in: [old, other]) == other)
+        expectEqual(folderSharer(of: old, in: [old, other]), other)
     }
 
     @Test func theStoredWorktreeOfTheOtherRowCounts() {
         let stored = row("b", state: .parked, worktree: wt)
-        #expect(folderSharer(of: old, in: [stored, old]) == stored)
+        expectEqual(folderSharer(of: old, in: [stored, old]), stored)
     }
 
     @Test func theStateOfTheRowItselfDoesNotMatter() {
         let running = row("a", cwd: "\(wt)/src")
         let other = row("b", cwd: wt, state: .needsYou)
-        #expect(folderSharer(of: running, in: [running, other]) == other)
+        expectEqual(folderSharer(of: running, in: [running, other]), other)
     }
 
     @Test func theFirstSharerInTheOrderOfTheRowsComes() {
         let first = row("b", cwd: wt)
         let second = row("c", cwd: "\(wt)/docs")
-        #expect(folderSharer(of: old, in: [old, first, second]) == first)
+        expectEqual(folderSharer(of: old, in: [old, first, second]), first)
     }
 
     @Test func aPlainFolderHasNoSharer() {

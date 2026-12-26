@@ -5,7 +5,7 @@ import Testing
 
 @testable import BifrostDailyUpdate
 
-// The changes of the day state (docs/behaviour/daily-update.md, "The day state").
+// The changes of the day state (docs/behaviour/daily-update.md, "The state of the day").
 @Suite("the Daily update state", .testTimeLimit)
 struct DailyStateTests {
     private let now = Date(timeIntervalSince1970: 1_780_000_000)
@@ -19,33 +19,33 @@ struct DailyStateTests {
     @Test func aRunKeepsAChangedDraftAndOffersTheNewOne() {
         var state = DailyState(marks: .fresh("2026-11-18"))
         state.apply(run: [result("a", "first")], unplaced: [], at: now)
-        #expect(state.areas["a"]?.draft == "first")
-        #expect(state.areas["a"]?.edited == false)
+        expectEqual(state.areas["a"]?.draft, "first")
+        expectEqual(state.areas["a"]?.edited, false)
         // A draft that the user did not change is replaced.
         state.apply(run: [result("a", "second")], unplaced: [], at: now)
-        #expect(state.areas["a"]?.draft == "second")
+        expectEqual(state.areas["a"]?.draft, "second")
         #expect(state.areas["a"]?.pending == nil)
         // A draft that the user changed stays, and the new draft waits beside it.
         state.editDraft("a", text: "mine")
         state.apply(run: [result("a", "third")], unplaced: [], at: now)
-        #expect(state.areas["a"]?.draft == "mine")
-        #expect(state.areas["a"]?.edited == true)
-        #expect(state.areas["a"]?.pending == "third")
+        expectEqual(state.areas["a"]?.draft, "mine")
+        expectEqual(state.areas["a"]?.edited, true)
+        expectEqual(state.areas["a"]?.pending, "third")
         // The same text as the changed draft gives no pending draft.
         state.apply(run: [result("a", "mine")], unplaced: [], at: now)
         #expect(state.areas["a"]?.pending == nil)
-        #expect(state.areas["a"]?.edited == true)
+        expectEqual(state.areas["a"]?.edited, true)
         // The user takes the pending draft, or keeps their own.
         state.apply(run: [result("a", "fourth")], unplaced: [], at: now)
         state.keepMine("a")
         #expect(state.areas["a"]?.pending == nil)
-        #expect(state.areas["a"]?.draft == "mine")
+        expectEqual(state.areas["a"]?.draft, "mine")
         state.apply(run: [result("a", "fifth")], unplaced: [], at: now)
         state.usePending("a")
-        #expect(state.areas["a"]?.draft == "fifth")
-        #expect(state.areas["a"]?.edited == false)
+        expectEqual(state.areas["a"]?.draft, "fifth")
+        expectEqual(state.areas["a"]?.edited, false)
         #expect(state.areas["a"]?.pending == nil)
-        #expect(state.lastRun == DailyRun(at: now, ok: true))
+        expectEqual(state.lastRun, DailyRun(at: now, ok: true))
     }
 
     @Test func redoReplacesItsOwnTabOnly() {
@@ -54,11 +54,11 @@ struct DailyStateTests {
         state.editDraft("a", text: "a mine")
         state.editDraft("b", text: "b mine")
         state.redo(result("a", "a2"), since: now)
-        #expect(state.areas["a"]?.draft == "a2")
-        #expect(state.areas["a"]?.edited == false)
-        #expect(state.areas["a"]?.since == now)
-        #expect(state.areas["b"]?.draft == "b mine")
-        #expect(state.areas["b"]?.edited == true)
+        expectEqual(state.areas["a"]?.draft, "a2")
+        expectEqual(state.areas["a"]?.edited, false)
+        expectEqual(state.areas["a"]?.since, now)
+        expectEqual(state.areas["b"]?.draft, "b mine")
+        expectEqual(state.areas["b"]?.edited, true)
     }
 
     @Test func aNewDayGivesFreshMarks() {
@@ -67,21 +67,21 @@ struct DailyStateTests {
         state.editDraft("a", text: "mine")
         state.apply(run: [result("a", "two")], unplaced: [], at: now)
         state.markSent("a", at: now)
-        state.setFirstShown()
-        state.setSecondShown()
+        state.marks.show(.first)
+        state.marks.show(.second)
         state.setSkipped(true)
         state.rollDay(to: "2026-11-17")
         #expect(state.marks.skipped)
         state.rollDay(to: "2026-11-18")
-        #expect(state.marks == .fresh("2026-11-18"))
+        expectEqual(state.marks, .fresh("2026-11-18"))
         #expect(state.areas["a"]?.pending == nil)
-        #expect(state.areas["a"]?.edited == false)
-        #expect(state.areas["a"]?.draft == "mine")
+        expectEqual(state.areas["a"]?.edited, false)
+        expectEqual(state.areas["a"]?.draft, "mine")
         // The last send stays for the next period.
-        #expect(state.lastSent["a"] == now)
+        expectEqual(state.lastSent["a"], now)
         // The run of the new day replaces the draft that the user changed on the day before.
         state.apply(run: [result("a", "three")], unplaced: [], at: now)
-        #expect(state.areas["a"]?.draft == "three")
+        expectEqual(state.areas["a"]?.draft, "three")
     }
 
     @Test func markSentAndUndo() {
@@ -89,11 +89,11 @@ struct DailyStateTests {
         var state = DailyState(marks: .fresh("2026-11-18"))
         state.markSent("a", at: earlier)
         state.markSent("a", at: now)
-        #expect(state.lastSent["a"] == now)
-        #expect(state.prevSent["a"] == earlier)
-        #expect(state.marks.sent["a"] == now)
+        expectEqual(state.lastSent["a"], now)
+        expectEqual(state.prevSent["a"], earlier)
+        expectEqual(state.marks.sent["a"], now)
         state.undoSent("a")
-        #expect(state.lastSent["a"] == earlier)
+        expectEqual(state.lastSent["a"], earlier)
         #expect(state.prevSent["a"] == nil)
         #expect(state.marks.sent["a"] == nil)
         // The first send, undone, leaves no last send.
@@ -113,16 +113,16 @@ struct DailyStateTests {
         #expect(state.start(of: "a") == nil)
         state.apply(run: [result("a", "one")], unplaced: [], at: read, readTo: read)
         state.markSent("a", at: sent)
-        #expect(state.start(of: "a") == read)
-        #expect(state.lastSent["a"] == sent)
-        #expect(state.updates == [SentUpdate(area: "a", at: sent, text: "one")])
+        expectEqual(state.start(of: "a"), read)
+        expectEqual(state.lastSent["a"], sent)
+        expectEqual(state.updates, [SentUpdate(area: "a", at: sent, text: "one")])
         let saved = try JSONDecoder().decode(
             DailyState.self, from: JSONEncoder().encode(state))
         #expect(saved.start(of: "a") == read && saved.updates == state.updates)
         // An older Bifrost only knows lastSent, so its send counts by itself.
         var older = saved
         older.lastSent["a"] = sent.addingTimeInterval(86400)
-        #expect(older.start(of: "a") == sent.addingTimeInterval(86400))
+        expectEqual(older.start(of: "a"), sent.addingTimeInterval(86400))
         // An Undo and the send before it.
         let next = sent.addingTimeInterval(86400)
         state.apply(run: [], unplaced: [], at: next)
@@ -139,10 +139,10 @@ struct DailyStateTests {
         state.apply(run: [result("a", "one")], unplaced: [], at: now, readTo: now)
         state.editDraft("a", text: "mine")
         state.apply(run: [result("a", "two")], unplaced: [], at: later, readTo: later)
-        #expect(state.readTo["a"] == now)
+        expectEqual(state.readTo["a"], now)
         var taken = state
         taken.usePending("a")
-        #expect(taken.readTo["a"] == later)
+        expectEqual(taken.readTo["a"], later)
         state.keepMine("a")
         #expect(state.readTo["a"] == now && state.pendingReadTo.isEmpty)
     }
@@ -154,10 +154,77 @@ struct DailyStateTests {
         state.apply(run: [result("a", "one")], unplaced: [], at: now, readTo: now)
         // A Refresh that fails a few minutes later changes nothing for the draft of today.
         state.failRun(at: now.addingTimeInterval(300), .timeout)
-        #expect(state.readTo["a"] == now)
+        expectEqual(state.readTo["a"], now)
         state.failRun(at: morning, .timeout)
         state.markSent("a", at: morning)
-        #expect(state.start(of: "a") == morning)
+        expectEqual(state.start(of: "a"), morning)
+    }
+
+    // GitHub didn't answer on Wednesday, so Thursday's draft reads Wednesday again, and what's been
+    // told by then is known (covered). It doesn't go back further than a week.
+    @Test func whatCouldNotBeReadIsReadAgain() {
+        let day: TimeInterval = 86400
+        let start = now.addingTimeInterval(-day)
+        var state = DailyState(marks: .fresh("2026-11-18"))
+        state.apply(
+            run: [result("a", "one")], unplaced: [], at: now, since: ["a": start], readTo: now,
+            isPartial: true)
+        state.markSent("a", at: now)
+        expectEqual(state.start(of: "a"), start)
+        state.redo(result("a", "two"), since: start, readTo: now, isPartial: true)
+        expectEqual(state.readTo["a"], start)
+        state.redo(result("a", "two"), since: start, readTo: now)
+        expectEqual(state.readTo["a"], now)
+        let long = now.addingTimeInterval(-30 * day)
+        state.redo(result("a", "two"), since: long, readTo: now, isPartial: true)
+        expectEqual(state.readTo["a"], now.addingTimeInterval(-7 * day))
+        // The start isn't when the draft was read, so a send of a draft of today still counts as
+        // one of it when a later run fails.
+        state.failRun(at: now.addingTimeInterval(300), .timeout)
+        expectEqual(state.readTo["a"], now.addingTimeInterval(-7 * day))
+    }
+
+    @Test func aCopiedDraftStaysForTheDay() throws {
+        var state = DailyState(marks: .fresh("2026-11-18"))
+        state.apply(run: [result("a", "one")], unplaced: [], at: now, readTo: now)
+        state.areas["a"]?.copied = true
+        let later = now.addingTimeInterval(600)
+        state.apply(run: [result("a", "two")], unplaced: [], at: later, readTo: later)
+        #expect(state.areas["a"]?.draft == "one" && state.readTo["a"] == now)
+        let saved = try JSONDecoder().decode(DailyState.self, from: JSONEncoder().encode(state))
+        expectEqual(saved.areas["a"], state.areas["a"])
+        state.rollDay(to: "2026-11-19")
+        state.apply(run: [result("a", "three")], unplaced: [], at: later, readTo: later)
+        expectEqual(state.areas["a"]?.draft, "three")
+    }
+
+    // The first repository is picked while a draft from the board has the user's changes in it. The
+    // evidence of the new draft isn't what the old one rests on, so it waits with its draft.
+    @Test func theWorkOfADraftThatWaitsWaitsToo() throws {
+        let later = now.addingTimeInterval(600)
+        var state = DailyState(marks: .fresh("2026-11-18"))
+        state.apply(run: [result("a", "one")], unplaced: [], at: now, readTo: now)
+        state.editDraft("a", text: "mine")
+        var new = result("a", "two")
+        new.work = AreaWork(pieces: [piece("w")], sentences: [sentence("two", ["w"])])
+        state.apply(run: [new], unplaced: [], at: later, readTo: later)
+        #expect(state.areas["a"]?.draft == "mine" && state.areas["a"]?.pending == "two")
+        #expect(state.work["a"] == nil && state.areas["a"]?.read == now)
+        let saved = try JSONDecoder().decode(DailyState.self, from: JSONEncoder().encode(state))
+        expectEqual(saved.areas["a"], state.areas["a"])
+        var kept = state
+        kept.keepMine("a")
+        #expect(kept.work["a"] == nil && kept.areas["a"]?.pendingWork == nil)
+        state.usePending("a")
+        #expect(state.areas["a"]?.draft == "two" && state.areas["a"]?.read == later)
+        expectEqual(state.work["a"], new.work)
+    }
+
+    // A file from before drafts had their own time has only how far they had read.
+    @Test func anOlderFileSaysWhenItsDraftWasRead() throws {
+        let text = #"{"version":1,"areas":{"a":{"draft":"d"}},"readTo":{"a":1000}}"#
+        let state = try JSONDecoder().decode(DailyState.self, from: Data(text.utf8))
+        expectEqual(state.areas["a"]?.read, Date(timeIntervalSince1970: 1))
     }
 
     @Test func aRunLeavesASentAreaAlone() {
@@ -167,7 +234,7 @@ struct DailyStateTests {
         state.apply(run: [result("a", "nothing"), result("b", "two")], unplaced: [], at: now)
         #expect(state.areas["a"]?.draft == "one" && state.areas["b"]?.draft == "two")
         state.redo(result("a", "again"))
-        #expect(state.areas["a"]?.draft == "again")
+        expectEqual(state.areas["a"]?.draft, "again")
     }
 
     @Test func skipTodayAndFailures() {
@@ -177,16 +244,16 @@ struct DailyStateTests {
         state.setSkipped(false)
         #expect(!state.marks.skipped)
         state.failRun(at: now, .sourceUnavailable, detail: "needs auth")
-        #expect(
-            state.lastRun
-                == DailyRun(at: now, ok: false, failure: .sourceUnavailable, detail: "needs auth"))
-        #expect(
-            FailureCode.sourceUnavailable.text(detail: "needs auth", server: "board-one")
-                == "Bifrost couldn't reach board-one (needs auth). "
+        expectEqual(
+            state.lastRun,
+            DailyRun(at: now, ok: false, failure: .sourceUnavailable, detail: "needs auth"))
+        expectEqual(
+            FailureCode.sourceUnavailable.text(detail: "needs auth", server: "board-one"),
+            "Bifrost couldn't reach board-one (needs auth). "
                 + "Check it in Claude Code with /mcp."
         )
-        #expect(
-            FailureCode.timeout.text() == "The run took more than 5 minutes, so Bifrost stopped it."
+        expectEqual(
+            FailureCode.timeout.text(), "The run took more than 5 minutes, so Bifrost stopped it."
         )
     }
 
@@ -198,8 +265,8 @@ struct DailyStateTests {
              "lastRun":{"at":"x"},"extra":true}
             """
         let state = try JSONDecoder().decode(DailyState.self, from: Data(text.utf8))
-        #expect(state.marks == .fresh(""))
-        #expect(state.lastSent == ["a": Date(timeIntervalSince1970: 1)])
+        expectEqual(state.marks, .fresh(""))
+        expectEqual(state.lastSent, ["a": Date(timeIntervalSince1970: 1)])
         // A time that is too large reads as missing, and a save never traps.
         let huge =
             #"{"version":1,"areas":{"a":{"draft":"d","since":1e300}},"#
@@ -209,10 +276,10 @@ struct DailyStateTests {
         #expect(big.lastRun == nil)
         big.markSent("a", at: Date(timeIntervalSince1970: 1e300))
         #expect(throws: Never.self) { try JSONEncoder().encode(big) }
-        #expect(state.areas.keys.sorted() == ["a"])
-        #expect(state.unplaced.count == 1)
+        expectEqual(state.areas.keys.sorted(), ["a"])
+        expectEqual(state.unplaced.count, 1)
         #expect(state.lastRun == nil)
-        #expect(state.unknown.values["extra"] == true)
+        expectEqual(state.unknown.values["extra"], true)
         let later = try JSONDecoder().decode(DailyState.self, from: Data(#"{"version":2}"#.utf8))
         #expect(later.areas.isEmpty)
     }

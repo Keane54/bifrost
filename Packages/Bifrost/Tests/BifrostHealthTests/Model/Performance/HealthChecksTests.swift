@@ -1,6 +1,7 @@
 // The checks of the Performance monitor (docs/behaviour/health.md, "Performance"): one test for
 // each check at its limits.
 import BifrostFoundation
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -53,18 +54,19 @@ private func problem(_ text: String, past: Bool = false) -> HealthReason {
 struct HealthChecksTests {
     @Test func bifrostsOwnMemoryWarnsAbove1GBAndIsAProblemAbove1Point5GB() {
         #expect(memoryReasons(1024).isEmpty)
-        #expect(
-            memoryReasons(1024 + 1) == [
+        expectEqual(
+            memoryReasons(1024 + 1),
+            [
                 warning("Bifrost's own processes are using 1.01 GB RAM, above the 1 GB limit.")
             ])
-        #expect(
-            memoryReasons(1536)
-                == [warning("Bifrost's own processes are using 1.5 GB RAM, above the 1 GB limit.")])
-        #expect(
-            memoryReasons(1843)
-                == [
-                    problem("Bifrost's own processes are using 1.8 GB RAM, above the 1.5 GB limit.")
-                ])
+        expectEqual(
+            memoryReasons(1536),
+            [warning("Bifrost's own processes are using 1.5 GB RAM, above the 1 GB limit.")])
+        expectEqual(
+            memoryReasons(1843),
+            [
+                problem("Bifrost's own processes are using 1.8 GB RAM, above the 1.5 GB limit.")
+            ])
     }
 
     @Test func theChatTerminalsDoNotCountForTheMemoryLimits() {
@@ -85,12 +87,12 @@ struct HealthChecksTests {
         #expect(terminalReasons(500).isEmpty)
         // 500.3 MB shows as 500 MB, so it gives no reason: a text never shows its limit.
         #expect(terminalReasons(500.3).isEmpty)
-        #expect(
-            terminalReasons(500.6)
-                == [warning("A chat terminal is using 501 MB RAM, above the 500 MB limit.")])
-        #expect(
-            terminalReasons(1612)
-                == [warning("A chat terminal is using 1,612 MB RAM, above the 500 MB limit.")])
+        expectEqual(
+            terminalReasons(500.6),
+            [warning("A chat terminal is using 501 MB RAM, above the 500 MB limit.")])
+        expectEqual(
+            terminalReasons(1612),
+            [warning("A chat terminal is using 1,612 MB RAM, above the 500 MB limit.")])
     }
 
     @Test func theGrowthWarnsAbove300AndIsAProblemAbove800MBAnHour() {
@@ -99,12 +101,12 @@ struct HealthChecksTests {
             return reasons(input(at: 3615, history: samples))
         }
         #expect(growthReasons(300).isEmpty)
-        #expect(
-            growthReasons(301) == [warning("Bifrost's memory is growing by about 301 MB an hour.")])
-        #expect(
-            growthReasons(800) == [warning("Bifrost's memory is growing by about 800 MB an hour.")])
-        #expect(
-            growthReasons(801) == [problem("Bifrost's memory is growing by about 801 MB an hour.")])
+        expectEqual(
+            growthReasons(301), [warning("Bifrost's memory is growing by about 301 MB an hour.")])
+        expectEqual(
+            growthReasons(800), [warning("Bifrost's memory is growing by about 800 MB an hour.")])
+        expectEqual(
+            growthReasons(801), [problem("Bifrost's memory is growing by about 801 MB an hour.")])
     }
 
     @Test func theCPUWarnsAbove50AndIsAProblemAbove100PercentOfOneCore() {
@@ -112,15 +114,15 @@ struct HealthChecksTests {
             reasons(input(at: 135, history: history(until: 135, cpu: cpu)))
         }
         #expect(cpuReasons(50).isEmpty)
-        #expect(
-            cpuReasons(51)
-                == [warning("Bifrost is using 51% CPU on average over the last 2 minutes.")])
-        #expect(
-            cpuReasons(100)
-                == [warning("Bifrost is using 100% CPU on average over the last 2 minutes.")])
-        #expect(
-            cpuReasons(101)
-                == [problem("Bifrost is using 101% CPU on average over the last 2 minutes.")])
+        expectEqual(
+            cpuReasons(51),
+            [warning("Bifrost is using 51% CPU on average over the last 2 minutes.")])
+        expectEqual(
+            cpuReasons(100),
+            [warning("Bifrost is using 100% CPU on average over the last 2 minutes.")])
+        expectEqual(
+            cpuReasons(101),
+            [problem("Bifrost is using 101% CPU on average over the last 2 minutes.")])
         // Before the samples cover 2 minutes, the CPU gives no reason.
         #expect(reasons(input(at: 120, history: history(until: 120, cpu: 200))).isEmpty)
         // With no fresh sample, the CPU and the growth give no reason.
@@ -132,20 +134,22 @@ struct HealthChecksTests {
         #expect(reasons(input(frameRates: [12])).isEmpty)
         #expect(reasons(input(frameRates: [31, 29])).isEmpty)
         #expect(reasons(input(frameRates: [30, 29])).isEmpty)
-        #expect(reasons(input(frameRates: [29.9, 29])) == low)
+        expectEqual(reasons(input(frameRates: [29.4, 29])), low)
+        // A display of 30 Hz measures a little under 30, which shows as "30 fps".
+        #expect(reasons(input(frameRates: [29.97, 29.9])).isEmpty)
     }
 
     @Test func theMainThreadDelayWarnsAbove200msAndIsAProblemAbove1s() {
         #expect(reasons(input(delay: .milliseconds(200))).isEmpty)
-        #expect(
-            reasons(input(delay: .milliseconds(201)))
-                == [warning("Bifrost's main process was slow to respond (up to 201 ms).")])
-        #expect(
-            reasons(input(delay: .seconds(1)))
-                == [warning("Bifrost's main process was slow to respond (up to 1000 ms).")])
-        #expect(
-            reasons(input(delay: .milliseconds(1001)))
-                == [problem("Bifrost's main process was slow to respond (up to 1001 ms).")])
+        expectEqual(
+            reasons(input(delay: .milliseconds(201))),
+            [warning("Bifrost's main process was slow to respond (up to 201 ms).")])
+        expectEqual(
+            reasons(input(delay: .seconds(1))),
+            [warning("Bifrost's main process was slow to respond (up to 1000 ms).")])
+        expectEqual(
+            reasons(input(delay: .milliseconds(1001))),
+            [problem("Bifrost's main process was slow to respond (up to 1001 ms).")])
     }
 
     @Test func aFailedStartOfLiveDetailsWarnsUntilAGoodStart() {
@@ -153,31 +157,32 @@ struct HealthChecksTests {
         let time = EventTime(at: .seconds(10), wall: start)
         let line = events.record(
             .liveStart(failed: "The socket is in use."), online: true, at: time)
-        #expect(line == "live details did not start: The socket is in use.")
+        expectEqual(line, "live details did not start: The socket is in use.")
         let failed = [warning("Bifrost couldn't start the Live details link.", past: true)]
-        #expect(reasons(input(events: events)) == failed)
+        expectEqual(reasons(input(events: events)), failed)
         #expect(events.record(.liveStart(failed: nil), online: true, at: time) == nil)
         #expect(reasons(input(events: events)).isEmpty)
     }
 
     @Test func aTerminalWithNoChatWindowWarns() {
         #expect(reasons(input(orphans: 0)).isEmpty)
-        #expect(
-            reasons(input(orphans: 1))
-                == [warning("1 chat terminal is running with no chat window.")])
-        #expect(
-            reasons(input(orphans: 2))
-                == [warning("2 chat terminals are running with no chat window.")])
+        expectEqual(
+            reasons(input(orphans: 1)),
+            [warning("1 chat terminal is running with no chat window.")])
+        expectEqual(
+            reasons(input(orphans: 2)),
+            [warning("2 chat terminals are running with no chat window.")])
     }
 
     @Test func aFailedSaveWarnsForAnHour() {
         var events = PastEvents()
         let failedAt = EventTime(at: .seconds(100), wall: start.addingTimeInterval(180))
         let line = events.record(.saveFailed(what: "the settings"), online: true, at: failedAt)
-        #expect(line == "save failed: the settings")
+        expectEqual(line, "save failed: the settings")
         _ = events.record(.saveFailed(what: "the Daily update state"), online: true, at: failedAt)
-        #expect(
-            reasons(input(at: 3699, events: events)) == [
+        expectEqual(
+            reasons(input(at: 3699, events: events)),
+            [
                 warning("Bifrost couldn't save your settings at 09:03.", past: true),
                 warning("Bifrost couldn't save the Daily update state at 09:03.", past: true),
             ])
@@ -195,9 +200,9 @@ struct HealthChecksTests {
         #expect(HealthChecks.level(of: reasons(old), measured: old.hasFreshSample) == nil)
         let fresh = input(at: 90, history: history(until: 30))
         #expect(fresh.hasFreshSample)
-        #expect(HealthChecks.level(of: reasons(fresh), measured: true) == .ok)
+        expectEqual(HealthChecks.level(of: reasons(fresh), measured: true), .ok)
         // A reason gives its level also with no sample.
-        #expect(HealthChecks.level(of: reasons(input(orphans: 1)), measured: false) == .warning)
+        expectEqual(HealthChecks.level(of: reasons(input(orphans: 1)), measured: false), .warning)
     }
 
     @Test func problemReasonsComeFirst() {
@@ -205,8 +210,8 @@ struct HealthChecksTests {
             input(
                 at: 30, history: history(until: 30) { _ in 1843 }, delay: .milliseconds(300),
                 orphans: 1))
-        #expect(found.map(\.level) == [.problem, .warning, .warning])
-        #expect(found.first?.text.hasPrefix("Bifrost's own processes") == true)
-        #expect(HealthChecks.level(of: found, measured: true) == .problem)
+        expectEqual(found.map(\.level), [.problem, .warning, .warning])
+        expectEqual(found.first?.text.hasPrefix("Bifrost's own processes"), true)
+        expectEqual(HealthChecks.level(of: found, measured: true), .problem)
     }
 }

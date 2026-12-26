@@ -20,7 +20,7 @@ private func close(_ a: Double, _ b: Double, _ places: Double = 6) -> Bool {
 struct BackgroundLayerTests {
     @Test("the window background colour stays so the first paint has no flash")
     func windowBackground() {
-        #expect(ThemeTokens.bg == TokenColour.rgb(0x0a, 0x0a, 0x0a))
+        expectEqual(ThemeTokens.bg, TokenColour.rgb(0x0a, 0x0a, 0x0a))
     }
 
     @Test
@@ -32,8 +32,8 @@ struct BackgroundLayerTests {
     @Test("each field has its own icon colour at a part of the token strength")
     func ownColour() {
         let icons = Motion.fields.compactMap(\.icon)
-        #expect(icons.count == Motion.fields.count)
-        #expect(Set(icons).count == Motion.fields.count)
+        expectEqual(icons.count, Motion.fields.count)
+        expectEqual(Set(icons).count, Motion.fields.count)
         #expect(icons.allSatisfy { (1...6).contains($0) })
         #expect(Motion.glow > 0)
         #expect(Motion.glow <= 0.3)
@@ -65,8 +65,8 @@ struct BackgroundLayerTests {
         #expect(base.icon == nil)
         #expect(base.w >= 1.8)
         #expect(base.h >= 1.8)
-        #expect(base.left == -(base.w - 1) / 2)
-        #expect(base.top == -(base.h - 1) / 2)
+        expectEqual(base.left, -(base.w - 1) / 2)
+        expectEqual(base.top, -(base.h - 1) / 2)
         #expect(Motion.baseIcons.count >= 4)
         #expect(Motion.baseAlpha > 0)
         #expect(Motion.baseAlpha <= 0.15)
@@ -85,7 +85,7 @@ struct BackgroundMotionValueTests {
     @Test("each field has its own cycle of 17 to 37 s with no common factor below 5")
     func ownCycles() {
         let cycles = Motion.fields.map { Int($0.seconds) }
-        #expect(Set(cycles).count == cycles.count)
+        expectEqual(Set(cycles).count, cycles.count)
         #expect(cycles.allSatisfy { $0 >= 17 && $0 <= 37 })
         #expect(Motion.fields.allSatisfy { $0.seconds == $0.seconds.rounded() })
         let all = cycles + [Int(Motion.base.seconds)]
@@ -95,7 +95,7 @@ struct BackgroundMotionValueTests {
                 bad.append("\(a) and \(b)")
             }
         }
-        #expect(bad == [])
+        expectEqual(bad, [])
     }
 
     @Test
@@ -126,7 +126,7 @@ struct BackgroundMotionValueTests {
         }
         // ease-in-out is cubic-bezier(0.42, 0, 0.58, 1): slow at both ends, the same shape at
         // each end.
-        #expect(Motion.ease(0) == 0)
+        expectEqual(Motion.ease(0), 0)
         #expect(close(Motion.ease(1), 1))
         #expect(close(Motion.ease(0.5), 0.5))
         for x in stride(from: 0.05, through: 0.45, by: 0.05) {
@@ -163,10 +163,10 @@ struct BackgroundMotionValueTests {
     @Test("each cycle starts at the still position and no layer fades out")
     func startsStill() {
         for layer in layers {
-            #expect(layer.steps.first == Motion.still)
-            #expect(Motion.still == MotionPose(at: 0, tx: 0, ty: 0, rot: 0, scale: 1, opacity: 1))
+            expectEqual(layer.steps.first, Motion.still)
+            expectEqual(Motion.still, MotionPose(at: 0, tx: 0, ty: 0, rot: 0, scale: 1, opacity: 1))
             #expect(layer.steps.allSatisfy { $0.opacity >= 0.5 && $0.opacity <= 1 })
-            #expect(Motion.state(layer, at: 0) == Motion.still)
+            expectEqual(Motion.state(layer, at: 0), Motion.still)
         }
     }
 
@@ -174,28 +174,28 @@ struct BackgroundMotionValueTests {
     func pausesInPlace() {
         var clock = MotionClock()
         clock.start(at: 100)
-        #expect(clock.time(at: 107.5) == 7.5)
+        expectEqual(clock.time(at: 107.5), 7.5)
         clock.stop(at: 107.5)
-        #expect(clock.time(at: 500) == 7.5)
+        expectEqual(clock.time(at: 500), 7.5)
         clock.start(at: 500)
-        #expect(clock.time(at: 500) == 7.5)
-        #expect(clock.time(at: 501) == 8.5)
+        expectEqual(clock.time(at: 500), 7.5)
+        expectEqual(clock.time(at: 501), 8.5)
         clock.reset()
-        #expect(clock.time(at: 900) == 0)
+        expectEqual(clock.time(at: 900), 0)
         #expect(!clock.running)
     }
 
     @Test
     func stepsFromOneClock() {
-        #expect(Motion.step(0) == 0)
-        #expect(Motion.step(0.0333) == 0)
-        #expect(Motion.step(1.0 / 30 + 1e-9) == 1.0 / 30)
-        #expect(Motion.step(10.05) == 301.0 / 30)
+        expectEqual(Motion.step(0), 0)
+        expectEqual(Motion.step(0.0333), 0)
+        expectEqual(Motion.step(1.0 / 30 + 1e-9), 1.0 / 30)
+        expectEqual(Motion.step(10.05), 301.0 / 30)
         var clock = MotionClock()
-        #expect(clock.time(at: 50) == 0)
+        expectEqual(clock.time(at: 50), 0)
         clock.start(at: 50)
         clock.start(at: 60)
-        #expect(clock.time(at: 70) == 20)
+        expectEqual(clock.time(at: 70), 20)
     }
 }
 
@@ -204,21 +204,21 @@ struct BackgroundMotionValueTests {
 struct MotionStepTests {
     @Test
     func thirtyTimesASecond() {
-        #expect(Motion.rate == 30)
+        expectEqual(Motion.rate, 30)
         #expect(close(Motion.stepSeconds * 1000, 1000.0 / 30))
     }
 
     @Test("the motion clock is the start time plus the run time")
     func clockTime() {
-        #expect(Motion.time(from: 0, startedAt: 1000, now: 1000) == 0)
-        #expect(Motion.time(from: 0, startedAt: 1000, now: 1500) == 500)
+        expectEqual(Motion.time(from: 0, startedAt: 1000, now: 1000), 0)
+        expectEqual(Motion.time(from: 0, startedAt: 1000, now: 1500), 500)
         // A run that starts after a pause continues from the paused time.
-        #expect(Motion.time(from: 12_345, startedAt: 5000, now: 5100) == 12_445)
+        expectEqual(Motion.time(from: 12_345, startedAt: 5000, now: 5100), 12_445)
     }
 
     @Test("the motion clock never moves back")
     func neverBack() {
-        #expect(Motion.time(from: 800, startedAt: 1000, now: 900) == 800)
+        expectEqual(Motion.time(from: 800, startedAt: 1000, now: 900), 800)
     }
 }
 
@@ -234,42 +234,42 @@ struct CanvasSizeTests {
 
     @Test("the device size is the part times the box, rounded up")
     func roundedUp() {
-        #expect(
-            Motion.canvasSize(width: 3840, height: 2160, scale: 1.0 / 2)
-                == PixelSize(width: 1920, height: 1080))
-        #expect(
-            Motion.canvasSize(width: 999, height: 1001, scale: 1.0 / 2)
-                == PixelSize(width: 500, height: 501))
-        #expect(
-            Motion.canvasSize(width: 100, height: 100, scale: 1.0 / 3)
-                == PixelSize(width: 34, height: 34))
+        expectEqual(
+            Motion.canvasSize(width: 3840, height: 2160, scale: 1.0 / 2),
+            PixelSize(width: 1920, height: 1080))
+        expectEqual(
+            Motion.canvasSize(width: 999, height: 1001, scale: 1.0 / 2),
+            PixelSize(width: 500, height: 501))
+        expectEqual(
+            Motion.canvasSize(width: 100, height: 100, scale: 1.0 / 3),
+            PixelSize(width: 34, height: 34))
     }
 
     @Test("the default part applies when no part is given")
     func defaultPart() {
-        #expect(
-            Motion.canvasSize(width: 2400, height: 1200)
-                == PixelSize(
-                    width: Int((2400 * Motion.canvasScale).rounded(.up)),
-                    height: Int((1200 * Motion.canvasScale).rounded(.up))))
+        expectEqual(
+            Motion.canvasSize(width: 2400, height: 1200),
+            PixelSize(
+                width: Int((2400 * Motion.canvasScale).rounded(.up)),
+                height: Int((1200 * Motion.canvasScale).rounded(.up))))
     }
 
     @Test("each side stays from 1 pixel to the largest side")
     func limits() {
-        #expect(
-            Motion.canvasSize(width: 0, height: 0, scale: 0.5) == PixelSize(width: 1, height: 1))
-        #expect(
-            Motion.canvasSize(width: 50_000, height: 40_000, scale: 0.5)
-                == PixelSize(width: Motion.maxCanvasSide, height: Motion.maxCanvasSide))
+        expectEqual(
+            Motion.canvasSize(width: 0, height: 0, scale: 0.5), PixelSize(width: 1, height: 1))
+        expectEqual(
+            Motion.canvasSize(width: 50_000, height: 40_000, scale: 0.5),
+            PixelSize(width: Motion.maxCanvasSide, height: Motion.maxCanvasSide))
         #expect(Motion.maxCanvasSide >= 4096)
         #expect(Motion.maxCanvasSide <= 16_384)
     }
 
     @Test
     func notANumber() {
-        #expect(
-            Motion.canvasSize(width: .infinity, height: .nan, scale: 0.5)
-                == PixelSize(width: 1, height: 1))
+        expectEqual(
+            Motion.canvasSize(width: .infinity, height: .nan, scale: 0.5),
+            PixelSize(width: 1, height: 1))
     }
 }
 
@@ -278,8 +278,8 @@ struct LayerPaintTests {
     @Test("each field fades from full glow at the centre to zero at the edge")
     func fade() {
         let fade = Motion.fade
-        #expect(fade.first.map { [$0.at, $0.part] } == [0, 1])
-        #expect(fade.last.map { [$0.at, $0.part] } == [1, 0])
+        expectEqual(fade.first.map { [$0.at, $0.part] }, [0, 1])
+        expectEqual(fade.last.map { [$0.at, $0.part] }, [1, 0])
         #expect(fade.count >= 6)
         for index in 1..<fade.count {
             #expect(fade[index].at > fade[index - 1].at)
@@ -296,8 +296,8 @@ struct LayerPaintTests {
         #expect(Motion.baseIcons.allSatisfy { (1...6).contains($0) })
         #expect(!Motion.baseIcons.contains(2))
         #expect(!Motion.baseIcons.contains(3))
-        #expect(Motion.baseAngle == 120)
-        #expect(Motion.baseColours == Motion.baseIcons.map { ThemeTokens.icons[$0 - 1] })
+        expectEqual(Motion.baseAngle, 120)
+        expectEqual(Motion.baseColours, Motion.baseIcons.map { ThemeTokens.icons[$0 - 1] })
     }
 
     @Test("the gradient line of an angle runs through the centre of the box")
@@ -307,9 +307,9 @@ struct LayerPaintTests {
             [line.0, line.1, line.2, line.3].map { ($0 * 1e6).rounded() / 1e6 + 0 }
         }
         // 90 degrees goes from the left edge to the right edge.
-        #expect(round(Motion.gradientLine(90, 200, 100)) == [0, 50, 200, 50])
+        expectEqual(round(Motion.gradientLine(90, 200, 100)), [0, 50, 200, 50])
         // 180 degrees goes from the top edge to the bottom edge.
-        #expect(round(Motion.gradientLine(180, 200, 100)) == [100, 0, 100, 100])
+        expectEqual(round(Motion.gradientLine(180, 200, 100)), [100, 0, 100, 100])
         // With an angle, the line is long enough that the corners get the first and the last
         // stop.
         let (x0, y0, x1, y1) = Motion.gradientLine(120, 400, 300)
@@ -328,12 +328,12 @@ struct LayerPaintTests {
 struct DitherTests {
     @Test("a field fades with its distance from the centre")
     func fieldFade() {
-        #expect(Motion.fieldFade(0) == 1)
+        expectEqual(Motion.fieldFade(0), 1)
         #expect(close(Motion.fieldFade(0.2), 0.7, 9))
         #expect(close(Motion.fieldFade(0.1), 0.85, 9))
         #expect(close(Motion.fieldFade(0.9), 0.015, 9))
-        #expect(Motion.fieldFade(1) == 0)
-        #expect(Motion.fieldFade(1.5) == 0)
+        expectEqual(Motion.fieldFade(1), 0)
+        expectEqual(Motion.fieldFade(1.5), 0)
     }
 }
 
@@ -620,7 +620,7 @@ struct BackgroundContrastTests {
                 }
             }
         }
-        #expect(bad == [])
+        expectEqual(bad, [])
     }
 
     @Test("the red box and the yellow box keep a 3:1 contrast on each row")
@@ -642,6 +642,6 @@ struct BackgroundContrastTests {
                 }
             }
         }
-        #expect(bad == [])
+        expectEqual(bad, [])
     }
 }

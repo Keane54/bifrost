@@ -27,10 +27,10 @@ struct BenchChatTests {
         #expect(!BenchRunner.isReady(terminal.state, output: terminal.benchOutput))
         await waitUntil { BenchRunner.isReady(terminal.state, output: terminal.benchOutput) }
         #expect(terminal.benchOutput > 0)
-        #expect(chat.ptys.attach(FakeSession.chatView())?.write([0x03]) == true)
+        expectEqual(chat.ptys.attach(FakeSession.chatView())?.write([0x03]), true)
         await waitUntil { chat.input().contains(0x03) }
         // A later byte is the marker: the attach still takes input after the Ctrl+C.
-        #expect(chat.ptys.attach(FakeSession.chatView())?.write([0x61]) == true)
+        expectEqual(chat.ptys.attach(FakeSession.chatView())?.write([0x61]), true)
         await waitUntil { chat.input().last == 0x61 }
         #expect(terminal.state.attached)
         #expect(!terminal.state.ended)
@@ -54,23 +54,24 @@ struct BenchChatTests {
         #expect(BenchRunner.lostChat([("a", attached), ("b", attached)], phase: .drag) == nil)
         let lost = BenchRunner.lostChat(
             [("a", attached), ("b", ended), ("c", detached)], phase: .drag)
-        #expect(lost == "Chat 2 of 3 ended in the phase drag.")
-        #expect(
-            BenchRunner.lostChat([("a", detached)], phase: .stream)
-                == "Chat 1 of 1 is not attached at the end of the phase stream.")
-        #expect(
-            BenchRunner.lostChat([("a", nil)], phase: .idle)
-                == "Chat 1 of 1 has no terminal at the end of the phase idle.")
+        expectEqual(lost, "Chat 2 of 3 ended in the phase drag.")
+        expectEqual(
+            BenchRunner.lostChat([("a", detached)], phase: .stream),
+            "Chat 1 of 1 is not attached at the end of the phase stream.")
+        expectEqual(
+            BenchRunner.lostChat([("a", nil)], phase: .idle),
+            "Chat 1 of 1 has no terminal at the end of the phase idle.")
     }
 
     // A failed check of the display or of the window gives no result. Another failure is a
     // failure of the harness. The state of the test port shows which.
     @Test func aFailedDisplayCheckIsACheckFailure() {
         #expect(BenchRunner.displayFailure([]).check)
-        #expect(BenchRunner.displayFailure([]).reason == "The window got 1 display frames in 2 s.")
+        expectEqual(
+            BenchRunner.displayFailure([]).reason, "The window got 1 display frames in 2 s.")
         let slow = BenchRunner.displayFailure(Array(repeating: 1.0 / 60, count: 100))
         #expect(slow.check)
-        #expect(slow.reason == "The display period is 16.67 ms, not 8.33 ms within 2 %.")
+        expectEqual(slow.reason, "The display period is 16.67 ms, not 8.33 ms within 2 %.")
         #expect(BenchRunner.lostChat([("a", nil)], phase: .idle) != nil)
         #expect(!BenchFailure("Some chats did not attach.").check)
         #expect(BenchFailure(check: "The screen is off.").check)

@@ -24,22 +24,22 @@ private func row(
 @Suite("the IDs of a row")
 struct SessionIDsTests {
     @Test func theCurrentIdIsTheConversationOfNowElseTheRowId() {
-        #expect(row(kind: .owned).currentIdOrRow == rowId)
-        #expect(row(kind: .owned, currentId: now).currentIdOrRow == now)
-        #expect(row(kind: .external, currentId: now).currentIdOrRow == now)
+        expectEqual(row(kind: .owned).currentIdOrRow, rowId)
+        expectEqual(row(kind: .owned, currentId: now).currentIdOrRow, now)
+        expectEqual(row(kind: .external, currentId: now).currentIdOrRow, now)
     }
 
     // A resume by another ID starts a second job, so an owned row continues only with the ID of
     // its job, and with no ID until Bifrost knows it.
     @Test func anOwnedRowContinuesOnlyWithItsResumeId() {
-        #expect(row(kind: .owned, currentId: now, resumeId: job).continueId == SessionID(job))
+        expectEqual(row(kind: .owned, currentId: now, resumeId: job).continueId, SessionID(job))
         #expect(row(kind: .owned, currentId: now).continueId == nil)
         #expect(row(kind: .owned).continueId == nil)
     }
 
     @Test func anInteractiveRowContinuesWithItsCurrentId() {
-        #expect(row(kind: .external, currentId: now, resumeId: job).continueId == SessionID(now))
-        #expect(row(kind: .external, resumeId: job).continueId == SessionID(rowId))
+        expectEqual(row(kind: .external, currentId: now, resumeId: job).continueId, SessionID(now))
+        expectEqual(row(kind: .external, resumeId: job).continueId, SessionID(rowId))
     }
 
     // The ID goes into a claude argument, so a text that is not a session ID gives none.
@@ -53,6 +53,6 @@ struct SessionIDsTests {
     @Test func aRowWithNoResumeIdHasItsOwnText() {
         let text =
             "Bifrost doesn't know which ID resumes this session yet. Try again in 30 seconds."
-        #expect(ActionRefusal.noResumeId.message == text)
+        expectEqual(ActionRefusal.noResumeId.message, text)
     }
 }

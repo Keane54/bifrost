@@ -97,13 +97,37 @@ The fields of the input file:
   - `job`: the ID of the job on GitHub.
   - `conclusion`: the result that GitHub gave, for example `FAILURE`, `TIMED_OUT` or
     `STARTUP_FAILURE`.
-  - `log`: the path of the log file of the job, or `null` when the log is missing. Read it with
-    the Read tool. Bifrost removed the colour codes and the control characters.
+  - `step`: the failed step that `log` is the log of, or `null` when `log` is the log of the whole
+    job.
+  - `cause`: what the log says went wrong, or `null` when no line says it clearly. The user sees
+    the same text at the failed check. Bifrost copied it from the log, so it is material too:
+    - `cause.test`: the name of the test that failed, or `null`.
+    - `cause.message`: the message of the test or of the tool.
+    - `cause.file` and `cause.line`: the file of the repository that the log names, and the line in
+      it. Each one can be `null`.
+    - `cause.logLine`: the line of the file `log` that says so. The first line is 1. It is `null`
+      when `logCut` is `true`.
+  - `elsewhere`: a file that the log names for the details, for example a report that the job
+    wrote. It is only on the runner, so you cannot read it. Else `null`.
+  - `log`: the path of the log file, or `null` when the log is missing. The file can have many
+    thousands of lines, so do not read all of it. Read it with the Read tool from a few lines
+    before `cause.logLine`. With no `cause.logLine`, search the file with Grep, then read the lines
+    around the hit with an offset. Bifrost removed the times, the colour codes and the control
+    characters.
   - `logCut`: `true` when the log was too long. Then Bifrost kept only the end of the log, and its
-    first line is `[Bifrost cut the start of this log.]`. The error is often near the end.
+    first line is `[Bifrost cut the start of this log.]`.
+  - `jobLog`: the path of the log of the whole job, or `null`. Bifrost gives it only when the log of
+    the step has no `cause` and no `elsewhere`. Its start can be cut too.
   - `logMissing`: why the log is missing, or `null`. For example: `gone` (GitHub has no log of
     the job now), `too large`, `unreadable`, or `not read` (Bifrost reads at most 5 logs in a
     round).
+  - `passedAt`: the newest earlier commit of the PR on which this job passed. It is `null` when
+    there is none in the last 10 commits, or when Bifrost cannot tell.
+  - `failedCommits`: on how many commits in a row this job failed, with `pr.headSha` as the last
+    one, or `null`.
+  - `onTarget`: the result of this job on the newest commit of the base branch: `passed` or
+    `failed`. It is `null` when the job did not run there, when it still runs, or when Bifrost
+    cannot tell.
 - `other`: the failed checks of other CI services and apps. Bifrost has no log of them, and it
   cannot re-run them. They are context only: do not try to fix them, and they are never a reason
   for `retry`. Each check has these fields:
@@ -142,11 +166,17 @@ The fields of the input file:
 ## Find the cause
 
 Steps 2, 3 and 4 of `SKILL.md` apply, with the changes of this file. The logs are in the files of
-`failed`, not on GitHub.
+`failed`, not on GitHub, and `onTarget` says how a job does on the base branch.
 
-- Search the log of each failed job for `##[error]` first, and read the lines above each one. An
-  earlier error can be the real cause, so read more of the log when those lines do not show it.
-  Find the first error, and the step and the command that failed.
+- Start with the `cause` of each failed job, and read the lines around `cause.logLine`. It is only
+  what a line of the log said, so check it against the code. `cause.line` can be a few lines off,
+  because a workflow can test the merge with the base branch. An earlier error can be the real
+  cause.
+- With no `cause`, search the log for `##[error]`, and read the lines above each one. Find the first
+  error, and the step and the command that failed. When the log of the step does not show it, search
+  `jobLog`: an earlier step that was allowed to fail can be the reason.
+- With `elsewhere`, the cause is not in the log. Run that check here when these rules allow it, or
+  give `needs-you`.
 - Find the commands of each failed job in its workflow file below `.github/workflows`. Read the
   file only. Of these commands, run here only the build, the tests, the lint and the type check,
   and only when they can run in 10 minutes or less.
@@ -154,7 +184,8 @@ Steps 2, 3 and 4 of `SKILL.md` apply, with the changes of this file. The logs ar
   When such a step failed, give `needs-you`, or `retry` for an infrastructure fault.
 - When a log is missing, use the name of the job, its workflow file and the checks that you can
   run here to find the cause.
-- Read the changes of the PR (`files.fullDiff`) to find the change that broke the check.
+- With `passedAt`, read `git diff <passedAt> <pr.headSha>` first. The change that broke the job is
+  probably there. Then read the changes of the PR (`files.fullDiff`) when you need more.
 
 ## Decide the outcome
 
@@ -170,6 +201,10 @@ Give the round one outcome. Give only an outcome that is in `allowed`, or `needs
   repository. Also when the outcome that you would choose is not in `allowed`. Bifrost then pushes
   nothing and re-runs nothing. It shows your question to the user, with the names of the failed
   jobs.
+
+When `onTarget` is `failed`, this PR probably did not break the job. Give `needs-you` and say that
+the job fails on the base branch too, unless the log plainly names something that this PR changed.
+`passedAt` and `onTarget` do not prove that a job is flaky.
 
 When you are not sure, give `needs-you`. A wrong fix on the branch of the user is worse than no
 fix.
@@ -267,10 +302,13 @@ These rules apply to every command:
 
 ## The checks
 
-Run the checks only for a fix. Run them on the final files, after your last change: the build,
-test, lint and type check commands of the failed jobs, and the other checks of the repository
-that step 4 of `SKILL.md` names. Never run another step of a failed job (see "Find the cause").
+Run the checks only for a fix. Run them on the final files, after your last change. These rules
+replace the checks that step 4 of `SKILL.md` names:
 
+- Run the command that failed again. When its tool can pick tests, run only the tests that failed.
+- Run the tests for what you changed, with the project's own way to pick them. Run everything only
+  when the change reaches the whole project, as CI runs it after the push.
+- Never run another step of a failed job (see "Find the cause").
 - Run a check only when it can run here in 10 minutes or less. Stop a check that runs longer, and
   count it as blocked.
 - There is no network, and you install no package. A check that
@@ -289,7 +327,7 @@ that step 4 of `SKILL.md` names. Never run another step of a failed job (see "Fi
 
 Bifrost pushes a fix at once only when the fix changes test files only and does not make the tests
 weaker. Bifrost checks the commit that it made: its files and its diff. Each other fix waits for
-the user, who reads it in the Proposals panel and applies it or sends it back.
+the user, who reads it in the PR Workspace and applies it or sends it back.
 
 - A fix waits when it changes the code of the app, a config file, a lockfile, a script, the setup
   of a test runner (for example `conftest.py`, `pytest.ini`, a setup file of the tests or a file
@@ -371,8 +409,10 @@ and re-runs nothing.
 - `headSha`: the value of `pr.headSha`, exactly.
 - `round`: the value of `round` of the input file, exactly.
 - `outcome`: `fix`, `retry` or `needs-you`. A `fix` or a `retry` must be in `allowed`.
-- `reason`: one sentence that says what failed and why you chose the outcome. The text, from 1 to
-  300 characters, on one line.
+- `reason`: what failed and why you chose the outcome, in one sentence, or two when that is easier
+  to read. Write it as one engineer says it to another, in ordinary words, with contractions and
+  British spelling. Say only what the log and the code show, and say so when you are not sure. The
+  text, from 1 to 300 characters, on one line.
 - `commit`: only for `fix`, and needed there. An object with `message` and `paths`.
   - `message`: the commit message, 4,000 characters at most. Its first line has from 1 to 100
     characters. It has no tab and no text that skips CI.

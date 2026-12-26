@@ -1,60 +1,36 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { type OpenOptions, openModule, refuse } from '@bifrost-modules/module-framework/testing'
+import { expect, test } from 'vitest'
 
-import { bundle } from '@bifrost-modules/module-framework/build'
-import {
-  type RunOptions,
-  refusalTexts,
-  runModule,
-  sampleAnswers,
-} from '@bifrost-modules/module-framework/testing'
-import { beforeAll, expect, test } from 'vitest'
-
-const root = join(import.meta.dirname, '..')
-const read = (file: string) => JSON.parse(readFileSync(join(root, file), 'utf8'))
-const manifest = read('bifrost-module.json')
-const sample = read('sample-data.json')
 const minute = 60_000
-
-let code: string
-beforeAll(async () => {
-  code = await bundle({ root })
-})
 
 // Starts the module with a Bifrost whose usage the test can change as it goes: a percentage for the
 // 5-hour window, null for none read yet, or 'failing' to refuse the call.
-const watch = async (used: number | null | 'failing', options: Partial<RunOptions> = {}) => {
-  const bifrost = { used }
-  const answer = sampleAnswers(sample)
-  const run = runModule(code, {
-    manifest,
-    answer: (name, args, context) => {
-      if (name !== 'usage.get') return answer(name, args, context)
-      if (bifrost.used === 'failing') {
-        throw { code: 'call-failed', message: refusalTexts['call-failed'] }
-      }
-      if (bifrost.used === null) return null
-      return {
-        source: 'account',
-        updatedAt: context?.now?.() ?? 0,
-        fiveHour: { usedPercent: bifrost.used, resetsAt: null },
-        sevenDay: null,
-      }
+const watch = async (used: number | null | 'failing', options: OpenOptions = {}) => {
+  const bifrost = { used, resetsAt: null as number | null }
+  const run = await openModule({
+    answers: {
+      'usage.get': (_args, context) => {
+        if (bifrost.used === 'failing') return refuse('call-failed')
+        if (bifrost.used === null) return null
+        return {
+          source: 'account',
+          updatedAt: context.now(),
+          fiveHour: { usedPercent: bifrost.used, resetsAt: bifrost.resetsAt },
+          sevenDay: null,
+        }
+      },
     },
     ...options,
   })
-  await run.settle()
   const count = (name: string) => run.calls.filter(call => call.name === name).length
   return { run, bifrost, count }
 }
 
 test('shows the sample', async () => {
-  const run = runModule(code, { manifest, answer: sampleAnswers(sample) })
-  await run.settle()
+  const run = await openModule()
   expect(run.find('Stat', '5-hour usage').props.value).toBe('42%')
   expect(run.find('Stat', '7-day usage').props.value).toBe('86%')
   run.find('Badge', 'Reached 80%')
-  expect(run.errors).toEqual([])
   expect(run.refusals).toEqual([])
 })
 
@@ -91,6 +67,29 @@ test('notifies once when usage reaches the level', async () => {
   expect(count('notify')).toBe(2)
 })
 
+// Bifrost shows an older reading while it can't get a new one, and then the new one comes back.
+test('says nothing again about a level in the same window', async () => {
+  const { run, bifrost, count } = await watch(70)
+  const read = async (used: number, resetsAt: number) => {
+    Object.assign(bifrost, { used, resetsAt })
+    await run.advance(minute)
+  }
+  const ends = 1_800_000_000_000
+  await read(82, ends)
+  expect(count('notify')).toBe(1)
+  await read(74, ends - minute)
+  await read(83, ends + minute)
+  expect(count('notify')).toBe(1)
+
+  // Another level is news, and so is the next window.
+  run.press(run.find('Segmented'), 'onChange', '95')
+  await read(96, ends)
+  expect(count('notify')).toBe(2)
+  await read(3, ends + 300 * minute)
+  await read(97, ends + 300 * minute)
+  expect(count('notify')).toBe(3)
+})
+
 test('stays quiet when it opens past the level, or the user picks a lower one', async () => {
   const { run, count } = await watch(82)
   run.press(run.find('Segmented'), 'onChange', '50')
@@ -100,14 +99,11 @@ test('stays quiet when it opens past the level, or the user picks a lower one', 
 })
 
 test('keeps the level the user picks', async () => {
-  const answer = sampleAnswers(sample)
-  const first = runModule(code, { manifest, answer })
-  await first.settle()
+  const first = await openModule()
   first.press(first.find('Segmented'), 'onChange', '95')
   await first.settle()
 
-  const second = runModule(code, { manifest, answer })
-  await second.settle()
+  const second = await openModule({ after: first })
   expect(second.find('Segmented').props.value).toBe('95')
 })
 
@@ -143,8 +139,7 @@ test('carries on after a failed check', async () => {
 })
 
 test("says when it's loading, and when there's no usage yet", async () => {
-  const waiting = runModule(code, { manifest, answer: () => new Promise(() => {}) })
-  await waiting.settle()
+  const waiting = await openModule({ answers: { 'usage.get': () => new Promise(() => {}) } })
   waiting.find('Loading')
 
   const { run, bifrost } = await watch(null)

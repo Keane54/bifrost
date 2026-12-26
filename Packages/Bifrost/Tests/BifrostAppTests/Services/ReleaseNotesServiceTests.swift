@@ -58,8 +58,8 @@ struct ReleaseNotesServiceTests {
             ReleaseNotesService.source(plan: plan, releasesPage: page, clock: ManualClock())
         )
         let releases = await source.list()
-        #expect(releases?.map(\.version.description) == ["1.2.0"])
-        #expect(releases?.first?.summary == "Fixture.")
+        expectEqual(releases?.map(\.version.description), ["1.2.0"])
+        expectEqual(releases?.first?.summary, "Fixture.")
     }
 
     @Test func aMissingFileOfATestHomeCouldNotLoad() async throws {
@@ -99,7 +99,7 @@ struct ReleaseNotesServiceTests {
         #expect(!FileManager.default.fileExists(atPath: file.path(percentEncoded: false)))
     }
 
-    @Test func whatsNewDecidesOnceAndStoresTheVersion() async throws {
+    @Test func whatsNewDecidesOnceAndStoresTheVersionItShows() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
         let file = folder.url.appending(path: "release-notes.json")
@@ -108,10 +108,12 @@ struct ReleaseNotesServiceTests {
             fetcher: FileReleasesFetcher(file: folder.url.appending(path: "none.json")),
             releasesPage: page, clock: ManualClock())
         let notes = service(source: source, file: file)
-        let range = await notes.whatsNew(current: "1.1.0", setupDone: true)
-        #expect(range?.version.description == "1.1.0")
-        #expect(range?.since?.description == "1.0.0")
+        let range = try #require(await notes.whatsNew(current: "1.1.0", setupDone: true))
+        expectEqual(range.version.description, "1.1.0")
+        expectEqual(range.since?.description, "1.0.0")
         #expect(await notes.whatsNew(current: "1.1.0", setupDone: true) == nil)
+        #expect(try !String(contentsOf: file, encoding: .utf8).contains("1.1.0"))
+        await notes.markShown(range)
         #expect(try String(contentsOf: file, encoding: .utf8).contains("1.1.0"))
     }
 
@@ -134,7 +136,8 @@ struct ReleaseNotesServiceTests {
             releasesPage: page, clock: ManualClock())
         let log = Recorder<StoreEvent>()
         let notes = ReleaseNotesService(source: source, whatsNewFile: file, log: log)
-        _ = await notes.whatsNew(current: "1.1.0", setupDone: true)
+        let range = try #require(await notes.whatsNew(current: "1.1.0", setupDone: true))
+        await notes.markShown(range)
         let failed = log.values.contains { if case .saveFailed = $0 { true } else { false } }
         #expect(failed)
     }

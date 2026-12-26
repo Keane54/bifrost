@@ -48,6 +48,9 @@ test('theNotesStarterShowsALongAnswer', async () => {
   const permissions = [{ id: 'llm-jobs', reason: 'Summarises the note.' }]
   const run = runModule(code, { manifest: { ...manifest, permissions }, answer })
   await run.settle()
+  // There's nothing to summarise until there's a note.
+  run.edit(run.find('TextField'), 'Nine')
+  await run.settle()
   run.press(run.find('Button', 'Summarise'))
   await run.settle()
   assert.deepEqual(run.refusals, [])

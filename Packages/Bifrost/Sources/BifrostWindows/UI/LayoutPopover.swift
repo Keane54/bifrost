@@ -1,8 +1,11 @@
 // The Layouts popover (docs/behaviour/windows.md, "The side bar and layouts"): a name field and
 // Save, then the saved names, each with Load and Delete. The field takes the focus when the popover
 // opens, and again at each Cmd+Option+S. Enter in the field saves. A bad name or a full list shows
-// its message. The box is 256 units wide, on the title colour, with a border of the panel edge
-// colour, a padding of 12 and the UI font at 12.
+// its message. Saving under a name that's there and Delete ask first, in the place of their own
+// buttons, and Previous brings back the arrangement from before the last load. The box is 256 units
+// wide, on the title colour, with a border of the panel edge colour, a padding of 12 and the UI
+// font at 12.
+import AppKit
 import BifrostLayout
 import BifrostLook
 import SwiftUI
@@ -30,8 +33,14 @@ struct LayoutPopover: View {
                 TextField("Layout name", text: $name)
                     .textFieldStyle(.plain)
                     .focused($fieldFocused)
-                    .onSubmit(save)
-                    .onChange(of: name) { message = nil }
+                    .onSubmit {
+                        // A held Return would answer the question it just asked.
+                        if NSApplication.shared.currentEvent?.isHeldKey != true { save() }
+                    }
+                    .onChange(of: name) {
+                        message = nil
+                        model.dropLayoutQuestion()
+                    }
                     .padding(.horizontal, metrics.points(8))
                     .padding(.vertical, metrics.points(4))
                     .background(ThemeTokens.bg.color)
@@ -41,7 +50,13 @@ struct LayoutPopover: View {
                             lineWidth: metrics.points(1))
                     }
                     .accessibilityLabel("Layout name")
-                SmallButton(title: "Save", label: "Save", model: model, action: save)
+                if case .replace(let item) = model.layoutQuestion {
+                    SmallButton(
+                        title: "Replace", label: "Replace \(item)", model: model, action: save)
+                    cancel
+                } else {
+                    SmallButton(title: "Save", label: "Save", model: model, action: save)
+                }
             }
             if let message {
                 Text(message)
@@ -61,6 +76,16 @@ struct LayoutPopover: View {
                 }
                 .frame(maxHeight: metrics.points(256))
                 .accessibilityLabel("Saved layouts")
+            }
+            if model.previousLayout != nil {
+                HStack(spacing: metrics.points(8)) {
+                    Text("Previous")
+                        .foregroundStyle(ThemeTokens.textDim.color)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    SmallButton(title: "Load", label: "Load Previous", model: model) {
+                        model.loadPreviousLayout()
+                    }
+                }
             }
         }
         .font(font)
@@ -90,21 +115,37 @@ struct LayoutPopover: View {
                 .truncationMode(.tail)
                 .help(item)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            SmallButton(title: "Load", label: "Load \(item)", model: model) {
-                model.loadLayout(item)
-            }
-            SmallButton(title: "Delete", label: "Delete \(item)", model: model) {
-                model.deleteLayout(item)
+            if model.layoutQuestion == .delete(item) {
+                SmallButton(title: "Delete", label: "Delete \(item)", model: model) {
+                    model.deleteLayout(item)
+                }
+                // Where Delete was, so a double-click deletes nothing.
+                cancel
+            } else {
+                SmallButton(title: "Load", label: "Load \(item)", model: model) {
+                    model.loadLayout(item)
+                }
+                SmallButton(title: "Delete", label: "Delete \(item)", model: model) {
+                    model.askToDelete(item)
+                }
             }
         }
     }
 
+    private var cancel: some View {
+        SmallButton(title: "Cancel", label: "Cancel", model: model) { model.dropLayoutQuestion() }
+    }
+
     // Enter in the name field also saves.
     private func save() {
-        let result = model.saveLayout(name)
+        guard let result = model.askToSave(name) else { return }
         message = Self.message(for: result)
         if result == .saved { name = "" }
     }
+}
+
+extension NSEvent {
+    fileprivate var isHeldKey: Bool { type == .keyDown && isARepeat }
 }
 
 // A small button of the popover: a border of the panel edge colour and a padding of 8 by 2.

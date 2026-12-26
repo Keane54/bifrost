@@ -1,3 +1,4 @@
+import BifrostFoundation
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
@@ -23,20 +24,21 @@ struct EventLogModelTests {
         send.yield(HookEvent(.stop, "s2", at: 3))
         send.finish()
         await model.readTask?.value
-        #expect(model.entries.count == 1)
+        expectEqual(model.entries.count, 1)
         await clock.waitForSleepers(1)
         clock.advance(by: EventBatcher.gap)
         await waitUntil { model.entries.count == 3 }
-        #expect(
-            model.entries.map(LogView.text) == ["UserPromptSubmit", "PreToolUse (Bash)", "Stop"])
-        #expect(model.entries.map(\.tool) == [nil, "Bash", nil])
+        expectEqual(
+            model.entries.map(LogView.text), ["UserPromptSubmit", "PreToolUse (Bash)", "Stop"])
+        expectEqual(model.entries.map(\.tool), [nil, "Bash", nil])
     }
 
     @Test func aLineHasTheTimeOfNow() {
         let model = EventLogModel(clock: ManualClock(), now: { start })
         model.line("Merged.", from: .github)
-        #expect(
-            model.entries == [
+        expectEqual(
+            model.entries,
+            [
                 LogEntry(
                     seq: 1, at: start.millisecondsSince1970, notice: "Merged.", from: .github)
             ])
@@ -52,11 +54,11 @@ struct EventLogModelTests {
         for i in 0..<20_000 { model.append([HookEvent(.stop, "s1", at: i)]) }
         model.line("A line.")
         await clock.waitForSleepers(1)
-        #expect(model.entries.count == 1)
+        expectEqual(model.entries.count, 1)
         clock.advance(by: EventBatcher.gap)
         // The newest 5,000 events, and the two lines of Bifrost.
         await waitUntil { changes.values == [0, 1, 5002] }
-        #expect(model.entries.last?.kind == .notice("A line."))
+        expectEqual(model.entries.last?.kind, .notice("A line."))
         changes.stop()
     }
 
@@ -71,7 +73,7 @@ struct EventLogModelTests {
         await clock.waitForSleepers(1)
         clock.advance(by: EventBatcher.gap)
         await waitUntil { model.entries.first?.run?.worked == start.millisecondsSince1970 }
-        #expect(model.entries.count == 1)
+        expectEqual(model.entries.count, 1)
     }
 
     @Test func afterAStopTheEntriesDoNotChange() async {
@@ -82,6 +84,6 @@ struct EventLogModelTests {
         model.stop()
         clock.advance(by: .seconds(1))
         model.line("Third.")
-        #expect(model.entries.map(\.kind) == [.notice("First.")])
+        expectEqual(model.entries.map(\.kind), [.notice("First.")])
     }
 }

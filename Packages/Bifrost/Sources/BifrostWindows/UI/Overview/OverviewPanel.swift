@@ -1,7 +1,7 @@
 // The body of an Overview panel (docs/behaviour/overview.md): the tab bar on top
 // (OverviewTabsView), the rows of the active tab below it (OverviewRowsView), and the error line of
 // the session list at the bottom. The tab bar is SwiftUI in one host view; the body puts the host
-// above the rows.
+// above the rows. Under them all is the line with the keys (KeyHintLine).
 //
 // While the body is in a window, it follows the model with Observations: each change of a value
 // that it shows (the config, the rows, the selection, the open chats, the Row flash setting, the
@@ -20,25 +20,40 @@ import SwiftUI
 package struct OverviewPanelState: Equatable, Sendable {
     package var table: TableInput
     // The text of the error line: the error of the last update of the session list, or the text
-    // of a missing claude, then the error of the actions that no other panel shows. nil hides the
-    // line.
+    // of a missing claude, then the notice and the error of the actions that no other panel shows.
+    // nil hides the line. The notice is here and not in place of the keys, as it can be long, and
+    // one about a Delete or a Hand over stays for minutes.
     package var error: String?
     // True when the text has an error of the actions, which the user can close.
     package var closes: Bool
+    // The keys at the bottom, with the keyboard in the rows and without, and the text that takes
+    // their place for a while.
+    package var hints: [KeyHint]
+    package var hintsElsewhere: [KeyHint]
+    package var notice: String?
+
+    package static func failed(updatedAt: Int?) -> String {
+        "Couldn't refresh sessions, retrying."
+            + (updatedAt.map { " Last updated at \(TimeText.clock($0))." } ?? "")
+    }
 
     @MainActor
     package init(model: OverviewModel, panel: PanelID, look: PanelLook) {
         table = TableInput(model: model, panel: panel, look: look)
         let list: String? =
             switch model.sessions.status {
-            case .failed(let error): error.message
+            case .failed: Self.failed(updatedAt: model.sessions.updatedAt)
             case .claudeNotFound: AgentListError.claudeNotFound.message
             case .starting, .ready: nil
             }
         let action = model.unseenActionError
-        let lines = [list, action].compactMap(\.self)
+        let lines = [list, model.unseenActionNotice, action].compactMap(\.self)
         error = lines.isEmpty ? nil : lines.joined(separator: "\n")
         closes = action != nil
+        let subject = model.showsSelection(panel) ? model.hintSubject : .none
+        hints = KeyHints.hints(subject, keys: model.keys, hasKeyboard: true)
+        hintsElsewhere = KeyHints.hints(subject, keys: model.keys, hasKeyboard: false)
+        notice = model.noticeText
     }
 }
 
@@ -47,9 +62,13 @@ package final class OverviewPanel: NSView {
     package let panel: PanelID
     package let rows: OverviewRowsView
     package let errorLine = PanelErrorLine()
+    package let keyLine = KeyHintLine()
     private let model: OverviewModel
     private let look: PanelLook
     private var following: Task<Void, Never>?
+
+    package private(set) lazy var details = OverviewDetails(
+        in: self, panel: panel, model: model, look: look, leave: { [weak rows] in rows?.focus() })
 
     // The host of the tab bar of the Overview, above the rows.
     package let tabBar: OverviewTabsHost
@@ -70,6 +89,17 @@ package final class OverviewPanel: NSView {
         addSubview(rows)
         errorLine.isHidden = true
         addSubview(errorLine)
+        rows.onFocus = { [weak keyLine] in keyLine?.hasKeyboard = $0 }
+        // The way back goes to these rows, while its key goes to the Overview in front.
+        keyLine.run = { [weak model, weak rows] slot in
+            if slot.command == .focusOverview {
+                model?.layout.apply(.open(panel))
+                rows?.focus()
+            } else {
+                model?.run(slot)
+            }
+        }
+        addSubview(keyLine)
     }
 
     @available(*, unavailable)
@@ -89,7 +119,6 @@ package final class OverviewPanel: NSView {
             rows.stop()
         } else {
             follow()
-            rows.resume()
         }
     }
 
@@ -108,6 +137,9 @@ package final class OverviewPanel: NSView {
         rows.apply(state.table)
         errorLine.onClose = state.closes ? { [weak model] in model?.closeActionError() } : nil
         errorLine.show(state.error, metrics: state.table.metrics)
+        keyLine.show(
+            state.hints, elsewhere: state.hintsElsewhere, notice: state.notice,
+            metrics: state.table.metrics)
         needsLayout = true
     }
 
@@ -116,13 +148,16 @@ package final class OverviewPanel: NSView {
         let metrics = rows.input?.metrics ?? look.metrics
         let top = metrics.points(Self.tabBarHeight)
         tabBar.frame = NSRect(x: 0, y: 0, width: bounds.width, height: top)
-        var bottom = bounds.height
+        let keys = metrics.points(KeyHintLine.height)
+        var bottom = max(top, bounds.height - keys)
+        keyLine.frame = NSRect(x: 0, y: bottom, width: bounds.width, height: keys)
         if !errorLine.isHidden {
             let height = errorLine.height(for: bounds.width)
             bottom -= height
             errorLine.frame = NSRect(x: 0, y: bottom, width: bounds.width, height: height)
         }
         rows.frame = NSRect(x: 0, y: top, width: bounds.width, height: max(0, bottom - top))
+        details.place(bar: tabBar, rows: rows)
     }
 
     // The height of the tab bar, in layout units.

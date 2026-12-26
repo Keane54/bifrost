@@ -1,5 +1,5 @@
 import BifrostFoundation
-import BifrostSessions
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -17,17 +17,17 @@ struct SkillExportTests {
         settings.mergedPrs = false
         settings.model = .opus
         let export = SkillExport(settings)
-        #expect(export.areas.map(\.id) == ["area-1"])
-        #expect(export.source.server == "board")
-        #expect(export.you == "sam")
+        expectEqual(export.areas.map(\.id), ["area-1"])
+        expectEqual(export.source.server, "board")
+        expectEqual(export.you, "sam")
         #expect(!export.mergedPrs)
         let json = try JSONDecoder().decode(JSONValue.self, from: JSONFile.encode(export))
         let fields = try #require(json.object)
         // No time, no day, no model: only what the skill reads.
-        #expect(Set(fields.keys) == ["version", "areas", "format", "mergedPrs", "source", "you"])
-        #expect(fields["version"] == 1)
+        expectEqual(Set(fields.keys), ["version", "areas", "format", "mergedPrs", "source", "you"])
+        expectEqual(fields["version"], 1)
         let area = try #require(fields["areas"]?.array?.first?.object)
-        #expect(Set(area.keys) == ["id", "on", "name", "channel", "description", "takesRest"])
+        expectEqual(Set(area.keys), ["id", "on", "name", "channel", "description", "takesRest"])
     }
 
     // By hand, the skill reads the picked repositories and no other.
@@ -36,15 +36,15 @@ struct SkillExportTests {
         settings.repos = [DailyRepo(path: "/work/shop", area: "area-1")]
         let json = try JSONDecoder().decode(
             JSONValue.self, from: JSONFile.encode(SkillExport(settings)))
-        #expect(json.object?["repos"] == ["/work/shop"])
+        expectEqual(json.object?["repos"], ["/work/shop"])
     }
 
     // The user picked update_item, a write tool. The run never gets it, and the export does not
     // hold it either.
     @Test func aWriteToolIsNotExported() {
         let export = SkillExport(boardSettings())
-        #expect(export.source.server == "board")
-        #expect(export.source.tools == ["mcp__board__list_items", "mcp__board__get_item"])
+        expectEqual(export.source.server, "board")
+        expectEqual(export.source.tools, ["mcp__board__list_items", "mcp__board__get_item"])
     }
 
 }

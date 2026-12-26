@@ -3,6 +3,7 @@
 // that it shows. The box is in a window that is never ordered front. The sends type into the fake
 // attach of the harness.
 import AppKit
+import BifrostChatTestSupport
 import BifrostKeyboard
 import BifrostSessions
 import BifrostTestSupport
@@ -16,7 +17,7 @@ private final class BoxParts {
     let h: ActionsHarness
     let model: SendBoxModel
     let box: SendBoxView
-    let window: NSWindow
+    let window: BifrostWindow
 
     init(active: [AgentEntry] = [Entry.running(s1), Entry.running(s2)], all: [AgentEntry] = [])
         async throws
@@ -25,7 +26,7 @@ private final class BoxParts {
         model = SendBoxModel(runner: h.runner)
         let selection = h.selection
         box = SendBoxView(model: model) { selection.selectedRow?.sessionId }
-        window = NSWindow(
+        window = BifrostWindow(
             contentRect: NSRect(x: 0, y: 0, width: 360, height: 120), styleMask: [.titled],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -110,7 +111,7 @@ struct SendBoxTests {
         p.model.setDraft(s1, "/a\nb")
         await p.model.submit(s1)
         expectEqual(p.model.line(s1)?.failed, true)
-        p.h.runner.closeError()
+        p.h.runner.messages.closeError()
         expectEqual(p.model.line(s1)?.failed, false)
     }
 
@@ -136,6 +137,30 @@ struct SendBoxTests {
         expectEqual(p.model.draft(s1), "")
         #expect(p.model.line(s1) == nil)
         await waitUntil { p.field.isEditable && p.field.string == "" }
+    }
+
+    // The connection stays open for a second after the text is written. A crash in that time gave
+    // the message back, and Enter then sent it again.
+    @Test func theDraftGoesOnceTheTextIsWritten() async throws {
+        let p = try await BoxParts()
+        defer { p.close() }
+        p.model.setDraft(s1, "hello")
+        p.model.startSubmit(s1)
+        let task = try #require(p.model.lastSubmit)
+        await waitUntil { p.h.spawner.fakes.count == 1 }
+        p.h.spawner.fakes[0].emitData("x")
+        // The output has to be quiet, and the Return comes a moment after the text.
+        await waitUntil {
+            if p.h.typed.hasSuffix("\r") { return true }
+            if p.h.inputClock.sleeperCount > 0 {
+                p.h.inputClock.advance(by: .milliseconds(100))
+            }
+            return false
+        }
+        await waitUntil { p.model.draft(s1) == "" }
+        #expect(p.model.isSending(s1))
+        await p.h.drive(task)
+        #expect(p.model.line(s1) == nil)
     }
 
     // The drafts of two sessions are there after a restart, and a send takes only its own.
@@ -302,6 +327,51 @@ struct SendBoxTests {
         p.focus()
         await p.select(s2)
         #expect(!p.box.hasFocus)
+    }
+
+    // Somebody types on after a permission prompt turned the box off, or after the selection moved.
+    // None of their keys is a command, and Esc gives them the plain keys as before.
+    @Test(arguments: [false, true])
+    func theKeysAfterALostFocusAreNoCommands(selectionMoves: Bool) async throws {
+        let p = try await BoxParts()
+        defer { p.close() }
+        let commands = Recorder<String>()
+        let escapes = Recorder<EscapeIntent>()
+        let filter = WindowKeyFilter(
+            window: p.window, selection: p.h.selection, keys: .defaults,
+            sinks: KeySinks(
+                run: { commands.record("\($0)") }, hold: { slot, _ in commands.record("\(slot)") },
+                escape: { escapes.record($0) }, settingsOnTop: { false }))
+        await p.select(s1)
+        p.focus()
+        p.type("one")
+        if selectionMoves {
+            await p.select(s2)
+        } else {
+            await p.h.deps.show([
+                Entry.running(s1, status: .waiting, waitingFor: "permission prompt"),
+                Entry.running(s2),
+            ]) { rows in
+                rows.contains { $0.sessionId == s1 && $0.alert.blocksPrompt }
+            }
+        }
+        await waitUntil { !p.box.hasFocus }
+        func press(_ id: String) {
+            for down in [true, false] {
+                guard
+                    let event = USKeyboard.keyEvent(
+                        down: down, id: id, mods: [], isRepeat: false, window: p.window)
+                else { continue }
+                p.window.sendEvent(event)
+            }
+        }
+        for id in ["Backspace", "x", "3", "Enter"] { press(id) }
+        expectEqual(commands.values, [])
+        expectEqual(p.model.draft(s1), "one")
+        expectEqual(p.model.draft(s2), "")
+        press("Escape")
+        expectEqual(escapes.values, [.leaveSendBox])
+        withExtendedLifetime(filter) {}
     }
 
     // A focus is only for the session that the box shows. Run slash command puts "/" in an empty

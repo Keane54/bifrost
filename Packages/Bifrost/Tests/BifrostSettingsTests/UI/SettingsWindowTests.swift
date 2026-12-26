@@ -82,16 +82,16 @@ struct SettingsWindowTests {
     @Test func theSidebarFollowsThePageAndAPickChangesIt() async throws {
         let s = try await Shown()
         defer { s.close() }
-        #expect(s.presented == 1)
+        expectEqual(s.presented, 1)
         let table = s.window.sidebar.table
         // Modules has no host here, so there are seven pages in two groups with one gap.
-        #expect(table.numberOfRows == 8)
-        #expect(table.selectedRow == 0)
+        expectEqual(table.numberOfRows, 8)
+        expectEqual(table.selectedRow, 0)
         table.selectRowIndexes([1], byExtendingSelection: false)
-        #expect(s.model.navigator.page == .appearance)
+        expectEqual(s.model.navigator.page, .appearance)
         s.model.navigator.open(SettingsTarget(SettingsPage.dailyUpdate))
         #expect(await waitUntil { table.selectedRow == table.numberOfRows - 1 })
-        #expect(s.model.navigator.page == .dailyUpdate)
+        expectEqual(s.model.navigator.page, .dailyUpdate)
     }
 
     @Test func aSearchShowsResultsAndReturnOpensTheFirst() async throws {
@@ -101,22 +101,22 @@ struct SettingsWindowTests {
         s.window.refresh()
         let content = s.window.content
         #expect(!content.results.isHidden)
-        #expect(s.page?.isHidden == true)
-        #expect(s.window.sidebar.table.selectedRow == -1)
-        #expect(s.said.last?.contains("result") == true)
+        expectEqual(s.page?.isHidden, true)
+        expectEqual(s.window.sidebar.table.selectedRow, -1)
+        expectEqual(s.said.last?.contains("result"), true)
         s.window.sidebar.openChoice()
         s.window.refresh()
-        #expect(s.model.navigator.marked?.row == .reviews(.pauseTime))
+        expectEqual(s.model.navigator.marked?.row, .reviews(.pauseTime))
         #expect(content.results.isHidden)
-        #expect(s.page?.isHidden == false)
-        #expect(content.back.title == #""snooze""#)
+        expectEqual(s.page?.isHidden, false)
+        expectEqual(content.back.title, #""snooze""#)
         // Cmd+[ is Back, as the button is.
         #expect(s.window.window.performKeyEquivalent(with: try s.key("[")))
-        #expect(s.model.navigator.query == "snooze")
+        expectEqual(s.model.navigator.query, "snooze")
         s.model.navigator.search("xyzzy")
         s.window.refresh()
         #expect(!content.results.isHidden)
-        #expect(s.said.last == #"No settings match "xyzzy"."#)
+        expectEqual(s.said.last, #"No settings match "xyzzy"."#)
     }
 
     @Test func theFootOfTheSidebarCountsWhatIsChanged() async throws {
@@ -129,12 +129,12 @@ struct SettingsWindowTests {
         #expect(!button.isHidden && button.title == "1 changed")
         button.performClick(nil)
         s.window.refresh()
-        #expect(button.state == .on)
+        expectEqual(button.state, .on)
         #expect(!s.window.content.results.isHidden)
-        #expect(s.window.sidebar.table.selectedRow == -1)
+        expectEqual(s.window.sidebar.table.selectedRow, -1)
         s.model.navigator.pick(.general)
         s.window.refresh()
-        #expect(button.state == .off)
+        expectEqual(button.state, .off)
     }
 
     // Some rows are drawn by another one, and a result that shows one of those would be empty. A
@@ -146,7 +146,7 @@ struct SettingsWindowTests {
             navigator: s.model.navigator, style: PanelStyle(s.model), isResult: true)
         for row in SettingsRow.all where !row.isLong && s.model.exists(row) {
             let view = SettingsRowView(model: s.model, row: row).environment(\.settingsPage, page)
-            #expect(await shownLabels(view) == [row.name], "\(row.name)")
+            await expectEqual(shownLabels(view), [row.name], "\(row.name)")
         }
     }
 
@@ -182,7 +182,7 @@ struct SettingsWindowTests {
         #expect(await render(page) { Self.recorders(in: page).count == 1 })
         let key = try #require(KeyEvent(try s.key("n"), isComposing: false))
         #expect(section.record(key, for: open) == nil)
-        #expect(s.model.recording?.conflict?.text == "new-session:mod")
+        expectEqual(s.model.recording?.conflict?.text, "new-session:mod")
         s.model.recording = nil
         s.model.navigator.search("open")
         s.window.refresh()
@@ -271,7 +271,7 @@ struct SettingsWindowTests {
         #expect(!s.closed)
         gate.openAll()
         #expect(await waitUntil { s.closed })
-        #expect(s.parts.store.settings.terminalFont.family == "Menlo")
+        expectEqual(s.parts.store.settings.terminalFont.family, "Menlo")
     }
 
     // A text that can't be saved stops the first close and shows its row. Closing again closes, and
@@ -285,11 +285,11 @@ struct SettingsWindowTests {
         #expect(await waitUntil { s.model.error(of: SlashSection.newRow) != nil })
         #expect(await waitUntil { !s.model.isSaving })
         #expect(!s.closed)
-        #expect(s.model.navigator.marked?.row == .slash)
+        expectEqual(s.model.navigator.marked?.row, .slash)
         s.window.window.performClose(nil)
         #expect(await waitUntil { s.closed })
         s.model.open()
-        #expect(s.model.draftText(SlashSection.draftID) == "/compact")
+        expectEqual(s.model.draftText(SlashSection.draftID), "/compact")
     }
 
     // A question shows in Bifrost's own dialog over this window. It has to be answered before the

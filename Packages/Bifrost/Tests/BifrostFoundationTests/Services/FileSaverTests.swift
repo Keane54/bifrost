@@ -39,11 +39,11 @@ struct FileSaverTests {
         try Data(stored.utf8).write(to: file)
         let log = Recorder<StoreEvent>()
         let opened = await FileSaver.open(file, default: Probe(), what: "the probe", log: log)
-        #expect(opened.value == Probe())
-        #expect(await opened.saver?.save(Probe()) == .saved)
+        expectEqual(opened.value, Probe())
+        await expectEqual(opened.saver?.save(Probe()), .saved)
         let copy = dir.appending(path: "probe.json.unreadable")
-        #expect(try String(contentsOf: copy, encoding: .utf8) == stored)
-        #expect(log.values == [.keptUnreadableCopy(file: path(file), copy: path(copy))])
+        try expectEqual(String(contentsOf: copy, encoding: .utf8), stored)
+        expectEqual(log.values, [.keptUnreadableCopy(file: path(file), copy: path(copy))])
     }
 
     // A value that the type refuses is JSON: the default value, and the save keeps no copy.
@@ -55,9 +55,9 @@ struct FileSaverTests {
         try Data(#"{"number":"one"}"#.utf8).write(to: file)
         let log = Recorder<StoreEvent>()
         let opened = await FileSaver.open(file, default: Probe(), what: "the probe", log: log)
-        #expect(opened.value == Probe())
-        #expect(await opened.saver?.save(Probe()) == .saved)
-        #expect(try names(dir) == ["probe.json"])
+        expectEqual(opened.value, Probe())
+        await expectEqual(opened.saver?.save(Probe()), .saved)
+        try expectEqual(names(dir), ["probe.json"])
         #expect(log.values.isEmpty)
     }
 
@@ -71,18 +71,18 @@ struct FileSaverTests {
         let opened = await FileSaver.open(file, default: Probe(), what: "the probe", log: log)
         let saver = try #require(opened.saver)
         for _ in 0..<2 {
-            #expect(await saver.save(Probe()) == .skipped)
-            #expect(try String(contentsOf: file, encoding: .utf8) == unparsed)
+            await expectEqual(saver.save(Probe()), .skipped)
+            try expectEqual(String(contentsOf: file, encoding: .utf8), unparsed)
         }
         let error = FileError.system(.copy(to: path(copy)), path: path(file), code: EISDIR)
         let failed = StoreEvent.copyFailed(
             file: path(file), copy: path(copy), what: "the probe", error: error)
-        #expect(log.values == [failed])
+        expectEqual(log.values, [failed])
         try FileManager.default.removeItem(at: copy)
-        #expect(await saver.save(Probe()) == .saved)
-        #expect(try String(contentsOf: copy, encoding: .utf8) == unparsed)
-        #expect(try readSaved(file) == ["number": 0])
-        #expect(log.values == [failed, .keptUnreadableCopy(file: path(file), copy: path(copy))])
+        await expectEqual(saver.save(Probe()), .saved)
+        try expectEqual(String(contentsOf: copy, encoding: .utf8), unparsed)
+        try expectEqual(readSaved(file), ["number": 0])
+        expectEqual(log.values, [failed, .keptUnreadableCopy(file: path(file), copy: path(copy))])
     }
 }
 
@@ -117,18 +117,18 @@ struct SaveQueueTests {
         let file = folder.url.appending(path: "probe.json")
         let opened = await FileSaver.open(file, default: Probe(), what: "the probe")
         let queue = SaveQueue<Probe>(try #require(opened.saver))
-        #expect(queue.generation == 0)
+        expectEqual(queue.generation, 0)
         #expect(await queue.saved(0))
         var probe = Probe()
         probe.number = 1
         queue.save(probe)
         probe.number = 2
         queue.save(probe)
-        #expect(queue.generation == 2)
+        expectEqual(queue.generation, 2)
         #expect(await queue.saved(1))
         #expect(await queue.saved(2))
         #expect(!queue.lastWriteFailed)
-        #expect(try readSaved(file) == ["number": 2])
+        try expectEqual(readSaved(file), ["number": 2])
     }
 
     // The log hears of the first save of a run, as the last run can have ended while it failed, and
@@ -146,13 +146,13 @@ struct SaveQueueTests {
         let log = WorkLog()
         let opened = await FileSaver.open(
             file, default: Probe(), what: "the probe", steps: steps, log: log)
-        #expect(log.work.values == [.read(file: path(file))])
+        expectEqual(log.work.values, [.read(file: path(file))])
         let queue = SaveQueue<Probe>(try #require(opened.saver))
         let saved = StoreWork.saved(what: "the probe")
         for (failing, count) in [(false, 1), (false, 1), (true, 1), (false, 2)] {
             fails.withLock { $0 = failing }
             await queue.save(Probe()).value
-            #expect(log.work.values.count { $0 == saved } == count)
+            expectEqual(log.work.values.count { $0 == saved }, count)
         }
     }
 
@@ -181,7 +181,7 @@ struct SaveQueueTests {
         queue.save(Probe())
         #expect(await !queue.saved(queue.generation))
         #expect(queue.lastWriteFailed)
-        #expect(log.values.count == 1)
+        expectEqual(log.values.count, 1)
         #expect(!FileManager.default.fileExists(atPath: path(file)))
     }
 
@@ -210,16 +210,16 @@ struct SaveQueueTests {
         for (tries, wait) in [5, 30, 60, 60].enumerated() {
             #expect(await waitUntil { ends.count == tries + 1 })
             await clock.waitForSleepers(1)
-            #expect(clock.nextDeadline == clock.now.advanced(by: .seconds(wait)))
+            expectEqual(clock.nextDeadline, clock.now.advanced(by: .seconds(wait)))
             clock.advance(by: .seconds(wait))
         }
         #expect(await waitUntil { ends.count == 5 })
         #expect(queue.lastWriteFailed && log.values.count == 1)
         #expect(await queue.retryNow() == nil)
         fails.withLock { $0 = false }
-        #expect(await queue.retryNow() == 1)
-        #expect(ends == Array(repeating: "1 false", count: 6) + ["1 true"])
-        #expect(try readSaved(file) == ["number": 3])
+        await expectEqual(queue.retryNow(), 1)
+        expectEqual(ends, Array(repeating: "1 false", count: 6) + ["1 true"])
+        try expectEqual(readSaved(file), ["number": 3])
         await clock.waitUntilNoSleepers()
         #expect(await queue.retryNow() == 1 && ends.count == 7)
     }
@@ -238,14 +238,14 @@ struct SaveQueueTests {
         queue.save(probe)
         #expect(await !queue.saved(1))
         #expect(await queue.retryNow() == nil)
-        #expect(try String(contentsOf: file, encoding: .utf8) == unparsed)
-        #expect(log.values.count == 1)
+        try expectEqual(String(contentsOf: file, encoding: .utf8), unparsed)
+        expectEqual(log.values.count, 1)
         try FileManager.default.removeItem(at: copy)
         await clock.waitForSleepers(1)
         clock.advance(by: .seconds(60))
         #expect(await waitUntil { !queue.lastWriteFailed })
-        #expect(try String(contentsOf: copy, encoding: .utf8) == unparsed)
-        #expect(try readSaved(file) == ["number": 3])
+        try expectEqual(String(contentsOf: copy, encoding: .utf8), unparsed)
+        try expectEqual(readSaved(file), ["number": 3])
         await clock.waitUntilNoSleepers()
     }
 
@@ -275,7 +275,7 @@ struct SaveQueueTests {
         #expect(await queue.saved(2))
         await clock.waitUntilNoSleepers()
         clock.advance(by: .seconds(120))
-        #expect(await queue.retryNow() == 2)
-        #expect(try readSaved(file) == ["number": 2])
+        await expectEqual(queue.retryNow(), 2)
+        try expectEqual(readSaved(file), ["number": 2])
     }
 }

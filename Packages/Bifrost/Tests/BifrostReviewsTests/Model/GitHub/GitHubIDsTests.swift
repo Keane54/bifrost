@@ -1,6 +1,7 @@
 // The IDs of the safety surface (docs/behaviour/reviews.md, "Safety"): the PR key, the commit ID,
 // the branch name and the node ID. Each init refuses each text that could change the target of a
 // write.
+import BifrostFoundation
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -13,10 +14,10 @@ private let head = "f7698d38614ba22b41f996fab73124361d2fe389"
 struct GitHubIDsTests {
     @Test func onlyAGitHubPullRequestAddressGivesAKey() throws {
         let key = try #require(PRKey(url: "https://github.com/Owner-A/Repo.B/pull/42"))
-        #expect(key.repo == RepoName("owner-a/repo.b"))
-        #expect(key.number == 42)
-        #expect(key.text == "Owner-A/Repo.B#42")
-        #expect(key.webURL.absoluteString == "https://github.com/Owner-A/Repo.B/pull/42")
+        expectEqual(key.repo, RepoName("owner-a/repo.b"))
+        expectEqual(key.number, 42)
+        expectEqual(key.text, "Owner-A/Repo.B#42")
+        expectEqual(key.webURL.absoluteString, "https://github.com/Owner-A/Repo.B/pull/42")
         let refused = [
             "http://github.com/o/r/pull/1", "https://gitlab.com/o/r/pull/1",
             "https://www.github.com/o/r/pull/1", "https://GitHub.com/o/r/pull/1",
@@ -38,10 +39,10 @@ struct GitHubIDsTests {
     @Test func aPRKeyKeepsGitHubsCaseAndComparesWithNoCase() throws {
         let upper = try #require(PRKey(text: "Owner-A/Repo-A#7"))
         let lower = try #require(PRKey(text: "owner-a/repo-a#7"))
-        #expect(upper.text == "Owner-A/Repo-A#7")
-        #expect(lower.text == "owner-a/repo-a#7")
-        #expect(upper == lower)
-        #expect(Set([upper, lower]).count == 1)
+        expectEqual(upper.text, "Owner-A/Repo-A#7")
+        expectEqual(lower.text, "owner-a/repo-a#7")
+        expectEqual(upper, lower)
+        expectEqual(Set([upper, lower]).count, 1)
         #expect(!(upper < lower) && !(lower < upper))
         let other = try #require(PRKey(text: "owner-a/repo-a#8"))
         #expect(upper < other)
@@ -54,28 +55,17 @@ struct GitHubIDsTests {
     @Test func aPRKeyCodesAsItsStateKeyText() throws {
         let key = try #require(PRKey(text: "Owner-A/Repo-A#7"))
         let data = try JSONEncoder().encode([key])
-        #expect(String(decoding: data, as: UTF8.self) == #"["Owner-A\/Repo-A#7"]"#)
-        #expect(try JSONDecoder().decode([PRKey].self, from: data) == [key])
+        expectEqual(String(decoding: data, as: UTF8.self), #"["Owner-A\/Repo-A#7"]"#)
+        try expectEqual(JSONDecoder().decode([PRKey].self, from: data), [key])
         #expect(throws: DecodingError.self) {
             try JSONDecoder().decode([PRKey].self, from: Data(#"["o/r#0"]"#.utf8))
         }
     }
 
-    @Test func aRepoNameCodesAsOwnerSlashName() throws {
-        let name = try #require(RepoName("Owner-A/Repo.B"))
-        let data = try JSONEncoder().encode([name])
-        #expect(String(decoding: data, as: UTF8.self) == #"["Owner-A\/Repo.B"]"#)
-        let decoded = try JSONDecoder().decode([RepoName].self, from: data)
-        #expect(decoded.first?.description == "Owner-A/Repo.B")
-        #expect(throws: DecodingError.self) {
-            try JSONDecoder().decode([RepoName].self, from: Data(#"["a/b/c"]"#.utf8))
-        }
-    }
-
     @Test func aCommitIDIsFullLowerCaseHex() throws {
         let commit = try #require(CommitID(head))
-        #expect(commit.hex == head)
-        #expect(commit.short == "f7698d3")
+        expectEqual(commit.hex, head)
+        expectEqual(commit.short, "f7698d3")
         #expect(CommitID(String(repeating: "a", count: 64)) != nil)
         let refused = [
             "", "f7698d3", head.uppercased(), String(head.dropLast()), head + "a",
@@ -87,8 +77,8 @@ struct GitHubIDsTests {
             #expect(CommitID(hex) == nil, "\(hex.debugDescription)")
         }
         let data = try JSONEncoder().encode([commit])
-        #expect(String(decoding: data, as: UTF8.self) == "[\"\(head)\"]")
-        #expect(try JSONDecoder().decode([CommitID].self, from: data) == [commit])
+        expectEqual(String(decoding: data, as: UTF8.self), "[\"\(head)\"]")
+        try expectEqual(JSONDecoder().decode([CommitID].self, from: data), [commit])
     }
 
     @Test func aBranchLikeAFlagARefspecOrARangeIsRefused() throws {
@@ -101,13 +91,13 @@ struct GitHubIDsTests {
             #expect(BranchName(text) == nil, "\(text.debugDescription)")
         }
         for text in ["main", "feature/x", "fix-1.2", "a@b", "a+b", "head", "HEAD/x", "é"] {
-            #expect(BranchName(text)?.text == text, "\(text.debugDescription)")
+            expectEqual(BranchName(text)?.text, text, "\(text.debugDescription)")
         }
     }
 
     @Test func aNodeIDHasTheFormOfAGitHubNodeID() {
         for text in ["PRRT_kwDOexample1", "MDExOlB1bGxSZXF1ZXN0MQ==", "PR_kw-DO_1"] {
-            #expect(NodeID(text)?.text == text)
+            expectEqual(NodeID(text)?.text, text)
         }
         let refused = ["", "a b", "a=b", "a===", "a/b", "a\"b", String(repeating: "a", count: 101)]
         for text in refused {
@@ -120,7 +110,7 @@ struct GitHubIDsTests {
         #expect(RunID(0) == nil && RunID(-5) == nil)
         #expect(JobID(1)?.value == 1 && RunID(1)?.value == 1)
         // A job ID of GitHub is larger than a 32-bit number.
-        #expect(JobID(54_321_098_765)?.value == 54_321_098_765)
+        expectEqual(JobID(54_321_098_765)?.value, 54_321_098_765)
         let low = try #require(JobID(101)), high = try #require(JobID(102))
         #expect(low < high && [high, low].sorted() == [low, high])
         #expect(try #require(RunID(9001)) < #require(RunID(9002)))

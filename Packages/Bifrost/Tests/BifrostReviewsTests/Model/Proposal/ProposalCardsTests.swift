@@ -1,5 +1,5 @@
-// The cards of the Proposals panel (docs/behaviour/reviews.md, "The Proposals panel"): what each
-// kind of question shows, with the texts of the mockup, and when the intro and the footer say what.
+// The cards of the agent's proposals (docs/behaviour/reviews.md, "The agent's proposals"): what
+// each kind of question shows, with the texts of the mockup.
 import BifrostFoundation
 import BifrostTestSupport
 import Foundation
@@ -7,7 +7,7 @@ import Testing
 
 @testable import BifrostReviews
 
-@Suite("the cards of the Proposals panel", .testTimeLimit)
+@Suite("the cards of the agent's proposals", .testTimeLimit)
 struct ProposalCardsTests {
     static let workflow = ".github/workflows/_production.yml"
     static let ticket = TicketEdit(
@@ -100,102 +100,49 @@ struct ProposalCardsTests {
             ),
         ])
         let cards = Self.cards(state)
-        #expect(cards.map(\.tag.text) == ["Workflow change", "Ticket", "Your call"])
-        #expect(
-            cards.map(\.line) == [
+        expectEqual(cards.map(\.tag), [.workflow, .ticket, .choice])
+        expectEqual(
+            cards.map(\.line),
+            [
                 "Changes ready - 1 file, +5 \u{2212}2. It's accurate, the plan job never writes.",
-                "The suggestion is to add \"except Dependabot PRs\" to the criterion, so QA "
-                    + "doesn't expect one.",
+                "Suggestion: add \"except Dependabot PRs\" to the criterion, so QA "
+                    + "doesn't expect one",
                 "There's no clear right answer here, so pick one.",
             ])
-        #expect(
-            cards.map(\.place) == [
+        expectEqual(
+            cards.map(\.place),
+            [
                 ".github/workflows/_production.yml line 12 · Copilot",
                 "PTF-0808, acceptance criteria · user-b", "release.yml line 30 · Copilot",
             ])
-        #expect(
-            cards.map(\.after) == [
-                "Apply pushes this change and resolves the thread.",
-                "Apply updates PTF-0808 in Board-A, then replies and resolves the thread.",
-                "Picking one gets the change made or the reply written, ready for you to check.",
-            ])
-        #expect(cards.map(\.fold) == ["The change", "The new acceptance criteria", nil])
-        #expect(
-            cards.map(\.commentFold) == [
-                "Copilot's comment", "user-b's comment", "Copilot's comment",
-            ])
-        #expect(cards[0].actions == [.apply, .askForChanges, .handleMyself])
-        #expect(cards[1].actions == [.apply, .askForChanges, .handleMyself])
-        #expect(cards[2].actions == [.pick, .somethingElse, .handleMyself])
-        #expect(
-            cards.map(\.placeholder) == [
+        expectEqual(cards[0].actions, [.apply, .askForChanges, .handleMyself])
+        expectEqual(cards[1].actions, [.apply, .askForChanges, .handleMyself])
+        expectEqual(cards[2].actions, [.pick, .somethingElse, .handleMyself])
+        expectEqual(
+            cards.map(\.placeholder),
+            [
                 "What should change?", "What should change?", "What would you like instead?",
             ])
-        #expect(ProposalCards.intro(cards) == "3 comments need you.")
-        #expect(ProposalCards.footerShows(cards))
         // One trailing full stop goes, so the line never ends in two.
-        #expect(
-            ProposalTexts.suggestion("drop the rule, it's gone.")
-                == "The suggestion is to drop the rule, it's gone.")
+        expectEqual(
+            ProposalTexts.suggestion("drop the rule, it's gone."),
+            "Suggestion: drop the rule, it's gone")
     }
 
-    // Every comment with a proposal ready to apply gives the "for each" intro. Per kind: a held
-    // change, a ticket edit and a held reply are ready as they are (Ask.allReady), while choices
-    // and a question aren't, and the singular reads "for it".
-    @Test func theIntroSaysThereIsAProposalForEach() throws {
-        let two = try Self.state([
-            ("PRRT_1", Self.question(.change(try Self.held()), minutes: 60)),
-            (
-                "PRRT_2",
-                Self.question(.change(try Self.held(commit: ReviewData.baseHex)), minutes: 50)
-            ),
-        ])
-        #expect(
-            ProposalCards.intro(Self.cards(two))
-                == "2 comments need you, and there's a proposal for each.")
-        let each = "1 comment needs you, and there's a proposal for it."
-        let kinds: [(ask: Ask, intro: String)] = [
-            (.change(try Self.held()), each), (.ticket(Self.ticket), each), (.reply("No."), each),
-            (.choices(Self.choices), "1 comment needs you."),
-            (.question(.offLimits), "1 comment needs you."),
-        ]
-        for kind in kinds {
-            let cards = Self.cards(try Self.one(kind.ask))
-            #expect(ProposalCards.intro(cards) == kind.intro, "\(kind.ask)")
-        }
-        // A card whose Apply went no longer needs you, and the CI card alone keeps the CI intro.
-        var done = Self.cards(two)
-        done[0].phase = .done(ProposalTexts.replied)
-        #expect(ProposalCards.intro(done) == each)
-        #expect(ProposalCards.intro(Self.cards(PRState(), ci: try Self.ci())) == nil)
-    }
-
-    // The footer only shows while every card is a proposal (Ask.isProposal): a question card or
-    // the CI card hides it. The CI card comes first, with its own question and the failed jobs.
-    @Test func aQuestionOrACICardHidesTheFooter() throws {
-        let kinds: [(ask: Ask, footer: Bool)] = [
-            (.change(try Self.held()), true), (.ticket(Self.ticket), true), (.reply("No."), true),
-            (.choices(Self.choices), true), (.question(.offLimits), false),
-            (.question(.unrelatedTicket), false), (.question(.asked), false),
-        ]
-        for kind in kinds {
-            let cards = Self.cards(try Self.one(kind.ask))
-            #expect(ProposalCards.footerShows(cards) == kind.footer, "\(kind.ask)")
-        }
+    // The CI card comes first, with its own question and the failed jobs.
+    @Test func theCICardComesFirst() throws {
         let change = try Self.one(.change(try Self.held()))
         let cards = Self.cards(change, ci: try Self.ci())
-        #expect(cards.map(\.id) == [.ci, .item(try ReviewData.node("PRRT_1"))])
-        #expect(!ProposalCards.footerShows(cards))
+        expectEqual(cards.map(\.id), [.ci, .item(try ReviewData.node("PRRT_1"))])
         let ci = cards[0]
-        #expect(ci.tag.text == "CI" && ci.place == "Failed checks on ccccccc")
+        #expect(ci.tag == .ci && ci.place == "Failed checks on ccccccc")
         #expect(ci.summary == "CI still fails. What next?" && ci.line == "Failed: test, lint")
         #expect(ci.actions == [.send, .handleMyself] && ci.placeholder == "Your answer")
         #expect(ci.ask == nil && !ci.canApply)
-        #expect(ProposalCards.intro(cards) == "1 comment needs you, and there's a proposal for it.")
     }
 
     // After a failure that no hint changes, the CI card has Try again in place of an answer, and
-    // only I'll handle it where that can't work either.
+    // only Dismiss where that can't work either.
     @Test func aCIFailureOfBifrostsOwnTakesNoAnswer() throws {
         var ci = try Self.ci()
         let steps: [(NextStep, [CardAction])] = [
@@ -205,12 +152,12 @@ struct ProposalCardsTests {
         ]
         for (step, actions) in steps {
             ci.question.step = step
-            #expect(ProposalCards.card(ci: ci).actions == actions, "\(step)")
+            expectEqual(ProposalCards.card(ci: ci).actions, actions, "\(step)")
         }
     }
 
     // An off-limits question says so under its summary, in place of the session's line, and only
-    // takes an answer or I'll handle it. A question from before proposals shows only its text.
+    // takes an answer or Dismiss. A question from before proposals shows only its text.
     @Test func anOffLimitsCardSaysSo() throws {
         let state = try Self.state([
             (
@@ -219,18 +166,17 @@ struct ProposalCardsTests {
             )
         ])
         let card = try #require(Self.cards(state).first)
-        #expect(card.tag.text == "Question" && card.summary == "The reviewer wants it read-only.")
-        #expect(card.after == nil && card.fold == nil)
-        #expect(
-            card.line == "This comment is off-limits for an auto-fix, you'll need to take over.")
+        #expect(card.tag == .question && card.summary == "The reviewer wants it read-only.")
+        expectEqual(
+            card.line, "This comment is off-limits for an auto-fix, you'll need to take over.")
         #expect(card.actions == [.send, .handleMyself] && !card.canApply)
-        #expect(card.placeholder == "Your answer")
+        expectEqual(card.placeholder, "Your answer")
         let old = Question(
             text: "Which limit?", place: "src/a.swift line 3", at: Rows.at(-60),
             seenUntil: Rows.at(-70))
         let asked = try #require(Self.cards(try Self.state([("PRRT_1", old)])).first)
         #expect(asked.summary == "Which limit?" && asked.place == "src/a.swift line 3")
-        #expect(asked.line == nil && asked.after == nil && asked.quote == nil)
+        #expect(asked.line == nil && asked.quote == nil)
     }
 
     // A ticket edit for a key that isn't the PR's became a question. Its round kept the session's
@@ -244,17 +190,18 @@ struct ProposalCardsTests {
             )
         ])
         let card = try #require(Self.cards(state).first)
-        #expect(card.tag.text == "Question" && card.after == nil)
-        #expect(
-            card.line == "This would change a ticket unrelated to this PR, you'll need to handle "
+        expectEqual(card.tag, .question)
+        expectEqual(
+            card.line,
+            "This would change a ticket unrelated to this PR, you'll need to handle "
                 + "this.")
-        #expect(card.actions == [.send, .handleMyself])
+        expectEqual(card.actions, [.send, .handleMyself])
     }
 
     // Without a board, or with the field not set up, a ticket card points at Settings and only
     // offers Discard. One whose read failed can be read again, unless its text is too long
     // for that to help. While its texts are on their way
-    // Apply waits, and once someone changed the ticket it offers Redo it.
+    // Apply waits, and once someone changed the ticket it offers Redo.
     @Test func aTicketWithoutABoardOffersOnlyIllHandleIt() throws {
         func card(
             _ edit: TicketEdit, board: BoardFacts = ProposalCardsTests.board,
@@ -270,43 +217,41 @@ struct ProposalCardsTests {
         for board in boards {
             let off = try card(Self.ticket, board: board)
             #expect(off.phase == .blocked(settings) && off.phase.text == settings)
-            #expect(off.actions == [.handleMyself] && !off.canApply && off.after == nil)
+            #expect(off.actions == [.handleMyself] && !off.canApply && off.reading == nil)
         }
         var failed = Self.ticket
         failed.texts = nil
         failed.prepareFailed = true
         let read = try card(failed)
-        #expect(
-            read.phase
-                == .blocked(
-                    "Bifrost couldn't read PTF-0808 from Board-A, check the Event log for "
-                        + "details."))
+        expectEqual(
+            read.phase,
+            .blocked(
+                "Bifrost couldn't read PTF-0808 from Board-A, check the Event log for "
+                    + "details."))
         #expect(read.actions == [.redo, .handleMyself] && read.canReadAgain)
         failed.tooLong = true
         let long = try card(failed)
-        #expect(
-            long.phase
-                == .blocked(
-                    "That text in PTF-0808 is too long for Bifrost to edit, so you'll need to "
-                        + "handle this one yourself."))
-        #expect(long.actions == [.handleMyself])
-        // While the board reads the field, the card says so where Apply's line would go.
+        expectEqual(
+            long.phase,
+            .blocked(
+                "That text in PTF-0808 is too long for Bifrost to edit, so you'll need to "
+                    + "handle this one yourself."))
+        expectEqual(long.actions, [.handleMyself])
+        // While the board reads the field, the card says so.
         var waiting = Self.ticket
         waiting.texts = nil
         let loading = try card(waiting)
         #expect(loading.phase == .ready && loading.actions == [.askForChanges, .handleMyself])
-        #expect(
-            loading.after
-                == "Reading PTF-0808 from Board-A, this can take a few minutes..."
-                && loading.after == ProposalTexts.readingTicket(key: "PTF-0808", board: "Board-A"))
+        expectEqual(
+            loading.reading, "Reading PTF-0808 from Board-A, this can take a few minutes...")
+        #expect(try card(Self.ticket).reading == nil && read.reading == nil)
         let changed = try card(Self.ticket, outOfDate: true)
-        #expect(changed.phase == .outOfDate("Someone changed PTF-0808 since this was written."))
+        expectEqual(changed.phase, .outOfDate("Someone changed PTF-0808 since this was written."))
         #expect(changed.actions == [.redo, .handleMyself] && !changed.canReadAgain)
         let reply = try #require(
             Self.cards(try Self.state([("PRRT_1", Self.question(.reply("No."), minutes: 60))]))
                 .first)
-        #expect(reply.tag.text == "Reply" && reply.fold == "The reply")
-        #expect(reply.after == "Apply posts this reply and resolves the thread.")
+        expectEqual(reply.tag, .reply)
     }
 
     // After a write Bifrost couldn't confirm, the card says so and what's left is the reply, which
@@ -322,13 +267,19 @@ struct ProposalCardsTests {
             let card = try #require(
                 Self.cards(try Self.state([("PRRT_1", question)]), board: board).first)
             #expect(card.phase == .blocked(text) && card.onlyReplies)
-            #expect(card.actions == [.apply, .askForChanges, .handleMyself])
+            expectEqual(card.actions, [.apply, .askForChanges, .handleMyself])
         }
+        // Outside a conversation the button has another name, and so has the text.
+        var comment = question
+        comment.kind = .comment
+        let outside = try #require(Self.cards(try Self.state([("IC_1", comment)])).first)
+        expectEqual(
+            outside.phase, .blocked(text.replacing("Reply and resolve", with: "Post reply")))
         question.thread = .resolved
         let quiet = try #require(Self.cards(try Self.state([("PRRT_1", question)])).first)
         #expect(quiet.isQuiet && quiet.note == nil && quiet.phase == .blocked(text))
         let plain = Self.cards(try Self.one(.ticket(Self.ticket))).first
-        #expect(plain?.onlyReplies == false)
+        expectEqual(plain?.onlyReplies, false)
     }
 
     // While the board can't read any ticket, a card with no texts yet says why in place of the
@@ -347,33 +298,33 @@ struct ProposalCardsTests {
         var unread = Self.ticket
         unread.texts = nil
         let old = try card(unread, .oldVersion)
-        #expect(
-            old.phase
-                == .blocked(
-                    "Update Claude Code to 2.1.299 or later. Bifrost then reads PTF-0808 by "
-                        + "itself."))
+        expectEqual(
+            old.phase,
+            .blocked(
+                "Update Claude Code to 2.1.299 or later. Bifrost then reads PTF-0808 by "
+                    + "itself."))
         let unknown = try card(unread, .unknownVersion)
-        #expect(
-            unknown.phase
-                == .blocked(
-                    "Bifrost couldn't check your Claude Code version. It'll try again by itself."))
+        expectEqual(
+            unknown.phase,
+            .blocked(
+                "Bifrost couldn't check your Claude Code version. Retrying automatically."))
         for waiting in [old, unknown] {
-            #expect(waiting.actions == [.askForChanges, .handleMyself])
+            expectEqual(waiting.actions, [.askForChanges, .handleMyself])
         }
         let reading = try card(unread, nil)
         #expect(reading.phase == .ready && reading.actions == old.actions)
-        #expect(reading.after == ProposalTexts.readingTicket(key: "PTF-0808", board: "Board-A"))
+        expectEqual(reading.reading, ProposalTexts.readingTicket(key: "PTF-0808", board: "Board-A"))
         var failed = unread
         failed.prepareFailed = true
-        #expect(try card(Self.ticket, .oldVersion) == card(Self.ticket, nil))
-        #expect(try card(failed, .oldVersion) == card(failed, nil))
-        #expect(
-            try card(unread, .oldVersion, outOfDate: true) == card(unread, nil, outOfDate: true))
+        try expectEqual(card(Self.ticket, .oldVersion), card(Self.ticket, nil))
+        try expectEqual(card(failed, .oldVersion), card(failed, nil))
+        try expectEqual(
+            card(unread, .oldVersion, outOfDate: true), card(unread, nil, outOfDate: true))
     }
 
     // A held CI fix is a change card about the checks: its place is the failed checks of its
-    // head, its line says why Bifrost held it, and what Apply does and why it went out of date say
-    // so without a thread. Out of date, it only offers I'll handle it, since there's nothing left
+    // head, its line says why Bifrost held it, and why it went out of date is said without a
+    // thread. Out of date, it only offers Dismiss, since there's nothing left
     // for a round to redo, and a patch git can't hand over gives it the same text.
     @Test func aHeldCIFixHasItsOwnTexts() throws {
         let held = HeldChange(
@@ -386,31 +337,30 @@ struct ProposalCardsTests {
         let card = ProposalCards.card(
             CIHold.item, question, board: Self.board, lacksWorkflowScope: false)
         #expect(card.tag == .code && card.isCI && card.author == nil && card.quote == nil)
-        #expect(card.place == ProposalTexts.ciPlace(held.base))
-        #expect(card.summary == "The test expects the new limit.")
-        #expect(
-            card.line
-                == "Changes ready - 1 file, +5 \u{2212}2. Pending review - changes src/limit.ts "
+        expectEqual(card.place, ProposalTexts.ciPlace(held.base))
+        expectEqual(card.summary, "The test expects the new limit.")
+        expectEqual(
+            card.line,
+            "Changes ready - 1 file, +5 \u{2212}2. Pending review - changes src/limit.ts "
                 + "and 2 more files")
-        #expect(card.after == "Apply pushes this fix.")
-        #expect(card.actions == [.apply, .askForChanges, .handleMyself])
-        #expect(card.fold == ProposalTexts.changeFold && card.phase == .ready)
+        expectEqual(card.actions, [.apply, .askForChanges, .handleMyself])
+        #expect(card.phase == .ready)
         #expect(card.leftOut == nil && card.agentChecks?.text == "Unknown")
-        #expect(
-            ProposalCards.showing(card, patch: .missing, shows: true).phase
-                == .outOfDate(ProposalTexts.ciOutOfDate))
+        expectEqual(
+            ProposalCards.showing(card, patch: .missing, shows: true).phase,
+            .outOfDate(ProposalTexts.ciOutOfDate))
         question.outOfDate = true
         let old = ProposalCards.card(
             CIHold.item, question, board: Self.board, lacksWorkflowScope: false)
-        #expect(
-            old.phase
-                == .outOfDate(
-                    "The checks have changed since this fix was made, so it might be outdated."))
-        #expect(old.actions == [.handleMyself])
+        expectEqual(
+            old.phase,
+            .outOfDate(
+                "The checks have changed since this fix was made, so it might be outdated."))
+        expectEqual(old.actions, [.handleMyself])
         let comment = ProposalCards.card(
             try ReviewData.node("PRRT_1"), question, board: Self.board, lacksWorkflowScope: false)
-        #expect(comment.after == ProposalTexts.afterChange && !comment.isCI)
-        #expect(comment.phase == .outOfDate(ProposalTexts.outOfDate))
+        #expect(!comment.isCI)
+        expectEqual(comment.phase, .outOfDate(ProposalTexts.outOfDate))
     }
 
     private static func heldFix(_ why: CIHoldReason = .changesBehaviour) throws -> Question {
@@ -438,15 +388,15 @@ struct ProposalCardsTests {
         for (checks, text, tone) in labels {
             question.checks = checks
             var dropped = DroppedFields()
-            #expect(Question(stored: question.stored, dropped: &dropped) == question)
+            expectEqual(Question(stored: question.stored, dropped: &dropped), question)
             var shown = card()
             #expect(shown.agentChecks?.text == text && shown.agentChecks?.tone == tone)
-            #expect(shown.agentChecks?.tip?.isEmpty == false)
+            expectEqual(shown.agentChecks?.tip?.isEmpty, false)
             shown.agentChecks = nil
-            #expect(shown == plain)
+            expectEqual(shown, plain)
             var state = PRState()
             state.questions[CIHold.item] = question
-            #expect(ProposalRules.applicable(state) { _ in true }.count == 1)
+            expectEqual(ProposalRules.applicable(state) { _ in true }.count, 1)
         }
         question.ask = .reply("It's needed.")
         #expect(card().agentChecks == nil)
@@ -459,7 +409,7 @@ struct ProposalCardsTests {
         let question = try Self.heldFix()
         var fields = try #require(question.stored.object)
         fields["checks"] = ["state": "passed", "names": ["npm test"], "together": true]
-        #expect(Question(stored: .object(fields), dropped: &dropped) == question)
+        expectEqual(Question(stored: .object(fields), dropped: &dropped), question)
         #expect(dropped.sorted.isEmpty)
     }
 
@@ -473,63 +423,49 @@ struct ProposalCardsTests {
                 CIHold.item, question, board: Self.board, lacksWorkflowScope: false
             ).leftOut
         }
-        #expect(try leftOut(.mayHold(.token)) == "Apply all leaves it out.")
-        #expect(
-            try leftOut(.changesBehaviour)
-                == "Check this before it's posted, as it may contain a token. Apply all leaves it "
+        try expectEqual(leftOut(.mayHold(.token)), "Apply all leaves it out.")
+        try expectEqual(
+            leftOut(.changesBehaviour),
+            "Check this before it's posted, as it may contain a token. Apply all leaves it "
                 + "out.")
-    }
-
-    // The intro counts a held CI fix the way Apply all does, as one more card that needs the
-    // user, and names comments and CI fixes apart once both are there, with the plurals right.
-    // With only CI cards the panel keeps the CI intro.
-    @Test func theIntroCountsAHeldCIFixLikeApplyAll() throws {
-        let held = HeldChange(
-            owner: CIHold.item, commit: try ReviewData.commit(ReviewData.baseHex),
-            base: try ReviewData.commit(), message: "fix: the limit", paths: ["src/limit.ts"],
-            stat: DiffStat(files: 1, added: 1, removed: 1))
-        var state = try Self.one(.change(try Self.held()))
-        state.questions[CIHold.item] = CIHold.question(
-            held, why: .changesBehaviour, summary: "The test expects 20.", at: Rows.at(-5))
-        let cards = Self.cards(state, ci: try Self.ci())
-        #expect(cards.count == 3)
-        #expect(ProposalCards.intro(cards) == "1 comment and 1 CI fix need you.")
-        #expect(
-            ProposalTexts.intro(comments: 2, ciFixes: 1) == "2 comments and 1 CI fix need you.")
-        #expect(
-            ProposalTexts.intro(comments: 1, ciFixes: 2) == "1 comment and 2 CI fixes need you.")
-        var alone = PRState()
-        alone.questions[CIHold.item] = state.questions[CIHold.item]
-        #expect(ProposalCards.intro(Self.cards(alone, ci: try Self.ci())) == nil)
     }
 
     // The line of a held CI fix for each reason, with a path cut to its end.
     @Test func theLineSaysWhyACIFixWaits() throws {
-        #expect(
-            ProposalTexts.ciHeld(.notTestsOnly(first: "package.json", others: 0))
-                == "Pending review - changes package.json")
-        #expect(
-            ProposalTexts.ciHeld(.notTestsOnly(first: "src/a.ts", others: 1))
-                == "Pending review - changes src/a.ts and 1 more file")
-        #expect(
-            ProposalTexts.ciHeld(.changesBehaviour)
-                == "Pending review - marked as a behaviour change")
-        #expect(
-            ProposalTexts.ciHeld(.changesBehaviour, and: .running)
-                == "Pending review - marked as a behaviour change, and CI is running again")
-        #expect(
-            ProposalTexts.ciHeld(.unchecked)
-                == "Pending review - Bifrost couldn't read the whole change")
-        #expect(
-            ProposalTexts.ciHeld(.weakensTests("tests/a.test.ts"))
-                == "Pending review - removes or skips tests in tests/a.test.ts")
+        expectEqual(
+            ProposalTexts.ciHeld(.notTestsOnly(first: "package.json", others: 0)),
+            "Pending review - changes package.json")
+        expectEqual(
+            ProposalTexts.ciHeld(.notTestsOnly(first: "src/a.ts", others: 1)),
+            "Pending review - changes src/a.ts and 1 more file")
+        expectEqual(
+            ProposalTexts.ciHeld(.changesBehaviour),
+            "Pending review - marked as a behaviour change")
+        expectEqual(
+            ProposalTexts.ciHeld(.changesBehaviour, and: .running),
+            "Pending review - marked as a behaviour change, and CI is running again")
+        expectEqual(
+            ProposalTexts.ciHeld(.unchecked),
+            "Pending review - Bifrost couldn't read the whole change")
+        expectEqual(
+            ProposalTexts.ciHeld(.weakensTests("tests/a.test.ts")),
+            "Pending review - removes or skips tests in tests/a.test.ts")
+        expectEqual(
+            ProposalTexts.ciHeld(.ranAgain),
+            "Pending review - the checks ran again while this was being made")
+        expectEqual(
+            ProposalTexts.ciHeld(.otherFailure),
+            "Pending review - a different check is failing now")
+        expectEqual(
+            ProposalTexts.replacingUnused("Pending review - changes src/a.ts"),
+            "Pending review - changes src/a.ts. It replaces an earlier fix that wasn't used.")
         let long = String(repeating: "x", count: 150) + "/a.test.ts"
-        #expect(
-            ProposalTexts.ciHeld(.weakensTests("tests/\n" + long))
-                == "Pending review - removes or skips tests in \u{2026}"
+        expectEqual(
+            ProposalTexts.ciHeld(.weakensTests("tests/\n" + long)),
+            "Pending review - removes or skips tests in \u{2026}"
                 + String(long.suffix(ProposalTexts.ciPathLength)))
         let commit = try ReviewData.commit()
-        #expect(ProposalTexts.pushedFix(commit) == "Pushed \(commit.short).")
+        expectEqual(ProposalTexts.pushedFix(commit), "Pushed \(commit.short).")
     }
 
     // No text of a card, in any kind or state, names the provider, apart from the lines of a
@@ -555,10 +491,9 @@ struct ProposalCardsTests {
                             try Self.state([("PRRT_1", question)]), ci: try Self.ci(),
                             board: board, lacksWorkflowScope: lacks)
                         for card in cards {
-                            texts += [card.tag.text, card.place, card.summary, card.placeholder]
+                            texts += [card.place, card.summary, card.placeholder]
                             texts += [
-                                card.line, card.after, card.fold, card.commentFold,
-                                card.phase.text,
+                                card.line, card.reading, card.phase.text,
                             ].compactMap(\.self)
                             for patch in [PatchRead.overflow, .missing, .text("x")] {
                                 texts += [
@@ -567,7 +502,6 @@ struct ProposalCardsTests {
                                 ].compactMap(\.self)
                             }
                         }
-                        texts += [ProposalCards.intro(cards)].compactMap(\.self)
                     }
                 }
             }
@@ -575,8 +509,7 @@ struct ProposalCardsTests {
         let phases: [CardPhase] = [.applying, .reworking, .working, .noWorkflowScope]
         texts += phases.compactMap(\.text)
         texts += [
-            ProposalTexts.title, ProposalTexts.footer, ProposalTexts.close,
-            ProposalTexts.applyAll(3), ProposalTexts.suggested, ProposalTexts.viewOnGitHub,
+            ProposalTexts.suggested, ProposalTexts.viewOnGitHub,
             ProposalTexts.applyAndResolve, ProposalTexts.askForChanges, ProposalTexts.handleIt,
             ProposalTexts.somethingElse, ProposalTexts.send, ProposalTexts.cancel,
             ProposalTexts.redoIt, ProposalTexts.pushed(try ReviewData.commit()),
@@ -584,11 +517,8 @@ struct ProposalCardsTests {
             ProposalTexts.readingTicket(key: "PTF-0808", board: "Board-A"),
             ProposalTexts.couldntUpdate("PTF-0808"),
             ProposalTexts.heldNotKept(ProposalTexts.eventLogDetails),
-            ProposalTexts.showChange(DiffStat(files: 7, added: 56, removed: 56)),
-            ProposalTexts.showFile, ProposalTexts.showFullLine, ProposalTexts.afterCIFix,
-            ProposalTexts.applyAndPush, ProposalTexts.intro(comments: 2, ciFixes: 2),
-            ProposalTexts.ciOutOfDate, ProposalTexts.pushedFix(try ReviewData.commit()),
-            ProposalTexts.unusedFixIntro, ProposalTexts.replacingUnused(nil),
+            ProposalTexts.applyAndPush, ProposalTexts.ciOutOfDate,
+            ProposalTexts.pushedFix(try ReviewData.commit()), ProposalTexts.replacingUnused(nil),
         ]
         let reasons: [CIHoldReason] = [
             .notTestsOnly(first: "src/a.ts", others: 0), .notTestsOnly(first: "a", others: 1),
@@ -604,36 +534,28 @@ struct ProposalCardsTests {
 
     // Only a patch that can't show turns Apply off: one the card would show as something other
     // than the file, one git can't hand over at all and one that's gone. A patch whose diff shows
-    // applies, whatever its size (ProposalsFlowTests.aLargeDiffStillApplies reads a large one),
-    // and the card offers to show a large one with its counts.
+    // applies, whatever its size (ProposalsFlowTests.aLargeDiffStillApplies reads a large one).
     @Test func onlyAPatchThatCantShowTurnsApplyOff() throws {
         let card = try #require(Self.cards(try Self.one(.change(try Self.held()))).first)
         let shown = ProposalCards.showing(card, patch: .text("x"), shows: true)
         #expect(shown.phase == .ready && shown.canApply)
-        #expect(shown.actions == [.apply, .askForChanges, .handleMyself])
+        expectEqual(shown.actions, [.apply, .askForChanges, .handleMyself])
         let lossy = ProposalCards.showing(card, patch: .text("x\u{FFFD}\n"), shows: false)
-        #expect(
-            lossy.phase
-                == .blocked(
-                    "Bifrost can't show you one of the files in this fix, so 'Apply' is disabled. "
-                        + "Revise it, or handle the comment yourself."))
+        expectEqual(
+            lossy.phase,
+            .blocked(
+                "Bifrost can't show you one of the files in this fix, so 'Apply' is disabled. "
+                    + "Revise it, or handle the comment yourself."))
         let overflow = ProposalCards.showing(card, patch: .overflow, shows: false)
-        #expect(
-            overflow.phase
-                == .blocked(
-                    "This change is too large for Bifrost to read, so it can't be applied from "
-                        + "here."))
+        expectEqual(
+            overflow.phase,
+            .blocked(
+                "This change is too large for Bifrost to read, so it can't be applied from "
+                    + "here."))
         #expect(!lossy.canApply && !overflow.canApply)
         let gone = ProposalCards.showing(card, patch: .missing, shows: false)
         #expect(gone.phase == .outOfDate(ProposalTexts.outOfDate) && !gone.canApply)
         #expect(!ProposalCards.showing(card, patch: nil, shows: false).canApply)
-        #expect(
-            ProposalTexts.showChange(DiffStat(files: 7, added: 56, removed: 56))
-                == "Show the change (7 files, +56 \u{2212}56)")
-        #expect(
-            ProposalTexts.showChange(DiffStat(files: 1, added: 5, removed: 0))
-                == "Show the change (1 file, +5 \u{2212}0)")
-        #expect(ProposalTexts.showFullLine == "Show the full line")
     }
 
     // A held change a round couldn't keep: the row's reason, with the rule the commit broke or a
@@ -642,12 +564,12 @@ struct ProposalCardsTests {
         let start =
             "Bifrost was unable to save a fix for one of the comments, so you'll need to handle "
             + "that comment yourself or try again: "
-        #expect(
-            ProposalTexts.heldNotKept(CommitFileRefusal.gitFolder.message)
-                == start + "Bifrost won't commit a file in a .git folder.")
-        #expect(
-            ProposalTexts.heldNotKept(ProposalTexts.eventLogDetails)
-                == start + "The Event log has the details.")
+        expectEqual(
+            ProposalTexts.heldNotKept(CommitFileRefusal.gitFolder.message),
+            start + "Bifrost won't commit a file in a .git folder.")
+        expectEqual(
+            ProposalTexts.heldNotKept(ProposalTexts.eventLogDetails),
+            start + "The Event log has the details.")
     }
 }
 
@@ -660,38 +582,23 @@ extension ProposalCardsTests {
             ProposalCards.card(id, question, board: Self.board, lacksWorkflowScope: false)
         }
         var reply = card(Self.question(.reply("No."), minutes: 60))
-        #expect(reply.actions == [.apply, .askForChanges, .handleMyself])
+        expectEqual(reply.actions, [.apply, .askForChanges, .handleMyself])
         reply.takesAnswer = false
-        #expect(reply.actions == [.apply])
+        expectEqual(reply.actions, [.apply])
         reply.busy = true
         #expect(reply.actions.isEmpty)
         var choice = card(Self.question(.choices(Self.choices), minutes: 60))
         choice.takesAnswer = false
         #expect(choice.actions.isEmpty)
         var late = card(Self.question(.reply("No."), minutes: 60, outOfDate: true))
-        #expect(late.actions == [.redo, .handleMyself])
+        expectEqual(late.actions, [.redo, .handleMyself])
         late.takesAnswer = false
         #expect(late.actions.isEmpty)
     }
 
-    // An unused CI fix needs nothing from the user, so the intro leaves it out beside a comment.
-    @Test func theIntroLeavesAnUnusedFixOut() throws {
-        func card(_ id: NodeID, _ question: Question) -> ProposalCard {
-            ProposalCards.card(id, question, board: Self.board, lacksWorkflowScope: false)
-        }
-        let comment = card(
-            try ReviewData.node("PRRT_1"), Self.question(.reply("No."), minutes: 60))
-        let held = CIHold.unused(try Self.held(), summary: "The test expects 20.", at: Date())
-        let unused = card(CIHold.item, held)
-        #expect(unused.isUnusedFix && !comment.isUnusedFix)
-        #expect(
-            ProposalCards.intro([unused, comment])
-                == "1 comment needs you, and there's a proposal for it.")
-    }
-
     // A card whose thread the last poll shows resolved isn't work for any round, so it takes
-    // nothing that goes back to one: no Ask for changes, Redo it, pick or answer. Apply stays
-    // where it's on, and I'll handle it clears the card.
+    // nothing that goes back to one: no Revise, Redo, pick or answer. Apply stays
+    // where it's on, and Dismiss clears the card.
     @Test func aResolvedCardOffersNoAskForChanges() throws {
         let id = try ReviewData.node("PRRT_1")
         func card(_ question: Question) -> ProposalCard {
@@ -700,13 +607,15 @@ extension ProposalCardsTests {
             card.resolved = true
             return card
         }
-        #expect(card(Self.question(.reply("No."), minutes: 60)).actions == [.apply, .handleMyself])
+        expectEqual(
+            card(Self.question(.reply("No."), minutes: 60)).actions, [.apply, .handleMyself])
         let late = Self.question(.change(try Self.held()), minutes: 60, outOfDate: true)
-        #expect(card(late).actions == [.handleMyself])
+        expectEqual(card(late).actions, [.handleMyself])
         let ticket = Self.question(.ticket(Self.ticket), minutes: 60, outOfDate: true)
-        #expect(card(ticket).actions == [.handleMyself])
-        #expect(card(Self.question(.choices(Self.choices), minutes: 60)).actions == [.handleMyself])
+        expectEqual(card(ticket).actions, [.handleMyself])
+        expectEqual(
+            card(Self.question(.choices(Self.choices), minutes: 60)).actions, [.handleMyself])
         let question = Self.question(.question(.offLimits), minutes: 60)
-        #expect(card(question).actions == [.handleMyself])
+        expectEqual(card(question).actions, [.handleMyself])
     }
 }

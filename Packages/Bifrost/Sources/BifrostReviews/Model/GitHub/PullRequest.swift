@@ -1,5 +1,6 @@
 // One pull request as a poll reads it from GitHub (docs/behaviour/reviews.md, "The GitHub data").
 // A For review PR carries no reviews, decisions, threads or comments: those lists are empty.
+import BifrostFoundation
 import Foundation
 
 package enum ReviewState: String, Sendable, Equatable {
@@ -138,6 +139,9 @@ package struct PRReview: Sendable, Equatable {
     package var url: URL?
     // As PRComment.editedAt.
     package var editedAt: Date?
+
+    // It only says something, about the whole pull request, and gives no opinion.
+    package var isComment: Bool { state == .commented && !body.trimmed().isEmpty }
 }
 
 // A review of the viewer, for the Approve button: its state, its commit and its time.
@@ -165,7 +169,7 @@ package struct PullRequest: Sendable, Equatable {
     // The newest request event for the viewer (a direct request) or for any team (a team request),
     // or the creation time when GitHub gave no event.
     package var requestedAt: Date
-    // The first 30 reviews.
+    // The newest 30 reviews.
     package var reviews: [PRReview]
     // The latest opinionated review of each reviewer, so a busy PR keeps its newest decisions.
     package var decisions: [PRReview]
@@ -174,7 +178,7 @@ package struct PullRequest: Sendable, Equatable {
     package var comments: [PRComment]
     package var failedChecks: Int
     package var ci: CIState?
-    // The checks of the newest commit: the first 20 on For review, the first 50 on My PRs.
+    // The checks of the newest commit: the first 20 on For review, the first 100 on My PRs.
     package var checks: HeadChecks
     package var headRef: String
     package var headSHA: String
@@ -204,9 +208,16 @@ package struct PullRequest: Sendable, Equatable {
     // didn't give it in a form Bifrost can read.
     package var mergeStatus: MergeStatus? = nil
     package var mergeSettings: MergeSettings? = nil
+    // You can write to the repository, so you can merge there. Only a PR of the user reads it.
+    package var canWrite = false
+    // GitHub has older conversations than threads. truncatedThreads is also about the comments of
+    // a long one.
+    package var hasMoreThreads = false
     // Whether GitHub says that none of the failed checks has to pass (FailedChecksQuery). nil: it
     // isn't known. Only a For review PR has it.
     package var failsOnlyOptional: Bool?
+    // GitHub's own ID, which a rename or a move of the repository doesn't change.
+    package var id: NodeID?
 
     // A failed check stops an agent's review, unless it's known not to be a required one. A failure
     // of the test merge isn't about any single check, so that stops it too.

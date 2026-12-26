@@ -1,4 +1,5 @@
 import BifrostFoundation
+import BifrostTestSupport
 import Testing
 
 // The parse of a session ID: a UUID in the 8-4-4-4-12 form, kept in lower case. The test support
@@ -14,8 +15,8 @@ struct SessionIDTests {
             ("5130B970-0252-f95d-d027-1ca3458a30f2", "5130b970-0252-f95d-d027-1ca3458a30f2"),
         ])
     func good(text: String, stored: String) {
-        #expect(SessionID(text)?.text == stored)
-        #expect(SessionID(text)?.description == stored)
+        expectEqual(SessionID(text)?.text, stored)
+        expectEqual(SessionID(text)?.description, stored)
     }
 
     @Test(
@@ -38,14 +39,14 @@ struct SessionIDTests {
         let lower = SessionID(text)
         let upper = SessionID(text.uppercased())
         #expect(lower != nil)
-        #expect(lower == upper)
-        #expect(Set([lower, upper]).count == 1)
+        expectEqual(lower, upper)
+        expectEqual(Set([lower, upper]).count, 1)
     }
 
     @Test func sessionIDsSortByTheirText() {
         let texts = ["b0000000-0000-4000-8000-000000000000", "A0000000-0000-4000-8000-000000000000"]
         let ids = texts.compactMap { SessionID($0) }
-        #expect(ids.count == 2)
-        #expect(ids.sorted().map(\.text) == ids.map(\.text).sorted())
+        expectEqual(ids.count, 2)
+        expectEqual(ids.sorted().map(\.text), ids.map(\.text).sorted())
     }
 }

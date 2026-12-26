@@ -5,6 +5,9 @@ import BifrostSessions
 // shows it as a Starting row until the session list has the row of its short ID. It is not a row
 // of the session list: it has no row ID, no state, no menu and no selection.
 package struct StartingSession: Sendable, Equatable, Identifiable {
+    // What it says while it waits for the user to trust its folder.
+    package static let trustText = "Requires trust"
+
     // The number of the start in this run of the app.
     package let id: Int
     package let name: String

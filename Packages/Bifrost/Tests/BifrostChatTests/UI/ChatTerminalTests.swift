@@ -1,8 +1,8 @@
 import AppKit
 import BifrostChatTestSupport
 import BifrostLayout
+import BifrostLook
 import BifrostSessions
-import BifrostSettings
 import BifrostTestSupport
 import BifrostWindows
 import Foundation
@@ -36,11 +36,11 @@ struct ChatTerminalTests {
         chat.model.apply(.open(chat.panel()))
         try #require(await chat.waitForAttach(), "The fake attach did not start.")
         let terminal = try chat.terminal()
-        #expect(chat.attachLines == ["FAKE ATTACH 5a0e0001"])
+        expectEqual(chat.attachLines, ["FAKE ATTACH 5a0e0001"])
         await waitUntil { chat.screen().contains("FAKE ATTACH 5a0e0001") }
         #expect(terminal.state.attached)
         #expect(terminal.state.note == nil)
-        #expect(chat.ptys.list().map(\.view) == [FakeSession.chatView()])
+        expectEqual(chat.ptys.list().map(\.view), [FakeSession.chatView()])
         // The focused window opens at the fit of its panel (the body below the title bar) with
         // the cells of SF Mono 13: 8 x 16 points. The PTY opens at the fit too, so the attach
         // needs no resize. (The view comes before the row, so the first attach knows that the
@@ -49,9 +49,9 @@ struct ChatTerminalTests {
         #expect(panel.width > 300)
         #expect(panel.height > 200)
         let fit = TerminalSize(cols: Int(panel.width / 8), rows: Int(panel.height / 16))
-        #expect(terminal.view.terminalDimensions.cols == fit.cols)
-        #expect(terminal.view.terminalDimensions.rows == fit.rows)
-        #expect(chat.spawner.log.opens == [fit])
+        expectEqual(terminal.view.terminalDimensions.cols, fit.cols)
+        expectEqual(terminal.view.terminalDimensions.rows, fit.rows)
+        expectEqual(chat.spawner.log.opens, [fit])
         await chat.close()
     }
 
@@ -62,13 +62,13 @@ struct ChatTerminalTests {
             sessionId: FakeSession.first,
             font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular))
         // The background is the token of the terminal background: fully clear.
-        #expect(view.nativeBackgroundColor == ThemeTokens.terminalBackground.nsColor)
-        #expect(view.nativeBackgroundColor.alphaComponent == 0)
-        #expect(view.nativeForegroundColor == ThemeTokens.text.nsColor)
+        expectEqual(view.nativeBackgroundColor, ThemeTokens.terminalBackground.nsColor)
+        expectEqual(view.nativeBackgroundColor.alphaComponent, 0)
+        expectEqual(view.nativeForegroundColor, ThemeTokens.text.nsColor)
         #expect(!view.optionAsMetaKey)
         #expect(view.optionAsMetaKeyForFunctionalKeys)
-        #expect(view.linkReporting == .implicit)
-        #expect(view.linkHighlightMode == .hoverWithModifier)
+        expectEqual(view.linkReporting, .implicit)
+        expectEqual(view.linkHighlightMode, .hoverWithModifier)
         #expect(view.allowMouseReporting)
         #expect(view.bellStyle == .none)
         // A key takes no render lock on the main thread (no blink restart).
@@ -79,10 +79,10 @@ struct ChatTerminalTests {
                 down: true, id: "k", mods: [.meta], isRepeat: false,
                 window: NSWindow(
                     contentRect: .zero, styleMask: [], backing: .buffered, defer: true)))
-        #expect(view.shouldSendCommandKeyToTerminal?(event) == false)
+        expectEqual(view.shouldSendCommandKeyToTerminal?(event), false)
         // The start size: 120 x 32.
-        #expect(view.terminalDimensions.cols == 120)
-        #expect(view.terminalDimensions.rows == 32)
+        expectEqual(view.terminalDimensions.cols, 120)
+        expectEqual(view.terminalDimensions.rows, 32)
     }
 
     @Test func typedTextReachesTheSession() async throws {
@@ -121,7 +121,7 @@ struct ChatTerminalTests {
         await waitUntil { !chat.input().isEmpty }
         #expect(terminal.view.hasMarkedText())
         terminal.view.unmarkText()
-        #expect(await chat.inputBeforeMarker() == bytes("\r"))
+        await expectEqual(chat.inputBeforeMarker(), bytes("\r"))
         await chat.close()
     }
 
@@ -140,7 +140,7 @@ struct ChatTerminalTests {
             replacementRange: NSRange(location: NSNotFound, length: 0))
         terminal.view.insertText("é", replacementRange: NSRange(location: NSNotFound, length: 0))
         await waitUntil { chat.input() == bytes("é") }
-        #expect(chat.input() == [0xc3, 0xa9])
+        expectEqual(chat.input(), [0xc3, 0xa9])
         await chat.close()
     }
 
@@ -164,7 +164,7 @@ struct ChatTerminalTests {
         await waitUntil { chat.screen().hasPrefix("LINK TEXT") }
         chat.click(col: 2, row: 0, command: true)
         await waitUntil { !chat.links.isEmpty }
-        #expect(chat.links == [.openWeb(try #require(URL(string: link)))])
+        expectEqual(chat.links, [.openWeb(try #require(URL(string: link)))])
         // SwiftTerm also reports the press of the Cmd+click. The fake attach can write it to its
         // file late under load, so the plain click waits for it.
         await waitUntil { chat.input() == bytes("\u{1b}[<0;3;1M") }
@@ -172,12 +172,12 @@ struct ChatTerminalTests {
         let clicks = chat.linkOpener.clicks
         chat.click(col: 2, row: 0, command: false)
         // The plain click is no link click.
-        #expect(chat.linkOpener.clicks == clicks)
+        expectEqual(chat.linkOpener.clicks, clicks)
         let reports = bytes("\u{1b}[<0;3;1M\u{1b}[<0;3;1m")
         #expect(
             await waitUntil { chat.input() == before + reports },
             "input: \(chat.input()), before: \(before)")
-        #expect(chat.links.count == 1)
+        expectEqual(chat.links.count, 1)
         await chat.close()
     }
 
@@ -203,8 +203,9 @@ struct ChatTerminalTests {
         await waitUntil { chat.links.count == 2 }
         // The test home is in /tmp, and the real path of /tmp is /private/tmp.
         let real = "/private\(folder)"
-        #expect(
-            chat.links == [
+        expectEqual(
+            chat.links,
+            [
                 .showInFinder("\(real)/go.command"), .openFile("\(real)/notes.txt", app: nil),
             ])
         await chat.close()
@@ -220,10 +221,10 @@ struct ChatTerminalTests {
         await waitUntil { chat.screen().contains(link) }
         // The plain click is no link click.
         chat.click(col: 12, row: 0, command: false)
-        #expect(chat.linkOpener.clicks == 0)
+        expectEqual(chat.linkOpener.clicks, 0)
         chat.click(col: 12, row: 0, command: true)
         await waitUntil { !chat.links.isEmpty }
-        #expect(chat.links == [.openWeb(try #require(URL(string: link)))])
+        expectEqual(chat.links, [.openWeb(try #require(URL(string: link)))])
         await chat.close()
     }
 
@@ -242,7 +243,7 @@ struct ChatTerminalTests {
         let selection = try #require(terminal.view.getSelection())
         #expect(selection.hasPrefix("line here"))
         #expect(selection.contains("\n"))
-        #expect(await chat.inputBeforeMarker() == before)
+        await expectEqual(chat.inputBeforeMarker(), before)
         // The control: a plain drag sends the press and the release reports.
         chat.drag(from: (6, 0), to: (2, 1), mods: [])
         await waitUntil { contains(chat.input(), bytes("\u{1b}[<0;7;1M")) }
@@ -307,7 +308,7 @@ struct ChatTerminalTests {
         {
             chat.window.sendEvent(release)
         }
-        #expect(await chat.inputBeforeMarker() == before)
+        await expectEqual(chat.inputBeforeMarker(), before)
         await chat.close()
     }
 
@@ -320,15 +321,15 @@ struct ChatTerminalTests {
         try chat.writeScreen((1...800).map { "line \($0)" }.joined(separator: "\r\n"))
         let terminal = try await attached(chat)
         let view = terminal.view
-        #expect(view.nativeBackgroundColor == ThemeTokens.terminalBackground.nsColor)
+        expectEqual(view.nativeBackgroundColor, ThemeTokens.terminalBackground.nsColor)
         await waitUntil { view.scrollerStyle == .legacy }
         let scroller = try #require(view.subviews.compactMap { $0 as? NSScroller }.first)
-        #expect(scroller.alphaValue == 0)
+        expectEqual(scroller.alphaValue, 0)
         #expect(!view.slider.isHidden)
-        #expect(view.slider.frame == scroller.frame)
+        expectEqual(view.slider.frame, scroller.frame)
         let middle = NSPoint(x: scroller.frame.midX, y: scroller.frame.midY)
         #expect(view.slider.hitTest(middle) == nil)
-        #expect(view.slider.colour == ThemeTokens.terminalSlider)
+        expectEqual(view.slider.colour, ThemeTokens.terminalSlider)
         func crossing(_ type: NSEvent.EventType) throws -> NSEvent {
             try #require(
                 NSEvent.enterExitEvent(
@@ -338,9 +339,9 @@ struct ChatTerminalTests {
                     trackingNumber: 0, userData: nil))
         }
         view.slider.mouseEntered(with: try crossing(.mouseEntered))
-        #expect(view.slider.colour == ThemeTokens.terminalSliderHover)
+        expectEqual(view.slider.colour, ThemeTokens.terminalSliderHover)
         view.slider.mouseExited(with: try crossing(.mouseExited))
-        #expect(view.slider.colour == ThemeTokens.terminalSlider)
+        expectEqual(view.slider.colour, ThemeTokens.terminalSlider)
         // A reset clears the lines: no history, no slider.
         try chat.terminal().received(bytes("\u{1b}[?1049h"))
         await waitUntil { view.slider.isHidden }
@@ -376,10 +377,10 @@ struct ChatTerminalTests {
         let terminal = try chat.terminal()
         let before = terminal.view.terminalDimensions
         terminal.view.frame.size = CGSize(width: 400, height: 200)
-        #expect(terminal.view.terminalDimensions.cols == before.cols)
-        #expect(terminal.view.terminalDimensions.rows == before.rows)
+        expectEqual(terminal.view.terminalDimensions.cols, before.cols)
+        expectEqual(terminal.view.terminalDimensions.rows, before.rows)
         await chat.advance(by: .seconds(1))
-        #expect(chat.fakeChild()?.resizes == [])
+        expectEqual(chat.fakeChild()?.resizes, [])
         await chat.close()
     }
 
@@ -484,11 +485,11 @@ struct ChatTerminalTests {
         let child = try #require(chat.ptys.list().first?.pid)
         kill(child, SIGTERM)
         await waitUntil { terminal.state.ended }
-        await waitUntil { chat.screen().contains("[process ended: code 0]") }
+        await waitUntil { chat.screen().contains("[process ended: code \(128 + SIGTERM)]") }
         #expect(!terminal.state.attached)
         // The end line is the last step of the end: no new attach came before it, and none
         // comes after it, because the window does not attach again (ChatAttachTests).
-        #expect(chat.attachLines.count == 1)
+        expectEqual(chat.attachLines.count, 1)
         await chat.close()
     }
 
@@ -517,8 +518,8 @@ struct ChatTerminalTests {
         #expect(chat.window.firstResponder === chat.window)
         #expect(chat.chats.focusedSession == nil)
         chat.key("Escape")
-        #expect(chat.escapes == [.openSettings])
-        #expect(chat.press(at: CGPoint(x: 320, y: 200))?.isDescendant(of: terminal.view) == true)
+        expectEqual(chat.escapes, [.openSettings])
+        expectEqual(chat.press(at: CGPoint(x: 320, y: 200))?.isDescendant(of: terminal.view), true)
         await waitUntil { chat.window.firstResponder === terminal.view }
         // The session got no byte before the marker key: no Esc reached it.
         #expect(await chat.inputBeforeMarker().isEmpty)
@@ -539,8 +540,8 @@ struct ChatTerminalTests {
         chat.model.apply(.close(chat.panel()))
         // One SIGHUP, by the pid of the attach child.
         let signals = chat.spawner.log.signals
-        #expect(signals.map(\.pid) == [child])
-        #expect(signals.map(\.signal) == [.hangup])
+        expectEqual(signals.map(\.pid), [child])
+        expectEqual(signals.map(\.signal), [.hangup])
         #expect(chat.chats.terminal(FakeSession.first) == nil)
         #expect(chat.ptys.attach(FakeSession.chatView()) == nil)
         #expect(await waitUntil { kill(child, 0) != 0 }, "The attach child did not end.")
@@ -568,14 +569,48 @@ struct ChatTerminalTests {
         // A back tab.
         let other = chat.openPanel(panel("watchlist"), at: rect(700, 0, 300, 300))
         chat.model.apply(.stack(other, onto: frame))
-        #expect(chat.model.layout.frame(of: chat.panel())?.active == panel("watchlist"))
+        expectEqual(chat.model.layout.frame(of: chat.panel())?.active, panel("watchlist"))
         #expect(!terminal.state.metal)
         #expect(terminal.view.superview == nil)
         chat.model.apply(.activate(chat.panel()))
         #expect(terminal.state.metal)
         #expect(terminal.view.superview === terminal.body.host)
-        #expect(chat.ptys.list().map(\.pid) == [pid])
-        #expect(chat.attachLines.count == 1)
+        expectEqual(chat.ptys.list().map(\.pid), [pid])
+        expectEqual(chat.attachLines.count, 1)
+        await chat.close()
+    }
+
+    // A covered window gives a terminal a new renderer once the old one is an hour old, since
+    // SwiftTerm never lets go of a font it used. The window of a test is never on the screen, so it
+    // counts as covered. A hidden chat has no renderer, and a covered window gives it none.
+    @Test func aCoveredWindowRenewsAnOldRenderer() async throws {
+        let chat = try ChatFixture(fakePTY: true)
+        let frame = chat.open()
+        try #require(await chat.waitForAttach())
+        let terminal = try chat.terminal()
+        func surface() -> NSView? {
+            terminal.view.subviews.first { $0.layer is CAMetalLayer }
+        }
+        func cover() {
+            NotificationCenter.default.post(
+                name: NSWindow.didChangeOcclusionStateNotification, object: chat.window)
+        }
+        let first = try #require(surface())
+        chat.clock.advance(by: .seconds(59 * 60))
+        cover()
+        #expect(surface() === first)
+        chat.clock.advance(by: .seconds(60))
+        cover()
+        let second = try #require(surface())
+        #expect(second !== first)
+        #expect(terminal.state.metal)
+        // The new one starts its own hour.
+        cover()
+        #expect(surface() === second)
+        chat.model.apply(.minimise(frame))
+        chat.clock.advance(by: .seconds(60 * 60))
+        cover()
+        #expect(!terminal.state.metal)
         await chat.close()
     }
 
@@ -583,26 +618,26 @@ struct ChatTerminalTests {
         let chat = try ChatFixture(fakePTY: true)
         let terminal = try await attached(chat)
         // The default: SF Mono 13, the monospaced system font, at the scale 100.
-        #expect(terminal.view.font == NSFont.monospacedSystemFont(ofSize: 13, weight: .regular))
+        expectEqual(terminal.view.font, NSFont.monospacedSystemFont(ofSize: 13, weight: .regular))
         chat.chats.setFont(
             TerminalFont(family: "SF Mono", size: 15), metrics: CanvasMetrics(interfaceScale: 120))
-        #expect(terminal.view.font == NSFont.monospacedSystemFont(ofSize: 18, weight: .regular))
+        expectEqual(terminal.view.font, NSFont.monospacedSystemFont(ofSize: 18, weight: .regular))
         chat.chats.setFont(
             TerminalFont(family: "Menlo", size: 12), metrics: CanvasMetrics(interfaceScale: 100))
-        #expect(terminal.view.font.fontName == "Menlo-Regular")
-        #expect(terminal.view.font.pointSize == 12)
+        expectEqual(terminal.view.font.fontName, "Menlo-Regular")
+        expectEqual(terminal.view.font.pointSize, 12)
         // The fit follows the new cells: the grid fills the panel with whole cells.
         let cell = terminal.view.getOptimalFrameSize().size
         let grid = terminal.view.terminalDimensions
         let width = cell.width / CGFloat(grid.cols)
         let height = cell.height / CGFloat(grid.rows)
         let panel = terminal.body.bounds.size
-        #expect(grid.cols == Int((panel.width / width).rounded(.down)))
-        #expect(grid.rows == Int((panel.height / height).rounded(.down)))
+        expectEqual(grid.cols, Int((panel.width / width).rounded(.down)))
+        expectEqual(grid.rows, Int((panel.height / height).rounded(.down)))
         // A new chat gets the font of the setting.
         chat.rows.append(FakeSession.row(FakeSession.second, folder: chat.home))
         chat.open(FakeSession.second, at: rect(650, 0, 300, 300))
-        #expect(try chat.terminal(FakeSession.second).view.font.fontName == "Menlo-Regular")
+        try expectEqual(chat.terminal(FakeSession.second).view.font.fontName, "Menlo-Regular")
         await chat.close()
     }
 
@@ -620,21 +655,21 @@ struct ChatTerminalTests {
         try #require(await chat.waitForAttach())
         let terminal = try chat.terminal()
         let reads = chat.sizes.calls
-        #expect(reads.first == .terminalDevice(4_000_000))
-        #expect(reads.dropFirst().first == .terminalSize("/dev/ttys900"))
-        #expect(terminal.view.terminalDimensions.cols == 250)
-        #expect(terminal.view.terminalDimensions.rows == 60)
+        expectEqual(reads.first, .terminalDevice(4_000_000))
+        expectEqual(reads.dropFirst().first, .terminalSize("/dev/ttys900"))
+        expectEqual(terminal.view.terminalDimensions.cols, 250)
+        expectEqual(terminal.view.terminalDimensions.rows, 60)
         let panel = terminal.body.bounds.size
         let zoom = min(1, Double(panel.width) / 2000, Double(panel.height) / 960)
         #expect(zoom < 0.3)
-        #expect(terminal.body.scale == zoom)
+        expectEqual(terminal.body.scale, zoom)
         #expect(!terminal.body.blocker.isHidden)
         let transform = try #require(terminal.body.host.layer?.sublayerTransform)
         #expect(CATransform3DEqualToTransform(transform, CATransform3DMakeScale(zoom, zoom, 1)))
         // The host is flipped, so the layer of the terminal is at the origin of the host layer,
         // the point that the scale keeps in place: the top left corner.
         #expect(terminal.body.host.isFlipped)
-        #expect(terminal.view.layer?.frame.origin == .zero)
+        expectEqual(terminal.view.layer?.frame.origin, .zero)
         // The window gets the focus: the session gets the fit, and the zoom and the blocker go.
         let frame = try #require(chat.model.layout.frame(of: chat.panel()))
         chat.model.apply(.focus(frame.id))
@@ -656,7 +691,7 @@ struct ChatTerminalTests {
         chat.sync()
         try #require(await chat.waitForAttach())
         let terminal = try chat.terminal()
-        #expect(chat.fakes.spawns.map(\.size) == [TerminalSize(cols: 250, rows: 60)])
+        expectEqual(chat.fakes.spawns.map(\.size), [TerminalSize(cols: 250, rows: 60)])
         // Within 500 ms of the open, another session size is an old read (SizeRule).
         await chat.advance(by: .milliseconds(700))
         // A redraw of the session after a resize by another client.
@@ -665,31 +700,31 @@ struct ChatTerminalTests {
         // The read of the session size waits for its quiet time on the clock of the chats.
         await chat.advance(by: .seconds(1))
         await waitUntil { terminal.view.terminalDimensions.cols == 200 }
-        #expect(terminal.view.terminalDimensions.rows == 50)
+        expectEqual(terminal.view.terminalDimensions.rows, 50)
         await chat.advance(by: .seconds(1))
-        #expect(chat.fakeChild()?.resizes == [])
+        expectEqual(chat.fakeChild()?.resizes, [])
         let frame = try #require(chat.model.layout.frame(of: chat.panel()))
         chat.model.apply(.focus(frame.id))
         let panel = terminal.body.bounds.size
         let fit = TerminalSize(cols: Int(panel.width / 8), rows: Int(panel.height / 16))
         await chat.advance(by: .seconds(1))
         await waitUntil { chat.fakeChild()?.resizes == [fit] }
-        #expect(terminal.view.terminalDimensions.cols == fit.cols)
+        expectEqual(terminal.view.terminalDimensions.cols, fit.cols)
         await chat.close()
     }
 
     // The screen prints 800 numbered lines on the normal screen. The terminal keeps 500 lines
     // above the screen, and the scroll bar shows.
     @Test func theScrollbackIs500Lines() async throws {
-        #expect(ChatTerminalView.scrollback == 500)
+        expectEqual(ChatTerminalView.scrollback, 500)
         let chat = try ChatFixture(fakePTY: true)
         try chat.writeScreen((1...800).map { "line \($0)" }.joined(separator: "\r\n"))
         let terminal = try await attached(chat)
         await waitUntil { chat.screen().contains("line 800") }
         let rows = terminal.view.terminalDimensions.rows
         let all = try #require(terminal.view.terminalContentSnapshot(region: .all))
-        #expect(all.rows.count == 500 + rows)
-        #expect(terminal.view.scrollerStyle == .legacy)
+        expectEqual(all.rows.count, 500 + rows)
+        expectEqual(terminal.view.scrollerStyle, .legacy)
         await chat.close()
     }
 
@@ -701,7 +736,7 @@ struct ChatTerminalTests {
             "\u{1b}[?1049h" + (1...200).map { "line \($0)" }.joined(separator: "\r\n"))
         let terminal = try await attached(chat)
         await waitUntil { chat.screen().contains("line 200") }
-        #expect(terminal.view.scrollerStyle == .overlay)
+        expectEqual(terminal.view.scrollerStyle, .overlay)
         await chat.close()
     }
 
@@ -713,11 +748,11 @@ struct ChatTerminalTests {
         // The hidden setting: "cg" gives Core Graphics, each other value and no value give
         // Metal. The registration domain is in memory only.
         let defaults = try #require(UserDefaults(suiteName: "com.example.app.chat-tests"))
-        #expect(TerminalRenderer.read(defaults) == .metal)
+        expectEqual(TerminalRenderer.read(defaults), .metal)
         defaults.register(defaults: [TerminalRenderer.defaultsKey: "cg"])
-        #expect(TerminalRenderer.read(defaults) == .cg)
+        expectEqual(TerminalRenderer.read(defaults), .cg)
         defaults.register(defaults: [TerminalRenderer.defaultsKey: "metal"])
-        #expect(TerminalRenderer.read(defaults) == .metal)
+        expectEqual(TerminalRenderer.read(defaults), .metal)
         await chat.close()
     }
 
@@ -736,7 +771,7 @@ struct ChatTerminalTests {
         // The list holds the Cmd keys of the key table, for example the first and the last.
         #expect(active.contains("Mod+N"))
         #expect(active.contains("Mod+,"))
-        #expect(menu == ["Mod+W", "Mod+Control+F"])
+        expectEqual(menu, ["Mod+W", "Mod+Control+F"])
         let before = chat.input()
         // With the setting of the chat, no Bifrost Cmd key goes to the terminal before the
         // filter. The menu gets the two menu keys next.
@@ -749,8 +784,8 @@ struct ChatTerminalTests {
             let event = try #require(Self.event(binding, window: chat.window), "\(binding)")
             chat.window.sendEvent(event)
         }
-        #expect(chat.commands.count == active.count)
-        #expect(await chat.inputBeforeMarker() == before)
+        expectEqual(chat.commands.count, active.count)
+        await expectEqual(chat.inputBeforeMarker(), before)
         // The control: with a yes, the terminal takes the key before the filter.
         let setting = terminal.view.shouldSendCommandKeyToTerminal
         let probe = try #require(Self.event("Mod+K", window: chat.window))
@@ -774,7 +809,7 @@ struct ChatTerminalTests {
         chat.key("e", [.meta])
         chat.key("k", [.meta, .shift])
         chat.key(";", [.meta])
-        #expect(await chat.inputBeforeMarker() == before)
+        await expectEqual(chat.inputBeforeMarker(), before)
         #expect(chat.commands.isEmpty)
         // The control: the same key with no Cmd goes to Claude Code.
         let marked = chat.input()

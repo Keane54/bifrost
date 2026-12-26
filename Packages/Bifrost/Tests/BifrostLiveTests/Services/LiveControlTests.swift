@@ -17,7 +17,7 @@ import Testing
 private let pluginID = "bifrost-live@bifrost-local"
 private let scope = " --scope user --json"
 private let sessionId = "73b5ca76-a4a8-4f97-9764-e41657296414"
-private let tooOld = "Live details needs Claude Code 2.1.290 or later. This Mac has 2.1.289."
+private let tooOld = "Live details needs Claude Code 2.1.329 or later. This Mac has 2.1.328."
 
 // The events of the server.
 @MainActor
@@ -107,13 +107,16 @@ private final class Harness {
 
     // registry: the live count and the live flags. claude: false gives no claude. modSource: the
     // mod folder of the app, or nil for the folder of the repo. pluginRunner: the runner of the
-    // plugin commands, or nil for the fake claude.
+    // plugin commands, or nil for the fake claude. folder: the test home of an earlier harness, for
+    // the next start of the app, or nil for a new one.
     init(
-        forceListen: Bool = false, registry: RegistryService? = nil, claude: Bool = true,
-        modSource: URL? = nil, pluginRunner: (any CommandRunner)? = nil,
+        folder: TemporaryFolder? = nil, forceListen: Bool = false,
+        registry: RegistryService? = nil, claude: Bool = true, modSource: URL? = nil,
+        pluginRunner: (any CommandRunner)? = nil,
         health: HealthReporter = .none
     ) throws {
-        folder = try TemporaryFolder(short: true)
+        let folder = try folder ?? TemporaryFolder(short: true)
+        self.folder = folder
         home = URL(fileURLWithPath: folder.path, isDirectory: true)
         paths = SharedClaudeState(home: home)
         let fake = try Repo.fakeClaude()
@@ -236,7 +239,7 @@ struct LiveControlTests {
         try h.installPlugin(enabled: true)
         h.control.start()
         let status = await h.control.status()
-        #expect(status.plugin == .enabled)
+        expectEqual(status.plugin, .enabled)
         #expect(status.listening)
         #expect(status.modCurrent)
         #expect(status.error == nil)
@@ -251,7 +254,7 @@ struct LiveControlTests {
             if installed { try h.installPlugin(enabled: false) }
             h.control.start()
             let status = await h.control.status()
-            #expect(status.plugin == (installed ? .disabled : .notInstalled))
+            expectEqual(status.plugin, (installed ? .disabled : .notInstalled))
             #expect(!status.listening)
             #expect(!exists(h.modFolder))
             #expect(!exists(h.socket))
@@ -267,17 +270,17 @@ struct LiveControlTests {
             if manifest { try h.write(".bifrost/mod/.claude-plugin/plugin.json", "{}") }
             h.control.start()
             let status = await h.control.status()
-            #expect(status.listening == manifest)
-            #expect(status.plugin == .unknown)
-            #expect(status.error?.hasPrefix("Bifrost couldn't read the plugin list") == true)
-            #expect(
-                h.log.events
-                    == [
-                        .pluginListUnreadable(
-                            .unreadableList(
-                                .plugin, end: .exited(1),
-                                stderr: "fake claude: the plugin list failed"))
-                    ])
+            expectEqual(status.listening, manifest)
+            expectEqual(status.plugin, .unknown)
+            expectEqual(status.error?.hasPrefix("Bifrost couldn't read the plugin list"), true)
+            expectEqual(
+                h.log.events,
+                [
+                    .pluginListUnreadable(
+                        .unreadableList(
+                            .plugin, end: .exited(1),
+                            stderr: "fake claude: the plugin list failed"))
+                ])
             #expect(!h.log.work.contains(.checkingLive))
         }
     }
@@ -297,6 +300,37 @@ struct LiveControlTests {
         }
     }
 
+    // An older Claude Code refuses the mod of the app, so the start leaves the one that works in
+    // place and listens to it, also when it can't tell the version. The first start after Claude
+    // Code was updated copies the new one.
+    @Test(arguments: ["2.1.328 (Claude Code)\n", "hello\n"])
+    func theStartCopiesTheModOnceClaudeCodeIsNewEnough(old: String) async throws {
+        let h = try Harness()
+        defer { h.finish() }
+        try h.installPlugin(enabled: true)
+        let file = ".bifrost/mod/hooks/register.ts"
+        try h.write(file, "the mod of an earlier Bifrost")
+        try h.write("fake-version", old)
+        h.control.start()
+        let before = await h.control.status()
+        #expect(before.listening && !before.modCurrent && !before.versionOk)
+        expectEqual(LiveNotice.of(before), .on(sessions: 0))
+        let kept = try String(contentsOfFile: h.folder.appending(file), encoding: .utf8)
+        expectEqual(kept, "the mod of an earlier Bifrost")
+        #expect(h.log.events.isEmpty && !h.log.work.contains(.updatingLive))
+        try await expectEqual(h.post(line()), 204)
+        h.control.stop()
+
+        try h.write("fake-version", "2.1.329 (Claude Code)\n")
+        let next = try Harness(folder: h.folder)
+        defer { next.finish() }
+        next.control.start()
+        let after = await next.control.status()
+        #expect(after.listening && after.modCurrent && after.versionOk)
+        #expect(next.log.work.contains(.updatingLive))
+        #expect(next.writes.isEmpty)
+    }
+
     // With forceListen, the start listens with no claude call.
     @Test func forceListenListensAtOnceWithNoClaudeCall() async throws {
         let h = try Harness(forceListen: true)
@@ -307,21 +341,6 @@ struct LiveControlTests {
         #expect(h.calls.isEmpty)
     }
 
-    // The start first removes the old hook data in the shared dot folder. The settings have no
-    // old hook entry, so bin goes too.
-    @Test func theStartRemovesTheOldHookData() async throws {
-        let h = try Harness()
-        defer { h.finish() }
-        for name in ["active", "events/1.json", "sessions/2.json", "bin/bifrost-hook"] {
-            try h.write(".bifrost/\(name)", "old")
-        }
-        h.control.start()
-        _ = await h.control.status()
-        for name in ["active", "events", "sessions", "bin"] {
-            #expect(!exists(h.paths.bifrostHome.appending(path: name).path))
-        }
-    }
-
     // MARK: - The listener
 
     @Test func theListenerUsesTheSharedSocketOfTheHome() async throws {
@@ -330,12 +349,12 @@ struct LiveControlTests {
         try h.installPlugin(enabled: true)
         h.control.start()
         #expect(await h.control.status().listening)
-        #expect(h.socket == h.folder.path + "/.bifrost/live.sock")
-        #expect(mode(h.socket) == 0o600)
-        #expect(mode(h.folder.appending(".bifrost")) == 0o700)
+        expectEqual(h.socket, h.folder.path + "/.bifrost/live.sock")
+        expectEqual(mode(h.socket), 0o600)
+        expectEqual(mode(h.folder.appending(".bifrost")), 0o700)
         #expect(exists(h.folder.appending(".bifrost/live.lock")))
-        #expect(try await h.post(line()) == 204)
-        #expect(h.events.all.count == 1)
+        try await expectEqual(h.post(line()), 204)
+        expectEqual(h.events.all.count, 1)
     }
 
     // A linked dot folder stays refused (user decision, 2026-11-17): the status shows the reason.
@@ -350,10 +369,34 @@ struct LiveControlTests {
         let status = await h.control.status()
         #expect(!status.listening)
         let folder = h.folder.appending(".bifrost")
-        #expect(
-            status.error
-                == "Bifrost doesn't listen in \(folder), because it's a link or another user "
+        expectEqual(
+            status.error,
+            "Bifrost doesn't listen in \(folder), because it's a link or another user "
                 + "owns it.")
+    }
+
+    // A start that was refused isn't the end of it, and neither is a listener that fails later:
+    // each read of the status listens again. The model hears of the later failure at once.
+    @Test func aReadOfTheStatusListensAgain() async throws {
+        let h = try Harness()
+        defer { h.finish() }
+        try h.installPlugin(enabled: true)
+        let (dot, target) = (h.folder.appending(".bifrost"), h.folder.appending("elsewhere"))
+        try FileManager.default.createDirectory(atPath: target, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: dot, withDestinationPath: target)
+        h.control.start()
+        let refused = await h.control.status()
+        #expect(!refused.listening && refused.error != nil)
+        try FileManager.default.removeItem(atPath: dot)
+        #expect(await h.control.status().listening)
+        var told: [String] = []
+        h.control.onServerFailure = { told.append($0) }
+        let failure = ListenError.system(.listen, path: h.socket, code: EIO)
+        h.control.server.listenerFailed(failure)
+        expectEqual(told, [failure.message])
+        #expect(!h.control.server.state.listening)
+        #expect(await h.control.status().listening)
+        try await expectEqual(h.post(line()), 204)
     }
 
     // Each start of the server tells the health log: the reason of a start that did not listen,
@@ -370,7 +413,7 @@ struct LiveControlTests {
             atPath: refused.folder.appending(".bifrost"), withDestinationPath: target)
         refused.control.start()
         let reason = try #require(await refused.control.status().error)
-        #expect(await refusedTold.next() == .liveStart(failed: reason))
+        await expectEqual(refusedTold.next(), .liveStart(failed: reason))
 
         let (health, events) = HealthReporter.make()
         var told = events.makeAsyncIterator()
@@ -379,9 +422,9 @@ struct LiveControlTests {
         try h.installPlugin(enabled: true)
         h.control.start()
         #expect(await h.control.status().listening)
-        #expect(await told.next() == .liveStart(failed: nil))
+        await expectEqual(told.next(), .liveStart(failed: nil))
         _ = try await h.run(.disable).get()
-        #expect(await told.next() == .liveStart(failed: nil))
+        await expectEqual(told.next(), .liveStart(failed: nil))
     }
 
     // A stop cancels the start: a start that a stop cancelled does not listen.
@@ -415,11 +458,11 @@ struct LiveControlTests {
             #"{"plugins":[],"marketplaces":[{"name":"bifrost-local","source":"directory","#
                 + #""path":"/elsewhere/mod"}]}"#)
         let result = await h.run(.install)
-        #expect(
-            result == .failure(.foreignMarketplace(name: "bifrost-local", place: "/elsewhere/mod")))
-        #expect(
-            result.failure?.message
-                == "A marketplace with the name bifrost-local already exists at /elsewhere/mod. "
+        expectEqual(
+            result, .failure(.foreignMarketplace(name: "bifrost-local", place: "/elsewhere/mod")))
+        expectEqual(
+            result.failure?.message,
+            "A marketplace with the name bifrost-local already exists at /elsewhere/mod. "
                 + "Bifrost did not change it.")
         #expect(h.writes.isEmpty)
         #expect(!exists(h.modFolder))
@@ -430,16 +473,17 @@ struct LiveControlTests {
         let h = try Harness()
         defer { h.finish() }
         let status = try await h.run(.install).get()
-        #expect(status.plugin == .enabled)
+        expectEqual(status.plugin, .enabled)
         #expect(status.listening)
         #expect(status.modCurrent)
-        #expect(status.versionOk && status.claudeVersion == "2.1.318")
-        #expect(
-            h.writes == [
+        #expect(status.versionOk && status.claudeVersion == "2.1.332")
+        expectEqual(
+            h.writes,
+            [
                 "plugin marketplace add \(h.modFolder)\(scope)",
                 "plugin install \(pluginID)\(scope)",
             ])
-        #expect(try await h.post(line()) == 204)
+        try await expectEqual(h.post(line()), 204)
     }
 
     // An install that leaves the plugin off turns it on.
@@ -448,21 +492,21 @@ struct LiveControlTests {
         defer { h.finish() }
         try h.write("fake-install-off", "")
         let status = try await h.run(.install).get()
-        #expect(status.plugin == .enabled)
-        #expect(h.writes.last == "plugin enable \(pluginID)\(scope)")
+        expectEqual(status.plugin, .enabled)
+        expectEqual(h.writes.last, "plugin enable \(pluginID)\(scope)")
     }
 
     @Test func installAndTurnOnRefuseAVersionBelowTheMinimumBeforeAnyChange() async throws {
         let h = try Harness()
         defer { h.finish() }
         try h.installPlugin(enabled: false)
-        try h.write("fake-version", "2.1.289 (Claude Code)\n")
+        try h.write("fake-version", "2.1.328 (Claude Code)\n")
         for action in [LiveAction.install, .enable] {
             let result = await h.run(action)
-            #expect(result == .failure(.liveVersionTooOld(found: "2.1.289", missing: false)))
-            #expect(result.failure?.message == tooOld)
+            expectEqual(result, .failure(.liveVersionTooOld(found: "2.1.328", missing: false)))
+            expectEqual(result.failure?.message, tooOld)
         }
-        #expect(h.calls == ["--version", "--version"])
+        expectEqual(h.calls, ["--version", "--version"])
     }
 
     // A claude that's there but prints no version Bifrost can read isn't "not found".
@@ -471,22 +515,22 @@ struct LiveControlTests {
         defer { h.finish() }
         try h.write("fake-version", "hello\n")
         let result = await h.run(.install)
-        #expect(
-            result.failure?.message
-                == "Live details needs Claude Code 2.1.290 or later. Bifrost couldn't read the "
+        expectEqual(
+            result.failure?.message,
+            "Live details needs Claude Code 2.1.329 or later. Bifrost couldn't read the "
                 + "version of Claude Code.")
-        #expect(
-            PluginFailure.liveVersionTooOld(found: nil, missing: true).message
-                == "Live details needs Claude Code 2.1.290 or later. claude was not found.")
-        #expect(h.calls == ["--version"])
+        expectEqual(
+            PluginFailure.liveVersionTooOld(found: nil, missing: true).message,
+            "Live details needs Claude Code 2.1.329 or later. claude was not found.")
+        expectEqual(h.calls, ["--version"])
     }
 
     @Test func turnOnRefusesAPluginThatIsNotInstalled() async throws {
         let h = try Harness()
         defer { h.finish() }
         let result = await h.run(.enable)
-        #expect(result == .failure(.notInstalled(.live)))
-        #expect(result.failure?.message == "Live details is not installed.")
+        expectEqual(result, .failure(.notInstalled(.live)))
+        expectEqual(result.failure?.message, "Live details is not installed.")
         #expect(h.writes.isEmpty)
     }
 
@@ -496,7 +540,7 @@ struct LiveControlTests {
         try h.installPlugin(enabled: false)
         let status = try await h.run(.enable).get()
         #expect(status.plugin == .enabled && status.listening && status.modCurrent)
-        #expect(h.writes == ["plugin enable \(pluginID)\(scope)"])
+        expectEqual(h.writes, ["plugin enable \(pluginID)\(scope)"])
     }
 
     // Turn off stops the server first, then ends the live flags, so the status shows 0 live
@@ -509,15 +553,15 @@ struct LiveControlTests {
         try h.installPlugin(enabled: true)
         h.control.start()
         #expect(await h.control.status().listening)
-        #expect(try await h.post(line()) == 204)
-        #expect(registry.liveCount == 1)
+        try await expectEqual(h.post(line()), 204)
+        expectEqual(registry.liveCount, 1)
         let status = try await h.run(.disable).get()
         #expect(!status.listening)
-        #expect(status.liveSessions == 0)
-        #expect(registry.liveCount == 0)
-        #expect(status.plugin == .disabled)
+        expectEqual(status.liveSessions, 0)
+        expectEqual(registry.liveCount, 0)
+        expectEqual(status.plugin, .disabled)
         #expect(!exists(h.socket))
-        #expect(h.writes == ["plugin disable \(pluginID)\(scope)"])
+        expectEqual(h.writes, ["plugin disable \(pluginID)\(scope)"])
     }
 
     // Remove also stops the server first and ends the live flags.
@@ -529,12 +573,12 @@ struct LiveControlTests {
         try h.installPlugin(enabled: true)
         h.control.start()
         #expect(await h.control.status().listening)
-        #expect(try await h.post(line()) == 204)
-        #expect(registry.liveCount == 1)
+        try await expectEqual(h.post(line()), 204)
+        expectEqual(registry.liveCount, 1)
         let status = try await h.run(.uninstall).get()
         #expect(!status.listening)
-        #expect(status.liveSessions == 0)
-        #expect(registry.liveCount == 0)
+        expectEqual(status.liveSessions, 0)
+        expectEqual(registry.liveCount, 0)
         #expect(!exists(h.socket))
     }
 
@@ -552,7 +596,7 @@ struct LiveControlTests {
             await runs.gate.waitUntilHolding()
             h.control.stop()
             runs.gate.open()
-            #expect(await job.value == .failure(.cancelled))
+            await expectEqual(job.value, .failure(.cancelled))
             #expect(!h.control.server.state.listening)
             #expect(!exists(h.socket))
         }
@@ -587,10 +631,11 @@ struct LiveControlTests {
         job.cancel()
         runs.gate.openAll()
         let status = try await job.value.get()
-        #expect(status.plugin == .enabled)
+        expectEqual(status.plugin, .enabled)
         #expect(status.listening)
-        #expect(
-            runs.writes == [
+        expectEqual(
+            runs.writes,
+            [
                 "plugin marketplace add \(h.modFolder)\(scope)",
                 "plugin install \(pluginID)\(scope)",
             ])
@@ -605,46 +650,18 @@ struct LiveControlTests {
         let job = Task { await h.run(.install) }
         await waitUntil { runs.listsWaiting == 1 }
         job.cancel()
-        #expect(await job.value == .failure(.cancelled))
-        #expect(runs.listsCancelled == 1)
+        await expectEqual(job.value, .failure(.cancelled))
+        expectEqual(runs.listsCancelled, 1)
         #expect(runs.writes.isEmpty)
         #expect(!exists(h.socket))
     }
 
-    // Turn on removes an old hook install first, and settings that Bifrost cannot read stop it
-    // before any change.
-    @Test func turnOnRemovesAnOldInstallFirstAndRefusesUnreadableSettings() async throws {
-        let h = try Harness()
-        defer { h.finish() }
-        try h.installPlugin(enabled: false)
-        let hook = #"{"type":"command","command":"~/.bifrost/bin/bifrost-hook"}"#
-        try h.write(".claude/settings.json", #"{"hooks":{"Stop":[{"hooks":[\#(hook)]}]}}"#)
-        let status = try await h.run(.enable).get()
-        #expect(!status.oldInstall && status.plugin == .enabled)
-        let settings = try String(
-            contentsOfFile: h.folder.appending(".claude/settings.json"), encoding: .utf8)
-        #expect(settings == "{}\n")
-
-        let other = try Harness()
-        defer { other.finish() }
-        try other.installPlugin(enabled: false)
-        try other.write(".claude/settings.json", "not json")
-        guard case .failure(.unreadableSettings(_, keptOldHooks: false)) = await other.run(.enable)
-        else {
-            Issue.record("no refusal")
-            return
-        }
-        #expect(other.writes.isEmpty)
-        #expect(!exists(other.modFolder))
-    }
-
-    // A stop before the start, or straight after it, keeps the old hook data: the start does
-    // nothing after a stop.
-    @Test func aStopBeforeTheStartKeepsTheOldHookData() async throws {
+    // After a stop, before the start or straight after it, the start does nothing.
+    @Test func aStartThatAStopCameBeforeDoesNothing() async throws {
         for stopFirst in [true, false] {
             let h = try Harness()
             defer { h.finish() }
-            try h.write(".bifrost/active", "old")
+            try h.installPlugin(enabled: true)
             if stopFirst {
                 h.control.stop()
                 h.control.start()
@@ -653,7 +670,7 @@ struct LiveControlTests {
                 h.control.stop()
             }
             _ = await h.control.status()
-            #expect(exists(h.folder.appending(".bifrost/active")))
+            #expect(!h.control.server.state.listening && !exists(h.socket) && !exists(h.modFolder))
         }
     }
 
@@ -677,12 +694,13 @@ struct LiveControlTests {
         defer { h.finish() }
         _ = try await h.run(.install).get()
         let status = try await h.run(.uninstall).get()
-        #expect(status.plugin == .notInstalled)
+        expectEqual(status.plugin, .notInstalled)
         #expect(!status.listening)
         #expect(!exists(h.modFolder))
         #expect(!exists(h.socket))
-        #expect(
-            Array(h.writes.suffix(2)) == [
+        expectEqual(
+            Array(h.writes.suffix(2)),
+            [
                 "plugin uninstall \(pluginID)\(scope)",
                 "plugin marketplace remove bifrost-local\(scope)",
             ])
@@ -700,51 +718,25 @@ struct LiveControlTests {
         #expect(h.writes.isEmpty)
     }
 
-    // Settings that Bifrost cannot read stop Install and Turn on before any change. Remove does
-    // its plugin steps and rejects at the end.
-    @Test func settingsThatBifrostCannotReadStopTheChanges() async throws {
-        let h = try Harness()
-        defer { h.finish() }
-        try h.write(".claude/settings.json", "not json")
-        let install = await h.run(.install)
-        guard case .failure(.unreadableSettings(let reason, keptOldHooks: false)) = install else {
-            Issue.record("no refusal: \(install)")
-            return
+    // Claude Code's settings are the user's own. Each action works whatever they hold, and
+    // leaves them byte for byte, also with the hooks of a very early Bifrost in them.
+    @Test func noActionTouchesTheSettingsOfClaudeCode() async throws {
+        let hook = #"{"hooks":{"Stop":[{"hooks":[{"type":"command","#
+            + #""command":"~/.bifrost/bin/bifrost-hook"}]}]}}"#
+        for text in ["not json", hook] {
+            let h = try Harness()
+            defer { h.finish() }
+            try h.write(".claude/settings.json", text)
+            h.control.start()
+            for action in [LiveAction.install, .disable, .enable, .uninstall] {
+                let status = try await h.run(action).get()
+                #expect(status.error == nil, "\(action)")
+            }
+            let settings = try String(
+                contentsOfFile: h.folder.appending(".claude/settings.json"), encoding: .utf8)
+            expectEqual(settings, text)
+            #expect(!exists(h.folder.appending(".bifrost/backups")))
         }
-        #expect(
-            install.failure?.message
-                == "Bifrost can't read ~/.claude/settings.json, so it didn't change anything. "
-                + reason)
-        #expect(h.writes.isEmpty)
-        #expect(!exists(h.modFolder))
-
-        try h.installPlugin(enabled: true)
-        let remove = await h.run(.uninstall)
-        guard case .failure(.unreadableSettings(_, keptOldHooks: true)) = remove else {
-            Issue.record("no refusal: \(remove)")
-            return
-        }
-        #expect(remove.failure?.message.contains("so it didn't remove the old hooks.") == true)
-        #expect(h.writes.contains("plugin uninstall \(pluginID)\(scope)"))
-        #expect(!exists(h.modFolder))
-    }
-
-    // Install removes an old hook install first, with a backup of the settings.
-    @Test func installRemovesAnOldHookInstallFirst() async throws {
-        let h = try Harness()
-        defer { h.finish() }
-        let hook = #"{"type":"command","command":"~/.bifrost/bin/bifrost-hook"}"#
-        try h.write(
-            ".claude/settings.json",
-            #"{"hooks":{"Stop":[{"hooks":[\#(hook)]}]},"model":"opus"}"#)
-        let status = try await h.run(.install).get()
-        #expect(!status.oldInstall)
-        let settings = try String(
-            contentsOfFile: h.folder.appending(".claude/settings.json"), encoding: .utf8)
-        #expect(settings == "{\n  \"model\": \"opus\"\n}\n")
-        let backups = try FileManager.default.contentsOfDirectory(
-            atPath: h.folder.appending(".bifrost/backups"))
-        #expect(backups.count == 1)
     }
 
     @Test func withNoClaudeEachActionRefusesAndTheStatusSaysWhy() async throws {
@@ -752,12 +744,12 @@ struct LiveControlTests {
         defer { h.finish() }
         for action in [LiveAction.disable, .uninstall] {
             let result = await h.run(action)
-            #expect(result == .failure(.claudeNotFound))
-            #expect(result.failure?.message == "claude was not found.")
+            expectEqual(result, .failure(.claudeNotFound))
+            expectEqual(result.failure?.message, "claude was not found.")
         }
         let status = await h.control.status()
-        #expect(status.plugin == .unknown)
-        #expect(status.error == "claude was not found.")
+        expectEqual(status.plugin, .unknown)
+        expectEqual(status.error, "claude was not found.")
     }
 
     // MARK: - The lock
@@ -770,7 +762,7 @@ struct LiveControlTests {
         let other = Task { [lock = h.lock] in try await lock.run { await gate.pass() } }
         await gate.waitUntilHolding()
         let result = await h.run(.install)
-        #expect(result == .failure(.busy))
+        expectEqual(result, .failure(.busy))
         #expect(h.calls.isEmpty)
         gate.open()
         try await other.value
@@ -782,7 +774,7 @@ struct LiveControlTests {
         defer { h.finish() }
         let install = Task { await h.run(.install) }
         install.cancel()
-        #expect(await install.value == .failure(.cancelled))
+        await expectEqual(install.value, .failure(.cancelled))
         #expect(h.writes.isEmpty)
         #expect(!exists(h.socket))
     }

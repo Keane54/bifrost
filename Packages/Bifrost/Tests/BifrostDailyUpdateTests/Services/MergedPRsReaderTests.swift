@@ -19,37 +19,38 @@ private func reader(_ runner: FakeRunner) -> MergedPRsReader {
 
 @Suite("the read of the merged PRs")
 struct MergedPRsReaderTests {
-    // gh gets the env of the claude runs with the two fixed values, and the runs folder as its
+    // gh gets the env of the claude runs with the fixed values, and the runs folder as its
     // current folder.
     @Test func ghRunsInTheRunsFolderAndAsksNothing() async throws {
         let runner = FakeRunner(ExecResult(.exited(0), stdout: "[]"))
-        #expect(await reader(runner).read(since: since) == .success([]))
+        await expectEqual(reader(runner).read(since: since), .success([]))
         let command = try #require(runner.commands.first)
-        #expect(command.executable == "gh")
-        #expect(command.arguments == MergedPRs.args(since: since))
-        #expect(command.directory == folder.path(percentEncoded: false))
-        #expect(
-            command.environment == [
+        expectEqual(command.executable, "gh")
+        expectEqual(command.arguments, MergedPRs.args(since: since))
+        expectEqual(command.directory, folder.path(percentEncoded: false))
+        expectEqual(
+            command.environment,
+            [
                 "PATH": "/opt/bin:/usr/bin", "GH_PROMPT_DISABLED": "1",
-                "GH_NO_UPDATE_NOTIFIER": "1", "CLICOLOR_FORCE": "0",
+                "GH_NO_UPDATE_NOTIFIER": "1", "CLICOLOR_FORCE": "0", "GH_HOST": "github.com",
             ])
-        #expect(command.timeout == GHCommand.timeout)
+        expectEqual(command.timeout, GHCommand.timeout)
         #expect(command.input == nil)
     }
 
     @Test func aFailureOfGhGivesItsReason() async {
         let failed = FakeRunner(
             ExecResult(.exited(1), stderr: "\n  To get started, run: gh auth login\u{202E}\nmore"))
-        #expect(
-            await reader(failed).read(since: since)
-                == .failure(.failed("To get started, run: gh auth login")))
+        await expectEqual(
+            reader(failed).read(since: since),
+            .failure(.failed("To get started, run: gh auth login")))
         let missing = FakeRunner(ExecResult(.notStarted, stderr: "Cannot start gh."))
-        #expect(await reader(missing).read(since: since) == .failure(.notStarted))
+        await expectEqual(reader(missing).read(since: since), .failure(.notStarted))
         let slow = FakeRunner(ExecResult(.timedOut))
-        #expect(await reader(slow).read(since: since) == .failure(.timedOut))
+        await expectEqual(reader(slow).read(since: since), .failure(.timedOut))
         let silent = FakeRunner(ExecResult(.exited(4)))
-        #expect(await reader(silent).read(since: since) == .failure(.failed(nil)))
+        await expectEqual(reader(silent).read(since: since), .failure(.failed(nil)))
         let garbled = FakeRunner(ExecResult(.exited(0), stdout: "<html>"))
-        #expect(await reader(garbled).read(since: since) == .failure(.badAnswer))
+        await expectEqual(reader(garbled).read(since: since), .failure(.badAnswer))
     }
 }

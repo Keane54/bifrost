@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Testing
 
 @testable import BifrostFoundation
@@ -6,8 +7,8 @@ import Testing
 struct RealPathTests {
     // /tmp is a link to /private/tmp on macOS. A "." and a ".." go.
     @Test func aLinkADotAndADotDotResolve() {
-        #expect(RealPath.of("/tmp") == "/private/tmp")
-        #expect(RealPath.of("/private/./tmp/..") == "/private")
+        expectEqual(RealPath.of("/tmp"), "/private/tmp")
+        expectEqual(RealPath.of("/private/./tmp/.."), "/private")
     }
 
     // A path with a NUL would name another path in C, so it has no real path.

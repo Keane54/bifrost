@@ -67,6 +67,9 @@ private final class Rig {
     let ptys: PTYManager
     let replies: Bool
     var rows = [row()]
+    // What happens at each read of the session list, and whether it works.
+    var onRefresh: () -> Bool = { true }
+    private(set) var refreshes = 0
     // The times of the tests count from the base.
     var base = 0
     private(set) var models: [FakeModel] = []
@@ -77,6 +80,7 @@ private final class Rig {
 
     private(set) lazy var input = SessionInput(
         ptys: ptys, sizes: SessionSizeReader(inspector: sizes), rows: { [unowned self] in rows },
+        refresh: { [unowned self] in await refresh() },
         makeTerminal: { [unowned self] size in
             let model = FakeModel(size: size, replies: replies)
             models.append(model)
@@ -87,6 +91,11 @@ private final class Rig {
         self.replies = replies
         let claude = ClaudeRunner(path: "/bin/claude", baseEnvironment: [:], runner: NoRunner())
         ptys = PTYManager(claude: claude, spawner: spawner)
+    }
+
+    private func refresh() async -> Bool {
+        refreshes += 1
+        return onRefresh()
     }
 
     var now: Int { Int(clock.now.offset / .milliseconds(1)) - base }
@@ -182,23 +191,26 @@ private final class Rig {
 struct SessionInputTextTests {
     // The texts name the connection to the session, never the attach.
     @Test func theRefusalTextsNameTheConnectionAndNotTheAttach() {
-        #expect(
-            InputRefusal.endedBeforeReady.message
-                == "The connection to the session ended before it was ready. Bifrost sent nothing.")
-        #expect(
-            InputRefusal.attachGone.message
-                == "The connection to the session ended during the send.")
-        #expect(
-            InputRefusal.notReady.message
-                == "The session did not get ready in 15 seconds. Bifrost sent nothing.")
-        #expect(InputRefusal.chatGone.message == "The chat window closed during the send.")
-        #expect(
-            InputRefusal.agentView.message
-                == "The chat window shows the agent view. Close the window and open it again.")
-        #expect(
-            InputRefusal.halfSent.message
-                == "Your text is typed in the chat but wasn't sent. Send or clear it there first, "
+        expectEqual(
+            InputRefusal.endedBeforeReady.message,
+            "The connection to the session ended before it was ready. Bifrost sent nothing.")
+        expectEqual(
+            InputRefusal.attachGone.message,
+            "The connection to the session ended during the send.")
+        expectEqual(
+            InputRefusal.notReady.message,
+            "The session did not get ready in 15 seconds. Bifrost sent nothing.")
+        expectEqual(InputRefusal.chatGone.message, "The chat window closed during the send.")
+        expectEqual(
+            InputRefusal.agentView.message,
+            "The chat shows the agent view. Press Reconnect there, then send again.")
+        expectEqual(
+            InputRefusal.halfSent.message,
+            "Your text is typed in the chat but wasn't sent. Send or clear it there first, "
                 + "or it goes twice.")
+        expectEqual(
+            InputRefusal.unconfirmed.message,
+            "The message may not have been sent. Check the chat before sending it again.")
         let texts: [InputRefusal] = [
             .agentView, .attachGone, .chatGone, .endedBeforeReady, .noSize, .notReady, .oldAttach,
         ]
@@ -224,13 +236,13 @@ struct SessionInputSendTests {
         let sent = rig.send()
         #expect(await rig.wrote(chat, [pasted]))
         await rig.at(299)
-        #expect(rig.writes(chat) == [pasted])
+        expectEqual(rig.writes(chat), [pasted])
         await rig.at(300)
         #expect(await rig.ended(sent))
         #expect(sent.refusal == nil)
-        #expect(sent.at == 300)
-        #expect(rig.writes(chat) == [pasted, cr])
-        #expect(rig.spawner.spawns.count == 1)
+        expectEqual(sent.at, 300)
+        expectEqual(rig.writes(chat), [pasted, cr])
+        expectEqual(rig.spawner.spawns.count, 1)
         #expect(chat.signals.isEmpty)
     }
 
@@ -242,12 +254,12 @@ struct SessionInputSendTests {
         let sent = rig.send()
         let child = try await rig.child(0)
         let spawn = try #require(rig.spawner.spawns.first)
-        #expect(spawn.arguments == ["attach", jobShortId.text])
-        #expect(spawn.directory == "/")
-        #expect(spawn.size == termSize)
-        #expect(rig.sizes.reads == [4242])
+        expectEqual(spawn.arguments, ["attach", jobShortId.text])
+        expectEqual(spawn.directory, "/")
+        expectEqual(spawn.size, termSize)
+        expectEqual(rig.sizes.reads, [4242])
         await rig.output(child)
-        #expect(rig.models.map(\.size) == [termSize])
+        expectEqual(rig.models.map(\.size), [termSize])
         await rig.at(300)
         await rig.output(child)
         await rig.at(1799)
@@ -262,31 +274,52 @@ struct SessionInputSendTests {
         await rig.at(3100)
         #expect(await rig.ended(sent))
         #expect(sent.refusal == nil)
-        #expect(sent.at == 3100)
-        #expect(child.signals == [.hangup])
+        expectEqual(sent.at, 3100)
+        expectEqual(child.signals, [.hangup])
         #expect(rig.ptys.list().isEmpty)
         #expect(rig.log.values.isEmpty)
     }
 
-    // A busy session never gets quiet. After 15 s the send ends, wrote nothing, and closed the
-    // attach.
-    @Test func aHiddenAttachThatNeverGetsQuietGetsNothingAfter15Seconds() async throws {
+    // A busy session never gets quiet, and takes the message all the same: 3 s after the first
+    // output of the attach, and only once.
+    @Test func aSessionThatNeverGetsQuietGetsTheMessageOnce() async throws {
         let rig = Rig()
         let sent = rig.send()
         let child = try await rig.child(0)
+        await rig.at(500)
         await rig.output(child)
-        for time in stride(from: 500, through: 14_500, by: 500) {
+        for time in stride(from: 1000, through: 3000, by: 500) {
             await rig.at(time)
             await rig.output(child)
         }
+        await rig.at(3499)
+        #expect(rig.writes(child).isEmpty)
+        await rig.at(3500)
+        #expect(await rig.wrote(child, [pasted]))
+        await rig.output(child)
+        await rig.at(3800)
+        #expect(await rig.wrote(child, [pasted, cr]))
+        await rig.output(child)
+        await rig.at(4800)
+        #expect(await rig.ended(sent))
+        #expect(sent.refusal == nil)
+        expectEqual(rig.writes(child), [pasted, cr])
+        expectEqual(child.signals, [.hangup])
+    }
+
+    // An attach with no output isn't connected, so nothing is typed into it.
+    @Test func anAttachWithNoOutputGetsNothingAfter15Seconds() async throws {
+        let rig = Rig()
+        let sent = rig.send()
+        let child = try await rig.child(0)
         await rig.at(14_999)
         #expect(!sent.done)
         await rig.at(15_000)
         #expect(await rig.ended(sent))
-        #expect(sent.refusal == .notReady)
-        #expect(sent.at == 15_000)
+        expectEqual(sent.refusal, .notReady)
+        expectEqual(sent.at, 15_000)
         #expect(rig.writes(child).isEmpty)
-        #expect(child.signals == [.hangup])
+        expectEqual(child.signals, [.hangup])
     }
 
     // An end of the hidden attach before it is ready ends the send at once. An end between the
@@ -299,8 +332,8 @@ struct SessionInputSendTests {
         await early.at(500)
         child.emitExit(0)
         #expect(await early.ended(first))
-        #expect(first.refusal == .endedBeforeReady)
-        #expect(first.at == 500)
+        expectEqual(first.refusal, .endedBeforeReady)
+        expectEqual(first.at, 500)
         #expect(early.writes(child).isEmpty)
         #expect(early.ptys.list().isEmpty)
 
@@ -316,9 +349,9 @@ struct SessionInputSendTests {
         await late.end(other)
         await late.at(1800)
         #expect(await late.ended(second))
-        #expect(second.refusal == .halfSent)
-        #expect(second.at == 1800)
-        #expect(late.writes(other) == [pasted])
+        expectEqual(second.refusal, .halfSent)
+        expectEqual(second.at, 1800)
+        expectEqual(late.writes(other), [pasted])
     }
 
     // A failed spawn ends the send, and the error text goes to the log.
@@ -327,8 +360,8 @@ struct SessionInputSendTests {
         rig.spawner.failNext(PTYError(message: "The spawn failed."))
         let sent = rig.send()
         #expect(await rig.ended(sent))
-        #expect(sent.refusal == .endedBeforeReady)
-        #expect(rig.log.values == [.hiddenAttachFailed(message: "The spawn failed.")])
+        expectEqual(sent.refusal, .endedBeforeReady)
+        expectEqual(rig.log.values, [.hiddenAttachFailed(message: "The spawn failed.")])
         #expect(!rig.events.problems.isEmpty)
         #expect(rig.ptys.list().isEmpty)
     }
@@ -340,7 +373,7 @@ struct SessionInputSendTests {
             rig.sizes.answer(size)
             let sent = rig.send()
             #expect(await rig.ended(sent))
-            #expect(sent.refusal == .noSize)
+            expectEqual(sent.refusal, .noSize)
         }
         #expect(rig.spawner.spawns.isEmpty)
     }
@@ -366,15 +399,15 @@ struct SessionInputSendTests {
             rig.rows = rows
             let sent = rig.send()
             #expect(await rig.ended(sent))
-            #expect(sent.refusal == .notOwned, "\(rows)")
+            expectEqual(sent.refusal, .notOwned, "\(rows)")
         }
         rig.rows = [row { $0.pid = nil }]
         let noPid = rig.send()
         #expect(await rig.ended(noPid))
-        #expect(noPid.refusal == .noPid)
+        expectEqual(noPid.refusal, .noPid)
         let empty = rig.send(" \u{1b} ")
         #expect(await rig.ended(empty))
-        #expect(empty.refusal == .empty)
+        expectEqual(empty.refusal, .empty)
         #expect(rig.sizes.reads.isEmpty)
         #expect(rig.spawner.spawns.isEmpty)
     }
@@ -386,7 +419,7 @@ struct SessionInputSendTests {
         rig.rows = [row(redPrompt)]
         let hidden = rig.send()
         #expect(await rig.ended(hidden))
-        #expect(hidden.refusal == redBox)
+        expectEqual(hidden.refusal, redBox)
         #expect(rig.sizes.reads.isEmpty)
         rig.rows = [row()]
         let chat = try await rig.quietChat()
@@ -403,9 +436,9 @@ struct SessionInputSendTests {
             rig.rows = [row(change)]
             let sent = rig.send()
             #expect(await rig.ended(sent))
-            #expect(sent.refusal == redBox)
+            expectEqual(sent.refusal, redBox)
         }
-        #expect(rig.writes(chat) == [pasted, cr, pasted, cr])
+        expectEqual(rig.writes(chat), [pasted, cr, pasted, cr])
     }
 
     // The rows can change during the wait. The send checks them again before its first write:
@@ -429,10 +462,10 @@ struct SessionInputSendTests {
             rig.rows = [row(change)]
             await rig.at(1500)
             #expect(await rig.ended(sent))
-            #expect(sent.refusal == refusal)
-            #expect(sent.at == 1500)
+            expectEqual(sent.refusal, refusal)
+            expectEqual(sent.at, 1500)
             #expect(rig.writes(child).isEmpty)
-            #expect(child.signals == [.hangup])
+            expectEqual(child.signals, [.hangup])
         }
     }
 
@@ -450,7 +483,7 @@ struct SessionInputSendTests {
         ]
         let hidden = rig.send()
         #expect(await rig.ended(hidden))
-        #expect(hidden.refusal == redBox)
+        expectEqual(hidden.refusal, redBox)
         #expect(rig.sizes.reads.isEmpty)
     }
 
@@ -464,10 +497,140 @@ struct SessionInputSendTests {
         rig.rows = [row(redPrompt)]
         await rig.at(300)
         #expect(await rig.ended(sent))
-        #expect(sent.refusal == .halfSent)
-        #expect(sent.at == 300)
-        #expect(rig.writes(chat) == [pasted])
+        expectEqual(sent.refusal, .halfSent)
+        expectEqual(sent.at, 300)
+        expectEqual(rig.writes(chat), [pasted])
         #expect(chat.signals.isEmpty)
+    }
+
+    // Without the mod the rows are as old as the last list, up to 15 s. So a send reads a new one
+    // just before each write, and a prompt that opened since stops the paste or the cr.
+    @Test(arguments: [1, 2]) func aPromptThatNoListShowedYetStopsTheSend(read: Int) async throws {
+        let rig = Rig()
+        let chat = try await rig.quietChat()
+        rig.onRefresh = { [unowned rig] in
+            if rig.refreshes == read {
+                rig.rows = [
+                    row {
+                        $0.status = .waiting
+                        $0.waitingFor = "permission prompt"
+                    }
+                ]
+            }
+            return true
+        }
+        let sent = rig.send()
+        if read == 2 {
+            #expect(await rig.wrote(chat, [pasted]))
+            await rig.at(300)
+        }
+        #expect(await rig.ended(sent))
+        expectEqual(sent.refusal, read == 1 ? .prompt : .halfSent)
+        expectEqual(rig.writes(chat), read == 1 ? [] : [pasted])
+    }
+
+    // With no new list, nobody knows whether a prompt is open.
+    @Test(arguments: [1, 2]) func aListThatCantBeReadStopsTheSend(read: Int) async throws {
+        let rig = Rig()
+        let chat = try await rig.quietChat()
+        rig.onRefresh = { [unowned rig] in rig.refreshes != read }
+        let sent = rig.send()
+        if read == 2 {
+            #expect(await rig.wrote(chat, [pasted]))
+            await rig.at(300)
+        }
+        #expect(await rig.ended(sent))
+        expectEqual(sent.refusal, read == 1 ? .unchecked : .halfSent)
+        expectEqual(rig.writes(chat), read == 1 ? [] : [pasted])
+    }
+
+    // The mod tells of a prompt at once, so a live row needs no list. It tells of the message too,
+    // and until it has, nobody knows whether it got there.
+    @Test(arguments: [false, true])
+    func theModSaysWhetherAMessageArrived(arrives: Bool) async throws {
+        let rig = Rig()
+        rig.rows = [
+            row {
+                $0.live = true
+                $0.personPrompt = 4
+            }
+        ]
+        let chat = try await rig.quietChat()
+        let sent = rig.send()
+        await rig.at(300)
+        #expect(await rig.wrote(chat, [pasted, cr]))
+        #expect(!sent.done)
+        if arrives { rig.rows[0].personPrompt = 5 }
+        while !sent.done, rig.now < 6000 {
+            await rig.clock.waitForSleepers(1)
+            rig.clock.advance(by: .milliseconds(100))
+            await waitUntil { sent.done || rig.clock.sleeperCount > 0 }
+        }
+        #expect(await rig.ended(sent))
+        expectEqual(sent.refusal, arrives ? nil : .unconfirmed)
+        // It's never typed a second time.
+        expectEqual(rig.writes(chat), [pasted, cr])
+        expectEqual(rig.refreshes, 0)
+    }
+
+    // The agent carries on during the wait for the word of the mod, so an Interrupt ends it.
+    @Test func anInterruptEndsTheWaitForTheArrival() async throws {
+        let rig = Rig()
+        rig.rows = [
+            row {
+                $0.live = true
+                $0.personPrompt = 4
+            }
+        ]
+        let chat = try await rig.quietChat()
+        let sent = rig.send()
+        await rig.at(300)
+        #expect(await rig.wrote(chat, [pasted, cr]))
+        let stop = rig.interrupt()
+        while !sent.done, rig.now < 1000 {
+            await rig.clock.waitForSleepers(1)
+            rig.clock.advance(by: .milliseconds(100))
+            await waitUntil { sent.done || rig.clock.sleeperCount > 0 }
+        }
+        #expect(sent.done)
+        #expect(sent.refusal == nil)
+        #expect(await rig.ended(stop))
+        #expect(stop.refusal == nil)
+        expectEqual(rig.writes(chat), [pasted, cr, esc])
+    }
+
+    // The mod tells of messages only, and it can go quiet.
+    @Test(arguments: ["/compact", "Reply with OK"])
+    func whatTheModCantTellIsSent(text: String) async throws {
+        let rig = Rig()
+        rig.rows = [
+            row {
+                $0.live = true
+                $0.personPrompt = text == "/compact" ? 4 : nil
+            }
+        ]
+        _ = try await rig.quietChat()
+        let sent = rig.send(text)
+        await rig.at(300)
+        #expect(await rig.ended(sent))
+        #expect(sent.refusal == nil)
+    }
+
+    // The connection goes right after the cr, so the message may not have got there.
+    @Test func aConnectionThatEndsAfterTheCRIsInDoubt() async throws {
+        let rig = Rig()
+        let sent = rig.send()
+        let child = try await rig.child(0)
+        await rig.output(child)
+        await rig.at(1500)
+        #expect(await rig.wrote(child, [pasted]))
+        await rig.at(1800)
+        #expect(await rig.wrote(child, [pasted, cr]))
+        await rig.end(child)
+        await rig.at(2800)
+        #expect(await rig.ended(sent))
+        expectEqual(sent.refusal, .unconfirmed)
+        expectEqual(rig.writes(child), [pasted, cr])
     }
 
     // A session that ended after the paste has no prompt with the text any more, so the reason is
@@ -481,7 +644,7 @@ struct SessionInputSendTests {
         rig.rows = []
         await rig.at(300)
         #expect(await rig.ended(sent))
-        #expect(sent.refusal == .notOwned)
+        expectEqual(sent.refusal, .notOwned)
     }
 
     // A chat that shows the agent view refuses a send. Only a chat view of a session ID of a
@@ -492,7 +655,7 @@ struct SessionInputSendTests {
         rig.input.setBlocked(chat: owner, true)
         let blocked = rig.send()
         #expect(await rig.ended(blocked))
-        #expect(blocked.refusal == .agentView)
+        expectEqual(blocked.refusal, .agentView)
         rig.input.setBlocked(chat: owner, false)
         let sent = rig.send()
         await rig.at(300)
@@ -522,8 +685,8 @@ struct SessionInputSendTests {
         #expect(await rig.wrote(chat, [pasted]))
         await rig.at(2000)
         #expect(await rig.ended(sent))
-        #expect(sent.at == 2000)
-        #expect(rig.writes(chat) == [pasted, cr])
+        expectEqual(sent.at, 2000)
+        expectEqual(rig.writes(chat), [pasted, cr])
     }
 
     // Text for you to finish gets no cr, and a session that never gets quiet takes it as well. An
@@ -548,10 +711,69 @@ struct SessionInputSendTests {
         await rig.at(1700)
         #expect(await put.value == nil)
         rig.clock.advance(by: .seconds(1))
-        #expect(rig.writes(chat) == ["\u{1b}[200~About it: [201~\u{1b}[201~"])
+        expectEqual(rig.writes(chat), ["\u{1b}[200~About it: [201~\u{1b}[201~"])
         rig.rows = [row(redPrompt)]
         await #expect(throws: InputRefusal.prompt) { try await input.put(owner.text, "More") }
-        #expect(rig.writes(chat).count == 1)
+        expectEqual(rig.writes(chat).count, 1)
+    }
+
+    // Text that somebody typed or that Discuss put there would go out with the send, so it waits
+    // until that text is sent or cleared.
+    @Test func unsentTextRefusesASend() async throws {
+        let rig = Rig()
+        let chat = try await rig.quietChat()
+        rig.input.typed(chat: owner, Array("fix the".utf8))
+        let refused = rig.send("/compact")
+        #expect(await rig.ended(refused))
+        expectEqual(refused.refusal, .unsent)
+        #expect(rig.input.hasUnsentText(owner.text))
+        #expect(rig.writes(chat).isEmpty)
+        rig.input.typed(chat: owner, [0x0d])
+        #expect(!rig.input.hasUnsentText(owner.text))
+        let sent = rig.send()
+        #expect(await rig.wrote(chat, [pasted]))
+        await rig.at(300)
+        #expect(await rig.ended(sent))
+        #expect(sent.refusal == nil)
+
+        try await rig.input.put(owner.text, "About it: ")
+        let second = rig.send()
+        #expect(await rig.ended(second))
+        expectEqual(second.refusal, .unsent)
+        // Another process has a prompt of its own.
+        rig.rows = [row { $0.pid = 5151 }]
+        let third = rig.send()
+        #expect(await waitUntil { rig.writes(chat).count == 4 })
+        await rig.at(rig.now + 300)
+        #expect(await rig.ended(third))
+        #expect(third.refusal == nil)
+    }
+
+    // The keys that answer a prompt box aren't text, and a message that a person sent elsewhere
+    // took the text along.
+    @Test func answersAndSentTextDontRefuseASend() async throws {
+        let rig = Rig()
+        let chat = try await rig.quietChat()
+        rig.rows = [row(redPrompt)]
+        rig.input.typed(chat: owner, Array("yes".utf8))
+        rig.rows = [
+            row {
+                $0.live = true
+                $0.personPrompt = 4
+            }
+        ]
+        let first = rig.send("/compact")
+        #expect(await waitUntil { rig.writes(chat).count == 1 })
+        await rig.at(300)
+        #expect(await rig.ended(first))
+        #expect(first.refusal == nil)
+        rig.input.typed(chat: owner, Array("fix the".utf8))
+        rig.rows[0].personPrompt = 5
+        let second = rig.send("/compact")
+        #expect(await waitUntil { rig.writes(chat).count == 3 })
+        await rig.at(600)
+        #expect(await rig.ended(second))
+        #expect(second.refusal == nil)
     }
 
     // A chat that closes during the send ends it: at once while it waits for quiet output, and
@@ -563,8 +785,8 @@ struct SessionInputSendTests {
         await waiting.at(200)
         waiting.input.ended(chat: owner)
         #expect(await waiting.ended(first))
-        #expect(first.refusal == .chatGone)
-        #expect(first.at == 200)
+        expectEqual(first.refusal, .chatGone)
+        expectEqual(first.at, 200)
 
         let writing = Rig()
         let chat = try await writing.quietChat()
@@ -574,8 +796,8 @@ struct SessionInputSendTests {
         writing.chat?.close()
         await writing.at(300)
         #expect(await writing.ended(second))
-        #expect(second.refusal == .halfSent)
-        #expect(writing.writes(chat) == [pasted])
+        expectEqual(second.refusal, .halfSent)
+        expectEqual(writing.writes(chat), [pasted])
     }
 
     // The chat must show the attach of the short ID of the row, and it must have told the
@@ -586,15 +808,15 @@ struct SessionInputSendTests {
         old.rows = [row { $0.shortId = "ffff0000" }]
         let sent = old.send()
         #expect(await old.ended(sent))
-        #expect(sent.refusal == .oldAttach)
+        expectEqual(sent.refusal, .oldAttach)
         #expect(old.writes(chat).isEmpty)
 
         let untold = Rig()
         _ = try await untold.ptys.open(.test(chatView, shortId: jobShortId), size: termSize)
         let other = untold.send()
         #expect(await untold.ended(other))
-        #expect(other.refusal == .chatGone)
-        #expect(untold.spawner.spawns.count == 1)
+        expectEqual(other.refusal, .chatGone)
+        expectEqual(untold.spawner.spawns.count, 1)
     }
 
     // The jobs of a session run in call order. The attach of a job closes before the next job
@@ -608,15 +830,15 @@ struct SessionInputSendTests {
         let second = rig.send()
         let a = try await rig.child(0)
         #expect(await rig.ended(failed))
-        #expect(failed.refusal == .noSize)
+        expectEqual(failed.refusal, .noSize)
         await rig.output(a)
         await rig.at(1500)
         await rig.at(1800)
         await rig.at(2800)
         #expect(await rig.ended(first))
-        #expect(first.at == 2800)
+        expectEqual(first.at, 2800)
         let b = try await rig.child(1)
-        #expect(a.signals == [.hangup])
+        expectEqual(a.signals, [.hangup])
         await rig.output(b)
         let idle = Task { @MainActor in
             await rig.input.idle(S)
@@ -626,10 +848,10 @@ struct SessionInputSendTests {
         await rig.at(4600)
         await rig.at(5600)
         #expect(await rig.ended(second))
-        #expect(second.at == 5600)
-        #expect(await idle.value == 5600)
-        #expect(rig.writes(a) == [pasted, cr])
-        #expect(rig.writes(b) == [pasted, cr])
+        expectEqual(second.at, 5600)
+        await expectEqual(idle.value, 5600)
+        expectEqual(rig.writes(a), [pasted, cr])
+        expectEqual(rig.writes(b), [pasted, cr])
     }
 
     // A left arrow key in a chat can open the agent view. A send to the chat waits 2 s after the
@@ -654,8 +876,8 @@ struct SessionInputSendTests {
         rig.input.setBlocked(chat: owner, true)
         await rig.at(2000)
         #expect(await rig.ended(blocked))
-        #expect(blocked.refusal == .agentView)
-        #expect(blocked.at == 2000)
+        expectEqual(blocked.refusal, .agentView)
+        expectEqual(blocked.at, 2000)
 
         rig.base += 2000
         rig.input.setBlocked(chat: owner, false)
@@ -669,9 +891,9 @@ struct SessionInputSendTests {
         }
         await rig.at(15_000)
         #expect(await rig.ended(late))
-        #expect(late.refusal == .notReady)
-        #expect(late.at == 15_000)
-        #expect(rig.writes(chat) == [pasted, cr])
+        expectEqual(late.refusal, .notReady)
+        expectEqual(late.at, 15_000)
+        expectEqual(rig.writes(chat), [pasted, cr])
     }
 
     // A chat window that opens during the size read takes the job: no hidden attach opens beside
@@ -692,8 +914,8 @@ struct SessionInputSendTests {
         #expect(await rig.wrote(child, [pasted]))
         await rig.at(1800)
         #expect(await rig.ended(sent))
-        #expect(rig.spawner.spawns.count == 1)
-        #expect(rig.sizes.reads.count == 1)
+        expectEqual(rig.spawner.spawns.count, 1)
+        expectEqual(rig.sizes.reads.count, 1)
     }
 }
 
@@ -709,14 +931,14 @@ struct SessionInputInterruptTests {
         let stop = rig.interrupt()
         #expect(await rig.ended(stop))
         #expect(stop.refusal == nil)
-        #expect(stop.at == 0)
-        #expect(rig.writes(chat) == [esc])
+        expectEqual(stop.at, 0)
+        expectEqual(rig.writes(chat), [esc])
         rig.rows = [row { $0.kind = .external }]
         await rig.at(2000, sleepers: 0)
         let refused = rig.interrupt()
         #expect(await rig.ended(refused))
-        #expect(refused.refusal == .notOwned)
-        #expect(rig.writes(chat) == [esc])
+        expectEqual(refused.refusal, .notOwned)
+        expectEqual(rig.writes(chat), [esc])
     }
 
     // A working session shows a spinner and never gets quiet. So the Esc goes 300 ms after the
@@ -732,7 +954,7 @@ struct SessionInputInterruptTests {
         await rig.at(200)
         await rig.output(child)
         await rig.at(399)
-        #expect(rig.writes(child) == ["R", "R"])
+        expectEqual(rig.writes(child), ["R", "R"])
         await rig.at(400)
         #expect(await rig.wrote(child, ["R", "R", esc]))
         await rig.output(child)
@@ -741,9 +963,9 @@ struct SessionInputInterruptTests {
         await rig.at(1400)
         #expect(await rig.ended(stop))
         #expect(stop.refusal == nil)
-        #expect(stop.at == 1400)
-        #expect(rig.writes(child) == ["R", "R", esc])
-        #expect(child.signals == [.hangup])
+        expectEqual(stop.at, 1400)
+        expectEqual(rig.writes(child), ["R", "R", esc])
+        expectEqual(child.signals, [.hangup])
     }
 
     // With no output in 15 s, the Interrupt writes nothing.
@@ -755,9 +977,9 @@ struct SessionInputInterruptTests {
         #expect(!stop.done)
         await rig.at(15_000)
         #expect(await rig.ended(stop))
-        #expect(stop.refusal == .notReady)
+        expectEqual(stop.refusal, .notReady)
         #expect(rig.writes(child).isEmpty)
-        #expect(child.signals == [.hangup])
+        expectEqual(child.signals, [.hangup])
     }
 
     // Two Esc open the rewind menu. An Interrupt while one waits or runs ends at once, and an
@@ -771,16 +993,16 @@ struct SessionInputInterruptTests {
         #expect(await rig.ended(second))
         #expect(first.refusal == nil)
         #expect(second.refusal == nil)
-        #expect(rig.writes(chat) == [esc])
+        expectEqual(rig.writes(chat), [esc])
         await rig.at(1000, sleepers: 0)
         let early = rig.interrupt()
         #expect(await rig.ended(early))
         #expect(early.refusal == nil)
-        #expect(rig.writes(chat) == [esc])
+        expectEqual(rig.writes(chat), [esc])
         await rig.at(1600, sleepers: 0)
         let later = rig.interrupt()
         #expect(await rig.ended(later))
-        #expect(rig.writes(chat) == [esc, esc])
+        expectEqual(rig.writes(chat), [esc, esc])
     }
 
     // An Interrupt behind a send that wrote its paste waits for the send. A new Interrupt then
@@ -795,7 +1017,7 @@ struct SessionInputInterruptTests {
         let stop = rig.interrupt()
         let again = rig.interrupt()
         #expect(await rig.ended(again))
-        #expect(again.at == 1600)
+        expectEqual(again.at, 1600)
         #expect(!stop.done)
         await rig.at(1800)
         await rig.at(2800)
@@ -807,8 +1029,8 @@ struct SessionInputInterruptTests {
         #expect(await rig.wrote(b, [esc]))
         await rig.at(4100)
         #expect(await rig.ended(stop))
-        #expect(stop.at == 4100)
-        #expect(rig.writes(a) == [pasted, cr])
+        expectEqual(stop.at, 4100)
+        expectEqual(rig.writes(a), [pasted, cr])
     }
 
     // An Interrupt cancels each send of the session that did not write yet: the send that waits
@@ -828,45 +1050,45 @@ struct SessionInputInterruptTests {
         #expect(await rig.ended(first))
         #expect(await rig.ended(second))
         #expect(await rig.ended(stop))
-        #expect(first.refusal == .cancelled)
-        #expect(second.refusal == .cancelled)
-        #expect(first.at == 0)
-        #expect(second.at == 0)
+        expectEqual(first.refusal, .cancelled)
+        expectEqual(second.refusal, .cancelled)
+        expectEqual(first.at, 0)
+        expectEqual(second.at, 0)
         #expect(stop.refusal == nil)
-        #expect(rig.writes(chat) == [esc])
+        expectEqual(rig.writes(chat), [esc])
         rig.input.output(chat: owner)
         let later = rig.send()
         await rig.at(1500)
         await rig.at(1800)
         #expect(await rig.ended(later))
         #expect(later.refusal == nil)
-        #expect(rig.writes(chat) == [esc, pasted, cr])
+        expectEqual(rig.writes(chat), [esc, pasted, cr])
     }
 
-    // An Interrupt cancels a send in a busy hidden attach. That attach closes before the attach
-    // of the Interrupt opens, so one attach serves the session at a time.
+    // An Interrupt cancels a send in a busy hidden attach that isn't ready yet. That attach
+    // closes before the attach of the Interrupt opens, so one attach serves the session at a time.
     @Test func anInterruptCancelsAHiddenSendAndTheAttachesDoNotOverlap() async throws {
         let rig = Rig()
         let sent = rig.send()
         let a = try await rig.child(0)
         await rig.output(a)
-        for time in stride(from: 500, through: 3000, by: 500) {
+        for time in stride(from: 500, through: 2500, by: 500) {
             await rig.at(time)
             await rig.output(a)
         }
         let stop = rig.interrupt()
         #expect(await rig.ended(sent))
-        #expect(sent.refusal == .cancelled)
-        #expect(sent.at == 3000)
+        expectEqual(sent.refusal, .cancelled)
+        expectEqual(sent.at, 2500)
         let b = try await rig.child(1)
-        #expect(a.signals == [.hangup])
-        await rig.at(3100)
+        expectEqual(a.signals, [.hangup])
+        await rig.at(2600)
         await rig.output(b)
-        await rig.at(3400)
+        await rig.at(2900)
         #expect(await rig.wrote(b, [esc]))
-        await rig.at(4400)
+        await rig.at(3900)
         #expect(await rig.ended(stop))
-        #expect(stop.at == 4400)
+        expectEqual(stop.at, 3900)
         #expect(rig.writes(a).isEmpty)
     }
 
@@ -883,7 +1105,7 @@ struct SessionInputInterruptTests {
         #expect(await rig.ended(stop))
         #expect(sent.refusal == nil)
         #expect(stop.refusal == nil)
-        #expect(rig.writes(chat) == [pasted, cr, esc])
+        expectEqual(rig.writes(chat), [pasted, cr, esc])
 
         await rig.at(2000, sleepers: 0)
         rig.base += 2000
@@ -897,9 +1119,9 @@ struct SessionInputInterruptTests {
         await rig.at(2100)
         #expect(await rig.ended(held))
         #expect(keyed.refusal == nil)
-        #expect(keyed.at == 2100)
-        #expect(held.at == 2100)
-        #expect(rig.writes(chat) == [pasted, cr, esc, pasted, cr, esc])
+        expectEqual(keyed.at, 2100)
+        expectEqual(held.at, 2100)
+        expectEqual(rig.writes(chat), [pasted, cr, esc, pasted, cr, esc])
     }
 
     // A send that waits after a left arrow key did not write yet: the Interrupt cancels it.
@@ -911,10 +1133,10 @@ struct SessionInputInterruptTests {
         await rig.at(500)
         let stop = rig.interrupt()
         #expect(await rig.ended(stop))
-        #expect(sent.refusal == .cancelled)
-        #expect(sent.at == 500)
-        #expect(stop.at == 500)
-        #expect(rig.writes(chat) == [esc])
+        expectEqual(sent.refusal, .cancelled)
+        expectEqual(sent.at, 500)
+        expectEqual(stop.at, 500)
+        expectEqual(rig.writes(chat), [esc])
     }
 
     // An Interrupt of another session does not cancel the send.
@@ -924,14 +1146,14 @@ struct SessionInputInterruptTests {
         let other = rig.interrupt(otherId)
         let child = try await rig.child(0)
         #expect(await rig.ended(other))
-        #expect(other.refusal == .notOwned)
+        expectEqual(other.refusal, .notOwned)
         await rig.output(child)
         await rig.at(1500)
         await rig.at(1800)
         await rig.at(2800)
         #expect(await rig.ended(sent))
         #expect(sent.refusal == nil)
-        #expect(rig.writes(child) == [pasted, cr])
+        expectEqual(rig.writes(child), [pasted, cr])
     }
 
     // A cancel during the size read ends the send when the read returns. The send opens no
@@ -946,15 +1168,15 @@ struct SessionInputInterruptTests {
         let stop = rig.interrupt()
         gate.open()
         #expect(await rig.ended(sent))
-        #expect(sent.refusal == .cancelled)
+        expectEqual(sent.refusal, .cancelled)
         let child = try await rig.child(0)
         await rig.output(child)
         await rig.at(300)
         #expect(await rig.wrote(child, [esc]))
         await rig.at(1300)
         #expect(await rig.ended(stop))
-        #expect(rig.spawner.spawns.count == 1)
-        #expect(rig.sizes.reads == [4242, 4242])
+        expectEqual(rig.spawner.spawns.count, 1)
+        expectEqual(rig.sizes.reads, [4242, 4242])
     }
 
     // After an Esc, the next write waits 200 ms, so the session does not read the Esc and the
@@ -966,13 +1188,13 @@ struct SessionInputInterruptTests {
         let sent = rig.send()
         #expect(await rig.ended(stop))
         await rig.at(199)
-        #expect(rig.writes(chat) == [esc])
+        expectEqual(rig.writes(chat), [esc])
         await rig.at(200)
         #expect(await rig.wrote(chat, [esc, pasted]))
         await rig.at(500)
         #expect(await rig.ended(sent))
         #expect(sent.refusal == nil)
-        #expect(rig.writes(chat) == [esc, pasted, cr])
+        expectEqual(rig.writes(chat), [esc, pasted, cr])
     }
 
     // A left arrow key does not delay an Interrupt.
@@ -982,8 +1204,8 @@ struct SessionInputInterruptTests {
         rig.input.leftKey(chat: owner)
         let stop = rig.interrupt()
         #expect(await rig.ended(stop))
-        #expect(stop.at == 0)
-        #expect(rig.writes(chat) == [esc])
+        expectEqual(stop.at, 0)
+        expectEqual(rig.writes(chat), [esc])
     }
 }
 
@@ -1007,8 +1229,8 @@ struct SessionInputChatOpenTests {
         let child = try await rig.child(0)
         #expect(await rig.wrote(child, [esc]))
         #expect(await rig.ended(stop))
-        #expect(stop.at == 5300)
-        #expect(rig.spawner.spawns.count == 1)
+        expectEqual(stop.at, 5300)
+        expectEqual(rig.spawner.spawns.count, 1)
     }
 
     // A chat open that ends with no attach frees the job. The job then starts again and takes a
@@ -1025,7 +1247,7 @@ struct SessionInputChatOpenTests {
         #expect(await rig.wrote(child, [esc]))
         await rig.at(2300)
         #expect(await rig.ended(stop))
-        #expect(stop.at == 2300)
+        expectEqual(stop.at, 2300)
     }
 
     // An Interrupt cancels a send that waits for a chat open at once.
@@ -1036,16 +1258,16 @@ struct SessionInputChatOpenTests {
         await rig.at(100, sleepers: 0)
         let stop = rig.interrupt()
         #expect(await rig.ended(sent))
-        #expect(sent.refusal == .cancelled)
-        #expect(sent.at == 100)
+        expectEqual(sent.refusal, .cancelled)
+        expectEqual(sent.at, 100)
         #expect(!stop.done)
         _ = try await rig.ptys.open(.test(chatView, shortId: jobShortId), size: termSize)
         rig.input.opened(chat: owner, shortId: jobShortId)
         rig.input.output(chat: owner)
         await rig.at(400)
         #expect(await rig.ended(stop))
-        #expect(stop.at == 400)
-        #expect(rig.writes(try await rig.child(0)) == [esc])
+        expectEqual(stop.at, 400)
+        expectEqual(rig.writes(try await rig.child(0)), [esc])
     }
 
     // A chat open waits until the session has no job. With no job, idle returns at once.
@@ -1062,7 +1284,7 @@ struct SessionInputChatOpenTests {
         await rig.at(300)
         await rig.at(1300)
         #expect(await rig.ended(stop))
-        #expect(await opening.value == 1300)
-        #expect(child.signals == [.hangup])
+        await expectEqual(opening.value, 1300)
+        expectEqual(child.signals, [.hangup])
     }
 }

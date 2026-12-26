@@ -9,44 +9,39 @@ import Testing
 struct WhatsNewRuleTests {
     @Test func aFreshInstallHasNoNewsButStoresTheVersion() {
         let decision = WhatsNewRule.decide(current: "1.0.0", lastSeen: nil, setupDone: false)
-        #expect(decision.open == nil)
-        #expect(decision.store)
+        expectEqual(decision, .store)
     }
 
     @Test func theFirstVersionWithWhatsNewShowsOnlyThatVersion() {
         let decision = WhatsNewRule.decide(current: "1.0.0", lastSeen: nil, setupDone: true)
-        expectEqual(decision.open, WhatsNewRange(since: nil, version: version("1.0.0")))
-        #expect(decision.store)
+        expectEqual(decision, .open(WhatsNewRange(since: nil, version: version("1.0.0"))))
     }
 
     @Test func anUpdateShowsTheVersionsSinceTheLastSeenVersion() {
         let decision = WhatsNewRule.decide(current: "1.3.0", lastSeen: "1.1.0", setupDone: true)
         expectEqual(
-            decision.open, WhatsNewRange(since: version("1.1.0"), version: version("1.3.0")))
-        #expect(decision.store)
+            decision,
+            .open(WhatsNewRange(since: version("1.1.0"), version: version("1.3.0"))))
         // The setup choice does not matter once a version is stored.
         let again = WhatsNewRule.decide(current: "1.3.0", lastSeen: "1.1.0", setupDone: false)
-        expectEqual(again.open, decision.open)
+        expectEqual(again, decision)
     }
 
     @Test func theSameVersionOrAnOlderAppOpensNothingAndStoresNothing() {
         for seen in ["1.3.0", "v1.3.0", "1.4.0"] {
             let decision = WhatsNewRule.decide(current: "1.3.0", lastSeen: seen, setupDone: true)
-            #expect(decision.open == nil, "\(seen)")
-            #expect(!decision.store, "\(seen)")
+            #expect(decision == .nothing, "\(seen)")
         }
     }
 
     @Test func aStoredTextThatIsNotAVersionCountsAsNone() {
         let decision = WhatsNewRule.decide(current: "1.0.0", lastSeen: "soon", setupDone: true)
-        expectEqual(decision.open, WhatsNewRange(since: nil, version: version("1.0.0")))
-        #expect(decision.store)
+        expectEqual(decision, .open(WhatsNewRange(since: nil, version: version("1.0.0"))))
     }
 
     @Test func aCurrentVersionThatIsNotAVersionDoesNothing() {
         let decision = WhatsNewRule.decide(current: "dev", lastSeen: nil, setupDone: true)
-        #expect(decision.open == nil)
-        #expect(!decision.store)
+        expectEqual(decision, .nothing)
     }
 
     @Test func theRangeKeepsTheReleasesAfterSinceUpToTheVersion() {

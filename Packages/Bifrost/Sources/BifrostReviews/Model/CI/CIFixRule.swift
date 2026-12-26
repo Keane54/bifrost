@@ -33,6 +33,8 @@ package enum CIHoldReason: Sendable, Equatable {
     // Bifrost quit once the push may have begun, and the fix isn't on the branch now. It never got
     // there, or it did and somebody took it off again.
     case notOnBranch
+    // Fix with Huginn started the round, and what that makes always waits.
+    case asked
 
     // The reasons that say what CI does now, and the ones about the push. A card's line has one of
     // each at most (ProposalTexts.ciHeld).
@@ -48,7 +50,8 @@ package enum CIFixRoute: Sendable, Equatable {
 package enum CIFixRule {
     // A folder of tests in the repos' layouts: Node and Python test folders, Playwright's e2e,
     // Jest's tests and fixtures, and SwiftPM's Tests. A path inside one counts as a test, its
-    // fixtures included, as long as no source root sits above that folder (sourceRoots).
+    // fixtures included (isLooseData), as long as no source root sits above that folder
+    // (sourceRoots).
     package static let testFolders: Set<String> = [
         "test", "tests", "Tests", "__tests__", "e2e", "__fixtures__",
     ]
@@ -89,11 +92,19 @@ package enum CIFixRule {
         "tsconfig", "jsconfig", "eslint", "prettier", "stylelint", "babel.config",
         "requirements", "docker-compose", "build.gradle", "settings.gradle",
     ]
-    // Scripts, settings files, Xcode's build and test settings, and lockfiles by their extension.
+    // Scripts, settings files, Terraform's among them, Xcode's build and test settings, and
+    // lockfiles by their extension.
     private static let configExtensions: Set<String> = [
         "sh", "bash", "zsh", "fish", "ps1", "bat", "cmd", "ini", "cfg", "toml", "properties",
         "xcconfig", "pbxproj", "xcscheme", "xctestplan", "entitlements", "plist", "lock", "lockb",
+        "tf", "tfvars", "hcl", "env",
     ]
+
+    // A folder called test can also hold the settings of a test environment
+    // (k8s/test/deployment.yaml), so a file of data only counts in a folder that's plainly for
+    // fixtures, or in Maven's src/test/resources. Compared in lower case.
+    private static let dataExtensions: Set<String> = ["yaml", "yml", "json", "jsonc", "xml"]
+    private static let fixtureFolders: Set<String> = ["fixtures", "__fixtures__", "testdata"]
 
     // Files a test runner loads by itself to set up, filter or report on the run, so a change to
     // one changes how every test runs: pytest's and PHPUnit's, Mocha's, Minitest's and RSpec's
@@ -133,19 +144,35 @@ package enum CIFixRule {
         if isConfig(name) || isRunner(name, in: folders) || isSnapshot(name, in: folders) {
             return false
         }
-        if inTestFolder(folders) || hasTestName(name) { return true }
+        if inTestFolder(folders), !isLooseData(name, in: folders) { return true }
+        if hasTestName(name) { return true }
         return (name.hasSuffix("Tests.swift") || name.hasSuffix("Test.swift"))
             && folders.contains { $0.hasSuffix("Tests") }
+    }
+
+    // True for a file of data in a test folder that doesn't say it's a fixture. A fixtures folder
+    // above the test folder says nothing about what's in that one.
+    private static func isLooseData(_ name: String, in folders: [String]) -> Bool {
+        guard let last = extensionOf(name.lowercased()), dataExtensions.contains(last) else {
+            return false
+        }
+        if inMaven(folders, ["resources"]) { return false }
+        let below = folders.drop { !testFolders.contains($0) }
+        return !below.contains { fixtureFolders.contains($0.lowercased()) }
+    }
+
+    // True for a path in src/test/<one of these>.
+    private static func inMaven(_ folders: [String], _ last: Set<String>) -> Bool {
+        folders.indices.contains { at in
+            at + 2 < folders.count && folders[at] == "src" && folders[at + 1] == "test"
+                && last.contains(folders[at + 2])
+        }
     }
 
     // True for a path in Maven's or Gradle's src/test/<language>, or in a test folder with no
     // source root above it.
     private static func inTestFolder(_ folders: [String]) -> Bool {
-        let maven = folders.indices.contains { at in
-            at + 2 < folders.count && folders[at] == "src" && folders[at + 1] == "test"
-                && mavenFolders.contains(folders[at + 2])
-        }
-        if maven { return true }
+        if inMaven(folders, mavenFolders) { return true }
         guard let at = folders.firstIndex(where: testFolders.contains) else { return false }
         return !folders[..<at].contains { sourceRoots.contains($0.lowercased()) }
     }

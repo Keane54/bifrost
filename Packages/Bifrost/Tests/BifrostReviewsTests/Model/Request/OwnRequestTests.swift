@@ -33,9 +33,9 @@ struct OwnRequestTests {
     }
 
     @Test func aGoodFileGivesTheCommit() throws {
-        #expect(
-            try Self.check(Self.file()).get()
-                == CommitPlan(message: "refactor: rename the helper", paths: ["src/a.swift"]))
+        try expectEqual(
+            Self.check(Self.file()).get(),
+            CommitPlan(message: "refactor: rename the helper", paths: ["src/a.swift"]))
     }
 
     // Each case breaks one rule, and the refusal names only the field or the limit.
@@ -106,54 +106,56 @@ struct OwnRequestTests {
     // The texts of the row are friendly, say why, and say where the change is.
     @Test func theTextsSayWhyAndWhereTheChangeIs() {
         let kept = "Your change is still in Bifrost's copy of this pull request."
-        #expect(
-            OwnRequestStop.badFile(ResultRefusal("an unknown field")).message
-                == "The agent wrote a commit request Bifrost couldn't use (an unknown field), so "
-                + "Bifrost didn't commit your change. \(kept) Ask the agent in its session to try "
+        expectEqual(
+            OwnRequestStop.badFile(ResultRefusal("an unknown field")).message,
+            "Huginn wrote a commit request Bifrost couldn't use (an unknown field), so "
+                + "Bifrost didn't commit your change. \(kept) Ask Huginn in its session to try "
                 + "again.")
-        #expect(
-            OwnRequestStop.wrote(.pushFailed(.conflict)).message
-                == "Someone pushed to this branch, and your change doesn't merge cleanly, so "
-                + "Bifrost didn't push it. \(kept) Ask the agent in its session to undo it, choose "
-                + "Address now, then ask for it again.")
-        #expect(
-            OwnRequestStop.wrote(.commitRefused(.workflow)).message
-                == "Bifrost didn't commit your change. Bifrost won't commit a GitHub workflow or "
+        expectEqual(
+            OwnRequestStop.wrote(.pushFailed(.conflict)).message,
+            "Someone pushed to this branch, and your change doesn't merge cleanly, so "
+                + "Bifrost didn't push it. \(kept) Ask Huginn in its session to undo it, choose "
+                + "Address comments, then ask for it again.")
+        expectEqual(
+            OwnRequestStop.wrote(.commitRefused(.workflow)).message,
+            "Bifrost didn't commit your change. Bifrost won't commit a GitHub workflow or "
                 + "action. \(kept)")
-        #expect(
-            OwnRequestStop.wrote(.pushFailed(.git("fatal"))).message
-                == "Bifrost couldn't push your change. The Event log has the details. Choose Try "
+        expectEqual(
+            OwnRequestStop.wrote(.pushFailed(.git("fatal"))).message,
+            "Bifrost couldn't push your change. The Event log has the details. Choose Try "
                 + "again to push it.")
-        #expect(
-            OwnRequestStop.wrote(.fork).message
-                == OwnRequestStop.wrote(.pushFailed(.fork)).message)
+        expectEqual(
+            OwnRequestStop.wrote(.fork).message,
+            OwnRequestStop.wrote(.pushFailed(.fork)).message)
         // The worktree holds the merge of a conflict round, which is not on GitHub.
-        #expect(
-            OwnRequestStop.conflictMerge.message
-                == "The agent was resolving merge conflicts in Bifrost's copy of this pull "
+        expectEqual(
+            OwnRequestStop.conflictMerge.message,
+            "Huginn was resolving merge conflicts in Bifrost's copy of this pull "
                 + "request, so Bifrost didn't commit your change or push the merge. \(kept) Choose "
-                + "Discard these changes, then ask the agent again.")
+                + "Discard changes, then ask Huginn again.")
         let look =
             "Open the session to look at it, then choose Try again to push it as it is, or Don't "
             + "send the rest to keep it in Bifrost's copy."
-        #expect(
-            OwnRequestStop.wrote(.ownWaits(.token)).message
-                == "Bifrost didn't push your change. Check this before it's posted, as it may "
+        expectEqual(
+            OwnRequestStop.wrote(.ownWaits(.token)).message,
+            "Bifrost didn't push your change. Check this before it's posted, as it may "
                 + "contain a token. \(look)")
-        #expect(
-            OwnRequestStop.wrote(.ownWaits(nil)).message
-                == "Bifrost can't tell whether you asked for this change, so it didn't push it. "
+        expectEqual(
+            OwnRequestStop.wrote(.ownWaits(nil)).message,
+            "Bifrost can't tell whether you asked for this change, so it didn't push it. "
                 + look)
         // No text names a path or holds a text of the file.
         #expect(!OwnRequestStop.notSaved.message.contains("own-request"))
+        // The commit still waits to go, so the agent can't do it again.
+        #expect(OwnRequestStop.notSaved.message.contains("Choose Try again"))
     }
 
     // A push that GitHub refuses for the workflow scope tells the user what to run.
     @Test func aWorkflowScopeRefusalSaysHowToAllowIt() {
         let stop = OwnRequestStop.wrote(.pushFailed(.workflowScope("line")))
-        #expect(
-            stop.message
-                == "GitHub refused your change because it touches a workflow file and your GitHub "
+        expectEqual(
+            stop.message,
+            "GitHub refused your change because it touches a workflow file and your GitHub "
                 + "login can't push workflow changes, so run gh auth refresh -h github.com -s "
                 + "workflow in a terminal and then try again. Your change is still in Bifrost's "
                 + "copy of this pull request.")

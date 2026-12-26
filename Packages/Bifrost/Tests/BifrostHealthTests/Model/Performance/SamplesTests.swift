@@ -1,4 +1,5 @@
 // The sample history of the Performance monitor (docs/behaviour/health.md, "Performance").
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -13,19 +14,19 @@ struct SamplesTests {
             terminals: [terminalPID])
         // The first read has no earlier CPU time, so it gives no CPU and no sample.
         #expect(history.samples.isEmpty)
-        #expect(history.lastRead?.at == .zero)
+        expectEqual(history.lastRead?.at, .zero)
         history.add(
             tableRead(at: 15, app: (420, 11.5), terminals: [(terminalPID, 160, 2.3)]),
             app: appPID, terminals: [terminalPID])
         let sample = try #require(history.newest)
-        #expect(history.samples.count == 1)
-        #expect(sample.at == .seconds(15))
-        #expect(sample.use.app == Use(memory: mb(420), cpu: 10))
-        #expect(sample.use.terminals.memory == mb(160))
+        expectEqual(history.samples.count, 1)
+        expectEqual(sample.at, .seconds(15))
+        expectEqual(sample.use.app, Use(memory: mb(420), cpu: 10))
+        expectEqual(sample.use.terminals.memory, mb(160))
         #expect(abs(sample.use.terminals.cpu - 2) < 0.000_001)
-        #expect(sample.use.terminalCount == 1)
-        #expect(sample.use.largestTerminal == mb(160))
-        #expect(sample.use.total.memory == mb(580))
+        expectEqual(sample.use.terminalCount, 1)
+        expectEqual(sample.use.largestTerminal, mb(160))
+        expectEqual(sample.use.total.memory, mb(580))
     }
 
     @Test func aTerminalOfTheFirstReadCountsNoCPU() throws {
@@ -35,7 +36,7 @@ struct SamplesTests {
             tableRead(at: 15, app: (400, 10), terminals: [(terminalPID, 150, 30)]), app: appPID,
             terminals: [terminalPID])
         let sample = try #require(history.newest)
-        #expect(sample.use.terminals == Use(memory: mb(150), cpu: 0))
+        expectEqual(sample.use.terminals, Use(memory: mb(150), cpu: 0))
     }
 
     @Test func aReadWithNoAppProcessAddsNoSample() {
@@ -47,16 +48,16 @@ struct SamplesTests {
 
     @Test func aGapClearsTheHistory() {
         var samples = history(until: 30)
-        #expect(samples.samples.count == 2)
+        expectEqual(samples.samples.count, 2)
         // The Mac slept: the next read comes 61 s after the last one.
         samples.add(tableRead(at: 91, app: (300, 0)), app: appPID, terminals: [])
         #expect(samples.samples.isEmpty)
         // The read after the gap starts the CPU again, so the next tick gives a sample.
         samples.add(tableRead(at: 106, app: (300, 0)), app: appPID, terminals: [])
-        #expect(samples.samples.map(\.at) == [.seconds(106)])
+        expectEqual(samples.samples.map(\.at), [.seconds(106)])
         // A gap of exactly 60 s is no gap.
         samples.add(tableRead(at: 166, app: (300, 0)), app: appPID, terminals: [])
-        #expect(samples.samples.count == 2)
+        expectEqual(samples.samples.count, 2)
     }
 
     @Test func theTrendNeedsAFullHour() throws {
@@ -73,10 +74,36 @@ struct SamplesTests {
         #expect(step.growth(at: .seconds(1800)) == nil)
     }
 
+    // A few chats that open at once are a jump of a few hundred MB, wherever in the hour it is.
+    @Test(arguments: Array(stride(from: 300, through: 3300, by: 300)))
+    func oneJumpIsNoGrowth(at jump: Int) throws {
+        let jumped = history(until: 3615) { $0 < jump ? 300 : 800 }
+        let growth = try #require(jumped.growth(at: .seconds(3615)))
+        #expect(growth < Double(mb(1)))
+    }
+
+    // The memory grows until the panel opens for the last ten minutes, and then stays. The panel
+    // ticks each 2 s, and those ticks have no more weight than their time, so the growth is the
+    // same as with the panel closed.
+    @Test func theShortTicksOfThePanelDoNotOutweighTheRest() throws {
+        func growth(_ last: StrideThrough<Int>) throws -> Double {
+            var samples = SampleHistory()
+            for at in Array(stride(from: 0, through: 3015, by: 15)) + Array(last) {
+                let read = tableRead(at: at, app: (300 + Double(min(at, 3015)) / 6, 0))
+                samples.add(read, app: appPID, terminals: [])
+            }
+            return try #require(samples.growth(at: .seconds(3615)))
+        }
+        let closed = try growth(stride(from: 3030, through: 3615, by: 15))
+        let open = try growth(stride(from: 3017, through: 3615, by: 2))
+        #expect(closed > Double(mb(400)))
+        #expect(abs(open - closed) < Double(mb(10)))
+    }
+
     @Test func theHistoryKeepsOneSampleBeforeTheHour() {
         let long = history(until: 7200)
-        #expect(long.samples.first?.at == .seconds(3600))
-        #expect(long.samples.count == 241)
+        expectEqual(long.samples.first?.at, .seconds(3600))
+        expectEqual(long.samples.count, 241)
     }
 
     @Test func theCPUAverageNeedsTwoMinutes() throws {
@@ -108,7 +135,7 @@ struct SamplesTests {
     @Test func theTrendLineHasTheLast10Minutes() {
         let long = history(until: 1200)
         let line = long.trend(at: .seconds(1200))
-        #expect(line.first?.at == .seconds(600))
-        #expect(line.last?.at == .seconds(1200))
+        expectEqual(line.first?.at, .seconds(600))
+        expectEqual(line.last?.at, .seconds(1200))
     }
 }

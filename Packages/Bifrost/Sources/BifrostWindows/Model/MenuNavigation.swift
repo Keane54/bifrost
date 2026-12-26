@@ -58,17 +58,19 @@ package struct MenuNavigation: Sendable {
         return effects
     }
 
-    // New rows, for example after a check box changed. The highlight and the open submenus stay
-    // while their rows are still there.
+    // New rows, for example after a check box changed or an action left the menu. The highlight and
+    // the open submenus go with their rows, by the ID, and end with a row that left. By the place,
+    // Return would run whatever took the row's place.
     package mutating func setRows(_ rows: [MenuRow]) {
+        let old = self.rows
         self.rows = rows
-        while let last = open.last, rows.row(at: last)?.submenu == nil {
-            open.removeLast()
+        func moved(_ path: [Int]) -> [Int]? { old.ids(at: path).flatMap(rows.path(of:)) }
+        open = open.compactMap(moved).filter { rows.row(at: $0)?.submenu != nil }
+        highlighted = highlighted.flatMap(moved)
+        hovered = hovered.flatMap { was in
+            guard let path = moved(was.path), rows.row(at: path)?.submenu != nil else { return nil }
+            return (path, was.at)
         }
-        if let path = highlighted, rows.row(at: path) == nil || rows.row(at: path) == .separator {
-            highlighted = nil
-        }
-        if let hovered, rows.row(at: hovered.path)?.submenu == nil { self.hovered = nil }
     }
 
     // MARK: - The keys

@@ -21,3 +21,18 @@ export const wasUnasked = (error: BifrostCallError) => unaskedRefusals.includes(
 
 // How long a hook leaves it before it asks again after one of those, as neither says how long.
 export const retryWait = 10_000
+
+// How many times a hook asks again by itself, for a page that's pending, a name that hasn't come or
+// after one of those refusals, before it leaves the rest to Bifrost's update or the user's Refresh.
+export const retries = 6
+
+// How long useSlack leaves it after a read Slack failed, by how many it had failed in a row before
+// that one: a minute, twice as long each time and 16 minutes at most. Bifrost gives the same answer
+// for the first minute however often a module asks, so asking any sooner would get nothing.
+export const failedWait = (before: number) => 60_000 * 2 ** Math.min(before, 4)
+
+// How long useStorage leaves a save that was turned away before it sends it again, and how often it
+// does. Bifrost lets a module save again every tenth of a second, so the first one nearly always
+// goes in, and ten seconds of refusals mean something else in the module has taken every turn.
+export const saveWait = 250
+export const saveRetries = 40

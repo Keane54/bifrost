@@ -1,5 +1,5 @@
-// The tabs at the top of the Fixed layout's middle (docs/specs/2026-11-20-fixed-layout.md), in
-// SwiftUI on the title bar colour: the chat's tab first, then a tab with a close button for each
+// The tabs at the top of the Fixed layout's middle (docs/behaviour/windows.md, "The fixed layout"),
+// in SwiftUI on the title bar colour: the chat's tab first, then a tab with a close button for each
 // panel opened in the middle, oldest first. The front tab has the strong text colour and a 2-unit
 // line under it, as a tab of a stacked frame has (TitleBarView), and the others are dim until the
 // pointer is on them. The view only shows the strip while a panel is open, so the chat alone has

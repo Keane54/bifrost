@@ -1,5 +1,5 @@
+import BifrostFoundation
 import BifrostModuleHostCore
-import BifrostSessions
 
 // One change a module asks for on its screen. A batch carries them positionally:
 // ["create", id, "Type", {props}], ["text", id, "text"], ["append", parent, child],

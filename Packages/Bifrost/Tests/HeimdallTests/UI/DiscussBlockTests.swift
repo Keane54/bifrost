@@ -112,25 +112,25 @@ struct DiscussBlockTests {
         shown.show(
             BlockView(node: panel, depth: 1, limits: .standard).environment(\.moduleDiscuss, sink))
         await shown.render { shown.enabled("Off") == false }
-        #expect(DiscussBlock.defaultLabel == "Discuss")
+        expectEqual(DiscussBlock.defaultLabel, "Discuss")
         let discuss = shown.elements.filter { $0.label == "Discuss" }
-        #expect(discuss.count == 2)
+        expectEqual(discuss.count, 2)
         #expect(discuss.allSatisfy { $0.role == NSAccessibility.Role.button })
-        #expect(shown.enabled("Talk it over") == true)
+        expectEqual(shown.enabled("Talk it over"), true)
         // The fixture lists the elements in no set order, so both Discuss buttons are pressed,
         // and the press of the one that's off would make a third request.
         _ = try #require(shown.element("Off")).press()
         for element in discuss { #expect(element.press()) }
         await shown.render { requests.values.count == 2 }
-        #expect(requests.values.count == 2)
-        #expect(Set(requests.values.map(\.title)) == ["Flaky login tests", "Three"])
+        expectEqual(requests.values.count, 2)
+        expectEqual(Set(requests.values.map(\.title)), ["Flaky login tests", "Three"])
         #expect(requests.values.contains(request))
 
         let outside = ShownBlocks(ops)
         defer { outside.close() }
         try outside.showPanel()
         await outside.render { outside.enabled("Talk it over") == false }
-        #expect(outside.enabled("Off") == false)
+        expectEqual(outside.enabled("Off"), false)
     }
 
     // A press opens Heimdall's Discuss request with the block's title and cards, and the module
@@ -149,10 +149,10 @@ struct DiscussBlockTests {
         #expect(try #require(shown.element("Discuss")).press())
         #expect(await waitUntil { core.desk.current != nil })
         let ask = try #require(discussShown(core))
-        let source = try #require(rig.hub.modules.first).source
+        let source = try #require(rig.hub.lists.modules.first).source
         let want = DiscussAsk(
             module: "ideas", moduleName: "Ideas", source: source, request: request)
-        #expect(ask == want)
+        expectEqual(ask, want)
         // Lines reach the host in order, so once it has the refresh signal it would already have
         // any event the press sent.
         rig.hub.refresh("ideas")
@@ -182,7 +182,7 @@ struct DiscussBlockTests {
 
         // The rig's clock stands still, so the module's call is inside the cooldown.
         if case .failure(let refusal) = core.desk.discuss(ask) {
-            #expect(refusal == .discussTooSoon)
+            expectEqual(refusal, .discussTooSoon)
         } else {
             Issue.record("The module's own request opened inside the cooldown")
         }
@@ -190,11 +190,11 @@ struct DiscussBlockTests {
         #expect(await waitUntil { core.desk.current != nil })
         let second = try #require(core.desk.current)
         #expect(second.id != first.id)
-        #expect(second.kind == .discuss(ask))
+        expectEqual(second.kind, .discuss(ask))
 
         #expect(try #require(shown.element("Discuss")).press())
-        #expect(core.desk.current == second)
-        #expect(core.desk.held == 1)
+        expectEqual(core.desk.current, second)
+        expectEqual(core.desk.held, 1)
     }
 
     // A press for a module that Developer mode off has stopped, or that's been removed, opens
@@ -251,7 +251,7 @@ struct DiscussBlockTests {
             Issue.record("The desk shows \(approval)")
             return
         }
-        #expect(core.desk.held == 1)
+        expectEqual(core.desk.held, 1)
         core.desk.answer(true, item: approval.id)
         await ended(turnOn)
         await shown.render { shown.enabled("Discuss") == true }
@@ -277,7 +277,7 @@ struct DiscussBlockTests {
         ModulePanelView.discussSink(hub: hub, module: "ideas").discuss(request)
         #expect(core.desk.current == nil)
         // The grant is still there, so the notice alone keeps the request shut.
-        let module = try #require(hub.modules.first)
+        let module = try #require(hub.lists.modules.first)
         #expect(core.record("ideas").grants.has(.discuss, in: module.manifest))
     }
 }

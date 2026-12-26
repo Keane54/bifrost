@@ -4,24 +4,25 @@ How to run a module in a test, play the user and Bifrost, and what a test can't 
 
 `pnpm test` builds the module and runs its tests with Vitest. There's no config to write, and one of
 your own isn't read. `pnpm exec bifrost-module test` runs them without the build, and takes what
-Vitest takes, such as a file's name or `--watch`.
+Vitest takes, such as a file's name or `--watch`, which only hears a test being saved.
 
 ```ts
-const run = runModule(await bundle({ root }), {
-  manifest: readJSON('bifrost-module.json'),
-  answer: sampleAnswers(readJSON('sample-data.json')),
+import { openModule } from '@bifrost-modules/module-framework/testing'
+import { expect, test } from 'vitest'
+
+test('saves the note', async () => {
+  const run = await openModule()
+  run.press(run.find('Button', 'Save'))
+  await run.settle()
+  run.find('Text', 'Saved')
+  expect(run.refusals).toEqual([])
 })
-await run.settle()
-expect(run.errors).toEqual([])
-run.press(run.find('Button', 'Save'))
-await run.settle()
-run.find('Text', 'Saved')
-expect(run.refusals).toEqual([])
 ```
 
-`inspect runModule` has the options, and `inspect ModuleRun --full` everything on `run`. Check
-`errors` first, as a module that fails while it loads just draws nothing. `refusals` says why
-Bifrost would pause the module, naming the block and the prop.
+`openModule` reads the manifest and `sample-data.json` from the module's folder, bundles its code
+and waits until it's drawn. It throws if the module has an error it didn't catch. `refusals` says
+why Bifrost would pause the module, naming the block and the prop. `inspect OpenOptions --full` has
+the options, and `inspect ModuleRun --full` everything on `run`.
 
 ## The format of sample-data.json
 
@@ -74,17 +75,21 @@ Make the data up, with no real names or messages, as it ships with the module's 
 
 ## Refusals, and the user saying no
 
-Wrap the sample's answers to refuse a call, or to give a page that's `pending`:
+Name a call in `answers` to refuse it or answer it another way, such as with a `pending` page:
 
 ```ts
-const sample = sampleAnswers(readJSON('sample-data.json'))
-const answer: Answer = (name, args, context) => {
-  if (name === 'llm.job') {
-    throw { code: 'job-cap-reached', message: refusalTexts['job-cap-reached'] }
-  }
-  return sample(name, args, context)
-}
+let busy = true
+const run = await openModule({
+  answers: {
+    'llm.job': () => refuse('job-cap-reached'),
+    'storage.get': (args, context, fromSample) => (busy ? refuse('too-fast') : fromSample()),
+  },
+})
 ```
+
+Each one gets the call's args, a `context` whose `now()` is the time by the module's clock, and
+`fromSample`, for the sample's own answer. A promise that never settles plays a call that's still
+waiting.
 
 An answer has to be one Bifrost could give, or the test would only show that the module agrees with
 the test, so a made-up field or code throws. `laterValues` lets through a value that a later Bifrost
@@ -97,19 +102,16 @@ might add, to see that the module copes.
 Move the module's clock with `await run.advance(60_000)`, which runs the timers due in that time.
 Vitest's fake timers don't reach the module, and throw here.
 
-## Closing the panel
+## Opening the panel again
 
-`run.signal('panels', [])` closes the last panel, which ends the run as Bifrost would: the timers
-stop and nothing the module does afterwards counts. Call `runModule` again to play the user opening
-it.
+`openModule({ after: run })` plays the user opening the panel another time, with what the first run
+saved. `run.signal('panels', [])` closes the last panel, which ends the run as Bifrost would: the
+timers stop and nothing the module does afterwards counts.
 
 ## An older Bifrost
 
 ```ts
-const older = runModule(code, {
-  manifest: readJSON('bifrost-module.json'),
-  inventory: inventoryAt({ storage: 1, jobs: 1 }),
-})
+const older = await openModule({ inventory: inventoryAt({ storage: 1, jobs: 1 }) })
 ```
 
 `ui` is the blocks' own revision, and 1 when you leave it out. Anything on screen that came after it
@@ -122,7 +124,7 @@ Bifrost your framework knows, so a field an older one leaves out only shows up m
 
 ## What a test can't show
 
-- **How it looks.** Try it in Bifrost Dev, narrow and wide, in light and dark.
+- **How it looks.** Try it in Bifrost, narrow and wide.
 - **How fast it can ask.** None of Bifrost's rate limits apply here, and a job answers at once where
   a real one waits for Refresh.
 - **A field's length.** `edit` sends all of the text, where Bifrost stops the user at `maxLength`.
@@ -133,4 +135,5 @@ Bifrost your framework knows, so a field an older one leaves out only shows up m
   `pnpm typecheck` keeps out what it hasn't got.
 - **Another time zone.** Set `TZ` for that, as in `TZ=Asia/Tokyo pnpm test`.
 
-`runModule` isn't a sandbox, so don't give it a `module.js` you don't trust.
+For a bundle or a manifest of your own there's `runModule`. Neither is a sandbox, so don't give one
+code you don't trust.

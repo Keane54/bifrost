@@ -17,8 +17,12 @@ package enum PollQuery {
     package static let pullRequestsPerSearch = 50
     package static let reviewsLimit = 30, opinionsLimit = 20, threadsLimit = 20
     package static let threadCommentsLimit = 10, commentsLimit = 30, checksLimit = 20
-    // A PR of the user reads more checks, because the CI rounds act only on a full list.
-    package static let mineChecksLimit = 50
+    // A PR of the user reads more checks, because the CI rounds act only on a full list. It's the
+    // most that GitHub gives in one page.
+    package static let mineChecksLimit = 100
+    // The people and teams that are asked, and the times they were. A request of yours that's left
+    // out reads as your team's, and a list this long costs no more than a short one.
+    package static let requestsLimit = 50
     // The closed search reads fewer PRs, as only the ones that close after the first run count.
     // A reviewed PR reads the latest review of 20 reviewers and its 20 newest commits.
     package static let closedPerSearch = 30, latestReviewsLimit = 20, recentCommitsLimit = 20
@@ -39,12 +43,12 @@ package enum PollQuery {
     // The fields of both kinds of PR. A PR of the For review list reads no reviews, threads or
     // comments.
     private static let head = """
-        number title isDraft additions deletions createdAt updatedAt
+        id number title isDraft additions deletions createdAt updatedAt
         repository { name owner { login } }
         author { login }
         reviewDecision
-        reviewRequests(first: 10) { nodes { \(reviewer) } }
-        timelineItems(last: 10, itemTypes: [REVIEW_REQUESTED_EVENT]) {
+        reviewRequests(first: \(requestsLimit)) { nodes { \(reviewer) } }
+        timelineItems(last: \(requestsLimit), itemTypes: [REVIEW_REQUESTED_EVENT]) {
           nodes { ... on ReviewRequestedEvent { createdAt \(reviewer) } }
         }
         pendingReviews: reviews(states: PENDING, first: 1) { nodes { id } }
@@ -69,7 +73,8 @@ package enum PollQuery {
                       name status conclusion databaseId detailsUrl
                       startedAt
                       checkSuite {
-                        createdAt app { slug } workflowRun { databaseId createdAt }
+                        createdAt app { slug }
+                        workflowRun { databaseId createdAt workflow { name } }
                       }
                     }
                     ... on StatusContext { context state targetUrl createdAt }
@@ -103,7 +108,7 @@ package enum PollQuery {
     static let mergeButton = """
         mergeStateStatus
         baseRepository { viewerDefaultMergeMethod squashMergeAllowed mergeCommitAllowed \
-        rebaseMergeAllowed }
+        rebaseMergeAllowed viewerPermission }
         """
 
     // The latest opinion of each reviewer. A For review row reads the opinion of the viewer and

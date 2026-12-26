@@ -345,8 +345,8 @@ struct OldClientRun: Sendable {
         let seen = reports[step].map { fields in
             WireValue.object(fields.filter { $0.key != "step" && $0.key != "message" })
         }
-        #expect(
-            compactJSON(seen) == compactJSON(wire(json)), "[\(step)] what the old client saw",
+        expectEqual(
+            compactJSON(seen), compactJSON(wire(json)), "[\(step)] what the old client saw",
             sourceLocation: sourceLocation)
     }
 }

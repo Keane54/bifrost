@@ -59,6 +59,8 @@ package final class SessionActions {
     package static let resumeSettle = Duration.seconds(3)
     // After claude stop, Stop waits this long at most for the park of its row.
     package static let parkWait = Duration.seconds(20)
+    // A session that didn't show within startTimeout can still come up for this long.
+    package static let lateStart = Duration.seconds(300)
 
     @ObservationIgnored private let claude: () -> ClaudeRunner?
     @ObservationIgnored private let registry: RegistryService
@@ -161,6 +163,32 @@ package final class SessionActions {
             throw .startGaveNoId
         }
         return sessionId
+    }
+
+    // Run New session after the start that runs now, if any. A Hand over uses it: its note is
+    // written, and nobody is there to try the start again.
+    package func newSessionInTurn(_ spec: NewSessionSpec) async throws(ActionRefusal) -> String {
+        while true {
+            for await busy in Observations({ self.creating }) where !busy { break }
+            try checkCancel()
+            do throws(ActionRefusal) {
+                return try await newSession(spec, steps: { _ in })
+            } catch .creating {
+                // Another start was quicker, so wait for that one too.
+            } catch {
+                throw error
+            }
+        }
+    }
+
+    // Wait for a session that hadn't come up at the end of its start (ActionRefusal.notStarted),
+    // so the Overview can go on showing its Starting row. It ends when the session shows, at
+    // lateStart or at a cancel.
+    package func waitForLateStart(_ shortId: ShortID) async {
+        let row = try? await registry.waitForRow(timeout: Self.lateStart) {
+            Self.isStart(of: shortId, $0)
+        }
+        if let row { registry.markStarted(row.sessionId) }
     }
 
     // Only New session gives steps.
@@ -375,16 +403,22 @@ package final class SessionActions {
         guard dir.kind == .dir else { throw .dirMissing }
         if spec.worktree && !dir.git { throw .noGit }
         let claude = try runner()
+        let number = spec.worktree ? try await freeWorktree(spec, in: dir) : 1
+        let before = Set(registry.rows.map(\.sessionId))
         steps(.accepted)
-        let result: ExecResult
+        let shortId: ShortID
         do throws(ActionRefusal) {
-            result = try await startRun(
-                claude, SessionCommandArgs.newSession(spec), in: spec.cwd)
+            let result = try await startRun(
+                claude, SessionCommandArgs.newSession(spec, worktreeNumber: number), in: spec.cwd)
+            guard let given = ClaudeOutput.shortId(result.stdout) else { throw .startGaveNoId }
+            shortId = given
         } catch {
             if case .trust(let dir) = error { steps(.refused(RefusedFolder(path: dir))) }
-            throw error
+            guard error == .claudeFailed || error == .startGaveNoId,
+                let started = try await startedAnyway(spec, number: number, before: before)
+            else { throw error }
+            shortId = started
         }
-        guard let shortId = ClaudeOutput.shortId(result.stdout) else { throw .startGaveNoId }
         steps(.launched(shortId))
         _ = await registry.checkActive()
         try checkCancel()
@@ -393,6 +427,47 @@ package final class SessionActions {
         }
         registry.markStarted(row.sessionId)
         return row.sessionId
+    }
+
+    // claude --bg can run into its limit or give no ID though its session runs, and a second start
+    // would then put two sessions on one task in one folder. So read the list once more and look
+    // for a session that wasn't there before the start (before) and has its name and its folder.
+    private func startedAnyway(
+        _ spec: NewSessionSpec, number: Int, before: Set<String>
+    ) async throws(ActionRefusal) -> ShortID? {
+        let check = await registry.checkActive()
+        try checkCancel()
+        guard check == .applied else { return nil }
+        let real = await probe.realPath(of: spec.cwd)
+        try checkCancel()
+        let worktree = "/" + NewSessionRules.worktreeName(spec.name, number: number)
+        return registry.rows.first { row in
+            guard !before.contains(row.sessionId), row.kind == .owned, row.state != .parked,
+                row.claudeName == spec.name
+            else { return false }
+            if spec.worktree { return Self.worktree(of: row)?.hasSuffix(worktree) == true }
+            return row.cwd == spec.cwd || row.cwd == real
+        }?.shortId
+    }
+
+    // The first number that gives a worktree name nobody uses yet. Claude Code opens a worktree
+    // that's there, so two sessions with alike names would work in one folder. It keeps them in the
+    // repository, also for a session that starts in a worktree of its own, so both places count.
+    private func freeWorktree(
+        _ spec: NewSessionSpec, in dir: DirInfo
+    ) async throws(ActionRefusal) -> Int {
+        let repos = Set([dir.root, WorktreeRoot(cwd: spec.cwd)?.repo].compactMap { $0 })
+        var number = 1
+        while true {
+            let name = NewSessionRules.worktreeName(spec.name, number: number)
+            var isTaken = false
+            for repo in repos where !isTaken {
+                isTaken = await probe.kind("\(repo)/.claude/worktrees/\(name)") != .missing
+                try checkCancel()
+            }
+            if !isTaken { return number }
+            number += 1
+        }
     }
 
     // Run "claude stop" with the short ID of an owned session that runs. A /clear does not change
@@ -584,7 +659,8 @@ package final class SessionActions {
         _ claude: ClaudeRunner, _ target: RmTarget, _ shortId: ShortID, seen: SeenCounts?
     ) async throws(ActionRefusal) {
         let result = try await rm(claude, ["rm", shortId.text], for: target.sessionId)
-        if result.succeeded { return }
+        // A session that was removed somewhere else is gone, as this wants it.
+        if result.succeeded || ClaudeOutput.isGone(result, shortId) { return }
         if let changes = ClaudeOutput.keptChanges(result.stdout) {
             rememberKept(target, shortId, named: changes.shortId, at: changes.worktree)
             throw .uncommitted
@@ -648,10 +724,8 @@ package final class SessionActions {
             }
             guard kept, !used, takeLock(entry.sessionId) else { continue }
             defer { locked.remove(entry.sessionId) }
-            let target = RmTarget(
-                sessionId: entry.sessionId, worktree: WorktreeRoot(cwd: entry.worktree)?.worktree)
             do throws(ActionRefusal) {
-                try await removeSession(claude, target, entry.shortId, seen: seen)
+                try await removeSession(claude, Self.target(entry), entry.shortId, seen: seen)
             } catch .cancelled {
                 throw .cancelled
             } catch {
@@ -661,6 +735,10 @@ package final class SessionActions {
             }
             registry.dropDeferred(entry.sessionId)
         }
+    }
+
+    private static func target(_ entry: DeferredDelete) -> RmTarget {
+        RmTarget(sessionId: entry.sessionId, worktree: WorktreeRoot(cwd: entry.worktree)?.worktree)
     }
 
     // Run claude rm for the session with the limit rmTimeout. The runner sends SIGTERM and no
@@ -722,6 +800,8 @@ package final class SessionActions {
         guard let pid = row.pid else { throw .noPid }
         // PID 0 and -1 signal a group of processes, and PID 1 is launchd.
         guard pid > 1 else { throw .badPid }
+        // Claude Code would refuse the resume there, when the terminal session has already ended.
+        guard Self.withoutSlash(row.cwd) != home else { throw .homeTakeControl }
         try await checkProjectFolder(row.cwd)
         let hasMessages = await TranscriptReader.hasMessages(
             projects: projects, sessionId: currentId)
@@ -742,9 +822,10 @@ package final class SessionActions {
         else { throw .processChanged }
         try Self.checkTakeControl(now)
         try terminate(process)
-        guard try await hasEnded(pid, within: Self.endWait) else { throw .notEnded }
-        // A started session parks when it ends, so a failed resume leaves a parked row.
+        // A started session parks when it ends, so a failed resume leaves a parked row, and so does
+        // a process that ends after the wait.
         registry.markStarted(row.sessionId)
+        guard try await hasEnded(pid, within: Self.endWait) else { throw .notEnded }
         _ = try await startRun(claude, SessionCommandArgs.takeControl(current), in: row.cwd)
         try await waitResumed(row.sessionId)
         // The resumed session must still run after resumeSettle. Else it ended or parked before
@@ -759,11 +840,12 @@ package final class SessionActions {
     // Take control is only for an external session that runs and is idle or has a yellow box. A
     // working session would stop its work, and a red box would lose the open prompt. Live state
     // is a hint, not an authority: a line of the mod (also a forged one) can give a yellow box to
-    // a session that works. So the status of the session list must agree: busy refuses as
-    // working, and waiting with a waitingFor refuses as an open prompt.
+    // a session that works. So the status of the session list must agree: busy refuses, as it's a
+    // command that still runs at least, and waiting with a waitingFor refuses as an open prompt.
     nonisolated static func checkTakeControl(_ row: SessionRow) throws(ActionRefusal) {
         guard row.kind == .external, row.state != .parked else { throw .onlyExternal }
-        if row.state == .working || row.status == .busy { throw .working }
+        if row.state == .working { throw .working }
+        if row.status == .busy { throw .commandRuns }
         if case .red = row.alert { throw .openPrompt }
         if row.status == .waiting, row.waitingFor?.isEmpty == false { throw .openPrompt }
         let yellowBox = if case .yellow = row.alert { true } else { false }
@@ -785,6 +867,13 @@ package final class SessionActions {
 
     // MARK: - The steps
 
+    // The home folder: projects is its .claude/projects.
+    private var home: String {
+        Self.withoutSlash(
+            projects.deletingLastPathComponent().deletingLastPathComponent()
+                .path(percentEncoded: false))
+    }
+
     // True when a parked row has no process and the session list does not list it
     // (SessionRow.listedActive). Live state is a hint, not an authority: a SessionEnd line of
     // the mod parks a row at once, also a forged line. An entry of the active list has no pid and
@@ -803,15 +892,28 @@ package final class SessionActions {
     // Check a parked row and run "claude --bg --resume" in its folder. Bifrost never resumes a
     // session that runs, because that starts a copy, and never a review session of a PR. The
     // session can run again during the folder check, so the row must still be parked after it.
+    // The conversation can also run in a row of its own, after a claude --resume in a terminal. A
+    // second agent on it would work in the same folder, so that's refused too.
     // The resumed job keeps its short ID, so its row keeps its row ID.
     private func startResume(_ claude: ClaudeRunner, _ row: SessionRow) async throws(ActionRefusal)
     {
         guard Self.isStopped(row) else { throw .notParked }
         guard !row.prSession else { throw .prResume }
         let args = try SessionCommandArgs.resume(row)
+        guard !runsElsewhere(row) else { throw .runsElsewhere }
         try await checkProjectFolder(row.cwd)
         guard Self.isStopped(try self.row(row.sessionId)) else { throw .notParked }
+        guard !runsElsewhere(row) else { throw .runsElsewhere }
         _ = try await startRun(claude, args, in: row.cwd)
+    }
+
+    // True when another row that hasn't stopped shows the conversation of this row, or the one that
+    // its resume would open.
+    private func runsElsewhere(_ row: SessionRow) -> Bool {
+        let ids = [row.currentIdOrRow, row.continueId?.text]
+        return registry.rows.contains {
+            $0.sessionId != row.sessionId && !Self.isStopped($0) && ids.contains($0.currentIdOrRow)
+        }
     }
 
     // Wait until the row ID runs again as an owned row.

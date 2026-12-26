@@ -100,6 +100,16 @@ extension ReviewDraft {
         comments.count(where: \.finished) + replies.count(where: \.finished) + fixes.count
             + (summary.trimmed().isEmpty ? 0 : 1)
     }
+    // The same with the ticks that go, for the button and the list.
+    package var readyCount: Int {
+        let waiting = waitingReplies
+        return finishedCount + resolves.count { !waiting.contains($0.conversation) }
+    }
+    // The conversations with a reply that isn't finished. A tick there waits for that reply.
+    package var waitingReplies: Set<NodeID> {
+        Set(
+            replies.filter { !$0.finished && !$0.text.trimmed().isEmpty }.map(\.conversation))
+    }
     package var unfinishedCount: Int {
         let open =
             comments.filter { !$0.finished }.map(\.text)
@@ -146,9 +156,7 @@ extension Submission {
             contents.append(.push(fixes.push))
             now = PRNow(key: now.key, head: fixes.push.to, target: now.target, tip: now.tip)
         }
-        let waiting = Set(
-            draft.replies.filter { !$0.finished && !$0.text.trimmed().isEmpty }
-                .map(\.conversation))
+        let waiting = draft.waitingReplies
         // What a tick came with is only the draft's business.
         let resolves = draft.resolves.map {
             ResolveTick(conversation: $0.conversation, lastSeen: $0.lastSeen)
@@ -248,7 +256,7 @@ extension Submission {
         // GitHub has something else than what was sent, and only you can say what that is.
         case differs(Operation)
         // It isn't a list this Bifrost can send. It may hold a kind or a state from a later one,
-        // and a review of a run is settled in its own way (ReviewWrites).
+        // and a review of a run isn't a list (Submission.review).
         case unreadable
     }
 
@@ -463,8 +471,10 @@ extension SavedReview {
         // can, as somebody else may have done it.
         case (.notSent(operation), .there), (.notSent(operation), .hidden):
             if operation.before == nil, !operation.isAnyones { return false }
-        // A later read found it after all.
-        case (.differs(operation), .there) where operation.githubID == nil: break
+        // A later read found it after all, or what looked like it has gone again.
+        case (.differs(operation), .there) where operation.githubID == nil,
+            (.differs(operation), .missing) where operation.githubID == nil:
+            break
         // The read back of a review that went, as long as nothing has gone after it.
         case (let next, .differs(let found?))
         where next != .unreadable && operation.state == .confirmed && operation.githubID == found
@@ -512,11 +522,10 @@ extension SavedReview {
         return true
     }
 
-    // You looked, and the comment there isn't the reply you sent. Two complete reads have said by
-    // then that your own words aren't there (EmptyReads), so it can go again.
+    // You looked, and the comment or the review there isn't the one you sent. Two complete reads
+    // have said by then that your own words aren't there (EmptyReads), so it can go again.
     package mutating func isNotThere(_ id: String) -> Bool {
-        guard case .differs(let next)? = submission?.next, next.id == id, next.githubID == nil,
-            case .reply? = next.content
+        guard case .differs(let next)? = submission?.next, next.id == id, next.githubID == nil
         else { return false }
         notSent(id, nil)
         return true
@@ -602,6 +611,11 @@ extension SavedReview {
         case .resolve(let tick):
             draft.resolves.removeAll { $0.conversation == tick.conversation }
         case .review(let review):
+            // Your review is of what the agent said about this commit too, so nobody would miss
+            // what you dismissed there. A result about another commit isn't what you reviewed.
+            for run in runs where run.commit == submission?.commit {
+                change(run: run.id) { $0.markSent() }
+            }
             let sent = Dictionary(
                 zip(review.notes, review.comments.map(\.body)), uniquingKeysWith: { $1 })
             draft.comments.removeAll { sent[$0.id] == $0.text }

@@ -33,6 +33,8 @@ package enum RuntimeEnd: Sendable, Equatable {
     // The watchdog killed the host at this footprint.
     case overMemory(UInt64)
     case hung
+    // It kept a processor core busy for too long.
+    case busy
     // The host broke the protocol. The text is a short code for the log, not a text for people.
     case protocolFault(String)
 }
@@ -89,11 +91,12 @@ extension RuntimeEnd {
         case .crashed(.signalled(let signal)): Self.signalLine(signal)
         case .overMemory(let footprint): Self.memoryLine(megabytes: footprint / 1_048_576)
         case .hung: Self.hungLine
+        case .busy: Self.busyLine
         case .stopped: nil
         }
     }
 
-    // Every text here was approved by the user on 2026-12-01.
+    // Every text here but busyLine was approved by the user on 2026-12-01.
     static func pausedLine(_ code: String) -> String {
         "Paused because Bifrost refused a change it sent: \(code)."
     }
@@ -120,4 +123,5 @@ extension RuntimeEnd {
     }
 
     static let hungLine = "Stopped because the module was not responding."
+    static let busyLine = "Stopped because it kept a processor core busy for a minute."
 }

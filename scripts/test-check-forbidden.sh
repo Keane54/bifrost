@@ -19,9 +19,9 @@
 # allowed only in Packages/Bifrost/Sources/BifrostSessions/Services/PTYManager.swift, an init of
 # PTYProcess only in PTYProcess.swift of the same folder, and both in the test support module.
 # The keychain rule applies to each file, also a test folder of a package, except Heimdall's
-# SystemKeychain.swift, and the keychain-store rule lets only the shell's ShellHeimdall.swift and
+# SystemKeychain.swift, and the keychain-store rule lets only the shell's ShellModules.swift and
 # the keychain check's KeychainCheck.swift name SystemKeychain at all, and SystemKeychain.swift
-# only declare it, not make one. The app-parts rule lets only ShellHeimdall.swift and Shell.swift
+# only declare it, not make one. The app-parts rule lets only ShellModules.swift and Shell.swift
 # name the app's own module parts (forTheApp), and in a test or the test support module refuses
 # a call of the shell's init with no moduleParts:. The rules of Reviews
 # apply to the sources of Packages/Bifrost: github-write, github-never and git-push read the text
@@ -352,7 +352,7 @@ expect_pass() {
 }
 src=Bifrost/Sources
 reviews=$src/BifrostReviews
-panels=$src/BifrostWindows/UI/Reviews
+panels=$src/BifrostReviewsUI/UI
 tests=Bifrost/Tests/BifrostReviewsTests/Model/GitHub/T.swift
 
 # github-write: a mutation or the word "mutation" in a string, outside the two files of the
@@ -378,7 +378,8 @@ expect_pass bad/github-never.swift App/Bifrost/Fixture.swift
 
 # git-push: the literal "push" only in GitCommand.swift, and the other literals nowhere in the
 # Reviews module and the Reviews panels. Other folders are out of scope.
-for file in $reviews/Services/Git/Pusher.swift $panels/ReviewPanel.swift; do
+for file in $reviews/Services/Git/Pusher.swift $panels/ReviewPanel.swift \
+    $src/BifrostReviewsUI/Model/ReviewText.swift; do
     expect_lines bad/git-push.swift "$file" git-push 2
     expect_lines bad/git-push-anywhere.swift "$file" git-push 5
 done
@@ -393,7 +394,8 @@ done
 # user-click: only the Reviews panels and the tests make a click. The test support module and the
 # app cannot.
 for file in $reviews/Services/Approver.swift $src/BifrostTestSupport/FakeGitHub.swift \
-    $src/BifrostWindows/UI/Other/Panel.swift App/Bifrost/Fixture.swift; do
+    $src/BifrostWindows/UI/Other/Panel.swift $src/BifrostWindows/UI/Reviews/ReviewPanel.swift \
+    $src/BifrostReviewsUI/Model/ReviewText.swift App/Bifrost/Fixture.swift; do
     expect_lines bad/user-click.swift "$file" user-click 4
 done
 expect_pass bad/user-click.swift $panels/ReviewPanel.swift
@@ -410,9 +412,10 @@ for file in $reviews/Services/GitHub/GHRunner.swift $reviews/Services/Git/RepoGi
 done
 
 # trust-run: only the Reviews module and the tests check a trust run. The Sessions module (the
-# file of the check), the Reviews panels, the test support module and the app cannot. The good
+# file of the check), the trust panel, the test support module and the app cannot. The good
 # fixture (a comment, the declaration, a text and other checks) passes everywhere.
-for file in $src/BifrostSessions/Services/TrustRuns.swift $panels/TrustPanels.swift \
+for file in $src/BifrostSessions/Services/TrustRuns.swift \
+    $src/BifrostWindows/UI/Actions/TrustPanels.swift $panels/TrustStrip.swift \
     $src/BifrostTestSupport/FakeTrust.swift App/Bifrost/Fixture.swift; do
     expect_lines bad/trust-run.swift "$file" trust-run 3
     expect_pass good/trust-run.swift "$file"
@@ -426,7 +429,8 @@ done
 start_trust=$src/BifrostWindows/UI/Actions/StartTrust.swift
 expect_pass bad/trust-run-refused.swift "$start_trust"
 expect_lines bad/trust-run.swift "$start_trust" trust-run 3
-for file in $src/BifrostWindows/UI/Actions/ActionRunner.swift $panels/TrustPanels.swift \
+for file in $src/BifrostWindows/UI/Actions/ActionRunner.swift \
+    $src/BifrostWindows/UI/Actions/TrustPanels.swift $panels/TrustStrip.swift \
     App/Bifrost/StartTrust.swift; do
     expect_lines bad/trust-run-refused.swift "$file" trust-run 2
 done
@@ -487,16 +491,16 @@ for fixture in "$fix"/bad/keychain*.swift; do
     done
 done
 
-# Only the shell's Heimdall links and the keychain check make a SystemKeychain, or name it at all.
+# Only the shell's modules and the keychain check make a SystemKeychain, or name it at all.
 # A test, the test support module, Heimdall's core, the same names in another folder or package
 # and the app can't, so a test only ever gets a MemorySecretStore. The store's own file declares
 # the type, so there only the three ways of making one count.
 nowhere="Bifrost/Tests/HeimdallTests/Services/Slack/SecretServiceTests.swift
-Bifrost/Tests/BifrostAppTests/UI/ShellHeimdall.swift
+Bifrost/Tests/BifrostAppTests/UI/ShellModules.swift
 $src/BifrostTestSupport/FakeKeychain.swift
 $src/Heimdall/Services/HeimdallCore.swift
-$src/BifrostApp/Services/ShellHeimdall.swift
-Other/Sources/BifrostApp/UI/ShellHeimdall.swift
+$src/BifrostApp/Services/ShellModules.swift
+Other/Sources/BifrostApp/UI/ShellModules.swift
 App/Bifrost/AppDelegate.swift"
 # Each fixture with the lines it names SystemKeychain on: three calls, a typealias, an extension
 # with a maker, and SystemKeychain.self with its .init beside a name split from its .init across
@@ -504,7 +508,7 @@ App/Bifrost/AppDelegate.swift"
 for fixture in use:3 alias:1 extension:1 self-init:2; do
     name=bad/system-keychain-${fixture%%:*}.swift
     count=${fixture##*:}
-    for file in $src/BifrostApp/UI/ShellHeimdall.swift \
+    for file in $src/BifrostApp/UI/ShellModules.swift \
         $src/BifrostApp/Services/KeychainCheck.swift; do
         expect_pass "$name" "$file"
     done
@@ -519,12 +523,12 @@ expect_lines bad/system-keychain-use.swift $slack/SystemKeychain.swift keychain-
 # a typealias or split across lines. A test or the test support module can't call that init
 # either, only the one that takes its own parts, and a call is read to its closing bracket, so a
 # label in a string doesn't count. The app may call the public init.
-for file in $src/BifrostApp/UI/ShellHeimdall.swift $src/BifrostApp/UI/Shell.swift; do
+for file in $src/BifrostApp/UI/ShellModules.swift $src/BifrostApp/UI/Shell.swift; do
     expect_pass bad/app-parts.swift "$file"
 done
-for file in Bifrost/Tests/BifrostAppTests/UI/ShellHeimdallTests.swift \
+for file in Bifrost/Tests/BifrostAppTests/UI/ShellModulesTests.swift \
     $src/BifrostTestSupport/FakeParts.swift $src/BifrostApp/Services/AppServices.swift \
-    Other/Sources/BifrostApp/UI/ShellHeimdall.swift App/Bifrost/AppDelegate.swift; do
+    Other/Sources/BifrostApp/UI/ShellModules.swift App/Bifrost/AppDelegate.swift; do
     expect_lines bad/app-parts.swift "$file" app-parts 4
 done
 for file in Bifrost/Tests/BifrostAppTests/UI/ShellTests.swift \
@@ -536,6 +540,34 @@ done
 for file in $src/BifrostApp/UI/Shell.swift App/Bifrost/AppDelegate.swift; do
     expect_pass bad/app-parts-init.swift "$file"
 done
+
+# With --files, only those that are Swift and below the root count, by the same rules as in a
+# full run: the same file is fine in a test and refused in the sources. What to do about it is there
+# once, below the first finding.
+rm -rf "$tmp/files"
+kit="$tmp/files/Packages/Kit"
+mkdir -p "$kit/Sources/KitBase/Model" "$kit/Tests/KitBaseTests/Model"
+cp "$fix/bad/try-bang.swift" "$kit/Sources/KitBase/Model/A.swift"
+cp "$fix/bad/try-bang.swift" "$kit/Sources/KitBase/Model/B.swift"
+cp "$fix/bad/try-bang.swift" "$kit/Tests/KitBaseTests/Model/C.swift"
+cp "$fix/bad/try-bang.swift" "$tmp/files/D.swift"
+echo "try! this" >"$kit/README.md"
+check_files() {
+    out=$(cd "$tmp/files" && python3 -I "$here/check_forbidden.py" Packages --files "$@" 2>&1)
+    code=$?
+}
+check_files "$kit/Sources/KitBase/Model/A.swift" "$kit/README.md"
+[ "$code" -eq 1 ] || fail "--files: expected exit 1, got $code: $out"
+echo "$out" | grep -q "/Model/A.swift:[0-9]*: try-bang: " || fail "--files: no finding: $out"
+echo "$out" | grep -q "B.swift\|README" && fail "--files: another file: $out"
+check_files "$kit/Sources/KitBase/Model/A.swift" "$kit/Sources/KitBase/Model/B.swift"
+[ "$(echo "$out" | grep -c "^    Catch the error")" -eq 1 ] || fail "--files: no remedy: $out"
+check_files "$kit/Tests/KitBaseTests/Model/C.swift" "$tmp/files/D.swift" "$kit/README.md"
+[ "$code" -eq 0 ] || fail "--files with nothing wrong: expected exit 0, got $code: $out"
+check_files "$kit/Missing.swift"
+[ "$code" -eq 2 ] || fail "--files with a missing file: expected exit 2, got $code: $out"
+check_files
+[ "$code" -eq 2 ] || fail "--files with none: expected exit 2, got $code: $out"
 
 check "$fix/good"
 [ "$code" -eq 0 ] || fail "good: expected exit 0, got $code: $out"

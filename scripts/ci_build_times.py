@@ -1,22 +1,27 @@
 """Carry the modification times of the repo's files from one CI run to the next.
 
-Usage: python3 -I scripts/ci_build_times.py save|restore
+Usage: python3 -I scripts/ci_build_times.py save tests|apps
+       python3 -I scripts/ci_build_times.py restore
 
-CI keeps the builds of check.sh in its cache (SwiftPM's in .build/pkg, Xcode's Debug build in
-.build/xcode and its Release build in .build/xcode-release), but actions/checkout gives every
-file the time of the checkout, and SwiftPM, the Swift driver and Xcode decide what to rebuild
-mostly by modification time, so a restored build would compile everything again.
+CI keeps the builds of check.sh in two caches: the tests' (SwiftPM's in .build/pkg), saved as soon
+as they're built so a run that's cancelled keeps them, and the apps' (Xcode's Debug build in
+.build/xcode and its Release build in .build/xcode-release), saved at the end. But actions/checkout
+gives every file the time of the checkout, and SwiftPM, the Swift driver and Xcode decide what to
+rebuild mostly by modification time, so a restored build would compile everything again.
 
-save runs at the end of a run, just before the cache saves. It writes
-.build/ci-build-times.json with git's blob hash, mode and modification time for each tracked
-file, and the number and total size of the files in the build folders.
+save runs just before the cache of a build saves. It writes .build/ci-build-times-<build>.json with
+the time, git's blob hash, mode and modification time for each tracked file, and the number and
+total size of the files in the build's folders.
 
-restore runs after the cache restores. A file gets its saved time back only when git's hash for
-it is the same as it was for the saved build, so a changed file keeps the newer time of the
-checkout and gets rebuilt. If the build folders don't match the saved count and size, for example
-after a cache miss, an entry with no times or a restore that stopped part way, it deletes them and
-the run builds from scratch. Neither command ever fails the run: anything unexpected deletes the
-build or the times and carries on, so the worst case is a slow build, never a stale one.
+restore runs once after both caches restore, and the two can come from different runs. A file gets
+a saved time back only when git's hash for it is the same as it was for that build, so a changed
+file keeps the newer time of the checkout and gets rebuilt. The other build has to agree on the
+time, or be older than it, so it sees a file newer than itself and rebuilds that one. Without that,
+a file that went back to what it was could look older than a build that never saw it. If a build's
+folders don't match the saved count and size, for example after a cache miss, an entry with no
+times or a restore that stopped part way, it deletes that build and the run makes it from scratch.
+Neither command ever fails the run: anything unexpected deletes the build or the times and carries
+on, so the worst case is a slow build, never a stale one.
 
 It's for CI only. On a Mac with edits it would make a changed file look older than its build.
 """
@@ -27,14 +32,19 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 
-BUILD_FOLDERS = (".build/pkg", ".build/xcode", ".build/xcode-release")
-TIMES = ".build/ci-build-times.json"
+BUILDS = {"tests": (".build/pkg",), "apps": (".build/xcode", ".build/xcode-release")}
 # The index stores of Xcode and SwiftPM. Nothing in CI reads them and they're no input of any
 # build step, so save deletes them rather than cache them.
-INDEXES = (
-    ".build/xcode/Index.noindex", ".build/xcode-release/Index.noindex", ".build/pkg/*/*/index",
-)
+INDEXES = {
+    "tests": (".build/pkg/*/*/index",),
+    "apps": (".build/xcode/Index.noindex", ".build/xcode-release/Index.noindex"),
+}
+
+
+def times_file(build):
+    return f".build/ci-build-times-{build}.json"
 
 
 def git(*args):
@@ -59,10 +69,10 @@ def tracked_files():
     return files
 
 
-def folder_summary():
-    """Count the files and links in the build folders and add up their sizes."""
+def folder_summary(build):
+    """Count the files and links in a build's folders and add up their sizes."""
     count = size = 0
-    for folder in BUILD_FOLDERS:
+    for folder in BUILDS[build]:
         for parent, folders, files in os.walk(folder):
             links = [name for name in folders if os.path.islink(os.path.join(parent, name))]
             for name in files + links:
@@ -78,71 +88,102 @@ def remove(path):
         shutil.rmtree(path)
 
 
-def build_from_scratch(reason):
-    for path in (*BUILD_FOLDERS, TIMES):
+def build_from_scratch(build, reason):
+    for path in (*BUILDS[build], times_file(build)):
         remove(path)
-    print(f"{reason}, so the run builds from scratch")
+    print(f"{reason}, so the {build} build from scratch")
 
 
-def save():
-    for pattern in INDEXES:
+def save(build):
+    for pattern in INDEXES[build]:
         for path in glob.glob(pattern):
             remove(path)
     if not tree_is_clean():
-        remove(TIMES)
-        print("::warning::the checks changed tracked files, so the next run builds from scratch")
+        remove(times_file(build))
+        print(f"::warning::the checks changed tracked files, so the next run builds the {build}"
+              " from scratch")
         return
     files = {}
     for path, key in tracked_files().items():
         files[path] = [key, os.lstat(path).st_mtime_ns]
-    with open(TIMES, "w", encoding="utf-8") as out:
-        json.dump({"folders": folder_summary(), "files": files}, out)
-    print(f"saved the times of {len(files)} files")
+    record = {"saved": time.time_ns(), "folders": folder_summary(build), "files": files}
+    with open(times_file(build), "w", encoding="utf-8") as out:
+        json.dump(record, out)
+    print(f"saved the times of {len(files)} files for the {build}")
+
+
+def restored_build(build):
+    """Return what save wrote for a build, or None once a build it can't vouch for is gone."""
+    if not os.path.exists(times_file(build)):
+        if any(os.path.lexists(folder) for folder in BUILDS[build]):
+            build_from_scratch(build, "the restored build has no times")
+        else:
+            print(f"no build to reuse, so the {build} build from scratch")
+        return None
+    with open(times_file(build), encoding="utf-8") as source:
+        saved = json.load(source)
+    if folder_summary(build) != saved["folders"]:
+        build_from_scratch(build, "the restored build isn't complete")
+        return None
+    return saved
+
+
+def time_for(path, key, builds):
+    """Return the time a file gets back, or None to leave it the time of the checkout."""
+    known = [build["files"].get(path) for build in builds]
+    times = [entry[1] for entry in known if entry and entry[0] == key]
+    if not times:
+        return None
+    newest = max(times)
+    for build, entry in zip(builds, known):
+        if entry != [key, newest] and newest <= build["saved"]:
+            return None
+    return newest
 
 
 def restore():
-    if not os.path.exists(TIMES):
-        if any(os.path.lexists(folder) for folder in BUILD_FOLDERS):
-            build_from_scratch("the restored build has no times")
-        else:
-            print("no build to reuse, so the run builds from scratch")
-        return
     if not tree_is_clean():
-        build_from_scratch("the work tree has changes")
+        for build in BUILDS:
+            build_from_scratch(build, "the work tree has changes")
         return
-    with open(TIMES, encoding="utf-8") as source:
-        saved = json.load(source)
-    if folder_summary() != saved["folders"]:
-        build_from_scratch("the restored build isn't complete")
-        return
+    builds = {}
+    for build in BUILDS:
+        saved = restored_build(build)
+        if saved:
+            builds[build] = saved
     files = tracked_files()
-    matched = 0
-    for path, (key, mtime_ns) in saved["files"].items():
-        if files.get(path) == key:
+    given = {}
+    for path, key in files.items():
+        mtime_ns = time_for(path, key, list(builds.values()))
+        if mtime_ns is not None:
+            given[path] = [key, mtime_ns]
             atime_ns = os.lstat(path).st_atime_ns
             os.utime(path, ns=(atime_ns, mtime_ns), follow_symlinks=False)
-            matched += 1
-    print(f"reusing the restored build, {matched} of {len(files)} files are unchanged")
+    for build, saved in builds.items():
+        same = sum(saved["files"].get(path) == entry for path, entry in given.items())
+        print(f"reusing the restored {build}, {same} of {len(files)} files are unchanged")
 
 
 def main(args):
-    if args not in (["save"], ["restore"]):
-        print("usage: python3 -I scripts/ci_build_times.py save|restore", file=sys.stderr)
+    commands = {("save", build): (save, (build,)) for build in BUILDS}
+    commands["restore",] = (restore, ())
+    if tuple(args) not in commands:
+        print("usage: python3 -I scripts/ci_build_times.py save tests|apps, or restore",
+              file=sys.stderr)
         return 2
+    command, given = commands[tuple(args)]
     try:
-        if args == ["save"]:
-            save()
-        else:
-            restore()
+        command(*given)
     except Exception as error:  # noqa: BLE001 - a cache problem must never fail the run
         try:
-            if args == ["save"]:
-                remove(TIMES)
-            else:
-                build_from_scratch("the build cache couldn't be used")
+            for build in given or BUILDS:
+                if command is save:
+                    remove(times_file(build))
+                else:
+                    build_from_scratch(build, "the build cache couldn't be used")
         except OSError:
             pass
-        print(f"::warning::ci_build_times.py {args[0]}: {error}")
+        print(f"::warning::ci_build_times.py {' '.join(args)}: {error}")
     return 0
 
 

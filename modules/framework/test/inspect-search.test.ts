@@ -86,7 +86,7 @@ test.each([
   ['poll', ['useCall']],
   ['stop polling', ['recipe.monitor', 'useCall']],
   ['retry', ['useSlack', 'useCall', 'useRefresh', 'useSlackChannels']],
-  ['test a module', ['testing.runModule']],
+  ['test a module', ['testing.openModule']],
   ['sample-data.json format', ['guide.testing', 'testing.sampleAnswers']],
   ['vite config', ['guide.build']],
   ['optional permission', ['guide.permissions']],
@@ -96,9 +96,17 @@ test.each([
   ['date format', ['guide.panels']],
   ['intl', ['guide.panels']],
   ['slack reader', ['recipe.slack-reader']],
+  ['checkbox', ['Segmented']],
 ])('%s is answered in the first line', (query, wanted) => {
   const ids = shown(query).map(each => each.id)
   assert.ok(wanted.includes(ids[0] ?? ''), ids.join(' '))
+})
+
+// Other things are about details and settings too, and the guide to panels has a part on the two
+// that names the recipe, so it only has to be on the first screen.
+test.each(['list with details', 'details', 'settings page'])('%s shows its recipe', query => {
+  const ids = shown(query).map(each => each.id)
+  assert.ok(ids.includes('recipe.service-watch'), ids.join(' '))
 })
 
 // Retry is a reload for whichever read failed, so it's more than the hook that hears Refresh.
@@ -111,7 +119,7 @@ test('retryFindsTheReadsThatReload', () => {
 // asks for what it says no to.
 test('aBoundaryOnlyAnswersAQuestionAboutIt', () => {
   const kinds = (query: string) => shown(query).map(each => each.kind)
-  for (const query of ['slack messages', 'slack channel', 'open panels']) {
+  for (const query of ['slack messages', 'slack channel', 'open panels', 'list my sessions']) {
     assert.ok(!kinds(query).includes('boundary'), query)
   }
   for (const [query, id] of [
@@ -119,6 +127,8 @@ test('aBoundaryOnlyAnswersAQuestionAboutIt', () => {
     ['send a slack message', 'boundary.slack-post'],
     ['read direct messages', 'boundary.slack-direct-messages'],
     ['run in the background', 'boundary.closed-panels'],
+    ['start a session', 'boundary.session-control'],
+    ['copy to clipboard', 'boundary.clipboard'],
   ] as const) {
     assert.ok(
       shown(query).some(each => each.id === id),

@@ -93,7 +93,7 @@ package enum RunPlan: Sendable, Equatable {
             return .call(
                 .takeControl, confirm: Confirm.text(.takeControl, row),
                 after: .restartChat)
-        // A session that does not work gets no confirmation.
+        // With no work to cut off there's no confirmation.
         case .stop:
             return .call(
                 .stop, confirm: Confirm.text(.stop, row), after: .closeWindow)

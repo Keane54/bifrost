@@ -1,5 +1,6 @@
 // The reasons why a session action does not run, or failed. message is the text that the user
 // reads (docs/behaviour/actions.md, "Refusals"): plain, friendly English with no code in it.
+import BifrostFoundation
 import Foundation
 
 package enum ActionRefusal: Error, Sendable, Hashable {
@@ -23,10 +24,12 @@ package enum ActionRefusal: Error, Sendable, Hashable {
     case trust(dir: String)
     // The same for the home folder, which Claude Code never trusts for good.
     case homeFolder
+    // Take control of a session in the home folder: nothing could resume it there.
+    case homeTakeControl
     // A New session needs the trust window, and that window already asks about a folder.
     case trustOpen
     // claude ended with an exit code and wrote this text, with no control characters and no
-    // hidden characters (ClaudeOutput.claudeFailure).
+    // hidden characters (ClaudeFailure).
     case claudeReported(String)
     // claude ended with an exit code and wrote no text.
     case claudeExited(code: Int32)
@@ -55,11 +58,12 @@ package enum ActionRefusal: Error, Sendable, Hashable {
     case cancelled
 
     // The row does not fit the action: an external row, a parked row, an action only for an
-    // external row, an action only for an owned row that runs, a row that is not parked, and a
-    // review session that cannot resume.
-    case external, parked, onlyExternal, onlyRunning, notParked, prResume
-    // The session works on a reply, waits on a prompt, or is not idle (Take control).
-    case working, openPrompt, notIdle
+    // external row, an action only for an owned row that runs, a row that is not parked, a parked
+    // row whose conversation runs in another row, and a review session that cannot resume.
+    case external, parked, onlyExternal, onlyRunning, notParked, runsElsewhere, prResume
+    // The session works on a reply, has a command that still runs, waits on a prompt, or is not
+    // idle (Take control).
+    case working, commandRuns, openPrompt, notIdle
     // The row has no short ID or no PID yet, or its process changed during the checks.
     case noShortId, noPid, processChanged
     // Only an --all read lists the row (ActiveListing.unconfirmed), and the check of the active
@@ -125,18 +129,20 @@ package enum ActionRefusal: Error, Sendable, Hashable {
         case .homeFolder:
             "Claude Code only trusts your home folder for one session at a time. Choose a project "
                 + "folder instead."
+        case .homeTakeControl:
+            "Claude Code can't resume a session in your home folder, so Bifrost left this one in "
+                + "its terminal."
         case .trustOpen:
             "Bifrost is already asking if you trust a folder. Answer that first, then try again."
-        case .claudeReported(let text): "Claude Code reported a problem: \(text)"
-        case .claudeExited(let code):
-            "Claude Code stopped before it finished (code \(code)). Try again in a moment."
-        case .claudeFailed: "A Claude Code command failed. Try again in a moment."
+        case .claudeReported(let text): ClaudeFailure.reported(text).message
+        case .claudeExited(let code): ClaudeFailure.exited(code: code).message
+        case .claudeFailed: ClaudeFailure.ended.message
         case .claudeNotFound:
             "Bifrost can't find Claude Code. Check that the claude command works in a terminal."
         case .startGaveNoId: "Claude Code didn't give the new session an ID. Try again in a moment."
         case .notStarted(let shortId):
-            "The session \(shortId.text) did not start in 30 seconds. Run claude logs "
-                + "\(shortId.text) to see the cause."
+            "The session isn't up after 30 seconds, but may still start. Run claude logs "
+                + "\(shortId.text) to see why."
         case .notResumed: "The session did not start again in 30 seconds."
         case .notEnded:
             "The session process did not end in 5 seconds. Bifrost did not start a copy of the "
@@ -154,8 +160,10 @@ package enum ActionRefusal: Error, Sendable, Hashable {
         case .onlyExternal: ActionReasons.onlyExternal
         case .onlyRunning: "This only works for a Bifrost session that is running."
         case .notParked: "This session isn't parked, so there's nothing to resume."
+        case .runsElsewhere: "This session is already running."
         case .prResume: ActionReasons.prResume
         case .working: "This session is working right now. Try again when it has finished."
+        case .commandRuns: ActionReasons.takeCommand
         case .openPrompt:
             "This session is waiting on a prompt. Answer it in the chat window first."
         case .notIdle: "Take control only works while the session is idle or has just finished."

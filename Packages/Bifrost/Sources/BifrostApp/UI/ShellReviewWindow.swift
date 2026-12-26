@@ -3,6 +3,7 @@
 import AppKit
 import BifrostFoundation
 import BifrostReviews
+import BifrostReviewsUI
 import BifrostSessions
 import BifrostSettings
 import BifrostWindows
@@ -17,10 +18,17 @@ extension Shell {
         let made = ReviewWindow(page: page, show: show, remembers: !isTestHome)
         made.onKey = { [weak self] in self?.reviewFront($0) }
         made.onClose = { [weak self] in
+            self?.reviewSight?.cancel()
             self?.reviewWindow = nil
             self?.reviewFront(false)
         }
         reviewWindow = made
+        let window: NSWindow = made.window
+        let covers = NotificationCenter.default.notifications(
+            named: NSWindow.didChangeOcclusionStateNotification, object: window)
+        reviewSight = Task { [weak self] in
+            for await _ in covers { self?.tellVisible() }
+        }
         return made
     }
 
@@ -90,7 +98,7 @@ extension Shell {
         }
         links.run = { [weak services] in services?.reviews?.run($0) }
         links.lastOpened = { [weak services] in services?.reviews?.watcher?.lastOpened }
-        links.opened = { [weak services] in services?.reviews?.watcher?.noteOpened($0) }
+        links.opened = { [weak services] in services?.reviews?.watcher?.noteOpened($0, at: $1) }
         links.openOnGitHub = { pr in
             Task {
                 do { try await openOnGitHub(pr) } catch { NSSound.beep() }
@@ -123,14 +131,30 @@ extension Shell {
         let files: @MainActor () -> ReviewFiles? = { [weak services] in
             services?.reviews?.store?.files
         }
-        links.head = { try await reader().head($0) }
+        links.head = { [weak services] pr in
+            let head = try await reader().head(pr)
+            // The rules of a repository follow it to another name.
+            if let id = head.repository {
+                services?.reviews?.store?.change { $0.rules.seen(pr.repo, as: id) }
+            }
+            return head
+        }
+        links.rules = { [weak services] in services?.reviews?.store?.state.rules[$0] ?? [] }
+        links.changeRules = { [weak services] change in
+            services?.reviews?.store?.change { change(&$0.rules) }
+        }
         links.talk = { try await reader().talk($0) }
         links.commitChecks = { try await reader().commitChecks($0) }
+        links.checkLog = { try await reader().log($0, job: $1) }
         // With nothing to ask, the copying says why.
         links.hasCopy = { await (try? reader())?.hasCopy($0) ?? false }
         links.copyRepository = { try await reader().copy($0) }
-        links.copyProgress = { [weak services] in services?.reviews?.repos?.progress[$0.repo] }
-        links.cancelCopy = { [weak services] in services?.reviews?.repos?.cancelClone($0.repo) }
+        links.copyProgress = { [weak services] in
+            services?.reviews?.repos?.clones.progress[$0.repo]
+        }
+        links.cancelCopy = { [weak services] in
+            services?.reviews?.repos?.clones.cancelClone($0.repo)
+        }
         links.now = { try await reader().now($0, $1) }
         links.compare = { try await reader().compare($0, $1) }
         links.compareCommit = { try await reader().reader($0).compare(from: $1.parent, to: $1.id) }
@@ -138,7 +162,7 @@ extension Shell {
         links.diff = { try await reader().reader($0).diff($1, in: $2) }
         links.diffSince = { try await reader().reader($0).diff($1, since: $2) }
         links.find = { try await reader().reader($0).find($1, in: $2) }
-        links.move = { try await reader().reader($0).move($1, to: $2) }
+        links.move = { try await reader().reader($0).move($1, of: $0, to: $2) }
         links.hasReview = { (files()?[$0].reviewed ?? LastReview.none) != LastReview.none }
         links.saved = { [weak services] in
             services?.reviews?.store?.review($0) ?? SavedReview()
@@ -154,6 +178,21 @@ extension Shell {
         // The trial build is one that only reads too. It writes to its PR, but it pushes nothing.
         let pushes = !services.readsOnly
         links.sendsFixes = pushes
+        links.askedAlready = { [weak services] pr, head in
+            services?.reviews?.rounds?.askedAlready(for: head, on: pr) ?? []
+        }
+        if pushes { links.rerunner = { [weak services] in services?.reviews?.rerunner } }
+        links.fixer = { [weak services] in
+            guard let services, pushes, services.sessions.status != .claudeNotFound,
+                let rounds = services.reviews?.rounds
+            else { return nil }
+            return CheckFixer(
+                off: { [weak rounds] in rounds?.ciAskOff($0, $1) },
+                start: { [weak rounds] in
+                    guard let rounds else { return .busy }
+                    return await rounds.askForCIFix($0, head: $1)
+                })
+        }
         links.proposals = { [weak services] in services?.reviews?.proposalsFlow(for: $0) }
         links.fix = { [weak services] pr, change, head in
             guard let rounds = services?.reviews?.rounds else { throw CancellationError() }
@@ -168,10 +207,19 @@ extension Shell {
         links.merge = { [weak services] pr in
             services?.reviews?.watcher?.mine.first { $0.id == pr }?.merge
         }
+        links.isBusy = { [weak services] in services?.reviews?.isBusy($0) ?? true }
         links.mergeShown = { try await reader().merge($1, of: $0) }
         // While nothing's pushed from here, only My PRs asks this.
         links.asksAboutPushes = { [weak services] in
             pushes && services?.reviews?.asksAboutPushes ?? false
+        }
+        // Merging is as large a step as a push, so the trial build does neither.
+        if pushes { links.merger = { [weak services] in services?.reviews?.merger } }
+        links.mergeOffer = { [weak services] pr in
+            guard let row = services?.reviews?.watcher?.mine.first(where: { $0.id == pr }),
+                case .mine(_, .readyToMerge(let offer)) = row.state
+            else { return nil }
+            return (offer, row.checksNote)
         }
         links.agent = { [weak services] pr in services.flatMap { agentFacts(pr, $0) } }
         // A build that only reads couldn't send it either, and the trial build can.
@@ -180,8 +228,7 @@ extension Shell {
             links.updater = { [weak services] in services?.reviews?.updater }
             links.ownChanges = { [weak services] in services?.reviews?.ownChanges }
         }
-        // Bifrost Inside has the sheet too, and nothing goes from it. Reopen has no link at all, as
-        // Bifrost has no such write.
+        // Bifrost Inside has the sheet too, and nothing goes from it.
         links.submission = { [weak services] pr, facts, look in
             guard let submitter = services?.reviews?.submitter, let files = files() else {
                 return nil
@@ -256,6 +303,11 @@ extension Shell {
         return .other(closable: front.styleMask.contains(.closable))
     }
 
+    // Nobody can see or reach the panels of the main window, so Close Panel leaves them alone.
+    public var panelsHidden: Bool {
+        window.window.isMiniaturized || window.window.dialogIsOpen
+    }
+
     // Runs the action in the window in front. False when that's the main window, or when the action
     // is the app's.
     public func runInFront(_ action: MenuItemModel.Action) -> Bool {
@@ -285,75 +337,14 @@ extension Shell {
     }
 }
 
-#if DEBUG
-extension Shell {
-    // Opens the review window at the pull request for the test port. nil once it's open, else why
-    // not. What it shows comes after that, in reviewWindowState.
-    public func openTestReview(_ pr: String, tab: String) -> String? {
-        guard let section = ReviewSection.allCases.first(where: { "\($0)" == tab }) else {
-            return "there's no such tab"
-        }
-        guard let key = PRKey(text: pr), services.reviews?.watcher?.queue[key] != nil else {
-            return "\(pr) isn't in the list of the review window"
-        }
-        openReviewWindow()
-        reviewWindow?.page.open(key)
-        reviewWindow?.page.section = section
-        return nil
-    }
-
-    // What the review window shows, or null when it's closed: how many pull requests each group
-    // has, and the pull request that's open with its tab, its files and its conversations.
-    // problems has what the window couldn't read, or only a part of, so it's empty when all is
-    // well. It means nothing while it's loading.
-    public var reviewWindowState: JSONValue {
-        guard let page = reviewWindow?.page else { return .null }
-        let (list, facts, files) = (page.list, page.facts, page.files)
-        let groups = PRGroup.allCases.map { group in
-            ("\(group)", JSONValue.int(list.queue.rows.count { $0.group == group }))
-        }
-        // Only Files always asks for the comparison.
-        let isLoading =
-            facts.head == nil || facts.talk == nil || files.changes == .loading
-            || page.section == .files && files.changes == .none
-        return [
-            "groups": .object(Dictionary(uniqueKeysWithValues: groups)),
-            "pr": page.pr.map { .string($0.text) } ?? .null, "tab": .string("\(page.section)"),
-            "loading": .bool(isLoading),
-            "files": files.comparison.map { .int($0.files.count) } ?? .null,
-            "conversations": facts.talk?.value.map { .int($0.threads.count) } ?? .null,
-            "problems": .array(Self.testProblems(page).map(JSONValue.string)),
-        ]
-    }
-
-    private static func testProblems(_ page: ReviewPage) -> [String] {
-        let (list, facts, files) = (page.list, page.facts, page.files)
-        var problems: [String] = []
-        func add(_ what: String, if isTrue: Bool = true, _ why: String? = nil) {
-            if isTrue { problems.append(why.map { "\(what): \($0)" } ?? what) }
-        }
-        add("list", if: list.problem != nil || list.queue.isPart, list.problem?.message)
-        switch facts.head {
-        case .unread(let why)?: add("pull request", why)
-        case .whole(let head, _)?, .part(let head, _)?:
-            let checks = head.read.checks
-            add("pull request", if: head.isPart || facts.isHeadOld)
-            add("checks", if: checks.rollup == .unread || checks.cut || !checks.onHead)
-        case nil: break
-        }
-        switch facts.talk {
-        case .unread(let why)?: add("conversations", why)
-        case .part?: add("conversations", "only a part")
-        case .whole?: add("conversations", if: facts.isTalkOld)
-        case nil: break
-        }
-        add("files", if: files.changes == .failed || files.couldntChange, files.problem)
-        add("files", if: files.whyAll != nil, files.whyAll)
-        for path in files.unloaded.union(files.comparison?.unread ?? []).sorted() {
-            add("file", path)
-        }
-        add("draft", if: page.pr.flatMap(page.links.draftTrouble) != nil)
-        return problems
+extension PullsWaiting {
+    // Those that others asked you to review, and your own whose checks failed.
+    init(_ queue: PRQueue) {
+        self.init(
+            toReview: queue.rows.count { $0.group == .forReview },
+            failedChecks: queue.rows.count { row in
+                row.group == .needsAttention
+                    && ([row.reason] + row.others).contains { $0.about == .checks && $0.isBad }
+            })
     }
 }
-#endif

@@ -44,6 +44,8 @@ package enum CheckNeed: Sendable, Equatable {
 package struct HeadCheck: Sendable, Equatable {
     // The name of the check run, or the context of the status.
     package var name: String
+    // The name of its workflow. nil for a check that isn't a job, or when GitHub didn't say.
+    package var workflow: String?
     package var outcome: CheckOutcome
     // Only for the word beside the check. It counts as passed, and nothing decides by this.
     package var passedAs: PassedAs?
@@ -59,8 +61,10 @@ package struct HeadCheck: Sendable, Equatable {
 
     package init(
         name: String, outcome: CheckOutcome, source: CheckSource, url: URL? = nil,
-        began: Date? = nil, passedAs: PassedAs? = nil, need: CheckNeed = .notKnown
+        began: Date? = nil, passedAs: PassedAs? = nil, need: CheckNeed = .notKnown,
+        workflow: String? = nil
     ) {
+        self.workflow = workflow
         self.name = name
         self.outcome = outcome
         self.source = source
@@ -68,6 +72,15 @@ package struct HeadCheck: Sendable, Equatable {
         self.began = began
         self.passedAs = passedAs
         self.need = need
+    }
+
+    // The name, with the workflow's before it when another workflow has a job of the same name
+    // among the checks. One that ran twice for the same workflow has one name.
+    package func name(among checks: [HeadCheck]) -> String {
+        guard let workflow,
+            checks.contains(where: { $0.name == name && $0.workflow != workflow })
+        else { return name }
+        return "\(workflow) / \(name)"
     }
 
     // The job ID of a job of GitHub Actions, or nil.
@@ -170,6 +183,16 @@ package struct HeadChecks: Sendable, Equatable {
         self.targetChanged = targetChanged
     }
 
+    // GitHub has more checks than it gives in one page. A list that's cut because Bifrost couldn't
+    // read a part of it is shorter.
+    package var hasTooMany: Bool { cut && checks.count >= PollQuery.mineChecksLimit }
+
+    // GitHub gives null for the checks both when there are none and when it couldn't get them, and
+    // only an error next to it tells those apart.
+    mutating func doubt() {
+        if rollup == .absent { rollup = .unread }
+    }
+
     // The checks of the head that began before the PR got the target it has now. They may have
     // tested the changes against the old one. A check with no time isn't one of them.
     package var beforeTarget: [HeadCheck] {
@@ -253,6 +276,38 @@ package struct HeadRead: Sendable, Equatable {
     }
 }
 
+// The pull request as GitHub has it now, for the review window (OpenPRReader).
+package struct PRHead: Sendable, Equatable {
+    package var read: HeadRead
+    package var merged: PRNow.Merged
+    // nil: GitHub didn't say, or said something Bifrost doesn't know.
+    package var status: MergeStatus?
+    package var decision: ReviewDecision?
+    // The branch is behind and you may update it, and whether the target has a merge queue. nil:
+    // GitHub didn't say.
+    package var canUpdate: Bool?
+    package var hasQueue: Bool?
+    // GitHub gave an error next to the answer, so what's missing in it isn't known to be missing.
+    package var isPart: Bool
+    // GitHub's number for the repository, which stays when it gets another name.
+    package var repository: Int?
+
+    package init(
+        read: HeadRead, merged: PRNow.Merged = .no, status: MergeStatus? = nil,
+        decision: ReviewDecision? = nil, canUpdate: Bool? = nil, hasQueue: Bool? = nil,
+        isPart: Bool = false, repository: Int? = nil
+    ) {
+        self.read = read
+        self.merged = merged
+        self.status = status
+        self.decision = decision
+        self.canUpdate = canUpdate
+        self.hasQueue = hasQueue
+        self.isPart = isPart
+        self.repository = repository
+    }
+}
+
 // The decoded answer of the fresh read, with what goes to the log.
 package struct HeadAnswer: Sendable, Equatable {
     package var read: HeadRead
@@ -279,13 +334,14 @@ package struct HeadAnswer: Sendable, Equatable {
             let isFork = node.pull.isCrossRepository
         else { return .failure(errors.first.map(GitHubError.refused) ?? .badAnswer) }
         var faults = WireFaults()
-        let read = HeadRead(
+        var read = HeadRead(
             state: state, author: node.pull.author?.login ?? "", isFork: isFork,
             headRef: node.pull.headRefName ?? "", head: head, baseRef: node.pull.baseRefName ?? "",
             base: node.pull.baseRefOid.flatMap(CommitID.init),
             defaultBranch: node.repository?.defaultBranchRef?.name ?? "",
             mergeable: node.pull.mergeState(&faults),
             checks: node.pull.headChecks(&faults))
+        if !errors.isEmpty { read.checks.doubt() }
         if read.base == nil { faults.add(.baseRefOid) }
         if node.pull.headRefName == nil { faults.add(.headRefName) }
         if node.pull.baseRefName == nil { faults.add(.baseRefName) }

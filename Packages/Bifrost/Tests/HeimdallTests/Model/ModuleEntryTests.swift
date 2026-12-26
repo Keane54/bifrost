@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -15,7 +16,7 @@ struct ModuleEntryTests {
     // its copy in the support folder.
     @Test func anEntryShowsItsSource() throws {
         let dev = DevModule(manifest: demo, folder: "/Users/test/code/demo", sha256: "c0de").entry
-        #expect(dev.source == "/Users/test/code/demo")
+        expectEqual(dev.source, "/Users/test/code/demo")
         #expect(dev.id == "demo" && dev.isDev)
         #expect(dev.codeSha256 == "c0de" && dev.manifestSha256 == nil)
 
@@ -23,15 +24,15 @@ struct ModuleEntryTests {
         let fromFolder = ModuleEntry(
             manifest: demo, folder: copy, codeSha256: "c0de", manifestSha256: "da7a",
             origin: .installed(.folder(path: "/Users/test/code/demo")))
-        #expect(fromFolder.source == "/Users/test/code/demo")
+        expectEqual(fromFolder.source, "/Users/test/code/demo")
         #expect(fromFolder.id == "demo" && !fromFolder.isDev)
-        #expect(fromFolder.folder == copy)
+        expectEqual(fromFolder.folder, copy)
 
         let repo = try #require(GitHubRepo.parse("example-owner/demo-module"))
         let fromGitHub = ModuleEntry(
             manifest: demo, folder: copy, codeSha256: "c0de", manifestSha256: "da7a",
             origin: .installed(.github(repo)))
-        #expect(fromGitHub.source == "github.com/example-owner/demo-module")
+        expectEqual(fromGitHub.source, "github.com/example-owner/demo-module")
         #expect(!fromGitHub.isDev)
     }
 
@@ -48,8 +49,8 @@ struct ModuleEntryTests {
         ]
         for (source, fields) in rows {
             let data = try JSONEncoder().encode(source)
-            #expect(try JSONDecoder().decode([String: String].self, from: data) == fields)
-            #expect(try JSONDecoder().decode(InstallSource.self, from: data) == source)
+            try expectEqual(JSONDecoder().decode([String: String].self, from: data), fields)
+            try expectEqual(JSONDecoder().decode(InstallSource.self, from: data), source)
         }
         let bad = [
             #"{"kind":"folder","path":"code/demo"}"#, #"{"kind":"folder"}"#,

@@ -22,6 +22,9 @@ package struct AlertTrack: Sendable, Equatable {
     // The newest prompt of a person (SessionRow.personPrompt) that a yellow box of the session
     // used. 0 when no yellow box used a prompt.
     package var promptUsed: Int
+    // The same for a turn that ended while the session's agents or commands worked on. That end
+    // shows, as it may ask something, but the prompt still has its real end to come.
+    package var promptPaused = 0
     // True when the requirement started with a quiet yellow box (a yellow box with no prompt of a
     // person before it) and had no prompt or error since. The escalation of that box gives no
     // alert.
@@ -47,12 +50,18 @@ package struct NewBox: Sendable, Equatable {
     package var name: String
     package var alert: SessionAlert
     package var state: SessionState
+    // What the session waits for, as far as that's known.
+    package var activity: SessionActivity.State?
 
-    package init(sessionId: String, name: String, alert: SessionAlert, state: SessionState) {
+    package init(
+        sessionId: String, name: String, alert: SessionAlert, state: SessionState,
+        activity: SessionActivity.State? = nil
+    ) {
         self.sessionId = sessionId
         self.name = name
         self.alert = alert
         self.state = state
+        self.activity = activity
     }
 }
 
@@ -101,7 +110,8 @@ package enum AlertRules {
                 continue
             }
             let box = NewBox(
-                sessionId: row.sessionId, name: row.name, alert: row.alert, state: row.state)
+                sessionId: row.sessionId, name: row.name, alert: row.alert, state: row.state,
+                activity: row.activity.state)
             if ownCause {
                 if !track.causeSpent {
                     track.causeSpent = true
@@ -135,9 +145,16 @@ package enum AlertRules {
     // sent the session a prompt after the prompt that the last such box used, or the row has no
     // prompt lines (Live details is off, or its mod is older), as before the prompt lines. The box
     // uses the prompts before it, also when the window has the focus or the notifications are
-    // off. A red box with its own cause uses no prompt.
+    // off. A red box with its own cause uses no prompt. A turn that ends while its agents work on
+    // tells once and leaves the prompt for the end after the last agent, so fifteen agents that
+    // report back one by one make two notifications and not fifteen. The same goes for a command
+    // in the background, which wakes the session when it ends.
     private static func prompted(_ row: SessionRow, _ track: inout AlertTrack) -> Bool {
         guard let prompt = row.personPrompt else { return true }
+        if row.activity.state == .waitingForAgents || !row.activity.background.isEmpty {
+            defer { track.promptPaused = max(track.promptPaused, prompt) }
+            return prompt > max(track.promptUsed, track.promptPaused)
+        }
         defer { track.promptUsed = max(track.promptUsed, prompt) }
         return prompt > track.promptUsed
     }
@@ -157,15 +174,20 @@ package enum AlertRules {
         return busyAt != track.busyAt
     }
 
-    // The text of the notification of one box.
+    // The text of the notification of one box. It says what the session waits for in the words of
+    // its row, and never the question itself, as anybody can read a notification.
     package static func text(_ box: NewBox) -> (title: String, body: String) {
-        if case .yellow = box.alert { return (box.name, "Claude finished its turn.") }
-        if box.state == .error { return (box.name, "The session stopped with an error.") }
-        return (box.name, "Claude needs you.")
+        if case .yellow = box.alert { return (box.name, "Finished") }
+        if box.state == .error { return (box.name, "Error") }
+        switch box.activity {
+        case .question: return (box.name, "Question")
+        case .approval: return (box.name, "Requires approval")
+        default: return (box.name, "Requires attention")
+        }
     }
 
     // The text of the one notification for more than maxNotifications new boxes.
     package static func summary(count: Int) -> (title: String, body: String) {
-        ("Bifrost", "\(count) sessions need you.")
+        ("Bifrost", "\(count) sessions require attention")
     }
 }

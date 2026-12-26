@@ -9,7 +9,7 @@ import Testing
 struct ChatTextRuleTests {
     @Test("a blank row reads white space as Character.isWhitespace", arguments: spaceCases)
     func whiteSpace(_ item: SpaceCase) {
-        #expect(ScreenRow(text: item.text, wrapped: false).isBlank == item.isSpace)
+        expectEqual(ScreenRow(text: item.text, wrapped: false).isBlank, item.isSpace)
     }
 
     @Test("the link limit counts Characters", arguments: limitUnits)

@@ -25,7 +25,7 @@ private final class ClearCore {
     let reader: SlackReader
     let core: HeimdallCore
     // The modules the hub lists, by id.
-    var listed: [String: ModuleEntry] = [:]
+    var listed: [String: ModuleEntry] = [:] { didSet { core.lists.list(Array(listed.values)) } }
     // The modules with a run going, which the hub's onClearing ends.
     var running: Set<String> = []
     // What the hub's hooks heard, in order, each with whether the module's storage folder was
@@ -62,7 +62,7 @@ private final class ClearCore {
             jobsRoot: folder.url.appending(path: "jobs/bifrost-test", directoryHint: .isDirectory),
             links: links.links, slack: SlackParts(account: account, reader: reader), clock: clock,
             log: { lines.record($0) })
-        core.listed = { [unowned self] in self.listed[$0] }
+        core.lists.developerOn = true
         core.onClearing = { [unowned self] id in
             self.heard.append(
                 "clearing \(id), folder \(self.hasFolder(id)), lines \(self.clearedLines)")
@@ -196,12 +196,12 @@ extension HeimdallCoreTests {
         let demo = rig.allowed("demo")
         try await rig.store("demo")
         await rig.switchOff("demo")
-        #expect(
-            rig.offer
-                == ClearDataAsk(
-                    module: "demo", moduleName: "Demo", source: demo.source,
-                    permission: .slackRead))
-        #expect(rig.core.desk.held == 1)
+        expectEqual(
+            rig.offer,
+            ClearDataAsk(
+                module: "demo", moduleName: "Demo", source: demo.source,
+                permission: .slackRead))
+        expectEqual(rig.core.desk.held, 1)
         #expect(rig.heard.isEmpty)
         await rig.stop()
     }
@@ -230,8 +230,8 @@ extension HeimdallCoreTests {
 
         await rig.account.onDisconnect()
         await rig.core.storageService.waitForChecks()
-        #expect(rig.core.desk.held == 2)
-        #expect(Set(rig.keepEveryOffer()) == ["demo", "notes"])
+        expectEqual(rig.core.desk.held, 2)
+        expectEqual(Set(rig.keepEveryOffer()), ["demo", "notes"])
         #expect(rig.core.desk.current == nil)
         await rig.stop()
     }
@@ -251,18 +251,18 @@ extension HeimdallCoreTests {
         let next = rig.list("demo", asks: [.notify])
         rig.core.allow(next)
         await rig.core.storageService.waitForChecks()
-        #expect(
-            rig.offer
-                == ClearDataAsk(
-                    module: "demo", moduleName: "Demo", source: next.source,
-                    permission: .slackRead))
+        expectEqual(
+            rig.offer,
+            ClearDataAsk(
+                module: "demo", moduleName: "Demo", source: next.source,
+                permission: .slackRead))
         // Its channels went with slack-read, so the picker comes up in the offer's place.
         rig.core.allow(rig.list("demo", asks: [.slackRead, .notify]))
         #expect(rig.offer == nil)
         rig.core.desk.answerPick(nil, item: try #require(rig.core.desk.current?.id))
         await rig.core.waitForClears()
         #expect(rig.core.desk.current == nil)
-        #expect(try await rig.stored("demo") == .number(1))
+        try await expectEqual(rig.stored("demo"), .number(1))
 
         rig.allowed("notes", name: "Notes")
         try await rig.store("notes")
@@ -314,14 +314,34 @@ extension HeimdallCoreTests {
         await rig.switchOff("demo")
         await rig.switchOff("demo")
         rig.core.offerClear("demo", after: .slackRead)
-        #expect(rig.core.desk.held == 1)
+        expectEqual(rig.core.desk.held, 1)
         try await rig.answer(false)
         #expect(rig.core.desk.current == nil)
         await rig.core.waitForClears()
 
         // Once the user's answered, a new loss offers again.
         await rig.switchOff("demo")
-        #expect(rig.offer?.module == "demo")
+        expectEqual(rig.offer?.module, "demo")
+        await rig.stop()
+    }
+
+    // When the module's files can't be deleted, the Event log doesn't say its data was cleared,
+    // the module still has it, and it starts again as it was.
+    @Test func aClearThatFailsDoesntSayItWorked() async throws {
+        let rig = try await ClearCore()
+        rig.allowed("demo")
+        rig.running = ["demo"]
+        try await rig.store("demo")
+        let folder = try #require(ModuleStorage.folder(for: "demo", in: rig.support))
+            .path(percentEncoded: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder)
+        await rig.switchOff("demo")
+        rig.core.desk.answerClear(true, item: try #require(rig.core.desk.current?.id))
+        await rig.core.waitForClears()
+        expectEqual(rig.clearedLines, 0)
+        expectEqual(rig.heard.last, "cleared demo ran true, folder true, lines 0")
+        try await expectEqual(rig.stored("demo"), .number(1))
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
         await rig.stop()
     }
 
@@ -335,14 +355,14 @@ extension HeimdallCoreTests {
         let turningOn = rig.core.setPermission(.slackRead, on: true, module: "demo")
         #expect(await waitUntil { rig.approval?.kind == .switchedOn })
         await rig.core.storageService.waitForChecks()
-        #expect(rig.core.desk.held == 2)
+        expectEqual(rig.core.desk.held, 2)
 
         rig.core.desk.answer(true, item: try #require(rig.core.desk.current?.id))
         await ended(turningOn)
         #expect(rig.core.desk.current == nil)
         #expect(rig.core.record("demo").grants.allowed.contains(.slackRead))
-        #expect(try await rig.stored("demo") == .number(1))
-        #expect(rig.clearedLines == 0)
+        try await expectEqual(rig.stored("demo"), .number(1))
+        expectEqual(rig.clearedLines, 0)
         #expect(rig.heard.isEmpty)
         await rig.stop()
     }
@@ -354,14 +374,14 @@ extension HeimdallCoreTests {
         rig.allowed("demo")
         try await rig.store("demo")
         await rig.switchOff("demo")
-        #expect(rig.offer?.module == "demo")
+        expectEqual(rig.offer?.module, "demo")
         let forget = rig.core.startForget("demo")
         #expect(rig.core.desk.current == nil)
         rig.core.offerClear("demo", after: .slackRead)
         #expect(rig.core.desk.current == nil)
         await ended(forget)
         #expect(rig.heard.isEmpty)
-        #expect(rig.clearedLines == 0)
+        expectEqual(rig.clearedLines, 0)
 
         rig.allowed("notes", name: "Notes")
         try await rig.store("notes")
@@ -382,7 +402,7 @@ extension HeimdallCoreTests {
         try await rig.answer(true)
         #expect(!rig.hasFolder("demo"))
         #expect(rig.lines.values.contains("demo: stored data cleared."))
-        #expect(try await rig.stored("demo") == .null)
+        try await expectEqual(rig.stored("demo"), .null)
         await rig.core.storageService.flush()
         #expect(!rig.hasFolder("demo"))
         #expect(rig.core.desk.current == nil)
@@ -400,10 +420,10 @@ extension HeimdallCoreTests {
         try await rig.answer(false)
         #expect(rig.core.desk.current == nil)
         #expect(rig.hasFolder("demo"))
-        #expect(try await rig.stored("demo") == .number(1))
-        #expect(rig.running == ["demo"])
+        try await expectEqual(rig.stored("demo"), .number(1))
+        expectEqual(rig.running, ["demo"])
         #expect(rig.heard.isEmpty)
-        #expect(rig.clearedLines == 0)
+        expectEqual(rig.clearedLines, 0)
         #expect(!rig.core.record("demo").grants.allowed.contains(.slackRead))
         await rig.stop()
     }
@@ -419,10 +439,10 @@ extension HeimdallCoreTests {
         try await rig.answer(true)
         #expect(!rig.hasFolder("demo"))
         #expect(rig.hasFolder("notes"))
-        #expect(try await rig.stored("notes") == .number(2))
-        #expect(
-            rig.lines.values.filter { $0.hasSuffix("stored data cleared.") }
-                == ["demo: stored data cleared."])
+        try await expectEqual(rig.stored("notes"), .number(2))
+        expectEqual(
+            rig.lines.values.filter { $0.hasSuffix("stored data cleared.") },
+            ["demo: stored data cleared."])
         await rig.stop()
     }
 
@@ -440,8 +460,9 @@ extension HeimdallCoreTests {
         try await rig.answer(true)
         await rig.switchOff("notes")
         try await rig.answer(true)
-        #expect(
-            rig.heard == [
+        expectEqual(
+            rig.heard,
+            [
                 "clearing demo, folder true, lines 0",
                 "cleared demo ran true, folder false, lines 1",
                 "clearing notes, folder true, lines 1",
@@ -457,7 +478,7 @@ extension HeimdallCoreTests {
         rig.allowed("demo", sampleData: true)
         try await rig.store("demo")
         await rig.switchOff("demo")
-        #expect(rig.offer?.module == "demo")
+        expectEqual(rig.offer?.module, "demo")
         await rig.stop()
     }
 
@@ -471,11 +492,11 @@ extension HeimdallCoreTests {
         try await rig.store("notes")
         await rig.account.onDisconnect()
         await rig.core.storageService.waitForChecks()
-        #expect(rig.core.desk.held == 2)
+        expectEqual(rig.core.desk.held, 2)
         rig.account.onConnect()
         #expect(rig.core.isSlackConnected)
-        #expect(rig.core.desk.held == 2)
-        #expect(Set(rig.keepEveryOffer()) == ["demo", "notes"])
+        expectEqual(rig.core.desk.held, 2)
+        expectEqual(Set(rig.keepEveryOffer()), ["demo", "notes"])
         await rig.core.waitForClears()
 
         rig.core.offerClear("demo", after: .slackRead)
@@ -495,7 +516,7 @@ extension HeimdallCoreTests {
         await rig.switchOff("notes")
         rig.listed["demo"] = nil
         rig.core.desk.answerClear(true, item: try #require(rig.core.desk.current?.id))
-        #expect(rig.offer?.module == "notes")
+        expectEqual(rig.offer?.module, "notes")
         rig.core.desk.answerClear(true, item: try #require(rig.core.desk.current?.id))
         rig.core.stopAll()
         #expect(rig.core.desk.current == nil)
@@ -504,7 +525,7 @@ extension HeimdallCoreTests {
         #expect(rig.hasFolder("demo"))
         #expect(rig.hasFolder("notes"))
         #expect(rig.heard.isEmpty)
-        #expect(rig.clearedLines == 0)
+        expectEqual(rig.clearedLines, 0)
         await rig.stop()
     }
 
@@ -521,8 +542,8 @@ extension HeimdallCoreTests {
         await ended(forget)
         await rig.core.waitForClears()
         #expect(rig.heard.isEmpty)
-        #expect(rig.clearedLines == 0)
-        #expect(rig.running == ["demo"])
+        expectEqual(rig.clearedLines, 0)
+        expectEqual(rig.running, ["demo"])
         #expect(!rig.hasFolder("demo"))
         await rig.stop()
     }

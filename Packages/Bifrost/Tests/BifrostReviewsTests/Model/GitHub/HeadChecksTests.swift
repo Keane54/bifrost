@@ -88,24 +88,24 @@ struct HeadChecksTests {
     // is ever passed.
     @Test(arguments: VerdictCase.all)
     func theVerdictOfEachAnswer(_ answer: VerdictCase) throws {
-        #expect(answer.checks.verdict == answer.verdict)
-        #expect(CIRule.need(answer.checks, for: [try #require(JobID(101))]) == answer.need)
+        expectEqual(answer.checks.verdict, answer.verdict)
+        expectEqual(CIRule.need(answer.checks, for: [try #require(JobID(101))]), answer.need)
     }
 
     // A round that doesn't know which jobs it was for never finds its failure still there.
     @Test func aFailureWithNoJobsIsNeverNeeded() throws {
         let failing = HeadChecks(
             rollup: .failing, checks: [try job("test", 101, .failed("FAILURE"))], onHead: true)
-        #expect(CIRule.need(failing, for: []) == .otherFailure)
+        expectEqual(CIRule.need(failing, for: []), .otherFailure)
     }
 
     @Test func onlySuccessReadsAsPassed() {
-        #expect(Rollup(state: "SUCCESS") == .passed)
-        for state in ["FAILURE", "ERROR"] { #expect(Rollup(state: state) == .failing) }
-        for state in ["PENDING", "EXPECTED"] { #expect(Rollup(state: state) == .running) }
-        for state in ["NEWWORD", "success", "", nil] { #expect(Rollup(state: state) == .unread) }
+        expectEqual(Rollup(state: "SUCCESS"), .passed)
+        for state in ["FAILURE", "ERROR"] { expectEqual(Rollup(state: state), .failing) }
+        for state in ["PENDING", "EXPECTED"] { expectEqual(Rollup(state: state), .running) }
+        for state in ["NEWWORD", "success", "", nil] { expectEqual(Rollup(state: state), .unread) }
         // Checks made with no combined result never pass.
-        #expect(HeadChecks(onHead: true).verdict == .unread)
+        expectEqual(HeadChecks(onHead: true).verdict, .unread)
     }
 
     @Test func theFailedJobsAreTheActionsFailuresInTheOrderOfTheirIDs() throws {
@@ -120,9 +120,9 @@ struct HeadChecksTests {
                 HeadCheck(name: "docs", outcome: .running, source: .status),
             ],
             cut: false, onHead: true)
-        #expect(checks.failedJobs.map(\.name) == ["build", "test", "setup"])
-        #expect(checks.jobKey == [10, 30, 40].compactMap(JobID.init))
+        expectEqual(checks.failedJobs.map(\.name), ["build", "test", "setup"])
+        expectEqual(checks.jobKey, [10, 30, 40].compactMap(JobID.init))
         // A failure of another app or of a status is shown only. A cancelled job is neither.
-        #expect(checks.others.map(\.name) == ["preview", "ci/legacy"])
+        expectEqual(checks.others.map(\.name), ["preview", "ci/legacy"])
     }
 }

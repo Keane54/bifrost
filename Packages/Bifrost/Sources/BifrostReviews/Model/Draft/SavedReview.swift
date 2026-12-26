@@ -7,7 +7,7 @@
 //   as a guess could lose your text or send a review twice. A field Bifrost doesn't know stays, in
 //   each run, finding, submission and operation too. A run that doesn't read stays as it is, and
 //   an operation of a kind or state it doesn't know keeps the submission open.
-// - Nothing here is ever sent by itself. Only a click in the Review panel sends a review.
+// - Nothing here is ever sent by itself. Only a click sends a review.
 import BifrostFoundation
 import Foundation
 
@@ -26,6 +26,11 @@ package struct SavedReview: Sendable, Equatable {
     // of the draft and never goes from here: the commit only gets it once you save it
     // (ReviewRounds.rewordFix).
     package var messages: [NodeID: String] = [:]
+    // What you've typed for the agent and not sent, at most one for each card.
+    package private(set) var answers: [UnsentAnswer] = []
+    // The replies of the agent's that you're rewriting and haven't saved, at most one for each
+    // card.
+    package private(set) var replies: [UnsentAnswer] = []
     // The files you've viewed, by path.
     package var viewed: [String: ViewedMark] = [:]
     // The line you left.
@@ -52,6 +57,8 @@ package struct SavedReview: Sendable, Equatable {
     // The same for notes.
     private var unreadNotes: [JSONValue] = []
     private var unreadEdits: [JSONValue] = []
+    private var unreadAnswers: [JSONValue] = []
+    private var unreadReplies: [JSONValue] = []
     // The marks of viewed files, and the line you left, that hold something this Bifrost doesn't
     // know. Each stays as it is in the file until you change it.
     private var oddViewed: [String: JSONValue] = [:]
@@ -75,6 +82,8 @@ package struct SavedReview: Sendable, Equatable {
             && unknown.values.isEmpty && runs.allSatisfy(\.isSpent)
             && notes.allSatisfy(\.isNothing) && unreadNotes.isEmpty
             && edits.allSatisfy(\.isNothing) && unreadEdits.isEmpty
+            && answers.allSatisfy(\.isNothing) && unreadAnswers.isEmpty
+            && replies.allSatisfy(\.isNothing) && unreadReplies.isEmpty
     }
 
     // A list that's all on GitHub is only a receipt.
@@ -87,11 +96,6 @@ package struct SavedReview: Sendable, Equatable {
         runs.last { $0.matches(mark) } ?? (unreadRuns.isEmpty ? ReviewRun(mark) : nil)
     }
 
-    // False when the run of the mark would send something else now, or isn't there any more.
-    package func stillMakes(_ review: SentReview, of mark: RecommendationMark) -> Bool {
-        run(of: mark).map { FindingsPlan.review($0, review.verdict) } == review
-    }
-
     // Save the run: in the place of the one with its ID, or beside the others.
     package mutating func keep(_ run: ReviewRun) {
         if let index = runs.firstIndex(where: { $0.id == run.id }) {
@@ -101,24 +105,45 @@ package struct SavedReview: Sendable, Equatable {
         }
     }
 
-    // Save the result of a round. A result that's here already keeps what you did to it.
-    package mutating func add(_ run: ReviewRun) {
-        if !runs.contains(where: { $0.id == run.id }) { runs.append(run) }
+    // Save the result of a round, with what you did to the findings that were there before. A
+    // result that's here already keeps what you did to it. rules: the IDs of the rules that the
+    // repository has now.
+    package mutating func add(_ run: ReviewRun, rules: Set<String> = []) {
+        guard !runs.contains(where: { $0.id == run.id }) else { return }
+        var run = run
+        run.findings = sorted(named(run.findings)).map { $0.ruled(by: rules) }
+        runs.append(run)
     }
 
     // The findings of the run as the agent has them now, once you've talked about them.
-    package mutating func update(_ id: String, with new: ReviewRun) {
+    package mutating func update(
+        _ id: String, with new: ReviewRun, rules: Set<String> = []
+    ) {
         guard let index = runs.firstIndex(where: { $0.id == id }) else { return }
-        runs[index] = runs[index].updated(with: new)
+        let old = runs[index]
+        var new = new
+        new.findings = named(new.findings)
+        var run = old.updated(with: new) { sorted($0, besides: id) }
+        run.findings = run.findings.map { $0.ruled(by: rules) }
+        runs[index] = run
     }
 
     // What you did to a finding, of whichever run.
     package mutating func mark(_ finding: String, _ state: SavedFinding.State) {
+        change(finding) { $0.state = state }
+    }
+
+    // It's in the draft's summary, rather than in a comment of its own.
+    package mutating func putInSummary(_ finding: String) {
+        change(finding) { $0.putInSummary() }
+    }
+
+    private mutating func change(_ finding: String, _ body: (inout SavedFinding) -> Void) {
         for run in runs.indices {
             guard let at = runs[run].findings.firstIndex(where: { $0.id == finding }) else {
                 continue
             }
-            runs[run].findings[at].state = state
+            body(&runs[run].findings[at])
         }
     }
 
@@ -133,6 +158,33 @@ package struct SavedReview: Sendable, Equatable {
         for at in runs.indices { runs[at].markInSummary(.submitted) }
     }
 
+    // What you've typed for the question. It takes the place of a text for an earlier one on that
+    // card, as nobody can answer that any more.
+    package mutating func keepAnswer(_ text: String, to question: AskedQuestion) {
+        dropAnswer(on: question.card)
+        answers.append(UnsentAnswer(question, text: text))
+    }
+
+    package mutating func dropAnswer(on card: CardID) {
+        answers.removeAll { $0.question.card == card }
+    }
+
+    // The same for a reply of the agent's in your words.
+    package mutating func keepReply(_ text: String, to question: AskedQuestion) {
+        dropReply(on: question.card)
+        replies.append(UnsentAnswer(question, text: text))
+    }
+
+    package mutating func dropReply(on card: CardID) {
+        replies.removeAll { $0.question.card == card }
+    }
+
+    // Only what was typed for one of these questions stays.
+    mutating func keepAnswers(to asked: Set<AskedQuestion>) {
+        answers.removeAll { !asked.contains($0.question) }
+        replies.removeAll { !asked.contains($0.question) }
+    }
+
     // Change the draft, with the findings that comments in it were made of. One about the whole
     // pull request is in the summary. It's a finding again when that's emptied, and in the draft
     // again when Cmd+Z brings the summary back. The agent's own summary goes the same way.
@@ -143,11 +195,21 @@ package struct SavedReview: Sendable, Equatable {
         let after = Set(draft.comments.compactMap(\.finding))
         for finding in after.subtracting(before) { mark(finding, .drafted) }
         for finding in before.subtracting(after) { mark(finding, .open) }
-        let isEmpty = draft.summary.trimmed().isEmpty
-        guard isEmpty != summary.trimmed().isEmpty else { return }
+        let (old, new) = (summary.trimmed(), draft.summary.trimmed())
+        guard old.isEmpty != new.isEmpty || Self.isReplaced(old, new) else { return }
         for at in runs.indices {
-            if isEmpty { runs[at].markInSummary(.open) } else { runs[at].draft(in: draft.summary) }
+            if !old.isEmpty { runs[at].markInSummary(.open) }
+            if !new.isEmpty { runs[at].draft(in: new) }
         }
+    }
+
+    // All of it went in one go for something else, as when you select all of it and type. The two
+    // can still have a letter in the same place.
+    private static func isReplaced(_ old: String, _ new: String) -> Bool {
+        if old == new || max(old.count, new.count) < 3 { return false }
+        let start = zip(old, new).prefix { $0 == $1 }.count
+        let end = zip(old.reversed(), new.reversed()).prefix { $0 == $1 }.count
+        return start + end < 2
     }
 
     // The texts you typed that aren't in the run the panel shows.
@@ -185,7 +247,7 @@ package struct SavedReview: Sendable, Equatable {
     // The agent's result as Bifrost up to 1.7 saved it, only in the mark of state.json.
     package mutating func addResult(of mark: RecommendationMark?) {
         guard let mark, FindingsPlan.offers(mark), let run = run(of: mark) else { return }
-        add(run)
+        if !runs.contains(where: { $0.id == run.id }) { runs.append(run) }
     }
 
     package mutating func deleteEarlier(besides shown: ReviewRun?) {
@@ -292,10 +354,14 @@ package struct SavedReview: Sendable, Equatable {
             review.draft = draft
         }
         guard let notes = Self.list(fields["notes"], PrivateNote.init),
-            let edits = Self.list(fields["edits"], CommentEdit.init)
+            let edits = Self.list(fields["edits"], CommentEdit.init),
+            let answers = Self.list(fields["answers"], UnsentAnswer.init),
+            let replies = Self.list(fields["replies"], UnsentAnswer.init)
         else { return .later }
         (review.notes, review.unreadNotes) = notes
         (review.edits, review.unreadEdits) = edits
+        (review.answers, review.unreadAnswers) = answers
+        (review.replies, review.unreadReplies) = replies
         if let messages = fields["messages"] {
             guard let items = messages.object else { return .later }
             for (fix, text) in items {
@@ -334,7 +400,7 @@ package struct SavedReview: Sendable, Equatable {
         review.goneSince = fields["goneSince"]?.time
         var known: Set = [
             "version", "pr", "draft", "messages", "place", "runs", "earlier", "submission",
-            "tried", "goneSince", "notes", "edits",
+            "tried", "goneSince", "notes", "edits", "answers", "replies",
         ]
         if typed != nil { known.insert("typed") }
         known.formUnion(["lastReview", "unreadReview"])
@@ -378,6 +444,10 @@ package struct SavedReview: Sendable, Equatable {
         if !notes.isEmpty { fields["notes"] = .array(notes) }
         let edits = unreadEdits + edits.map(\.json)
         if !edits.isEmpty { fields["edits"] = .array(edits) }
+        let answers = unreadAnswers + answers.map(\.json)
+        if !answers.isEmpty { fields["answers"] = .array(answers) }
+        let replies = unreadReplies + replies.map(\.json)
+        if !replies.isEmpty { fields["replies"] = .array(replies) }
         if !messages.isEmpty {
             fields["messages"] = .object(
                 Dictionary(uniqueKeysWithValues: messages.map { ($0.text, .string($1)) }))

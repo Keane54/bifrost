@@ -4,8 +4,9 @@
 // save or Esc, and Esc puts the saved value back. Return makes a new line.
 //
 // The field is an AppKit text view in a scroll view (SettingsTextArea), with plain text only. It
-// has its own undo manager, and a text that the field puts in (a new saved value, the revert of
-// Esc) clears it, so an undo never acts on an earlier text.
+// has its own undo manager. A new saved value clears it, so an undo never acts on an earlier text.
+// The revert of Esc is a change like any other, as it can take thousands of characters away: Undo
+// in the field brings them back.
 import AppKit
 import BifrostLook
 import SwiftUI
@@ -18,10 +19,13 @@ package struct DraftArea: View {
     let lines: Int
     // What somebody writes to be read is in the system font, and markup is in Geist Mono.
     let role: Look.Role
+    // Tells the areas of one row apart, as with the examples.
+    let key: String
+    let enabled: Bool
     let save: (String) -> TextSave
     // The text of the user that a save refused, or that saves now. nil: the field shows the saved
-    // value.
-    @State private var kept = DraftText()
+    // value. The model keeps it, as it does for a DraftField.
+    private var kept: DraftText { model.typed(row, key) }
     @State private var hasKeyboard = false
 
     // What the end of an edit does.
@@ -47,30 +51,34 @@ package struct DraftArea: View {
 
     package init(
         model: SettingsModel, row: SettingsRowID, saved: String, lines: Int,
-        role: Look.Role = .prose, save: @escaping (String) -> TextSave
+        role: Look.Role = .prose, key: String = "", enabled: Bool = true,
+        save: @escaping (String) -> TextSave
     ) {
         self.model = model
         self.row = row
         self.saved = saved
         self.lines = lines
         self.role = role
+        self.key = key
+        self.enabled = enabled
         self.save = save
     }
 
     package var body: some View {
         let style = PanelStyle(model)
         let kept = kept
+        let enabled = enabled && !model.isSaving
         SettingsTextArea(
-            shown: kept.text ?? saved, saved: saved, enabled: !model.isSaving,
+            shown: kept.text ?? saved, saved: saved, enabled: enabled,
             font: Fonts.look(role, metrics: style.metrics), onEnd: commit,
-            onRevert: { kept.clear() }, onFocus: { hasKeyboard = $0 }
+            onRevert: { model.giveUp(row, key) }, onFocus: { hasKeyboard = $0 }
         )
         .padding(.horizontal, style.points(4))
         .padding(.vertical, style.points(5))
         .frame(height: style.points(Double(lines) * SettingsLook.areaLine + 14))
         .frame(maxWidth: .infinity)
         .fieldShape(style, hasKeyboard: hasKeyboard, isWrong: kept.isRefused)
-        .opacity(model.isSaving ? SettingsLook.off : 1)
+        .opacity(enabled ? 1 : SettingsLook.off)
         .onChange(of: model.resets[row]) { kept.clear() }
     }
 
@@ -79,18 +87,19 @@ package struct DraftArea: View {
     private func commit(_ text: String) {
         switch Self.end(text, saved: saved, save: save) {
         case .nothing:
-            kept.clear()
+            model.giveUp(row, key)
         case .refused(let reason):
             kept.text = text
-            kept.isRefused = true
-            model.refuse(row, reason: reason, keepsText: true)
+            model.refuse(row, key, reason: reason)
         case .save(let change):
             kept.text = text
-            kept.isRefused = false
+            kept.refusal = nil
             let saving = model.save(row, change)
             let kept = kept
             Task {
-                if await saving.value, kept.text == text { kept.clear() }
+                let saved = await saving.value
+                guard kept.text == text else { return }
+                if saved { kept.clear() } else { model.saveFailed(row, key) }
             }
         }
     }
@@ -179,11 +188,15 @@ struct SettingsTextArea: NSViewRepresentable {
             if !reverting { parent.onEnd(view.string) }
         }
 
-        // Esc puts the saved text back and ends the edit, so nothing saves.
+        // Esc puts the saved text back and ends the edit, so nothing saves. With nothing typed
+        // it's the window's.
         func textView(_ view: NSTextView, doCommandBy selector: Selector) -> Bool {
-            guard selector == #selector(NSResponder.cancelOperation(_:)), !view.hasMarkedText()
+            guard selector == #selector(NSResponder.cancelOperation(_:)), !view.hasMarkedText(),
+                view.string != parent.saved
             else { return false }
-            (view as? AreaTextView)?.show(parent.saved)
+            view.breakUndoCoalescing()
+            let all = NSRange(location: 0, length: view.string.utf16.count)
+            view.insertText(parent.saved, replacementRange: all)
             parent.onRevert()
             reverting = true
             view.window?.makeFirstResponder(nil)
@@ -216,7 +229,7 @@ final class AreaTextView: NSTextView {
 
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] { [.string] }
 
-    // Show a text that is not a change of the user. It gives no undo, and the undo of the earlier
+    // Show a text that the user didn't ask for. It gives no undo, and the undo of the earlier
     // text goes.
     func show(_ text: String) {
         breakUndoCoalescing()

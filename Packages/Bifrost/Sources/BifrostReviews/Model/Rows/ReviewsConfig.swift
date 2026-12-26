@@ -1,6 +1,6 @@
 // The settings of Reviews in the types of the rules and the services (docs/behaviour/reviews.md,
 // "The rows"). The app makes it from the settings. The defaults are the defaults of the settings.
-import BifrostSessions
+import BifrostFoundation
 
 package struct ReviewsConfig: Sendable, Equatable {
     package var watch: Bool
@@ -10,7 +10,7 @@ package struct ReviewsConfig: Sendable, Equatable {
     package var resolveConflicts: Bool
     // "Push resolved merges automatically".
     package var pushMerges: Bool
-    // "Fix failing CI automatically".
+    // "Fix failed checks automatically".
     package var fixCI: Bool
     package var teamRequests: Bool
     package var signedCommits: Bool

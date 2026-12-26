@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import Testing
 
 @testable import Heimdall
@@ -27,7 +28,7 @@ struct IncompatibilityTests {
         let found = try #require(
             inventory().incompatibility(of: manifest(["slack": 3, "discuss": 2, "storage": 1])))
         #expect(found.id == "finder" && found.version.text == "1.5.0")
-        #expect(found.unmet.map(\.capability) == ["discuss", "slack", "storage"])
+        expectEqual(found.unmet.map(\.capability), ["discuss", "slack", "storage"])
     }
 
     // The texts never name a release or say to update, as a build only knows the releases before
@@ -35,26 +36,26 @@ struct IncompatibilityTests {
     // names a capability (user decisions, 2026-12-17). The raw id stays in the Event log.
     @Test func theTextsNameNoReleaseAndNoCapability() throws {
         let below = try #require(inventory().incompatibility(of: manifest(["slack": 3])))
-        #expect(below.text == "Incompatible with this version of Bifrost.")
-        #expect(below.updateText(keeping: "1.4.2") == "1.5.0 is incompatible. Keeping 1.4.2.")
-        #expect(below.goBackText == "Previous version incompatible with Bifrost.")
+        expectEqual(below.text, "Incompatible with this version of Bifrost.")
+        expectEqual(below.updateText(keeping: "1.4.2"), "1.5.0 is incompatible. Keeping 1.4.2.")
+        expectEqual(below.goBackText, "Previous version incompatible with Bifrost.")
         let missing = try #require(
             inventory().incompatibility(of: manifest(["slack": 3, "github": 1])))
-        #expect(missing.text == "Incompatible with this version of Bifrost.")
+        expectEqual(missing.text, "Incompatible with this version of Bifrost.")
         #expect(!missing.text.contains("github"))
-        #expect(missing.updateText(keeping: "1.4.2") == "1.5.0 is incompatible. Keeping 1.4.2.")
-        #expect(missing.goBackText == "Previous version incompatible with Bifrost.")
-        #expect(LoadRefusal.needsNewerBifrost(below).text == below.text)
-        #expect(ModuleNotice.needsNewerBifrost(below).text == below.text)
+        expectEqual(missing.updateText(keeping: "1.4.2"), "1.5.0 is incompatible. Keeping 1.4.2.")
+        expectEqual(missing.goBackText, "Previous version incompatible with Bifrost.")
+        expectEqual(LoadRefusal.needsNewerBifrost(below).text, below.text)
+        expectEqual(ModuleNotice.needsNewerBifrost(below).text, below.text)
         #expect(ModuleNotice.needsNewerBifrost(below).action == nil)
-        #expect(ModuleNotice.of(.needsNewerBifrost(below)) == .needsNewerBifrost(below))
-        #expect(
-            InstallRefusal.updateNeedsNewerBifrost(below, installed: "1.4.2").text
-                == "1.5.0 is incompatible. Keeping 1.4.2.")
-        #expect(
-            InstallRefusal.goBackNeedsNewerBifrost(below).text
-                == "Previous version incompatible with Bifrost.")
-        #expect(InstallRefusal.load(.needsNewerBifrost(below)).text == below.text)
+        expectEqual(ModuleNotice.of(.needsNewerBifrost(below)), .needsNewerBifrost(below))
+        expectEqual(
+            InstallRefusal.updateNeedsNewerBifrost(below, installed: "1.4.2").text,
+            "1.5.0 is incompatible. Keeping 1.4.2.")
+        expectEqual(
+            InstallRefusal.goBackNeedsNewerBifrost(below).text,
+            "Previous version incompatible with Bifrost.")
+        expectEqual(InstallRefusal.load(.needsNewerBifrost(below)).text, below.text)
     }
 
     // The Event log's line has the technical detail the texts leave out: every unmet requirement
@@ -63,9 +64,9 @@ struct IncompatibilityTests {
     @Test func theLogLineHasEveryUnmetRequirement() throws {
         let found = try #require(
             inventory().incompatibility(of: manifest(["slack": 3, "github": 1, "discuss": 1])))
-        #expect(
-            found.logLine
-                == "finder 1.5.0 incompatible. Requires github@1 (unavailable), slack@3 "
+        expectEqual(
+            found.logLine,
+            "finder 1.5.0 incompatible. Requires github@1 (unavailable), slack@3 "
                 + "(available: 2).")
     }
 }

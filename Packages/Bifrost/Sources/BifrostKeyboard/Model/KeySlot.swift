@@ -11,11 +11,26 @@ package enum KeyCommand: Hashable, Sendable {
     case selectRow(Int)
     case selectPrev, selectNext, focusOverview, open, sendMessage, runSlash, interrupt, rename
     case showInfo, copyId, openProject, openInTerminal, takeControl, resume, resumeAll
+    case nextAlert, showAgents, dismiss
     case setPriority(Int)
     case closePanel, stop, delete, prevStackTab, nextStackTab, nextOverviewTab, prevOverviewTab
+    case toggleDetails
     case loadLayout(Int)
     case saveLayout, eventLog, usageHud, openReviewWindow, settings, toggleFullscreen, escape
     case dictation
+}
+
+extension KeyCommand {
+    // True for the commands that go one row or tab on, which a held key keeps doing. Any other
+    // one would do its work twice, such as open a second terminal.
+    var repeats: Bool {
+        switch self {
+        case .selectPrev, .selectNext, .prevStackTab, .nextStackTab, .nextOverviewTab,
+            .prevOverviewTab:
+            true
+        default: false
+        }
+    }
 }
 
 // The three tables of the Bifrost keys, and the dictation key.
@@ -71,11 +86,26 @@ package struct KeySlot: Hashable, Sendable, CustomStringConvertible {
     // The menu shows these two as well, but the key layer has them too, so they can be any key.
     package static let openReviewWindow = KeySlot(.openReviewWindow, .mod, "Mod+P")
     package static let settings = KeySlot(.settings, .mod, "Mod+,")
+    // What needs you next, the agents of a session or what happened to it while you were away,
+    // and clearing the latter (docs/behaviour/overview.md, "Above the table").
+    package static let nextAlert = KeySlot(.nextAlert, .key, "N")
+    // The same from a chat too, and it opens the session it goes to.
+    package static let openNextAlert = KeySlot(.nextAlert, .mod, "Mod+Shift+N")
+    package static let showAgents = KeySlot(.showAgents, .key, "E")
+    package static let dismiss = KeySlot(.dismiss, .key, "D")
+    // The details of the selected session in an Overview. I alone is Show Info.
+    package static let toggleDetails = KeySlot(.toggleDetails, .key, "Shift+I")
     // Hold the key in a chat window to speak (docs/behaviour/keys.md, "The dictation hold key").
     // The chat input reads this key itself. The ID keeps the variant hold.
     package static let dictation = KeySlot(.dictation, .hold, "Space")
 
-    // The 84 slots of the three tables, in the order of the tables, then the dictation slot.
+    // The slots that came later than the rest. Whoever gave the default key of one to something
+    // else before it existed keeps it there, and the slot is Off until they pick a key for it.
+    static let late = [
+        openReviewWindow, nextAlert, openNextAlert, showAgents, dismiss, toggleDetails,
+    ]
+
+    // The slots of the three tables, in the order of the tables, then the dictation slot.
     package static let all: [KeySlot] = {
         let always =
             [KeySlot(.newSession, .mod, "Mod+N")]
@@ -84,6 +114,7 @@ package struct KeySlot: Hashable, Sendable, CustomStringConvertible {
                 KeySlot(.selectPrev, .mod, "Mod+ArrowUp"),
                 KeySlot(.selectNext, .mod, "Mod+ArrowDown"),
                 KeySlot(.focusOverview, .mod, "Mod+0"),
+                openNextAlert,
                 KeySlot(.open, .mod, "Mod+Enter"),
                 KeySlot(.sendMessage, .mod, "Mod+Shift+M"),
                 KeySlot(.runSlash, .mod, "Mod+/"),
@@ -126,11 +157,15 @@ package struct KeySlot: Hashable, Sendable, CustomStringConvertible {
                 KeySlot(.runSlash, .key, "/"),
                 KeySlot(.interrupt, .key, "X"),
                 KeySlot(.showInfo, .key, "I"),
+                toggleDetails,
                 KeySlot(.openInTerminal, .key, "J"),
                 KeySlot(.openProject, .key, "P"),
                 KeySlot(.copyId, .key, "C"),
                 KeySlot(.rename, .key, "R"),
                 KeySlot(.takeControl, .key, "T"),
+                nextAlert,
+                showAgents,
+                dismiss,
             ]
             + (1...5).map { KeySlot(.setPriority($0), .key, "\($0)") }
             + [
@@ -176,6 +211,9 @@ extension KeyCommand {
         case .takeControl: "take-control"
         case .resume: "resume"
         case .resumeAll: "resume-all"
+        case .nextAlert: "next-alert"
+        case .showAgents: "show-agents"
+        case .dismiss: "dismiss"
         case .setPriority(let priority): "set-priority.\(priority)"
         case .closePanel: "close-panel"
         case .stop: "stop"
@@ -184,6 +222,7 @@ extension KeyCommand {
         case .nextStackTab: "next-stack-tab"
         case .nextOverviewTab: "next-overview-tab"
         case .prevOverviewTab: "prev-overview-tab"
+        case .toggleDetails: "toggle-details"
         case .loadLayout(let number): "load-layout.\(number)"
         case .saveLayout: "save-layout"
         case .eventLog: "event-log"

@@ -280,7 +280,8 @@ once its <a class="g" href="#g-row">row</a> is <a class="g" href="#g-owned">owne
 short ID from Claude Code (<code>AttachRules.target</code>). The attach always runs in the folder recorded on the
 row, or in <code>/</code> if the row has none. Moving a chat around the canvas, stacking it, switching tabs,
 minimising it or tearing it out all keep the same attach, since only opening or closing the chat panel starts or
-ends one.</p>
+ends one. The exception is a chat that's been hidden for 30 minutes, which lets go of its attach until it shows
+again.</p>
 <div class="fig"><svg viewBox="0 0 980 548" role="img" aria-label="Sequence of a chat window opening">
   <g><rect class="node" x="15" y="12" width="150" height="40"/><text x="90" y="30" text-anchor="middle" class="h">ChatTerminal</text><text x="90" y="45" text-anchor="middle" class="d">one for each open chat</text>
   <rect class="node" x="225" y="12" width="150" height="40"/><text x="300" y="30" text-anchor="middle" class="h">SessionInput</text><text x="300" y="45" text-anchor="middle" class="d">the session's job queue</text>
@@ -537,7 +538,7 @@ in the same folder as the path before it.</p>
   <tr><th>Part</th><th>Files</th></tr>
   <tr><td>The registry</td><td><code>BifrostSessions/Services/RegistryService.swift</code>, <code>BifrostSessions/Model/Registry.swift</code>,
     <code>StateMachine.swift</code>, <code>Agents.swift</code>, <code>Model.swift</code></td></tr>
-  <tr><td>Finding and running the claude command</td><td><code>BifrostSessions/Services/ClaudeCLI.swift</code>, <code>BifrostApp/Services/AppServices.swift</code></td></tr>
+  <tr><td>Finding and running the claude command</td><td><code>BifrostSessions/Services/ClaudeCLI.swift</code>, <code>BifrostFoundation/Services/ClaudeRunner.swift</code>, <code>BifrostApp/Services/AppServices.swift</code></td></tr>
   <tr><td>Pseudo-terminals and sizes</td><td><code>BifrostSessions/Services/PTYManager.swift</code>, <code>PTYProcess.swift</code>,
     <code>SessionSizeReader.swift</code>, <code>SessionSizeWatcher.swift</code>, <code>BifrostChat/Services/SizeSync.swift</code></td></tr>
   <tr><td>Chat windows and the attach state</td><td><code>BifrostChat/UI/ChatTerminal.swift</code>, <code>ChatTerminals.swift</code>,

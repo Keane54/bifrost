@@ -37,6 +37,11 @@ package struct DayMarks: Sendable, Equatable, Codable {
         return String(format: "%04d-%02d-%02d", year, month, day)
     }
 
+    // The reminder was shown. A late one counts as the first.
+    mutating func show(_ reminder: Reminder) {
+        if reminder == .second { secondShown = true } else { firstShown = true }
+    }
+
     // True when each area that is on has a send, or the user skipped the day.
     package func allDone(_ areas: [WorkArea]) -> Bool {
         skipped || areas.filter(\.on).allSatisfy { sent[$0.id] != nil }

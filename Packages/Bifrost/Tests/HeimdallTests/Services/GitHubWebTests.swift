@@ -128,16 +128,16 @@ struct GitHubWebTests {
         let host = web(["\(api)/releases/latest": json(releaseJSON)])
         let release = try await host.latestRelease(repo).get()
         let version = try #require(ModuleVersion.fromTag("v1.2.0"))
-        #expect(
-            release
-                == ReleaseInfo(
-                    tag: "v1.2.0", version: version, notes: "Notes", manifest: manifestAsset,
-                    code: codeAsset))
+        expectEqual(
+            release,
+            ReleaseInfo(
+                tag: "v1.2.0", version: version, notes: "Notes", manifest: manifestAsset,
+                code: codeAsset))
         let seen = try #require(StubProtocol.seen.first)
-        #expect(StubProtocol.seen.count == 1)
-        #expect(seen.url == "\(api)/releases/latest")
-        #expect(seen.headers["Accept"] == "application/vnd.github+json")
-        #expect(seen.headers["X-GitHub-Api-Version"] == "2022-11-28")
+        expectEqual(StubProtocol.seen.count, 1)
+        expectEqual(seen.url, "\(api)/releases/latest")
+        expectEqual(seen.headers["Accept"], "application/vnd.github+json")
+        expectEqual(seen.headers["X-GitHub-Api-Version"], "2022-11-28")
         #expect(seen.headers["Authorization"] == nil)
         #expect(seen.headers["Cookie"] == nil)
     }
@@ -148,11 +148,11 @@ struct GitHubWebTests {
     @Test func repoIDReadsTheNumericID() async throws {
         let repo = try #require(demoRepo)
         let answer = json(#"{"id":1296269,"name":"demo-module","owner":{"id":42}}"#)
-        #expect(await web([api: answer]).repoID(repo) == .success(1_296_269))
+        await expectEqual(web([api: answer]).repoID(repo), .success(1_296_269))
         let seen = try #require(StubProtocol.seen.first)
-        #expect(StubProtocol.seen.map(\.url) == [api])
-        #expect(seen.headers["Accept"] == "application/vnd.github+json")
-        #expect(seen.headers["X-GitHub-Api-Version"] == "2022-11-28")
+        expectEqual(StubProtocol.seen.map(\.url), [api])
+        expectEqual(seen.headers["Accept"], "application/vnd.github+json")
+        expectEqual(seen.headers["X-GitHub-Api-Version"], "2022-11-28")
         #expect(seen.headers["Authorization"] == nil && seen.headers["Cookie"] == nil)
 
         let renamed = "https://api.github.com/repositories/1296269"
@@ -166,8 +166,8 @@ struct GitHubWebTests {
         ]
         for (label, stub, refusal) in rows {
             let host = web([api: stub, renamed: answer])
-            #expect(await host.repoID(repo) == .failure(refusal), "\(label)")
-            #expect(StubProtocol.seen.map(\.url) == [api], "\(label)")
+            await expectEqual(host.repoID(repo), .failure(refusal), "\(label)")
+            expectEqual(StubProtocol.seen.map(\.url), [api], "\(label)")
         }
     }
 
@@ -175,8 +175,8 @@ struct GitHubWebTests {
     @Test func a404WithARepoIsNoRelease() async throws {
         let repo = try #require(demoRepo)
         let host = web(["\(api)/releases/latest": json("{}", status: 404), api: json("{}")])
-        #expect(await host.latestRelease(repo) == .failure(.noRelease))
-        #expect(StubProtocol.seen.map(\.url) == ["\(api)/releases/latest", api])
+        await expectEqual(host.latestRelease(repo), .failure(.noRelease))
+        expectEqual(StubProtocol.seen.map(\.url), ["\(api)/releases/latest", api])
     }
 
     // The repo's a 404 as well, so it's private or missing, and signing in to gh might help.
@@ -185,7 +185,7 @@ struct GitHubWebTests {
         let host = web([
             "\(api)/releases/latest": json("{}", status: 404), api: json("{}", status: 404),
         ])
-        #expect(await host.latestRelease(repo) == .failure(.notFoundSignIn))
+        await expectEqual(host.latestRelease(repo), .failure(.notFoundSignIn))
     }
 
     // R14: a missing tag or file means the same as a missing repo, so gh gets its turn for those
@@ -196,22 +196,22 @@ struct GitHubWebTests {
             "\(api)/git/ref/tags/v1.2.0": json("{}", status: 404),
             "\(api)/releases/assets/12": json("{}", status: 404),
         ])
-        #expect(await host.commit(of: "v1.2.0", in: repo) == .failure(.notFoundSignIn))
-        #expect(await host.download(codeAsset, in: repo, limit: 100) == .failure(.notFoundSignIn))
+        await expectEqual(host.commit(of: "v1.2.0", in: repo), .failure(.notFoundSignIn))
+        await expectEqual(host.download(codeAsset, in: repo, limit: 100), .failure(.notFoundSignIn))
     }
 
     @Test func a403Or429IsRateLimited() async throws {
         let repo = try #require(demoRepo)
         for status in [403, 429] {
             let host = web(["\(api)/releases/latest": json("{}", status: status)])
-            #expect(await host.latestRelease(repo) == .failure(.rateLimited), "\(status)")
+            await expectEqual(host.latestRelease(repo), .failure(.rateLimited), "\(status)")
         }
     }
 
     @Test func noAnswerIsOffline() async throws {
         let repo = try #require(demoRepo)
         let host = web(["\(api)/releases/latest": .failure])
-        #expect(await host.latestRelease(repo) == .failure(.offline))
+        await expectEqual(host.latestRelease(repo), .failure(.offline))
     }
 
     // An annotated tag's ref points at the tag object, which points at the commit.
@@ -221,9 +221,10 @@ struct GitHubWebTests {
             "\(api)/git/ref/tags/v1.2.0": target("tag", tagSha),
             "\(api)/git/tags/\(tagSha)": target("commit", commitSha),
         ])
-        #expect(await host.commit(of: "v1.2.0", in: repo) == .success(commitSha))
-        #expect(
-            StubProtocol.seen.map(\.url) == [
+        await expectEqual(host.commit(of: "v1.2.0", in: repo), .success(commitSha))
+        expectEqual(
+            StubProtocol.seen.map(\.url),
+            [
                 "\(api)/git/ref/tags/v1.2.0", "\(api)/git/tags/\(tagSha)",
             ])
     }
@@ -239,9 +240,9 @@ struct GitHubWebTests {
             "\(api)/git/tags/\(tagSha)": target("tag", second),
             "\(api)/git/tags/\(second)": target("tag", third),
         ])
-        #expect(await host.commit(of: "a/..?b", in: repo) == .failure(.badAnswer))
-        #expect(StubProtocol.seen.count == 3)
-        #expect(StubProtocol.seen.last?.url == "\(api)/git/tags/\(second)")
+        await expectEqual(host.commit(of: "a/..?b", in: repo), .failure(.badAnswer))
+        expectEqual(StubProtocol.seen.count, 3)
+        expectEqual(StubProtocol.seen.last?.url, "\(api)/git/tags/\(second)")
     }
 
     @Test func aDownloadFollowsARedirectToGitHubsFiles() async throws {
@@ -250,10 +251,10 @@ struct GitHubWebTests {
             "\(api)/releases/assets/12": .redirect(to: fileURL),
             fileURL: .answer(status: 200, body: codeBytes),
         ])
-        #expect(await host.download(codeAsset, in: repo, limit: 100) == .success(codeBytes))
-        #expect(StubProtocol.seen.map(\.url) == ["\(api)/releases/assets/12", fileURL])
+        await expectEqual(host.download(codeAsset, in: repo, limit: 100), .success(codeBytes))
+        expectEqual(StubProtocol.seen.map(\.url), ["\(api)/releases/assets/12", fileURL])
         let first = try #require(StubProtocol.seen.first)
-        #expect(first.headers["Accept"] == "application/octet-stream")
+        expectEqual(first.headers["Accept"], "application/octet-stream")
         #expect(StubProtocol.seen.allSatisfy { $0.headers["Authorization"] == nil })
     }
 
@@ -264,8 +265,8 @@ struct GitHubWebTests {
             "\(api)/releases/assets/12": .redirect(to: elsewhere),
             elsewhere: .answer(status: 200, body: codeBytes),
         ])
-        #expect(await host.download(codeAsset, in: repo, limit: 100) == .failure(.badAnswer))
-        #expect(StubProtocol.seen.map(\.url) == ["\(api)/releases/assets/12"])
+        await expectEqual(host.download(codeAsset, in: repo, limit: 100), .failure(.badAnswer))
+        expectEqual(StubProtocol.seen.map(\.url), ["\(api)/releases/assets/12"])
     }
 
     // A JSON read never follows a redirect, so a 302 on the latest release is a bad answer and
@@ -277,8 +278,8 @@ struct GitHubWebTests {
             "\(api)/releases/latest": .redirect(to: target),
             target: json(releaseJSON),
         ])
-        #expect(await host.latestRelease(repo) == .failure(.badAnswer))
-        #expect(StubProtocol.seen.map(\.url) == ["\(api)/releases/latest"])
+        await expectEqual(host.latestRelease(repo), .failure(.badAnswer))
+        expectEqual(StubProtocol.seen.map(\.url), ["\(api)/releases/latest"])
     }
 
     // The cap is on the bytes that came: the asset says it's 4 bytes, but more than the limit
@@ -289,32 +290,32 @@ struct GitHubWebTests {
             id: 12, name: "module.js", size: 4, sha256: ModuleCode.sha256(of: codeBytes))
         let host = web(["\(api)/releases/assets/12": .answer(status: 200, body: codeBytes)])
         let result = await host.download(claimed, in: repo, limit: codeBytes.count - 1)
-        #expect(result == .failure(.tooLarge))
+        expectEqual(result, .failure(.tooLarge))
     }
 
     // 1C M6: a download gets fileTimeout, two minutes, as a big module.js on a slow link can
     // take longer than the 30 s a JSON answer gets.
     @Test func aFileReadGetsTheLongerLimit() async throws {
         let repo = try #require(demoRepo)
-        #expect(InstallLimits.standard.fileTimeout == .seconds(120))
+        expectEqual(InstallLimits.standard.fileTimeout, .seconds(120))
         let host = web(["\(api)/releases/assets/12": .answer(status: 200, body: codeBytes)])
-        #expect(await host.download(codeAsset, in: repo, limit: 100) == .success(codeBytes))
-        #expect(StubProtocol.seen.map(\.timeout) == [120])
+        await expectEqual(host.download(codeAsset, in: repo, limit: 100), .success(codeBytes))
+        expectEqual(StubProtocol.seen.map(\.timeout), [120])
     }
 
     // The latest release, a tag's ref and the repo's id are JSON, so each keeps requestTimeout.
     @Test func aJSONReadKeepsTheShortOne() async throws {
         let repo = try #require(demoRepo)
-        #expect(InstallLimits.standard.requestTimeout == .seconds(30))
+        expectEqual(InstallLimits.standard.requestTimeout, .seconds(30))
         let host = web([
             "\(api)/releases/latest": json(releaseJSON),
             "\(api)/git/ref/tags/v1.2.0": target("commit", commitSha),
             api: json(#"{"id":1296269}"#),
         ])
-        #expect(try await host.latestRelease(repo).get().tag == "v1.2.0")
-        #expect(await host.commit(of: "v1.2.0", in: repo) == .success(commitSha))
-        #expect(await host.repoID(repo) == .success(1_296_269))
-        #expect(StubProtocol.seen.map(\.timeout) == [30, 30, 30])
+        try await expectEqual(host.latestRelease(repo).get().tag, "v1.2.0")
+        await expectEqual(host.commit(of: "v1.2.0", in: repo), .success(commitSha))
+        await expectEqual(host.repoID(repo), .success(1_296_269))
+        expectEqual(StubProtocol.seen.map(\.timeout), [30, 30, 30])
     }
 
     // Bytes that don't hash to the release's digest never leave the code host.
@@ -322,6 +323,6 @@ struct GitHubWebTests {
         let repo = try #require(demoRepo)
         let host = web(["\(api)/releases/assets/12": .answer(status: 200, body: manifestBytes)])
         let result = await host.download(codeAsset, in: repo, limit: 100)
-        #expect(result == .failure(.checksumMismatch))
+        expectEqual(result, .failure(.checksumMismatch))
     }
 }

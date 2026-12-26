@@ -1102,6 +1102,15 @@ const badCases: BadCase[] = [
     message: 'needs to be a day written as yyyy-mm-dd',
   },
   {
+    name: "a permission approved on a day that isn't one",
+    change: files => {
+      slack(files).permissions['slack-read'].approved = '2026-02-30'
+    },
+    file: 'capabilities/slack.json',
+    path: 'permissions["slack-read"].approved',
+    message: 'needs to be a day written as yyyy-mm-dd',
+  },
+  {
     name: 'a call with no permission in a spec with two',
     change: files => {
       delete notes(files).calls['notes.list'].permission

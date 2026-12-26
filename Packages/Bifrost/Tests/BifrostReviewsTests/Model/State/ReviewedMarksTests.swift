@@ -74,26 +74,26 @@ struct ReviewedMarksTests {
         let answer = try fixture()
         var state = ReviewsState()
         state.recordReviewed(answer, now: now)
-        #expect(state.reviewedFrom == now)
+        expectEqual(state.reviewedFrom, now)
         // 307 and 308 closed before the first run. 306 is also in For review, which the rows
         // sort out.
-        #expect(numbers(state.reviewed) == [301, 302, 303, 304, 305, 306])
+        expectEqual(numbers(state.reviewed), [301, 302, 303, 304, 305, 306])
         #expect(state.cleared.isEmpty)
         let first = ReviewedMark(
             title: "Add a retry to the upload", author: "author-b", verdict: .approve,
             reviewedAt: try time("2026-12-01T10:00:00Z"),
             updatedAt: try time("2026-12-06T08:00:00Z"), since: .count(2))
-        #expect(try state.reviewed[key(301)] == first)
-        #expect(try state.reviewed[key(306)]?.verdict == .requestChanges)
-        #expect(try state.reviewed[key(304)]?.verdict == .approve)
-        #expect(try state.reviewed[key(303)]?.verdict == .comment)
-        #expect(try state.reviewed[key(305)]?.since == .count(1))
-        #expect(try state.reviewed[key(302)]?.since == .unknown)
+        try expectEqual(state.reviewed[key(301)], first)
+        try expectEqual(state.reviewed[key(306)]?.verdict, .requestChanges)
+        try expectEqual(state.reviewed[key(304)]?.verdict, .approve)
+        try expectEqual(state.reviewed[key(303)]?.verdict, .comment)
+        try expectEqual(state.reviewed[key(305)]?.since, .count(1))
+        try expectEqual(state.reviewed[key(302)]?.since, .unknown)
 
         // A later poll doesn't move the first run.
         let before = state
         state.recordReviewed(answer, now: later(1))
-        #expect(state == before)
+        expectEqual(state, before)
     }
 
     @Test func aPRThatClosesAfterTheFirstRunGetsItsClosure() throws {
@@ -112,9 +112,9 @@ struct ReviewedMarksTests {
         state.recordReviewed(answer, now: now)
         let mark = try #require(state.reviewed[key(308)])
         #expect(try mark.closure == .closed && mark.closedAt == time("2026-12-06T10:00:00Z"))
-        #expect(try mark.updatedAt == time("2026-12-06T10:00:00Z"))
+        try expectEqual(mark.updatedAt, time("2026-12-06T10:00:00Z"))
         #expect(mark.verdict == .comment && mark.since == .count(1))
-        #expect(state.reviewedFrom == firstRun)
+        expectEqual(state.reviewedFrom, firstRun)
         // 307 merged before the first run, so it never shows.
         #expect(try state.reviewed[key(307)] == nil)
 
@@ -123,8 +123,8 @@ struct ReviewedMarksTests {
         var unseen = ReviewsState()
         unseen.recordReviewed(noPRs(), now: firstRun)
         unseen.recordReviewed(PollAnswer(viewer: R.viewer, closed: answer.closed), now: now)
-        #expect(numbers(unseen.reviewed) == [308])
-        #expect(try unseen.reviewed[key(308)]?.closure == .closed)
+        expectEqual(numbers(unseen.reviewed), [308])
+        try expectEqual(unseen.reviewed[key(308)]?.closure, .closed)
     }
 
     @Test func aPRClosedBeforeTheFirstRunNeverShows() throws {
@@ -143,7 +143,7 @@ struct ReviewedMarksTests {
         timeless.closedAt = nil
         timeless.updatedAt = later(2)
         state.recordReviewed(PollAnswer(viewer: R.viewer, closed: [timeless]), now: later(3))
-        #expect(try state.reviewed[key(307)]?.closure == .merged)
+        try expectEqual(state.reviewed[key(307)]?.closure, .merged)
     }
 
     @Test func aReopenedPRLosesItsClosure() throws {
@@ -153,7 +153,7 @@ struct ReviewedMarksTests {
         var state = ReviewsState()
         state.recordReviewed(noPRs(), now: now)
         state.recordReviewed(PollAnswer(viewer: R.viewer, closed: [closed]), now: later(1))
-        #expect(try state.reviewed[key(308)]?.closure == .closed)
+        try expectEqual(state.reviewed[key(308)]?.closure, .closed)
 
         var reopened = closed
         reopened.closure = nil
@@ -172,7 +172,7 @@ struct ReviewedMarksTests {
         missing.faults = [.reviewed]
         var state = ReviewsState()
         state.recordReviewed(missing, now: now)
-        #expect(state == ReviewsState())
+        expectEqual(state, ReviewsState())
 
         // With marks, nothing changes either, not even from the closed search.
         state.recordReviewed(answer, now: now)
@@ -183,7 +183,7 @@ struct ReviewedMarksTests {
         newer.yours?.at = later(1)
         missing.closed = [newer]
         state.recordReviewed(missing, now: later(2))
-        #expect(state == before)
+        expectEqual(state, before)
         // A missing closed search alone still lets the reviewed one count.
         var noClosed = answer
         noClosed.closed = []
@@ -202,10 +202,10 @@ struct ReviewedMarksTests {
             viewer: R.viewer, reviewed: [pr(answer.reviewed, 301)], closed: [],
             reviewedCut: true, closedCut: true)
         state.recordReviewed(cut, now: later(1))
-        #expect(state == before)
+        expectEqual(state, before)
         // A whole answer that lists none of them drops none either.
         state.recordReviewed(noPRs(), now: later(2))
-        #expect(state == before)
+        expectEqual(state, before)
     }
 
     @Test func aPRWithNoReviewOfYoursOnlyRefreshesItsMark() throws {
@@ -224,10 +224,10 @@ struct ReviewedMarksTests {
         let lacking = PollAnswer(viewer: R.viewer, reviewed: [busy, unknown])
         state.recordReviewed(lacking, now: later(1))
         let mark = try #require(state.reviewed[key(301)])
-        #expect(mark.title == "Add a retry to the upload, with backoff")
-        #expect(mark.updatedAt == later(1))
+        expectEqual(mark.title, "Add a retry to the upload, with backoff")
+        expectEqual(mark.updatedAt, later(1))
         #expect(mark.verdict == .approve && mark.since == .count(2))
-        #expect(try mark.reviewedAt == time("2026-12-01T10:00:00Z"))
+        try expectEqual(mark.reviewedAt, time("2026-12-01T10:00:00Z"))
         // A PR with no review of yours and no mark makes none.
         #expect(try state.reviewed[key(399)] == nil)
     }
@@ -238,7 +238,7 @@ struct ReviewedMarksTests {
         state.recordReviewed(answer, now: now)
         try state.clearReviewed([key(301), key(399)], now: later(1))
         #expect(try state.reviewed[key(301)] == nil && state.reviewed.count == 5)
-        #expect(try state.cleared == [key(301): later(1)])
+        try expectEqual(state.cleared, [key(301): later(1)])
 
         // New commits, a merge or the same review again don't bring it back.
         var pushed = try pr(answer.reviewed, 301)
@@ -267,7 +267,7 @@ struct ReviewedMarksTests {
 
         // The clear keeps the review's time when this computer's clock is behind GitHub's.
         try state.clearReviewed([key(301)], now: later(3))
-        #expect(try state.cleared[key(301)] == later(4))
+        try expectEqual(state.cleared[key(301)], later(4))
     }
 
     @Test func aReviewGivenHereMakesAMarkAtOnce() throws {
@@ -280,15 +280,15 @@ struct ReviewedMarksTests {
         let made = ReviewedMark(
             title: "Add a dark theme", author: "author-c", verdict: .requestChanges,
             reviewedAt: now, updatedAt: try time("2026-12-07T11:00:00Z"))
-        #expect(state.reviewed == [pull.key: made])
+        expectEqual(state.reviewed, [pull.key: made])
         #expect(state.cleared.isEmpty && state.reviewedFrom == nil)
 
         // A second review replaces the mark, and a review is of the head, so nothing's new since.
         state.reviewed[pull.key]?.since = .count(3)
         state.noteReview(pull, ConfirmedReview(.approve, head: R.head), now: later(1))
-        #expect(state.reviewed[pull.key]?.verdict == .approve)
-        #expect(state.reviewed[pull.key]?.reviewedAt == later(1))
-        #expect(state.reviewed[pull.key]?.since == CommitsSince.none)
+        expectEqual(state.reviewed[pull.key]?.verdict, .approve)
+        expectEqual(state.reviewed[pull.key]?.reviewedAt, later(1))
+        expectEqual(state.reviewed[pull.key]?.since, CommitsSince.none)
     }
 
     // R9 (b): a poll that started before the review given here still shows the older comment,
@@ -308,9 +308,9 @@ struct ReviewedMarksTests {
         state.recordReviewed(PollAnswer(viewer: R.viewer, reviewed: [stale]), now: later(1.1))
         let kept = try #require(state.reviewed[key(303)])
         #expect(kept.verdict == .approve && kept.reviewedAt == later(1))
-        #expect(kept.since == CommitsSince.none)
-        #expect(kept.title == "Tidy the log lines and the levels")
-        #expect(kept.updatedAt == later(0.5))
+        expectEqual(kept.since, CommitsSince.none)
+        expectEqual(kept.title, "Tidy the log lines and the levels")
+        expectEqual(kept.updatedAt, later(0.5))
 
         var caughtUp = stale
         caughtUp.yours = YourReview(verdict: .approve, at: later(0.999), commit: R.head)
@@ -319,7 +319,7 @@ struct ReviewedMarksTests {
         state.recordReviewed(PollAnswer(viewer: R.viewer, reviewed: [caughtUp]), now: later(3))
         let counted = try #require(state.reviewed[key(303)])
         #expect(counted.verdict == .approve && counted.reviewedAt == later(0.999))
-        #expect(counted.since == .count(2))
+        expectEqual(counted.since, .count(2))
     }
 
     // A comment given here keeps your earlier approval or change request, which the For review PR
@@ -341,11 +341,11 @@ struct ReviewedMarksTests {
             let pull = try R.pull(
                 "owner-a/repo-d#309", viewerReviews: earlier.map { [opinion($0)] } ?? [])
             state.noteReview(pull, comment, now: now)
-            #expect(state.reviewed[pull.key]?.verdict == verdict)
+            expectEqual(state.reviewed[pull.key]?.verdict, verdict)
         }
         let approved = try R.pull("owner-a/repo-d#309", viewerReviews: [opinion(.approved)])
         state.noteReview(approved, ConfirmedReview(.requestChanges, head: R.head), now: now)
-        #expect(state.reviewed[approved.key]?.verdict == .requestChanges)
+        expectEqual(state.reviewed[approved.key]?.verdict, .requestChanges)
 
         state.noteReview(approved, comment, now: later(1))
         let listed = ReviewedPR(
@@ -356,7 +356,7 @@ struct ReviewedMarksTests {
         state.recordReviewed(PollAnswer(viewer: R.viewer, reviewed: [listed]), now: later(2))
         let mark = try #require(state.reviewed[approved.key])
         #expect(mark.verdict == .approve && mark.reviewedAt == later(0.999))
-        #expect(mark.since == .count(1))
+        expectEqual(mark.since, .count(1))
     }
 
     // A clear right after a review given here keeps the later of now and the review's time, as
@@ -379,15 +379,15 @@ struct ReviewedMarksTests {
             closure: nil, closedAt: nil,
             yours: YourReview(verdict: .approve, at: github, commit: R.head), since: .none)
         state.recordReviewed(PollAnswer(viewer: R.viewer, reviewed: [listed]), now: seconds(1, 2))
-        #expect(state.reviewed[pull.key]?.reviewedAt == github)
+        expectEqual(state.reviewed[pull.key]?.reviewedAt, github)
         state.clearReviewed([pull.key], now: seconds(1, 3))
-        #expect(state.cleared[pull.key] == github)
+        expectEqual(state.cleared[pull.key], github)
         state.recordReviewed(PollAnswer(viewer: R.viewer, reviewed: [listed]), now: seconds(1, 4))
         #expect(state.reviewed[pull.key] == nil)
 
         state.noteReview(pull, approval, now: later(2))
         state.clearReviewed([pull.key], now: seconds(2, 3))
-        #expect(state.cleared[pull.key] == seconds(2, 3))
+        expectEqual(state.cleared[pull.key], seconds(2, 3))
         var same = listed
         same.yours?.at = seconds(2, 3)
         state.recordReviewed(PollAnswer(viewer: R.viewer, reviewed: [same]), now: seconds(2, 4))
@@ -400,7 +400,7 @@ struct ReviewedMarksTests {
         var state = ReviewsState()
         state.reviewedFrom = now
         let fields = try saved(state)
-        #expect(fields["reviewedFrom"] == .int(milliseconds(now)))
+        expectEqual(fields["reviewedFrom"], .int(milliseconds(now)))
         #expect(fields["reviewed"] == nil && fields["cleared"] == nil)
         let read = try stored(JSONFile.encode(state))
         #expect(read.dropped == [] && read.state == state)
@@ -431,8 +431,8 @@ struct ReviewedMarksTests {
         #expect(read.dropped == [] && read.state == state)
 
         let fields = try saved(state)
-        #expect(fields["reviewedFrom"] == .int(milliseconds(now)))
-        #expect(fields["cleared"] == ["owner-a/repo-d#308": .int(milliseconds(later(1)))])
+        expectEqual(fields["reviewedFrom"], .int(milliseconds(now)))
+        expectEqual(fields["cleared"], ["owner-a/repo-d#308": .int(milliseconds(later(1)))])
         let reviewed = try #require(fields["reviewed"]?.object)
         let mergedAt = JSONValue.int(milliseconds(try time("2026-12-05T16:00:00Z")))
         let expected: JSONValue = [
@@ -440,28 +440,28 @@ struct ReviewedMarksTests {
             "reviewedAt": .int(milliseconds(try time("2026-12-05T15:00:00Z"))),
             "updatedAt": mergedAt, "closure": "merged", "closedAt": mergedAt,
         ]
-        #expect(reviewed["owner-a/repo-d#307"] == expected)
-        #expect(reviewed["owner-a/repo-d#301"]?.object?["verdict"] == "COMMENTED")
-        #expect(reviewed["owner-a/repo-d#301"]?.object?["newCommits"] == 2)
+        expectEqual(reviewed["owner-a/repo-d#307"], expected)
+        expectEqual(reviewed["owner-a/repo-d#301"]?.object?["verdict"], "COMMENTED")
+        expectEqual(reviewed["owner-a/repo-d#301"]?.object?["newCommits"], 2)
         #expect(reviewed["owner-a/repo-d#301"]?.object?["closure"] == nil)
-        #expect(reviewed["owner-a/repo-d#302"]?.object?["verdict"] == "CHANGES_REQUESTED")
-        #expect(reviewed["owner-a/repo-d#302"]?.object?["newCommits"] == -1)
+        expectEqual(reviewed["owner-a/repo-d#302"]?.object?["verdict"], "CHANGES_REQUESTED")
+        expectEqual(reviewed["owner-a/repo-d#302"]?.object?["newCommits"], -1)
         #expect(reviewed["owner-a/repo-d#307"]?.object?["newCommits"] == nil)
 
         // An empty state, and the file of an older app, write none of the three keys.
         let new: Set<String> = ["reviewedFrom", "reviewed", "cleared"]
         #expect(try saved(ReviewsState()).keys.filter(new.contains).isEmpty)
         let old = try stored(FixtureFiles.data("state-first-release"))
-        #expect(old.dropped == [])
+        expectEqual(old.dropped, [])
         #expect(try saved(old.state).keys.filter(new.contains).isEmpty)
 
         // The fold names of the panel map back to their verdicts, as the state names do.
         for verdict in [ReviewVerdict.approve, .comment, .requestChanges] {
-            #expect(ReviewVerdict(foldName: verdict.foldName) == verdict)
-            #expect(ReviewVerdict(stateName: verdict.stateName) == verdict)
+            expectEqual(ReviewVerdict(foldName: verdict.foldName), verdict)
+            expectEqual(ReviewVerdict(stateName: verdict.stateName), verdict)
         }
         let order: [ReviewVerdict] = [.requestChanges, .comment, .approve]
-        #expect(order.map(\.foldName) == ["requestChanges", "comment", "approve"])
+        expectEqual(order.map(\.foldName), ["requestChanges", "comment", "approve"])
         #expect(ReviewVerdict(foldName: "APPROVED") == nil)
         #expect(ReviewVerdict(stateName: "DISMISSED") == nil)
     }
@@ -472,12 +472,12 @@ struct ReviewedMarksTests {
         var state = ReviewsState()
         let dismissed = try pr(try fixture().reviewed, 305)
         state.recordReviewed(PollAnswer(viewer: R.viewer, reviewed: [dismissed]), now: later(1))
-        #expect(try state.reviewed[key(305)]?.isDismissed == true)
+        try expectEqual(state.reviewed[key(305)]?.isDismissed, true)
         let fields = try #require(try saved(state)["reviewed"]?.object)
         let mark = try #require(fields["owner-a/repo-d#305"])
         #expect(mark.object?["verdict"] == "COMMENTED" && mark.object?["dismissed"] == true)
         var dropped = DroppedFields()
-        #expect(try ReviewedMark(stored: mark, dropped: &dropped) == state.reviewed[key(305)])
+        try expectEqual(ReviewedMark(stored: mark, dropped: &dropped), state.reviewed[key(305)])
         var again = dismissed
         again.yours = YourReview(verdict: .approve, at: later(1), commit: R.head)
         state.recordReviewed(PollAnswer(viewer: R.viewer, reviewed: [again]), now: later(2))
@@ -514,10 +514,10 @@ struct ReviewedMarksTests {
             "hidden": ["owner-a/repo-d#312": 1_764_300_000_000],
         ])
         let read = try stored(data)
-        #expect(read.dropped == ["cleared", "reviewed"])
-        #expect(numbers(read.state.reviewed) == [301])
-        #expect(try read.state.reviewed[key(301)]?.since == .count(2))
-        #expect(numbers(read.state.cleared) == [310])
+        expectEqual(read.dropped, ["cleared", "reviewed"])
+        expectEqual(numbers(read.state.reviewed), [301])
+        try expectEqual(read.state.reviewed[key(301)]?.since, .count(2))
+        expectEqual(numbers(read.state.cleared), [310])
         #expect(read.state.reviewedFrom != nil && read.state.hidden.count == 1)
 
         // Null reads as no value, and a time that isn't one drops only the first run.
@@ -526,10 +526,10 @@ struct ReviewedMarksTests {
                 "reviewedFrom": "soon",
                 "reviewed": ["owner-a/repo-d#301": with("closure", NSNull())],
             ]))
-        #expect(odd.dropped == ["reviewedFrom"])
+        expectEqual(odd.dropped, ["reviewedFrom"])
         #expect(odd.state.reviewedFrom == nil && odd.state.reviewed.count == 1)
         let wrong = try stored(file(["reviewed": [good], "cleared": 5]))
-        #expect(wrong.dropped == ["cleared", "reviewed"])
+        expectEqual(wrong.dropped, ["cleared", "reviewed"])
         #expect(wrong.state.reviewed.isEmpty && wrong.state.cleared.isEmpty)
     }
 
@@ -543,7 +543,7 @@ struct ReviewedMarksTests {
             clears["owner-a/repo-f#\(index + 1)"] = milliseconds(at(index))
         }
         let read = try stored(file(["reviewed": marks, "cleared": clears]))
-        #expect(read.dropped == [])
+        expectEqual(read.dropped, [])
         #expect(read.state.reviewed.count == 1_000 && read.state.cleared.count == 1_000)
         // The oldest of each goes.
         #expect(try read.state.reviewed[R.key("owner-a/repo-e#1")] == nil)

@@ -1,3 +1,4 @@
+import BifrostTestSupport
 import ServiceManagement
 import Testing
 
@@ -34,27 +35,28 @@ struct LoginItemTests {
     @Test func theStatusAfterAFailedChangeGivesTheReason() {
         let deniedByUser = Int(kSMErrorLaunchDeniedByUser)
         let badSignature = Int(kSMErrorInvalidSignature)
-        #expect(LoginItemError(status: .requiresApproval, code: badSignature) == .needsApproval)
-        #expect(LoginItemError(status: .notFound, code: badSignature) == .notFound)
-        #expect(LoginItemError(status: .notRegistered, code: deniedByUser) == .needsApproval)
-        #expect(
-            LoginItemError(status: .notRegistered, code: badSignature)
-                == .failed(code: badSignature))
-        #expect(LoginItemError(status: .enabled, code: badSignature) == .failed(code: badSignature))
+        expectEqual(LoginItemError(status: .requiresApproval, code: badSignature), .needsApproval)
+        expectEqual(LoginItemError(status: .notFound, code: badSignature), .notFound)
+        expectEqual(LoginItemError(status: .notRegistered, code: deniedByUser), .needsApproval)
+        expectEqual(
+            LoginItemError(status: .notRegistered, code: badSignature),
+            .failed(code: badSignature))
+        expectEqual(
+            LoginItemError(status: .enabled, code: badSignature), .failed(code: badSignature))
     }
 
     @Test func eachReasonHasAFriendlyText() {
-        #expect(
-            LoginItemError.needsApproval.message
-                == "To open Bifrost at login, allow it in System Settings > General > "
+        expectEqual(
+            LoginItemError.needsApproval.message,
+            "To open Bifrost at login, allow it in System Settings > General > "
                 + "Login Items & Extensions.")
-        #expect(
-            LoginItemError.notFound.message
-                == "macOS can't find this copy of Bifrost, so it can't open it at login. Move "
+        expectEqual(
+            LoginItemError.notFound.message,
+            "macOS can't find this copy of Bifrost, so it can't open it at login. Move "
                 + "Bifrost to your Applications folder, open it from there, and try again.")
-        #expect(
-            LoginItemError.failed(code: 3).message
-                == "Bifrost couldn't change its login item. Try again, or set it in System "
+        expectEqual(
+            LoginItemError.failed(code: 3).message,
+            "Bifrost couldn't change its login item. Try again, or set it in System "
                 + "Settings > General > Login Items & Extensions.")
     }
 }

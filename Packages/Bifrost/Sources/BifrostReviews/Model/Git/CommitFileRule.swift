@@ -60,6 +60,16 @@ package enum CommitFileRefusal: Error, Sendable, Equatable {
     }
 }
 
+// Why Bifrost made no fix commit.
+package enum FixCommitFailure: Error, Sendable, Equatable {
+    // A listed path breaks a rule of a fix commit.
+    case refused(CommitFileRefusal)
+    // A git command failed. The text is for the log.
+    case git(String)
+    // The commit holds an edit of a person, and git could not move it back to changes.
+    case uncommitFailed
+}
+
 package enum CommitFileRule {
     // The largest file of a fix commit, and the largest sum of the files of a signed commit.
     package static let maxFileBytes = 1_048_576, maxSignedBytes = 4 * 1_048_576

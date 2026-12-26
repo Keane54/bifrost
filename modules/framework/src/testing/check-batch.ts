@@ -10,6 +10,8 @@
 // so a refused batch gives one line, saying what's wrong in plain words, and leaves the tree as it
 // was.
 
+import { Buffer } from 'node:buffer'
+
 import type { BlockRule, BlockType, PropRule } from '../blocks/schema.ts'
 import { blocks, icons, maxWireID } from '../blocks/schema.ts'
 import { isHostName } from '../build/manifest.ts'
@@ -20,7 +22,7 @@ import { catalogue } from '../client/generated/catalogue.ts'
 import { limits as ownLimits } from '../client/generated/index.ts'
 import { isHidden } from '../text.ts'
 import { discussCards, slackIDs } from './call-args.ts'
-import { isWellFormed } from './host.ts'
+import { hostLimits, isWellFormed } from './host.ts'
 
 type Props = Record<string, Json>
 
@@ -142,11 +144,27 @@ export class BatchChecker {
       const cap = count(limits.opsPerBatch)
       return [`The batch has ${count(batch.length)} ops, over Heimdall's cap of ${cap}`]
     }
+    // The line the host sends it on. Most Chinese, Japanese and Korean characters take three bytes
+    // there, so a lot of them can go over it while the text is still within its budget.
+    const bytes = Buffer.byteLength(JSON.stringify({ ops: batch, type: 'batch' }))
+    if (bytes > hostLimits.replyLineBytes) {
+      const cap = count(hostLimits.replyLineBytes)
+      return [`The batch is ${count(bytes)} bytes of JSON, over Heimdall's cap of ${cap}`]
+    }
     const tree = structuredClone(this.#tree)
     try {
       batch.forEach((op, index) => {
         this.#apply(tree, op, index)
       })
+      // Counted once the batch is done, as React makes rows that move to another list before it
+      // takes the old ones away.
+      const nodes = tree.nodes.size - 1
+      if (nodes > limits.nodes) {
+        throw new Refused(
+          `the tree would hold ${count(nodes)} nodes, ` +
+            `over Heimdall's cap of ${count(limits.nodes)} nodes`,
+        )
+      }
       const left = Math.min(...tree.loose)
       if (Number.isFinite(left)) {
         throw new Refused(`${describe(tree, left)} was made but never put in the tree`)
@@ -202,10 +220,10 @@ export class BatchChecker {
     }
   }
 
-  // A new node needs an id nothing else has and room under the node cap. Its props are checked in
+  // A new node needs an id nothing else has. Its props are checked in
   // the order of their names, and a null one is left out, as it would be on the way to the screen.
   #create(tree: Tree, id: number, type: BlockType, props: Props, index: number) {
-    makeRoom(tree, id, index, this.#played)
+    checkFree(tree, id, index)
     const where = `${type} node ${id}`
     const kept: Props = {}
     for (const key of Object.keys(props).sort()) {
@@ -300,19 +318,13 @@ function describe(tree: Tree, id: number): string {
   return id === 0 ? 'the root' : `node ${id}`
 }
 
-function makeRoom(tree: Tree, id: number, index: number, { limits }: Played) {
+function checkFree(tree: Tree, id: number, index: number) {
   if (tree.nodes.has(id)) fail(`op ${index} makes node ${id}, which is already in the tree`)
-  if (tree.nodes.size - 1 >= limits.nodes) {
-    fail(
-      `op ${index} makes node ${id}, which would take the tree over ` +
-        `Heimdall's cap of ${count(limits.nodes)} nodes`,
-    )
-  }
 }
 
 // A text node holds up to longText, where LF and tab can go.
 function makeText(tree: Tree, id: number, text: string, index: number, played: Played) {
-  makeRoom(tree, id, index, played)
+  checkFree(tree, id, index)
   checkNodeText(text, id, played)
   tree.nodes.set(id, { content: { kind: 'text', text }, ...unplaced() })
   tree.loose.add(id)

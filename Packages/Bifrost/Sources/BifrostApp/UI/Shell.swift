@@ -9,6 +9,7 @@ import BifrostLayout
 import BifrostLive
 import BifrostLook
 import BifrostReviews
+import BifrostReviewsUI
 import BifrostSessions
 import BifrostSettings
 import BifrostWindows
@@ -110,42 +111,22 @@ import Heimdall
 // A window close and a quit only detach: each chat sends SIGHUP to its attach child, and the
 // sessions continue. A closed window has no chats. A reopen makes them again.
 //
-// Modules: the shell makes Heimdall's module hub with the window, so a saved layout's module panel
-// gets its body at the start. The hub runs modules only in a build with the module host
-// (Start.moduleHost: Bifrost Dev's built one, or the Release app's bundled one): installed modules
-// whatever Developer mode is, and a module loaded from a folder only while Developer mode is on,
-// which apply(_:) hands it on each change of the settings, and which it hears is off if the
-// services stop before the settings open.
-// The files of all of them are locked before the shell is made (Start.holdingModules), and a copy
-// of Bifrost that doesn't get the lock starts as a build with no host does.
-// A build with the host also gets Heimdall's core, which answers the modules' calls through
-// the shell's links (ShellHeimdall.swift), Heimdall's own panel, where the user allows what a
-// module asks for and starts the sessions it suggests, the installed modules with their installer
-// and its code host, a watcher that reloads a dev module when its files change
-// (ShellModuleParts), and Slack's account, which takes the sign-in links macOS hands the app
-// (openURL). A build with no host makes none of these and never makes the Modules folder. The
-// installed modules start checking for updates once the window shows.
-//
-// Settings > Modules reaches the hub through its links (moduleLinks()). Load from folder… and
-// Install from folder… ask for the folder with the system's picker on the window, Install from
-// GitHub… opens the install dialog, and an install's refusal comes back to the line under the
-// buttons. The side bar has a button for each module panel from the hub's list, the hub hears
-// which panel has the focus (the focused frame's active panel, or the front tab in Fixed) and
-// whether the window is key, and the hosts' log lines reach the Event log in order. A quit stops
-// the update checks with the modules, and detach() kills every host and ends every module job,
-// so closing the shell never leaves a module process behind.
+// Modules (ShellModules.swift): the shell makes the modules' part with the window, so a saved
+// layout's module panel gets its body at the start, and gives it the window, the action runner and
+// Settings. It tells the hub about Developer mode, which panel has the focus (the focused frame's
+// active panel, or the front tab in Fixed) and whether the window is key, the side bar has a button
+// for each module panel from the module list, and the installed modules start checking for updates
+// once the window shows. A quit stops the update checks with the modules, and detach() kills every
+// host and ends every module job, so closing the shell never leaves a module process behind.
 //
 // Dictation: the chats share the dictation service of the services. The dictation key is the key of
 // the settings (Off gives none). Each chat that listens gives its voice level to the canvas, which
 // shows the green look on its frame. A window close and a quit stop each dictation and then the
 // service at once, so the microphone closes.
 //
-// The Fixed layout (docs/specs/2026-11-20-fixed-layout.md): the shell makes its model at the start,
-// so it follows the selection all along, and makes its view the first time the window enters
-// Fixed, from Settings > General > Layout or at a start with Fixed saved in ui-state.json. While
-// Fixed owns the window the canvas is suspended and hidden, the layout model asks Fixed about each
-// action first, the dialogs sit over the columns and the chats follow the picked session, so the
-// panel layout underneath comes back exactly as it was.
+// The Fixed layout (LayoutSwitch.swift): the shell makes the switch with Fixed's model at the
+// start, so the model follows the selection all along, and enters Fixed after the start layout
+// when ui-state.json has it saved. The chats follow whichever layout has the window.
 
 // The updater of the app (Sparkle), as the shell and Updates in Settings see it. The app target
 // makes the updater before the shell, so it gives the version, the observed state of the updater
@@ -167,6 +148,12 @@ public struct UpdaterHooks {
 
     // No updater: Check now is off.
     public static let none = UpdaterHooks(version: nil, state: UpdaterState(), check: {})
+}
+
+// The shell, for the links that are made before it exists. Shell.init sets it once it can.
+@MainActor
+final class ShellRef {
+    weak var shell: Shell?
 }
 
 @MainActor
@@ -231,6 +218,16 @@ public final class Shell {
             }
             return start
         }
+
+        // The process of the other copy of Bifrost that has the modules' lock, from the processes
+        // of this app. This copy comes too late then, as each would save the sessions' names and
+        // the unsent text over the other's. nil when this one has the lock, needs none or finds no
+        // other copy, and then it goes on. A test home never gives way, as the copy it would find
+        // is one with another home.
+        public func otherCopy(among copies: [pid_t], own: pid_t = getpid()) -> pid_t? {
+            guard moduleHostProblem == .otherCopy, !testHome else { return nil }
+            return copies.first { $0 != own }
+        }
     }
 
     public let window: ShellWindow
@@ -260,6 +257,8 @@ public final class Shell {
     // The body of the Reviews panel. Its links read the Reviews part of the services
     // (ShellReviews.swift).
     let reviews: ReviewsPanels
+    // The trust panel, for the clones of Reviews and the folder of a New session.
+    let trust: TrustPanels
     // The Service status panel. The services check the status pages.
     let serviceStatus: ServiceStatusPanels
     // The Daily update: its panel, its store and its service (DailyUpdateHost).
@@ -268,26 +267,9 @@ public final class Shell {
     let performance: PerformanceParts
     // The release notes dialog and What's new at the start.
     let releaseNotes: ReleaseNotesHost
-    // The installed modules and the ones loaded from a folder in Developer mode, and the bodies
-    // of their panels.
-    let modules: ModuleHub
-    // The installed modules' record, installs, updates and checks, only in a build with the host.
-    let installed: InstalledModules?
-    // Picks a folder for Load from folder… and Install from folder… with the message and button
-    // it's given, or nil for the system's picker on the window. A test sets it, as nothing can
-    // answer that picker.
-    var pickFolder: (@MainActor (_ message: String, _ button: String) async -> URL?)?
-    // Heimdall's own panel, and what its core reaches in the app (ShellHeimdall.swift). Only a
-    // build with the module host has the panel.
-    let heimdall: HeimdallPanels?
-    let heimdallLinks: HeimdallLinks
-    // Slack's account, only in a build with the module host (ShellHeimdall.swift).
-    let slackAccount: SlackAccount?
-    private let moduleHostProblem: HostProblem?
-    // Held from before the shell opens the modules' files, and never let go by the app, whose shell
-    // lives until the process ends, so it outlives the last save of a quit. Nothing reads it, but
-    // the lock goes with the last reference to it, so this has to stay.
-    private let modulesLock: FileLock?
+    // The modules, installed or loaded from a folder, with Heimdall and Slack's account
+    // (ShellModules.swift).
+    let modules: ShellModules
     // Settings, once the settings store is open (ShellSettings).
     var settingsModel: SettingsModel?
     var settingsWindow: SettingsWindow?
@@ -298,15 +280,8 @@ public final class Shell {
     let dialogs: DialogHost
     // The dialogs over the Settings window, so a question comes up where it was asked.
     let settingsDialogs: DialogHost
-    // The Fixed layout's model, its sessions column and chat header, and its view, which is made
-    // on the first entry into Fixed.
-    let fixed: FixedLayoutModel
-    private let fixedSessions: FixedSessionsModel
-    private let fixedHeader: FixedChatHeaderModel
-    private(set) var fixedView: FixedLayoutView?
-    // The chat in front of Fixed's middle at its last change, so only a chat that comes to the
-    // front takes the focus.
-    private var fixedChatInFront: SessionID?
+    // Which of the two layouts has the window, and the Fixed one's model and view.
+    let layoutSwitch: LayoutSwitch
     // The state of Live details and of the skills: the Settings sections, the warning dot of the
     // side bar and the Setup dialog read it.
     let live: LiveModel
@@ -333,24 +308,31 @@ public final class Shell {
     // motion setting of macOS, the task that waits for the open of the settings store, and the task
     // that waits for the controls of Live details and of the skills.
     private var rowsFollow: Task<Void, Never>?
+    private var pullsFollow: Task<Void, Never>?
+    private var dockFollow: Task<Void, Never>?
     private var motionFollow: Task<Void, Never>?
+    private var activeFollow: Task<Void, Never>?
+    private var awayFollows: [Task<Void, Never>] = []
     private var settingsOpen: Task<Void, Never>?
     private var liveAttach: Task<Void, Never>?
-    // The task that hands the log lines of the module hosts to the Event log.
-    private var moduleLogFollow: Task<Void, Never>?
     private var ptysAttached = false
     // False after a close of the window and before its reopen. A closed window has no chats.
     private var windowOpen = true
     // The motion of the animated background, after the settings open. Until then the background
     // stays still.
-    private var motion: BackgroundMotion?
+    private(set) var motion: BackgroundMotion?
     private var windowKey = false
     private var windowVisible = false
     // The review window while it's open (ShellReviewWindow.swift). Closed, nothing of it is left.
     var reviewWindow: ReviewWindow?
+    // Hears when the review window is covered or comes back.
+    var reviewSight: Task<Void, Never>?
     // The session whose chat is in the review window (ShellReviewSession.swift).
     var reviewChat: SessionID? {
-        didSet { services.reviews?.shownSession = reviewChat }
+        didSet {
+            services.reviews?.shownSession = reviewChat
+            tellVisible()
+        }
     }
     // Where Explain doesn't ask. Settings and the card share it.
     lazy var explain = makeExplainStore()
@@ -371,7 +353,7 @@ public final class Shell {
     // The motion of the background during a run of the debug bench: true counts the window as
     // focused, as a headless window does. false keeps the background still. nil gives the normal
     // rule.
-    private var benchMotion: Bool?
+    var benchMotion: Bool? { didSet { updateMotion() } }
     #endif
 
     // menu runs an action of the menu (the key of toggle-fullscreen). This is the app's own init,
@@ -398,10 +380,10 @@ public final class Shell {
         self.uiStore = uiStore
         self.windowStore = windowStore
         headless = start.headless
-        explainFolder = Self.jobsRoot(
+        explainFolder = JobsRoot.folder(
             support: services.supportFolder, temporary: start.temporaryFolder,
             name: "bifrost-explain")
-        dailyWriterFolder = Self.jobsRoot(
+        dailyWriterFolder = JobsRoot.folder(
             support: services.supportFolder, temporary: start.temporaryFolder,
             name: "bifrost-daily-update")
         isTestHome = start.testHome
@@ -421,7 +403,7 @@ public final class Shell {
         let vimMode = services.vimMode
         let list = services.sessions
         selection = SelectionModel(list: list)
-        fixed = FixedLayoutModel(selection: selection, store: uiStore)
+        let fixed = FixedLayoutModel(selection: selection, store: uiStore)
         let chats = ChatTerminals(
             ptys: services.ptys, sizes: services.sessionSizes, rows: { list.rows },
             clock: services.clock, links: .system, pasteboard: .general,
@@ -487,6 +469,8 @@ public final class Shell {
             links: Self.reviewsLinks(services), opener: opener, look: look,
             menu: { [weak menuHolder] in menuHolder?.menu }, clock: services.clock,
             now: services.now)
+        trust = TrustPanels(
+            links: Self.trustLinks(services), look: look, clock: services.clock)
         // The dialogs come before the Daily update: its panel asks through them.
         let dialogs = DialogHost(look: look, clock: services.clock)
         self.dialogs = dialogs
@@ -508,104 +492,31 @@ public final class Shell {
         let performance = PerformanceParts(
             plan: services.performancePlan,
             environment: PerformanceEnvironment(
-                services, layout: layout, uiState: uiStore,
+                services, chatPanels: { shellRef.shell?.openChats ?? [] }, uiState: uiStore,
                 modules: { moduleHub?.moduleProcesses() ?? [] }),
             style: { PanelStyle(metrics: metrics(), transparency: look.panelTransparency) },
             clock: services.clock)
         self.performance = performance
         releaseNotes = ReleaseNotesHost(service: services.releaseNotes)
-        // The hub's frame clock follows the display of the window, which comes after the parts.
-        // Its log lines go through one stream, so they reach the Event log in order and a flood
-        // keeps only the newest.
         weak var shellWindow: NSWindow?
-        let (moduleLines, moduleLog) = AsyncStream.makeStream(
-            of: String.self, bufferingPolicy: .bufferingNewest(256))
-        // Heimdall's core and its stores exist only in a build with the host. Its log lines,
-        // module jobs' included, go to the Event log with the hosts' lines.
-        let slackAccount = Self.slackAccount(
-            start: start, services: services, parts: moduleParts.slack, opener: opener,
-            log: { moduleLog.yield($0) })
-        self.slackAccount = slackAccount
-        let heimdallLinks = Self.heimdallLinks(
-            services: services, layout: layout, shell: shellRef, opener: opener,
-            slack: slackAccount)
-        self.heimdallLinks = heimdallLinks
-        moduleHostProblem = start.moduleHostProblem
-        modulesLock = start.modulesLock
-        let slackParts = Self.slackParts(
-            slackAccount, parts: moduleParts.slack, services: services,
-            log: { moduleLog.yield($0) })
-        // Health hears of anything the modules' stores couldn't save.
-        let storeLog = services.storeLog
-        let core = start.moduleHost.map { _ in
-            HeimdallCore(
-                supportFolder: services.supportFolder,
-                jobsRoot: Self.jobsRoot(
-                    support: services.supportFolder, temporary: start.temporaryFolder),
-                links: heimdallLinks, slack: slackParts, clock: services.clock,
-                storeLog: storeLog,
-                log: { moduleLog.yield($0) })
-        }
-        // The installed modules, with their installer and its code host, and the watcher of the
-        // dev modules' folders come with the core, so a build with no host makes none of them.
-        let installed = core.map { core in
-            InstalledModules(
-                support: services.supportFolder,
-                installer: ModuleInstaller(
-                    host: moduleParts.codeHost(services), limits: .standard,
-                    moduleLimits: .standard),
-                core: core, limits: .standard, clock: services.clock, storeLog: storeLog,
-                log: { moduleLog.yield($0) })
-        }
-        self.installed = installed
-        let modules = ModuleHub(
-            config: ModuleHubConfig(
-                hostPath: start.moduleHost, hostProblem: start.moduleHostProblem?.text,
-                storeFolder: services.supportFolder,
-                health: { [health = services.health] in health.record($0) },
-                storeLog: storeLog),
-            developerMode: { [weak services] in
-                services?.settings?.settings.developerMode ?? false
-            },
-            open: { [layout] in layout.apply(.open($0)) },
-            close: { [layout] in layout.apply(.close($0)) }, clock: services.clock,
-            ticker: DisplayLinkTicker(window: { shellWindow }), log: { moduleLog.yield($0) },
-            core: core, installed: installed, watcher: core.map { _ in moduleParts.watcher() })
+        let modules = ShellModules(
+            start: start, services: services, layout: layout, parts: moduleParts, opener: opener,
+            window: ShellModulesWindow(
+                style: { PanelStyle(metrics: metrics(), transparency: look.panelTransparency) },
+                window: { shellWindow }, show: { shellRef.shell?.showForAlert() },
+                runner: { shellRef.shell?.runner },
+                openSettings: { shellRef.shell?.openSettings($0, from: nil) },
+                leaveSettings: { shellRef.shell?.leaveSettings() },
+                pickFolder: { await shellRef.shell?.pickModuleFolder(message: $0, button: $1) },
+                dialogs: dialogs))
         self.modules = modules
-        moduleHub = modules
-        let style = { @MainActor in
-            PanelStyle(metrics: metrics(), transparency: look.panelTransparency)
-        }
-        let modulePanels = ModulePanels(hub: modules, style: style)
-        // A Discuss request's folder comes from the same picker as the New session dialog's. The
-        // channel picker reads Slack through the core, and its Open Settings shows Settings >
-        // Modules, where Slack connects.
-        let home = services.home.path(percentEncoded: false)
-        let heimdall = core.map { core in
-            HeimdallPanels(
-                desk: core.desk, style: style,
-                chooseFolder: {
-                    await DialogHost.chooseFolder(shellWindow, nil).map {
-                        URL(filePath: $0, directoryHint: .isDirectory)
-                    }
-                }, home: home,
-                channels: ChannelPickerLinks(
-                    connected: { [weak core] in core?.isSlackConnected ?? false },
-                    channels: { [weak core] module in
-                        await core?.channelChoices(for: module) ?? .failure(.notConnected)
-                    },
-                    openSettings: {
-                        // The picker needs Slack, which is a row of its own.
-                        shellRef.shell?.openSettings(SettingsTarget(.modules(.slack)), from: nil)
-                    }))
-        }
-        self.heimdall = heimdall
+        moduleHub = modules.hub
         var parts: [any PanelBodiesPart] = [
             chats, overviewPanels, OverviewSettingsPanels(model: overviews, look: look),
-            eventLog, usageHUD, showInfo, watchlist, reviews, reviews.trust,
-            serviceStatus, dailyUpdate.panels, performance.panels, modulePanels,
+            eventLog, usageHUD, showInfo, watchlist, reviews, trust,
+            serviceStatus, dailyUpdate.panels, performance.panels, modules.panels,
         ]
-        if let heimdall { parts.append(heimdall) }
+        if let heimdall = modules.heimdall { parts.append(heimdall) }
         bodies = PanelBodiesHub(
             parts: parts, look: look,
             rows: { [weak services] in services?.sessions.rows ?? [] },
@@ -614,14 +525,20 @@ public final class Shell {
             model: layout, bodies: bodies, settings: CanvasSettings(blur: .backdrop))
         canvas.overviews = overviews
         canvas.dialogLayer = dialogs.view
-        // The dots of the side bar: the warning of the live model on Settings, the attention of
-        // the watcher on Reviews, a recent rise of the extra usage spend on the Usage HUD, the
-        // marker of the service on Daily update and the level of the monitor on Performance. Each
-        // reads an observed value, so the buttons follow each change.
+        // The dots of the side bar: a session that waits for the user on Overview, the warning of
+        // the live model on Settings, the attention of the watcher on Reviews, a recent rise of the
+        // extra usage spend on the Usage HUD, the marker of the service on Daily update and the
+        // level of the monitor on Performance. Each reads an observed value, so the buttons follow
+        // each change.
         sideBar = SideBarModel(
             layout: layout, store: uiStore,
-            dot: { [weak services] panel in
+            dot: { [weak services, overviews] panel in
                 switch panel {
+                case .overview:
+                    overviews.blocked > 0
+                        ? SideBarDot(
+                            text: SideBarView.overviewAttention, colour: ThemeTokens.boxRed)
+                        : nil
                 case .settings:
                     live.warning ? SideBarDot(text: SideBarView.settingsAttention) : nil
                 case .reviews:
@@ -639,24 +556,30 @@ public final class Shell {
                     nil
                 }
             })
-        // A button for each module panel. The hub's list is observed, so the buttons follow each
+        // A button for each module panel. The module list is observed, so the buttons follow each
         // install, Load, Remove and Developer mode change.
-        sideBar.modulePanels = { [modules] in Self.sideBarPanels(modules.modules) }
+        sideBar.modulePanels = { [lists = modules.hub.lists] in
+            HeimdallRows.sideBarPanels(lists.modules)
+        }
         // Fixed's sessions column and chat header read the runner through the side bar, which
         // observes it, so they follow it when it comes after the start. The Settings button opens
         // Settings through the layout, which Fixed takes into its middle, and shows the side
         // bar's dot.
         let fixedRunner: @MainActor () -> ActionRunner? = { [weak sideBar] in sideBar?.runner }
         let bifrostMenu = canvas.bifrostMenu
-        fixedSessions = FixedSessionsModel(
+        let fixedSessions = FixedSessionsModel(
             fixed: fixed, list: list, selection: selection, runner: fixedRunner, look: look,
             menu: { bifrostMenu }, settingsDot: { [weak sideBar] in sideBar?.dot(.settings) },
-            openSettings: { [layout] in layout.apply(.open(.settings)) })
-        fixedHeader = FixedChatHeaderModel(
+            openSettings: { [layout] in layout.apply(.open(.settings)) }, now: services.now)
+        let fixedHeader = FixedChatHeaderModel(
             fixed: fixed, selection: selection, runner: fixedRunner, menu: { bifrostMenu },
             usageDot: { [weak sideBar] in sideBar?.dot(.usageHud) }, look: look)
         content = ShellContentView(
             sideBar: SideBarView.host(model: sideBar, bodies: bodies), canvas: canvas)
+        layoutSwitch = LayoutSwitch(
+            fixed: fixed, sessions: fixedSessions, header: fixedHeader, layout: layout,
+            store: uiStore, canvas: canvas, content: content, bodies: bodies,
+            dialogs: dialogs.view, look: look)
         let placement = WindowPlacement.restore(
             windowStore.state.bounds, workAreas: ShellWindow.workAreas())
         window = ShellWindow(
@@ -677,10 +600,6 @@ public final class Shell {
         filter = WindowKeyFilter(
             window: window.window, commands: commands, selection: selection, keys: keys)
         keyFilter = filter
-        let events = services.eventLog
-        moduleLogFollow = Task {
-            for await line in moduleLines { events.line(line, from: .modules) }
-        }
         shellRef.shell = self
         wire()
         wireEventLog(eventLog)
@@ -689,15 +608,27 @@ public final class Shell {
         // A start with Fixed saved enters it only now. Fixed drops .load and .setRect, so entering
         // first would leave the panel layout empty and the next save would write that over the
         // saved one.
-        if uiStore.state.layoutMode == .fixed { enterFixed() }
+        if uiStore.state.layoutMode == .fixed { layoutSwitch.enterFixed() }
     }
 
     isolated deinit {
         rowsFollow?.cancel()
+        pullsFollow?.cancel()
+        dockFollow?.cancel()
         motionFollow?.cancel()
+        activeFollow?.cancel()
+        for follow in awayFollows { follow.cancel() }
         settingsOpen?.cancel()
         liveAttach?.cancel()
-        moduleLogFollow?.cancel()
+    }
+
+    // The number on the Dock icon: how many sessions wait for the user, while Notifications is on
+    // in Settings. nil for none. It never asks macOS for its permission.
+    var dockNumber: String? {
+        guard services.settings?.settings.notifications == true, overviews.blocked > 0 else {
+            return nil
+        }
+        return String(overviews.blocked)
     }
 
     // MARK: - The start
@@ -705,14 +636,28 @@ public final class Shell {
     private func wire() {
         layout.onChange = { [weak self] change in self?.layoutChanged(change) }
         layout.intercept = { [weak self] in self?.takesOpen($0) ?? false }
-        fixed.onChange = { [weak self] in self?.fixedChanged() }
-        fixed.onPick = { [weak self] in self?.fixedPicked() }
-        // The list of now, then each change of the rows or of loaded. The shell reads the two
+        layoutSwitch.syncChats = { [weak self] in self?.syncChats() }
+        layoutSwitch.focusChat = { [weak self] in self?.focusChat($0) }
+        layoutSwitch.tellFocus = { [weak self] in self?.tellModuleFocus() }
+        // The list of now, then each change of the rows or of the status. The shell reads the two
         // values from the list.
         let list = services.sessions
-        let changes = Observations { _ = (list.rows, list.loaded) }
+        let changes = Observations { _ = (list.rows, list.status) }
         rowsFollow = Task { [weak self] in
             for await _ in changes { self?.rowsChanged() }
+        }
+        let waiting = Observations { [weak services] in
+            services?.reviews?.watcher.map { PullsWaiting($0.queue) }
+        }
+        pullsFollow = Task { [weak overviews] in
+            for await pulls in waiting where overviews?.pulls != pulls { overviews?.pulls = pulls }
+        }
+        overviews.openPulls = { [weak self] in self?.openReviewWindow() }
+        if services.bouncesDock {
+            let numbers = Observations { [weak self] in self?.dockNumber }
+            dockFollow = Task {
+                for await number in numbers { NSApp.dockTile.badgeLabel = number }
+            }
         }
         // The file of the window state is on the disk from the start. A quit that the time limit
         // of QuitWait ends early then cannot leave the app with no file.
@@ -729,7 +674,7 @@ public final class Shell {
         // shown, as it does for the sessions.
         window.onShown = { [weak self] shown in
             guard let self else { return }
-            modules.setWindowShown(headless || shown)
+            modules.hub.setWindowShown(headless || shown)
         }
         window.onKeyChange = { [weak self] key in self?.keyChanged(key) }
         window.onClose = { [weak self] in self?.closed() }
@@ -740,10 +685,14 @@ public final class Shell {
             self?.reviewChatListens($0, $1 != nil)
         }
         chats.isActing = { [weak self] in self?.runner?.isRunning($0) == true }
+        chats.lists = { [weak services] in
+            (services?.registry?.startedLists ?? 0, services?.registry?.appliedListTurn ?? 0)
+        }
         alerts.showWindow = { [weak self] in self?.showForAlert() }
         alerts.open = { [weak self] in self?.openNotified($0) }
         alerts.refused = { [weak services] in services?.notificationRefused() }
-        alerts.focused = { [weak self] in self?.alertFocused ?? false }
+        alerts.focused = { [weak self] in self?.mainFocused ?? false }
+        alerts.seen = { [weak self] in self?.alertSeen }
         usageHUD.showWindow = { [weak self] in self?.showForAlert() }
         usageHUD.openPanel = { [layout] in layout.apply(.open($0)) }
         services.onUsageClick = { [weak usageHUD] in usageHUD?.notificationClicked() }
@@ -752,6 +701,14 @@ public final class Shell {
             named: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
         motionFollow = Task { [weak self] in
             for await _ in options { self?.reduceMotionChanged() }
+        }
+        let active = NotificationCenter.default.notifications(
+            named: NSApplication.didBecomeActiveNotification)
+        activeFollow = Task { [installedApps] in
+            for await _ in active { await installedApps.findAgain() }
+        }
+        awayFollows = AwayNotices.follow(NSWorkspace.shared.notificationCenter) { [weak self] in
+            self?.services.registry?.hear($0)
         }
         // The settings of now first, then each change, until the store opens. If the services
         // stop before it does, it never will, so the module hub hears Developer mode is off and a
@@ -765,7 +722,7 @@ public final class Shell {
                     return
                 }
                 if wontOpen {
-                    self?.modules.setDeveloperMode(false)
+                    self?.modules.hub.setDeveloperMode(false)
                     return
                 }
             }
@@ -807,11 +764,20 @@ public final class Shell {
     public func show() {
         windowOpen = true
         window.show()
-        modules.windowKey(headless || window.window.isKeyWindow)
+        modules.hub.windowKey(headless || window.window.isKeyWindow)
         syncChats()
         alerts.windowShown()
         usageHUD.windowShown()
-        installed?.startChecking()
+        modules.installed?.startChecking()
+    }
+
+    // A URL macOS hands Bifrost at its own scheme, which only Slack's sign-in uses. The account
+    // takes it only when it's the callback of the sign-in that's waiting, and then the window
+    // comes forward so the user sees Slack connect.
+    public func openURL(_ url: URL) -> Bool {
+        guard let slack = modules.slackAccount, slack.handle(url) else { return false }
+        show()
+        return true
     }
 
     // Brings the main window to the front, and out of the Dock when it's minimised.
@@ -843,34 +809,41 @@ public final class Shell {
     // saves of the modules (dev-modules.json, installed.json with any Remove still under way, and
     // Heimdall's records) and the save of the notified periods, for 2 s at most together
     // (QuitWait). Then done runs. detach() comes after done. The closes of Reviews and of the Daily
-    // update start at once, so a slow step before them cannot use their time. The edit of the
-    // settings by Reviews comes before the wait for the settings writes. The save of the periods is
-    // the last one when the other waits end, so a change during those waits is in it too. The
-    // modules stop first, hosts, jobs and update checks alike, so nothing a module does or a check
-    // finds after the waits start is left out of the last saves.
+    // update and the first saves of the unsent text and of the Event log start at once, so a slow
+    // step before them cannot use their time. The edit of the settings by Reviews comes before the
+    // wait for the settings writes. The save of the periods is the last one when the other waits
+    // end, so a change during those waits is in it too. The modules stop first, hosts, jobs and
+    // update checks alike, so nothing a module does or a check finds after the waits start is left
+    // out of the last saves. A store missing from this list can lose what you did last without a
+    // word, so theQuitWaitsForEachSave tests the ones with no test of their own, and
+    // everyStoreIsOneTheQuitKnows fails for a new one.
     public func quit(_ done: @escaping @MainActor () -> Void) {
         // What's still being typed in Settings saves as when you leave the field.
         settingsModel?.endEditing()
         // Its last note of what you've seen has to be in the state before that closes.
         reviewWindow?.window.close()
-        stopModules()
+        modules.stop()
         let bounds = window.isOpen ? window.normalBounds : nil
         let settings = services.settings
         let reviews = services.reviews?.closeForQuit()
         let dailyUpdate = dailyUpdate
         let daily = Task { await dailyUpdate.close() }
+        let unsent = Task { [services] in await services.unsentText?.saveNow() }
+        let eventLog = Task { [services] in await services.eventLog.saveNow() }
         QuitWait.run(
             work: { [uiStore, windowStore, services, modules] in
-                if let bounds { await windowStore.update(bounds: bounds) }
+                // With the window closed too, as its close starts a save of its own.
+                await windowStore.update(bounds: bounds)
                 await uiStore.saveNow()
-                await services.unsentText?.saveNow()
+                await unsent.value
+                await eventLog.value
                 await services.registry?.waitForSave()
                 await reviews?.value
                 await daily.value
                 await settings?.waitForWrites()
-                await modules.waitForWrites()
+                await modules.hub.waitForWrites()
                 await services.usageAlertsSave?.value
-                // Once more, for what was typed or sent during the waits.
+                // Once more, for what was typed, sent or logged during the waits.
                 await services.unsentText?.saveNow()
                 await services.eventLog.saveNow()
             }, done: done)
@@ -891,14 +864,7 @@ public final class Shell {
         runner?.stop()
         dailyUpdate.stop()
         performance.stop()
-        stopModules()
-    }
-
-    // Kills every module host, ends every module job and stops the update checks, with nothing
-    // to wait for. Only a quit or a close of the shell does it, as nothing starts again after.
-    private func stopModules() {
-        modules.stopAll()
-        installed?.stopAll()
+        modules.stop()
     }
 
     // The end of an update cycle of the updater (the release app only). The health log gets the
@@ -914,9 +880,17 @@ public final class Shell {
     }
 
     private func visibilityChanged(_ visible: Bool) {
-        services.setWindowVisible(WindowShow.seenVisible(visible, headless: headless))
         windowVisible = visible
+        tellVisible()
         updateMotion()
+    }
+
+    // The session list polls slowly while nobody can see a session: neither the main window nor the
+    // review window with a session up.
+    func tellVisible() {
+        let review = reviewWindow?.window.occlusionState.contains(.visible) ?? false
+        let visible = windowVisible || review && reviewChat != nil
+        services.setWindowVisible(WindowShow.seenVisible(visible, headless: headless))
     }
 
     // MARK: - The rows and the chats
@@ -925,7 +899,7 @@ public final class Shell {
         attachPTYs()
         syncChats()
         let list = services.sessions
-        if list.loaded { alerts.rows(list.rows) }
+        if list.hasList { alerts.rows(list.rows) }
         openWaitingNotified()
     }
 
@@ -944,9 +918,11 @@ public final class Shell {
         let list = services.sessions
         let input = SessionInput(
             ptys: ptys, sizes: services.sessionSizes, rows: { list.rows },
+            refresh: { [weak registry] in await registry?.checkActive() == .applied },
             makeTerminal: { HiddenTerminalModel(size: $0) }, clock: services.clock)
         self.input = input
         services.reviews?.input = input
+        services.reviews?.sessionResumed = { [weak self] in self?.chats.terminal($0)?.restart() }
         chats.attach(ptys: ptys, input: input)
         attachRunner(actions: actions, input: input, registry: registry, ptys: ptys)
         if let claude = services.claudeRunner,
@@ -973,7 +949,7 @@ public final class Shell {
         // Hand over types through the session input, and it only reads the projects folder of
         // Claude Code.
         let handOver = HandOver(
-            input: input, registry: registry, projects: services.claudeProjects,
+            input: input, registry: registry, projects: services.claudeFiles.projects,
             notes: services.sharedState.handoversFolder,
             rules: services.skillsSource.appending(
                 path: "skills/bifrost-hand-over/hand-over-rules.md", directoryHint: .notDirectory),
@@ -996,21 +972,22 @@ public final class Shell {
         runner.attach(overviews, menu: canvas.bifrostMenu)
         // A New session in a folder Claude Code doesn't trust asks in the one trust panel, with
         // Watch GitHub on or off.
-        reviews.trust.newSession = StartTrust(ptys: ptys, home: services.sharedHome)
-        runner.askTrust = { [weak trust = reviews.trust] in await trust?.ask($0) ?? false }
+        trust.newSession = StartTrust(ptys: ptys, home: services.claudeFiles.jsonFolder)
+        runner.starter.askTrust = { [weak trust] in
+            await trust?.ask($0, since: $1) ?? false
+        }
+        runner.keyboard.window = window.window
         let selectedItem = SelectedItemPanels(runner: runner, overviews: overviews, look: look)
         // In Fixed the Selected Item panel is hidden, so Send message and Run slash command give
         // the keys to the picked chat's terminal rather than to its send box.
         let focusSendBox = runner.focusSendBox
         runner.focusSendBox = { [weak self] id, slash in
-            guard let self, layout.router === fixed else { return focusSendBox(id, slash) }
-            focusChat(fixed.chatSession)
+            guard let self, layoutSwitch.isFixed else { return focusSendBox(id, slash) }
+            focusChat(layoutSwitch.fixed.chatSession)
         }
         let reloaded = bodies.add(selectedItem)
         canvas.reloadBodies(reloaded)
-        // Fixed asks again only for the new bodies its columns hold.
-        let held = Set(fixed.panels)
-        fixedView?.reloadBodies(reloaded.filter(held.contains))
+        layoutSwitch.reloadBodies(reloaded)
     }
 
     // A change of the layout model. The canvas gets it first: it moves the bodies into their
@@ -1026,16 +1003,10 @@ public final class Shell {
         layout.save(change, to: uiStore)
     }
 
-    // The panel with the focus: the focused frame's active panel in Panels, or nil after a click
-    // on the canvas's background, and the front tab in Fixed, or nil while the chat is in front.
-    var focusedPanel: PanelID? {
-        layout.router === fixed ? fixed.topPanel : layout.layout.focusedFrame?.active
-    }
-
     // The hub tells a module when one of its panels gets the focus. The same panel again says
     // nothing, so each change of the layout or of Fixed can hand it over.
     private func tellModuleFocus() {
-        modules.panelFocused(focusedPanel)
+        modules.hub.panelFocused(layoutSwitch.focusedPanel)
     }
 
     // The chats follow the layout and the rows, while the window is open. In Fixed only the picked
@@ -1048,17 +1019,23 @@ public final class Shell {
         chats.sync(open: all.open, views: all.views, loaded: services.sessions.loaded)
     }
 
+    // The sessions with a chat in a window, also as a back tab or in a minimised frame.
+    var openChats: Set<SessionID> {
+        Set((windowOpen ? mainChats.open : []) + [reviewChat].compactMap { $0 })
+    }
+
     struct MainChats {
         var open: [SessionID] = []
         var views: [String: ChatView] = [:]
     }
 
     private var mainChats: MainChats {
-        guard layout.router === fixed else {
+        guard layoutSwitch.isFixed else {
             return MainChats(
                 open: ChatViews.openChatIds(layout.layout.frames),
                 views: ChatViews.views(layout.layout))
         }
+        let fixed = layoutSwitch.fixed
         guard let chat = fixed.chatSession else { return MainChats() }
         let front = fixed.front == .chat
         return MainChats(
@@ -1074,120 +1051,21 @@ public final class Shell {
         window.makeFirstResponder(view)
     }
 
-    // MARK: - The Fixed layout
-
-    // Switch the window between the panels and the Fixed layout, and keep the choice in
-    // ui-state.json. The panel layout, the named layouts and the modules stay as they are, and a
-    // switch to the layout the window already shows does nothing.
-    public func setLayoutMode(_ mode: LayoutMode) {
-        guard (mode == .fixed) != (layout.router === fixed) else { return }
-        uiStore.change { $0.layoutMode = mode }
-        // Leaving brings the middle's tabs back as panels.
-        switch mode {
-        case .fixed: enterFixed()
-        case .panels: leaveFixed()
-        }
-    }
-
-    // Fixed takes the window. The canvas stops moving bodies, and the layout model asks Fixed about
-    // each action first. The dialogs move
-    // over the columns, the canvas letting go of their layer first as its setter takes the old
-    // one out. The view lays out before it fills, so its model knows the width, then the chats
-    // follow the pick, which takes the focus when it's in front.
-    private func enterFixed() {
-        let view = fixedView ?? makeFixedView()
-        fixedChatInFront = nil
-        canvas.isSuspended = true
-        layout.router = fixed
-        canvas.dialogLayer = nil
-        view.dialogLayer = dialogs.view
-        content.showFixed(view)
-        view.layoutSubtreeIfNeeded()
-        view.update()
-        syncChats()
-        focusFixedChat()
-        tellModuleFocus()
-    }
-
-    // Back to the panels. Fixed stops being the router first, so its changes from here on don't
-    // reach its view. Each tab of the middle that no frame holds opens as a panel, the front one
-    // last so it ends up on top, before the view lets go, so its body carries over to the canvas
-    // with whatever it holds, such as an unsent review draft. Then the middle empties, the view
-    // hands back every body before it leaves the window, and the dialogs go back over the canvas,
-    // Fixed letting go of their layer first. One full sync of the canvas puts each body back in
-    // its frame, and the chats follow the panel layout again, with the focused frame's chat
-    // taking the focus.
-    private func leaveFixed() {
-        let front = fixed.topPanel
-        let tabs = fixed.opened.filter { $0 != front } + (front.map { [$0] } ?? [])
-        layout.router = nil
-        // The front tab opens even when a frame holds it, which brings that frame to the top.
-        for panel in tabs where panel == front || layout.layout.frame(of: panel) == nil {
-            layout.apply(.open(panel))
-        }
-        fixed.closeAll()
-        fixedView?.tearDown()
-        fixedView?.dialogLayer = nil
-        canvas.dialogLayer = dialogs.view
-        content.showFixed(nil)
-        canvas.isSuspended = false
-        fixedChatInFront = nil
-        syncChats()
-        if case .chat(let session) = layout.layout.focusedFrame?.active { focusChat(session) }
-        tellModuleFocus()
-    }
-
-    // Fixed's view, made on the first entry. Its columns borrow the bodies of the one hub, so a
-    // panel never gets a second body, and a body it lets go of while a frame still holds its
-    // panel goes to the canvas.
-    private func makeFixedView() -> FixedLayoutView {
-        let view = FixedLayoutView(
-            model: fixed, bodies: bodies, layout: layout, look: look,
-            sessions: FixedSessionsView.host(fixedSessions),
-            chatHeader: FixedChatHeader.host(fixedHeader))
-        view.handBack = { [weak canvas] panel, body in canvas?.adopt(panel, body: body) }
-        fixedView = view
-        return view
-    }
-
-    // A change of Fixed's model. It follows the selection in Panels too, so only a change while
-    // Fixed owns the window counts: the view shows it, the chats follow, a chat that comes to
-    // the front takes the focus and the hub hears which tab is in front.
-    private func fixedChanged() {
-        guard layout.router === fixed else { return }
-        fixedView?.update()
-        syncChats()
-        focusFixedChat()
-        tellModuleFocus()
-    }
-
-    // A pick, also of the session already picked, gives its chat the focus again, as a click on
-    // a chat's frame does in Panels.
-    private func fixedPicked() {
-        guard layout.router === fixed else { return }
-        focusChat(fixed.chatSession)
-    }
-
-    // The picked chat takes the focus when it comes to the front of the middle: on entry, a new
-    // pick or a click on its tab.
-    private func focusFixedChat() {
-        let front = fixed.front == .chat ? fixed.chatSession : nil
-        defer { fixedChatInFront = front }
-        guard let front, front != fixedChatInFront else { return }
-        focusChat(front)
-    }
-
     // MARK: - Reviews
 
     // The links of Reviews that need the window: the open of the chat of a PR session through
-    // the action runner, the confirm dialog of Discard these changes, Open Settings at
+    // the action runner, the confirm dialog of Discard changes, Open Settings at
     // Settings > Pull requests, and a click on a notification of Reviews. Those notifications
     // read the focus of the window as the box alerts do.
     private func wireReviews() {
         reviews.links.openChat = { [weak self] in self?.runner?.run(.open, $0) }
-        reviews.links.openPanel = { [layout] in layout.apply(.open($0)) }
-        reviews.links.closePanel = { [layout] in layout.apply(.close($0)) }
-        reviews.links.terminalFont = { [chats] in chats.terminalFont }
+        reviews.links.openTrust = { [weak trust] in trust?.open($0) }
+        trust.keyboard.window = window.window
+        trust.links.openPanel = { [layout, keyboard = trust.keyboard] in
+            keyboard.open($0, in: layout, since: $1)
+        }
+        trust.links.closePanel = { [layout] in layout.apply(.close($0)) }
+        trust.links.terminalFont = { [chats] in chats.terminalFont }
         reviews.links.confirm = { [dialogs] in
             await dialogs.confirm($0, openFolder: nil, onBusy: {})
         }
@@ -1208,29 +1086,38 @@ public final class Shell {
         sideBar.opensReviewWindow = { [weak self] in self?.reviewsOpenWindow ?? false }
         sideBar.openReviewWindow = { [weak self] in self?.openReviewWindow() }
         sideBar.menu = canvas.bifrostMenu
-        services.reviewsFocused = { [weak self] in self?.alertFocused ?? false }
-        services.onReviewsClose = { [weak self] in self?.reviews.reviewsStopped() }
+        services.reviewsFocused = { [weak self] in self?.reviewsFocused ?? false }
+        services.onReviewsClose = { [weak self] in self?.trust.reviewsStopped() }
         services.onReviewsClick = { [weak self] in self?.openAlerted($0) }
     }
 
-    // Reviews opens in the PR Workspace. With Watch GitHub off there's nothing in there yet, and
-    // the panel says how to turn it on.
+    // The Reviews button opens the PR Workspace. With Watch GitHub off there's nothing in there
+    // yet, and the panel says how to turn it on.
     private var reviewsOpenWindow: Bool {
         guard let settings = services.settings?.settings else { return false }
         return settings.reviewsWatch && settings.reviewsButtonOpensWindow
     }
 
     // A click on a notification of Reviews opens the pull request it's about where the Reviews
-    // button would. The agent's questions and the trust of a folder are only in the main window.
+    // button would. Something to answer or a fix to apply always goes to the PR Workspace, which is
+    // the only place for it. The trust of a folder is only in the main window, and so is the way to
+    // turn Watch GitHub on again.
     private func openAlerted(_ notice: ReviewsNotice) {
-        if reviewsOpenWindow {
+        let isProposal =
+            switch notice {
+            case .needsYou, .ciFixHeld: true
+            case .newRequest, .newRequests, .draftReady, .reviewed, .reviewAsks, .trustNeeded: false
+            }
+        let watches = services.settings?.settings.reviewsWatch == true
+        if reviewsOpenWindow || watches && isProposal {
             let window = { [self] in reviewWindow ?? newReviewWindow() }
             switch notice {
             case .newRequest(let pr), .ciFixHeld(let pr), .reviewAsks(let pr):
                 return window().show(pr)
             case .draftReady(let pr), .reviewed(let pr): return window().show(pr, at: .findings)
             case .newRequests: return window().show()
-            case .needsYou, .trustNeeded: break
+            case .needsYou(let pr, _): return window().show(pr, at: .proposals)
+            case .trustNeeded: break
             }
         }
         showForAlert()
@@ -1264,8 +1151,8 @@ public final class Shell {
             show: WindowShow.show(testHome: isTestHome, headless: headless))
     }
 
-    // What the review window leaves to the main one: an agent's session when you want it there, and
-    // the Event log.
+    // What the review window leaves to the main one: an agent's session when you want it there, the
+    // trust of a repository and the Event log.
     private func withMainWindow(_ links: ReviewPageLinks) -> ReviewPageLinks {
         guard !services.readsOnly else { return links }
         links.openSession = { [weak self] pr in
@@ -1276,6 +1163,10 @@ public final class Shell {
             }
         }
         seatSessions(links)
+        links.openTrust = { [weak self] repo in
+            self?.show()
+            self?.reviews.links.openTrust(repo)
+        }
         links.showInLog = { [weak self] pr in
             guard self?.reviews.links.hasProblem(pr) == true else { return nil }
             return {
@@ -1303,13 +1194,13 @@ public final class Shell {
 
     // The open of the session of a clicked notification (RunPlan.notifiedOpenStep): with its row
     // and the runner, the shell selects the row and runs Open through the runner. Open does
-    // nothing for a parked or an external row. While the session list has not loaded or the
-    // runner is not there, the session waits for the next change of the rows. A loaded list with
-    // no row of the session stops the wait.
+    // nothing for a parked or an external row. While no session list came or the runner is not
+    // there, the session waits for the next change of the rows. A list with no row of the session
+    // stops the wait.
     private func openWaitingNotified() {
         guard let sessionId = notifiedWait else { return }
         let list = services.sessions
-        switch RunPlan.notifiedOpenStep(sessionId, rows: list.rows, loaded: list.loaded) {
+        switch RunPlan.notifiedOpenStep(sessionId, rows: list.rows, loaded: list.hasList) {
         case .wait:
             return
         case .drop:
@@ -1322,34 +1213,25 @@ public final class Shell {
         }
     }
 
-    // A module's notification goes straight to the notifier while Settings has Notifications on,
-    // and shows also while the window has the focus, as the usage notification does. A click
-    // shows the window and opens the module's first panel if it's still loaded, and a refusal
-    // gives the Event log its one line.
-    func notifyModule(_ id: String, title: String, body: String) {
-        guard services.settings?.settings.notifications == true else { return }
-        services.notifier.show(
-            AlertNote(title: title, body: body, source: .module(id: id)),
-            onClick: { [weak self] _ in self?.moduleNotificationClicked(id) },
-            onFailed: { [weak self] in self?.services.notificationRefused() })
-    }
-
-    private func moduleNotificationClicked(_ id: String) {
-        showForAlert()
-        guard let panel = modules.entry(id)?.manifest.panels.first else { return }
-        layout.apply(.open(.module(id: id, panel: panel.id)))
-    }
-
     // True when the window has the focus. A headless window counts as focused, so the background
     // moves.
     private var windowFocused: Bool {
         WindowShow.seenFocused(windowKey, headless: headless)
     }
 
-    // The focus input of the alert rule: the window is open and has the focus, or the review window
-    // has it. A closed window can keep its last key state, so it counts as not focused. A headless
-    // window counts as focused, so no alert notification shows.
-    private var alertFocused: Bool {
+    // The focus input of the alert rule: the main window is open and has the focus. A closed window
+    // can keep its last key state, so it counts as not focused. A headless window counts as
+    // focused, so no alert notification shows.
+    private var mainFocused: Bool {
+        WindowShow.seenFocused(windowOpen && windowKey, headless: headless)
+    }
+
+    // The session that somebody is looking at in the review window.
+    var alertSeen: String? { hasReviewFocus ? reviewChat?.text : nil }
+
+    // The same for the notifications of Reviews. The review window has the pull requests too, so it
+    // counts as well.
+    private var reviewsFocused: Bool {
         WindowShow.seenFocused(windowOpen && windowKey || hasReviewFocus, headless: headless)
     }
 
@@ -1367,7 +1249,7 @@ public final class Shell {
         content.sideBarWidth = metrics.points(SideBarView.width)
         look.interfaceScale = settings.interfaceScale
         look.panelTransparency = settings.panelTransparency
-        fixedView?.applyLook()
+        layoutSwitch.view?.applyLook()
         overviews.rowFlash = settings.rowFlash
         chats.setFont(settings.terminalFont, metrics: metrics)
         if motion == nil {
@@ -1378,12 +1260,13 @@ public final class Shell {
             motion?.setSetting(settings.animatedBackground)
         }
         updateMotion()
-        modules.setDeveloperMode(settings.developerMode)
+        modules.hub.setDeveloperMode(settings.developerMode)
     }
 
     // A new key map of the settings, with the dictation key.
     public func setKeys(_ keys: KeyMap) {
         filter.setKeys(keys)
+        overviews.keys = keys
     }
 
     // The settings store opened: Settings gets its model with the live model, linked to the window
@@ -1431,9 +1314,8 @@ public final class Shell {
     //
     // The model gets the confirm dialog of the Settings window, for example for Reset all keys, and
     // the state of the dialogs of both windows. A confirmation while another one shows gives
-    // false. A confirmed turn-on of the automatic comment handling, of the merge conflicts, of the
-    // push of merges or of the failing CI of Reviews reaches the Reviews part (ReviewsParts.
-    // autoFixConfirmed, resolveConflictsConfirmed, pushMergesConfirmed and fixCIConfirmed).
+    // false. A confirmed turn-on of an automatic setting of Reviews reaches the Reviews part
+    // (ReviewsParts.confirmed).
     package func settingsLinks() -> SettingsLinks {
         let (dialogs, own) = (dialogs, settingsDialogs)
         let modes = window.modes
@@ -1447,7 +1329,7 @@ public final class Shell {
             // The switch waits for the next turn, so the click on the row never lets go of the
             // body it came from.
             requestLayoutMode: { [weak self] mode in
-                Task { @MainActor [weak self] in self?.setLayoutMode(mode) }
+                Task { @MainActor [weak self] in self?.layoutSwitch.set(mode) }
             },
             appFinder: {
                 GeneralApps.find(home: home, terminal: $0, exists: ProjectApps.fileExists)
@@ -1458,17 +1340,19 @@ public final class Shell {
             onOpen: { [weak services] in services?.readLoginItemAgain() },
             openPanel: { [weak self] in self?.layout.apply(.open($0)) },
             reviews: ReviewsLinks(
-                confirmAutoFix: { [weak services] in services?.reviews?.autoFixConfirmed() },
-                confirmResolveConflicts: { [weak services] in
-                    services?.reviews?.resolveConflictsConfirmed()
+                confirmed: { [weak services] in services?.reviews?.confirmed($0) },
+                removeClones: { [weak services] in
+                    guard let reviews = services?.reviews else {
+                        return services.map(Self.noReviews)
+                    }
+                    return await reviews.removeAllClones()
                 },
-                confirmPushMerges: { [weak services] in
-                    services?.reviews?.pushMergesConfirmed()
-                },
-                confirmFixCI: { [weak services] in services?.reviews?.fixCIConfirmed() },
-                removeClones: { [weak services] in await services?.reviews?.removeAllClones() },
+                damagedClones: { [weak services] in services?.reviews?.damagedClones ?? [] },
+                identities: { [weak services] in await services?.reviews?.identities() },
                 copies: SavedCopiesLinks(
-                    list: { [weak services] in await services?.reviews?.savedCopies() ?? [] },
+                    list: { [weak services] in
+                        await services?.reviews?.savedCopies().map(SavedCopyRow.init)
+                    },
                     size: { [weak services] in await services?.reviews?.sizeOfSavedCopy($0) },
                     show: { NSWorkspace.shared.activateFileViewerSelecting([$0]) },
                     delete: { [weak services] in await services?.reviews?.deleteSavedCopy($0) }),
@@ -1477,7 +1361,7 @@ public final class Shell {
                 },
                 readScopes: { [weak services] in await services?.reviews?.readScopes() },
                 userHome: { [weak services] in services?.reviews?.userHome },
-                explain: ExplainModel.isOn ? explain : nil),
+                explain: ExplainModel.isOn ? ExplainLinks(explain) : ExplainLinks()),
             updates: UpdatesLinks(
                 version: updater.version, state: updater.state, check: updater.check,
                 openReleaseNotes: { [weak self] in _ = self?.openReleaseNotes() }),
@@ -1490,87 +1374,23 @@ public final class Shell {
                         await self?.pickModuleFolder(
                             message: "Pick a repository for your daily update.", button: "Add")
                     }
-                }, suggestStyle: { [dailyUpdate] in await dailyUpdate.suggestStyle() }),
-            modules: moduleLinks())
+                }, isOnGitHub: { [dailyUpdate] in await dailyUpdate.isOnGitHub($0) },
+                suggestStyle: { [dailyUpdate] in await dailyUpdate.suggestStyle() }),
+            modules: modules.settingsLinks())
     }
 
-    // The links of Settings > Modules to the module hub, the installed modules and Heimdall's
-    // core. The rows read the hub's observed list and problems, the installed modules' observed
-    // record and update states and the core's observed records, so the section follows each
-    // load, install, check, update, going back and removal and each grant, model, cap and job,
-    // the cap for all modules and the day's count of every module's jobs among them.
-    // Each folder loses any character that could change how the row reads, then shows the home
-    // as "~". A switch turned off takes the permission away at once, and one turned on asks in
-    // Heimdall's panel first, so it only shows On once the user has allowed it there. Choose
-    // channels… puts the module's channel picker up in Heimdall's panel. Open and Remove go
-    // through the hub for either kind of module. With no host there are no installed modules,
-    // and the installed links do nothing.
-    private func moduleLinks() -> ModulesLinks {
-        let modules = modules
-        let installed = installed
-        let core = modules.core
-        let home = services.home.path(percentEncoded: false)
-        let hostProblem = moduleHostProblem?.text
-        return ModulesLinks(
-            available: { modules.isAvailable }, hostProblem: { hostProblem },
-            rows: {
-                let rows = modules.modules.filter(\.isDev).map { module in
-                    let id = module.id
-                    return DevModuleRow(
-                        id: id, name: module.manifest.name,
-                        folder: ModulesRows.shortFolder(
-                            withoutHiddenCharacters(module.folder), home: home),
-                        problem: modules.problemText(of: id), tier: module.manifest.tier.badge,
-                        permissions: Self.permissionRows(module, core: core),
-                        jobs: Self.jobsRow(module, core: core), sampleData: module.sampleData)
-                }
-                return rows + modules.heldDevModules.map { Self.heldDevRow($0, home: home) }
-            },
-            load: { [weak self] in
-                let folder = await self?.pickModuleFolder(
-                    message: ModulesRows.pickerMessage, button: ModulesRows.pickerButton)
-                guard let folder else { return .cancelled }
-                return Self.moduleLoad(await modules.load(folder: folder))
-            },
-            open: { modules.openPanels(of: $0) },
-            reload: { Self.reloadText(await modules.reload($0)) },
-            remove: { modules.remove($0) }, checkFolders: { await modules.checkFolders() },
-            setPermission: { id, permission, on in
-                guard let permission = ModulePermission(rawValue: permission) else { return }
-                core?.setPermission(permission, on: on, module: id)
-            },
-            setModel: { core?.setModel($1, module: $0) },
-            setDailyCap: { core?.setDailyCap($1, module: $0) },
-            setDailyCapInAll: { core?.setDailyCapInAll($0) },
-            jobsInAll: { core?.jobsInAll() ?? (used: 0, cap: CallLimits.standard.dailyCapInAll) },
-            capInAllUnsaved: { core?.capInAllUnsaved() ?? false },
-            canSave: { core?.canSave ?? true },
-            installed: { Self.installedRows(installed, hub: modules, home: home) },
-            installFromFolder: { [weak self] in
-                guard let installed else { return .cancelled }
-                let folder = await self?.pickModuleFolder(
-                    message: ModulesRows.installPickerMessage,
-                    button: ModulesRows.installPickerButton)
-                guard let folder else { return .cancelled }
-                return Self.installLoad(await installed.installFromFolder(folder))
-            },
-            installFromGitHub: { [weak self] in
-                guard let self, let installed else { return .cancelled }
-                return await installFromGitHub(installed)
-            },
-            update: { await installed?.update($0)?.text },
-            goBack: { await installed?.goBack($0)?.text },
-            checkForUpdates: { await installed?.checkForUpdates() },
-            setSampleData: { modules.setSampleData($1, for: $0) },
-            chooseChannels: { _ = core?.chooseChannels(for: $0) },
-            slack: Self.slackLinks(slackAccount))
+    // Why nothing can be done with the copies on this Mac: the part that looks after them needs
+    // Claude Code, or it's still to come.
+    private static func noReviews(_ services: AppServices) -> String {
+        services.sessions.status == .claudeNotFound
+            ? AgentListError.claudeNotFound.message
+            : "Bifrost is still starting. Try again in a moment."
     }
 
     // The folder picker for Load from folder… and Install from folder…, with the message and
-    // button of each: the system's picker as a sheet on the window, unless a test has set its
-    // own. nil when the user cancels.
+    // button of each: the system's picker as a sheet on the window. nil when the user
+    // cancels.
     private func pickModuleFolder(message: String, button: String) async -> URL? {
-        if let pickFolder { return await pickFolder(message, button) }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -1582,11 +1402,17 @@ public final class Shell {
         return panel.url
     }
 
-    // Open the release notes dialog (Updates in Settings, and the test port).
+    // Open the release notes dialog (Updates in Settings, and the test port). While another dialog
+    // is open the window says so, as it does for a New session.
     @discardableResult
     public func openReleaseNotes() -> Bool {
         leaveSettings()
-        return releaseNotes.open(in: dialogs)
+        if releaseNotes.open(in: dialogs) { return true }
+        switch dialogs.dialog {
+        case nil, .releaseNotes: break
+        default: runner?.messages.dialogBusy()
+        }
+        return false
     }
 
     // MARK: - The animated background
@@ -1603,7 +1429,7 @@ public final class Shell {
         // A warning of Live details can read again when the window gets the focus.
         if key { live.windowFocused() }
         updateMotion()
-        modules.windowKey(key)
+        modules.hub.windowKey(key)
     }
 
     private func reduceMotionChanged() {
@@ -1625,308 +1451,4 @@ public final class Shell {
         motion = next
         content.background.apply(next)
     }
-
-    #if DEBUG
-    // MARK: - The debug bench
-
-    // The PTY manager of the chats, after the services found claude. The bench checks its claude.
-    public var ptys: PTYManager? { services.ptys }
-
-    // The phase of the background motion (moving, paused or still), or none before the settings
-    // open. The test port shows it, so a bench run shows that the background moves.
-    public var backgroundPhase: String { motion.map { "\($0.phase)" } ?? "none" }
-
-    // The parts of the window for a run of the debug bench: the window, the canvas, the layout, the
-    // chats, the PTY manager, the session IDs of the rows (sorted) and the motion of the
-    // background.
-    public func benchStage() -> BenchStage {
-        BenchStage(
-            window: window.window, canvas: canvas, layout: layout, chats: chats,
-            ptys: { [weak services] in services?.ptys },
-            sessionIds: { [weak services] in
-                Set((services?.sessions.rows ?? []).map(\.sessionId)).sorted()
-            },
-            setMotion: { [weak self] motion in
-                self?.benchMotion = motion
-                self?.updateMotion()
-            })
-    }
-
-    // MARK: - The test port
-
-    // The Overview panels of the layout for the state of the test port, in the order of the
-    // frames: for each panel, its ID, the ID of the active tab, the sort column and its
-    // direction, and the rows of the active tab in view order (the ID and the name of each row).
-    public var overviewsState: JSONValue {
-        let panels = layout.layout.frames.flatMap(\.panels).filter { $0.kind == .overview }
-        return .array(
-            panels.map { panel in
-                let tab = overviews.config(panel).activeTab
-                let rows = overviews.viewRows(panel).map { row -> JSONValue in
-                    ["id": .string(row.sessionId), "name": .string(row.name)]
-                }
-                return [
-                    "panel": .string(panel.text), "tab": .string(tab.id),
-                    "sort": .string(tab.sort.column.rawValue),
-                    "desc": .bool(tab.sort.descending), "rows": .array(rows),
-                ]
-            })
-    }
-
-    // The report of the import of this start for the state of the test port: the fields of the
-    // marker file with no version. null when no import ran.
-    public var importState: JSONValue {
-        guard let report = services.importReport else { return .null }
-        return [
-            "at": .int(report.at), "imported": .array(report.imported.map(JSONValue.string)),
-            "kept": .array(report.kept.map(JSONValue.string)),
-            "skipped": .object(report.skipped.mapValues(JSONValue.string)),
-        ]
-    }
-
-    // The saved settings for the state of the test port: the fields of settings.json. null
-    // before the settings store opens.
-    public var settingsState: JSONValue {
-        guard let settings = services.settings?.settings,
-            let fields = SettingsPatch.fields(of: settings)
-        else { return .null }
-        return .object(fields)
-    }
-
-    // The status of Live details for the state of the test port, as the live model has it: the
-    // fields of LiveStatus. null before the first read.
-    public var liveDetailsState: JSONValue {
-        guard let status = live.status else { return .null }
-        return [
-            "plugin": .string(status.plugin.rawValue), "modCurrent": .bool(status.modCurrent),
-            "oldInstall": .bool(status.oldInstall), "listening": .bool(status.listening),
-            "liveSessions": .int(status.liveSessions),
-            "claudeVersion": status.claudeVersion.map(JSONValue.string) ?? .null,
-            "versionOk": .bool(status.versionOk),
-            "error": status.error.map(JSONValue.string) ?? .null,
-        ]
-    }
-
-    // The status of the skills for the state of the test port, as the live model has it: the
-    // plugin, folderCurrent, the names of the skills and the error. null before the first read.
-    public var skillsPluginState: JSONValue {
-        guard let status = live.skillsStatus else { return .null }
-        return [
-            "plugin": .string(status.plugin.rawValue), "folderCurrent": .bool(status.folderCurrent),
-            "skills": .array(status.skills.map { .string($0.name) }),
-            "error": status.error.map(JSONValue.string) ?? .null,
-        ]
-    }
-
-    // The rows of the session list for the state of the test port, in the order of the list: the
-    // session ID, the state, the pid or null, and listed (SessionRow.listedActive).
-    public var sessionsState: JSONValue {
-        .array(
-            services.sessions.rows.map { row -> JSONValue in
-                [
-                    "id": .string(row.sessionId), "state": .string("\(row.state)"),
-                    "pid": row.pid.map { .int(Int($0)) } ?? .null,
-                    "listed": .bool(row.listedActive),
-                ]
-            })
-    }
-
-    // Run the session command Resume on the row of the session for the test port, as the Resume
-    // action does. The result is nil when the resume worked, else the text of the refusal.
-    public func resumeSession(_ sessionId: String) async -> String? {
-        guard let actions = services.actions else { return ActionRefusal.claudeNotFound.message }
-        do throws(ActionRefusal) {
-            _ = try await actions.run(.resume(sessionId))
-            return nil
-        } catch {
-            return error.message
-        }
-    }
-
-    // Run an action of Live details (skills false) or of the skills (skills true) for the test
-    // port, as the button of its section does, but with no confirm for Remove. The result is nil
-    // when the action worked, else the text of the failure.
-    public func runPluginAction(_ action: LiveAction, skills: Bool) async -> String? {
-        await live.runAction(action, skills ? .skills : .live)?.message
-    }
-
-    // Change the settings with the patch of a request of the test port, in one edit of the
-    // settings store (SettingsPatch). The result is nil when the edit saved, else the reason
-    // for the answer. A refused patch changes nothing.
-    public func changeSettings(_ patch: [String: JSONValue]) async -> String? {
-        do throws(SettingsPatchRefusal) {
-            guard let store = services.settings else { throw .notOpen }
-            let change = try SettingsPatch(patch, settings: store.settings)
-            do throws(SettingsError) {
-                try await store.edit { change.apply(to: &$0) }
-            } catch {
-                throw .notSaved(error)
-            }
-            return nil
-        } catch {
-            return error.message
-        }
-    }
-
-    // The Event log for the state of the test port: the number of entries and the texts of the
-    // newest 5 (TestPortMessage.events).
-    public var eventsState: JSONValue { TestPortMessage.events(services.eventLog.entries) }
-
-    // The Usage HUD for the state of the test port: the bars and the source line of now. The
-    // values hold no token.
-    public var usageState: JSONValue {
-        let view = UsageView.of(
-            services.registry?.usage, now: services.now().millisecondsSince1970,
-            account: services.poller?.value, zone: .autoupdatingCurrent)
-        return TestPortMessage.usage(bars: view.bars, source: view.source.sentence)
-    }
-
-    // The Reviews panel: the rows of both tabs, the consent of the automatic rounds and the
-    // problem line (TestPortMessage.reviews).
-    public var reviewsState: JSONValue {
-        let snapshot = ReviewsParts.snapshot(
-            settings: services.settings?.settings, parts: services.reviews,
-            claudeMissing: services.sessions.status == .claudeNotFound)
-        let parts = services.reviews
-        return TestPortMessage.reviews(
-            snapshot, consent: parts?.autoFixConsent, round: { parts?.round(of: $0) })
-    }
-
-    // The rows that the Watchlist shows, in watch order, or null while it is in no frame.
-    public var watchlistState: JSONValue {
-        guard let panel = watchlist.shown else { return .null }
-        return TestPortMessage.rows(panel.input?.rows ?? [])
-    }
-
-    // The release notes dialog: null while it does not show (ReleaseNotesHost.testPortState).
-    public var releaseNotesState: JSONValue { releaseNotes.testPortState(of: dialogs) }
-
-    // The Daily update: null with no service (DailyUpdateHost.testPortState).
-    public var dailyUpdateState: JSONValue { dailyUpdate.testPortState }
-
-    // The level of the Performance monitor and its number of reasons.
-    public var performanceState: JSONValue { performance.testPortState }
-
-    // The daily op of the test port (DailyUpdateHost.testPortOp).
-    public func runDailyTest(_ action: TestDailyAction) -> String? {
-        dailyUpdate.testPortOp(action)
-    }
-
-    // The PR line of each Show Info panel in a frame: the panel ID and the PR
-    // (TestPortMessage.pr).
-    public var showInfoState: JSONValue {
-        .array(
-            showInfo.models.map { model in
-                [
-                    "panel": .string(PanelID.showInfo(model.session).text),
-                    "pr": TestPortMessage.pr(model.pr),
-                ]
-            })
-    }
-
-    // Why the test port cannot sort an Overview. The message is the error text of the answer.
-    public enum OverviewSortRefusal: Error, Equatable {
-        // The panel is not an Overview in a frame.
-        case notOpen
-        // The active tab hides the column, so its header is not there to click.
-        case hiddenColumn
-
-        public var message: String {
-            switch self {
-            case .notOpen: "the Overview is not open"
-            case .hiddenColumn: "the column is not visible in the active tab"
-            }
-        }
-    }
-
-    // Sort the active tab of the Overview panel by the column, as a click on its header does: a
-    // new column sorts in its first direction, and the sort column changes its direction. A
-    // panel that is not in a frame, or a column that the active tab hides, gives a refusal and
-    // changes nothing.
-    public func sortOverview(
-        _ panel: PanelID, by column: OverviewColumn
-    ) throws(OverviewSortRefusal) {
-        guard panel.kind == .overview, overviews.isOpen(panel) else { throw .notOpen }
-        let tab = overviews.config(panel).activeTab
-        guard tab.columns.contains(column) else { throw .hiddenColumn }
-        overviews.update(panel, .sortBy(tab.id, column))
-    }
-
-    // The session actions for the state of the test port: the selected ID, the notice line and
-    // the error line of the runner, whether a dialog shows, and the IDs of the rows with an
-    // action that did not end, in the order of the rows. Before the runner, the lines are null
-    // and no row runs.
-    public var actionsState: [String: JSONValue] {
-        let rows = services.registry?.rows ?? []
-        let running = runner.map { runner in rows.filter { runner.isRunning($0.sessionId) } } ?? []
-        return [
-            "selected": selection.selectedId.map(JSONValue.string) ?? .null,
-            "notice": runner?.notice.map(JSONValue.string) ?? .null,
-            "error": runner?.error.map(JSONValue.string) ?? .null,
-            "dialog": .bool(dialogs.isOpen),
-            "running": .array(running.map { .string($0.sessionId) }),
-        ]
-    }
-
-    // Run the action of a request of the test port, with the answers to its dialogs
-    // (TestActionDriver). The result is nil at the end of the run, else the reason for the
-    // answer.
-    public func runTestAction(_ action: TestAction) async -> String? {
-        guard let runner else { return "the session actions need claude" }
-        return await TestActionDriver.run(action, on: runner, clock: services.clock)
-    }
-
-    // Type the text into the session, as the send box does. The result is nil at the end of the
-    // send, else the reason for the answer.
-    public func sendTestText(_ session: SessionID, _ text: String) async -> String? {
-        guard let runner else { return "the session actions need claude" }
-        return await TestActionDriver.send(text, to: session, on: runner)
-    }
-
-    // Opens Settings at the page with this ID, for the screenshot copy. nil once it shows, else
-    // why not.
-    public func openTestSection(_ id: String) -> String? {
-        guard let page = SettingsPage(rawValue: id) else { return "there's no such section" }
-        guard let model = settingsModel else { return "the settings haven't opened yet" }
-        model.open(SettingsTarget(page))
-        guard model.navigator.page == page else {
-            return "Settings didn't open, as a save is under way"
-        }
-        return nil
-    }
-
-    // Makes the window width by height points with its top left corner where it was, moved in
-    // as far as it takes to stay on its screen (TestPortMessage.windowFrame), for the
-    // screenshot copy. nil once it's that size, else why not.
-    public func sizeTestWindow(width: Int, height: Int) -> String? {
-        let shown = window.window
-        guard let screen = shown.screen ?? NSScreen.main else {
-            return "the window isn't on a screen"
-        }
-        let bounds = { (rect: NSRect) in
-            WindowBounds(
-                x: Double(rect.minX), y: Double(rect.minY), width: Double(rect.width),
-                height: Double(rect.height))
-        }
-        guard
-            let frame = TestPortMessage.windowFrame(
-                width: width, height: height, current: bounds(shown.frame),
-                visible: bounds(screen.visibleFrame))
-        else { return "the window can't be \(width) by \(height) points on its screen" }
-        shown.setFrame(
-            NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height),
-            display: true)
-        return nil
-    }
-
-    // Moves and sizes the frame that holds the panel, as a drag would, for the screenshot copy.
-    // The layout keeps the frame inside the canvas, so a rect bigger than it fills it. nil once
-    // it's done, else why not.
-    public func setTestFrame(_ panel: PanelID, _ rect: LayoutRect) -> String? {
-        guard let frame = layout.layout.frame(of: panel) else { return "the panel isn't open" }
-        guard !frame.locked, !frame.minimised else { return "the panel's frame can't move" }
-        layout.apply(.setRect(frame.id, rect))
-        return nil
-    }
-    #endif
 }

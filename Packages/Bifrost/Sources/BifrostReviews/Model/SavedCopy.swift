@@ -1,5 +1,6 @@
 // What Bifrost keeps of a finished copy of a pull request (docs/behaviour/reviews.md, "When a copy
 // is finished"): the note beside it on the disk, the reasons it was kept, and the words for them.
+import BifrostFoundation
 import Foundation
 
 // One thing in a copy that isn't on GitHub, or that Bifrost can't tell. A copy with none of these
@@ -136,6 +137,26 @@ package struct SavedCopy: Sendable, Equatable, Identifiable {
     }
 }
 
+// What clearClone found in a clone.
+enum ClearedClone {
+    // Nothing that isn't on GitHub, so it can go.
+    case clear
+    // Something of a person's, or that Bifrost can't tell.
+    case holdsWork
+    // Nothing is saved from it, and git can't read it, as after a full disk.
+    case unreadable
+}
+
+// The clones that Remove all copies left.
+package struct KeptClones: Sendable, Equatable {
+    // There's work in them, or something Bifrost couldn't check.
+    package var repos: [RepoName] = []
+    // git couldn't read them.
+    package var unreadable: [RepoName] = []
+    // The first delete that failed.
+    package var failure: FileError?
+}
+
 package enum CopyTexts {
     static let waiting = "A program still has it open, so Bifrost will check it again later"
     static let noNote = "Bifrost can't read its note about it"
@@ -195,13 +216,24 @@ package enum CopyTexts {
 
     static let locked = "it's locked with git worktree lock"
 
+    // git can't read these, so only you can say whether they can go.
+    static func unreadable(_ repos: [RepoName], _ layout: ReviewsLayout) -> String? {
+        guard !repos.isEmpty else { return nil }
+        let folders = repos.map {
+            (layout.clone($0).plainPath as NSString).abbreviatingWithTildeInPath
+        }
+        return "git couldn't read \(folders.joined(separator: ", ")), so Bifrost left "
+            + (repos.count == 1 ? "that folder" : "those folders")
+            + " alone. Delete by hand to have the repository copied again."
+    }
+
     // Remove all clones left these.
     package static func kept(_ repos: [RepoName]) -> String? {
         guard !repos.isEmpty else { return nil }
         let names = repos.prefix(3).map(\.description).joined(separator: ", ")
             + (repos.count > 3 ? " and \(repos.count - 3) more" : "")
         return "Bifrost kept \(repos.count == 1 ? "its copy" : "its copies") of \(names), because "
-            + "there's saved work in it, or something Bifrost couldn't check. Look under Saved "
-            + "copies first."
+            + "there's saved work or a waiting change in it, or something Bifrost couldn't "
+            + "check. Look under Saved copies first."
     }
 }

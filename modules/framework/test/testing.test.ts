@@ -449,10 +449,12 @@ test('aNodeOverTheCapIsRefused', () => {
     ['append', 1, id],
   ]
   assert.deepEqual(checker.check(one(5_001)), [
-    "Op 0 makes node 5001, which would take the tree over Heimdall's cap of 5,000 nodes",
+    "The tree would hold 5,001 nodes, over Heimdall's cap of 5,000 nodes",
   ])
-  // Taking one away makes room again.
+  // Taking one away makes room again, before or after, as React makes rows that move to another
+  // list before it takes the old ones away.
   assert.deepEqual(checker.check([['remove', 1, 5_000], ...one(5_001)]), [])
+  assert.deepEqual(checker.check([...one(5_002), ['remove', 1, 5_001]]), [])
 })
 
 // Heimdall takes a batch whole or not at all, so after a refusal the tree is as it was, and the
@@ -492,6 +494,23 @@ test('theOpAndTextCapsHold', () => {
   assert.deepEqual(checker.check([['setText', 101, 'x'.repeat(7_997)]]), [
     "The tree would hold 400,001 UTF-16 units of text, over Heimdall's budget of 400,000",
   ])
+})
+
+// A batch comes on one line of at most 1 MiB, and most Chinese, Japanese and Korean characters take
+// three bytes there, so 360,000 of them go over it though the tree takes 400,000 units.
+test('aBatchLongerThanItsLineIsRefused', () => {
+  const texts = (character: string): Op[] => [
+    ...mainPanel,
+    ...Array.from({ length: 45 }, (_, at): Op[] => [
+      ['create', 2 + at * 2, 'Text', {}],
+      ['text', 3 + at * 2, character.repeat(8_000)],
+      ['append', 2 + at * 2, 3 + at * 2],
+      ['append', 1, 2 + at * 2],
+    ]).flat(),
+  ]
+  assert.deepEqual(new BatchChecker(['main']).check(texts('x')), [])
+  const [line = ''] = new BatchChecker(['main']).check(texts('日'))
+  assert.match(line, /^The batch is 1,08\d,\d{3} bytes of JSON, over Heimdall's cap of 1,048,576$/)
 })
 
 // Slack's ids for the tests below: two channels, a user and three messages' ts, oldest first.
@@ -1306,6 +1325,7 @@ test('theHostsCallCapsHold', async () => {
   assert.equal(hostLimits.callArgsBytes, argsBytes)
   assert.equal(hostLimits.callNameCharacters, findLet(hostSwift, 'callNameCharacters'))
   assert.equal(hostLimits.nesting, findLet(hostSwift, 'nesting'))
+  assert.equal(hostLimits.replyLineBytes, findLet(hostSwift, 'replyLineBytes'))
 
   // Every call waits, as the answer never comes, so the one after the cap is turned down.
   const waiting = runModule(

@@ -88,11 +88,11 @@ struct ModuleHubInstalledTests {
         let rig = try HubRig(afterCode: HubRig.recordPid, developerMode: false, installs: true)
         defer { rig.remove() }
         #expect(try await rig.install(prepared(asks: [.notify])) == nil)
-        #expect(rig.hub.modules.map(\.id) == ["demo"])
-        #expect(try rig.core.record("demo").grants.allowed == [.notify])
+        expectEqual(rig.hub.lists.modules.map(\.id), ["demo"])
+        try expectEqual(rig.core.record("demo").grants.allowed, [.notify])
         rig.hub.panelOpened(demoPanel)
         #expect(await waitUntil { rig.pids.count == 1 })
-        #expect(rig.runs == 1)
+        expectEqual(rig.runs, 1)
         #expect(rig.hub.notice(of: "demo") == nil)
         let session = try #require(rig.hub.sessions["demo"])
         #expect(session.runtime != nil)
@@ -112,17 +112,17 @@ struct ModuleHubInstalledTests {
         let older = rig.anotherHub(installs: true, inventory: .current)
         defer { older.stopAll() }
         await older.waitForOpen()
-        #expect(older.modules.map(\.id) == ["demo"])
+        expectEqual(older.lists.modules.map(\.id), ["demo"])
         older.panelOpened(demoPanel)
         let notice = older.notice(of: "demo")
         guard case .needsNewerBifrost(let incompatibility)? = notice else {
             Issue.record("Not refused for its requires: \(String(describing: notice))")
             return
         }
-        #expect(notice?.text == "Incompatible with this version of Bifrost.")
+        expectEqual(notice?.text, "Incompatible with this version of Bifrost.")
         #expect(notice?.action == nil)
-        #expect(older.problem(of: "demo") == .needsNewerBifrost(incompatibility))
-        #expect(rig.log.values.last == "demo 1.2.0 incompatible. \(needsLaterSlack)")
+        expectEqual(older.problem(of: "demo"), .needsNewerBifrost(incompatibility))
+        expectEqual(rig.log.values.last, "demo 1.2.0 incompatible. \(needsLaterSlack)")
         #expect(older.sessions["demo"]?.runtime == nil && !rig.fake.started)
         older.stopAll()
 
@@ -172,7 +172,7 @@ struct ModuleHubInstalledTests {
         await updated.waitForOpen()
         updated.panelOpened(demoPanel)
         #expect(await waitUntil { rig.pids.count == 1 })
-        #expect(updatedReads.values == ["demo"])
+        expectEqual(updatedReads.values, ["demo"])
     }
 
     // Developer mode going off ends only the dev module's run and closes only its panel. The
@@ -182,8 +182,8 @@ struct ModuleHubInstalledTests {
         defer { rig.remove() }
         let hub = rig.hub
         #expect(try await rig.install(prepared()) == nil)
-        #expect(await hub.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
-        #expect(hub.modules.map(\.id) == ["demo", "ideas"])
+        #expect(await hub.dev.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
+        expectEqual(hub.lists.modules.map(\.id), ["demo", "ideas"])
         hub.panelOpened(demoPanel)
         #expect(await waitUntil { rig.pids.count == 1 })
         hub.panelOpened(ideasPanel)
@@ -192,11 +192,11 @@ struct ModuleHubInstalledTests {
 
         rig.calls.developerMode = false
         hub.setDeveloperMode(false)
-        #expect(rig.calls.closed == [ideasPanel])
+        expectEqual(rig.calls.closed, [ideasPanel])
         hub.panelClosed(ideasPanel)
         #expect(await waitUntil { hostGone(ideas) })
-        #expect(hub.modules.map(\.id) == ["demo"])
-        #expect(kill(demo, 0) == 0)
+        expectEqual(hub.lists.modules.map(\.id), ["demo"])
+        expectEqual(kill(demo, 0), 0)
         #expect(hub.notice(of: "demo") == nil)
         let event = ModuleEvent(handler: 4, value: .null)
         #expect(
@@ -216,13 +216,13 @@ struct ModuleHubInstalledTests {
         let install = Task { await installed.install(demo) }
         #expect(await waitUntil { core.desk.current != nil })
         let plans = try rig.moduleFolder("plans", id: "plans", asks: [.readUsage], code: "b()")
-        let load = Task { await hub.load(folder: plans) }
+        let load = Task { await hub.dev.load(folder: plans) }
         #expect(await waitUntil { core.desk.held == 2 })
 
         rig.calls.developerMode = false
         hub.setDeveloperMode(false)
-        #expect(await ended(load) == .cancelled)
-        #expect(core.desk.held == 1)
+        await expectEqual(ended(load), .cancelled)
+        expectEqual(core.desk.held, 1)
         guard case .approval(let shown)? = core.desk.current?.kind else {
             Issue.record("The desk shows \(String(describing: core.desk.current))")
             return
@@ -230,9 +230,9 @@ struct ModuleHubInstalledTests {
         #expect(shown.kind == .install && shown.module == "demo")
         core.desk.answer(true, item: try #require(core.desk.current).id)
         #expect(await ended(install) == nil)
-        #expect(hub.modules.map(\.id) == ["demo"])
-        #expect(core.record("demo").grants.allowed == [.notify])
-        #expect(core.record("plans") == ModuleRecord())
+        expectEqual(hub.lists.modules.map(\.id), ["demo"])
+        expectEqual(core.record("demo").grants.allowed, [.notify])
+        expectEqual(core.record("plans"), ModuleRecord())
     }
 
     // Remove closes the installed module's panels and ends its host at once, and once
@@ -253,18 +253,18 @@ struct ModuleHubInstalledTests {
         let versions = InstallFolders.root(in: support).appending(path: "demo")
             .path(percentEncoded: false)
         #expect(fileExists(versions))
-        #expect(core.record("demo").grants.allowed == [.notify])
+        expectEqual(core.record("demo").grants.allowed, [.notify])
 
         hub.remove("demo")
-        #expect(rig.calls.closed == [demoPanel])
-        #expect(hub.modules.isEmpty)
+        expectEqual(rig.calls.closed, [demoPanel])
+        #expect(hub.lists.modules.isEmpty)
         #expect(await waitUntil { hostGone(pid) })
         await hub.waitForWrites()
-        #expect(core.record("demo") == ModuleRecord())
+        expectEqual(core.record("demo"), ModuleRecord())
         #expect(!fileExists(storage.path(percentEncoded: false)))
         #expect(!fileExists(versions))
         #expect(await InstalledModuleStore.open(folder: support).modules.isEmpty)
-        #expect(hub.notice(of: "demo") == .notLoaded)
+        expectEqual(hub.notice(of: "demo"), .notLoaded)
     }
 
     // An update that saves ends the running module and starts the new version, closing the
@@ -286,15 +286,15 @@ struct ModuleHubInstalledTests {
         try next.manifest.write(to: source.appending(path: ModuleFolder.manifestName))
         try next.code.write(to: source.appending(path: ModuleFolder.codeName))
         #expect(try await rig.answering { await installed.update("demo") } == nil)
-        #expect(rig.calls.closed == [demoSide])
+        expectEqual(rig.calls.closed, [demoSide])
         #expect(await waitUntil { hostGone(first) })
         #expect(await waitUntil { rig.pids.count == 2 })
         #expect(hub.notice(of: "demo") == nil)
-        #expect(hub.entry("demo")?.manifest.version.text == "1.1.0")
+        expectEqual(hub.entry("demo")?.manifest.version.text, "1.1.0")
         // The second host got the new version's code.
         let codeLines = try rig.fake.received().filter(FakeModuleHost.isCodeLine)
-        #expect(codeLines.count == 2)
-        #expect(codeLines.last?.contains("1.1.0") == true)
+        expectEqual(codeLines.count, 2)
+        expectEqual(codeLines.last?.contains("1.1.0"), true)
     }
 
     // A byte changed by hand in the installed module.js, or in its manifest, stops the start
@@ -319,7 +319,7 @@ struct ModuleHubInstalledTests {
             hub.panelOpened(demoPanel)
             #expect(await waitUntil { hub.notice(of: "demo") == .filesChanged })
             #expect(hub.notice(of: "demo")?.action == nil)
-            #expect(hub.problem(of: "demo") == .filesChanged)
+            expectEqual(hub.problem(of: "demo"), .filesChanged)
             hub.panelClosed(demoPanel)
             try original.write(to: file)
         }
@@ -361,7 +361,7 @@ struct ModuleHubInstalledTests {
         _ = try await spoil()
         try firstBytes.write(to: first)
         #expect(try await rig.answering { await installed.goBack("demo") } == nil)
-        #expect(hub.entry("demo")?.manifest.version.text == "1.0.0")
+        expectEqual(hub.entry("demo")?.manifest.version.text, "1.0.0")
         #expect(hub.problem(of: "demo") == nil)
 
         _ = try await spoil()
@@ -388,8 +388,8 @@ struct ModuleHubInstalledTests {
         #expect(rig.make("crash"))
         hub.panelOpened(demoPanel)
         #expect(await waitUntil { hub.notice(of: "demo") == .crashed })
-        #expect(hub.notice(of: "demo")?.action == .reload)
-        #expect(rig.pids.count == 1)
+        expectEqual(hub.notice(of: "demo")?.action, .reload)
+        expectEqual(rig.pids.count, 1)
 
         try FileManager.default.removeItem(atPath: rig.folder.appending("crash"))
         let code = try rig.versionFolder().appending(path: ModuleFolder.codeName)
@@ -397,14 +397,14 @@ struct ModuleHubInstalledTests {
         try edited(installed, at: "1.2.0").write(to: code)
         hub.act(.reload, on: "demo")
         #expect(await waitUntil { hub.notice(of: "demo") == .filesChanged })
-        #expect(rig.pids.count == 1)
+        expectEqual(rig.pids.count, 1)
 
         try installed.write(to: code)
         hub.restart("demo")
         #expect(await waitUntil { rig.pids.count == 2 })
         #expect(hub.notice(of: "demo") == nil)
         // A dev module's Reload has nothing to read for it.
-        #expect(await hub.reload("demo") == .folderGone)
+        await expectEqual(hub.dev.reload("demo"), .folderGone)
     }
 
     // A panel restored at launch says nothing until installed.json has opened, then starts its
@@ -442,9 +442,9 @@ struct ModuleHubInstalledTests {
         rig.hub.panelOpened(stray)
         #expect(rig.hub.notice(of: "nothing") == nil)
         #expect(await waitUntil { rig.hub.notice(of: "nothing") == .notLoaded })
-        #expect(
-            ModuleNotice.notLoaded.text
-                == "This module isn't installed or loaded. Add it again from Settings > Modules.")
+        expectEqual(
+            ModuleNotice.notLoaded.text,
+            "This module isn't installed or loaded. Add it again from Settings > Modules.")
         #expect(ModuleNotice.notLoaded.action == nil)
         #expect(!rig.fake.started)
     }
@@ -469,13 +469,13 @@ struct ModuleHubInstalledTests {
         }
         for refused in [source, inside] {
             let start = await core.desk.startDiscuss(prompt: "Look", folder: refused, item: item.id)
-            #expect(start == .folderRefused, "\(refused)")
+            expectEqual(start, .folderRefused, "\(refused)")
         }
 
         hub.remove("demo")
         await hub.waitForWrites()
         let start = await core.desk.startDiscuss(prompt: "Look", folder: source, item: item.id)
-        #expect(start == .started("row-new"))
+        expectEqual(start, .started("row-new"))
     }
 
     // R22: a dev Load of an installed id, or a Reload whose folder now holds one, is refused
@@ -489,35 +489,35 @@ struct ModuleHubInstalledTests {
         let router = core.router(for: try #require(hub.entry("demo")), isOn: { true })
         let set = await router.answer(
             name: "storage.set", args: .object(["key": .string("k"), "value": .number(1)]))
-        #expect(set == .value(.null))
+        expectEqual(set, .value(.null))
         await hub.waitForWrites()
         let storage = try #require(
             ModuleStorage.folder(for: "demo", in: HubRig.support(of: rig.folder)))
         #expect(fileExists(storage.path(percentEncoded: false)))
 
         let copy = try rig.moduleFolder("demo-copy", id: "demo", asks: [.notify], code: "a()")
-        #expect(await hub.load(folder: copy) == .duplicate("demo"))
+        await expectEqual(hub.dev.load(folder: copy), .duplicate("demo"))
         let ideas = try rig.moduleFolder("ideas", code: "b()")
-        #expect(await hub.load(folder: ideas) == nil)
+        #expect(await hub.dev.load(folder: ideas) == nil)
         try rig.writeManifest(id: "demo", in: ideas)
-        #expect(await hub.reload("ideas") == .duplicate("demo"))
-        #expect(hub.problem(of: "ideas") == .duplicate("demo"))
+        await expectEqual(hub.dev.reload("ideas"), .duplicate("demo"))
+        expectEqual(hub.problem(of: "ideas"), .duplicate("demo"))
         #expect(core.desk.current == nil)
         await hub.waitForWrites()
-        #expect(core.record("demo").grants.allowed == [.notify])
+        expectEqual(core.record("demo").grants.allowed, [.notify])
         #expect(fileExists(storage.path(percentEncoded: false)))
-        #expect(hub.modules.map(\.id) == ["demo", "ideas"])
+        expectEqual(hub.lists.modules.map(\.id), ["demo", "ideas"])
 
         let plans = try prepared(
             id: "plans", asks: [.notify], source: .folder(path: "/Users/test/plans"))
         let install = Task { await installed.install(plans) }
         #expect(await waitUntil { core.desk.current != nil })
         let plansFolder = try rig.moduleFolder("plans", id: "plans", code: "c()")
-        #expect(await hub.load(folder: plansFolder) == .duplicate("plans"))
+        await expectEqual(hub.dev.load(folder: plansFolder), .duplicate("plans"))
         core.desk.answer(true, item: try #require(core.desk.current).id)
         #expect(await ended(install) == nil)
-        #expect(hub.modules.map(\.id) == ["demo", "plans", "ideas"])
-        #expect(core.record("plans").grants.allowed == [.notify])
+        expectEqual(hub.lists.modules.map(\.id), ["demo", "plans", "ideas"])
+        expectEqual(core.record("plans").grants.allowed, [.notify])
     }
 
     // While installed.json can't be saved, here as a later version's, the hub can't tell which
@@ -532,9 +532,9 @@ struct ModuleHubInstalledTests {
             for: try #require(rig.hub.entry("demo")), isOn: { true })
         let set = await router.answer(
             name: "storage.set", args: .object(["key": .string("k"), "value": .number(1)]))
-        #expect(set == .value(.null))
+        expectEqual(set, .value(.null))
         let ideas = try rig.moduleFolder("ideas", code: "b()")
-        #expect(await rig.hub.load(folder: ideas) == nil)
+        #expect(await rig.hub.dev.load(folder: ideas) == nil)
         rig.hub.stopAll()
         await rig.hub.waitForWrites()
         let support = HubRig.support(of: rig.folder)
@@ -547,7 +547,7 @@ struct ModuleHubInstalledTests {
         let hub = rig.anotherHub(installs: true)
         await hub.waitForOpen()
         let core = try #require(hub.core)
-        #expect(hub.modules.map(\.id) == ["ideas"])
+        expectEqual(hub.lists.modules.map(\.id), ["ideas"])
         let refused = { (operation: @escaping @MainActor @Sendable () async -> LoadRefusal?) in
             let task = Task { await operation() }
             let end = TaskEnd(task)
@@ -556,17 +556,17 @@ struct ModuleHubInstalledTests {
             return await task.value == .installedListUnreadable
         }
         let copy = try rig.moduleFolder("demo-copy", id: "demo", asks: [.notify], code: "a()")
-        #expect(await refused { await hub.load(folder: copy) })
+        #expect(await refused { await hub.dev.load(folder: copy) })
         try rig.writeManifest(id: "demo", asks: [.notify], in: ideas)
-        #expect(await refused { await hub.reload("ideas") })
-        #expect(hub.problem(of: "ideas") == .installedListUnreadable)
+        #expect(await refused { await hub.dev.reload("ideas") })
+        expectEqual(hub.problem(of: "ideas"), .installedListUnreadable)
         await hub.waitForWrites()
-        #expect(core.record("demo").grants.allowed == [.notify])
+        expectEqual(core.record("demo").grants.allowed, [.notify])
         #expect(fileExists(storage))
-        #expect(try StoreText.read(StoreText.installed, in: support) == later)
+        try expectEqual(StoreText.read(StoreText.installed, in: support), later)
 
         try rig.writeManifest(id: "ideas", in: ideas)
-        #expect(await hub.reload("ideas") == nil)
+        #expect(await hub.dev.reload("ideas") == nil)
         #expect(hub.problem(of: "ideas") == nil)
     }
 }

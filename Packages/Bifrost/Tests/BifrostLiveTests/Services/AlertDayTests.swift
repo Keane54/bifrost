@@ -83,7 +83,7 @@ private struct Day {
         }
         expected = moments.flatMap { at, moment in
             (moment.expect ?? []).map { what in
-                let isBox = what != "sound" && !what.hasSuffix("sessions need you.")
+                let isBox = what != "sound" && !what.hasSuffix("sessions require attention")
                 return Alert(at: at, from: isBox ? moment.from : nil, what: what)
             }
         }
@@ -224,6 +224,11 @@ private final class Player {
         let header: [String: JSONValue] = [
             "v": 1, "sid": .string(id(name)), "at": .int(time), "seq": .int(seq),
         ]
+        var fields = fields
+        // The day only names the agents that run, and the mod says it as well when there are none.
+        if ["turn.start", "turn.complete"].contains(fields["kind"]?.string), fields["now"] == nil {
+            fields["now"] = ["agents": []]
+        }
         let body = try JSONEncoder().encode(JSONValue.object(header.merging(fields) { $1 }))
         switch try #require(LiveEvent(body: body, receivedAt: time), "a bad line: \(fields)") {
         case .state(let event):
@@ -232,6 +237,8 @@ private final class Player {
             if event.name == .sessionEnd { withMod.remove(name) }
         case .usage(let id, let at, let usage): registry.applyUsage(id, usage, at: at)
         case .prompt(let id, let at, let person): registry.applyPrompt(id, person: person, at: at)
+        case .doing(let id, let at, let seq, let doing):
+            registry.applyDoing(id, doing, at: at, seq: seq, now: time)
         }
         tell()
     }

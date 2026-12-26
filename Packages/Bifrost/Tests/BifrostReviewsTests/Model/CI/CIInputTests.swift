@@ -23,9 +23,15 @@ enum CIData {
             source: .actions(job: try #require(JobID(id)), run: try #require(RunID(9001))))
     }
 
+    // The log of the failed step of job 10, and what it says went wrong.
+    static let log = LogText.read(
+        Data("Run it\nsrc/a.ts(3,14): error TS2304: No name 'rate'.\n".utf8),
+        files: LogFiles(["src/a.ts"]))
+
     // The input of a round of PR 7: the head (c), the tip of the base (a) and the merge base (b),
-    // in a round folder whose path has a space. Job 11 has a cut log, and the log of job 12 is
-    // gone. The jobs come in the wrong order: the file gives them in job ID order.
+    // in a round folder whose path has a space. The log of job 10 says why it failed, job 11 has a
+    // cut log that doesn't, with the one of the whole job beside it, and the log of job 12 is gone.
+    // The jobs come in the wrong order: the file gives them in job ID order.
     static func input(
         allowed: Set<CIAction> = [.retry, .fix],
         answer: CIInput.Answer? = CIInput.Answer(
@@ -33,9 +39,13 @@ enum CIData {
             answer: "Yes, to 20 minutes."),
         fullDiff: Bool = true
     ) throws -> CIInput {
+        let types = JobLog(
+            check: try job("types", 10, .failed("FAILURE")),
+            text: log.lines.joined(separator: "\n"), cut: false, missing: nil, step: "Check",
+            reason: log.reason)
         let build = JobLog(
             check: try job("build", 11, .failed("FAILURE")), text: "error: x", cut: true,
-            missing: nil)
+            missing: nil, step: "Build", jobText: "warning: y\nerror: x")
         let test = JobLog(
             check: try job("test", 12, .failed("TIMED_OUT")), text: nil, cut: false,
             missing: "gone")
@@ -49,9 +59,11 @@ enum CIData {
             headSHA: try D.commit(), baseSHA: try D.commit(D.baseHex),
             mergeBase: try D.commit(D.oldHex), viewer: "Viewer-A",
             failed: [
-                CIInput.Failed(test, file: nil),
+                CIInput.Failed(test, rounds), CIInput.Failed(build, rounds),
                 CIInput.Failed(
-                    build, file: CIInput.Files.log(rounds, job: try #require(JobID(11)))),
+                    types, rounds,
+                    JobHistory(
+                        passedAt: try D.commit(D.oldHex), failedCommits: 2, onTarget: .failed)),
             ],
             other: [CIInput.Other(legacy), CIInput.Other(preview)], allowed: allowed,
             tried: CIInput.Tried(fixes: 1, retries: 0), answer: answer,
@@ -68,73 +80,105 @@ struct CIInputTests {
     @Test func theInputCarriesTheLogsTheLimitsAndTheAnswer() throws {
         let input = try CIData.input()
         let json = try #require(input.json.object)
-        #expect(
-            Set(json.keys) == [
+        expectEqual(
+            Set(json.keys),
+            [
                 "version", "round", "pr", "viewer", "failed", "other", "allowed", "tried",
                 "protectedPaths", "answer", "files",
             ])
-        #expect(json["protectedPaths"] == .array(ProtectedPaths.all.map(JSONValue.string)))
+        expectEqual(json["protectedPaths"], .array(ProtectedPaths.all.map(JSONValue.string)))
         #expect(json["version"] == 1 && json["round"] == .string(CIData.token))
-        #expect(json["viewer"] == "Viewer-A")
-        #expect(
-            json["pr"]
-                == [
-                    "key": "Owner-A/Repo-A#7", "url": "https://github.com/Owner-A/Repo-A/pull/7",
-                    "title": "Add the cache", "baseRef": "main", "headRef": "feat/cache",
-                    "headSha": .string(D.headHex), "baseSha": .string(D.baseHex),
-                    "mergeBase": .string(D.oldHex),
-                ])
+        expectEqual(json["viewer"], "Viewer-A")
+        expectEqual(
+            json["pr"],
+            [
+                "key": "Owner-A/Repo-A#7", "url": "https://github.com/Owner-A/Repo-A/pull/7",
+                "title": "Add the cache", "baseRef": "main", "headRef": "feat/cache",
+                "headSha": .string(D.headHex), "baseSha": .string(D.baseHex),
+                "mergeBase": .string(D.oldHex),
+            ])
         let folder = "/r/my repos/.bifrost-io/7/"
-        #expect(
-            json["failed"]
-                == [
-                    [
-                        "name": "build", "job": 11, "conclusion": "FAILURE",
-                        "log": .string(folder + "log-11-7c1e0f8a2b5d.txt"), "logCut": true,
-                        "logMissing": .null,
+        expectEqual(
+            json["failed"],
+            [
+                [
+                    "name": "types", "job": 10, "conclusion": "FAILURE", "step": "Check",
+                    "cause": [
+                        "test": .null, "message": "TS2304: No name 'rate'.", "file": "src/a.ts",
+                        "line": 3, "logLine": 2,
                     ],
-                    [
-                        "name": "test", "job": 12, "conclusion": "TIMED_OUT", "log": .null,
-                        "logCut": false, "logMissing": "gone",
-                    ],
-                ])
-        #expect(
-            json["other"]
-                == [
-                    [
-                        "name": "ci/legacy", "state": "ERROR",
-                        "url": "https://ci.example.com/build/7",
-                    ],
-                    ["name": "preview", "state": "FAILURE", "url": .null],
-                ])
-        #expect(json["allowed"] == ["fix", "retry"])
-        #expect(json["tried"] == ["fixes": 1, "retries": 0])
-        #expect(
-            json["answer"]
-                == [
-                    "question": "Should I raise the timeout of the test job?",
-                    "answer": "Yes, to 20 minutes.",
-                ])
-        #expect(
-            json["files"]
-                == [
-                    "result": .string(folder + "result-7c1e0f8a2b5d.json"),
-                    "mode": .string(folder + "mode-7c1e0f8a2b5d.md"),
-                    "fullDiff": .string(folder + "full-7c1e0f8a2b5d.diff"),
-                    "ownRequest": .string(folder + "own-request.json"),
-                ])
-        #expect(
-            input.files.input.path(percentEncoded: false) == folder + "input-7c1e0f8a2b5d.json")
+                    "elsewhere": .null, "log": .string(folder + "log-10-7c1e0f8a2b5d.txt"),
+                    "logCut": false, "logMissing": .null, "jobLog": .null,
+                    "passedAt": .string(D.oldHex), "failedCommits": 2, "onTarget": "failed",
+                ],
+                [
+                    "name": "build", "job": 11, "conclusion": "FAILURE", "step": "Build",
+                    "cause": .null, "elsewhere": .null,
+                    "log": .string(folder + "log-11-7c1e0f8a2b5d.txt"), "logCut": true,
+                    "logMissing": .null,
+                    "jobLog": .string(folder + "job-11-7c1e0f8a2b5d.txt"),
+                    "passedAt": .null, "failedCommits": .null, "onTarget": .null,
+                ],
+                [
+                    "name": "test", "job": 12, "conclusion": "TIMED_OUT", "step": .null,
+                    "cause": .null, "elsewhere": .null, "log": .null, "logCut": false,
+                    "logMissing": "gone", "jobLog": .null, "passedAt": .null,
+                    "failedCommits": .null, "onTarget": .null,
+                ],
+            ])
+        expectEqual(
+            json["other"],
+            [
+                [
+                    "name": "ci/legacy", "state": "ERROR",
+                    "url": "https://ci.example.com/build/7",
+                ],
+                ["name": "preview", "state": "FAILURE", "url": .null],
+            ])
+        expectEqual(json["allowed"], ["fix", "retry"])
+        expectEqual(json["tried"], ["fixes": 1, "retries": 0])
+        expectEqual(
+            json["answer"],
+            [
+                "question": "Should I raise the timeout of the test job?",
+                "answer": "Yes, to 20 minutes.",
+            ])
+        expectEqual(
+            json["files"],
+            [
+                "result": .string(folder + "result-7c1e0f8a2b5d.json"),
+                "mode": .string(folder + "mode-7c1e0f8a2b5d.md"),
+                "fullDiff": .string(folder + "full-7c1e0f8a2b5d.diff"),
+                "ownRequest": .string(folder + "own-request.json"),
+            ])
+        expectEqual(
+            input.files.input.path(percentEncoded: false), folder + "input-7c1e0f8a2b5d.json")
         // A round with no answer, a full diff over the limit and only a re-run left.
         let other = try #require(
             try CIData.input(allowed: [.retry], answer: nil, fullDiff: false).json.object)
         #expect(other["answer"] == .null && other["allowed"] == ["retry"])
-        #expect(other["files"]?.object?["fullDiff"] == .null)
+        expectEqual(other["files"]?.object?["fullDiff"], .null)
         // The bytes of the file are the same JSON, with a line break at the end.
         let data = input.fileData
-        #expect(data.last == UInt8(ascii: "\n"))
-        #expect(try JSONDecoder().decode(JSONValue.self, from: data) == input.json)
+        expectEqual(data.last, UInt8(ascii: "\n"))
+        try expectEqual(JSONDecoder().decode(JSONValue.self, from: data), input.json)
         #expect(String(decoding: data, as: UTF8.self).contains("\"/r/my repos/"))
+    }
+
+    // The agent opens the log at the line of its cause, so that's the line it's on in the file.
+    // Once the start was cut off nobody knows where that is any more.
+    @Test func theLineOfTheCauseIsItsLineInTheFile() throws {
+        let check = try CIData.job("test", 10, .failed("FAILURE"))
+        let log = "one\ntwo\n--- FAIL: TestTax (0.10s)\n    failed: want 2\nafter\n"
+        let read = LogText.read(Data(log.utf8), files: LogFiles([]))
+        func cause(cut: Bool) throws -> CIInput.Failed.Cause {
+            let log = JobLog(check: check, text: log, cut: cut, missing: nil, reason: read.reason)
+            return try #require(CIInput.Failed(log, CIData.rounds).cause)
+        }
+        let line = try #require(try cause(cut: false).logLine)
+        let lines = log.split(separator: "\n", omittingEmptySubsequences: false)
+        #expect(lines[line - 1].contains("TestTax"))
+        #expect(try cause(cut: true).logLine == nil)
     }
 
     // The mode file of the skill names each field of the input file and of the result file, so a
@@ -148,9 +192,10 @@ struct CIInputTests {
             for inner in value.object.map({ Array($0.keys) }) ?? [] {
                 names.append("\(key).\(inner)")
             }
-            // The fields of each item of a list.
-            for item in value.array ?? [] {
-                names += item.object.map { Array($0.keys) } ?? []
+            // The fields of each item of a list, and those of an object in one.
+            for (name, field) in (value.array ?? []).flatMap({ $0.object.map(Array.init) ?? [] }) {
+                names.append(name)
+                names += field.object?.keys.map { "\(name).\($0)" } ?? []
             }
         }
         names += [
@@ -207,8 +252,8 @@ struct CIInputTests {
             Issue.record("the fix example is not a good result")
             return
         }
-        #expect(plan.paths == ["src/limit.test.ts"])
-        #expect(CIResult.check(examples[1], input: input).map(\.decision) == .success(.retry))
+        expectEqual(plan.paths, ["src/limit.test.ts"])
+        expectEqual(CIResult.check(examples[1], input: input).map(\.decision), .success(.retry))
         guard case .success(let asked) = CIResult.check(examples[2], input: input),
             case .needsYou(let question) = asked.decision
         else {
@@ -218,7 +263,7 @@ struct CIInputTests {
         #expect(question.hasPrefix("The deploy job"))
         let own = OwnRequestFile.check(
             examples[3], pr: pr, head: head, changed: ["src/cache.ts", "src/cache.test.ts"])
-        #expect(own.map(\.paths) == .success(["src/cache.ts", "src/cache.test.ts"]))
+        expectEqual(own.map(\.paths), .success(["src/cache.ts", "src/cache.test.ts"]))
         // The section of the own request is the one that the request mode has.
         #expect(mode.contains("## A request from the user between rounds"))
     }

@@ -43,9 +43,9 @@ struct EventLogFileTests {
         await first.saveNow()
 
         let later = await model(folder, start + day)
-        #expect(later.entries.map(LogView.text) == ["Merged.", "Bifrost couldn't check GitHub."])
-        #expect(later.entries.first?.source == .github)
-        #expect(later.entries.first?.about == .pr("a/b#1"))
+        expectEqual(later.entries.map(LogView.text), ["Merged.", "Bifrost couldn't check GitHub."])
+        expectEqual(later.entries.first?.source, .github)
+        expectEqual(later.entries.first?.about, .pr("a/b#1"))
         later.record(failure)
         later.worked(refresh)
         await later.saveNow()
@@ -54,8 +54,8 @@ struct EventLogFileTests {
         let run = LogRun(
             first: start.millisecondsSince1970, count: 2,
             worked: (start + day).millisecondsSince1970)
-        #expect(last.entries.map(\.run) == [nil, run])
-        #expect(Set(last.entries.map(\.id)).count == 2)
+        expectEqual(last.entries.map(\.run), [nil, run])
+        expectEqual(Set(last.entries.map(\.id)).count, 2)
     }
 
     // What the sessions did and what a module logs can hold anything, so neither gets to the disk.
@@ -79,7 +79,7 @@ struct EventLogFileTests {
             #expect(!text.contains(part))
         }
         let mode = try FileManager.default.attributesOfItem(atPath: file(folder))[.posixPermissions]
-        #expect(mode as? Int == 0o600)
+        expectEqual(mode as? Int, 0o600)
     }
 
     @Test func anEntryGoesAfter14Days() async throws {
@@ -92,7 +92,7 @@ struct EventLogFileTests {
         later.line("New.")
         await later.saveNow()
         let last = await model(folder, start + 15 * day)
-        #expect(last.entries.map(LogView.text) == ["New."])
+        expectEqual(last.entries.map(LogView.text), ["New."])
         await last.saveNow()
         #expect(try !String(contentsOfFile: file(folder), encoding: .utf8).contains("Old."))
     }
@@ -111,7 +111,7 @@ struct EventLogFileTests {
         // The next failure is a first one again.
         model.record(failure)
         await model.saveNow()
-        #expect(await self.model(folder).entries.map { $0.run?.count } == [1])
+        await expectEqual(self.model(folder).entries.map { $0.run?.count }, [1])
     }
 
     // One entry of a newer Bifrost doesn't take the others with it, and a broken file starts anew.
@@ -124,13 +124,13 @@ struct EventLogFileTests {
             {"at": \(at), "line": "Two.", "source": "github"}, 7]}
             """
         try text.write(toFile: file(folder), atomically: true, encoding: .utf8)
-        #expect(await saved(folder).map(LogView.text) == ["Two."])
+        await expectEqual(saved(folder).map(LogView.text), ["Two."])
         try "{".write(toFile: file(folder), atomically: true, encoding: .utf8)
         let broken = await model(folder)
         #expect(broken.entries.isEmpty)
         broken.line("Three.")
         await broken.saveNow()
-        #expect(await model(folder).entries.map(LogView.text) == ["Three."])
+        await expectEqual(model(folder).entries.map(LogView.text), ["Three."])
     }
 
     // The first one is on disk at once, as a crash can come right after it, and the rest of a burst
@@ -144,14 +144,14 @@ struct EventLogFileTests {
         model.record(failure)
         await waitUntil { FileManager.default.fileExists(atPath: file(folder)) }
         for _ in 0..<49 { model.record(failure) }
-        #expect(await saved(folder).map { $0.run?.count } == [1])
+        await expectEqual(saved(folder).map { $0.run?.count }, [1])
         // The gap of the panel and the gap of the save.
         await clock.waitForSleepers(2)
         clock.advance(by: EventLogModel.saveGap)
         await waitUntil {
             (try? String(contentsOfFile: file(folder), encoding: .utf8))?.contains("50") == true
         }
-        #expect(await self.model(folder).entries.map { $0.run?.count } == [50])
+        await expectEqual(self.model(folder).entries.map { $0.run?.count }, [50])
     }
 
     // The stores open before the log has its file, so what they say then counts for the entries
@@ -169,7 +169,7 @@ struct EventLogFileTests {
         later.worked(refresh)
         later.record(failure)
         await later.open(URL(filePath: folder.path))
-        #expect(later.entries.map(\.record) == [failure, other, failure])
-        #expect(later.entries.map { $0.run?.worked != nil } == [true, false, false])
+        expectEqual(later.entries.map(\.record), [failure, other, failure])
+        expectEqual(later.entries.map { $0.run?.worked != nil }, [true, false, false])
     }
 }

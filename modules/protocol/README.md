@@ -425,8 +425,7 @@ A few things the generator can't see are for whoever writes the spec:
 ### How `ui` grows
 
 Add it to `ui.json` and run the generator. Something new takes the next revision of `ui`, and the
-lock's history says when each thing came, so you never write a revision yourself, apart from `ui` in
-the baseline in `releases.json`, which has to match until the first release. `ModuleCompiler`
+lock's history says when each thing came, so you never write a revision yourself. `ModuleCompiler`
 holds a module to the revision of `ui` its manifest guarantees, so one that draws something later
 without testing for it gets BF-CAP-001 with the revision that brought it, as a call does.
 `modules/test/later-blocks.test.ts` takes a made-up block all the way, from the spec to a module
@@ -443,10 +442,9 @@ What Bifrost draws for it is still yours to write, and the run ends with the fil
 - The guide to older Bifrosts says in two lines that nothing is later yet. Once something is,
   `tables.ts` puts in how to ask for it, from `modules/framework/tools/later-blocks.md`.
 
-Nothing can be later until a release with the module host is out and has its row, as the baseline
-goes up with `ui` until then and the generator refuses one that hasn't. Every release with the host
-has the notice for a paused module, so a user whose Bifrost doesn't have what a module draws always
-hears why.
+The baseline in `releases.json` is what 2.0.0 shipped and it's frozen, so whatever you add now is
+later than the baseline. Every release with the host has the notice for a paused module, so a user
+whose Bifrost doesn't have what a module draws always hears why.
 
 Whatever came after the framework baseline is typed by the revision that brought it, so a block is
 `undefined` until a module's minimum has it, and a prop, a choice, an icon or what a block holds is
@@ -716,14 +714,12 @@ the lock where the folder was then, and the command reads it there: in the one f
 tree with a `wire.lock.json` beside a `core.json` and a `capabilities` folder, leaving out the test
 fixtures inside it.
 
-The baseline is set by hand and reviewed, like the lock's seed, as it's what the first release with
-the module host really ships (user decision, 2026-12-17). Until that release has a row it can move,
-down as well as up, as long as no release that's out is missing its row, and today it's the lock's
-revisions. A new block, prop, choice or icon takes it up with `ui` until then, as there's no release
-for it to be later than. Once there's a row it has to match the first row and never changes again,
-so the npm SDK that ships with that release already carries the right baseline. A missed release
-that comes before the row the baseline froze with has to match it too, as the baseline can't move,
-so a mismatch there is refused for someone to look into.
+The baseline is what the first release with the module host shipped (user decision, 2026-12-17). It
+was set by hand and reviewed, like the lock's seed, and it could move until that release had its
+row. 2.0.0 has one now, so the baseline has to match it and never changes again, which is why the
+npm SDK that shipped with that release already carries the right one. A missed release that comes
+before that row has to match it too, as the baseline can't move, so a mismatch there is refused for
+someone to look into.
 
 Both commands check the table with the specs, and refuse it, writing nothing and saying what to do
 about each problem, when

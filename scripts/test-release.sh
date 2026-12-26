@@ -3,21 +3,22 @@
 #
 # Usage: scripts/test-release.sh
 #
-# The cases: signing-identity.sh with fixture outputs of
-# "security find-identity", latest-mac.sh with a fixture ZIP, appcast.sh with fixture notes,
-# check-dist.sh with fixture release files, check-sparkle.sh with fixture apps and with the real
-# Release settings, sparkle-sign.sh with a new test key, sparkle-tools.sh with fixture pins (only
-# the checks before the resolve), bridge-check.sh with ad hoc apps, add-host.sh with test programs
-# and test apps, sign-app.sh with an ad hoc signature and a copy of Sparkle.framework (also the
-# entitlements of Downloader.xpc and the module host), entitlements.sh, profile-check.sh with a
-# made-up decoded profile and copies of it that each change one thing, verify-app.sh's checks of
-# the entitlements, the profile and the host on ad hoc apps, with a fake security, xcrun and
-# spctl, check-zip.sh with ditto's own ZIPs, ZIPs written entry by entry that try to get out of
-# the app by a name, a link's target (a NUL in it too) or a mode that hides a folder, ZIPs whose
-# central directory hides or bends an entry and ZIPs whose local headers disagree with it,
-# check-unpack.sh on what the real ditto unpacks and on folders with something extra or something
-# it can't see, host-check.sh with fake hosts and its hello against the host protocol's test, and
-# the checks of prepare.sh before it signs (also the symbolic links of the app and the profile).
+# The cases: signing-identity.sh with fixture outputs of "security find-identity", latest-mac.sh
+# with a fixture ZIP, appcast.sh with fixture notes, check-dist.sh with fixture release files,
+# check-sparkle.sh with fixture apps and with the real Release settings, sparkle-sign.sh with a new
+# test key, sparkle-tools.sh with fixture pins (only the checks before the resolve), bridge-check.sh
+# with ad hoc apps, strip-app.sh with a small test program and its dSYM, add-host.sh with test
+# programs and test apps, sign-app.sh with an ad hoc signature and a copy of Sparkle.framework (also
+# the entitlements of Downloader.xpc and the module host), entitlements.sh, profile-check.sh with a
+# made-up decoded profile and copies of it that each change one thing, verify-app.sh's checks of the
+# entitlements, the profile and the host on ad hoc apps, with a fake security, xcrun and spctl,
+# check-zip.sh with ditto's own ZIPs, ZIPs written entry by entry that try to get out of the app by
+# a name, a link's target (a NUL in it too) or a mode that hides a folder, ZIPs whose central
+# directory hides or bends an entry and ZIPs whose local headers disagree with it, check-unpack.sh
+# on what the real ditto unpacks and on folders with something extra or something it can't see,
+# host-check.sh with fake hosts and its hello against the host protocol's test, start-check.sh with
+# fake apps in a home of their own, and the checks of prepare.sh before it signs (also the symbolic
+# links of the app and the profile).
 # The script never builds or starts the Release app, never reads the Keychain or a real profile,
 # never runs the real security and uses no network.
 # sparkle-sign.sh and sign-app.sh need the Sparkle tools and the Sparkle framework in .build/spm.
@@ -170,6 +171,15 @@ assert enclosure.get("length") == "1517", "length"
 assert enclosure.get(sparkle + "edSignature") == sys.argv[4], "edSignature"
 EOF
     fail "appcast: a value of the item"
+# XML doesn't allow a control character, and one pasted into a commit title would stop the updates
+# of every copy. The tab, the ends of the lines and the letters past ASCII stay.
+printf 'Caf\303\251\001 \033[1mbold\010\tand]]>\037 more\r\n' >"$tmp/control-notes.md"
+appcast 1.2.3 "$address" 1517 "$signature" "$tmp/control-notes.md" "$date" >"$tmp/control.xml" ||
+    fail "appcast: notes with control characters"
+xmllint --noout "$tmp/control.xml" || fail "appcast: control characters break the XML"
+printf 'Caf\303\251 [1mbold\tand]]]]><![CDATA[> more\r\n' >"$tmp/control.expected"
+sed -n 's/^.*<!\[CDATA\[Caf/Caf/p' "$tmp/control.xml" >"$tmp/control.out"
+expect_same "appcast: control characters" "$tmp/control.out" "$tmp/control.expected"
 expect_ok "appcast: the date of now" appcast 1.2.3 "$address" 1517 "$signature" "$fix/notes.md"
 expect_error "appcast: http" "https address" appcast 1.2.3 "http://example.com/a.zip" 1517 \
     "$signature" "$fix/notes.md"
@@ -250,6 +260,10 @@ settings=$(cd "$root" && xcodebuild -project Bifrost.xcodeproj -target Bifrost \
     -configuration Release -showBuildSettings 2>/dev/null) || fail "sparkle: no build settings"
 real_feed=$(printf '%s\n' "$settings" | sed -n 's/^ *SPARKLE_FEED_URL = //p')
 real_key=$(printf '%s\n' "$settings" | sed -n 's/^ *SPARKLE_PUBLIC_KEY = //p')
+# Updates download by themselves until somebody unticks that in Sparkle's window. The app doesn't
+# set it at its start (Updates.startAutomatic), so the Info.plist has to.
+[ "$(plutil -extract SUAutomaticallyUpdate raw -o - "$root/Config/Release-Info.plist")" = true ] ||
+    fail "sparkle: SUAutomaticallyUpdate isn't on in Config/Release-Info.plist"
 info_plist "$tmp/Real.app" SUFeedURL "$real_feed" SUPublicEDKey "$real_key"
 expect_ok "sparkle: the real Release settings" "$release/check-sparkle.sh" "$tmp/Real.app" \
     "$root/Config/Release.xcconfig"
@@ -385,6 +399,44 @@ expect_error "bridge: an unsigned old app" "old app is not valid" bridge_check \
     "$tmp/unsigned/Bifrost.app" "$tmp/good.zip"
 expect_error "bridge: no ZIP" "There is no ZIP" bridge_check "$tmp/old/Bifrost.app" \
     "$tmp/none.zip"
+
+# --- strip-app.sh -------------------------------------------------------------------------------
+
+# A program with a local function, its dSYM, and the dSYM of another program.
+printf 'static int __attribute__((noinline)) secret(int a) { return a * 3; }\n%s\n' \
+    'int main(int n, char **v) { return secret(n) == 3 ? 0 : 1; }' >"$tmp/strip.c" ||
+    fail "cannot write the source of the test program"
+strip_app="$tmp/strip/Bifrost.app"
+mkdir -p "$strip_app/Contents/MacOS" || fail "cannot make the app of the strip test"
+# With -g and a source file, cc writes the dSYM beside the program.
+cc -g -arch arm64 -o "$tmp/strip/Bifrost" "$tmp/strip.c" &&
+    cc -g -arch arm64 -O2 -o "$tmp/strip/other" "$tmp/strip.c" ||
+    fail "cannot build the programs of the strip test"
+mv "$tmp/strip/Bifrost" "$strip_app/Contents/MacOS/Bifrost" &&
+    mv "$tmp/strip/Bifrost.dSYM" "$strip_app.dSYM" ||
+    fail "cannot make the app of the strip test"
+strip_app() {
+    "$release/strip-app.sh" "$@"
+}
+stripped="$strip_app/Contents/MacOS/Bifrost"
+# Prints the UUID of an executable.
+uuid() {
+    dwarfdump --uuid "$1" | awk '{ print $2 }'
+}
+cp "$stripped" "$tmp/strip/before" || fail "cannot copy the program of the strip test"
+expect_error "strip: one argument" "usage" strip_app "$strip_app"
+expect_error "strip: no app" "no executable" strip_app "$tmp/none.app" "$strip_app.dSYM"
+expect_error "strip: no dSYM" "There is no dSYM" strip_app "$strip_app" "$tmp/none.dSYM"
+expect_error "strip: the dSYM of another build" "is of another build" strip_app "$strip_app" \
+    "$tmp/strip/other.dSYM"
+expect_same "strip: a refused app is as it was" "$stripped" "$tmp/strip/before"
+expect_ok "strip: the app with its dSYM" strip_app "$strip_app" "$strip_app.dSYM"
+[ "$(stat -f '%z' "$stripped")" -lt "$(stat -f '%z' "$tmp/strip/before")" ] ||
+    fail "strip: the executable is no smaller"
+if nm "$stripped" | grep -q secret; then fail "strip: a local function is still named"; fi
+[ "$(uuid "$stripped")" = "$(uuid "$tmp/strip/before")" ] || fail "strip: another UUID"
+"$stripped" || fail "strip: the program doesn't run any more"
+expect_ok "strip: a second run" strip_app "$strip_app" "$strip_app.dSYM"
 
 # --- add-host.sh --------------------------------------------------------------------------------
 
@@ -1295,6 +1347,55 @@ chmod 0644 "$hosts/silent" || fail "cannot change the mode of a fake host"
 expect_error "host: a host that can't run" "There is no host that can run" host_check \
     "$hosts/silent"
 expect_error "host: two arguments" "usage" host_check "$hosts/good" extra
+
+# --- start-check.sh -----------------------------------------------------------------------------
+
+# The fake apps are shell scripts, in a home of their own, so their crash reports go there too. The
+# script only runs on a GitHub runner, so the cases say they're one.
+starts="$tmp/starts"
+crash_reports="$starts/home/Library/Logs/DiagnosticReports"
+mkdir -p "$crash_reports" || fail "cannot make the home of the fake apps"
+# Writes the fake app $1 with the lines given.
+fake_app() {
+    app_name=$1
+    shift
+    info_plist "$starts/$app_name.app" CFBundleExecutable Bifrost
+    printf '%s\n' '#!/bin/sh' "$@" >"$starts/$app_name.app/Contents/MacOS/Bifrost" ||
+        fail "cannot write the fake app $app_name"
+    chmod 0755 "$starts/$app_name.app/Contents/MacOS/Bifrost" ||
+        fail "cannot make the fake app $app_name run"
+}
+report="\$HOME/Library/Logs/DiagnosticReports"
+fake_app runs "echo \$\$ >'$starts/runs.pid'" 'exec /bin/sleep 30'
+fake_app crashes 'echo "a last word"' "echo 'the reason' >\"$report/Bifrost-1.ips\"" \
+    'exit 134'
+fake_app host-crashes "echo 'the host' >\"$report/bifrost-module-host-1.ips\"" \
+    'exec /bin/sleep 30'
+fake_app quits 'exit 0'
+start_check() {
+    env GITHUB_ACTIONS=true HOME="$starts/home" "$release/start-check.sh" "$@"
+}
+# Reports from before the start, and other programs', say nothing about this app.
+echo "an old one" >"$crash_reports/Bifrost-0.ips"
+touch -t 202601010000 "$crash_reports/Bifrost-0.ips"
+echo "another program" >"$crash_reports/Other-1.ips"
+expect_ok "start: an app that keeps running" start_check "$starts/runs.app" 1
+expect_lines "start: an app that keeps running" \
+    "The app was still running 1 s after it started, with no crash report."
+! kill -0 "$(cat "$starts/runs.pid")" 2>/dev/null || fail "start: the fake app still runs"
+expect_error "start: a crash" "The app was gone within 5 s of its start, and it exited 134." \
+    start_check "$starts/crashes.app" 5
+expect_lines "start: a crash" "a last word" "Bifrost-1.ips:" "the reason"
+rm -f "$crash_reports/Bifrost-1.ips"
+expect_error "start: a crash of the module host" "The app left a crash report within 1 s" \
+    start_check "$starts/host-crashes.app" 1
+expect_lines "start: a crash of the module host" "bifrost-module-host-1.ips:" "the host"
+expect_error "start: not on a runner" "only runs on a GitHub runner" \
+    "$release/start-check.sh" "$starts/runs.app" 1
+expect_error "start: no app" "has no CFBundleExecutable" start_check "$starts/none.app"
+expect_error "start: no argument" "usage" start_check
+rm -f "$crash_reports/bifrost-module-host-1.ips"
+expect_error "start: an app that quits" "and it exited 0." start_check "$starts/quits.app" 5
 
 # --- prepare.sh ---------------------------------------------------------------------------------
 

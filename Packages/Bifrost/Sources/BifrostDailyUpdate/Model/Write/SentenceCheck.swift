@@ -71,7 +71,7 @@ package enum PlainSentence {
     }
 
     package static func text(_ piece: Piece) -> String {
-        if let said = piece.said { return said.hasSuffix(".") ? said : said + "." }
+        if piece.kind == .said { return piece.what }
         let what = String(piece.what.reversed().drop { ".!?:;, ".contains($0) }.reversed())
         return stage(piece).map { "\(what) - \($0)." } ?? "\(what)."
     }

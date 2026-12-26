@@ -14,9 +14,9 @@ import Testing
 @testable import BifrostApp
 @testable import BifrostWindows
 
-// What's new at the start (docs/behaviour/updates.md, "What's new"): the version is stored at
-// once, and the dialog waits for the setup and for a dialog that shows. Safety: the releases come
-// from a file of a temporary folder, and no page opens.
+// What's new at the start (docs/behaviour/updates.md, "What's new"): the dialog waits for the
+// setup and for a dialog that shows, and the version is stored once it's there. Safety: the
+// releases come from a file of a temporary folder, and no page opens.
 
 private let page = URL(string: "https://github.com/example/bifrost/releases") ?? URL(filePath: "/")
 
@@ -32,26 +32,37 @@ private struct Parts {
     let dialogs: DialogHost
     let store: SettingsStore
     let notesFile: URL
+    let releasesFile: URL
+    private let source: ReleaseNotesSource
 
     init(lastSeen: String?, setupDone: Bool) async throws {
         UITestApp.prepare()
         folder = try TemporaryFolder()
-        try Data(releases.utf8).write(to: folder.url.appending(path: "github-releases.json"))
+        releasesFile = folder.url.appending(path: "github-releases.json")
+        try Data(releases.utf8).write(to: releasesFile)
         notesFile = folder.url.appending(path: "release-notes.json")
         if let lastSeen {
             try Data(#"{"lastSeenVersion":"\#(lastSeen)"}"#.utf8).write(to: notesFile)
         }
         let source = ReleaseNotesSource(
-            fetcher: FileReleasesFetcher(file: folder.url.appending(path: "github-releases.json")),
-            releasesPage: page, clock: ManualClock())
-        host = ReleaseNotesHost(
-            service: ReleaseNotesService(
-                source: source, whatsNewFile: notesFile, log: Recorder<StoreEvent>()))
+            fetcher: FileReleasesFetcher(file: releasesFile), releasesPage: page,
+            clock: ManualClock())
+        self.source = source
+        host = Self.host(source, notesFile)
         dialogs = DialogHost(look: PanelLook(), clock: ManualClock())
         store = await SettingsStore.open(
             file: folder.url.appending(path: "settings.json"), log: Recorder<StoreEvent>())
         if setupDone { try await store.edit { $0.setupDone = true } }
     }
+
+    private static func host(_ source: ReleaseNotesSource, _ file: URL) -> ReleaseNotesHost {
+        ReleaseNotesHost(
+            service: ReleaseNotesService(
+                source: source, whatsNewFile: file, log: Recorder<StoreEvent>()))
+    }
+
+    // The host of the next start of the app, on the same files.
+    func nextStart() -> ReleaseNotesHost { Self.host(source, notesFile) }
 
     var storedVersion: String? {
         guard let data = try? Data(contentsOf: notesFile),
@@ -69,26 +80,60 @@ private struct Parts {
 @MainActor
 @Suite("What's new at the start", .serialized, .testTimeLimit, .tags(.window))
 struct ReleaseNotesHostTests {
-    @Test func anUpdateOpensWhatsNewAfterTheVersionIsStored() async throws {
+    @Test func anUpdateOpensWhatsNewAndStoresTheVersion() async throws {
         let p = try await Parts(lastSeen: "1.0.0", setupDone: true)
         defer { p.folder.remove() }
         p.host.startWhatsNew(version: "1.1.0", settings: p.store, dialogs: p.dialogs)
         await waitUntil { p.shownView != nil }
         let range = WhatsNewRange(
             since: ReleaseVersion("1.0.0"), version: try #require(ReleaseVersion("1.1.0")))
-        #expect(p.shownView == .whatsNew(range))
-        #expect(p.storedVersion == "1.1.0")
+        expectEqual(p.shownView, .whatsNew(range))
+        await p.host.whatsNew?.value
+        expectEqual(p.storedVersion, "1.1.0")
+    }
+
+    // Nobody asked for these notes, so a load that fails shows nothing, and the version doesn't
+    // count as shown. The next start tries again, with the same range.
+    @Test func notesThatCouldNotLoadWaitForTheNextStart() async throws {
+        let p = try await Parts(lastSeen: "1.0.0", setupDone: true)
+        defer { p.folder.remove() }
+        try FileManager.default.removeItem(at: p.releasesFile)
+        p.host.startWhatsNew(version: "1.1.0", settings: p.store, dialogs: p.dialogs)
+        await p.host.whatsNew?.value
+        #expect(p.shownView == nil)
+        expectEqual(p.storedVersion, "1.0.0")
+
+        try Data(releases.utf8).write(to: p.releasesFile)
+        let next = p.nextStart()
+        next.startWhatsNew(version: "1.1.0", settings: p.store, dialogs: p.dialogs)
+        await next.whatsNew?.value
+        let range = WhatsNewRange(
+            since: ReleaseVersion("1.0.0"), version: try #require(ReleaseVersion("1.1.0")))
+        expectEqual(p.shownView, .whatsNew(range))
+        expectEqual(p.storedVersion, "1.1.0")
+    }
+
+    // GitHub can have a list without this version for a moment after a release.
+    @Test func aListWithoutTheVersionWaitsForTheNextStartToo() async throws {
+        let p = try await Parts(lastSeen: "1.1.0", setupDone: true)
+        defer { p.folder.remove() }
+        p.host.startWhatsNew(version: "1.2.0", settings: p.store, dialogs: p.dialogs)
+        await p.host.whatsNew?.value
+        #expect(p.shownView == nil)
+        expectEqual(p.storedVersion, "1.1.0")
     }
 
     @Test func theDialogWaitsForTheSetupToBeDone() async throws {
         let p = try await Parts(lastSeen: "1.0.0", setupDone: false)
         defer { p.folder.remove() }
         p.host.startWhatsNew(version: "1.1.0", settings: p.store, dialogs: p.dialogs)
-        // The version is stored at once, and the dialog stays shut until the setup is done.
-        await waitUntil { p.storedVersion == "1.1.0" }
+        // The dialog stays shut until the setup is done, and the version isn't stored before it.
+        for _ in 0..<50 { await Task.yield() }
         #expect(p.shownView == nil)
         try await p.store.edit { $0.setupDone = true }
         await waitUntil { p.shownView != nil }
+        await p.host.whatsNew?.value
+        expectEqual(p.storedVersion, "1.1.0")
     }
 
     @Test func theDialogWaitsForAnotherDialogToClose() async throws {
@@ -98,10 +143,11 @@ struct ReleaseNotesHostTests {
         let confirm = Task { await p.dialogs.confirm(text, openFolder: nil, onBusy: {}) }
         await waitUntil { p.dialogs.isOpen }
         p.host.startWhatsNew(version: "1.1.0", settings: p.store, dialogs: p.dialogs)
-        await waitUntil { p.storedVersion == "1.1.0" }
+        for _ in 0..<50 { await Task.yield() }
         #expect(p.shownView == nil)
+        expectEqual(p.storedVersion, "1.0.0")
         p.dialogs.escape()
-        #expect(await confirm.value == false)
+        await expectEqual(confirm.value, false)
         await waitUntil { p.shownView != nil }
     }
 
@@ -110,7 +156,7 @@ struct ReleaseNotesHostTests {
         defer { p.folder.remove() }
         p.host.startWhatsNew(version: "1.1.0", settings: p.store, dialogs: p.dialogs)
         await p.host.whatsNew?.value
-        #expect(p.storedVersion == "1.1.0")
+        expectEqual(p.storedVersion, "1.1.0")
         try await p.store.edit { $0.setupDone = true }
         #expect(p.shownView == nil)
     }
@@ -124,21 +170,21 @@ struct ReleaseNotesHostTests {
         // A second start changes nothing: only the first call of the process counts.
         let first = p.host.whatsNew
         p.host.startWhatsNew(version: "1.2.0", settings: p.store, dialogs: p.dialogs)
-        #expect(p.host.whatsNew == first)
-        #expect(p.storedVersion == "1.1.0")
+        expectEqual(p.host.whatsNew, first)
+        expectEqual(p.storedVersion, "1.1.0")
     }
 
     @Test func theTestPortStateTellsTheDialog() async throws {
         let p = try await Parts(lastSeen: "1.0.0", setupDone: true)
         defer { p.folder.remove() }
-        #expect(p.host.testPortState(of: p.dialogs) == .null)
+        expectEqual(p.host.testPortState(of: p.dialogs), .null)
         p.host.open(in: p.dialogs)
         await waitUntil {
             p.host.testPortState(of: p.dialogs).object?["load"]?.string == "loaded"
         }
         let state = p.host.testPortState(of: p.dialogs)
-        #expect(state.object?["view"]?.string == "all")
-        #expect(state.object?["title"]?.string == "Release notes")
-        #expect(state.object?["versions"]?.array?.compactMap(\.string) == ["1.1.0"])
+        expectEqual(state.object?["view"]?.string, "all")
+        expectEqual(state.object?["title"]?.string, "Release notes")
+        expectEqual(state.object?["versions"]?.array?.compactMap(\.string), ["1.1.0"])
     }
 }

@@ -31,19 +31,72 @@ struct OverviewSnapshotTests {
             3, name: "charlie", kind: .external, cwd: "/work/other/tool",
             lastActivity: now - 7_200_000)
         let p = try await OverviewParts(
-            rows: [working, alert, external], size: NSSize(width: 700, height: 120))
+            rows: [working, alert, external], size: NSSize(width: 700, height: 148))
         p.update(.toggleColumn(p.tab.id, .priority))
         p.selection.selectedId = working.sessionId
         // A still flash: the image shows the brackets at full opacity.
         p.model.rowFlash = false
         await p.settle()
-        // AppKit in macOS 27.0, which GitHub's runner has, draws a thin line of its own under the
-        // column titles. Neither 26 nor 27.3 does, so 27.0 has a picture of its own.
-        let system = ProcessInfo.processInfo.operatingSystemVersion
         let name = "overview-three-rows"
-        let hasLine = system.majorVersion == 27 && system.minorVersion == 0
         snapshot.check(
-            p.body, named: hasLine ? name + "-macos-27-0" : name, background: ground)
+            p.body, named: Self.hasHeaderLine ? name + "-macos-27-0" : name, background: ground)
+    }
+
+    // AppKit in macOS 27.0, which GitHub's runner has, draws a thin line of its own under the
+    // column titles. Neither 26 nor 27.3 does, so there the picture above is another one, and the
+    // two below, which are about what's above the titles, aren't compared.
+    private nonisolated static var hasHeaderLine: Bool {
+        let system = ProcessInfo.processInfo.operatingSystemVersion
+        return system.majorVersion == 27 && system.minorVersion == 0
+    }
+
+    // Above the table: a selected question with its choices, a command, an agent's approval and
+    // the pull requests. Under it are the rows with their states and the keys at the bottom.
+    @Test(.disabled(if: Self.hasHeaderLine))
+    func requiresAttentionMatchesItsSnapshot() async throws {
+        let now = TestWallClock().milliseconds
+        let activities: [(String, SessionActivity)] = [
+            ("retry-key", .testQuestion(now: now)), ("vat-report", .testApproval(now: now)),
+            ("stock-count", .testApproval(now: now, agent: "Prices of last year")),
+            ("basket", .testWorking(now: now)), ("e2e", .testLongTool(now: now)),
+            ("warehouse", .testAgents(now: now)), ("search-copy", .testBackground(now: now)),
+            ("ledger", .testError(now: now)),
+        ]
+        let rows = activities.enumerated().map { number, item in
+            var row = overviewRow(
+                number, name: item.0, state: .working, lastActivity: now - 60_000 * number)
+            row.activity = item.1
+            if item.1.state == .error {
+                row.state = .error
+                row.alert = .red(.error, since: now)
+            }
+            return row
+        }
+        let p = try await OverviewParts(rows: rows, size: NSSize(width: 820, height: 640))
+        p.model.pulls = PullsWaiting(toReview: 2, failedChecks: 1)
+        p.rows.focus()
+        p.model.select(.ask(rows[0].sessionId))
+        p.model.rowFlash = false
+        await p.settle()
+        snapshot.check(p.body, named: "overview-requires-attention", background: ground)
+    }
+
+    // The recent activity with the events of one session open.
+    @Test(.disabled(if: Self.hasHeaderLine))
+    func recentActivityMatchesItsSnapshot() async throws {
+        let now = TestWallClock().milliseconds
+        var row = overviewRow(1, name: "basket", state: .working, lastActivity: now)
+        row.activity = .testWorking(now: now)
+        let p = try await OverviewParts(rows: [row], size: NSSize(width: 820, height: 340))
+        p.source.recent = .test(now: now)
+        p.source.apply(rows: [row], error: nil)
+        await waitUntil { p.model.top.recent != nil }
+        p.rows.focus()
+        p.model.select(.recentSession("stock-count"))
+        p.model.toggleRecent("stock-count")
+        p.model.rowFlash = false
+        await p.settle()
+        snapshot.check(p.body, named: "overview-recent-activity", background: ground)
     }
 
     // The Overview Settings panel of overview:1 on the Columns part: the All tab in the picker,

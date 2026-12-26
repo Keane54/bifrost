@@ -125,12 +125,15 @@ public enum MainMenu {
         return item
     }
 
+    // It names every action, so a new one can't miss its target and do nothing.
     private static func isBifrostAction(_ action: MenuItemModel.Action) -> Bool {
         switch action {
         case .checkForUpdates, .settings, .mode, .toggleFullScreen, .zoom, .closePanel, .review,
             .openReviewWindow, .help:
             true
-        default: false
+        case .about, .hide, .hideOthers, .showAll, .quit, .undo, .redo, .cut, .copy, .paste,
+            .selectAll, .minimize, .zoomWindow:
+            false
         }
     }
 

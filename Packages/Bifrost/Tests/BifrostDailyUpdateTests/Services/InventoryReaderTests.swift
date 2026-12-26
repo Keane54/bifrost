@@ -15,9 +15,9 @@ struct InventoryReaderTests {
         defer { home.finish() }
         let reader = InventoryReader(claude: home.claude)
         let found = await reader.read(in: home.folder.url)
-        #expect(found == inventory)
-        #expect(home.calls == [RunArgs.inventory().joined(separator: " ")])
-        #expect(home.printRuns == ["stream-json 1"])
+        expectEqual(found, inventory)
+        expectEqual(home.calls, [RunArgs.inventory().joined(separator: " ")])
+        expectEqual(home.printRuns, ["stream-json 1"])
     }
 
     @Test func aProbeWithNoInitEventGivesNothing() async throws {

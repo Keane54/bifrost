@@ -64,32 +64,32 @@ struct SlackSamplesTests {
     @Test func sampleDataAnswersSlackCalls() async {
         let rig = SampleRig(asks: [.slackRead], data: slackSample)
         let channel: WireValue = .string("C0123ABCD")
-        #expect(await rig.call("slack.channels") == .value(.array([general.wire])))
-        #expect(await rig.call("slack.history", ["channel": channel]) == page([parent, older]))
-        #expect(
-            await rig.call("slack.history", ["channel": channel, "limit": .number(1)])
-                == page([parent]))
-        #expect(
-            await rig.call("slack.thread", ["channel": channel, "ts": .string(parent.ts)])
-                == page([parent, reply]))
-        #expect(
-            await rig.call("slack.user", ["id": .string("U0123ABCD")])
-                == .value(.object(["id": .string("U0123ABCD"), "name": .string("user-a")])))
-        #expect(await rig.call("slack.user", ["id": .string("W0123ABCD")]) == .value(.null))
+        await expectEqual(rig.call("slack.channels"), .value(.array([general.wire])))
+        await expectEqual(rig.call("slack.history", ["channel": channel]), page([parent, older]))
+        await expectEqual(
+            rig.call("slack.history", ["channel": channel, "limit": .number(1)]),
+            page([parent]))
+        await expectEqual(
+            rig.call("slack.thread", ["channel": channel, "ts": .string(parent.ts)]),
+            page([parent, reply]))
+        await expectEqual(
+            rig.call("slack.user", ["id": .string("U0123ABCD")]),
+            .value(.object(["id": .string("U0123ABCD"), "name": .string("user-a")])))
+        await expectEqual(rig.call("slack.user", ["id": .string("W0123ABCD")]), .value(.null))
         // A thread the file doesn't hold has no answer, and neither does any Slack call when
         // the file gives none.
         let missing = CallRefusal.noSampleData.outcome
-        #expect(
-            await rig.call("slack.thread", ["channel": channel, "ts": .string(older.ts)])
-                == missing)
+        await expectEqual(
+            rig.call("slack.thread", ["channel": channel, "ts": .string(older.ts)]),
+            missing)
         let empty = SampleRig(asks: [.slackRead], data: SampleData(slackChannels: [general]))
-        #expect(await empty.call("slack.history", ["channel": channel]) == missing)
-        #expect(await empty.call("slack.user", ["id": .string("U0123ABCD")]) == missing)
-        #expect(await SampleRig(asks: [.slackRead]).call("slack.channels") == missing)
+        await expectEqual(empty.call("slack.history", ["channel": channel]), missing)
+        await expectEqual(empty.call("slack.user", ["id": .string("U0123ABCD")]), missing)
+        await expectEqual(SampleRig(asks: [.slackRead]).call("slack.channels"), missing)
         #expect(rig.log.values.isEmpty)
         // A manifest that doesn't ask for slack-read is refused, as the real router would.
         let quiet = SampleRig(asks: [], data: slackSample)
-        #expect(await quiet.call("slack.channels") == CallRefusal.notAllowed.outcome)
+        await expectEqual(quiet.call("slack.channels"), CallRefusal.notAllowed.outcome)
     }
 
     // The sample's slack.channels are the chosen ones: a channel it doesn't list is refused
@@ -99,13 +99,13 @@ struct SlackSamplesTests {
         let rig = SampleRig(asks: [.slackRead], data: slackSample)
         let other: WireValue = .string("C0123WXYZ")
         let notChosen = CallRefusal.channelNotChosen.outcome
-        #expect(await rig.call("slack.history", ["channel": other]) == notChosen)
+        await expectEqual(rig.call("slack.history", ["channel": other]), notChosen)
         let thread: [String: WireValue] = ["channel": other, "ts": .string(parent.ts)]
-        #expect(await rig.call("slack.thread", thread) == notChosen)
+        await expectEqual(rig.call("slack.thread", thread), notChosen)
         let unlisted = SampleRig(
             asks: [.slackRead], data: SampleData(slackHistory: ["C0123ABCD": [parent]]))
         let history: [String: WireValue] = ["channel": .string("C0123ABCD")]
-        #expect(await unlisted.call("slack.history", history) == notChosen)
+        await expectEqual(unlisted.call("slack.history", history), notChosen)
     }
 
     // A direct or a group message's id has a channel's form, but no user could have chosen one, so
@@ -118,9 +118,9 @@ struct SlackSamplesTests {
             slackThreads: [SampleData.threadKey(channel: id, ts: parent.ts): [parent, reply]])
         let rig = SampleRig(asks: [.slackRead], data: data)
         let notChosen = CallRefusal.channelNotChosen.outcome
-        #expect(await rig.call("slack.channels") == .value(.array([general.wire])))
-        #expect(await rig.call("slack.history", ["channel": .string(id)]) == notChosen)
+        await expectEqual(rig.call("slack.channels"), .value(.array([general.wire])))
+        await expectEqual(rig.call("slack.history", ["channel": .string(id)]), notChosen)
         let thread: [String: WireValue] = ["channel": .string(id), "ts": .string(parent.ts)]
-        #expect(await rig.call("slack.thread", thread) == notChosen)
+        await expectEqual(rig.call("slack.thread", thread), notChosen)
     }
 }

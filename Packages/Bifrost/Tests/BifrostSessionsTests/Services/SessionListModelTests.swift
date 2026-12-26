@@ -27,7 +27,7 @@ struct SessionListModelTests {
     // The window shows "starting" at once, before the registry exists.
     @Test func startsInTheStartingStatus() {
         let model = SessionListModel()
-        #expect(model.status == .starting)
+        expectEqual(model.status, .starting)
         #expect(model.rows.isEmpty)
     }
 
@@ -35,15 +35,15 @@ struct SessionListModelTests {
     @Test func theListShowsNoRowsBeforeTheFirstPoll() {
         let (model, source) = model()
         #expect(!source.loaded)
-        #expect(model.status == .starting)
+        expectEqual(model.status, .starting)
         #expect(model.rows.isEmpty)
     }
 
     @Test func anUpdateWithNoErrorIsReady() {
         let (model, source) = model()
         source.apply(rows: [row("a"), row("b")], error: nil)
-        #expect(model.status == .ready)
-        #expect(model.rows.map(\.sessionId) == ["a", "b"])
+        expectEqual(model.status, .ready)
+        expectEqual(model.rows.map(\.sessionId), ["a", "b"])
     }
 
     // The rows of an update with an error stay on screen.
@@ -51,25 +51,25 @@ struct SessionListModelTests {
         let (model, source) = model()
         source.apply(rows: [row("a")], error: nil)
         source.apply(rows: [row("b"), row("c")], error: .emptyOutput)
-        #expect(model.status == .failed(.emptyOutput))
-        #expect(model.rows.map(\.sessionId) == ["b", "c"])
+        expectEqual(model.status, .failed(.emptyOutput))
+        expectEqual(model.rows.map(\.sessionId), ["b", "c"])
         source.apply(rows: [row("a"), row("b")], error: nil)
-        #expect(model.status == .ready)
-        #expect(model.rows.map(\.sessionId) == ["a", "b"])
+        expectEqual(model.status, .ready)
+        expectEqual(model.rows.map(\.sessionId), ["a", "b"])
     }
 
     // "claude not found" stays until the start finds claude after all and gives the source.
     @Test func aMissingClaudeShowsClaudeNotFound() {
         let (model, source) = model()
         model.claudeMissing()
-        #expect(model.status == .claudeNotFound)
+        expectEqual(model.status, .claudeNotFound)
         source.apply(rows: [row("a")], error: nil)
-        #expect(model.status == .claudeNotFound)
+        expectEqual(model.status, .claudeNotFound)
         #expect(model.rows.isEmpty)
         #expect(!model.loaded)
         model.read(from: source)
-        #expect(model.status == .ready)
-        #expect(model.rows.map(\.sessionId) == ["a"])
+        expectEqual(model.status, .ready)
+        expectEqual(model.rows.map(\.sessionId), ["a"])
         #expect(model.loaded)
     }
 
@@ -80,8 +80,12 @@ struct SessionListModelTests {
         #expect(!model.loaded)
         source.apply(rows: [], error: .emptyOutput)
         #expect(model.loaded)
+        // It's no list yet, so nothing rings for the boxes of the first one that comes.
+        #expect(!model.hasList)
+        source.updatedAt = 1
         source.apply(rows: [row("a")], error: nil)
         #expect(model.loaded)
+        #expect(model.hasList)
     }
 
     // The rows are observable through the model: a change of the source reaches an observer of
@@ -96,7 +100,7 @@ struct SessionListModelTests {
             changes.withLock { $0 += 1 }
         }
         source.apply(rows: [row("b")], error: nil)
-        #expect(changes.withLock { $0 } == 1)
-        #expect(model.rows.map(\.sessionId) == ["b"])
+        expectEqual(changes.withLock { $0 }, 1)
+        expectEqual(model.rows.map(\.sessionId), ["b"])
     }
 }

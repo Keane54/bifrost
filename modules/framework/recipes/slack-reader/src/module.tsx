@@ -74,6 +74,8 @@ function Messages({ channel }: { channel: string }) {
             <Message key={message.ts} channel={channel} message={message} />
           ))}
         </List>
+        {/* The ones it has so far show while Bifrost reads the rest. */}
+        {page?.pending && <Loading label="Waiting for Slack" />}
       </Stack>
     )
   }

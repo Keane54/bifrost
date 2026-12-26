@@ -1,5 +1,6 @@
 // The typed key event and the key code tables. The window filter makes each KeyEvent from the
 // values of an NSEvent. The UI package tests that edge with real NSEvents (KeyEventsTests).
+import BifrostTestSupport
 import Testing
 
 @testable import BifrostKeyboard
@@ -16,13 +17,13 @@ struct KeyCodeTests {
             (".", 47), ("`", 50),
         ] as [(Character, UInt16)])
     func usCharacter(_ character: Character, _ code: UInt16) {
-        #expect(KeyCode(us: character) == KeyCode(rawValue: code))
-        #expect(KeyCode(rawValue: code).usCharacter == character)
+        expectEqual(KeyCode(us: character), KeyCode(rawValue: code))
+        expectEqual(KeyCode(rawValue: code).usCharacter, character)
     }
 
     @Test("a letter has one key for both cases, and other characters have no US key")
     func otherCharacters() {
-        #expect(KeyCode(us: "o") == KeyCode(us: "O"))
+        expectEqual(KeyCode(us: "o"), KeyCode(us: "O"))
         for character: Character in [" ", "!", "?", "ø", "ß", "ı", "\r"] {
             #expect(KeyCode(us: character) == nil, "\(character)")
         }
@@ -31,30 +32,32 @@ struct KeyCodeTests {
     @Test("the US keyboard has each letter, digit and punctuation key of a binding")
     func fullTable() {
         let characters = Set((0...127).compactMap { KeyCode(rawValue: $0).usCharacter })
-        for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" { #expect(characters.contains(letter)) }
-        for digit in "0123456789" { #expect(characters.contains(digit)) }
-        for mark in Chord.Key.punctuation { #expect(characters.contains(mark)) }
-        #expect(characters.count == 26 + 10 + Chord.Key.punctuation.count)
+        let lettersAndDigits = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+        expectEqual(characters, lettersAndDigits.union(Chord.Key.punctuation))
     }
 
-    @Test(
-        "a named key has its key code, and both Enter keys are Enter",
-        arguments: [
-            (KeyName.enter, 36), (.tab, 48), (.space, 49), (.backspace, 51), (.escape, 53),
-            (.delete, 117), (.home, 115), (.end, 119), (.pageUp, 116), (.pageDown, 121),
-            (.arrowLeft, 123), (.arrowRight, 124), (.arrowDown, 125), (.arrowUp, 126),
-            (.f1, 122), (.f2, 120), (.f3, 99), (.f4, 118), (.f5, 96), (.f6, 97), (.f7, 98),
-            (.f8, 100), (.f9, 101), (.f10, 109), (.f11, 103), (.f12, 111),
-        ] as [(KeyName, UInt16)])
+    static let namedKeys: [(KeyName, UInt16)] = [
+        (.enter, 36), (.tab, 48), (.space, 49), (.backspace, 51), (.escape, 53),
+        (.delete, 117), (.home, 115), (.end, 119), (.pageUp, 116), (.pageDown, 121),
+        (.arrowLeft, 123), (.arrowRight, 124), (.arrowDown, 125), (.arrowUp, 126),
+        (.f1, 122), (.f2, 120), (.f3, 99), (.f4, 118), (.f5, 96), (.f6, 97), (.f7, 98),
+        (.f8, 100), (.f9, 101), (.f10, 109), (.f11, 103), (.f12, 111),
+    ]
+
+    @Test("a named key has its key code, and both Enter keys are Enter", arguments: namedKeys)
     func named(_ name: KeyName, _ code: UInt16) {
-        #expect(KeyCode(name) == KeyCode(rawValue: code))
-        #expect(KeyCode(rawValue: code).name == name)
+        expectEqual(KeyCode(name), KeyCode(rawValue: code))
+        expectEqual(KeyCode(rawValue: code).name, name)
+    }
+
+    @Test("each named key has a row above")
+    func everyNamedKey() {
+        expectEqual(Set(Self.namedKeys.map(\.0)), Set(KeyName.allCases))
     }
 
     @Test("the Enter key of the keypad is Enter, and F13 and the keypad digits have no name")
     func otherNames() {
-        #expect(KeyCode(rawValue: 76).name == .enter)
-        #expect(KeyName.allCases.count == 26)
+        expectEqual(KeyCode(rawValue: 76).name, .enter)
         for code: UInt16 in [105, 82, 87, 10, 114, 71] {
             #expect(KeyCode(rawValue: code).name == nil, "\(code)")
         }
@@ -68,16 +71,16 @@ struct KeyCodeTests {
             (63, .function),
         ] as [(UInt16, ModifierKey)])
     func modifierKeys(_ code: UInt16, _ key: ModifierKey) {
-        #expect(KeyCode(rawValue: code).modifierKey == key)
-        #expect(KeyCode(key).modifierKey == key)
+        expectEqual(KeyCode(rawValue: code).modifierKey, key)
+        expectEqual(KeyCode(key).modifierKey, key)
     }
 
     @Test("Caps Lock and fn are not a modifier of a binding")
     func modifierFlags() {
-        #expect(ModifierKey.command.flag == .command)
-        #expect(ModifierKey.shift.flag == .shift)
-        #expect(ModifierKey.option.flag == .option)
-        #expect(ModifierKey.control.flag == .control)
+        expectEqual(ModifierKey.command.flag, .command)
+        expectEqual(ModifierKey.shift.flag, .shift)
+        expectEqual(ModifierKey.option.flag, .option)
+        expectEqual(ModifierKey.control.flag, .control)
         #expect(ModifierKey.capsLock.flag == nil)
         #expect(ModifierKey.function.flag == nil)
         #expect(KeyCode(us: "A")?.modifierKey == nil)
@@ -91,7 +94,7 @@ struct KeyCodeTests {
             (";", 41), ("-", 27), ("=", 24),
         ] as [(String, UInt16)])
     func physical(_ binding: String, _ code: UInt16) {
-        #expect(Chord(binding)?.physicalKey == KeyCode(rawValue: code))
+        expectEqual(Chord(binding)?.physicalKey, KeyCode(rawValue: code))
     }
 
     @Test(
@@ -119,9 +122,9 @@ struct ChordOfEventTests {
         let event = KeyEvent(
             keyCode: KeyCode(rawValue: code), characters: text, modifiers: modifiers)
         let chord = Chord(event: event)
-        #expect(chord?.text == binding)
+        expectEqual(chord?.text, binding)
         // The chord is in the standard form, so its text gives the same chord.
-        #expect(chord.flatMap { Chord($0.text) } == chord)
+        expectEqual(chord.flatMap { Chord($0.text) }, chord)
     }
 
     // A modifier key alone, a digit of the keypad, F13 and the key left of 1 on an ISO keyboard.
@@ -177,7 +180,7 @@ struct ChordOfEventTests {
             keyCode: KeyCode(rawValue: code), characters: text,
             charactersIgnoringModifiers: ignoring, modifiers: modifiers)
         let chord = try #require(Chord(event: event))
-        #expect(chord.text == binding)
+        expectEqual(chord.text, binding)
         #expect(chord.match(event) != nil)
     }
 
@@ -200,11 +203,11 @@ struct ChordOfEventTests {
     // layout types there.
     @Test func theChordOfThePlaceIsTheUSKeyAtThePlace() {
         let azertyA = KeyEvent(keyCode: KeyCode(rawValue: 12), characters: "a")
-        #expect(Chord(placeOf: azertyA)?.text == "Q")
+        expectEqual(Chord(placeOf: azertyA)?.text, "Q")
         let umlaut = KeyEvent(keyCode: KeyCode(rawValue: 41), characters: "ö")
-        #expect(Chord(placeOf: umlaut)?.text == ";")
+        expectEqual(Chord(placeOf: umlaut)?.text, ";")
         let space = KeyEvent(keyCode: KeyCode(rawValue: 49), characters: " ")
-        #expect(Chord(placeOf: space)?.text == "Space")
+        expectEqual(Chord(placeOf: space)?.text, "Space")
         #expect(Chord(placeOf: KeyEvent(keyCode: KeyCode(rawValue: 87), characters: "5")) == nil)
     }
 }
@@ -223,43 +226,43 @@ struct KeyEventKeyTests {
 
     @Test("a key that types a character gives its text, with Shift and Option")
     func text() {
-        #expect(key(31, "o", "o") == .text("o"))
-        #expect(key(31, "O", "O", .shift) == .text("O"))
-        #expect(key(31, "ø", "o", .option) == .text("ø"))
-        #expect(key(18, "!", "!", .shift) == .text("!"))
+        expectEqual(key(31, "o", "o"), .text("o"))
+        expectEqual(key(31, "O", "O", .shift), .text("O"))
+        expectEqual(key(31, "ø", "o", .option), .text("ø"))
+        expectEqual(key(18, "!", "!", .shift), .text("!"))
     }
 
     @Test("with Control or Command the key is the text without those modifiers")
     func commandText() {
-        #expect(key(8, "\u{3}", "c", .control) == .text("c"))
-        #expect(key(46, "M", "M", [.command, .shift]) == .text("M"))
-        #expect(key(1, "ß", "s", [.command, .option]) == .text("s"))
+        expectEqual(key(8, "\u{3}", "c", .control), .text("c"))
+        expectEqual(key(46, "M", "M", [.command, .shift]), .text("M"))
+        expectEqual(key(1, "ß", "s", [.command, .option]), .text("s"))
         // An empty text without modifiers keeps the typed text.
-        #expect(key(1, "s", "", .command) == .text("s"))
+        expectEqual(key(1, "s", "", .command), .text("s"))
     }
 
     @Test("a key with no text is a dead key")
     func dead() {
-        #expect(key(14, "", "e", .option) == .dead)
-        #expect(key(14, "", "e", [.option, .command]) == .dead)
+        expectEqual(key(14, "", "e", .option), .dead)
+        expectEqual(key(14, "", "e", [.option, .command]), .dead)
     }
 
     @Test("a named key gives its name, whatever its text is")
     func named() {
-        #expect(key(49, " ", " ") == .named(.space))
-        #expect(key(49, "\u{A0}", " ", .option) == .named(.space))
-        #expect(key(36, "\r", "\r", .shift) == .named(.enter))
-        #expect(key(76, "\u{3}", "\u{3}") == .named(.enter))
-        #expect(key(48, "\u{19}", "\u{19}", .shift) == .named(.tab))
-        #expect(key(126, "\u{F700}", "\u{F700}", .command) == .named(.arrowUp))
-        #expect(key(53, "\u{1b}", "\u{1b}") == .named(.escape))
+        expectEqual(key(49, " ", " "), .named(.space))
+        expectEqual(key(49, "\u{A0}", " ", .option), .named(.space))
+        expectEqual(key(36, "\r", "\r", .shift), .named(.enter))
+        expectEqual(key(76, "\u{3}", "\u{3}"), .named(.enter))
+        expectEqual(key(48, "\u{19}", "\u{19}", .shift), .named(.tab))
+        expectEqual(key(126, "\u{F700}", "\u{F700}", .command), .named(.arrowUp))
+        expectEqual(key(53, "\u{1b}", "\u{1b}"), .named(.escape))
     }
 
     @Test("a modifier key gives its modifier")
     func modifier() {
-        #expect(key(55, "", "", .command) == .modifier(.command))
-        #expect(key(60, "", "") == .modifier(.shift))
-        #expect(key(57, "", "") == .modifier(.capsLock))
+        expectEqual(key(55, "", "", .command), .modifier(.command))
+        expectEqual(key(60, "", ""), .modifier(.shift))
+        expectEqual(key(57, "", ""), .modifier(.capsLock))
     }
 
     @Test("an event keeps its edge, its repeat, its composition and its modifiers")
@@ -267,14 +270,14 @@ struct KeyEventKeyTests {
         let event = KeyEvent(
             keyCode: KeyCode(rawValue: 46), characters: "M",
             modifiers: [.command, .shift], isDown: false, isRepeat: true, isComposing: true)
-        #expect(event.charactersIgnoringModifiers == "M")
+        expectEqual(event.charactersIgnoringModifiers, "M")
         #expect(!event.isDown)
         #expect(event.isRepeat)
         #expect(event.isComposing)
-        #expect(event.modifiers == [.shift, .command])
+        expectEqual(event.modifiers, [.shift, .command])
         let binding = Chord([.command, .shift], key: .character("M"))
         #expect(binding.match(event) == nil)
         let shown = KeyEvent(keyCode: event.keyCode, characters: "M", modifiers: [.command, .shift])
-        #expect(binding.match(shown) == .direct)
+        expectEqual(binding.match(shown), .direct)
     }
 }

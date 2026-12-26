@@ -1,6 +1,5 @@
 import BifrostFoundation
 import BifrostLayout
-import BifrostReviews
 import BifrostSessions
 
 // The title of a panel as plain text. A chat panel and a Show Info panel take the name of the row
@@ -25,7 +24,6 @@ package enum PanelTitle {
         case .performance: return "Performance"
         case .dailyUpdate: return "Daily update"
         case .trust: return "Trust a folder"
-        case .answer: return ProposalTexts.title
         case .showInfo(let session):
             return name(of: session, in: rows).map { "Show Info: \($0)" } ?? "Show Info"
         case .module: return "Module"

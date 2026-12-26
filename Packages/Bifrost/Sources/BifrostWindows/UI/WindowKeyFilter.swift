@@ -37,6 +37,8 @@ package struct KeySinks {
     var escape: (EscapeIntent) -> Void
     // True when Settings is the active panel of the top frame (for the Esc rule).
     var settingsOnTop: () -> Bool
+    // Somebody looked at the chat of the session.
+    var look: (String) -> Void
 
     // The Esc of the send box moves the focus of the window, so the commands get the window.
     init(commands: KeyCommands, window: NSWindow) {
@@ -44,16 +46,19 @@ package struct KeySinks {
         hold = { commands.runHold($0, row: $1) }
         escape = { [weak window] in commands.escape($0, in: window) }
         settingsOnTop = { commands.settingsOnTop }
+        look = { commands.look($0) }
     }
 
     package init(
         run: @escaping (KeySlot) -> Void, hold: @escaping (KeySlot, String) -> Void,
-        escape: @escaping (EscapeIntent) -> Void, settingsOnTop: @escaping () -> Bool
+        escape: @escaping (EscapeIntent) -> Void, settingsOnTop: @escaping () -> Bool,
+        look: @escaping (String) -> Void = { _ in }
     ) {
         self.run = run
         self.hold = hold
         self.escape = escape
         self.settingsOnTop = settingsOnTop
+        self.look = look
     }
 }
 
@@ -109,7 +114,10 @@ public final class WindowKeyFilter: WindowEventFilter {
     // True when the filter took the event: the views must not get it.
     package func filter(_ event: NSEvent) -> Bool {
         // The window gives each event. Only the key events need the focus.
-        guard [.keyDown, .keyUp, .flagsChanged].contains(event.type) else { return false }
+        guard [.keyDown, .keyUp, .flagsChanged].contains(event.type) else {
+            lookWithMouse(event)
+            return false
+        }
         if let recorder { return recorder.take(event) }
         let focus = KeyFocus(window?.firstResponder, in: window)
         guard let keyEvent = KeyEvent(event, isComposing: focus.isComposing) else { return false }
@@ -139,6 +147,10 @@ public final class WindowKeyFilter: WindowEventFilter {
             pressZone = pressZones.removeValue(forKey: keyEvent.keyCode) ?? zone
         }
         let chatZone = !keyEvent.isDown && (modalShows || pressZone == .modal) ? pressZone : zone
+        // Before the command, so Cmd+Shift+N goes on from a chat that has just been read.
+        if event.type == .keyDown, zone == .chat, let chat = focus.chat {
+            sinks.look(chat.sessionId)
+        }
         let outcome = layer.handle(keyEvent, zone: zone, settingsOnTop: sinks.settingsOnTop())
         var deferEscape = false
         for effect in outcome.effects {
@@ -166,6 +178,22 @@ public final class WindowKeyFilter: WindowEventFilter {
             pendingEscape = (event, zone, keyEvent.isRepeat)
         }
         return false
+    }
+
+    // A click or a scroll in a chat is a look at it, whatever has the keyboard. A scroll that only
+    // runs on by itself isn't, and neither are two fingers that rest on the trackpad.
+    private func lookWithMouse(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown: break
+        case .scrollWheel where event.momentumPhase.isEmpty && event.scrollingDeltaY != 0: break
+        default: return
+        }
+        guard let content = window?.contentView, let around = content.superview else { return }
+        var view = content.hitTest(around.convert(event.locationInWindow, from: nil))
+        while let under = view {
+            if let chat = under as? any ChatKeyTarget { return sinks.look(chat.sessionId) }
+            view = under.superview
+        }
     }
 
     // A key equivalent, before the views and the main menu get it. Only the key recorder takes
@@ -215,8 +243,8 @@ public final class WindowKeyFilter: WindowEventFilter {
     // MARK: - The focus
 
     // A new first responder. The chat that loses the focus stops a hold of dictation, and the chat
-    // that gets it warms the speech engine. A focus in a chat window selects its session, when the
-    // session has a row in the session list.
+    // that gets it warms the speech engine and is looked at. A focus in a chat window selects its
+    // session, when the session has a row in the session list.
     package func focusChanged(from before: NSResponder?, to after: NSResponder?) {
         let old = KeyFocus(before, in: window)
         let new = KeyFocus(after, in: window)
@@ -225,6 +253,7 @@ public final class WindowKeyFilter: WindowEventFilter {
         }
         if let chat = new.chat, chat !== old.chat {
             chat.chatFocus(true, dictationKey: dictationKey)
+            sinks.look(chat.sessionId)
         }
         let select = layer.focus(
             new.target, selectedId: selection.selectedId, rows: selection.listIds)
@@ -232,7 +261,8 @@ public final class WindowKeyFilter: WindowEventFilter {
     }
 
     // The window became the key window (true) or stopped being it (false). At a blur no key up
-    // comes, so the key layer forgets all keys.
+    // comes, so the key layer forgets all keys. It's no look at the chat that has the keyboard, as
+    // a click on a notification brings the window up first and opens the chat it's about after.
     package func keyWindowChanged(_ isKey: Bool) {
         let chat = KeyFocus(window?.firstResponder, in: window).chat
         chat?.chatFocus(isKey, dictationKey: dictationKey)

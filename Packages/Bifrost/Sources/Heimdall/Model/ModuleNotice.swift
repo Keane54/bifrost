@@ -10,7 +10,7 @@ package enum ModuleNotice: Equatable, Sendable {
     // The same two, when what was refused is something this version of Bifrost doesn't have rather
     // than too much or something broken.
     case pausedOnUnknown, stoppedOnUnknown
-    case crashed, overMemory, hung
+    case crashed, overMemory, hung, busy
     // module.js was rebuilt since Load or Reload recorded its hash.
     case codeChanged
     case couldntStart
@@ -33,20 +33,29 @@ package enum ModuleNotice: Equatable, Sendable {
     // Reload or folder watch reads a manifest that's changed, so the notice has no button.
     case needsNewerBifrost(Incompatibility)
 
-    package var text: String {
-        switch self {
+    package var text: String { text(panels: 1) }
+
+    // panels: how many the module has open. A stopped one starts afresh once all of them are
+    // closed, so with more than one, closing the panel you're reading this in isn't enough.
+    package func text(panels: Int) -> String {
+        let restart =
+            panels > 1
+            ? "Close all panels of this module, then open one again."
+            : "Close its panel and open it again to restart it."
+        return switch self {
         case .paused: "This module was paused because it sent more changes than Bifrost allows."
         case .stoppedAgain:
             "This module was stopped because it kept sending more changes than Bifrost allows. "
-                + "Close its panel and open it again to restart it."
+                + restart
         case .pausedOnUnknown:
             "This module was paused because it uses something this version of Bifrost doesn't have."
         case .stoppedOnUnknown:
             "This module was stopped because it kept using something this version of Bifrost "
-                + "doesn't have. Close its panel and open it again to restart it."
+                + "doesn't have. " + restart
         case .crashed: "This module stopped unexpectedly."
         case .overMemory: "This module was stopped because it used too much memory."
         case .hung: "This module stopped responding, so Bifrost stopped it."
+        case .busy: "This module was stopped because it used too much processor time."
         case .codeChanged: "This module's code has changed since it was loaded."
         case .couldntStart: "This module couldn't start."
         case .unsafe: "Bifrost couldn't start this module safely, so it didn't run it."
@@ -67,8 +76,8 @@ package enum ModuleNotice: Equatable, Sendable {
         case .stoppedAgain, .stoppedOnUnknown, .notLoaded, .noHost, .filesChanged,
             .needsNewerBifrost:
             nil
-        case .crashed, .overMemory, .hung, .codeChanged, .couldntStart, .unsafe, .folderGone,
-            .sampleDataInvalid:
+        case .crashed, .overMemory, .hung, .busy, .codeChanged, .couldntStart, .unsafe,
+            .folderGone, .sampleDataInvalid:
             .reload
         }
     }
@@ -87,6 +96,7 @@ package enum ModuleNotice: Equatable, Sendable {
         case .crashed, .protocolFault: .crashed
         case .overMemory: .overMemory
         case .hung: .hung
+        case .busy: .busy
         }
     }
 

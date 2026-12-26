@@ -2,6 +2,8 @@
 // (docs/behaviour/settings.md, "Changed rows and Reset"). A list has no Reset here, as it would
 // throw away what somebody typed, and neither has a text, such as the format of the Daily update.
 import BifrostDailyUpdate
+import BifrostFoundation
+import BifrostLook
 import BifrostSessions
 
 package struct SettingsRowValue {
@@ -101,7 +103,7 @@ extension SettingsRow {
         case .pollInterval: SettingsRowValue(\.reviewsPollMinutes, ReviewsSection.pollText)
         case .requestModel: SettingsRowValue(\.reviewsRequestModel, model)
         case .reviewModel: SettingsRowValue(\.reviewsReviewModel, model)
-        case .ticketEdits, .folders, .ignore, .savedCopies, .removeClones: nil
+        case .ticketEdits, .folders, .ignore, .identity, .savedCopies, .removeClones: nil
         }
     }
 

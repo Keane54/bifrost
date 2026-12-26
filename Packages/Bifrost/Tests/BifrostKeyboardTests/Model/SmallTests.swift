@@ -14,19 +14,19 @@ private func label(_ id: String) -> String {
 struct KeyLabelsTests {
     @Test
     func actionAndArg() {
-        #expect(label("set-priority.3:mod") == "Set priority 3")
-        #expect(label("set-priority.0:key") == "Clear the priority")
-        #expect(label("open-project:mod") == "Open project in the default app")
-        #expect(label("select-row.4:mod") == "Select row 4")
-        #expect(label("load-layout.2:mod") == "Load layout 2")
-        #expect(label("escape:key") == "Open or close Settings, or leave the send box")
-        #expect(label("dictation:hold") == "Dictation key")
+        expectEqual(label("set-priority.3:mod"), "Set priority 3")
+        expectEqual(label("set-priority.0:key"), "Clear the priority")
+        expectEqual(label("open-project:mod"), "Open project in the default app")
+        expectEqual(label("select-row.4:mod"), "Select row 4")
+        expectEqual(label("load-layout.2:mod"), "Load layout 2")
+        expectEqual(label("escape:key"), "Open or close Settings, or leave the send box")
+        expectEqual(label("dictation:hold"), "Dictation key")
     }
 
     @Test("a slot label has no trailing dots")
     func noDots() {
-        #expect(label("send-message:mod") == "Send message")
-        #expect(label("stop:key") == "Stop session")
+        expectEqual(label("send-message:mod"), "Send message")
+        expectEqual(label("stop:key"), "Stop session")
     }
 
     @Test("every slot has a label")
@@ -45,17 +45,17 @@ struct RawChordTests {
     // A binding text gives a chord: its modifiers and its key.
     @Test
     func rawChordModifiers() {
-        #expect(Chord("Mod+Shift+M") == Chord([.command, .shift], key: .character("M")))
-        #expect(Chord("Escape") == Chord(key: .named(.escape)))
-        #expect(Chord("Mod+Control+1") == Chord([.command, .control], key: .character("1")))
-        #expect(Chord("Mod+Alt+S") == Chord([.command, .option], key: .character("S")))
+        expectEqual(Chord("Mod+Shift+M"), Chord([.command, .shift], key: .character("M")))
+        expectEqual(Chord("Escape"), Chord(key: .named(.escape)))
+        expectEqual(Chord("Mod+Control+1"), Chord([.command, .control], key: .character("1")))
+        expectEqual(Chord("Mod+Alt+S"), Chord([.command, .option], key: .character("S")))
         #expect(Chord("bad") == nil)
     }
 
     @Test
     func rawChordStandard() {
-        #expect(Chord("shift+tab") == Chord(.shift, key: .named(.tab)))
-        #expect(Chord("Cmd+/") == Chord(.command, key: .character("/")))
+        expectEqual(Chord("shift+tab"), Chord(.shift, key: .named(.tab)))
+        expectEqual(Chord("Cmd+/"), Chord(.command, key: .character("/")))
         #expect(Chord("") == nil)
     }
 }
@@ -64,41 +64,41 @@ struct RawChordTests {
 struct FocusZoneTests {
     @Test("a modal wins over a chat in the focus zone")
     func modalFirst() {
-        #expect(FocusZone(FocusTarget(kind: .text, inModal: true, chatSession: "S1")) == .modal)
-        #expect(FocusZone(FocusTarget(kind: .other, inModal: true)) == .modal)
+        expectEqual(FocusZone(FocusTarget(kind: .text, inModal: true, chatSession: "S1")), .modal)
+        expectEqual(FocusZone(FocusTarget(kind: .other, inModal: true)), .modal)
     }
 
     @Test("the terminal text area is the chat zone")
     func chat() {
-        #expect(FocusZone(FocusTarget(kind: .text, chatSession: "S1")) == .chat)
+        expectEqual(FocusZone(FocusTarget(kind: .text, chatSession: "S1")), .chat)
     }
 
     @Test("the key recorder is the modal zone")
     func recorder() {
-        #expect(FocusZone(FocusTarget(kind: .control, inKeyRecorder: true)) == .modal)
+        expectEqual(FocusZone(FocusTarget(kind: .control, inKeyRecorder: true)), .modal)
     }
 
     // The app classifies the AppKit view (text view, control, other view) before it makes the
     // FocusTarget. So the test checks the kinds.
     @Test("the focus zone can be send box, text, control or other")
     func zones() {
-        #expect(FocusZone(FocusTarget(kind: .text, inSendBox: true)) == .sendBox)
-        #expect(FocusZone(FocusTarget(kind: .text)) == .text)
-        #expect(FocusZone(FocusTarget(kind: .control)) == .control)
-        #expect(FocusZone(FocusTarget(kind: .other)) == .other)
-        #expect(FocusZone(nil) == .other)
+        expectEqual(FocusZone(FocusTarget(kind: .text, inSendBox: true)), .sendBox)
+        expectEqual(FocusZone(FocusTarget(kind: .text)), .text)
+        expectEqual(FocusZone(FocusTarget(kind: .control)), .control)
+        expectEqual(FocusZone(FocusTarget(kind: .other)), .other)
+        expectEqual(FocusZone(nil), .other)
     }
 
     private let rows = ["S1", "S2"]
 
     @Test("focus in a chat window selects its session")
     func selects() {
-        #expect(
-            FocusChange(FocusTarget(kind: .text, chatSession: "S1"), selectedId: "S2", rows: rows)
-                == FocusChange(select: "S1", clearGate: false))
-        #expect(
-            FocusChange(FocusTarget(kind: .text, chatSession: "S1"), selectedId: nil, rows: rows)
-                == FocusChange(select: "S1", clearGate: false))
+        expectEqual(
+            FocusChange(FocusTarget(kind: .text, chatSession: "S1"), selectedId: "S2", rows: rows),
+            FocusChange(select: "S1", clearGate: false))
+        expectEqual(
+            FocusChange(FocusTarget(kind: .text, chatSession: "S1"), selectedId: nil, rows: rows),
+            FocusChange(select: "S1", clearGate: false))
     }
 
     @Test("focus in the chat of the selected or an unknown session selects nothing")
@@ -116,20 +116,20 @@ struct FocusZoneTests {
 
     @Test("focus outside a chat window selects nothing")
     func outside() {
-        #expect(
-            FocusChange(FocusTarget(kind: .text, inSendBox: true), selectedId: "S2", rows: rows)
-                == FocusChange(select: nil, clearGate: false))
-        #expect(
-            FocusChange(nil, selectedId: "S2", rows: rows)
-                == FocusChange(select: nil, clearGate: false))
+        expectEqual(
+            FocusChange(FocusTarget(kind: .text, inSendBox: true), selectedId: "S2", rows: rows),
+            FocusChange(select: nil, clearGate: false))
+        expectEqual(
+            FocusChange(nil, selectedId: "S2", rows: rows),
+            FocusChange(select: nil, clearGate: false))
     }
 
     @Test("focus on the key recorder clears the hold gate")
     func recorderClears() {
-        #expect(
+        expectEqual(
             FocusChange(
-                FocusTarget(kind: .control, inKeyRecorder: true), selectedId: "S2", rows: rows)
-                == FocusChange(select: nil, clearGate: true))
+                FocusTarget(kind: .control, inKeyRecorder: true), selectedId: "S2", rows: rows),
+            FocusChange(select: nil, clearGate: true))
     }
 }
 
@@ -139,29 +139,29 @@ struct FocusZoneTests {
 struct EscapeTests {
     @Test("the send box keeps its own Esc")
     func leaves() {
-        #expect(EscapeIntent(zone: .sendBox, settingsOnTop: false) == .leaveSendBox)
-        #expect(EscapeIntent(zone: .sendBox, settingsOnTop: true) == .leaveSendBox)
+        expectEqual(EscapeIntent(zone: .sendBox, settingsOnTop: false), .leaveSendBox)
+        expectEqual(EscapeIntent(zone: .sendBox, settingsOnTop: true), .leaveSendBox)
     }
 
     // The selection is app state. EscapeIntent does not read it, so the intent is the same for
     // each selection.
     @Test("Esc opens Settings and keeps the selection")
     func opens() {
-        #expect(EscapeIntent(zone: .other, settingsOnTop: false) == .openSettings)
-        #expect(EscapeIntent(zone: .control, settingsOnTop: false) == .openSettings)
+        expectEqual(EscapeIntent(zone: .other, settingsOnTop: false), .openSettings)
+        expectEqual(EscapeIntent(zone: .control, settingsOnTop: false), .openSettings)
     }
 
     @Test("Esc closes Settings when it is the active panel of the top frame")
     func closes() {
-        #expect(EscapeIntent(zone: .other, settingsOnTop: true) == .closeSettings)
-        #expect(EscapeIntent(zone: .control, settingsOnTop: true) == .closeSettings)
+        expectEqual(EscapeIntent(zone: .other, settingsOnTop: true), .closeSettings)
+        expectEqual(EscapeIntent(zone: .control, settingsOnTop: true), .closeSettings)
     }
 
     // Settings under another frame, Settings as a back tab and a minimised Settings frame all
     // give settingsOnTop false. The app computes it.
     @Test
     func bringsToFront() {
-        #expect(EscapeIntent(zone: .other, settingsOnTop: false) == .openSettings)
+        expectEqual(EscapeIntent(zone: .other, settingsOnTop: false), .openSettings)
     }
 
     @Test("Esc does nothing when another handler took the key")
@@ -169,8 +169,8 @@ struct EscapeTests {
         #expect(EscapeIntent(zone: .other, escapeHandled: true, settingsOnTop: false) == .none)
         #expect(EscapeIntent(zone: .other, escapeHandled: true, settingsOnTop: true) == .none)
         // The send box still loses the focus.
-        #expect(
-            EscapeIntent(zone: .sendBox, escapeHandled: true, settingsOnTop: false) == .leaveSendBox
+        expectEqual(
+            EscapeIntent(zone: .sendBox, escapeHandled: true, settingsOnTop: false), .leaveSendBox
         )
     }
 
@@ -178,9 +178,11 @@ struct EscapeTests {
     func repeats() {
         #expect(EscapeIntent(zone: .other, isRepeat: true, settingsOnTop: false) == .none)
         #expect(EscapeIntent(zone: .other, isRepeat: true, settingsOnTop: true) == .none)
-        #expect(EscapeIntent(zone: .other, isRepeat: false, settingsOnTop: false) == .openSettings)
+        expectEqual(
+            EscapeIntent(zone: .other, isRepeat: false, settingsOnTop: false), .openSettings)
         // A repeat in the send box still leaves it. That has no effect after the first key down.
-        #expect(EscapeIntent(zone: .sendBox, isRepeat: true, settingsOnTop: false) == .leaveSendBox)
+        expectEqual(
+            EscapeIntent(zone: .sendBox, isRepeat: true, settingsOnTop: false), .leaveSendBox)
     }
 
     @Test("Esc does nothing in a chat window, text field, dialog, menu or the key recorder")

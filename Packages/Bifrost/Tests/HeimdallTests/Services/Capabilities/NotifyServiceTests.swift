@@ -46,8 +46,8 @@ struct NotifyServiceTests {
         let links = LinkCalls()
         let service = NotifyService(links: links.links)
         let answer = await notify("Hello", "Two new\nideas", with: service, for: ideas())
-        #expect(answer == .success(.null))
-        #expect(links.notes == [["ideas", "Ideas: Hello", "Two new\nideas"]])
+        expectEqual(answer, .success(.null))
+        expectEqual(links.notes, [["ideas", "Ideas: Hello", "Two new\nideas"]])
     }
 
     // With Notifications off in Settings the module still gets null, so it can't tell they're
@@ -56,9 +56,9 @@ struct NotifyServiceTests {
         let links = LinkCalls()
         links.notificationsOn = false
         let service = NotifyService(links: links.links)
-        #expect(await notify("Hello", with: service, for: ideas()) == .success(.null))
+        await expectEqual(notify("Hello", with: service, for: ideas()), .success(.null))
         #expect(links.notes.isEmpty)
-        #expect(links.seen.values == ["notificationsOn"])
+        expectEqual(links.seen.values, ["notificationsOn"])
     }
 
     // A call that waits its turn on the main actor while the user turns notify off, or while the
@@ -74,8 +74,8 @@ struct NotifyServiceTests {
         revoked.notify = false
         stopped.isOn = false
 
-        #expect(await ended(first) == .success(.null))
-        #expect(await ended(second) == .success(.null))
+        await expectEqual(ended(first), .success(.null))
+        await expectEqual(ended(second), .success(.null))
         #expect(links.notes.isEmpty)
         #expect(links.seen.values.isEmpty)
     }
@@ -85,8 +85,8 @@ struct NotifyServiceTests {
     @Test func aSampleNotificationOnlyLogs() async {
         let log = Recorder<String>()
         let samples = NotifySamples(log: { log.record($0) })
-        #expect(await notify("Hello", "Body", with: samples, for: ideas()) == .success(.null))
-        #expect(log.values == ["Sample data: a notification, Hello"])
+        await expectEqual(notify("Hello", "Body", with: samples, for: ideas()), .success(.null))
+        expectEqual(log.values, ["Sample data: a notification, Hello"])
     }
 
     // MARK: Through the core
@@ -99,10 +99,10 @@ struct NotifyServiceTests {
         #expect(await rig.allow(demo))
         let router = rig.core.router(for: demo, isOn: { true })
         let args: [String: WireValue] = ["title": .string("Hello"), "body": .string("Done.")]
-        #expect(await rig.call(router, "notify", args) == .value(.null))
-        #expect(rig.links.notes == [["demo", "Demo: Hello", "Done."]])
+        await expectEqual(rig.call(router, "notify", args), .value(.null))
+        expectEqual(rig.links.notes, [["demo", "Demo: Hello", "Done."]])
         rig.links.notificationsOn = false
-        #expect(await rig.call(router, "notify", args) == .value(.null))
-        #expect(rig.links.notes.count == 1)
+        await expectEqual(rig.call(router, "notify", args), .value(.null))
+        expectEqual(rig.links.notes.count, 1)
     }
 }

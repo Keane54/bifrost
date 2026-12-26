@@ -6,6 +6,7 @@ import BifrostChat
 import BifrostFoundation
 import BifrostLayout
 import BifrostReviews
+import BifrostReviewsUI
 import BifrostSessions
 import BifrostWindows
 

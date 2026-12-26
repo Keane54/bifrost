@@ -1,6 +1,7 @@
 // The delay of the main thread: the longest pass of the main run loop in each 60 s window.
 // Safety: the run loop test runs the run loop of its own thread until its work ends, for less
 // than a second.
+import BifrostTestSupport
 import CoreFoundation
 import Foundation
 import Synchronization
@@ -18,10 +19,10 @@ struct MainThreadWatchTests {
         // No window has ended yet.
         #expect(window.longest(at: .seconds(59)) == nil)
         // The first window ended: its longest pass counts for the next 60 s.
-        #expect(window.longest(at: .seconds(60)) == .milliseconds(250))
+        expectEqual(window.longest(at: .seconds(60)), .milliseconds(250))
         window.record(.milliseconds(30), at: .seconds(70))
-        #expect(window.longest(at: .seconds(119)) == .milliseconds(250))
-        #expect(window.longest(at: .seconds(120)) == .milliseconds(30))
+        expectEqual(window.longest(at: .seconds(119)), .milliseconds(250))
+        expectEqual(window.longest(at: .seconds(120)), .milliseconds(30))
     }
 
     @Test func aWindowWithNoPassGivesNothing() {
@@ -30,7 +31,7 @@ struct MainThreadWatchTests {
         // The run loop slept for the whole second window.
         #expect(window.longest(at: .seconds(130)) == nil)
         window.record(.milliseconds(20), at: .seconds(150))
-        #expect(window.longest(at: .seconds(180)) == .milliseconds(20))
+        expectEqual(window.longest(at: .seconds(180)), .milliseconds(20))
     }
 
     @Test func aStartAndAStopChangeNothingElse() {
@@ -47,9 +48,10 @@ struct MainThreadWatchTests {
         watch.start()
         defer { watch.stop() }
         let observers = watch.installedObservers
-        #expect(observers.map(CFRunLoopObserverGetOrder) == [CFIndex.min, CFIndex.max])
-        #expect(
-            observers.map(CFRunLoopObserverGetActivities) == [
+        expectEqual(observers.map(CFRunLoopObserverGetOrder), [CFIndex.min, CFIndex.max])
+        expectEqual(
+            observers.map(CFRunLoopObserverGetActivities),
+            [
                 CFRunLoopActivity.afterWaiting.rawValue, CFRunLoopActivity.beforeWaiting.rawValue,
             ])
     }
@@ -66,16 +68,18 @@ struct MainThreadWatchTests {
             finished.signal()
         }
         thread.start()
-        #expect(finished.wait(timeout: .now() + 60) == .success)
+        expectEqual(finished.wait(timeout: .now() + 60), .success)
         let pass = result.withLock { $0 }
         #expect((pass ?? .zero) >= .milliseconds(240))
     }
 
-    @Test func aDroppedWatchRemovesItsObservers() {
+    // On the main thread, so none of its passes can be inside an observer as the watch goes and
+    // keep it alive for a moment longer.
+    @MainActor @Test func aDroppedWatchRemovesItsObservers() {
         var watch: MainThreadWatch? = MainThreadWatch()
         watch?.start()
         let observers = watch?.installedObservers ?? []
-        #expect(observers.count == 2)
+        expectEqual(observers.count, 2)
         #expect(observers.allSatisfy(CFRunLoopObserverIsValid))
         watch = nil
         #expect(!observers.contains(where: CFRunLoopObserverIsValid))

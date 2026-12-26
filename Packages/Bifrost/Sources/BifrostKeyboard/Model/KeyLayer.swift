@@ -7,7 +7,8 @@
 //
 // The rules of one key event:
 // - Each chord that matches the event with the best score acts. A lower score does not act.
-// - A key down acts again for each key repeat.
+// - A held key goes on through the rows or the tabs. Any other command runs once for each press,
+//   and its key repeats do nothing.
 // - A hold key acts at its key up, and only when its key down matched first. The key down of any
 //   other key (not a repeat) between the two cancels that key up, so the hold key does not act.
 // - The key up of a hold key always removes the key from the hold gate, also when the key up does
@@ -88,9 +89,7 @@ package struct KeyLayer: Sendable {
     ) -> KeyOutcome {
         var outcome = KeyOutcome()
         for entry in fired(event) {
-            run(
-                entry, isDown: event.isDown, zone: zone, settingsOnTop: settingsOnTop,
-                into: &outcome)
+            run(entry, event, zone: zone, settingsOnTop: settingsOnTop, into: &outcome)
         }
         switch GateChange(event, holdKeys: holdKeys) {
         case .clear?: gate.clear()
@@ -141,7 +140,7 @@ package struct KeyLayer: Sendable {
     }
 
     private mutating func run(
-        _ entry: Entry, isDown: Bool, zone: FocusZone, settingsOnTop: Bool,
+        _ entry: Entry, _ event: KeyEvent, zone: FocusZone, settingsOnTop: Bool,
         into outcome: inout KeyOutcome
     ) {
         switch entry.action {
@@ -154,8 +153,9 @@ package struct KeyLayer: Sendable {
                 return
             }
             outcome.consumed = true
+            if event.isRepeat, !slot.command.repeats, slot.command != .escape { return }
             outcome.effects.append(effect(for: slot, zone: zone, settingsOnTop: settingsOnTop))
-        case .hold where isDown:
+        case .hold where event.isDown:
             // A hold key goes down. It is active only in the other zone (docs/behaviour/keys.md,
             // "Where a shortcut can act").
             let active = zone == .other

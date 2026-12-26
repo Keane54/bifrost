@@ -111,6 +111,24 @@ extension [MenuRow] {
         return rows.row(at: [Int](path.dropFirst()))
     }
 
+    // The IDs of the rows on the way to the row at a path, or nil for a path that names no row or
+    // a separator.
+    func ids(at path: [Int]) -> [String]? {
+        guard !path.isEmpty else { return nil }
+        let ids = path.indices.compactMap { row(at: [Int](path[...$0]))?.id }
+        return ids.count == path.count ? ids : nil
+    }
+
+    // The path of the row with these IDs on its way, or nil when one of them isn't there.
+    func path(of ids: [String]) -> [Int]? {
+        guard let first = ids.first, let index = firstIndex(where: { $0.id == first }) else {
+            return nil
+        }
+        guard ids.count > 1 else { return [index] }
+        guard case .submenu(_, let rows) = self[index] else { return nil }
+        return rows.path(of: [String](ids.dropFirst())).map { [index] + $0 }
+    }
+
     // The rows of the level of a path: these rows for an empty path, else the rows of the
     // submenu at the path. nil when the path names no submenu.
     package func level(_ path: [Int]) -> [MenuRow]? {

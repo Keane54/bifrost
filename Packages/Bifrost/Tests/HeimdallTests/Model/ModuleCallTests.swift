@@ -1,4 +1,5 @@
 import BifrostModuleHostCore
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -24,7 +25,7 @@ struct ModuleCallTests {
             "storage",
         ]
         for name in names {
-            #expect(try parse(name, #"{"key":"a"}"#) == .failure(.unknownCall), "\(name)")
+            try expectEqual(parse(name, #"{"key":"a"}"#), .failure(.unknownCall), "\(name)")
             #expect(ModuleCall.permission(forName: name) == nil, "\(name)")
         }
     }
@@ -42,9 +43,9 @@ struct ModuleCallTests {
             StorageCall.Name.allCases.map(\.rawValue) + NotifyCall.Name.allCases.map(\.rawValue)
             + BifrostDataCall.Name.allCases.map(\.rawValue) + JobsCall.Name.allCases.map(\.rawValue)
             + DiscussCall.Name.allCases.map(\.rawValue) + SlackCall.Name.allCases.map(\.rawValue)
-        #expect(names == rows.map { $0.0 })
+        expectEqual(names, rows.map { $0.0 })
         for (name, permission) in rows {
-            #expect(ModuleCall.permission(forName: name) == .some(permission), "\(name)")
+            expectEqual(ModuleCall.permission(forName: name), .some(permission), "\(name)")
         }
     }
 }

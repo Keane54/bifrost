@@ -1,3 +1,4 @@
+import BifrostFoundation
 import BifrostSessions
 import BifrostTestSupport
 import Testing
@@ -63,13 +64,32 @@ struct AlertMonitorTests {
     @Test func aBoxWhileTheWindowHasNoFocusShowsOneNotification() {
         let scope = Scope()
         scope.newBox(.yellow(since: 1000))
-        #expect(
-            scope.notifier.shown == [
+        expectEqual(
+            scope.notifier.shown,
+            [
                 AlertNote(
-                    title: "bifrost-test-1", body: "Claude finished its turn.",
+                    title: "bifrost-test-1", body: "Finished",
                     source: .box(sessionId: a))
             ])
         #expect(scope.calls.isEmpty)
+    }
+
+    // The review window only shows the session that's up in it, so the others still tell you. The
+    // sound comes for either, as it does with the main window in front.
+    @Test func onlyTheSessionInTheReviewWindowIsSeen() {
+        let b = "bbbbbbbb-0000-4000-8000-000000000002"
+        let scope = Scope()
+        scope.monitor?.seen = { a }
+        scope.newBox(.red(.prompt, since: 1000))
+        #expect(scope.notifier.shown.isEmpty)
+        expectEqual(scope.calls, [.sound])
+        scope.monitor?.rows([
+            alertRow(a, .red(.prompt, since: 1000)), alertRow(b, .none),
+        ])
+        scope.monitor?.rows([
+            alertRow(a, .red(.prompt, since: 1000)), alertRow(b, .red(.prompt, since: 2000)),
+        ])
+        expectEqual(scope.notifier.shown.map(\.source), [.box(sessionId: b)])
     }
 
     // The monitor reads the settings at each update.
@@ -82,8 +102,8 @@ struct AlertMonitorTests {
         scope.settings = AlertSettings(notifications: true, redBoxSound: true)
         scope.monitor?.rows([alertRow(a, .none, state: .working)])
         scope.monitor?.rows([alertRow(a, .red(.prompt, since: 2000))])
-        #expect(scope.notifier.shown.count == 1)
-        #expect(scope.calls == [.sound])
+        expectEqual(scope.notifier.shown.count, 1)
+        expectEqual(scope.calls, [.sound])
     }
 
     // The gap between two sounds counts on the clock of the monitor.
@@ -95,11 +115,11 @@ struct AlertMonitorTests {
         scope.clock.advance(by: .milliseconds(1999))
         scope.monitor?.rows([first, alertRow(b, .none)])
         scope.monitor?.rows([first, alertRow(b, .red(.prompt, since: 2))])
-        #expect(scope.calls == [.sound])
+        expectEqual(scope.calls, [.sound])
         scope.clock.advance(by: .milliseconds(1))
         scope.monitor?.rows([first, alertRow(b, .none, state: .working)])
         scope.monitor?.rows([first, alertRow(b, .red(.prompt, since: 3))])
-        #expect(scope.calls == [.sound, .sound])
+        expectEqual(scope.calls, [.sound, .sound])
     }
 
     // With the window open, a click shows the window in front, then opens the session.
@@ -107,7 +127,7 @@ struct AlertMonitorTests {
         let scope = Scope()
         scope.newBox(.yellow(since: 1000))
         scope.notifier.click(0)
-        #expect(scope.calls == [.showWindow, .open(a)])
+        expectEqual(scope.calls, [.showWindow, .open(a)])
     }
 
     // With no window, the click opens the window, and the session opens when the window shows,
@@ -117,10 +137,10 @@ struct AlertMonitorTests {
         scope.newBox(.yellow(since: 1000))
         scope.monitor?.windowClosed()
         scope.notifier.click(0)
-        #expect(scope.calls == [.showWindow, .open(a)])
+        expectEqual(scope.calls, [.showWindow, .open(a)])
         scope.monitor?.windowClosed()
         scope.monitor?.windowShown()
-        #expect(scope.calls == [.showWindow, .open(a)])
+        expectEqual(scope.calls, [.showWindow, .open(a)])
     }
 
     // A click on the summary of more than 3 boxes shows the window and opens no session.
@@ -129,9 +149,9 @@ struct AlertMonitorTests {
         let ids = alertIds(4)
         scope.monitor?.rows(ids.map { alertRow($0, .none) })
         scope.monitor?.rows(ids.map { alertRow($0, .yellow(since: 1000)) })
-        #expect(scope.notifier.shown.map(\.sessionId) == [nil])
+        expectEqual(scope.notifier.shown.map(\.sessionId), [nil])
         scope.notifier.click(0)
-        #expect(scope.calls == [.showWindow])
+        expectEqual(scope.calls, [.showWindow])
     }
 
     // The notifier hears which sessions have a box, from the first list on. A session that Bifrost
@@ -140,15 +160,15 @@ struct AlertMonitorTests {
         let scope = Scope()
         scope.newBox(.red(.prompt, since: 1000))
         scope.monitor?.rows([alertRow(a, .none, state: .working)])
-        #expect(scope.notifier.needs == [[[], [a]], [[a], []], [[], []]])
+        expectEqual(scope.notifier.needs, [[[], [a]], [[a], []], [[], []]])
         scope.monitor?.rows([alertRow(a, .none)])
-        #expect(scope.notifier.needs.last == [[], []])
+        expectEqual(scope.notifier.needs.last, [[], []])
     }
 
     // A session that wakes itself after a finished turn (a background agent reports back) still has
     // its answer to come: its box goes, and the woken turn ends quietly. So the notification stays
-    // until a person writes, the session asks something of its own, parks or goes. A row that isn't
-    // live for a while doesn't know its prompts, which is no answer.
+    // until a person looks or writes, the session asks something of its own, parks or goes. A row
+    // that isn't live for a while doesn't know its prompts, which is no answer.
     @Test func aFinishedTurnNeedsYouUntilSomebodyAnswers() {
         func row(
             _ alert: SessionAlert, prompt: Int?, state: SessionState? = nil
@@ -160,11 +180,14 @@ struct AlertMonitorTests {
         }
         // The rows after the notification, and true when the session still needs the user.
         let woken = row(.none, prompt: 1, state: .working)
+        var seen = row(.none, prompt: 1)
+        seen.isSeen = true
         let ends: [([SessionRow], Bool)] = [
             ([woken], true),
             ([woken, row(.yellow(since: 20), prompt: 1), woken], true),
             ([woken, row(.red(.escalated, since: 30), prompt: 1), woken], true),
             ([woken, row(.none, prompt: nil)], true),
+            ([seen, woken], false),
             ([row(.none, prompt: 2, state: .working)], false),
             ([woken, row(.red(.prompt, since: 20), prompt: 1), woken], false),
             ([woken, row(.red(.error, since: 20), prompt: 1), woken], false),
@@ -174,11 +197,11 @@ struct AlertMonitorTests {
             let scope = Scope()
             scope.monitor?.rows([row(.none, prompt: 1, state: .working)])
             scope.monitor?.rows([row(.yellow(since: 10), prompt: 1)])
-            #expect(scope.notifier.shown.count == 1)
+            expectEqual(scope.notifier.shown.count, 1)
             for row in rows { scope.monitor?.rows([row]) }
-            #expect(scope.notifier.needs.last?.first == (needs ? [a] : []), "\(index)")
+            expectEqual(scope.notifier.needs.last?.first, (needs ? [a] : []), "\(index)")
             scope.monitor?.rows([])
-            #expect(scope.notifier.needs.last == [[], []])
+            expectEqual(scope.notifier.needs.last, [[], []])
         }
     }
 
@@ -186,7 +209,7 @@ struct AlertMonitorTests {
     @Test func aClickOnAnOldNotificationOpensItsSession() {
         let scope = Scope()
         scope.notifier.onOldClick?(a)
-        #expect(scope.calls == [.showWindow, .open(a)])
+        expectEqual(scope.calls, [.showWindow, .open(a)])
     }
 
     // Each refusal tells the app. The Event log keeps its line one time.
@@ -197,13 +220,13 @@ struct AlertMonitorTests {
         scope.monitor?.rows([alertRow(a, .yellow(since: 2000))])
         scope.notifier.refuse(0)
         scope.notifier.refuse(1)
-        #expect(scope.calls == [.refused, .refused])
+        expectEqual(scope.calls, [.refused, .refused])
     }
 
     @Test func aShownNotificationTellsTheAppNothing() {
         let scope = Scope()
         scope.newBox(.yellow(since: 1000))
-        #expect(scope.notifier.shown.count == 1)
+        expectEqual(scope.notifier.shown.count, 1)
         #expect(scope.calls.isEmpty)
     }
 
@@ -221,7 +244,7 @@ struct AlertMonitorTests {
             monitor.rows([alertRow(a, .none)])
             monitor.rows([alertRow(a, .red(.prompt, since: 1000))])
             let recorder = try #require(notifier as? RecordingNotifier)
-            #expect(recorder.recorded.map(\.body) == ["Claude needs you."])
+            expectEqual(recorder.recorded.map(\.body), ["Requires attention"])
         }
     }
 }

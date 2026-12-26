@@ -47,13 +47,13 @@ package struct NewSessionSpec: Sendable, Equatable {
         guard cwd.unicodeScalars.first == "/", !cwd.unicodeScalars.contains("\0") else {
             return .failure(.noFolder)
         }
-        let name = InputPlan.clean(name).trimmed()
+        let name = withoutControlCharacters(name).trimmed()
         guard !name.isEmpty else { return .failure(.noName) }
         guard name.count <= maxName else { return .failure(.nameTooLong) }
         if name.unicodeScalars.contains(where: isLineBreakInAName) { return .failure(.nameLines) }
         if name.unicodeScalars.contains(where: isHiddenInAName) { return .failure(.nameHidden) }
         guard name.unicodeScalars.first != "-" else { return .failure(.nameFlag) }
-        let prompt = InputPlan.clean(prompt).trimmed()
+        let prompt = withoutControlCharacters(prompt).trimmed()
         guard prompt.count <= InputPlan.maxText else { return .failure(.promptTooLong) }
         guard prompt.unicodeScalars.first != "-" else { return .failure(.promptFlag) }
         guard !NewSessionRules.isClaudeCommand(prompt) else { return .failure(.promptIsCommand) }
@@ -105,7 +105,8 @@ package enum NewSessionRules {
 
     // The model choices of the New session dialog. standard gives no --model flag.
     package static let modelChoices: [(value: ModelChoice, label: String)] = [
-        (.standard, "Default"), (.opus, "Opus"), (.sonnet, "Sonnet"), (.haiku, "Haiku"),
+        (.standard, "Default"), (.fable, "Fable"), (.opus, "Opus"), (.sonnet, "Sonnet"),
+        (.haiku, "Haiku"),
     ]
 
     // True when the text, after the trim, is a claude command name.
@@ -115,8 +116,9 @@ package enum NewSessionRules {
 
     // The name of the git worktree of a session name. Each run of characters outside a-z and 0-9
     // becomes one "-", the "-" characters at the ends go, and the name has at most
-    // maxWorktreeName characters. An empty result gives "session".
-    package static func worktreeName(_ name: String) -> String {
+    // maxWorktreeName characters. An empty result gives "session". A number above 1 goes on the
+    // end, for a name that's taken.
+    package static func worktreeName(_ name: String, number: Int = 1) -> String {
         var base = String.UnicodeScalarView()
         for scalar in name.lowercased().unicodeScalars {
             if ("a"..."z").contains(scalar) || ("0"..."9").contains(scalar) {
@@ -125,8 +127,10 @@ package enum NewSessionRules {
                 base.append("-")
             }
         }
-        let cut = trimmingDashes(String(trimmingDashes(String(base)).prefix(maxWorktreeName)))
-        return cut.isEmpty ? "session" : cut
+        let end = number > 1 ? "-\(number)" : ""
+        let room = maxWorktreeName - end.count
+        let cut = trimmingDashes(String(trimmingDashes(String(base)).prefix(room)))
+        return (cut.isEmpty ? "session" : cut) + end
     }
 
     // The options of a model select in the settings. The empty value is the default of Claude
@@ -144,8 +148,8 @@ package enum NewSessionRules {
     }
 }
 
-// What a path is, and for a folder, whether it is in a git repository. ProcessProbe.dirInfo
-// makes it.
+// What a path is, and for a folder, whether it is in a git repository and the top folder that git
+// gave for it. ProcessProbe.dirInfo makes it.
 package struct DirInfo: Sendable, Equatable {
     package enum Kind: String, Sendable {
         case dir, missing, other
@@ -153,9 +157,11 @@ package struct DirInfo: Sendable, Equatable {
 
     package var kind: Kind
     package var git: Bool
+    package var root: String?
 
-    package init(kind: Kind, git: Bool) {
+    package init(kind: Kind, git: Bool, root: String? = nil) {
         self.kind = kind
         self.git = git
+        self.root = root
     }
 }

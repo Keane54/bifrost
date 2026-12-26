@@ -38,12 +38,12 @@ struct FileDiffTests {
             .line(old: nil, new: 11, changed: true), .line(old: 11, new: 12, changed: false),
             .line(old: 12, new: nil, changed: true),
         ]
-        #expect(diff.rows(.unified) == whole(unified))
+        expectEqual(diff.rows(.unified), whole(unified))
         let sideBySide: [DiffRow] = [
             .line(old: 10, new: 10, changed: true), .line(old: nil, new: 11, changed: true),
             .line(old: 11, new: 12, changed: false), .line(old: 12, new: nil, changed: true),
         ]
-        #expect(diff.rows(.sideBySide) == whole(sideBySide))
+        expectEqual(diff.rows(.sideBySide), whole(sideBySide))
     }
 
     // What a row's height comes from. A tab goes to the next stop, and an ending takes no room.
@@ -55,7 +55,7 @@ struct FileDiffTests {
                 changes: [
                     LineChange(old: 1..<1, new: 1..<7)
                 ]))
-        #expect(diff.columns(.right, tab: 4) == [5, 4, 0, nil, nil, 3])
+        expectEqual(diff.columns(.right, tab: 4), [5, 4, 0, nil, nil, 3])
         #expect(diff.columns(.left, tab: 4).isEmpty)
     }
 
@@ -72,20 +72,22 @@ struct FileDiffTests {
     @Test func openingAGap() throws {
         let diff = try sample()
         let rows = diff.rows(.unified, opened: [3..<5, 4..<5, 18..<99, 8..<11])
-        #expect(
-            rows.prefix(5) == [
+        expectEqual(
+            rows.prefix(5),
+            [
                 .gap(old: 1..<3, new: 1..<3), .line(old: 3, new: 3, changed: false),
                 .line(old: 4, new: 4, changed: false), .gap(old: 5..<7, new: 5..<7),
                 .line(old: 7, new: 7, changed: false),
             ])
-        #expect(
-            rows.suffix(5) == [
+        expectEqual(
+            rows.suffix(5),
+            [
                 .line(old: 15, new: 15, changed: false), .gap(old: 16..<18, new: 16..<18),
                 .line(old: 18, new: 18, changed: false), .line(old: 19, new: 19, changed: false),
                 .line(old: 20, new: 20, changed: false),
             ])
         let all = diff.rows(.unified, opened: [1..<21])
-        #expect(all.count == 22)
+        expectEqual(all.count, 22)
     }
 
     // Git's heading of a hunk is for the gap right above it. Opening a part of the gap leaves it
@@ -110,10 +112,10 @@ struct FileDiffTests {
             \(same)
             """
         let changes = try #require(HeldPatch.sections(patch)?.first?.changes)
-        #expect(changes.map(\.heading) == ["class A {", nil, nil])
+        expectEqual(changes.map(\.heading), ["class A {", nil, nil])
         let lines = (1...40).map { "\($0)" }
         let diff = try #require(FileDiff(old: lines, new: lines, changes: changes))
-        #expect(diff.heading(under: 7) == "class A {")
+        expectEqual(diff.heading(under: 7), "class A {")
         #expect(diff.heading(under: 3) == nil)
         #expect(diff.heading(under: 27) == nil && diff.heading(under: 41) == nil)
     }
@@ -133,11 +135,11 @@ struct FileDiffTests {
     // A line keeps the bytes of its ending apart, and only a newline ends one.
     @Test func theTextOfALine() {
         let text = FileText(Data("a\r\nb\u{2028}c\rd\n\n\u{FEFF}é".utf8) + Data([0xFF]))
-        #expect(text.count == 4)
-        #expect((1...5).map(text.text) == ["a", "b\u{2028}c\rd", "", "\u{FEFF}é\u{FFFD}", ""])
-        #expect((1...5).map(text.ending) == ["\r\n", "\n", "\n", "", ""])
-        #expect(FileText().count == 0)
-        #expect(FileText(Data("a\n".utf8)).count == 1)
+        expectEqual(text.count, 4)
+        expectEqual((1...5).map(text.text), ["a", "b\u{2028}c\rd", "", "\u{FEFF}é\u{FFFD}", ""])
+        expectEqual((1...5).map(text.ending), ["\r\n", "\n", "\n", "", ""])
+        expectEqual(FileText().count, 0)
+        expectEqual(FileText(Data("a\n".utf8)).count, 1)
     }
 
     // The list and the patch go together by their blobs. Anything else is no answer at all, as the
@@ -145,7 +147,7 @@ struct FileDiffTests {
     @Test func aPatchOfOtherFilesIsRefused() throws {
         let (a, b) = (String(repeating: "a", count: 40), String(repeating: "b", count: 40))
         let entries = try #require(RawEntry.parse(":100644 100644 \(a) \(b) M\0x b/y.txt\0"))
-        #expect(entries.map(\.path) == ["x b/y.txt"])
+        expectEqual(entries.map(\.path), ["x b/y.txt"])
         func patch(_ old: String, _ new: String) -> String {
             """
             diff --git a/x b/y.txt b/x b/y.txt
@@ -158,11 +160,11 @@ struct FileDiffTests {
 
             """
         }
-        #expect(ComparedFile.join(entries, patch(a, b))?.count == 1)
+        expectEqual(ComparedFile.join(entries, patch(a, b))?.count, 1)
         #expect(ComparedFile.join(entries, patch(b, a)) == nil)
         #expect(ComparedFile.join(entries, "") == nil)
         #expect(ComparedFile.join(entries, patch(a, b) + patch(a, b)) == nil)
-        #expect(ComparedFile.join([], "") == [])
+        expectEqual(ComparedFile.join([], ""), [])
         #expect(RawEntry.parse(":100644 100644 \(a) \(b) R100\0only one\0") == nil)
         #expect(RawEntry.parse("fatal: no\0") == nil)
     }
@@ -176,10 +178,10 @@ struct FileDiffTests {
             ("src/lock.swift", nil), ("node_modules", nil), ("package.json", nil), ("", nil),
         ]
         for (path, reason) in named {
-            #expect(GeneratedFile.reason(path, marked: nil) == reason, "\(path)")
+            expectEqual(GeneratedFile.reason(path, marked: nil), reason, "\(path)")
             #expect(GeneratedFile.reason(path, marked: false) == nil, "\(path)")
-            #expect(
-                GeneratedFile.reason(path, marked: true) == reason ?? "Set in .gitattributes",
+            expectEqual(
+                GeneratedFile.reason(path, marked: true), reason ?? "Set in .gitattributes",
                 "\(path)")
         }
     }

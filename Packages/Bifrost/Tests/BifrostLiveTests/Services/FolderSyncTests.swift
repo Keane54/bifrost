@@ -113,15 +113,15 @@ struct FolderSyncTests {
         try put(source, ".claude-plugin/types/x.d.ts", "x")
         try put(source, "tsconfig.json", "{}")
         try await FolderSync.syncMod(source: source, dest: dest)
-        #expect(try await FolderSync.listFiles(dest) == sortedModFiles)
+        try await expectEqual(FolderSync.listFiles(dest), sortedModFiles)
         for subfolder in ["", ".claude-plugin", "hooks"] {
-            #expect(mode(dest.appending(path: subfolder)) == 0o700, "\(subfolder)")
+            expectEqual(mode(dest.appending(path: subfolder)), 0o700, "\(subfolder)")
         }
         for file in FolderSync.modFiles {
-            #expect(mode(dest.appending(path: file)) == 0o600, "\(file)")
+            expectEqual(mode(dest.appending(path: file)), 0o600, "\(file)")
         }
-        #expect(
-            try text(dest.appending(path: "hooks/register.ts")) == "content of hooks/register.ts")
+        try expectEqual(
+            text(dest.appending(path: "hooks/register.ts")), "content of hooks/register.ts")
     }
 
     @Test func modCurrentIsTrueAfterASyncAndFalseAfterAChangeOfOneFile() async throws {
@@ -130,11 +130,11 @@ struct FolderSyncTests {
         let source = folder.url.appending(path: "source")
         let dest = folder.url.appending(path: "home/mod")
         try fillMod(source)
-        #expect(await FolderSync.modCurrent(source: source, dest: dest) == false)
+        await expectEqual(FolderSync.modCurrent(source: source, dest: dest), false)
         try await FolderSync.syncMod(source: source, dest: dest)
         #expect(await FolderSync.modCurrent(source: source, dest: dest))
         try put(dest, "hooks/hooks.json", "changed")
-        #expect(await FolderSync.modCurrent(source: source, dest: dest) == false)
+        await expectEqual(FolderSync.modCurrent(source: source, dest: dest), false)
     }
 
     @Test func syncModReplacesAnOldFolderAndLeavesNoTemporaryFolder() async throws {
@@ -145,8 +145,8 @@ struct FolderSyncTests {
         try fillMod(source)
         try put(dest, "old.txt", "old")
         try await FolderSync.syncMod(source: source, dest: dest)
-        #expect(try names(dest) == [".claude-plugin", "hooks"])
-        #expect(try names(dest.deletingLastPathComponent()) == ["mod"])
+        try expectEqual(names(dest), [".claude-plugin", "hooks"])
+        try expectEqual(names(dest.deletingLastPathComponent()), ["mod"])
     }
 
     @Test func aFolderURLForDestGivesASiblingTemporaryFolder() async throws {
@@ -157,8 +157,8 @@ struct FolderSyncTests {
         try fillMod(source)
         try put(dest, "old.txt", "old")
         try await FolderSync.syncMod(source: source, dest: dest)
-        #expect(try await FolderSync.listFiles(dest) == sortedModFiles)
-        #expect(try names(folder.url.appending(path: "home")) == ["mod"])
+        try await expectEqual(FolderSync.listFiles(dest), sortedModFiles)
+        try expectEqual(names(folder.url.appending(path: "home")), ["mod"])
     }
 
     @Test func syncModChangesNothingWhenASourceFileIsMissing() async throws {
@@ -172,9 +172,9 @@ struct FolderSyncTests {
         let error = await #expect(throws: SyncFailure.self) {
             try await FolderSync.syncMod(source: source, dest: dest)
         }
-        #expect(error?.message.contains("hooks/register.ts") == true)
-        #expect(try names(dest) == ["old.txt"])
-        #expect(try names(dest.deletingLastPathComponent()) == ["mod"])
+        expectEqual(error?.message.contains("hooks/register.ts"), true)
+        try expectEqual(names(dest), ["old.txt"])
+        try expectEqual(names(dest.deletingLastPathComponent()), ["mod"])
     }
 
     @Test func aTemporaryFolderThatCannotBeMadeKeepsDest() async throws {
@@ -191,8 +191,8 @@ struct FolderSyncTests {
             try await FolderSync.syncMod(source: source, dest: dest)
         }
         chmod(path(parent), 0o700)
-        #expect(try names(parent) == ["mod"])
-        #expect(try names(dest) == ["old.txt"])
+        try expectEqual(names(parent), ["mod"])
+        try expectEqual(names(dest), ["old.txt"])
     }
 
     // MARK: - The swap
@@ -207,7 +207,7 @@ struct FolderSyncTests {
         let calls = Recorder<SwapCall>()
         try await FolderSync.syncMod(source: source, dest: dest, steps: steps(calls: calls))
         #expect(await FolderSync.modCurrent(source: source, dest: dest))
-        #expect(try names(dest.deletingLastPathComponent()) == ["mod"])
+        try expectEqual(names(dest.deletingLastPathComponent()), ["mod"])
         // The swap gives the old folder the temporary name, and the removal takes it away.
         let destPath = path(dest)
         guard case .exchange(let temporary, destPath)? = calls.values.first else {
@@ -215,7 +215,7 @@ struct FolderSyncTests {
             return
         }
         #expect(temporary.hasPrefix("\(destPath).") && temporary.hasSuffix(".tmp"))
-        #expect(calls.values == [.exchange(from: temporary, to: destPath), .remove(temporary)])
+        expectEqual(calls.values, [.exchange(from: temporary, to: destPath), .remove(temporary)])
     }
 
     @Test func aFileSystemThatCannotSwapGetsTwoRenames() async throws {
@@ -229,7 +229,7 @@ struct FolderSyncTests {
         try await FolderSync.syncMod(
             source: source, dest: dest, steps: steps(swapError: ENOTSUP, calls: calls))
         #expect(await FolderSync.modCurrent(source: source, dest: dest))
-        #expect(try names(dest.deletingLastPathComponent()) == ["mod"])
+        try expectEqual(names(dest.deletingLastPathComponent()), ["mod"])
         let destPath = path(dest)
         guard case .exchange(let temporary, destPath)? = calls.values.first,
             case .rename(destPath, let old)? = calls.values.dropFirst().first
@@ -239,7 +239,7 @@ struct FolderSyncTests {
         }
         #expect(old.hasPrefix("\(destPath).") && old.hasSuffix(".old"))
         let rest = Array(calls.values.dropFirst(2))
-        #expect(rest == [.rename(from: temporary, to: destPath), .remove(old)])
+        expectEqual(rest, [.rename(from: temporary, to: destPath), .remove(old)])
     }
 
     @Test func aFirstInstallRenamesTheNewFolderIntoPlace() async throws {
@@ -252,8 +252,8 @@ struct FolderSyncTests {
         try await FolderSync.syncMod(source: source, dest: dest, steps: steps(calls: calls))
         #expect(await FolderSync.modCurrent(source: source, dest: dest))
         // The missing parents get mode 0700.
-        #expect(mode(folder.url.appending(path: "home")) == 0o700)
-        #expect(mode(folder.url.appending(path: "home/.bifrost")) == 0o700)
+        expectEqual(mode(folder.url.appending(path: "home")), 0o700)
+        expectEqual(mode(folder.url.appending(path: "home/.bifrost")), 0o700)
         let destPath = path(dest)
         guard case .exchange(let temporary, destPath)? = calls.values.first,
             case .rename(destPath, let old)? = calls.values.dropFirst().first
@@ -261,7 +261,7 @@ struct FolderSyncTests {
             Issue.record("unexpected calls: \(calls.values)")
             return
         }
-        #expect(Array(calls.values.dropFirst(2)) == [.rename(from: temporary, to: destPath)])
+        expectEqual(Array(calls.values.dropFirst(2)), [.rename(from: temporary, to: destPath)])
         #expect(old.hasSuffix(".old"))
     }
 
@@ -274,7 +274,7 @@ struct FolderSyncTests {
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
         chmod(path(parent), 0o750)
         try await FolderSync.syncMod(source: source, dest: parent.appending(path: "mod"))
-        #expect(mode(parent) == 0o750)
+        expectEqual(mode(parent), 0o750)
     }
 
     @Test func aFailedSwapRemovesTheTemporaryFolderAndKeepsDest() async throws {
@@ -287,9 +287,9 @@ struct FolderSyncTests {
         let error = await #expect(throws: SyncFailure.self) {
             try await FolderSync.syncMod(source: source, dest: dest, steps: steps(swapError: EIO))
         }
-        #expect(error?.message.hasPrefix("Cannot rename ") == true)
-        #expect(try names(dest) == ["old.txt"])
-        #expect(try names(dest.deletingLastPathComponent()) == ["mod"])
+        expectEqual(error?.message.hasPrefix("Cannot rename "), true)
+        try expectEqual(names(dest), ["old.txt"])
+        try expectEqual(names(dest.deletingLastPathComponent()), ["mod"])
     }
 
     @Test func aFailedRemovalOfTheOldFolderIsNotAnErrorAndDestIsCurrent() async throws {
@@ -320,9 +320,9 @@ struct FolderSyncTests {
                 source: source, dest: dest,
                 steps: steps(swapError: ENOTSUP, failing: [2], calls: calls))
         }
-        #expect(error?.message == "fail 2")
-        #expect(try names(dest) == ["old.txt"])
-        #expect(try names(dest.deletingLastPathComponent()) == ["mod"])
+        expectEqual(error?.message, "fail 2")
+        try expectEqual(names(dest), ["old.txt"])
+        try expectEqual(names(dest.deletingLastPathComponent()), ["mod"])
         // The swap is not possible, the old folder goes aside, the rename of the new folder
         // fails, the old folder goes back, and the temporary folder goes.
         let destPath = path(dest)
@@ -335,8 +335,9 @@ struct FolderSyncTests {
         #expect(old.hasPrefix("\(destPath).") && old.hasSuffix(".old"))
         #expect(temporary.hasPrefix("\(destPath).") && temporary.hasSuffix(".tmp"))
         let rest = Array(calls.values.dropFirst(2))
-        #expect(
-            rest == [
+        expectEqual(
+            rest,
+            [
                 .rename(from: temporary, to: destPath), .rename(from: old, to: destPath),
                 .remove(temporary),
             ])
@@ -368,7 +369,7 @@ struct FolderSyncTests {
         try fillMod(source)
         try await FolderSync.syncMod(source: source, dest: dest)
         try await FolderSync.remove(dest)
-        #expect(try names(dest.deletingLastPathComponent()) == [])
+        try expectEqual(names(dest.deletingLastPathComponent()), [])
         try await FolderSync.remove(dest)
     }
 
@@ -384,7 +385,7 @@ struct FolderSyncTests {
         let file = dest.appending(path: "hooks/hooks.json")
         try FileManager.default.removeItem(at: file)
         try link(file, to: source.appending(path: "hooks/hooks.json"))
-        #expect(await FolderSync.modCurrent(source: source, dest: dest) == false)
+        await expectEqual(FolderSync.modCurrent(source: source, dest: dest), false)
         try await FolderSync.syncMod(source: source, dest: dest)
         #expect(!isLink(file))
         #expect(await FolderSync.modCurrent(source: source, dest: dest))
@@ -402,10 +403,10 @@ struct FolderSyncTests {
             try put(dest, file, "content of \(file)")
         }
         try link(dest.appending(path: "hooks"), to: outside.appending(path: "hooks"))
-        #expect(await FolderSync.modCurrent(source: source, dest: dest) == false)
+        await expectEqual(FolderSync.modCurrent(source: source, dest: dest), false)
         try await FolderSync.syncMod(source: source, dest: dest)
         #expect(!isLink(dest.appending(path: "hooks")))
-        #expect(try names(outside.appending(path: "hooks")) == ["hooks.json", "register.ts"])
+        try expectEqual(names(outside.appending(path: "hooks")), ["hooks.json", "register.ts"])
     }
 
     @Test func aCopyThatIsALinkIsReplacedAndItsTargetStays() async throws {
@@ -419,11 +420,11 @@ struct FolderSyncTests {
         try FileManager.default.createDirectory(
             at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
         try link(dest, to: outside)
-        #expect(await FolderSync.modCurrent(source: source, dest: dest) == false)
+        await expectEqual(FolderSync.modCurrent(source: source, dest: dest), false)
         try await FolderSync.syncMod(source: source, dest: dest)
         #expect(!isLink(dest))
         #expect(await FolderSync.modCurrent(source: source, dest: dest))
-        #expect(try await FolderSync.listFiles(outside) == sortedModFiles)
+        try await expectEqual(FolderSync.listFiles(outside), sortedModFiles)
     }
 
     @Test func removeDeletesALinkAndNeverItsTarget() async throws {
@@ -436,12 +437,12 @@ struct FolderSyncTests {
         try link(dest.appending(path: "folder"), to: outside.appending(path: "keep"))
         try link(dest.appending(path: "file"), to: outside.appending(path: "keep/keep.txt"))
         try await FolderSync.remove(dest)
-        #expect(try names(dest.deletingLastPathComponent()) == [])
-        #expect(try text(outside.appending(path: "keep/keep.txt")) == "keep")
+        try expectEqual(names(dest.deletingLastPathComponent()), [])
+        try expectEqual(text(outside.appending(path: "keep/keep.txt")), "keep")
         try link(dest, to: outside.appending(path: "keep"))
         try await FolderSync.remove(dest)
-        #expect(try names(dest.deletingLastPathComponent()) == [])
-        #expect(try text(outside.appending(path: "keep/keep.txt")) == "keep")
+        try expectEqual(names(dest.deletingLastPathComponent()), [])
+        try expectEqual(text(outside.appending(path: "keep/keep.txt")), "keep")
     }
 
     @Test func modCurrentIsFalseWhenTheCopyHasAnExtraLinkOrFIFO() async throws {
@@ -454,15 +455,15 @@ struct FolderSyncTests {
         try put(outside, "x/keep.txt", "keep")
         try await FolderSync.syncMod(source: source, dest: dest)
         try link(dest.appending(path: "hooks/extra"), to: outside.appending(path: "x"))
-        #expect(await FolderSync.modCurrent(source: source, dest: dest) == false)
+        await expectEqual(FolderSync.modCurrent(source: source, dest: dest), false)
         try await FolderSync.syncMod(source: source, dest: dest)
         #expect(await FolderSync.modCurrent(source: source, dest: dest))
-        #expect(try names(dest.appending(path: "hooks")) == ["hooks.json", "register.ts"])
-        #expect(try text(outside.appending(path: "x/keep.txt")) == "keep")
-        #expect(mkfifo(path(dest.appending(path: "fifo")), 0o600) == 0)
-        #expect(await FolderSync.modCurrent(source: source, dest: dest) == false)
+        try expectEqual(names(dest.appending(path: "hooks")), ["hooks.json", "register.ts"])
+        try expectEqual(text(outside.appending(path: "x/keep.txt")), "keep")
+        expectEqual(mkfifo(path(dest.appending(path: "fifo")), 0o600), 0)
+        await expectEqual(FolderSync.modCurrent(source: source, dest: dest), false)
         try await FolderSync.syncMod(source: source, dest: dest)
-        #expect(try names(dest) == [".claude-plugin", "hooks"])
+        try expectEqual(names(dest), [".claude-plugin", "hooks"])
     }
 
     @Test func removeOfAFolderURLThatIsALinkRemovesOnlyTheLink() async throws {
@@ -475,16 +476,16 @@ struct FolderSyncTests {
             at: folder.url.appending(path: "home"), withIntermediateDirectories: true)
         try link(folder.url.appending(path: "home/mod"), to: outside)
         try await FolderSync.remove(dest)
-        #expect(try names(folder.url.appending(path: "home")) == [])
-        #expect(try names(outside) == ["keep.txt"])
+        try expectEqual(names(folder.url.appending(path: "home")), [])
+        try expectEqual(names(outside), ["keep.txt"])
     }
 
     @Test func eachModFileIsARegularFileOfTheRepo() throws {
         let mod = try Repo.root().appending(path: "App/Bifrost/Resources/live-mod")
         for file in FolderSync.modFiles {
             var info = stat()
-            #expect(lstat(path(mod.appending(path: file)), &info) == 0, "\(file)")
-            #expect(info.st_mode & S_IFMT == S_IFREG, "\(file)")
+            expectEqual(lstat(path(mod.appending(path: file)), &info), 0, "\(file)")
+            expectEqual(info.st_mode & S_IFMT, S_IFREG, "\(file)")
         }
     }
 
@@ -495,13 +496,13 @@ struct FolderSyncTests {
         defer { folder.remove() }
         let source = folder.url.appending(path: "source")
         try fillSkills(source)
-        #expect(try await FolderSync.listFiles(source) == skillsFiles)
+        try await expectEqual(FolderSync.listFiles(source), skillsFiles)
     }
 
     @Test func listFilesGivesAnEmptyListForAMissingFolder() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
-        #expect(try await FolderSync.listFiles(folder.url.appending(path: "none")) == [])
+        try await expectEqual(FolderSync.listFiles(folder.url.appending(path: "none")), [])
     }
 
     @Test func listFilesLeavesOutALinkAndDoesNotGoIntoIt() async throws {
@@ -515,7 +516,7 @@ struct FolderSyncTests {
         try link(
             source.appending(path: "skills/bifrost-a/l.md"),
             to: source.appending(path: "skills/bifrost-a/rules.md"))
-        #expect(try await FolderSync.listFiles(source) == skillsFiles)
+        try await expectEqual(FolderSync.listFiles(source), skillsFiles)
     }
 
     @Test func listFilesOfALinkedPathThrows() async throws {
@@ -536,7 +537,7 @@ struct FolderSyncTests {
         let source = folder.url.appending(path: "source")
         try fillSkills(source)
         let dest = folder.url.appending(path: "home/skills")
-        #expect(await FolderSync.skillsCurrent(source: source, dest: dest) == false)
+        await expectEqual(FolderSync.skillsCurrent(source: source, dest: dest), false)
     }
 
     @Test func skillsCurrentIsTrueAfterASyncAndFalseAfterAChange() async throws {
@@ -548,11 +549,15 @@ struct FolderSyncTests {
         try await FolderSync.syncSkills(source: source, dest: dest)
         #expect(await FolderSync.skillsCurrent(source: source, dest: dest))
         try put(dest, "extra.txt", "x")
-        #expect(await FolderSync.skillsCurrent(source: source, dest: dest) == false)
+        await expectEqual(FolderSync.skillsCurrent(source: source, dest: dest), false)
         try FileManager.default.removeItem(at: dest.appending(path: "extra.txt"))
         #expect(await FolderSync.skillsCurrent(source: source, dest: dest))
+        // Finder leaves one in each folder that somebody opens there.
+        try put(dest, ".DS_Store", "x")
+        try put(dest, "skills/.DS_Store", "x")
+        #expect(await FolderSync.skillsCurrent(source: source, dest: dest))
         try put(dest, "skills/bifrost-a/rules.md", "rulez")
-        #expect(await FolderSync.skillsCurrent(source: source, dest: dest) == false)
+        await expectEqual(FolderSync.skillsCurrent(source: source, dest: dest), false)
     }
 
     @Test func skillsCurrentIsFalseWhenTheSourceHasNoFiles() async throws {
@@ -560,11 +565,11 @@ struct FolderSyncTests {
         defer { folder.remove() }
         let none = folder.url.appending(path: "none")
         try FileManager.default.createDirectory(at: none, withIntermediateDirectories: true)
-        #expect(await FolderSync.skillsCurrent(source: none, dest: none) == false)
-        #expect(
-            await FolderSync.skillsCurrent(
-                source: folder.url.appending(path: "a"), dest: folder.url.appending(path: "b"))
-                == false)
+        await expectEqual(FolderSync.skillsCurrent(source: none, dest: none), false)
+        await expectEqual(
+            FolderSync.skillsCurrent(
+                source: folder.url.appending(path: "a"), dest: folder.url.appending(path: "b")),
+            false)
     }
 
     @Test func skillsCurrentIsFalseWhenTheCopyHasAnExtraLink() async throws {
@@ -577,11 +582,11 @@ struct FolderSyncTests {
         try put(outside, "x/SKILL.md", "outside")
         try await FolderSync.syncSkills(source: source, dest: dest)
         try link(dest.appending(path: "skills/x"), to: outside.appending(path: "x"))
-        #expect(await FolderSync.skillsCurrent(source: source, dest: dest) == false)
+        await expectEqual(FolderSync.skillsCurrent(source: source, dest: dest), false)
         try await FolderSync.syncSkills(source: source, dest: dest)
         #expect(await FolderSync.skillsCurrent(source: source, dest: dest))
-        #expect(try names(dest.appending(path: "skills")) == ["bifrost-a", "bifrost-b"])
-        #expect(try text(outside.appending(path: "x/SKILL.md")) == "outside")
+        try expectEqual(names(dest.appending(path: "skills")), ["bifrost-a", "bifrost-b"])
+        try expectEqual(text(outside.appending(path: "x/SKILL.md")), "outside")
     }
 
     @Test func aSkillsCopyThatIsALinkIsReplacedAndItsTargetStays() async throws {
@@ -595,11 +600,11 @@ struct FolderSyncTests {
         try FileManager.default.createDirectory(
             at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
         try link(dest, to: outside)
-        #expect(await FolderSync.skillsCurrent(source: source, dest: dest) == false)
+        await expectEqual(FolderSync.skillsCurrent(source: source, dest: dest), false)
         try await FolderSync.syncSkills(source: source, dest: dest)
         #expect(!isLink(dest))
         #expect(await FolderSync.skillsCurrent(source: source, dest: dest))
-        #expect(try await FolderSync.listFiles(outside) == skillsFiles)
+        try await expectEqual(FolderSync.listFiles(outside), skillsFiles)
     }
 
     @Test func aLinkedSubFolderOfTheSkillsCopyIsReplacedAndItsTargetStays() async throws {
@@ -614,11 +619,11 @@ struct FolderSyncTests {
         let sub = dest.appending(path: "skills/bifrost-a")
         try FileManager.default.removeItem(at: sub)
         try link(sub, to: outside.appending(path: "skills/bifrost-a"))
-        #expect(await FolderSync.skillsCurrent(source: source, dest: dest) == false)
+        await expectEqual(FolderSync.skillsCurrent(source: source, dest: dest), false)
         try await FolderSync.syncSkills(source: source, dest: dest)
         #expect(!isLink(sub))
         #expect(await FolderSync.skillsCurrent(source: source, dest: dest))
-        #expect(try await FolderSync.listFiles(outside) == skillsFiles)
+        try await expectEqual(FolderSync.listFiles(outside), skillsFiles)
     }
 
     @Test func syncSkillsCopiesAllFilesAndLeavesNoTemporaryFolder() async throws {
@@ -628,11 +633,11 @@ struct FolderSyncTests {
         let dest = folder.url.appending(path: "home/skills")
         try fillSkills(source)
         try await FolderSync.syncSkills(source: source, dest: dest)
-        #expect(try await FolderSync.listFiles(dest) == skillsFiles)
-        #expect(try text(dest.appending(path: "skills/bifrost-a/rules.md")) == "rules")
-        #expect(try names(dest.deletingLastPathComponent()) == ["skills"])
-        #expect(mode(dest.appending(path: "skills/bifrost-a")) == 0o700)
-        #expect(mode(dest.appending(path: "skills/bifrost-a/rules.md")) == 0o600)
+        try await expectEqual(FolderSync.listFiles(dest), skillsFiles)
+        try expectEqual(text(dest.appending(path: "skills/bifrost-a/rules.md")), "rules")
+        try expectEqual(names(dest.deletingLastPathComponent()), ["skills"])
+        expectEqual(mode(dest.appending(path: "skills/bifrost-a")), 0o700)
+        expectEqual(mode(dest.appending(path: "skills/bifrost-a/rules.md")), 0o600)
     }
 
     @Test func syncSkillsSwapsTheWholeFolderSoAnExtraFileGoes() async throws {
@@ -644,7 +649,7 @@ struct FolderSyncTests {
         try put(dest, "extra.txt", "x")
         try put(dest, "skills/own/SKILL.md", "mine")
         try await FolderSync.syncSkills(source: source, dest: dest)
-        #expect(try await FolderSync.listFiles(dest) == skillsFiles)
+        try await expectEqual(FolderSync.listFiles(dest), skillsFiles)
     }
 
     @Test func aFailedRenameKeepsTheOldSkillsFolder() async throws {
@@ -658,9 +663,9 @@ struct FolderSyncTests {
             try await FolderSync.syncSkills(
                 source: source, dest: dest, steps: steps(swapError: ENOTSUP, failing: [2]))
         }
-        #expect(error?.message == "fail 2")
-        #expect(try names(dest) == ["old.txt"])
-        #expect(try names(dest.deletingLastPathComponent()) == ["skills"])
+        expectEqual(error?.message, "fail 2")
+        try expectEqual(names(dest), ["old.txt"])
+        try expectEqual(names(dest.deletingLastPathComponent()), ["skills"])
     }
 
     @Test func aSourceWithNoFilesThrowsAndChangesNothing() async throws {
@@ -671,7 +676,7 @@ struct FolderSyncTests {
         let error = await #expect(throws: SyncFailure.self) {
             try await FolderSync.syncSkills(source: folder.url.appending(path: "none"), dest: dest)
         }
-        #expect(error?.message == "The skills folder in the app has no files.")
-        #expect(try names(dest) == ["old.txt"])
+        expectEqual(error?.message, "The skills folder in the app has no files.")
+        try expectEqual(names(dest), ["old.txt"])
     }
 }

@@ -348,13 +348,20 @@ package struct ModulesSection {
         _ = await links.reload(id)
     }
 
-    // The row's lines go with the module, so another module installed later with the same id
-    // never shows them.
-    package func remove(_ id: String) {
+    // Remove asks first, since what the module stored goes with it and nothing brings that back.
+    // The row's lines go too, so another module installed later with the same id never shows them.
+    package func remove(_ id: String, named name: String) async {
+        guard let confirm = model.links.confirm, await confirm(ModulesRows.removeConfirm(name))
+        else { return }
         links.remove(id)
         state.refusals[id] = nil
         state.closed[id] = nil
+        for row in [.modules(.installed), Self.loadedCapRow] { model.giveUp(row, id) }
     }
+
+    // The caps of the loaded modules, which say themselves what's wrong with them. An error of the
+    // Developer mode row shows under its check box.
+    nonisolated static let loadedCapRow = SettingsRowID(.modules, "Daily caps of loaded modules")
 
     // Use this app: the user's own Slack app with the client ID in the field, trimmed as every
     // Settings field is. A refusal stays under the field until it changes, and once the app is
@@ -384,7 +391,9 @@ package struct ModulesSection {
     }
 
     // The arrow opens a module's row, or closes it again.
+    // The edit of a cap ends first, as its field goes.
     package func toggle(_ id: String) {
+        if state.openRows.contains(id) { model.endEditing() }
         if !state.openRows.insert(id).inserted { state.openRows.remove(id) }
     }
 
@@ -490,7 +499,9 @@ private struct ModuleRowView: View {
                 Button(ModulesRows.openButton) { section.open(id) }
                 Button(ModulesRows.reloadButton) { Task { await section.reload(id) } }
             }
-            Button(ModulesRows.removeButton) { section.remove(id) }
+            Button(ModulesRows.removeButton) {
+                Task { await section.remove(id, named: row.name) }
+            }
         } below: {
             if let problem = row.problem, !underSwitch {
                 ClippedErrorLine(text: problem, style: style, close: nil)
@@ -498,7 +509,7 @@ private struct ModuleRowView: View {
             if open {
                 ModuleDetails(
                     section: section, id: id, permissions: row.permissions, jobs: row.jobs,
-                    style: style
+                    capRow: ModulesSection.loadedCapRow, style: style
                 ) {
                     SampleSwitch(
                         on: row.sampleData, problem: underSwitch ? row.problem : nil, style: style
@@ -663,6 +674,8 @@ struct ModuleDetails<Top: View>: View {
     let id: String
     let permissions: [ModulePermissionRow]
     let jobs: ModuleJobsRow?
+    // What the cap saves as.
+    let capRow: SettingsRowID
     let style: PanelStyle
     @ViewBuilder let top: Top
 
@@ -691,8 +704,8 @@ struct ModuleDetails<Top: View>: View {
                 }
                 DetailLine(label: ModulesRows.dailyCapLabel, style: style) {
                     CapField(
-                        cap: jobs.cap, range: ModulesRows.dailyCaps,
-                        label: ModulesRows.dailyCapLabel, style: style
+                        model: section.model, row: capRow, key: id, cap: jobs.cap,
+                        range: ModulesRows.dailyCaps, label: ModulesRows.dailyCapLabel, style: style
                     ) {
                         section.setDailyCap(id, text: $0)
                     }
@@ -707,11 +720,11 @@ struct ModuleDetails<Top: View>: View {
 extension ModuleDetails where Top == EmptyView {
     init(
         section: ModulesSection, id: String, permissions: [ModulePermissionRow],
-        jobs: ModuleJobsRow?, style: PanelStyle
+        jobs: ModuleJobsRow?, capRow: SettingsRowID, style: PanelStyle
     ) {
         self.init(
-            section: section, id: id, permissions: permissions, jobs: jobs, style: style,
-            top: { EmptyView() })
+            section: section, id: id, permissions: permissions, jobs: jobs, capRow: capRow,
+            style: style, top: { EmptyView() })
     }
 }
 
@@ -840,33 +853,37 @@ struct PermissionSwitch: View {
 
 // A daily cap's field. Its text sets the cap when the edit ends. A text that isn't a whole number
 // the cap takes, 1 to 500 for a module's and 1 to 1000 for all modules', changes nothing and stays
-// in the field, with the range under it. Esc puts the saved cap back.
+// in the field, with the range under it. Esc puts the saved cap back. The model keeps the text, as
+// it does for a DraftField, so it's there again when the row opens and the close knows of it.
 private struct CapField: View {
+    let model: SettingsModel
+    let row: SettingsRowID
+    // Tells the caps of two modules apart.
+    var key = ""
     let cap: Int
     let range: ClosedRange<Int>
     let label: String
     let style: PanelStyle
     let save: @MainActor (String) -> Void
     // The text the user typed, or nil while the field shows the saved cap.
-    @State private var draft = DraftText()
+    private var draft: DraftText { model.typed(row, key) }
 
     var body: some View {
         let (draft, saved) = (draft, String(cap))
         VStack(alignment: .trailing, spacing: style.points(2)) {
             SettingsTextField(
                 style: style, width: 64, text: { draft.text ?? saved }, label: label,
-                isWrong: draft.isRefused,
+                isWrong: draft.isRefused, enabled: !model.isSaving,
                 onChange: { draft.text = $0 }, onEnd: commit,
                 onEscape: { composing in
                     if composing { return false }
-                    draft.clear()
+                    model.giveUp(row, key)
                     return true
                 }
             )
-            if draft.isRefused {
+            if let refusal = draft.refusal {
                 SignedNote(
-                    style: style, text: SettingsModel.notSaved(NumberRow.notANumber(range)),
-                    colour: Look.failed)
+                    style: style, text: SettingsModel.notSaved(refusal), colour: Look.failed)
             }
         }
     }
@@ -874,12 +891,12 @@ private struct CapField: View {
     private func commit(_ text: String) {
         if let toSave = DraftRule.toSave(text, saved: String(cap)) {
             guard let number = NumberRow.wholeNumber(toSave), range.contains(number) else {
-                draft.isRefused = true
+                model.refuse(row, key, reason: NumberRow.notANumber(range))
                 return
             }
             save(text)
         }
-        draft.clear()
+        model.giveUp(row, key)
     }
 }
 
@@ -901,8 +918,8 @@ private struct JobsInAllRow: View {
                 }
             } control: {
                 CapField(
-                    cap: inAll.cap, range: ModulesRows.dailyCapsInAll, label: label,
-                    style: style
+                    model: section.model, row: .modules(.jobsInAll), cap: inAll.cap,
+                    range: ModulesRows.dailyCapsInAll, label: label, style: style
                 ) { text in
                     section.setDailyCapInAll(text: text)
                 }

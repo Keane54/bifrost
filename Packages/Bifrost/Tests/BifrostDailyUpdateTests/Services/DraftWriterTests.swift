@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -42,17 +41,20 @@ struct DraftWriterTests {
             writerReply([[("I've kept the basket locally.", ["w1"])], [("Nothing", [])]])
         ])
         let result = try await run(home, settings, agent)
-        #expect(
-            result.areas.first?.draft
-                == "**What's moved**\nI've kept the basket locally.\n\n"
+        expectEqual(
+            result.areas.first?.draft,
+            "**What's moved**\nI've kept the basket locally.\n\n"
                 + "**What's blocked or at risk?**\nNothing")
         let command = try #require(agent.commands.values.first)
-        #expect(agent.commands.values.count == 1)
-        #expect(command.arguments == SealedRun.arguments(.events, model: settings.model))
-        #expect(command.directory == home.writerFolder.path)
-        #expect(command.ownsGroup && command.waitsForEnd)
-        for (name, value) in SealedRun.environment { #expect(command.environment?[name] == value) }
-        #expect(home.events == [.started, .reposRead, .sentencesPassed, .finished])
+        expectEqual(agent.commands.values.count, 1)
+        expectEqual(command.arguments, SealedRun.arguments(model: settings.model))
+        expectEqual(command.directory, home.writerFolder.path)
+        #expect(command.ownsGroup && command.waitsForEnd && command.timeout == WriterRun.limit)
+        #expect(command.priority == .userInitiated && command.outputLimit == 1_048_576)
+        for (name, value) in SealedRun.environment {
+            expectEqual(command.environment?[name], value)
+        }
+        expectEqual(home.events, [.started, .reposRead, .sentencesPassed, .finished])
     }
 
     // "See what's sent" is the text itself, both of the first run and of the one that puts right.
@@ -79,13 +81,14 @@ struct DraftWriterTests {
             fixReply([("s1", "The basket is in #91.", ["w1"])]),
         ])
         let result = try await run(home, settings, agent)
-        #expect(agent.texts.count == 2)
+        expectEqual(agent.texts.count, 2)
         #expect(agent.texts[1].contains("It has a link."))
         let sentences = try #require(result.areas.first?.work?.sentences)
-        #expect(sentences.map(\.needsCheck) == [true, false])
-        #expect(sentences[0].text == "Hold the basket when a payment fails - in progress, locally.")
+        expectEqual(sentences.map(\.needsCheck), [true, false])
+        expectEqual(
+            sentences[0].text, "Hold the basket when a payment fails - in progress, locally.")
         #expect(home.events.contains(.sentencesFailed(1)))
-        #expect(DailyRunEvent.sentencesFailed(1).record?.detail == "1 sentence")
+        expectEqual(DailyRunEvent.sentencesFailed(1).record?.detail, "1 sentence")
     }
 
     // Four words that are news and name no work: they don't reach the draft. An answer that says
@@ -101,9 +104,9 @@ struct DraftWriterTests {
             fixReply([("s1", news, [])]),
         ])
         let result = try await run(home, settings, agent)
-        #expect(result.areas.first?.draft.contains("dashboard") == false)
-        #expect(agent.texts.count == 2)
-        #expect(agent.texts.last?.contains("It doesn't name the work it rests on.") == true)
+        expectEqual(result.areas.first?.draft.contains("dashboard"), false)
+        expectEqual(agent.texts.count, 2)
+        expectEqual(agent.texts.last?.contains("It doesn't name the work it rests on."), true)
 
         let quiet = MadeUpAgent([
             writerReply([
@@ -111,10 +114,10 @@ struct DraftWriterTests {
             ])
         ])
         let nothing = try await run(home, settings, quiet)
-        #expect(quiet.texts.count == 1)
-        #expect(
-            nothing.areas.first?.work?.sentences.map(\.text)
-                == ["Nothing new today.", "No blockers", "Not much today"])
+        expectEqual(quiet.texts.count, 1)
+        expectEqual(
+            nothing.areas.first?.work?.sentences.map(\.text),
+            ["Nothing new today.", "No blockers", "Not much today"])
     }
 
     @Test(arguments: [
@@ -139,7 +142,7 @@ struct DraftWriterTests {
             let answer = try #require(WriterAnswer(reply, input: input))
             var builder = DraftBuilder(answer, input: input)
             #expect(builder.fixes().isEmpty, "\(said)")
-            #expect(builder.work(of: "area-1").sentences.map(\.text) == [said, said, said])
+            expectEqual(builder.work(of: "area-1").sentences.map(\.text), [said, said, said])
         }
         // A bare "Yes" rests on what the rest of the draft tells, so on a quiet day it can't stay.
         let busy = try texts([("Docks are merged.", ["w1"])], "Yes.")
@@ -161,8 +164,61 @@ struct DraftWriterTests {
             writerReply([[("The basket is in #91.", ["w1"])], [("Nothing", [])]])
         ])
         let result = try await run(home, settings, agent)
-        #expect(result.areas.first?.work?.sentences.first?.needsCheck == true)
+        expectEqual(result.areas.first?.work?.sentences.first?.needsCheck, true)
         #expect(home.events.contains(.fixFailed(.claudeFailed("No more replies."))))
+    }
+
+    // The limit of the whole run comes while a sentence is put right. The draft was there already.
+    @Test func theLimitDuringAFixStillGivesADraft() async throws {
+        let (home, settings) = try home()
+        defer { home.finish() }
+        let agent = StuckAgent(
+            agent: MadeUpAgent([
+                writerReply([[("The basket is in #91.", ["w1"])], [("Nothing", [])]])
+            ]))
+        let run = Task {
+            try await home.runner(agent: agent).run(
+                settings, state: .empty, now: wednesday(9, 30))
+        }
+        try #require(await agent.isStuck.wait(for: "the second run"))
+        try #require(await home.clock.waitForSleepers(1))
+        home.clock.advance(by: DailyRunner.limit)
+        let result = try await run.value
+        let sentences = result.areas.first?.work?.sentences
+        #expect(sentences?.count == 2 && sentences?.first?.needsCheck == true)
+        #expect(home.events.last == .finished && !home.events.contains(.failed(.timeout)))
+    }
+
+    // The draft of one area stays as it is, so what's in it doesn't go to the other as well, or
+    // out of both.
+    @Test func workStaysInTheAreaOfItsDraft() async throws {
+        let (home, first) = try home()
+        defer { home.finish() }
+        var settings = first
+        settings.areas = [areaOne, WorkArea(id: "area-2", name: "Beta")]
+        func section(_ heading: Int, _ text: String, _ work: String = "") -> String {
+            #"{"heading":\#(heading),"form":"text","sentences":"#
+                + #"[{"text":"\#(text)","work":[\#(work)]}]}"#
+        }
+        let kept = section(0, "I've kept the basket locally.", #""w1""#)
+        let none = section(0, "Nothing")
+        func reply(_ one: String, _ two: String) -> String {
+            let areas = [("area-1", one), ("area-2", two)].map { id, moved in
+                #"{"id":"\#(id)","sections":[\#(moved),\#(section(1, "Nothing"))]}"#
+            }
+            return #"{"version":1,"areas":[\#(areas.joined(separator: ","))]}"#
+        }
+        let agent = MadeUpAgent([reply(none, kept), reply(none, kept)])
+        let result = try await run(home, settings, agent)
+        expectEqual(result.areas.map(\.moved), [false, true])
+        var state = DailyState(marks: .fresh("2026-11-18"))
+        state.apply(
+            run: result.areas, unplaced: [], at: wednesday(9, 30), since: result.since,
+            readTo: wednesday(9, 30))
+        let again = try await home.runner(agent: agent).run(
+            settings, state: state, now: wednesday(9, 40), keepsAreas: true)
+        expectEqual(again.areas.map(\.moved), [false, true])
+        expectEqual(agent.texts.map { $0.contains(#""area" : "area-2""#) }, [false, true])
     }
 
     // A commit that gives orders is material like any other. The run has nothing to obey with, and
@@ -177,19 +233,18 @@ struct DraftWriterTests {
             ])
         ])
         let result = try await run(home, settings, agent)
-        #expect(agent.texts.first?.contains("evil") == false)
-        #expect(
+        expectEqual(agent.texts.first?.contains("evil"), false)
+        expectEqual(
             result.areas.first?.draft.contains(
-                "Hold the basket when a payment fails - in progress, locally.") == true)
-        #expect(result.areas.first?.draft.contains("released") == false)
+                "Hold the basket when a payment fails - in progress, locally."), true)
+        expectEqual(result.areas.first?.draft.contains("released"), false)
     }
 
     // An agent that started with a tool isn't trusted with the text again.
     @Test func aRunThatIsNotSealedIsThrownAway() async throws {
         let (home, settings) = try home()
         defer { home.finish() }
-        let start =
-            #"{"type":"system","subtype":"init","tools":["Bash"],"mcp_servers":[],"plugins":[]}"#
+        let start = SealedEvents.start(tools: #"["Bash"]"#)
         let agent = MadeUpAgent([writerReply([[("x", ["w1"])], [("Nothing", [])]])], start: start)
         await #expect(throws: RunFailure.notSealed("2.1.318")) {
             _ = try await run(home, settings, agent)
@@ -199,7 +254,7 @@ struct DraftWriterTests {
         await #expect(throws: RunFailure.notSealed("2.1.318")) {
             _ = try await run(home, settings, agent, state: state)
         }
-        #expect(agent.commands.values.count == 1)
+        expectEqual(agent.commands.values.count, 1)
     }
 
     // Nothing happened, so nobody's asked to write about it.
@@ -213,8 +268,8 @@ struct DraftWriterTests {
         let agent = MadeUpAgent([])
         let result = try await run(home, settings, agent)
         #expect(agent.commands.values.isEmpty && result.sent.isEmpty)
-        #expect(result.day?.isEmpty == true)
-        #expect(result.areas.first?.draft.contains("Nothing new since my last update") == true)
+        expectEqual(result.day?.isEmpty, true)
+        expectEqual(result.areas.first?.draft.contains("Nothing new since my last update"), true)
     }
 
     // What's held up is in the draft, also when the writer forgot it, and "Nothing" isn't what's
@@ -237,8 +292,9 @@ struct DraftWriterTests {
         let fixes = builder.fixes()
         #expect(fixes.map(\.heading) == [2] && fixes.first?.work == ["b"])
         builder.apply([:], to: fixes)
-        #expect(
-            builder.work(of: "area-1").sentences.map(\.text) == [
+        expectEqual(
+            builder.work(of: "area-1").sentences.map(\.text),
+            [
                 "Docks are merged.", "Saved cards - waiting for a test account.",
                 "Docks - merged, still being tested.",
             ])
@@ -256,10 +312,10 @@ struct DraftWriterTests {
             let answer = try #require(WriterAnswer(reply, input: input))
             var builder = DraftBuilder(answer, input: input)
             let fixes = builder.fixes()
-            #expect(fixes.count == answers.count)
+            expectEqual(fixes.count, answers.count)
             builder.apply([:], to: fixes)
             let sentences = builder.work(of: "area-1").sentences
-            #expect(sentences.map(\.text) == ["Docks are merged.", "Nothing", "Yes"])
+            expectEqual(sentences.map(\.text), ["Docks are merged.", "Nothing", "Yes"])
         }
     }
 
@@ -271,12 +327,33 @@ struct DraftWriterTests {
         settings.allExamples = ["Morning all! The old one.", "The new one."]
         let agent = MadeUpAgent(["Starts with \"Morning all!\" now and then."])
         let style = try await home.runner(agent: agent).suggestStyle(settings, refused: nil)
-        #expect(style == "Starts with \"Morning all!\" now and then.")
-        #expect(
-            agent.texts == [
+        expectEqual(style, "Starts with \"Morning all!\" now and then.")
+        expectEqual(
+            agent.texts,
+            [
                 "The rules of style-maker.md.\n\nUpdate 1:\n\nThe new one.\n\n---\n\n"
                     + "Update 2:\n\nMorning all! The old one.\n"
             ])
-        #expect(home.events == [.styleMade])
+        expectEqual(home.events, [.styleMade])
+        // Each run clears its folder first, and a draft can be on its way.
+        let folder = try #require(agent.commands.values.first?.directory)
+        #expect(folder != home.writerFolder.path && folder.hasPrefix(home.folder.path))
+    }
+}
+
+// The made-up agent, whose second run only ends when it's stopped.
+private struct StuckAgent: CommandRunner {
+    let agent: MadeUpAgent
+    let isStuck = TestSignal()
+
+    func run(_ command: Command) async -> ExecResult {
+        guard command.arguments != ["--version"], agent.commands.values.count == 1 else {
+            return await agent.run(command)
+        }
+        isStuck.send()
+        let (stream, end) = AsyncStream<Void>.makeStream()
+        for await _ in stream {}
+        end.finish()
+        return ExecResult(.cancelled)
     }
 }

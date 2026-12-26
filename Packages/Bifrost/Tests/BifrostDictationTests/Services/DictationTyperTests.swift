@@ -30,11 +30,11 @@ struct DictationTyperTests {
         t.update("", "Add a test")
         t.update("", "Add a text")
         t.runAll()
-        #expect(t.data.exact == ["Add a", " text"].exact)
+        expectEqual(t.data.exact, ["Add a", " text"].exact)
         t.update("", "Add a test")
         t.runAll()
-        #expect(t.data.exact == ["Add a", " text", "\(dels(2))st"].exact)
-        #expect(t.prompt.exact == "Add a test".exact)
+        expectEqual(t.data.exact, ["Add a", " text", "\(dels(2))st"].exact)
+        expectEqual(t.prompt.exact, "Add a test".exact)
         rules(t)
     }
 
@@ -44,15 +44,15 @@ struct DictationTyperTests {
         t.update("Fix the bug.", " Then ran")
         t.update("Fix the bug. Then run", "")
         t.runAll()
-        #expect(t.prompt.exact == "Fix the bug. Then run".exact)
+        expectEqual(t.prompt.exact, "Fix the bug. Then run".exact)
         let before = t.data.count
         t.update("Fix the", " bag")
         t.update("", "Fix")
         t.runAll()
-        #expect(t.data.count == before)
+        expectEqual(t.data.count, before)
         t.update("Fix the bug. Then run", " the tests")
         t.runAll()
-        #expect(t.prompt.exact == "Fix the bug. Then run the tests".exact)
+        expectEqual(t.prompt.exact, "Fix the bug. Then run the tests".exact)
         rules(t)
     }
 
@@ -73,7 +73,7 @@ struct DictationTyperTests {
         }
         t.finish(final)
         t.runAll()
-        #expect(t.prompt.exact == "Please \(final)".exact)
+        expectEqual(t.prompt.exact, "Please \(final)".exact)
         rules(t)
     }
 
@@ -81,11 +81,11 @@ struct DictationTyperTests {
         var t = TyperDriver(user: "Keep this", lastSent: "Keep this")
         t.update("", "um")
         t.runAll()
-        #expect(t.prompt.exact == "Keep this um".exact)
+        expectEqual(t.prompt.exact, "Keep this um".exact)
         t.finish("")
         t.runAll()
-        #expect(t.prompt.exact == "Keep this".exact)
-        #expect(t.data.last?.exact == dels(3).exact)
+        expectEqual(t.prompt.exact, "Keep this".exact)
+        expectEqual(t.data.last?.exact, dels(3).exact)
         rules(t)
     }
 
@@ -96,7 +96,7 @@ struct DictationTyperTests {
         t.update("Other", " words")
         t.finish("Other")
         t.runAll()
-        #expect(t.data.exact == ["Done."].exact)
+        expectEqual(t.data.exact, ["Done."].exact)
         var stopped = TyperDriver()
         stopped.update("", String(repeating: "a", count: 1000))
         stopped.typer.cancel()
@@ -104,7 +104,7 @@ struct DictationTyperTests {
         stopped.update("", "b")
         stopped.finish("c")
         stopped.runAll()
-        #expect(stopped.prompt.exact == String(repeating: "a", count: 100).exact)
+        expectEqual(stopped.prompt.exact, String(repeating: "a", count: 100).exact)
     }
 
     @Test func accentsEmojiAndCJKAreWholeCharacters() {
@@ -119,19 +119,19 @@ struct DictationTyperTests {
         for (final, volatile) in steps {
             t.update(final, volatile)
             t.runAll()
-            #expect(t.dictated.exact == (final + volatile).exact)
+            expectEqual(t.dictated.exact, (final + volatile).exact)
         }
         t.finish("Le cafe\u{301} 🇬🇧 日本語 👍🏽.")
         t.runAll()
-        #expect(t.prompt.exact == "Note: Le cafe\u{301} 🇬🇧 日本語 👍🏽.".exact)
+        expectEqual(t.prompt.exact, "Note: Le cafe\u{301} 🇬🇧 日本語 👍🏽.".exact)
         // A mixed sentence of 48 Characters goes with 48 DELs.
         var m = TyperDriver(user: "Keep ", lastSent: "Keep ")
         m.update("", mixed)
         m.runAll()
         m.finish("")
         m.runAll()
-        #expect(m.data.last?.exact == dels(48).exact)
-        #expect(m.prompt.exact == "Keep ".exact)
+        expectEqual(m.data.last?.exact, dels(48).exact)
+        expectEqual(m.prompt.exact, "Keep ".exact)
         rules(t)
         rules(m)
     }
@@ -143,8 +143,8 @@ struct DictationTyperTests {
         t.runAll()
         t.update("", "\(long)parser")
         t.runAll()
-        #expect(t.data.last?.exact == "\(dels(3))ser".exact)
-        #expect(t.prompt.exact == "\(long)parser".exact)
+        expectEqual(t.data.last?.exact, "\(dels(3))ser".exact)
+        expectEqual(t.prompt.exact, "\(long)parser".exact)
         rules(t)
     }
 
@@ -162,7 +162,7 @@ struct DictationTyperTests {
         t.lastSent = space ? "" : "Fix"
         t.update("", "hello there")
         t.runAll()
-        #expect(t.data.exact == [space ? " hello" : "hello", " there"].exact)
+        expectEqual(t.data.exact, [space ? " hello" : "hello", " there"].exact)
         rules(t)
     }
 
@@ -175,7 +175,7 @@ struct DictationTyperTests {
         t.runAll()
         t.finish("the bug.")
         t.runAll()
-        #expect(t.data.exact == [" the ", "bug", "."].exact)
+        expectEqual(t.data.exact, [" the ", "bug", "."].exact)
         // A first text with nothing to type reads nothing: an empty last sent text gives no space.
         var empty = TyperDriver(user: "Fix", lastSent: "")
         empty.update("", "")
@@ -184,7 +184,7 @@ struct DictationTyperTests {
         empty.runAll()
         empty.update("i", "t")
         empty.runAll()
-        #expect(empty.data.exact == [" it"].exact)
+        expectEqual(empty.data.exact, [" it"].exact)
     }
 
     // A menu mark (/, !, ? and #) at the start gets a space first, also on an empty prompt. @
@@ -193,14 +193,14 @@ struct DictationTyperTests {
     func aMenuMarkAtTheStartGetsASpaceFirst(mark: String) {
         var empty = TyperDriver(user: "", lastSent: "")
         empty.update("", "\(mark)help")
-        #expect(empty.data.exact == [mark == "@" ? "@help" : " \(mark)help"].exact)
+        expectEqual(empty.data.exact, [mark == "@" ? "@help" : " \(mark)help"].exact)
         var after = TyperDriver(user: "Fix", lastSent: "Fix")
         after.update("", "\(mark)help")
-        #expect(after.data.exact == [" \(mark)help"].exact)
+        expectEqual(after.data.exact, [" \(mark)help"].exact)
         // A text that starts with white space gets no other space.
         var spaced = TyperDriver(user: "Fix", lastSent: "Fix")
         spaced.update("", " the bug")
-        #expect(spaced.data.exact == [" the bug"].exact)
+        expectEqual(spaced.data.exact, [" the bug"].exact)
     }
 
     @Test func aCorrectionToASlashGetsTheSpaceToo() {
@@ -209,10 +209,10 @@ struct DictationTyperTests {
         t.runAll()
         t.update("", "/help")
         t.runAll()
-        #expect(t.prompt.exact == " /help".exact)
+        expectEqual(t.prompt.exact, " /help".exact)
         t.finish("/help me")
         t.runAll()
-        #expect(t.prompt.exact == " /help me".exact)
+        expectEqual(t.prompt.exact, " /help me".exact)
         rules(t)
     }
 
@@ -220,18 +220,18 @@ struct DictationTyperTests {
         var t = TyperDriver()
         t.update("", "one\ntwo\r\nthree\tfour\rfive")
         t.runAll()
-        #expect(t.prompt.exact == "one two three four five".exact)
+        expectEqual(t.prompt.exact, "one two three four five".exact)
         t.finish("ab\u{1B}[2Jc\u{7F}d\u{8}e\u{9B}f\u{0}g")
         t.runAll()
-        #expect(t.prompt.exact == "ab[2Jcdefg".exact)
+        expectEqual(t.prompt.exact, "ab[2Jcdefg".exact)
         var f = TyperDriver()
         f.update("", "a\u{200B}b\u{FEFF}c\u{AD}d\u{200E}e\u{202E}f")
         f.runAll()
-        #expect(f.prompt.exact == "abcdef".exact)
+        expectEqual(f.prompt.exact, "abcdef".exact)
         // The joiners of an emoji stay.
         f.finish("ok \(family)")
         f.runAll()
-        #expect(f.prompt.exact == "ok \(family)".exact)
+        expectEqual(f.prompt.exact, "ok \(family)".exact)
         rules(t)
         rules(f)
     }
@@ -240,10 +240,10 @@ struct DictationTyperTests {
         var t = TyperDriver(user: "Fix the ", lastSent: "Fix the ")
         t.update("", "\u{301}\u{200D}bug")
         t.runAll()
-        #expect(t.prompt.exact == "Fix the bug".exact)
+        expectEqual(t.prompt.exact, "Fix the bug".exact)
         t.finish("")
         t.runAll()
-        #expect(t.prompt.exact == "Fix the ".exact)
+        expectEqual(t.prompt.exact, "Fix the ".exact)
         rules(t)
     }
 
@@ -252,22 +252,22 @@ struct DictationTyperTests {
         var w = TyperDriver()
         w.update("", words)
         w.runAll()
-        #expect(w.data.map(\.utf16.count) == [100, 100, 100, 100, 100])
-        #expect(w.prompt.exact == words.exact)
+        expectEqual(w.data.map(\.utf16.count), [100, 100, 100, 100, 100])
+        expectEqual(w.prompt.exact, words.exact)
         let accents = "x" + String(repeating: "e\u{301}", count: 300)
         var a = TyperDriver()
         a.update("", accents)
-        #expect(a.data.map(\.utf16.count) == [99])
+        expectEqual(a.data.map(\.utf16.count), [99])
         a.runAll()
-        #expect(a.data.map(\.utf16.count) == [99, 100, 100, 100, 100, 100, 2])
+        expectEqual(a.data.map(\.utf16.count), [99, 100, 100, 100, 100, 100, 2])
         #expect(!a.data.contains { $0.unicodeScalars.first == "\u{301}" })
-        #expect(a.prompt.exact == accents.exact)
+        expectEqual(a.prompt.exact, accents.exact)
         let families = String(repeating: family, count: 120)
         var b = TyperDriver()
         b.update("", families)
         b.runAll()
-        #expect(b.data.map(\.utf16.count) == Array(repeating: 96, count: 10))
-        #expect(b.prompt.exact == families.exact)
+        expectEqual(b.data.map(\.utf16.count), Array(repeating: 96, count: 10))
+        expectEqual(b.prompt.exact, families.exact)
         rules(w)
         rules(a)
         rules(b)
@@ -280,8 +280,8 @@ struct DictationTyperTests {
         let before = t.data.count
         t.finish("b")
         t.runAll()
-        #expect(partsOf(Array(t.data.dropFirst(before))) == ["1000 ", "500 b"])
-        #expect(t.prompt.exact == "Keep b".exact)
+        expectEqual(partsOf(Array(t.data.dropFirst(before))), ["1000 ", "500 b"])
+        expectEqual(t.prompt.exact, "Keep b".exact)
         rules(t)
     }
 
@@ -294,12 +294,12 @@ struct DictationTyperTests {
         t.runAll()
         let before = t.data.count
         t.update("", "b")
-        #expect(Array(t.data.dropFirst(before)).exact == [dels(1000)].exact)
+        expectEqual(Array(t.data.dropFirst(before)).exact, [dels(1000)].exact)
         let next = String(repeating: "a", count: 300) + "c"
         if end { t.finish(next) } else { t.update("", next) }
         t.runAll()
-        #expect(partsOf(Array(t.data.dropFirst(before))) == ["1000 ", "200 c"])
-        #expect(t.prompt.exact == "Keep \(next)".exact)
+        expectEqual(partsOf(Array(t.data.dropFirst(before))), ["1000 ", "200 c"])
+        expectEqual(t.prompt.exact, "Keep \(next)".exact)
         for (next, rest) in [
             (String(repeating: "a", count: 50) + "b", "\(dels(50))b"),
             (String(repeating: "a", count: 180) + "b", String(repeating: "a", count: 80) + "b"),
@@ -308,8 +308,8 @@ struct DictationTyperTests {
             s.update("", String(repeating: "a", count: 250))
             if end { s.finish(next) } else { s.update("", next) }
             s.runAll()
-            #expect(s.data.exact == [String(repeating: "a", count: 100), rest].exact)
-            #expect(s.prompt.exact == next.exact)
+            expectEqual(s.data.exact, [String(repeating: "a", count: 100), rest].exact)
+            expectEqual(s.prompt.exact, next.exact)
             rules(s)
         }
         rules(t)
@@ -325,7 +325,7 @@ struct DictationTyperTests {
         #expect(typer.nextWrite() == nil)
         typer.start(lastSent: "older text")
         #expect(!typer.waitsForTurn)
-        #expect(typer.nextWrite()?.data.exact == " Two".exact)
+        expectEqual(typer.nextWrite()?.data.exact, " Two".exact)
         #expect(typer.nextWrite() == nil)
         // A stop drops the text that waits.
         let stopped = DictationTyper()

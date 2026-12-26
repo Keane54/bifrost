@@ -1,4 +1,5 @@
 import BifrostModuleHostCore
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -51,7 +52,7 @@ struct SlackCallTests {
             ),
         ]
         for (name, json, call) in rows {
-            #expect(try parse(name, json) == .success(call), "\(name) \(json)")
+            try expectEqual(parse(name, json), .success(call), "\(name) \(json)")
         }
     }
 
@@ -87,20 +88,20 @@ struct SlackCallTests {
             ("slack.user", "{}"),
         ]
         for (name, json) in rows {
-            #expect(try parse(name, json) == .failure(.badInput), "\(name) \(json)")
+            try expectEqual(parse(name, json), .failure(.badInput), "\(name) \(json)")
         }
     }
 
     // Every Slack call needs slack-read, and only the two that read a channel name one.
     @Test func slackCallsNeedSlackRead() throws {
         for name in ["slack.channels", "slack.history", "slack.thread", "slack.user"] {
-            #expect(ModuleCall.permission(forName: name) == .some(.slackRead), "\(name)")
+            expectEqual(ModuleCall.permission(forName: name), .some(.slackRead), "\(name)")
         }
         let channel = "C0123ABCD"
         let ts = "1733740000.000100"
         let chosen = CallTarget(permission: .slackRead, value: channel, refusal: .channelNotChosen)
-        #expect(ModuleCall.slack(.history(channel: channel, limit: 30)).target == chosen)
-        #expect(ModuleCall.slack(.thread(channel: channel, ts: ts)).target == chosen)
+        expectEqual(ModuleCall.slack(.history(channel: channel, limit: 30)).target, chosen)
+        expectEqual(ModuleCall.slack(.thread(channel: channel, ts: ts)).target, chosen)
         #expect(ModuleCall.slack(.channels).target == nil)
         #expect(ModuleCall.slack(.user(id: "U0123ABCD")).target == nil)
         #expect(try parse("sessions.list", "{}").get().target == nil)

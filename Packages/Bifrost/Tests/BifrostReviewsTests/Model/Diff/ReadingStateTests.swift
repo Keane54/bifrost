@@ -53,20 +53,20 @@ struct ReadingStateTests {
 
     @Test func theFileWithTheMostToSeeIsMarked() {
         var page = Page([900, 1200, 96, 640, 2000])
-        #expect(page.state.fileInView == "0")
+        expectEqual(page.state.fileInView, "0")
         // Down and up again, each long file is marked once and in order.
         var down = ["0"]
         while page.top < 3800 {
             page.scroll(3)
             if let now = page.state.fileInView, now != down.last { down.append(now) }
         }
-        #expect(down == ["0", "1", "3", "4"])
+        expectEqual(down, ["0", "1", "3", "4"])
         var up: [String] = ["4"]
         while page.top > 0 {
             page.scroll(-3)
             if let now = page.state.fileInView, now != up.last { up.append(now) }
         }
-        #expect(up == down.reversed())
+        expectEqual(up, down.reversed())
     }
 
     // A finger that trembles near the middle changes the mark once at most.
@@ -89,15 +89,15 @@ struct ReadingStateTests {
     @Test func aFileYouWentToKeepsTheMark() {
         var page = Page([900, 96, 1200])
         page.go("1")
-        #expect(page.state.fileInView == "1")
+        expectEqual(page.state.fileInView, "1")
         page.scroll(-60)
         page.scroll(-50)
-        #expect(page.state.fileInView == "1")
+        expectEqual(page.state.fileInView, "1")
         page.scroll(-20)
-        #expect(page.state.fileInView == "2")
+        expectEqual(page.state.fileInView, "2")
         page.go("1")
         page.scroll(50)
-        #expect(page.state.fileInView == "2")
+        expectEqual(page.state.fileInView, "2")
     }
 
     // The next file's diff arrives and pushes everything about. Nobody scrolled, so V still acts on
@@ -109,14 +109,14 @@ struct ReadingStateTests {
             page.heights[index].height = height
             page.top = page.heights[0].height
             page.look()
-            #expect(page.state.fileInView == "1")
+            expectEqual(page.state.fileInView, "1")
         }
         // Folding it doesn't either.
         page.go("2")
         page.heights[2].height = 30
         page.look()
         page.scroll(4)
-        #expect(page.state.fileInView == "2")
+        expectEqual(page.state.fileInView, "2")
     }
 
     // Of a row of folded files the next one is marked, and not one further on.
@@ -136,9 +136,9 @@ struct ReadingStateTests {
         var page = Page([900, 96, 1200])
         page.state.went(to: "2")
         page.look()
-        #expect(page.state.fileInView == "2")
+        expectEqual(page.state.fileInView, "2")
         page.scroll(4)
-        #expect(page.state.fileInView == "0")
+        expectEqual(page.state.fileInView, "0")
     }
 
     // Nothing out of sight is ever the current line, in any order of these.
@@ -155,16 +155,16 @@ struct ReadingStateTests {
         #expect(state.currentLine == line && state.fileInView == "a")
         state.scrolled(sight(false, false))
         #expect(state.currentLine == nil)
-        #expect(state.caret == place("a", 4))
+        expectEqual(state.caret, place("a", 4))
         state.scrolled(sight(true, false))
-        #expect(state.currentLine == line)
+        expectEqual(state.currentLine, line)
         // A selection counts in the place of the caret, while some of it is in sight.
         state.moved(caret: place("a", 9), selection: [range])
-        #expect(state.currentLine == range)
+        expectEqual(state.currentLine, range)
         state.scrolled(sight(true, false))
         #expect(state.currentLine == nil)
         state.scrolled(sight(false, true))
-        #expect(state.currentLine == range)
+        expectEqual(state.currentLine, range)
         // Over two files it isn't one place.
         state.moved(caret: place("b", 2), selection: [range, other])
         #expect(state.currentLine == nil && state.fileInView == "b")
@@ -172,7 +172,7 @@ struct ReadingStateTests {
         state.moved(caret: place("a", 4), selection: [])
         state.went(to: "b")
         #expect(state.currentLine == nil && state.caret == place("a", 4))
-        #expect(state.fileInView == "b")
+        expectEqual(state.fileInView, "b")
     }
 
     // After scrolling away the file in view is the marked one, and the next arrow goes back to the
@@ -181,12 +181,12 @@ struct ReadingStateTests {
         var page = Page([900, 1200])
         page.state.moved(caret: place("0", 3), selection: [])
         page.scroll(850)
-        #expect(page.state.fileInView == "1")
+        expectEqual(page.state.fileInView, "1")
         #expect(page.state.caret == place("0", 3) && page.state.currentLine == nil)
         page.state.moved(caret: place("0", 4), selection: [])
         page.top = 0
         page.look(caret: true)
-        #expect(page.state.fileInView == "0")
-        #expect(page.state.currentLine?.line == 4)
+        expectEqual(page.state.fileInView, "0")
+        expectEqual(page.state.currentLine?.line, 4)
     }
 }

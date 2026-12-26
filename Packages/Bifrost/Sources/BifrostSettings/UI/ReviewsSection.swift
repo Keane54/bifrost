@@ -5,7 +5,7 @@
 //
 // Each turn-on of Watch GitHub and of the four settings of the automatic work on the PRs of the
 // user ("Address comments on my PRs automatically", "Resolve merge conflicts automatically", "Push
-// resolved merges automatically" and "Fix failing CI automatically") asks first with the confirm
+// resolved merges automatically" and "Fix failed checks automatically") asks first with the confirm
 // dialog of the window (SettingsLinks.confirm). A Cancel saves nothing, and with no confirm dialog
 // the box cannot turn on. A turn-off saves at once. After a confirmed turn-on of one of the four
 // settings saves, the section tells the Reviews services through the link of that setting
@@ -34,7 +34,6 @@
 import BifrostDailyUpdate
 import BifrostFoundation
 import BifrostLook
-import BifrostReviews
 import BifrostSessions
 import SwiftUI
 
@@ -42,17 +41,9 @@ import SwiftUI
 // the links of the model (SettingsLinks.reviews). Each link has a default that does nothing.
 @MainActor
 package struct ReviewsLinks {
-    // The user turned on "Address comments on my PRs automatically" with its confirm, and the
-    // setting saved. The Reviews services record the consent of the automatic request rounds.
-    package var confirmAutoFix: @MainActor () -> Void
-    // The user turned on "Resolve merge conflicts automatically" with its confirm, and the
-    // setting saved. The Reviews services record the consent of the conflict rounds.
-    package var confirmResolveConflicts: @MainActor () -> Void
-    // The same for "Push resolved merges automatically".
-    package var confirmPushMerges: @MainActor () -> Void
-    // The user turned on "Fix failing CI automatically" with its confirm, and the setting saved.
-    // The Reviews services record the consent of the CI rounds.
-    package var confirmFixCI: @MainActor () -> Void
+    // The user turned one of these on with its confirm, and the setting saved. The Reviews services
+    // record the consent.
+    package var confirmed: @MainActor (AutomaticSwitch) -> Void
     // True when the gh login has no workflow scope and Bifrost knows it (ReviewsWatcher.
     // lacksWorkflowScope). The settings of the comments, of the merge and of the CI fix warn then.
     package var workflowScopeMissing: @MainActor () -> Bool
@@ -65,27 +56,30 @@ package struct ReviewsLinks {
     // The user confirmed Remove all clones. The Reviews services delete the clones. The result
     // is the friendly text of a failure or of the clones that stay, or nil when all of them went.
     package var removeClones: @MainActor () async -> String?
+    // The clones that the last removal left because git couldn't read them.
+    package var damagedClones: @MainActor () -> [URL]
+    // Who git commits as in each clone, "" where it has nobody, or nil while nobody can tell.
+    package var identities: @MainActor () async -> [RepoName: String]?
     // The saved copies.
     package var copies: SavedCopiesLinks
-    // What Explain remembers, or nil while it's off.
-    package var explain: ExplainStore?
+    // Where Explain doesn't ask.
+    package var explain: ExplainLinks
 
     package init(
-        confirmAutoFix: @escaping @MainActor () -> Void = {},
-        confirmResolveConflicts: @escaping @MainActor () -> Void = {},
-        confirmPushMerges: @escaping @MainActor () -> Void = {},
-        confirmFixCI: @escaping @MainActor () -> Void = {},
+        confirmed: @escaping @MainActor (AutomaticSwitch) -> Void = { _ in },
         removeClones: @escaping @MainActor () async -> String? = { nil },
+        damagedClones: @escaping @MainActor () -> [URL] = { [] },
+        identities: @escaping @MainActor () async -> [RepoName: String]? = { [:] },
         copies: SavedCopiesLinks = SavedCopiesLinks(),
         workflowScopeMissing: @escaping @MainActor () -> Bool = { false },
         readScopes: @escaping @MainActor () async -> Void = {},
-        userHome: @escaping @MainActor () -> URL? = { nil }, explain: ExplainStore? = nil
+        userHome: @escaping @MainActor () -> URL? = { nil },
+        explain: ExplainLinks = ExplainLinks()
     ) {
-        self.confirmAutoFix = confirmAutoFix
-        self.confirmResolveConflicts = confirmResolveConflicts
-        self.confirmPushMerges = confirmPushMerges
-        self.confirmFixCI = confirmFixCI
+        self.confirmed = confirmed
         self.removeClones = removeClones
+        self.damagedClones = damagedClones
+        self.identities = identities
         self.copies = copies
         self.workflowScopeMissing = workflowScopeMissing
         self.readScopes = readScopes
@@ -94,9 +88,46 @@ package struct ReviewsLinks {
     }
 }
 
+// The repositories where Explain doesn't ask. The defaults show none, as while Explain is off.
+package struct ExplainLinks {
+    // In their order.
+    package var always: @MainActor () -> [RepoName]
+    package var remove: @MainActor (RepoName) -> Void
+
+    package init(
+        always: @escaping @MainActor () -> [RepoName] = { [] },
+        remove: @escaping @MainActor (RepoName) -> Void = { _ in }
+    ) {
+        self.always = always
+        self.remove = remove
+    }
+}
+
+// A saved copy, as its row shows it.
+package struct SavedCopyRow: Sendable, Equatable, Identifiable {
+    package let id: String
+    // The pull request, or the ID when its note can't be read.
+    package let title: String
+    // Why it was kept.
+    package let why: String
+    // What Show in Finder shows.
+    package let shown: URL?
+    // False when only commits are left, which have no size of their own.
+    package let hasFolder: Bool
+
+    package init(id: String, title: String, why: String, shown: URL?, hasFolder: Bool) {
+        self.id = id
+        self.title = title
+        self.why = why
+        self.shown = shown
+        self.hasFolder = hasFolder
+    }
+}
+
 // The calls of the Saved copies row. The defaults show an empty list.
 package struct SavedCopiesLinks {
-    package var list: @MainActor () async -> [SavedCopy]
+    // nil while nobody can tell, as without Claude Code.
+    package var list: @MainActor () async -> [SavedCopyRow]?
     // The space on the disk of the copy with the ID.
     package var size: @MainActor (String) async -> UInt64?
     package var show: @MainActor (URL) -> Void
@@ -104,7 +135,7 @@ package struct SavedCopiesLinks {
     package var delete: @MainActor (String) async -> String?
 
     package init(
-        list: @escaping @MainActor () async -> [SavedCopy] = { [] },
+        list: @escaping @MainActor () async -> [SavedCopyRow]? = { [] },
         size: @escaping @MainActor (String) async -> UInt64? = { _ in nil },
         show: @escaping @MainActor (URL) -> Void = { _ in },
         delete: @escaping @MainActor (String) async -> String? = { _ in nil }
@@ -125,36 +156,31 @@ package struct ReviewsSection {
     }
 
     // A setting whose each turn-on asks first.
-    package enum Confirmed: Sendable, CaseIterable {
-        case watch, autoFix, resolveConflicts, pushMerges, fixCI
+    package enum Confirmed: Sendable, Equatable {
+        case watch
+        case automatic(AutomaticSwitch)
 
         package var row: ReviewsSettingsRow {
             switch self {
             case .watch: .watch
-            case .autoFix: .autoFix
-            case .resolveConflicts: .resolveConflicts
-            case .pushMerges: .pushMerges
-            case .fixCI: .fixCI
+            case .automatic(let work): work.row
             }
         }
 
         package var setting: WritableKeyPath<Settings, Bool> {
             switch self {
             case .watch: \.reviewsWatch
-            case .autoFix: \.reviewsAutoFix
-            case .resolveConflicts: \.reviewsResolveConflicts
-            case .pushMerges: \.reviewsPushMerges
-            case .fixCI: \.reviewsFixCI
+            case .automatic(let work): work.setting
             }
         }
 
         package var confirm: ConfirmText {
             switch self {
             case .watch: ReviewsSection.watchConfirm
-            case .autoFix: ReviewsSection.autoFixConfirm
-            case .resolveConflicts: ReviewsSection.resolveConflictsConfirm
-            case .pushMerges: ReviewsSection.pushMergesConfirm
-            case .fixCI: ReviewsSection.fixCIConfirm
+            case .automatic(.autoFix): ReviewsSection.autoFixConfirm
+            case .automatic(.resolveConflicts): ReviewsSection.resolveConflictsConfirm
+            case .automatic(.pushMerges): ReviewsSection.pushMergesConfirm
+            case .automatic(.fixCI): ReviewsSection.fixCIConfirm
             }
         }
 
@@ -171,19 +197,6 @@ package struct ReviewsSection {
             }
             return text
         }
-
-        // The link that records the consent after a confirmed turn-on, or nil for a setting
-        // whose turn-on gives no consent.
-        @MainActor
-        func consent(_ links: ReviewsLinks) -> (@MainActor () -> Void)? {
-            switch self {
-            case .watch: nil
-            case .autoFix: links.confirmAutoFix
-            case .resolveConflicts: links.confirmResolveConflicts
-            case .pushMerges: links.confirmPushMerges
-            case .fixCI: links.confirmFixCI
-            }
-        }
     }
 
     // MARK: - The texts
@@ -192,76 +205,78 @@ package struct ReviewsSection {
     // itself, and what you agreed to before goes on, so the question names neither.
     nonisolated package static let watchConfirm = ConfirmText(
         title: "Watch GitHub?",
-        body: "Bifrost will use your gh login to check your review requests and your pull "
-            + "requests every few minutes. When it needs the code of one, it makes its own copy "
-            + "of the repository, and asks you to trust that copy once. When you click Review, "
-            + "\(Attribution.provider.program) reviews the pull request and Bifrost keeps the "
-            + "result on this Mac until you send it. On your own pull requests, Bifrost does "
-            + "nothing by itself unless you've turned that on and agreed to it, each kind of work "
-            + "on its own. Bifrost sends a review or an approval only when you click to send it.",
+        body: "Checks your review requests and pull requests every few minutes with your gh login. "
+            + "Repositories are copied to this Mac, and each copy asks for trust once. Huginn's "
+            + "reviews start on a click and stay on this Mac until you send them. Work on your own "
+            + "pull requests is only automatic where you turn it on.",
         confirm: "Turn on")
 
     nonisolated package static let autoFixConfirm = ConfirmText(
         title: "Address comments automatically?",
-        body: "When someone reviews one of your pull requests, the agent fixes or answers each new "
-            + "comment. Bifrost then pushes the fixes to your branch, replies to each comment "
-            + "and resolves its conversation. It never force-pushes, merges or approves. Comments "
-            + "from before now wait until you choose Address now.",
+        body: "Huginn fixes or answers each new review comment. Fixes are pushed to your "
+            + "branch, replies posted and conversations resolved. Never force-pushes, merges or "
+            + "approves. Earlier comments wait for Address comments.",
         confirm: "Turn on")
 
     nonisolated package static let resolveConflictsConfirm = ConfirmText(
         title: "Resolve merge conflicts automatically?",
-        body: "When GitHub says one of your pull requests has conflicts, Bifrost merges the base "
-            + "branch into your branch in its own copy of the repository, and the agent resolves "
-            + "the conflicts. Bifrost checks the result, and the merge waits on this Mac until "
-            + "you push or discard it. It never rebases or force-pushes, and it tries once for "
-            + "each new conflict. This includes pull requests that have conflicts now.",
+        body: "Huginn merges the base branch in a separate copy and resolves the conflicts, "
+            + "once for each new conflict. The merge stays on this Mac until you push or discard "
+            + "it. Never rebases or force-pushes. Includes pull requests that have conflicts now.",
         confirm: "Turn on")
 
     nonisolated package static let pushMergesConfirm = ConfirmText(
         title: "Push resolved merges automatically?",
-        body: "Bifrost pushes the merge before you've seen it. It still waits for you if something "
-            + "needs a look, such as a push that may dismiss an approval. Merges that wait now "
-            + "stay until you push them.",
+        body: "Merges are pushed before you see them, unless something requires attention, such as "
+            + "a push that may dismiss an approval. Merges that are waiting now stay until you "
+            + "push them.",
         confirm: "Turn on")
 
     nonisolated package static let fixCIConfirm = ConfirmText(
-        title: "Fix failing CI automatically?",
-        body: "When GitHub Actions fails on one of your pull requests, the agent reads the failed "
-            + "logs and your code. Bifrost then pushes the agent's fix to your branch, or re-runs "
-            + "the failed jobs if the agent thinks they were flaky, and asks you when the agent "
-            + "isn't sure. Each commit you push gets at most two fixes and one re-run. This "
-            + "includes pull requests that are failing now.",
+        title: "Fix failed checks automatically?",
+        body: "When GitHub Actions fails, Huginn reads the logs and your code, then pushes a "
+            + "fix to your branch or re-runs flaky jobs. Unclear cases become a question. At most "
+            + "two fixes and one re-run for each commit you push. Includes pull requests that are "
+            + "failing now.",
         confirm: "Turn on")
 
     nonisolated package static let removeClonesConfirm = ConfirmText(
         title: "Remove all copies?",
-        body: "Bifrost will delete its copies of your repositories, the review and request "
-            + "sessions that use them and any queued reviews. A copy with work that isn't on "
-            + "GitHub moves to Saved copies, and Bifrost keeps its copy of that repository. Your "
-            + "own checkouts and your pending reviews on GitHub stay as they are. Bifrost copies a "
-            + "repository again when it needs it.",
+        body: "Deletes Bifrost's copies of your repositories, Huginn's sessions that use them and "
+            + "queued reviews. Work that isn't on GitHub moves to Saved copies, and the copy of "
+            + "that repository is kept. Your own checkouts and pending reviews on GitHub aren't "
+            + "touched.",
         confirm: "Remove")
 
     nonisolated package static let removeClonesHint =
-        "Deletes Bifrost's own copies of your repositories, but not saved work. Your own "
-        + "checkouts aren't touched."
+        "Saved work and your own checkouts aren't touched."
 
     nonisolated package static let savedCopiesHint =
-        "When Bifrost finishes with a pull request, its copy stays here if it has anything that "
-        + "isn't on GitHub. Only you can delete it."
+        "Copies of finished pull requests with work that isn't on GitHub. Kept until you delete "
+        + "them."
 
-    nonisolated package static func deleteCopyConfirm(_ copy: SavedCopy) -> ConfirmText {
+    // Each identity with the clones that have it, in the order of the clones.
+    nonisolated package static func identityLines(
+        _ clones: [RepoName: String]
+    ) -> [(who: String, repos: String)] {
+        let sorted = clones.sorted { $0.key < $1.key }
+        var seen: Set<String> = []
+        return sorted.map(\.value).filter { seen.insert($0).inserted }.map { who in
+            let repos = sorted.filter { $0.value == who }.map(\.key.description)
+            return (who.isEmpty ? "Not set" : who, repos.joined(separator: ", "))
+        }
+    }
+
+    nonisolated package static func deleteCopyConfirm(_ copy: SavedCopyRow) -> ConfirmText {
         ConfirmText(
             title: "Delete this saved copy?",
-            body: "Bifrost will delete what it kept of \(copy.title), and you can't get it back. "
-                + "\(copy.why).",
+            body: "\(copy.title). This can't be undone. \(copy.why).",
             confirm: "Delete", openFolder: copy.shown?.path(percentEncoded: false))
     }
 
     // "2 files that aren't on GitHub (a.swift, b.swift). 1.2 GB"
-    nonisolated package static func copyLine(_ copy: SavedCopy, size: UInt64?) -> String {
-        guard copy.folder != nil, let size else { return copy.why }
+    nonisolated package static func copyLine(_ copy: SavedCopyRow, size: UInt64?) -> String {
+        guard copy.hasFolder, let size else { return copy.why }
         let text = Int64(clamping: size).formatted(.byteCount(style: .file))
         return "\(copy.why). \(text)"
     }
@@ -269,27 +284,20 @@ package struct ReviewsSection {
     nonisolated package static let removeClonesButton = "Remove"
 
     nonisolated package static let autoFixHint =
-        "The agent fixes or answers new review comments on your pull requests. Bifrost then pushes "
-        + "the fixes and posts the replies."
+        "Fixes or answers new review comments, pushes the fixes and posts the replies."
 
-    nonisolated package static let resolveConflictsHint =
-        "When one of your pull requests has conflicts, the agent resolves them and the merge waits "
-        + "for you to push it."
+    nonisolated package static let resolveConflictsHint = "The merge waits until you push it."
 
     nonisolated package static let pushMergesHint =
-        "Bifrost pushes a resolved merge without waiting for you, unless something needs a look."
+        "Pushes without asking, unless something requires attention."
 
-    nonisolated package static let fixCIHint =
-        "When GitHub Actions fails on one of your pull requests, the agent fixes the code or "
-        + "Bifrost re-runs the failed jobs."
+    nonisolated package static let fixCIHint = "Pushes a fix or re-runs the failed jobs."
 
     nonisolated package static let signedCommitsHint =
-        "Bifrost sends each fix to GitHub with your gh login, and GitHub signs the commit, so it "
-        + "shows as Verified. You don't need a signing key."
+        "GitHub signs each commit and shows it as Verified. No signing key needed."
 
     nonisolated package static let aiCoAuthorHint =
-        "Adds a Co-Authored-By line for the model that made the change to each commit Bifrost "
-        + "pushes. Some teams want this shown, so you can turn it on."
+        "Adds a Co-Authored-By line with the model to each commit Bifrost pushes."
 
     nonisolated package static let workflowScopeHint =
         "Your GitHub login can't push changes to workflow files, so a merge or fix that touches "
@@ -310,9 +318,9 @@ package struct ReviewsSection {
     nonisolated package static let ignoreDraftID = 2
 
     nonisolated package static let foldersHint =
-        "The agent can read these as well as the folders of your build tools. Known places that "
+        "Huginn can read these as well as the folders of your build tools. Known places that "
         + "hold logins stay closed."
-    nonisolated package static let folderFieldLabel = "New folder the agent can read"
+    nonisolated package static let folderFieldLabel = "New folder Huginn can read"
     nonisolated package static let folderPlaceholder = "~/.foo"
     // The ID of the draft of the field of the folders.
     nonisolated package static let folderDraftID = 3
@@ -321,7 +329,7 @@ package struct ReviewsSection {
     nonisolated package static let explainLabel = "Explain without asking"
     nonisolated package static let explainHint =
         "In these repositories, Explain shares the code you select with "
-        + "\(Attribution.provider.program) without asking first."
+        + "\(AIProvider.current.program) without asking first."
     nonisolated static let explainRow = SettingsRowID(.reviews, "explain")
 
     nonisolated package static func minutesText(_ minutes: Int) -> String {
@@ -342,9 +350,8 @@ package struct ReviewsSection {
 
     // Change a setting whose turn-on asks first. A turn-on saves only after the user confirms. A
     // Cancel, or no confirm dialog, saves nothing. A turn-off, and a value that does not change,
-    // save at once. After a confirmed turn-on of a setting with a consent saves, the Reviews
-    // services get the consent through the link of that setting (Confirmed.consent). The result
-    // is true when the change saved.
+    // save at once. After a confirmed turn-on of an automatic setting saves, the Reviews services
+    // get the consent (ReviewsLinks.confirmed). The result is true when the change saved.
     @discardableResult
     package func change(_ setting: Confirmed, to on: Bool) async -> Bool {
         let turnOn = on && !model.store.settings[keyPath: setting.setting]
@@ -363,7 +370,9 @@ package struct ReviewsSection {
         }
         let path = setting.setting
         let saved = await model.save(setting.row.row) { $0[keyPath: path] = on }.value
-        if saved && turnOn, let consent = setting.consent(model.links.reviews) { consent() }
+        if saved && turnOn, case .automatic(let work) = setting {
+            model.links.reviews.confirmed(work)
+        }
         return saved
     }
 
@@ -374,8 +383,11 @@ package struct ReviewsSection {
         guard let confirm = model.links.confirm, await confirm(Self.removeClonesConfirm) else {
             return false
         }
-        if let failure = await model.links.reviews.removeClones() {
-            model.refuse(ReviewsSettingsRow.removeClones.row, reason: failure)
+        let links = model.links.reviews
+        if let failure = await links.removeClones() {
+            model.refuse(
+                ReviewsSettingsRow.removeClones.row, reason: failure,
+                folders: links.damagedClones())
             return false
         }
         model.closeError(ReviewsSettingsRow.removeClones.row)
@@ -384,7 +396,7 @@ package struct ReviewsSection {
 
     // Delete a saved copy: ask first. A failure shows on the row. The result is true when it went.
     @discardableResult
-    package func deleteCopy(_ copy: SavedCopy) async -> Bool {
+    package func deleteCopy(_ copy: SavedCopyRow) async -> Bool {
         let row = ReviewsSettingsRow.savedCopies.row
         guard let confirm = model.links.confirm, await confirm(Self.deleteCopyConfirm(copy)) else {
             return false
@@ -430,7 +442,9 @@ package struct ReviewsSection {
     // Pick a field's write tool, or "" for none. nil: refused.
     @discardableResult
     package func choose(tool: String, for field: BoardField) -> Task<Bool, Never>? {
-        commitTicketEdits { $0.tools[field] = tool.isEmpty ? nil : tool }
+        // The note says that the board has no write tool, which isn't so any more.
+        if !tool.isEmpty { model.dailyUpdate.sourceNote = nil }
+        return commitTicketEdits { $0.tools[field] = tool.isEmpty ? nil : tool }
     }
 
     // Check the change on the block of now as the Daily update section does, then save it on the
@@ -484,11 +498,11 @@ package struct ReviewsSection {
 
     // The repositories where Explain doesn't ask. Empty while Explain is off.
     package var explained: [RepoName] {
-        model.links.reviews.explain?.choices.always.sorted() ?? []
+        model.links.reviews.explain.always()
     }
 
     package func removeExplained(_ repo: RepoName) {
-        model.links.reviews.explain?.choices.always.remove(repo)
+        model.links.reviews.explain.remove(repo)
     }
 
     // The user changed the text of the field of the folders.
@@ -543,11 +557,13 @@ package struct ReviewsSection {
         let settings = model.store.settings
         switch row {
         case .watch: confirmedRow(.watch, hint: nil, style)
-        case .autoFix: confirmedRow(.autoFix, hint: Self.autoFixHint, style)
+        case .autoFix: confirmedRow(.automatic(.autoFix), hint: Self.autoFixHint, style)
         case .resolveConflicts:
-            confirmedRow(.resolveConflicts, hint: Self.resolveConflictsHint, style)
-        case .pushMerges: confirmedRow(.pushMerges, hint: Self.pushMergesHint, style)
-        case .fixCI: confirmedRow(.fixCI, hint: Self.fixCIHint, style)
+            confirmedRow(
+                .automatic(.resolveConflicts), hint: Self.resolveConflictsHint, style)
+        case .pushMerges:
+            confirmedRow(.automatic(.pushMerges), hint: Self.pushMergesHint, style)
+        case .fixCI: confirmedRow(.automatic(.fixCI), hint: Self.fixCIHint, style)
         case .signedCommits:
             checkRow(row, hint: Self.signedCommitsHint, \.reviewsSignedCommits)
         case .aiCoAuthor: checkRow(row, hint: Self.aiCoAuthorHint, \.reviewsAICoAuthor)
@@ -579,8 +595,8 @@ package struct ReviewsSection {
         case .folders: foldersRow(settings.reviewsFolders, style)
         case .ignore: ignoreRow(settings.reviewsIgnore, style)
         case .savedCopies: ClonesRows(section: self, style: style)
-        // Saved copies draws it too, as removing the clones can add a saved copy.
-        case .removeClones: EmptyView()
+        // Saved copies draws them too, as removing the clones changes all three.
+        case .identity, .removeClones: EmptyView()
         }
     }
 
@@ -682,7 +698,8 @@ package struct ReviewsSection {
                 style: style, width: 176, text: { model.draftText(Self.ignoreDraftID) },
                 label: Self.ignoreFieldLabel, placeholder: Self.ignorePlaceholder,
                 isWrong: model.error(of: row.row) != nil, enabled: !model.isSaving,
-                onChange: { editIgnore($0) }, onEnter: { addIgnore() })
+                onChange: { editIgnore($0) }, onEnter: { addIgnore() },
+                onEscape: { !$0 && model.giveUpDraft(Self.ignoreDraftID) })
             Button("Add") { addIgnore() }
                 .buttonStyle(SettingsLook.button(style))
                 .disabled(model.isSaving || full)
@@ -703,7 +720,8 @@ package struct ReviewsSection {
                 style: style, width: 176, text: { model.draftText(Self.folderDraftID) },
                 label: Self.folderFieldLabel, placeholder: Self.folderPlaceholder,
                 isWrong: model.error(of: row.row) != nil, enabled: !model.isSaving,
-                onChange: { editFolder($0) }, onEnter: { addFolder() })
+                onChange: { editFolder($0) }, onEnter: { addFolder() },
+                onEscape: { !$0 && model.giveUpDraft(Self.folderDraftID) })
             Button("Add") { addFolder() }
                 .buttonStyle(SettingsLook.button(style))
                 .disabled(model.isSaving || list.count >= AddedFolder.maxEntries)
@@ -750,20 +768,25 @@ package struct ReviewsSection {
     }
 }
 
-// The rows of Saved copies and Remove all clones. They're one view, because removing the clones can
-// add a saved copy. Each button asks first, and is off while its confirm or its work runs.
+// The rows of Git identity, Saved copies and Remove all clones. They're one view, because removing
+// the clones can add a saved copy and leaves fewer to say an identity of. Each button asks first,
+// and is off while its confirm or its work runs.
 private struct ClonesRows: View {
     let section: ReviewsSection
     let style: PanelStyle
-    @State private var copies: [SavedCopy] = []
+    @State private var copies: [SavedCopyRow] = []
+    @State private var known = true
+    // nil until the first read.
+    @State private var identities: [RepoName: String]?
     @State private var sizes: [String: UInt64] = [:]
     @State private var busy = false
 
     private var links: SavedCopiesLinks { section.model.links.reviews.copies }
 
     var body: some View {
-        savedCopies
+        identity
             .task(id: section.model.opens) { await read() }
+        savedCopies
         let row = ReviewsSettingsRow.removeClones
         SettingRow(
             model: section.model, row: row.row, label: row.rawValue,
@@ -777,19 +800,50 @@ private struct ClonesRows: View {
         }
     }
 
+    // One identity stands at the right, as most people have only one. When they differ, each has a
+    // line with its clones.
+    private var identity: some View {
+        let row = ReviewsSettingsRow.identity
+        let lines = identities.map(ReviewsSection.identityLines) ?? []
+        return SettingRow(model: section.model, row: row.row, label: row.rawValue) {
+            if !known {
+                Text("Not available").foregroundStyle(SettingsLook.second)
+            } else if lines.count == 1 {
+                Text(lines[0].who).foregroundStyle(SettingsLook.second).textSelection(.enabled)
+            } else if identities?.isEmpty == true {
+                Text("No copies").foregroundStyle(SettingsLook.second)
+            }
+        } detail: {
+            if lines.count > 1 {
+                ForEach(lines, id: \.who) { line in
+                    VStack(alignment: .leading, spacing: style.points(2)) {
+                        Text(line.who).textSelection(.enabled)
+                        Text(line.repos).noteText(style)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .pageSides(style)
+                    .padding(.vertical, style.points(6))
+                    .rowShape(style)
+                }
+            }
+        }
+    }
+
     private var savedCopies: some View {
         let row = ReviewsSettingsRow.savedCopies
         return SettingRow(
             model: section.model, row: row.row, label: row.rawValue,
             hint: ReviewsSection.savedCopiesHint
         ) {
-            if copies.isEmpty { Text("None").foregroundStyle(SettingsLook.second) }
+            if copies.isEmpty {
+                Text(known ? "None" : "Not available").foregroundStyle(SettingsLook.second)
+            }
         } detail: {
             ForEach(copies) { line($0) }
         }
     }
 
-    private func line(_ copy: SavedCopy) -> some View {
+    private func line(_ copy: SavedCopyRow) -> some View {
         HStack(spacing: style.points(8)) {
             VStack(alignment: .leading, spacing: style.points(2)) {
                 Text(copy.title)
@@ -825,8 +879,11 @@ private struct ClonesRows: View {
 
     // The sizes come after the list, as a big copy takes a while to add up.
     private func read() async {
-        copies = await links.list()
-        for copy in copies where sizes[copy.id] == nil && copy.folder != nil {
+        let list = await links.list()
+        known = list != nil
+        copies = list ?? []
+        identities = await section.model.links.reviews.identities()
+        for copy in copies where sizes[copy.id] == nil && copy.hasFolder {
             guard !Task.isCancelled else { return }
             sizes[copy.id] = await links.size(copy.id)
         }

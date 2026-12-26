@@ -1,6 +1,7 @@
 // The source of the release notes (docs/behaviour/updates.md, "Release notes"). Safety: the
 // fetcher is a fake that gives bytes, so no test reaches the network. The clock is a manual
 // clock.
+import BifrostFoundation
 import BifrostTestSupport
 import Foundation
 import Synchronization
@@ -29,6 +30,10 @@ private final class FakeFetcher: ReleasesFetcher {
     }
 }
 
+private func command(_ runner: FakeRunner) -> GHCommand {
+    GHCommand(path: "gh", environment: [:], folder: URL(filePath: "/tmp"), runner: runner)
+}
+
 private let twoReleases = releasesAnswer(
     releaseJSON(tag: "v1.1.0", body: "New things."), releaseJSON(tag: "v1.0.0"))
 
@@ -45,6 +50,37 @@ struct ReleaseNotesSourceTests {
         expectEqual(ReleaseNotesSource.cache, .seconds(600))
         expectEqual(ReleaseNotesSource.timeout, .seconds(10))
         expectEqual(ReleaseNotesSource.maxBytes, 2_000_000)
+    }
+
+    // gh is asked only when the request with no login gives no list, and then once.
+    @Test func ghIsAskedOnlyWhenTheFirstReadGivesNoList() async {
+        let answer = String(decoding: twoReleases, as: UTF8.self)
+        let gh = FakeRunner { _ in ExecResult(.exited(0), stdout: answer) }
+        for first in [nil, Data("<html>".utf8)] {
+            let source = source(FakeFetcher(answer: first))
+            source.readThroughGH { command(gh) }
+            await expectEqual(source.list()?.count, 2)
+        }
+        expectEqual(gh.commands.count, 2)
+        let source = source(FakeFetcher(answer: releasesAnswer(releaseJSON(tag: "v3.0.0"))))
+        source.readThroughGH { command(gh) }
+        await expectEqual(source.list()?.map(\.version.description), ["3.0.0"])
+        expectEqual(gh.commands.count, 2)
+    }
+
+    // What gh gives goes through the same parser, which drops a page of another address.
+    @Test func anAnswerOfGHGetsTheSameChecks() async {
+        let other = "https://example.invalid/releases/tag/v9.0.0"
+        let answer = String(
+            decoding: releasesAnswer(releaseJSON(tag: "v9.0.0", page: other)), as: UTF8.self)
+        let source = source(FakeFetcher(answer: nil))
+        source.readThroughGH { command(FakeRunner { _ in ExecResult(.exited(0), stdout: answer) }) }
+        await expectEqual(source.list(), [])
+        let another = self.source(FakeFetcher(answer: nil))
+        another.readThroughGH {
+            command(FakeRunner { _ in ExecResult(.exited(0), stdout: #"{"message":"x"}"#) })
+        }
+        #expect(await another.list() == nil)
     }
 
     @Test func aGoodAnswerGivesTheReleases() async {

@@ -15,15 +15,15 @@ struct LayoutNameRuleTests {
         let c = item.text
         let kept = item.isSpace ? "ab" : "\(c)ab\(c)"
         var state = UIState()
-        #expect(state.saveLayout("\(c)ab\(c)", empty) == .saved)
-        #expect(state.layouts.map(\.name) == [kept])
+        expectEqual(state.saveLayout("\(c)ab\(c)", empty), .saved)
+        expectEqual(state.layouts.map(\.name), [kept])
     }
 
     @Test("the name limit counts Characters", arguments: limitUnits)
     func limits(_ unit: String) {
         func text(_ count: Int) -> String { String(repeating: unit, count: count) }
         var state = UIState()
-        #expect(state.saveLayout(text(UIState.maxName), empty) == .saved)
-        #expect(state.saveLayout(text(UIState.maxName + 1), empty) == .badName)
+        expectEqual(state.saveLayout(text(UIState.maxName), empty), .saved)
+        expectEqual(state.saveLayout(text(UIState.maxName + 1), empty), .badName)
     }
 }

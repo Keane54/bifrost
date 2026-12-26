@@ -53,7 +53,8 @@ private final class HandOverHarness {
         let registry = deps.registry
         input = SessionInput(
             ptys: ptys, sizes: SessionSizeReader(inspector: FakeProcessInspector(size: size)),
-            rows: { registry.rows }, makeTerminal: { _ in QuietTerminal() }, clock: inputClock,
+            rows: { registry.rows }, refresh: { true },
+            makeTerminal: { _ in QuietTerminal() }, clock: inputClock,
             log: Recorder<SessionsLogEvent>())
         try FileManager.default.createDirectory(
             atPath: folder.appending("projects/-p"), withIntermediateDirectories: true)
@@ -146,8 +147,10 @@ private final class HandOverHarness {
     }
 
     // The park check of the old session after the hand-over, with the session list of now.
+    // An empty list counts from the second one in a row, so it's read once before the check.
     func checkPark(_ done: HandOverDone, active: [AgentEntry]) async -> ParkRefusal? {
         deps.lists.active = active
+        if active.isEmpty { _ = await deps.registry.checkActive() }
         do throws(ParkRefusal) {
             try await handOver.checkPark(s1, after: done)
             return nil
@@ -230,21 +233,21 @@ struct HandOverTests {
         let done = try await h.result(of: job).get()
         let file = HandOverText.noteFileName("bifrost-test-s", at: at, calendar: localCalendar)
         let path = "\(h.notesFolder)/\(file)"
-        #expect(done.name == "bifrost-test-s (2)")
-        #expect(done.notePath == path)
-        #expect(done.sessionId == newId)
-        #expect(done.transcript.path(percentEncoded: false) == h.transcript)
+        expectEqual(done.name, "bifrost-test-s (2)")
+        expectEqual(done.notePath, path)
+        expectEqual(done.sessionId, newId)
+        expectEqual(done.transcript.path(percentEncoded: false), h.transcript)
         let size = try FileManager.default.attributesOfItem(atPath: h.transcript)[.size] as? Int
-        #expect(done.readEnd == size)
-        #expect(contents(path) == "# Note\nNext step.")
+        expectEqual(done.readEnd, size)
+        expectEqual(contents(path), "# Note\nNext step.")
         let real = try #require(RealPath.of(path))
         let spec = NewSessionSpec.check(
             cwd: "/p", name: "bifrost-test-s (2)", model: .opus, permissionMode: .plan,
             prompt: HandOverText.continuePrompt(notePath: real), worktree: false, readFile: real)
-        #expect(h.starts == [try spec.get()])
-        #expect(h.deps.row(newId)?.priority == .p2)
+        expectEqual(h.starts, [try spec.get()])
+        expectEqual(h.deps.row(newId)?.priority, .p2)
         #expect(h.deps.row(s1)?.priority == nil)
-        #expect(h.deps.row(newId)?.watch?.colour == .green)
+        expectEqual(h.deps.row(newId)?.watch?.colour, .green)
         #expect(h.deps.row(s1)?.watch == nil)
     }
 
@@ -259,7 +262,7 @@ struct HandOverTests {
             + String(repeating: "x", count: InputPlan.maxText)
         try h.append(HandOverLines.request(id) + HandOverLines.reply(note) + HandOverLines.turnEnd)
         let done = try await h.result(of: job).get()
-        #expect(contents(done.notePath) == note)
+        expectEqual(contents(done.notePath), note)
         let spec = try #require(h.starts.first)
         let real = try #require(RealPath.of(done.notePath))
         #expect(spec.prompt.contains(real) && spec.readFile == real)
@@ -282,8 +285,48 @@ struct HandOverTests {
         #expect(h.starts.isEmpty)
         #expect(h.notes.isEmpty)
         await h.deps.show([Entry.running(s1)])
-        #expect(try await h.result(of: job).get().sessionId == newId)
-        #expect(h.starts.count == 1)
+        try await expectEqual(h.result(of: job).get().sessionId, newId)
+        expectEqual(h.starts.count, 1)
+    }
+
+    // A dev server that the session left running keeps its row busy with the job done. The note
+    // counts all the same, and the old session stays, as a park could end the server.
+    @Test func aCommandLeftRunningDoesNotHoldTheNote() async throws {
+        let h = try await HandOverHarness()
+        defer { h.close() }
+        let job = try h.start()
+        let id = try #require(await h.typedRequest())
+        await h.deps.show([Entry.running(s1, status: .busy, jobState: .working)]) {
+            $0.first?.jobState == .working
+        }
+        try h.append(HandOverLines.request(id) + HandOverLines.reply("n") + HandOverLines.turnEnd)
+        await waitUntil {
+            h.handOver.lastReply
+                == .done(note: "n", model: HandOverLines.model, mode: .known(.plan))
+        }
+        #expect(h.starts.isEmpty)
+        let resting = Entry.running(s1, status: .busy, jobState: .done)
+        await h.deps.show([resting])
+        let done = try await h.result(of: job).get()
+        expectEqual(contents(done.notePath), "n")
+        expectEqual(h.starts.count, 1)
+        await expectEqual(h.checkPark(done, active: [resting]), .command)
+    }
+
+    // The mod's word that the request arrived can be late on a busy Mac. The wait for the note goes
+    // on, as the session is writing it.
+    @Test func aLateWordOfTheRequestDoesNotEndTheWait() async throws {
+        let h = try await HandOverHarness()
+        defer { h.close() }
+        h.deps.registry.pushLive(.prompt(sessionId: s1, at: 1_800_000_000_000, person: true))
+        await waitUntil { h.deps.row(s1)?.personPrompt != nil }
+        let job = try h.start()
+        let id = try #require(await h.typedRequest())
+        await h.inputClock.waitForSleepers(1)
+        h.inputClock.advance(by: .seconds(5))
+        await waitUntil { h.handOver.lastReply == .waiting }
+        try h.append(HandOverLines.request(id) + HandOverLines.reply("n") + HandOverLines.turnEnd)
+        try await expectEqual(h.result(of: job).get().sessionId, newId)
     }
 
     // A short turn can show no working state in the samples of the registry. The wait read the
@@ -297,8 +340,8 @@ struct HandOverTests {
         await waitUntil { h.handOver.lastReply == .waiting }
         let lists = h.deps.lists.activeCalls
         try h.append(HandOverLines.request(id) + HandOverLines.reply("n") + HandOverLines.turnEnd)
-        #expect(try await h.result(of: job).get().sessionId == newId)
-        #expect(h.deps.lists.activeCalls == lists)
+        try await expectEqual(h.result(of: job).get().sessionId, newId)
+        expectEqual(h.deps.lists.activeCalls, lists)
     }
 
     // The session parks or leaves the list during the wait: nothing starts and no note is saved.
@@ -313,7 +356,7 @@ struct HandOverTests {
         await h.deps.show([]) { rows in
             parks ? rows.first?.state == .parked : rows.isEmpty
         }
-        #expect(await h.result(of: job) == .failure(.stopped))
+        await expectEqual(h.result(of: job), .failure(.stopped))
         #expect(h.starts.isEmpty)
         #expect(h.notes.isEmpty)
     }
@@ -331,8 +374,8 @@ struct HandOverTests {
         // The limit of the wait runs in its own task, so its sleep can start after the first read.
         await h.limitClock.waitForSleepers(exactly: 1)
         job.cancel()
-        #expect(await h.result(of: job) == .failure(.stopped))
-        #expect(h.limitClock.sleeperCount == 0)
+        await expectEqual(h.result(of: job), .failure(.stopped))
+        expectEqual(h.limitClock.sleeperCount, 0)
         await waitUntil { openFiles(at: transcript) == 0 }
         #expect(h.starts.isEmpty)
         #expect(h.notes.isEmpty)
@@ -352,7 +395,7 @@ struct HandOverTests {
             defer { h.close() }
             await h.usage(mode: usage)
             _ = try await h.handOver(mode: request)
-            #expect(h.starts.map(\.permissionMode) == [started])
+            expectEqual(h.starts.map(\.permissionMode), [started])
         }
     }
 
@@ -382,8 +425,20 @@ struct HandOverTests {
             defer { h.close() }
             let done = try await h.handOver()
             let result = await h.checkPark(done, active: active)
-            #expect(result == refusal)
+            expectEqual(result, refusal)
         }
+    }
+
+    // The park would take what somebody typed in the old chat and hasn't sent.
+    @Test func theParkCheckRefusesUnsentText() async throws {
+        let h = try await HandOverHarness()
+        defer { h.close() }
+        let done = try await h.handOver()
+        let chat = try #require(SessionID(s1))
+        h.input.typed(chat: chat, Array("and one more thing".utf8))
+        await expectEqual(h.checkPark(done, active: [Entry.running(s1)]), .unsent)
+        h.input.typed(chat: chat, Array("\u{15}".utf8))
+        #expect(await h.checkPark(done, active: [Entry.running(s1)]) == nil)
     }
 
     @Test func theParkCheckRefusesAParkedRowAndAFailedList() async throws {
@@ -391,10 +446,10 @@ struct HandOverTests {
         defer { h.close() }
         let done = try await h.handOver()
         h.deps.lists.activeFailure = .commandFailed(detail: "boom")
-        #expect(await h.checkPark(done, active: [Entry.running(s1)]) == .unchecked)
+        await expectEqual(h.checkPark(done, active: [Entry.running(s1)]), .unchecked)
         h.deps.lists.activeFailure = nil
         h.deps.registry.markStarted(s1)
-        #expect(await h.checkPark(done, active: []) == .parked)
+        await expectEqual(h.checkPark(done, active: []), .parked)
     }
 
     // A new message or a new reply after the note means that the old session is busy again. A
@@ -406,13 +461,13 @@ struct HandOverTests {
             defer { h.close() }
             let done = try await h.handOver()
             try h.append(text)
-            #expect(await h.checkPark(done, active: [Entry.running(s1)]) == .newMessage)
+            await expectEqual(h.checkPark(done, active: [Entry.running(s1)]), .newMessage)
         }
         let h = try await HandOverHarness()
         defer { h.close() }
         let done = try await h.handOver()
         try FileManager.default.removeItem(atPath: h.transcript)
-        #expect(await h.checkPark(done, active: [Entry.running(s1)]) == .unread)
+        await expectEqual(h.checkPark(done, active: [Entry.running(s1)]), .unread)
     }
 
     @Test func theParkRefusalsHaveTheirTexts() {
@@ -427,13 +482,14 @@ struct HandOverTests {
             ),
             (.prompt, "\(lead) the old one is waiting on a prompt, so Bifrost left it running."),
             (.busy, "\(lead) the old one is busy again, so Bifrost left it running."),
+            (.command, "Handed over. The old session still runs a command."),
             (.newMessage, "\(lead) the old one has a new message, so Bifrost left it running."),
             (
                 .unread,
                 "\(lead) Bifrost couldn't read the old one's transcript, so it left it running."
             ),
         ]
-        for (refusal, text) in texts { #expect(refusal.message == text) }
+        for (refusal, text) in texts { expectEqual(refusal.message, text) }
     }
 
     // A new message from the user during the hand-over fails the wait at once.
@@ -443,15 +499,15 @@ struct HandOverTests {
         let job = try h.start()
         let id = try #require(await h.typedRequest())
         try h.append(HandOverLines.request(id) + HandOverLines.userMessage)
-        #expect(
-            await h.result(of: job)
-                == .failure(.readFailed("a new message came in during the hand-over")))
+        await expectEqual(
+            h.result(of: job),
+            .failure(.readFailed("a new message came in during the hand-over")))
         #expect(h.starts.isEmpty)
         #expect(h.notes.isEmpty)
     }
 
     @Test func afterFiveMinutesNothingStarts() async throws {
-        #expect(HandOver.limit == .seconds(300))
+        expectEqual(HandOver.limit, .seconds(300))
         let h = try await HandOverHarness()
         defer { h.close() }
         let job = try h.start()
@@ -459,9 +515,9 @@ struct HandOverTests {
         try h.append(HandOverLines.request(id))
         await h.limitClock.waitForSleepers(1)
         h.limitClock.advance(by: .seconds(299))
-        #expect(h.limitClock.sleeperCount == 1)
+        expectEqual(h.limitClock.sleeperCount, 1)
         h.limitClock.advance(by: .seconds(1))
-        #expect(await h.result(of: job) == .failure(.timedOut))
+        await expectEqual(h.result(of: job), .failure(.timedOut))
         #expect(h.starts.isEmpty)
         #expect(h.notes.isEmpty)
     }
@@ -477,9 +533,10 @@ struct HandOverTests {
         let result = await h.result(of: job)
         let file = HandOverText.noteFileName("bifrost-test-s", at: at, calendar: localCalendar)
         let path = "\(h.notesFolder)/\(file)"
-        #expect(result == .failure(.startFailed(notePath: path, ActionRefusal.dirMissing.message)))
-        #expect(contents(path) == "n")
-        #expect(h.starts.count == 1)
+        expectEqual(
+            result, .failure(.startFailed(notePath: path, ActionRefusal.dirMissing.message)))
+        expectEqual(contents(path), "n")
+        expectEqual(h.starts.count, 1)
     }
 
     // The NUL characters go before the mask, so a NUL in a token cannot hide the token. The
@@ -495,8 +552,8 @@ struct HandOverTests {
             HandOverLines.request(id) + HandOverLines.reply("Use \(split) for a\0b.")
                 + HandOverLines.turnEnd)
         let done = try await h.result(of: job).get()
-        #expect(contents(done.notePath) == "Use *** for ab.")
-        #expect(h.starts.count == 1)
+        expectEqual(contents(done.notePath), "Use *** for ab.")
+        expectEqual(h.starts.count, 1)
     }
 
     // No rules file, or an empty one: nothing is typed and no note is saved.
@@ -504,7 +561,7 @@ struct HandOverTests {
         for rules in [nil, " \n"] as [String?] {
             let h = try await HandOverHarness(rules: rules)
             defer { h.close() }
-            #expect(await h.result(of: try h.start()) == .failure(.noRules))
+            await expectEqual(h.result(of: try h.start()), .failure(.noRules))
             #expect(h.typed.isEmpty)
             #expect(!FileManager.default.fileExists(atPath: h.notesFolder))
         }
@@ -514,7 +571,7 @@ struct HandOverTests {
         let h = try await HandOverHarness()
         defer { h.close() }
         try FileManager.default.removeItem(atPath: h.transcript)
-        #expect(await h.result(of: try h.start()) == .failure(.noTranscript))
+        await expectEqual(h.result(of: try h.start()), .failure(.noTranscript))
         #expect(h.typed.isEmpty)
     }
 
@@ -548,6 +605,6 @@ struct HandOverTests {
             ),
             (.input(.prompt), InputRefusal.prompt.message),
         ]
-        for (failure, text) in texts { #expect(failure.message == text) }
+        for (failure, text) in texts { expectEqual(failure.message, text) }
     }
 }

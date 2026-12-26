@@ -220,7 +220,7 @@ struct BuildTimingTests {
         defer { try? Data(run.original.utf8).write(to: run.source) }
         let buildLog = run.work.appending(path: "build.log")
         try Data().write(to: buildLog)
-        #expect(try await build(pnpm: run.pnpm, in: run.module, log: buildLog) == 0)
+        try await expectEqual(build(pnpm: run.pnpm, in: run.module, log: buildLog), 0)
         let hub = try await TimingHub(dist: run.dist, work: run.work)
         defer { hub.hub.stopAll() }
         let priority = priorityAndNice(getpid())
@@ -254,9 +254,9 @@ struct BuildTimingTests {
 
         for row in rows {
             let edit = Int(row["edit"] ?? 0)
-            #expect(row["status"] == 0, "edit \(edit)'s build failed")
+            expectEqual(row["status"], 0, "edit \(edit)'s build failed")
             #expect(row["visible"] != nil, "edit \(edit) didn't show within \(run.bound) s")
-            #expect(row["reloads"] == 1, "edit \(edit) reloaded \(row["reloads"] ?? 0) times")
+            expectEqual(row["reloads"], 1, "edit \(edit) reloaded \(row["reloads"] ?? 0) times")
         }
     }
 
@@ -271,7 +271,7 @@ struct BuildTimingTests {
         let dev = try startDev(pnpm: run.pnpm, in: run.module, out: devOut, err: devErr)
         defer { stopDev(dev) }
         #expect(await waitUntil(within: .seconds(60)) { !devLines(devOut).isEmpty })
-        #expect(devLines(devOut).first?["outcome"] as? String == "built")
+        expectEqual(devLines(devOut).first?["outcome"] as? String, "built")
         let hub = try await TimingHub(dist: run.dist, work: run.work)
         defer { hub.hub.stopAll() }
         let priority = priorityAndNice(getpid())
@@ -329,8 +329,8 @@ struct BuildTimingTests {
         for row in rows {
             let edit = Int(row["edit"] ?? 0)
             #expect(row["visible"] != nil, "edit \(edit) didn't show within \(run.bound) s")
-            #expect(row["reloads"] == 1, "edit \(edit) reloaded \(row["reloads"] ?? 0) times")
-            #expect(row["builds"] == 1, "edit \(edit) built \(row["builds"] ?? 0) times")
+            expectEqual(row["reloads"], 1, "edit \(edit) reloaded \(row["reloads"] ?? 0) times")
+            expectEqual(row["builds"], 1, "edit \(edit) built \(row["builds"] ?? 0) times")
         }
     }
 }
@@ -413,7 +413,7 @@ private final class TimingHub {
         self.hub = hub
         hub.setDeveloperMode(true)
 
-        let load = Task { await hub.load(folder: dist) }
+        let load = Task { await hub.dev.load(folder: dist) }
         #expect(await waitUntil(within: .seconds(30)) { core.desk.current != nil })
         if let item = core.desk.current { core.desk.answer(true, item: item.id) }
         #expect(await load.value == nil)
@@ -421,7 +421,7 @@ private final class TimingHub {
             with: Data(contentsOf: dist.appending(path: "bifrost-module.json")))
         id = try #require((manifest as? [String: Any])?["id"] as? String)
         try #require(hub.entry(id) != nil)
-        hub.setSampleData(true, for: id)
+        hub.dev.setSampleData(true, for: id)
         let panel = PanelID.module(id: id, panel: "main")
         hub.panelOpened(panel)
         hub.panelShown(panel, true)

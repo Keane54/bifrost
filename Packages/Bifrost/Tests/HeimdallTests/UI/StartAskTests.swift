@@ -112,13 +112,14 @@ struct StartAskTests {
             })
         let ask = try #require(shown(core))
         #expect(ask.approval.kind == .newPermissions && ask.approval.new == [.readUsage])
-        #expect(ApprovalView.rows(ask.approval).map(\.title) == [ModulePermission.readUsage.title])
-        #expect(core.desk.held == 1)
-        #expect(core.record("demo").grants.allowed == [.notify])
+        expectEqual(
+            ApprovalView.rows(ask.approval).map(\.title), [ModulePermission.readUsage.title])
+        expectEqual(core.desk.held, 1)
+        expectEqual(core.record("demo").grants.allowed, [.notify])
 
         core.desk.answer(true, item: ask.id)
         #expect(await waitUntil { rig.pids.count == 2 })
-        #expect(core.record("demo").grants.allowed == [.notify, .readUsage])
+        expectEqual(core.record("demo").grants.allowed, [.notify, .readUsage])
         #expect(core.desk.current == nil)
         await quit(hub)
         let next = try await launch(rig)
@@ -138,7 +139,7 @@ struct StartAskTests {
         #expect(await waitUntil { shown(core) != nil && rig.pids.count == 1 })
         core.desk.answer(false, item: try #require(shown(core)).id)
         #expect(await waitUntil { core.record("demo").grants.removed == [.readUsage] })
-        #expect(core.record("demo").grants.allowed == [.notify])
+        expectEqual(core.record("demo").grants.allowed, [.notify])
         await quit(hub)
         #expect(try saved(#"{"allowed":["notify"],"removed":["read-usage"]}"#, in: rig))
 
@@ -149,7 +150,7 @@ struct StartAskTests {
         #expect(await waitUntil { shown(next.core)?.approval.kind == .switchedOn })
         next.core.desk.answer(true, item: try #require(shown(next.core)).id)
         await ended(turningOn)
-        #expect(next.core.record("demo").grants.allowed == [.notify, .readUsage])
+        expectEqual(next.core.record("demo").grants.allowed, [.notify, .readUsage])
         await quit(next.hub)
     }
 
@@ -175,7 +176,8 @@ struct StartAskTests {
         try rename("read-usage", to: laterPermission, in: rig)
         let older = try await launch(rig)
         #expect(await waitUntil { refusals() == 2 })
-        #expect(older.hub.entry("demo")?.manifest.unknownPermissions.map(\.id) == [laterPermission])
+        expectEqual(
+            older.hub.entry("demo")?.manifest.unknownPermissions.map(\.id), [laterPermission])
         #expect(older.core.desk.current == nil)
         #expect(older.core.record("demo").grants.removed.isEmpty)
         await ended(older.core.setPermission(.notify, on: false, module: "demo"))
@@ -187,7 +189,7 @@ struct StartAskTests {
         let next = try await launch(rig)
         #expect(await waitUntil { refusals() == 3 })
         #expect(next.core.desk.current == nil)
-        #expect(next.core.record("demo").grants.removed == [.notify, .readUsage])
+        expectEqual(next.core.record("demo").grants.removed, [.notify, .readUsage])
         #expect(rig.pids.count == 3 && rig.links.seen.values.filter { $0 == "usage" }.isEmpty)
         await quit(next.hub)
     }
@@ -253,7 +255,7 @@ struct StartAskTests {
             ? ("demo", "other") : ("other", "demo")
         core.desk.panelClosed()
         #expect(await waitUntil { core.record(seen).grants.removed == [.readUsage] })
-        #expect(core.record(unseen).grants == ModuleGrants())
+        expectEqual(core.record(unseen).grants, ModuleGrants())
         hub.restart(unseen)
         #expect(await waitUntil { shown(core)?.approval.module == unseen })
         await quit(hub)
@@ -280,11 +282,11 @@ struct StartAskTests {
         #expect(await waitUntil { shown(core) != nil && rig.pids.count == 1 })
         let ask = try #require(shown(core))
         #expect(ask.approval.kind == .askAgain && ask.approval.new == [.notify, .jobs])
-        #expect(
-            ApprovalView.rows(ask.approval).map(\.title)
-                == [ModulePermission.notify, .jobs].map(\.title))
+        expectEqual(
+            ApprovalView.rows(ask.approval).map(\.title),
+            [ModulePermission.notify, .jobs].map(\.title))
         #expect(core.record("demo").grants.allowed.isEmpty)
-        #expect(core.record("demo").grants.removed == [.readUsage])
+        expectEqual(core.record("demo").grants.removed, [.readUsage])
         let module = try #require(hub.entry("demo"))
         for permission in ModulePermission.allCases {
             #expect(await !core.has(permission, in: module), "\(permission)")
@@ -292,14 +294,14 @@ struct StartAskTests {
 
         core.desk.answer(true, item: ask.id)
         #expect(await waitUntil { rig.pids.count == 2 })
-        #expect(core.record("demo").grants.allowed == [.notify, .jobs])
-        #expect(core.record("demo").grants.removed == [.readUsage])
-        #expect(core.record("demo").dailyCap == 5)
+        expectEqual(core.record("demo").grants.allowed, [.notify, .jobs])
+        expectEqual(core.record("demo").grants.removed, [.readUsage])
+        expectEqual(core.record("demo").dailyCap, 5)
         await quit(hub)
-        #expect(try GrantStamps(support: support).read() == ["demo"])
+        try expectEqual(GrantStamps(support: support).read(), ["demo"])
         let next = try await launch(rig)
         #expect(await waitUntil { rig.pids.count == 3 })
-        #expect(next.core.record("demo").grants.allowed == [.notify, .jobs])
+        expectEqual(next.core.record("demo").grants.allowed, [.notify, .jobs])
         #expect(next.core.desk.current == nil)
         await quit(next.hub)
     }
@@ -310,7 +312,7 @@ struct StartAskTests {
         defer { rig.remove() }
         let (hub, core) = try await launch(rig)
         #expect(await waitUntil { shown(core)?.approval.kind == .askAgain })
-        #expect(shown(core)?.approval.new == [.notify])
+        expectEqual(shown(core)?.approval.new, [.notify])
         await quit(hub)
     }
 
@@ -323,7 +325,7 @@ struct StartAskTests {
         defer { rig.remove() }
         let (hub, core) = try await launch(rig)
         #expect(await waitUntil { shown(core)?.approval.new == [.readUsage] })
-        #expect(shown(core)?.approval.kind == .newPermissions)
+        expectEqual(shown(core)?.approval.kind, .newPermissions)
         await quit(hub)
     }
 
@@ -345,7 +347,7 @@ struct StartAskTests {
         await core.waitForWrites()
         hub.panelOpened(demoPanel)
         #expect(await waitUntil { shown(core)?.approval.new == [.notify] })
-        #expect(shown(core)?.approval.kind == .askAgain)
+        expectEqual(shown(core)?.approval.kind, .askAgain)
         await quit(hub)
     }
 
@@ -357,7 +359,7 @@ struct StartAskTests {
         let (hub, core) = try await launch(rig)
         #expect(await waitUntil { shown(core) != nil })
         await ended(core.setPermission(.readUsage, on: true, module: "demo"))
-        #expect(core.desk.held == 1)
+        expectEqual(core.desk.held, 1)
         #expect(core.record("demo").grants.allowed.isEmpty)
         await quit(hub)
     }
@@ -379,28 +381,28 @@ struct StartAskTests {
         defer { hub.stopAll() }
         await hub.waitForOpen()
         let core = try #require(hub.core)
-        hub.setSampleData(true, for: "ideas")
+        hub.dev.setSampleData(true, for: "ideas")
         try Data(#"{"version":1}"#.utf8).write(to: folder.appending(path: SampleData.fileName))
         hub.panelOpened(PanelID.module(id: "ideas", panel: "main"))
         #expect(await waitUntil { rig.pids.count == 1 })
         #expect(core.desk.current == nil)
-        hub.setSampleData(false, for: "ideas")
+        hub.dev.setSampleData(false, for: "ideas")
         #expect(await waitUntil { shown(core)?.approval.kind == .askAgain })
 
         hub.setDeveloperMode(false)
         #expect(await waitUntil { core.desk.current == nil })
-        #expect(core.record("ideas").grants == ModuleGrants())
+        expectEqual(core.record("ideas").grants, ModuleGrants())
         hub.setDeveloperMode(true)
         hub.panelOpened(PanelID.module(id: "ideas", panel: "main"))
         #expect(await waitUntil { shown(core)?.approval.kind == .askAgain })
 
         try rig.writeManifest(id: "ideas", asks: [.notify, .readUsage], in: folder)
-        let reload = Task { await hub.reload("ideas") }
+        let reload = Task { await hub.dev.reload("ideas") }
         #expect(await waitUntil { shown(core)?.approval.kind == .reload })
-        #expect(core.desk.held == 1)
+        expectEqual(core.desk.held, 1)
         core.desk.answer(true, item: try #require(shown(core)).id)
         #expect(await ended(reload) == nil)
-        #expect(core.record("ideas").grants.allowed == [.notify, .readUsage])
+        expectEqual(core.record("ideas").grants.allowed, [.notify, .readUsage])
         #expect(core.desk.current == nil)
     }
 
@@ -419,13 +421,13 @@ struct StartAskTests {
         defer { hub.stopAll() }
         await hub.waitForOpen()
         let core = try #require(hub.core)
-        let reload = Task { await hub.reload("ideas") }
+        let reload = Task { await hub.dev.reload("ideas") }
         #expect(await waitUntil { shown(core)?.approval.kind == .reload })
         hub.panelOpened(PanelID.module(id: "ideas", panel: "main"))
         #expect(await waitUntil { core.desk.held == 2 })
         core.desk.answer(true, item: try #require(shown(core)).id)
         #expect(await ended(reload) == nil)
         #expect(core.desk.current == nil && core.desk.held == 0)
-        #expect(core.record("ideas").grants.allowed == [.notify])
+        expectEqual(core.record("ideas").grants.allowed, [.notify])
     }
 }

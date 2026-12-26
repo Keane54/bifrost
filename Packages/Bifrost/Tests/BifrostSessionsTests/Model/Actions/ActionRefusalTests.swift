@@ -1,5 +1,6 @@
 // The refusals of the session actions (docs/behaviour/actions.md, "Refusals"): each refusal has
 // one friendly text, with no code in it.
+import BifrostFoundation
 import BifrostTestSupport
 import Testing
 
@@ -34,6 +35,9 @@ private func expectedText(_ refusal: ActionRefusal) -> String {
     case .homeFolder:
         "Claude Code only trusts your home folder for one session at a time. Choose a project "
             + "folder instead."
+    case .homeTakeControl:
+        "Claude Code can't resume a session in your home folder, so Bifrost left this one in its "
+            + "terminal."
     case .trustOpen:
         "Bifrost is already asking if you trust a folder. Answer that first, then try again."
     case .claudeReported(let text): "Claude Code reported a problem: \(text)"
@@ -44,8 +48,8 @@ private func expectedText(_ refusal: ActionRefusal) -> String {
         "Bifrost can't find Claude Code. Check that the claude command works in a terminal."
     case .startGaveNoId: "Claude Code didn't give the new session an ID. Try again in a moment."
     case .notStarted(let shortId):
-        "The session \(shortId) did not start in 30 seconds. Run claude logs \(shortId) to see "
-            + "the cause."
+        "The session isn't up after 30 seconds, but may still start. Run claude logs \(shortId) "
+            + "to see why."
     case .notResumed: "The session did not start again in 30 seconds."
     case .notEnded:
         "The session process did not end in 5 seconds. Bifrost did not start a copy of the "
@@ -58,14 +62,16 @@ private func expectedText(_ refusal: ActionRefusal) -> String {
     case .creating: "A new session is already starting. Please wait."
     case .resumeAllRuns: "Resume all is already running."
     case .cancelled: "Bifrost stopped this action before it finished."
-    case .external: "This session runs in another terminal, so Bifrost can only show its status."
+    case .external: "Runs in another terminal, only the status is available."
     case .parked: "This session is parked. Resume it first."
     case .onlyExternal: "This only works for a session that runs in another terminal."
     case .onlyRunning: "This only works for a Bifrost session that is running."
     case .notParked: "This session isn't parked, so there's nothing to resume."
+    case .runsElsewhere: "This session is already running."
     case .prResume:
         "A review session can't be resumed. Click Review in the Reviews panel to start a new one."
     case .working: "This session is working right now. Try again when it has finished."
+    case .commandRuns: "Taking control would stop a running command."
     case .openPrompt: "This session is waiting on a prompt. Answer it in the chat window first."
     case .notIdle: "Take control only works while the session is idle or has just finished."
     case .noShortId: "Waiting for the session ID."
@@ -126,12 +132,13 @@ private let samples: [ActionRefusal] = [
     .noFolder, .noName, .nameTooLong, .nameLines, .nameHidden, .nameFlag, .promptTooLong,
     .promptFlag, .promptIsCommand, .dirMissing, .noGit, .badSessionId, .badPid,
     .notClaudeProcess(pid: 4242), .signalFailed, .noResumeId, .trust(dir: "/p"),
-    .homeFolder, .trustOpen,
+    .homeFolder, .homeTakeControl, .trustOpen,
     .claudeReported("bad"), .claudeExited(code: 2), .claudeFailed, .claudeNotFound,
     .startGaveNoId, .notStarted(shortId: "abcd1234"), .notResumed, .notEnded,
     .resumeFailed(shortId: nil), .resumeFailed(shortId: "abcd1234"), .unknownSession, .locked,
     .creating, .resumeAllRuns, .cancelled, .external, .parked, .onlyExternal, .onlyRunning,
-    .notParked, .prResume, .working, .openPrompt, .notIdle, .noShortId, .noPid, .processChanged,
+    .notParked, .runsElsewhere, .prResume, .working, .commandRuns, .openPrompt, .notIdle,
+    .noShortId, .noPid, .processChanged,
     .unconfirmed(nil), .unconfirmed(.commandFailed(detail: "/p: boom")), .unconfirmed(.emptyOutput),
     .unconfirmed(.noArray), .unconfirmed(.notAnArray), .unconfirmed(.badJSON(detail: "/p")),
     .unconfirmed(.claudeNotFound), .noMessages,
@@ -144,7 +151,8 @@ private let samples: [ActionRefusal] = [
 
 // Each case of InputRefusal.
 private let inputRefusals: [InputRefusal] = [
-    .empty, .tooLong, .slashLines, .noName, .nameTooLong, .prompt, .notOwned, .noPid, .noSize,
+    .empty, .tooLong, .slashLines, .noName, .nameTooLong, .prompt, .unsent, .notOwned, .noPid,
+    .noSize,
     .notReady, .endedBeforeReady, .agentView, .chatGone, .attachGone, .oldAttach, .halfSent,
     .cancelled,
 ]
@@ -153,7 +161,7 @@ private let inputRefusals: [InputRefusal] = [
 struct ActionRefusalTests {
     @Test(arguments: samples)
     func eachRefusalHasAFriendlyText(refusal: ActionRefusal) {
-        #expect(refusal.message == expectedText(refusal))
+        expectEqual(refusal.message, expectedText(refusal))
     }
 
     // The log gives the reason of a refusal in public as one fixed word: the name of its case.
@@ -165,11 +173,12 @@ struct ActionRefusalTests {
     }
 
     @Test func theLogReasonOfACaseWithDataIsOnlyItsName() {
-        #expect(SystemSessionsLog.reason(.claudeReported("no such job in /p")) == "claudeReported")
-        #expect(SystemSessionsLog.reason(.folderMissing("/Users/x/p")) == "folderMissing")
-        #expect(SystemSessionsLog.reason(.notClaudeProcess(pid: 4242)) == "notClaudeProcess")
-        #expect(SystemSessionsLog.reason(.input(.prompt)) == "input")
-        #expect(SystemSessionsLog.reason(.locked) == "locked")
+        expectEqual(
+            SystemSessionsLog.reason(.claudeReported("no such job in /p")), "claudeReported")
+        expectEqual(SystemSessionsLog.reason(.folderMissing("/Users/x/p")), "folderMissing")
+        expectEqual(SystemSessionsLog.reason(.notClaudeProcess(pid: 4242)), "notClaudeProcess")
+        expectEqual(SystemSessionsLog.reason(.input(.prompt)), "input")
+        expectEqual(SystemSessionsLog.reason(.locked), "locked")
     }
 
     // The error line wraps to more lines, so a text can have two sentences.
@@ -195,24 +204,25 @@ struct ActionRefusalTests {
             (.terminalUnknown, ActionReasons.terminalUnknown),
             (.input(.prompt), ActionReasons.redBox),
         ]
-        for (refusal, reason) in pairs { #expect(refusal.message == reason) }
+        for (refusal, reason) in pairs { expectEqual(refusal.message, reason) }
     }
 
     // A bidi control in a path could reverse the rest of the text, so the path of a text loses
     // the hidden characters of a name.
     @Test func aPathInATextHasNoHiddenCharacters() {
         let path = "/p/\u{202E}gpj\u{061C}.\u{200B}exe\u{2066}"
-        #expect(ActionRefusal.folderMissing(path).message == "The folder /p/gpj.exe doesn't exist.")
-        #expect(ActionRefusal.trust(dir: path).message == ClaudeOutput.trustMessage("/p/gpj.exe"))
+        expectEqual(
+            ActionRefusal.folderMissing(path).message, "The folder /p/gpj.exe doesn't exist.")
+        expectEqual(ActionRefusal.trust(dir: path).message, ClaudeOutput.trustMessage("/p/gpj.exe"))
         #expect(ActionRefusal.folderMissing(path) != .folderMissing("/p/gpj.exe"))
-        #expect(
-            ActionRefusal.openFailed("The file \(path) couldn't be opened.").message
-                == "The file /p/gpj.exe couldn't be opened.")
+        expectEqual(
+            ActionRefusal.openFailed("The file \(path) couldn't be opened.").message,
+            "The file /p/gpj.exe couldn't be opened.")
     }
 
     @Test(arguments: inputRefusals)
     func aRefusalOfTheSessionInputKeepsItsText(refusal: InputRefusal) {
-        #expect(ActionRefusal.of(refusal) == .input(refusal))
-        #expect(ActionRefusal.of(refusal).message == refusal.message)
+        expectEqual(ActionRefusal.of(refusal), .input(refusal))
+        expectEqual(ActionRefusal.of(refusal).message, refusal.message)
     }
 }

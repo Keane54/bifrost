@@ -76,7 +76,7 @@ struct OutsideReviewsTests {
             outside = OutsideReviews(
                 git: repo.git, files: store.files, seen: seen,
                 read: { [github] _, viewer in
-                    #expect(viewer == "viewer-a")
+                    expectEqual(viewer, "viewer-a")
                     return github.read()
                 })
         }
@@ -170,15 +170,15 @@ struct OutsideReviewsTests {
         let version = ReviewedVersion(
             commit: s.head, base: between.isBaseKnown ? base : nil,
             at: Rows.at(between == .reviewedBefore ? 5 : 15))
-        #expect(saved.lastReview == version)
-        #expect(saved.reviewed == (between.isBaseKnown ? .known(version) : .unknown))
-        #expect(await s.refs().hasPrefix(s.head.hex) == between.isBaseKnown)
+        expectEqual(saved.lastReview, version)
+        expectEqual(saved.reviewed, (between.isBaseKnown ? .known(version) : .unknown))
+        await expectEqual(s.refs().hasPrefix(s.head.hex), between.isBaseKnown)
         // It's nothing you typed, so the file still goes once the pull request has been gone for
         // long, and it's the same after a restart.
         #expect(saved.isSpent && !saved.isEmpty)
         await s.store.files.close().value
         let read = try Data(contentsOf: s.repo.git.layout.reviewFile(s.key))
-        #expect(SavedReview.read(read) == .review(saved))
+        expectEqual(SavedReview.read(read), .review(saved))
     }
 
     // You review a timeout of 10 in Bifrost. While it's closed the author makes it 30 and you
@@ -207,7 +207,7 @@ struct OutsideReviewsTests {
         let shown = try await s.repo.reader.compare(
             try s.repo.pr(third, s.main), .sinceReview, saved: s.store.files[s.key])
         #expect(shown.scope == .all && shown.says == .couldntCompare)
-        #expect(shown.files.map(\.path) == ["b.txt", "timeout.txt"])
+        expectEqual(shown.files.map(\.path), ["b.txt", "timeout.txt"])
     }
 
     // You review a commit, the target changes, and you review the same commit again on GitHub. The
@@ -230,10 +230,10 @@ struct OutsideReviewsTests {
         await s.poll(20, try s.target(tip), s.head, at: 15)
         let saved = s.store.files[s.key]
         let base = isBaseKnown ? ReviewedBase(branch: "main", mergeBases: [s.first]) : nil
-        #expect(saved.lastReview == ReviewedVersion(commit: s.head, base: base, at: Rows.at(15)))
+        expectEqual(saved.lastReview, ReviewedVersion(commit: s.head, base: base, at: Rows.at(15)))
         let shown = try await s.repo.reader.compare(
             try s.repo.pr(s.head, tip), .sinceReview, saved: saved)
-        #expect(shown.says == (isBaseKnown ? .noChanges : .couldntCompare))
+        expectEqual(shown.says, (isBaseKnown ? .noChanges : .couldntCompare))
     }
 
     // The review Bifrost sent shows in the poll too, at the time GitHub gave it, and it isn't read
@@ -244,7 +244,7 @@ struct OutsideReviewsTests {
         func saved() -> SavedReview { s.store.files[s.key] }
         let base = ReviewedBase(branch: "main", mergeBases: [s.root])
         s.send(s.first, at: 11, nil)
-        #expect(saved().reviewed == .unknown)
+        expectEqual(saved().reviewed, .unknown)
         s.send(s.first, at: 12, base)
         let mine = ReviewedVersion(commit: s.first, base: base, at: Rows.at(13))
         s.store.files.type(s.key) { $0.lastReview = mine }
@@ -255,13 +255,13 @@ struct OutsideReviewsTests {
         s.write(s.head, at: 25)
         await s.poll(30, target, s.head, at: 25)
         let next = ReviewedVersion(commit: s.head, base: base, at: Rows.at(25))
-        #expect(saved().reviewed == .known(next))
+        expectEqual(saved().reviewed, .known(next))
         // Known now, so it isn't read again, and one that's older changes nothing.
         await s.poll(35, target, s.head, at: 25)
         await s.poll(40, target, s.first, at: 22)
         #expect(saved().reviewed == .known(next) && s.github.reads == 1)
         s.send(s.first, at: 26, nil)
-        #expect(saved().reviewed == .unknown)
+        expectEqual(saved().reviewed, .unknown)
     }
 
     // A review of a run is sent, and GitHub's time goes with it. That's how a second review of the
@@ -287,21 +287,49 @@ struct OutsideReviewsTests {
         let mine = ReviewedVersion(commit: commit, base: base, at: Rows.at(3))
         // A poll can have brought it before the read that confirmed it, without its base.
         for last in [nil, ReviewedVersion(commit: commit, base: nil, at: Rows.at(3))] {
-            #expect(sent(last).reviewed == .known(mine))
+            expectEqual(sent(last).reviewed, .known(mine))
         }
         let later = ReviewedVersion(commit: commit, base: nil, at: Rows.at(4))
         #expect(sent(later).lastReview == later && sent(later).reviewed == .unknown)
     }
 
-    // Bifrost doesn't clone a repository for this.
-    @Test(.tags(.realProcess)) func withNoCloneNothingIsSaved() async throws {
+    // Bifrost doesn't clone a repository for this. The review waits for a clone with the target it
+    // had, however many polls that takes, and it's only read once.
+    @Test(.tags(.realProcess)) func withNoCloneTheBaseWaits() async throws {
         let s = try await Setup(clone: false)
         defer { s.repo.folder.remove() }
         await s.poll(10, try s.target(s.main))
         s.write(s.head, at: 15)
-        await s.poll(20, try s.target(s.main), s.head, at: 15)
-        let version = ReviewedVersion(commit: s.head, base: nil, at: Rows.at(15))
-        #expect(s.store.files[s.key].lastReview == version)
+        for second in [20.0, 30, 40, 50, 60] {
+            await s.poll(second, try s.target(s.main), s.head, at: 15)
+        }
+        var version = ReviewedVersion(commit: s.head, base: nil, at: Rows.at(15))
+        expectEqual(s.store.files[s.key].lastReview, version)
+        try await s.repo.fetch()
+        for second in [70.0, 80] { await s.poll(second, try s.target(s.main), s.head, at: 15) }
+        version.base = ReviewedBase(branch: "main", mergeBases: [s.root])
+        expectEqual(s.store.files[s.key].lastReview, version)
+        expectEqual(s.github.reads, 1)
+    }
+
+    // You answer a lot after your review, so one read only has replies. Nothing's behind them that
+    // hasn't been looked at, so your review still counts.
+    @Test(.tags(.realProcess)) func manyRepliesDontHideYourReview() async throws {
+        let s = try await Setup()
+        defer { s.repo.folder.remove() }
+        let target = try s.target(s.main)
+        await s.poll(10, target)
+        s.write(s.first, at: 15)
+        await s.poll(20, target, s.first, at: 15)
+        let mine = s.store.files[s.key].reviewed
+        #expect(mine != .none && mine != .unknown)
+        let most = DraftQueries.ownReviewsLimit
+        func at(_ part: Int, _ reply: Int) -> Double { Double(part * 1000 + reply) }
+        for part in 1...3 {
+            for reply in 1...(most / 2) { s.write(s.head, at: at(part, reply), reply: true) }
+            await s.poll(at(part, most), target, s.head, at: at(part, most / 2))
+            expectEqual(s.store.files[s.key].reviewed, mine)
+        }
     }
 
     // You review, the author pushes and you reply, for which GitHub makes a review of the new
@@ -320,12 +348,12 @@ struct OutsideReviewsTests {
         #expect(saved.lastReview?.commit == s.first && saved.lastReview?.at == Rows.at(15))
         let since = try await s.repo.reader.compare(
             try s.repo.pr(s.head, s.main), .sinceReview, saved: saved)
-        #expect(since.says == .since)
+        expectEqual(since.says, .since)
         #expect(since.files.map(\.path) == ["b.txt"] && since.files[0].state == .changed)
         let diff = try await s.repo.reader.diff(since.files[0], in: since)
-        #expect(diff.asPatch == "@@\n b\n+b\n")
+        expectEqual(diff.asPatch, "@@\n b\n+b\n")
         // It asks once for each new one, and never again for a reply.
-        #expect(s.github.reads == (polledBetween ? 2 : 1))
+        expectEqual(s.github.reads, (polledBetween ? 2 : 1))
     }
 
     // "Add single comment" on GitHub is a review of the newest commit as well, and it says nothing
@@ -351,16 +379,16 @@ struct OutsideReviewsTests {
         var submission = Submission(
             SentReview(.comment, run: "run", findings: [], body: "", comments: []),
             account: "viewer-a", commit: s.head, before: [], at: Rows.at(34))
-        submission.answered("PRR_35.0")
+        submission.operations[0].githubID = "PRR_35.0"
         let sent = submission
         s.store.files.type(s.key) { $0.submission = sent }
         s.write(s.head, at: 35, comments: one)
         await s.poll(40, target, s.head, at: 35)
-        #expect(saved().lastReview?.at == Rows.at(35))
+        expectEqual(saved().lastReview?.at, Rows.at(35))
 
         s.write(s.head, at: 45, body: "Fine.", comments: one)
         await s.poll(50, target, s.head, at: 45)
-        #expect(saved().lastReview?.at == Rows.at(45))
+        expectEqual(saved().lastReview?.at, Rows.at(45))
         #expect(!ReviewAnswer.isRemark(.approved, "", comments: 1))
         #expect(!ReviewAnswer.isRemark(.commented, "", comments: 2))
         #expect(ReviewAnswer.isRemark(.commented, " \n", comments: 1))
@@ -451,7 +479,7 @@ struct OutsideReviewsTests {
         let whole = s.github.all
         s.github.all = nil
         await s.poll(30, target, s.head, at: 25)
-        #expect(saved().reviewed == .unknown)
+        expectEqual(saved().reviewed, .unknown)
         s.github.all = whole
         await s.poll(40, target, s.head, at: 25)
         #expect(saved().reviewed == first && saved().unreadReview == nil)
@@ -468,9 +496,10 @@ struct OutsideReviewsTests {
         #expect(saved().lastReview?.base != nil)
 
         // As many replies as one read has: a review can be behind them.
-        for at in 71...90 { s.write(s.head, at: Double(at), reply: true) }
-        await s.poll(100, target, s.head, at: 90)
-        #expect(saved().reviewed == .unknown)
+        let last = 70 + DraftQueries.ownReviewsLimit
+        for at in 71...last { s.write(s.head, at: Double(at), reply: true) }
+        await s.poll(Double(last + 10), target, s.head, at: Double(last))
+        expectEqual(saved().reviewed, .unknown)
     }
 
     // One test says what a reply is, for this and for the agent's round.
@@ -501,10 +530,10 @@ struct OutsideReviewsTests {
         saved.unreadReview = Rows.at(2)
         var fields = try #require(saved.json(pr).object)
         let whole = SavedReview.read(try JSONEncoder().encode(JSONValue.object(fields)))
-        #expect(whole == .review(saved))
+        expectEqual(whole, .review(saved))
         fields["unreadReview"] = nil
         fields["lastReview"] = .object(["commit": "abc"])
         let read = SavedReview.read(try JSONEncoder().encode(JSONValue.object(fields)))
-        #expect(read == .review(SavedReview()))
+        expectEqual(read, .review(SavedReview()))
     }
 }

@@ -17,21 +17,21 @@ struct TooltipTests {
         let controller = TooltipController()
         let tip = controller.makeTip("Restore Settings\nCmd+1")
         let layer = try #require(tip.layer)
-        #expect(layer.backgroundColor == ThemeTokens.title.cgColor)
-        #expect(layer.borderColor == ThemeTokens.panelEdge.cgColor)
-        #expect(layer.borderWidth == 1)
-        #expect(layer.cornerRadius == 0)
+        expectEqual(layer.backgroundColor, ThemeTokens.title.cgColor)
+        expectEqual(layer.borderColor, ThemeTokens.panelEdge.cgColor)
+        expectEqual(layer.borderWidth, 1)
+        expectEqual(layer.cornerRadius, 0)
         let label = try #require(tip.subviews.first as? NSTextField)
-        #expect(label.stringValue == "Restore Settings\nCmd+1")
-        #expect(label.textColor == ThemeTokens.text.nsColor)
-        #expect(label.font?.fontName == "GeistMono-Regular")
-        #expect(label.font?.pointSize == 12)
-        #expect(label.frame.minX == 9)
-        #expect(label.frame.minY == 5)
-        #expect(tip.frame.width == label.frame.width + 18)
-        #expect(tip.frame.height == label.frame.height + 10)
+        expectEqual(label.stringValue, "Restore Settings\nCmd+1")
+        expectEqual(label.textColor, ThemeTokens.text.nsColor)
+        expectEqual(label.font?.fontName, "GeistMono-Regular")
+        expectEqual(label.font?.pointSize, 12)
+        expectEqual(label.frame.minX, 9)
+        expectEqual(label.frame.minY, 5)
+        expectEqual(tip.frame.width, label.frame.width + 18)
+        expectEqual(tip.frame.height, label.frame.height + 10)
         // Two lines of 16.
-        #expect(label.frame.height == 32)
+        expectEqual(label.frame.height, 32)
     }
 
     @Test func theTipScalesWithTheInterfaceScale() throws {
@@ -40,10 +40,10 @@ struct TooltipTests {
         controller.metrics = CanvasMetrics(interfaceScale: 150)
         let tip = controller.makeTip("Minimise")
         let label = try #require(tip.subviews.first as? NSTextField)
-        #expect(label.font?.pointSize == 18)
-        #expect(label.frame.minX == 13.5)
-        #expect(label.frame.minY == 7.5)
-        #expect(tip.layer?.borderWidth == 1.5)
+        expectEqual(label.font?.pointSize, 18)
+        expectEqual(label.frame.minX, 13.5)
+        expectEqual(label.frame.minY, 7.5)
+        expectEqual(tip.layer?.borderWidth, 1.5)
     }
 
     // white-space: pre-line wraps a long line at the edge of the window.
@@ -56,10 +56,10 @@ struct TooltipTests {
         let label = try #require(narrow.subviews.first as? NSTextField)
         #expect(wide.frame.width > 200)
         // One line of 16, the padding of 4 and the border of 1 at each side.
-        #expect(wide.frame.height == 26)
+        expectEqual(wide.frame.height, 26)
         #expect(narrow.frame.width <= 200)
         #expect(label.frame.height >= 32)
-        #expect(label.frame.height.truncatingRemainder(dividingBy: 16) == 0)
+        expectEqual(label.frame.height.truncatingRemainder(dividingBy: 16), 0)
     }
 
     // The monitor of the presses and the Esc key stays while a tooltip waits or shows, also the
@@ -122,7 +122,7 @@ struct TooltipTests {
         await waitUntil { clock.sleeperCount == 1 }
         for _ in 0..<5 {
             owner.mouseMoved(with: moved)
-            #expect(clock.sleeperCount == 1)
+            expectEqual(clock.sleeperCount, 1)
         }
         controller.detach(from: view)
         await waitUntil { clock.sleeperCount == 0 }
@@ -136,23 +136,23 @@ struct TooltipTests {
         let anchor = CGRect(x: 300, y: 400, width: 144, height: 20)
         let right = TooltipController.screenFrame(
             tip: tip, anchor: anchor, side: .right, screen: screen, scale: 1)
-        #expect(right.minX == anchor.maxX + 6)
-        #expect(right.midY == anchor.midY)
+        expectEqual(right.minX, anchor.maxX + 6)
+        expectEqual(right.midY, anchor.midY)
         let edge = CGRect(x: 850, y: 400, width: 144, height: 20)
         let flipped = TooltipController.screenFrame(
             tip: tip, anchor: edge, side: .right, screen: screen, scale: 1)
-        #expect(flipped.maxX == edge.minX - 6)
+        expectEqual(flipped.maxX, edge.minX - 6)
         let low = CGRect(x: 300, y: 0, width: 144, height: 10)
         let raised = TooltipController.screenFrame(
             tip: tip, anchor: low, side: .right, screen: screen, scale: 1)
-        #expect(raised.minY == screen.minY + 5)
+        expectEqual(raised.minY, screen.minY + 5)
         // A view keeps its area until a new attach.
         let controller = TooltipController()
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 20, height: 20))
         controller.attach("Later.", to: view, side: .right, area: .screen)
-        #expect(controller.area(of: view) == .screen)
+        expectEqual(controller.area(of: view), .screen)
         controller.attach("Later.", to: view, side: .right)
-        #expect(controller.area(of: view) == .window)
+        expectEqual(controller.area(of: view), .window)
     }
 
     @Test func attachAddsOneTrackingAreaAndDetachRemovesIt() {
@@ -160,8 +160,8 @@ struct TooltipTests {
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 20, height: 20))
         controller.attach("Close", to: view, side: .top)
         controller.attach("Close panel", to: view, side: .right)
-        #expect(view.trackingAreas.count == 1)
-        #expect(controller.text(of: view) == "Close panel")
+        expectEqual(view.trackingAreas.count, 1)
+        expectEqual(controller.text(of: view), "Close panel")
         controller.detach(from: view)
         #expect(view.trackingAreas.isEmpty)
         #expect(controller.text(of: view) == nil)

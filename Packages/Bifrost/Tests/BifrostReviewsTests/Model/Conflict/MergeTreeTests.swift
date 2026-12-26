@@ -14,7 +14,7 @@ struct MergeTreeTests {
     @Test func aMergeWithConflictsListsEachPathOnce() {
         let output = MergeTreeOutput.parse(
             "\(tree)\0src/b.swift\0a b.txt\0src/b.swift\0", exit: 1)
-        #expect(output == MergeTreeOutput(tree: tree, conflicted: ["a b.txt", "src/b.swift"]))
+        expectEqual(output, MergeTreeOutput(tree: tree, conflicted: ["a b.txt", "src/b.swift"]))
         // A merge with conflicts must name a file.
         #expect(MergeTreeOutput.parse("\(tree)\0", exit: 1) == nil)
     }
@@ -22,8 +22,8 @@ struct MergeTreeTests {
     // Exit code 0: a clean merge has only the tree.
     @Test func aCleanMergeHasOnlyTheTree() {
         let clean = MergeTreeOutput(tree: tree, conflicted: [])
-        #expect(MergeTreeOutput.parse("\(tree)\0", exit: 0) == clean)
-        #expect(MergeTreeOutput.parse(tree, exit: 0) == clean)
+        expectEqual(MergeTreeOutput.parse("\(tree)\0", exit: 0), clean)
+        expectEqual(MergeTreeOutput.parse(tree, exit: 0), clean)
         #expect(MergeTreeOutput.parse("\(tree)\0a.txt\0", exit: 0) == nil)
     }
 

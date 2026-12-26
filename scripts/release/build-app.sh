@@ -29,9 +29,11 @@
 # A runner cannot answer, so in CI (GitHub sets CI=true) the build skips that check, as
 # scripts/check.sh does.
 #
-# The app goes to .build/xcode/Build/Products/Release/Bifrost.app, as in scripts/check.sh. Then the
-# script builds the module host, which runs a module's JavaScript in its own sandboxed process, and
-# add-host.sh puts it into the app's Contents/Helpers, where the app looks for it (ModuleHostPath).
+# The app goes to .build/xcode/Build/Products/Release/Bifrost.app, as in scripts/check.sh, with its
+# dSYM beside it. strip-app.sh then takes the symbols out of the app, and the build job keeps the
+# dSYM. Then the script builds the module host, which runs a module's JavaScript in its own
+# sandboxed process, and add-host.sh puts it into the app's Contents/Helpers, where the app looks
+# for it (ModuleHostPath).
 # The host gets the same release build as the module host check does
 # (scripts/module-host-check/build.sh), and the sign job signs it with the rest of the app.
 set -u
@@ -70,6 +72,8 @@ for key in CFBundleShortVersionString CFBundleVersion; do
     value=$(plutil -extract "$key" raw -o - "$plist" 2>/dev/null) || value=""
     [ "$value" = "$version" ] || fail "$key of the app is \"$value\", not $version."
 done
+
+"$here/strip-app.sh" "$app" "$app.dSYM" || exit 1
 
 echo "build the module host"
 swift build -c release --product bifrost-module-host --package-path Packages/Bifrost \

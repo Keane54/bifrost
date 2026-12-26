@@ -66,7 +66,7 @@ extension ModuleStorageTests {
         ]
         for (text, holds) in cases {
             try writeFile(text, in: folder)
-            #expect(await ModuleStorage.holdsValues(in: folder) == holds, "\(text)")
+            await expectEqual(ModuleStorage.holdsValues(in: folder), holds, "\(text)")
         }
     }
 
@@ -86,8 +86,8 @@ extension ModuleStorageTests {
         await storage.clear()
         #expect(!fileExists(folder.path(percentEncoded: false)))
         #expect(await storage.isEmpty)
-        #expect(await storage.get("a") == .null)
-        #expect(refused(await storage.set("c", .number(3))) == .callFailed)
+        await expectEqual(storage.get("a"), .null)
+        expectEqual(refused(await storage.set("c", .number(3))), .callFailed)
         await storage.flush()
         #expect(!fileExists(folder.path(percentEncoded: false)))
     }

@@ -31,14 +31,14 @@ public enum OverviewColumn: String, Sendable, CaseIterable {
 
     // The width of a column that has no saved width, in layout units. A character of the table
     // font is 0.6 em wide: 7.2 units at 12 units. A width holds the normal content of its column
-    // (a name of 24 characters, a project of two path parts) and its header. The Cost width
-    // holds a cost of three digits with the mark, for example ≈$123.45.
+    // (a name of 24 characters, a project of two path parts, a state with its tool and the time)
+    // and its header. The Cost width holds a cost of three digits with the mark, such as ≈$123.45.
     package var defaultWidth: Double {
         switch self {
         case .kind: 28
         case .name: 184
         case .priority: 76
-        case .state: 84
+        case .state: 304
         case .project: 200
         case .branch: 130
         case .model: 90

@@ -22,12 +22,12 @@ struct HiddenTerminalModelTests {
     // report goes to the PTY, as the report of a chat terminal does.
     @Test func aHiddenTerminalAnswersACursorPositionRequest() {
         let terminal = HiddenTerminalModel(size: TerminalSize(cols: 97, rows: 41))
-        #expect(terminal.feed(Array("\u{1b}[5;10H\u{1b}[6n".utf8)) == Array("\u{1b}[5;10R".utf8))
+        expectEqual(terminal.feed(Array("\u{1b}[5;10H\u{1b}[6n".utf8)), Array("\u{1b}[5;10R".utf8))
         // Output with no request gives no reply, and the replies of one feed come one time.
         #expect(terminal.feed(Array("hello\r\n".utf8)).isEmpty)
         // The model has the size of the session: the cursor stops at the last row and column.
         let corner = terminal.feed(Array("\u{1b}[999;999H\u{1b}[6n".utf8))
-        #expect(corner == Array("\u{1b}[41;97R".utf8))
+        expectEqual(corner, Array("\u{1b}[41;97R".utf8))
     }
 
     // A colour query (OSC 10 and OSC 11) gets the foreground and the background of a chat
@@ -61,13 +61,13 @@ extension HiddenTerminalModelTests {
         // A program that turns the protocol on asks again: still no answer.
         #expect(terminal.feed(Array("\u{1b}[>1u\u{1b}[?u".utf8)).isEmpty)
         let both = terminal.feed(Array("\u{1b}[?u\u{1b}[3;4H\u{1b}[6n".utf8))
-        #expect(both == Array("\u{1b}[3;4R".utf8))
+        expectEqual(both, Array("\u{1b}[3;4R".utf8))
         // A plain SwiftTerm terminal, as the one of a chat window, answers the query (chat row
         // C17): the model drops that answer.
         let record = ReplyRecord()
         let plain = Terminal(delegate: record)
         plain.feed(byteArray: Array("\u{1b}[?u".utf8))
-        #expect(record.bytes == Array("\u{1b}[?0u".utf8))
+        expectEqual(record.bytes, Array("\u{1b}[?0u".utf8))
     }
 }
 
@@ -88,7 +88,7 @@ private final class ReplyRecord: TerminalDelegate {
 private func withInput(_ chat: ChatFixture, clock: ManualClock) -> SessionInput {
     let input = SessionInput(
         ptys: chat.ptys, sizes: SessionSizeReader(inspector: chat.sizes),
-        rows: { [weak chat] in chat?.rows ?? [] },
+        rows: { [weak chat] in chat?.rows ?? [] }, refresh: { true },
         makeTerminal: { HiddenTerminalModel(size: $0) }, clock: clock)
     chat.chats.attach(ptys: chat.ptys, input: input)
     return input
@@ -155,7 +155,7 @@ private final class Running {
 // The reason of the agent view (InputRefusal.agentView of the session input).
 @MainActor
 private let agentViewReason =
-    "The chat window shows the agent view. Close the window and open it again."
+    "The chat shows the agent view. Press Reconnect there, then send again."
 
 @Suite(
     "session input and chats", .serialized, .testTimeLimit, .tags(.realProcess, .window))
@@ -173,9 +173,9 @@ struct SessionInputChatTests {
         await pass(escDelay, on: clock)
         #expect(await interrupting.refusal() == nil)
         await waitUntil { chat.input().contains(0x1b) }
-        #expect(chat.input().filter { $0 == 0x1b }.count == 1)
-        #expect(chat.spawner.log.pids.count == 1)
-        #expect(chat.attachLines.count == 1)
+        expectEqual(chat.input().filter { $0 == 0x1b }.count, 1)
+        expectEqual(chat.spawner.log.pids.count, 1)
+        expectEqual(chat.attachLines.count, 1)
         await chat.close()
     }
 
@@ -194,21 +194,24 @@ struct SessionInputChatTests {
         chat.open()
         await pass(escDelay, on: clock)
         await waitUntil { chat.input().contains(0x1b) }
-        // The Esc is there and the hidden attach is still open, so the chat has no attach yet.
-        #expect(chat.spawner.log.events == [.spawn(size)])
+        // The Esc is there and the hidden attach is still open, so the chat has no attach yet and
+        // says why.
+        expectEqual(chat.spawner.log.events, [.spawn(size)])
+        expectEqual(try chat.terminal().state.note, ChatTerminal.sendingText)
         await pass(closeDelay, on: clock)
         let reason = await interrupting.refusal()
         #expect(reason == nil, "The Interrupt was refused: \(reason ?? "")")
         try #require(await chat.waitForAttach())
+        #expect(try chat.terminal().state.note == nil)
         let events = Array(chat.spawner.log.events.prefix(3))
-        #expect(events.count == 3)
-        #expect(events.first == .spawn(size))
-        #expect(events.dropFirst().first == .signal(hidden, .hangup))
+        expectEqual(events.count, 3)
+        expectEqual(events.first, .spawn(size))
+        expectEqual(events.dropFirst().first, .signal(hidden, .hangup))
         if case .spawn = events.last {} else {
             Issue.record("no chat spawn after the close: \(events)")
         }
         // The ESC of the Interrupt went through the hidden attach.
-        #expect(chat.input().filter { $0 == 0x1b }.count == 1)
+        expectEqual(chat.input().filter { $0 == 0x1b }.count, 1)
         await chat.close()
     }
 
@@ -232,10 +235,10 @@ struct SessionInputChatTests {
         try #require(await chat.waitForAttach())
         await pass(escDelay, on: clock)
         #expect(await interrupting.refusal() == nil)
-        #expect(chat.spawner.log.opens.count == 1)
+        expectEqual(chat.spawner.log.opens.count, 1)
         await waitUntil { chat.input().contains(0x1b) }
-        #expect(chat.input().filter { $0 == 0x1b }.count == 1)
-        #expect(chat.attachLines.count == 1)
+        expectEqual(chat.input().filter { $0 == 0x1b }.count, 1)
+        expectEqual(chat.attachLines.count, 1)
         await chat.close()
     }
 
@@ -262,8 +265,8 @@ struct SessionInputChatTests {
         await pass(closeDelay, on: clock)
         #expect(await interrupting.refusal() == nil)
         // The spawn of the chat, then the hidden attach at the session size.
-        #expect(chat.spawner.log.opens.count == 2)
-        #expect(chat.spawner.log.opens.last == size)
+        expectEqual(chat.spawner.log.opens.count, 2)
+        expectEqual(chat.spawner.log.opens.last, size)
         await chat.close()
     }
 
@@ -290,6 +293,19 @@ struct SessionInputChatTests {
         await chat.close()
     }
 
+    // The chat tells the session input what's typed in it, so a send never joins unsent text.
+    @Test func textTypedInAChatRefusesASend() async throws {
+        let chat = try ChatFixture()
+        let clock = ManualClock()
+        let input = withInput(chat, clock: clock)
+        chat.open()
+        try #require(await chat.waitForAttach())
+        #expect(try chat.terminal().send("fix the"))
+        await expectEqual(sendReason(input, "/compact"), InputRefusal.unsent.message)
+        await waitUntil { chat.input() == bytes("fix the") }
+        await chat.close()
+    }
+
     // A chat that shows the agent view blocks the input: the session input then refuses a send
     // to the chat with the reason of the agent view.
     @Test func aSendToAChatThatShowsTheAgentViewIsRefused() async throws {
@@ -306,7 +322,7 @@ struct SessionInputChatTests {
                 terminal.state.note == ChatTerminal.giveUpText
             }
         #expect(terminal.state.blocked)
-        #expect(await sendReason(input, "hi") == agentViewReason)
+        await expectEqual(sendReason(input, "hi"), agentViewReason)
         #expect(chat.input().isEmpty)
         await chat.close()
     }

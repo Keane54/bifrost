@@ -47,15 +47,18 @@ private func git(_ runner: FakeRunner, layout: ReviewsLayout, environment: [Stri
 @Suite("the git runner of Reviews", .testTimeLimit)
 struct RepoGitTests {
     @Test func eachCommandGetsTheSafeConfig() async throws {
-        #expect(
-            RepoGit.config == [
+        expectEqual(
+            RepoGit.config,
+            [
                 "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c",
                 "core.quotePath=false", "-c", "credential.helper=", "-c",
                 "credential.helper=!gh auth git-credential", "-c", "advice.detachedHead=false",
                 "-c", "core.symlinks=false", "-c", "submodule.recurse=false",
+                "-c", "maintenance.auto=false",
             ])
-        #expect(
-            RepoGit.networkConfig == [
+        expectEqual(
+            RepoGit.networkConfig,
+            [
                 "-c", "core.askPass=", "-c", "protocol.ssh.allow=never", "-c",
                 "protocol.allow=never", "-c", "protocol.https.allow=always",
             ])
@@ -88,39 +91,57 @@ struct RepoGitTests {
         let listings = runner.commands.filter {
             $0.arguments.contains("ls-files") || $0.arguments.contains("ls-tree")
         }
-        #expect(listings.map { Array($0.arguments.suffix(5)) } == [
-            ["--literal-pathspecs", "ls-files", "--stage", "-z", "--"],
-            ["ls-tree", "-r", "-z", "--full-tree", "HEAD"],
-        ])
+        expectEqual(
+            listings.map { Array($0.arguments.suffix(5)) },
+            [
+                ["--literal-pathspecs", "ls-files", "--stage", "-z", "--"],
+                ["ls-tree", "-r", "-z", "--full-tree", "HEAD"],
+            ])
         #expect(listings.allSatisfy { $0.arguments.contains("--work-tree=\(worktree)") })
         let commands = runner.commands.filter { !listings.contains($0) }
-        #expect(commands.count == runs.count)
+        expectEqual(commands.count, runs.count)
         let identity = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
         for (run, (command, _, pin, folder)) in zip(commands, runs) {
-            #expect(run.executable == "/usr/bin/git")
+            expectEqual(run.executable, "/usr/bin/git")
             // The test home items come first, so the safe items after them always win. Only the
             // pin that Bifrost computes and the fixed command come after the safe items.
-            #expect(
-                run.arguments
-                    == identity + RepoGit.config + RepoGit.networkConfig + pin + command.arguments)
-            #expect(run.directory == folder)
-            #expect(run.outputLimit == 16 * 1_048_576)
+            let url = "https://github.com/o/r.git"
+            let extra: [String] =
+                switch command {
+                case .clone:
+                    ["-c", "url.\(url).insteadOf=\(url)", "-c", "url.\(url).pushInsteadOf=\(url)"]
+                case .checkout: pin + ["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60"]
+                default: pin
+                }
+            expectEqual(
+                run.arguments,
+                identity + RepoGit.config + RepoGit.networkConfig + extra + command.arguments)
+            expectEqual(run.directory, folder)
+            expectEqual(run.outputLimit, 16 * 1_048_576)
             // A SIGTERM lets git remove its lock files, SIGKILL follows after 1 s, and a cancel
             // ends only when git ended.
-            #expect(run.killSignal == .terminate)
-            #expect(run.terminateGrace == RepoGit.stopGrace)
-            #expect(run.waitsForEnd)
+            expectEqual(run.killSignal, .terminate)
+            expectEqual(run.terminateGrace, RepoGit.stopGrace)
+            #expect(run.waitsForEnd && run.ownsGroup)
             #expect(run.input == nil)
         }
-        // The checkout of a worktree downloads files, so it gets a long limit, and a clone the
+        // A checkout and a fetch can download a lot, so they get a long limit, and a clone the
         // longest.
-        #expect(
-            commands.map(\.timeout) == [
-                .seconds(120), .seconds(120), .seconds(120), .seconds(120), .seconds(3600),
-                .seconds(900),
+        expectEqual(
+            commands.map(\.timeout),
+            [
+                .seconds(120), .seconds(900), .seconds(120), .seconds(120), .seconds(3600),
+                .seconds(120),
             ])
-        #expect(RepoGit.timeout == .seconds(120) && RepoGit.checkoutTimeout == .seconds(900))
-        #expect(RepoGit.cloneTimeout == .seconds(3600))
+        let limits: [(GitCommand, Bool)] = [
+            (.fetch(refspec: "main"), true), (.checkoutPaths(try commit(), ["a"]), true),
+            (.diff(try commit(), try commit()), true), (.refill, true),
+            (.mergeTreeNames(ours: try commit(), theirs: try commit()), true),
+            (.revParse("HEAD"), false),
+        ]
+        for (command, isLong) in limits { expectEqual(command.downloads, isLong) }
+        #expect(RepoGit.timeout == .seconds(120) && RepoGit.downloadTimeout == .seconds(900))
+        expectEqual(RepoGit.cloneTimeout, .seconds(3600))
     }
 
     // A proof of the one submodule check stands in for the listings of an add, and the commit
@@ -142,12 +163,12 @@ struct RepoGitTests {
         let proof = await repoGit.submoduleCheck(try pr()).proof
         #expect(proof != nil)
         #expect(await listings(.add(["a.txt"]), proof).isEmpty)
-        #expect(await listings(.commit(message: "Fix"), proof) == ["index"])
-        #expect(await listings(.add(["a.txt"]), nil) == ["index", "tree"])
-        #expect(await listings(.commit(message: "Fix"), nil) == ["index", "tree"])
+        await expectEqual(listings(.commit(message: "Fix"), proof), ["index"])
+        await expectEqual(listings(.add(["a.txt"]), nil), ["index", "tree"])
+        await expectEqual(listings(.commit(message: "Fix"), nil), ["index", "tree"])
         let other = try #require(PRKey(text: "Owner-A/Repo-A#8"))
         let otherProof = await repoGit.submoduleCheck(other).proof
-        #expect(await listings(.add(["a.txt"]), otherProof) == ["index", "tree"])
+        await expectEqual(listings(.add(["a.txt"]), otherProof), ["index", "tree"])
     }
 
     // Only a check that found no submodule gives a proof, so a refused add stays refused.
@@ -160,7 +181,7 @@ struct RepoGitTests {
         let result = await repoGit.submoduleCheck(try pr())
         #expect(result.holds == true && result.proof == nil)
         let added = await repoGit.run(.add(["a.txt"]), in: .worktree(try pr()))
-        #expect(added.end == .notStarted)
+        expectEqual(added.end, .notStarted)
     }
 
     // A proof does not skip the listing of the index at a commit: a gitlink that the add staged
@@ -174,7 +195,7 @@ struct RepoGitTests {
         let runner = FakeRunner(ExecResult(.exited(0), stdout: entry))
         let committed = await git(runner, layout: fake.layout)
             .run(.commit(message: "Fix"), in: .worktree(try pr()), proof: proof)
-        #expect(committed.end == .notStarted)
+        expectEqual(committed.end, .notStarted)
         #expect(!runner.commands.contains { $0.arguments.contains("commit") })
     }
 
@@ -190,10 +211,12 @@ struct RepoGitTests {
         _ = await repoGit.run(.headTree, in: place)
         _ = await repoGit.run(.lsFilesStage(["a.txt"]), in: place)
         _ = await repoGit.run(.status, in: place)
-        #expect(
-            runner.commands.map(\.outputLimit)
-                == [RepoGit.listingLimit, RepoGit.listingLimit, RepoGit.outputLimit,
-                    RepoGit.outputLimit])
+        expectEqual(
+            runner.commands.map(\.outputLimit),
+            [
+                RepoGit.listingLimit, RepoGit.listingLimit, RepoGit.outputLimit,
+                RepoGit.outputLimit,
+            ])
         #expect(RepoGit.listingLimit >= 8 * RepoGit.outputLimit)
     }
 
@@ -204,12 +227,12 @@ struct RepoGitTests {
             path: "git", environment: [:], layout: layout, localRemotesForTestHome: true,
             runner: runner)
         let args = local.arguments(for: .heldRefs(number: 7), in: .clone(try pr().repo))
-        #expect(args.prefix(2) == ["-c", "protocol.file.allow=always"])
-        #expect(Array(args.dropFirst(2).prefix(RepoGit.config.count)) == RepoGit.config)
+        expectEqual(args.prefix(2), ["-c", "protocol.file.allow=always"])
+        expectEqual(Array(args.dropFirst(2).prefix(RepoGit.config.count)), RepoGit.config)
         let app = RepoGit(path: "git", environment: [:], layout: layout, runner: runner)
         let appArgs = app.arguments(for: .heldRefs(number: 7), in: .clone(try pr().repo))
         #expect(!appArgs.contains { $0.hasPrefix("protocol.file") })
-        #expect(appArgs.prefix(RepoGit.config.count) == RepoGit.config[...])
+        expectEqual(appArgs.prefix(RepoGit.config.count), RepoGit.config[...])
         // An identity is one closed value: no control or hidden character, no "<" or ">", no
         // white space at an end.
         let refused = [
@@ -238,8 +261,9 @@ struct RepoGitTests {
         ]
         _ = await git(runner, layout: fake.layout, environment: environment)
             .run(.status, in: .worktree(try pr()))
-        #expect(
-            runner.commands.first?.environment == [
+        expectEqual(
+            runner.commands.first?.environment,
+            [
                 "PATH": "/opt/homebrew/bin:/usr/bin", "HOME": "/Users/someone",
                 "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
                 "SSH_AUTH_SOCK": "/tmp/agent", "GIT_TERMINAL_PROMPT": "0",
@@ -257,19 +281,19 @@ struct RepoGitTests {
         let git = git(runner, layout: fake.layout)
         let repo = try pr().repo
         let result = await git.run(.add([]), in: .worktree(try pr()))
-        #expect(result.end == .notStarted)
+        expectEqual(result.end, .notStarted)
         #expect(!result.stderr.isEmpty)
         _ = await git.run(.add([".claude/settings.json"]), in: .worktree(try pr()))
         _ = await git.run(.commitTree(tree: "-x", parents: [], message: "M"), in: .clone(repo))
         for command in [GitCommand.status, .checkout(try commit()), .add(["a"])] {
-            #expect(await git.run(command, in: .clone(repo)).end == .notStarted)
+            await expectEqual(git.run(command, in: .clone(repo)).end, .notStarted)
         }
         let url = try #require(URL(string: "https://github.com/o/r.git"))
-        #expect(await git.run(.clone(url), in: .clone(repo)).end == .notStarted)
-        #expect(await git.run(.clone(url), in: .worktree(try pr())).end == .notStarted)
+        await expectEqual(git.run(.clone(url), in: .clone(repo)).end, .notStarted)
+        await expectEqual(git.run(.clone(url), in: .worktree(try pr())).end, .notStarted)
         let newClone = GitPlace.newClone(fake.layout.reposRoot)
-        #expect(await git.run(.status, in: newClone).end == .notStarted)
-        #expect(await git.run(.revParse("HEAD"), in: newClone).end == .notStarted)
+        await expectEqual(git.run(.status, in: newClone).end, .notStarted)
+        await expectEqual(git.run(.revParse("HEAD"), in: newClone).end, .notStarted)
         #expect(runner.commands.isEmpty)
     }
 
@@ -297,14 +321,14 @@ struct RepoGitTests {
             let git = git(runner, layout: fake.layout)
             let committed = await git.run(.commit(message: "Fix"), in: .worktree(try pr()))
             let added = await git.run(.add(["a.txt"]), in: .worktree(try pr()))
-            #expect((committed.end == .exited(0)) == commits, "\(name)")
-            #expect((added.end == .exited(0)) == commits, "\(name)")
+            expectEqual((committed.end == .exited(0)), commits, "\(name)")
+            expectEqual((added.end == .exited(0)), commits, "\(name)")
             let writes = runner.commands.filter {
                 $0.arguments.contains("commit") || $0.arguments.contains("add")
             }
-            #expect(writes.count == (commits ? 2 : 0), "\(name)")
+            expectEqual(writes.count, (commits ? 2 : 0), "\(name)")
             if !commits { #expect(committed.stderr.contains("submodule"), "\(name)") }
-            #expect(await git.run(.status, in: .worktree(try pr())).end == .exited(0), "\(name)")
+            await expectEqual(git.run(.status, in: .worktree(try pr())).end, .exited(0), "\(name)")
         }
     }
 
@@ -320,7 +344,7 @@ struct RepoGitTests {
         }
         let added = await git(refusing, layout: fake.layout)
             .run(.addHeld(paths), in: .worktree(try pr()))
-        #expect(added.end == .notStarted)
+        expectEqual(added.end, .notStarted)
         #expect(added.stderr.contains("submodule"))
         #expect(!refusing.commands.contains { $0.arguments.contains("add") })
 
@@ -329,15 +353,15 @@ struct RepoGitTests {
         func steps(_ proof: CommitProof?) async throws -> [String] {
             let before = runner.commands.count
             let result = await repoGit.run(.addHeld(paths), in: .worktree(try pr()), proof: proof)
-            #expect(result.end == .exited(0))
+            expectEqual(result.end, .exited(0))
             return runner.commands.dropFirst(before).map {
                 $0.arguments.contains("ls-files") ? "index"
                     : $0.arguments.contains("ls-tree") ? "tree" : "add"
             }
         }
-        #expect(try await steps(nil) == ["index", "tree", "add"])
+        try await expectEqual(steps(nil), ["index", "tree", "add"])
         let proof = await repoGit.submoduleCheck(try pr()).proof
-        #expect(try await steps(proof) == ["add"])
+        try await expectEqual(steps(proof), ["add"])
     }
 
     // The admin folder of the worktree in the clone must name the worktree of the PR, so a
@@ -357,8 +381,8 @@ struct RepoGitTests {
             let runner = FakeRunner(ExecResult(.exited(0)))
             let result = await git(runner, layout: fake.layout)
                 .run(.status, in: .worktree(try pr()))
-            #expect(runner.commands.count == (runs ? 1 : 0), "\(name)")
-            #expect((result.end == .exited(0)) == runs, "\(name)")
+            expectEqual(runner.commands.count, (runs ? 1 : 0), "\(name)")
+            expectEqual((result.end == .exited(0)), runs, "\(name)")
         }
         // A missing admin folder runs no git either.
         let fake = try FakeLayout()
@@ -406,9 +430,9 @@ struct RepoGitPinTests {
         #expect(await repo.git.run(.checkoutPaths(repo.head, ["a.txt"]), in: place).succeeded)
         #expect(await repo.git.run(.checkout(repo.head), in: place).succeeded)
         let text = try String(contentsOfFile: repo.worktree + "/a.txt", encoding: .utf8)
-        #expect(text == "one\n")
+        expectEqual(text, "one\n")
         // The checkout of the user is as it was, and no filter ran.
-        #expect(try String(contentsOfFile: mine + "/keep.txt", encoding: .utf8) == "mine\n")
+        try expectEqual(String(contentsOfFile: mine + "/keep.txt", encoding: .utf8), "mine\n")
         #expect(!repo.exists(marker))
     }
 
@@ -424,7 +448,7 @@ struct RepoGitPinTests {
 
         let status = await repo.git.run(.status, in: .worktree(repo.pr))
         #expect(status.succeeded, "\(status.stderr)")
-        #expect(status.stdout == "?? new.txt\0")
+        expectEqual(status.stdout, "?? new.txt\0")
         try repo.write("a.txt", "changed\n", in: repo.worktree)
         #expect(
             await repo.git.run(.checkoutPaths(repo.head, ["a.txt"]), in: .worktree(repo.pr))
@@ -458,12 +482,12 @@ struct RepoGitPinTests {
         #expect(status.succeeded, "\(status.stderr)")
         #expect(!repo.exists(marker))
         let committed = await repo.git.run(.commit(message: "Fix"), in: place)
-        #expect(committed.end == .notStarted)
-        #expect(await repo.git.run(.add(["a.txt"]), in: place).end == .notStarted)
+        expectEqual(committed.end, .notStarted)
+        await expectEqual(repo.git.run(.add(["a.txt"]), in: place).end, .notStarted)
         #expect(await repo.git.run(.diff(repo.head, repo.head), in: .clone(repo.pr.repo)).succeeded)
-        #expect(await repo.git.holdsSubmodule(repo.pr) == true)
+        await expectEqual(repo.git.holdsSubmodule(repo.pr), true)
         let refusal = await CommitFileCheck.check(["a.txt"], in: repo.pr, git: repo.git)
-        #expect(refusal == .repositoryWithSubmodule)
+        expectEqual(refusal, .repositoryWithSubmodule)
         #expect(!repo.exists(marker))
 
         // The guard is what stops it: a plain git status with the same pin runs the program.

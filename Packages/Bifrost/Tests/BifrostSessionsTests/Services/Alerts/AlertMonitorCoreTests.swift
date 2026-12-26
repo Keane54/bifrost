@@ -1,3 +1,4 @@
+import BifrostFoundation
 import BifrostSessions
 import BifrostTestSupport
 import Testing
@@ -49,7 +50,7 @@ struct AlertMonitorCoreTests {
         var monitor = Monitor()
         monitor.update([alertRow(a, .none, name: "bifrost-test-a")])
         monitor.update([alertRow(a, .yellow(since: 1000), name: "bifrost-test-a")])
-        #expect(monitor.notes == [note("bifrost-test-a", "Claude finished its turn.", a)])
+        expectEqual(monitor.notes, [note("bifrost-test-a", "Finished", a)])
         #expect(monitor.sounds.isEmpty)
     }
 
@@ -59,8 +60,8 @@ struct AlertMonitorCoreTests {
         var monitor = Monitor()
         monitor.update([alertRow(a, .none)])
         monitor.update([alertRow(a, .red(.prompt, since: 1000))])
-        #expect(monitor.notes.map(\.sound) == [false])
-        #expect(monitor.notes.map(\.source) == [.box(sessionId: a)])
+        expectEqual(monitor.notes.map(\.sound), [false])
+        expectEqual(monitor.notes.map(\.source), [.box(sessionId: a)])
     }
 
     @Test func noNotificationWhenTheWindowIsFocusedOrTheSettingIsOff() {
@@ -80,13 +81,13 @@ struct AlertMonitorCoreTests {
         monitor.focused = true
         monitor.update([alertRow(a, .none)])
         monitor.update([alertRow(a, .red(.prompt, since: 1000))])
-        #expect(monitor.sounds == [.zero])
+        expectEqual(monitor.sounds, [.zero])
         #expect(monitor.notes.isEmpty)
         monitor.now = .seconds(10)
         monitor.redBoxSound = false
         monitor.update([alertRow(a, .red(.prompt, since: 2000), state: .working)])
         monitor.update([alertRow(a, .red(.prompt, since: 3000))])
-        #expect(monitor.sounds == [.zero])
+        expectEqual(monitor.sounds, [.zero])
     }
 
     @Test func anEscalatedBoxAtTheStartPlaysNoSoundAndAfterAStartPlaysOne() {
@@ -94,8 +95,8 @@ struct AlertMonitorCoreTests {
         monitor.update([alertRow(a, .none)])
         monitor.update([alertRow(a, .none, state: .working)])
         monitor.update([alertRow(a, .red(.escalated, since: 601_000))])
-        #expect(monitor.notes.map(\.body) == ["Claude needs you."])
-        #expect(monitor.sounds.count == 1)
+        expectEqual(monitor.notes.map(\.body), ["Requires attention"])
+        expectEqual(monitor.sounds.count, 1)
     }
 
     @Test func theSameBoxInTheNextUpdateGivesNoAlert() {
@@ -104,8 +105,8 @@ struct AlertMonitorCoreTests {
         monitor.update([alertRow(a, .red(.prompt, since: 1000))])
         monitor.now = .seconds(5)
         monitor.update([alertRow(a, .red(.prompt, since: 1000), lastActivity: 99)])
-        #expect(monitor.notes.count == 1)
-        #expect(monitor.sounds == [.zero])
+        expectEqual(monitor.notes.count, 1)
+        expectEqual(monitor.sounds, [.zero])
     }
 
     @Test func aBoxThatClearsAndComesBackIsTheSameRequirement() {
@@ -114,7 +115,7 @@ struct AlertMonitorCoreTests {
         monitor.update([alertRow(a, .yellow(since: 1000))])
         monitor.update([alertRow(a, .none)])
         monitor.update([alertRow(a, .yellow(since: 1000))])
-        #expect(monitor.notes.count == 1)
+        expectEqual(monitor.notes.count, 1)
     }
 
     // A prompt with 3 pages: the time of the red box changes, and the box clears and returns.
@@ -127,8 +128,8 @@ struct AlertMonitorCoreTests {
         monitor.now = .seconds(20)
         monitor.update([alertRow(a, .none)])
         monitor.update([alertRow(a, .red(.prompt, since: 3000))])
-        #expect(monitor.notes.count == 1)
-        #expect(monitor.sounds == [.zero])
+        expectEqual(monitor.notes.count, 1)
+        expectEqual(monitor.sounds, [.zero])
     }
 
     @Test func workBetweenTwoPromptsGivesTwoNotificationsAndTwoSounds() {
@@ -138,8 +139,8 @@ struct AlertMonitorCoreTests {
         monitor.now = .seconds(10)
         monitor.update([alertRow(a, .none, state: .working)])
         monitor.update([alertRow(a, .red(.prompt, since: 2000))])
-        #expect(monitor.notes.count == 2)
-        #expect(monitor.sounds == [.zero, .seconds(10)])
+        expectEqual(monitor.notes.count, 2)
+        expectEqual(monitor.sounds, [.zero, .seconds(10)])
     }
 
     // A busy sample of the registry between two updates is work, also when no update shows the
@@ -150,8 +151,8 @@ struct AlertMonitorCoreTests {
         monitor.update([alertRow(a, .red(.prompt, since: 1000))])
         monitor.now = .seconds(10)
         monitor.update([alertRow(a, .red(.prompt, since: 2000), busyAt: 1500)])
-        #expect(monitor.notes.count == 2)
-        #expect(monitor.sounds.count == 2)
+        expectEqual(monitor.notes.count, 2)
+        expectEqual(monitor.sounds.count, 2)
     }
 
     @Test func yellowThenRedGivesOneNotificationAndOneSoundAtTheRedBox() {
@@ -162,8 +163,8 @@ struct AlertMonitorCoreTests {
         monitor.now = .seconds(10)
         monitor.update([alertRow(a, .red(.escalated, since: 601_000))])
         monitor.update([alertRow(a, .red(.escalated, since: 602_000))])
-        #expect(monitor.notes.map(\.body) == ["Claude finished its turn."])
-        #expect(monitor.sounds == [.seconds(10)])
+        expectEqual(monitor.notes.map(\.body), ["Finished"])
+        expectEqual(monitor.sounds, [.seconds(10)])
     }
 
     @Test func eachSessionHasItsOwnRequirement() {
@@ -174,8 +175,8 @@ struct AlertMonitorCoreTests {
         monitor.now = .seconds(5)
         monitor.update([alertRow(a, .red(.prompt, since: 2)), alertRow(b, .red(.prompt, since: 3))])
         monitor.update([alertRow(a, .red(.prompt, since: 4)), alertRow(b, .red(.prompt, since: 5))])
-        #expect(monitor.notes.map(\.sessionId) == [a, b])
-        #expect(monitor.sounds == [.zero, .seconds(5)])
+        expectEqual(monitor.notes.map(\.sessionId), [a, b])
+        expectEqual(monitor.sounds, [.zero, .seconds(5)])
     }
 
     @Test func moreThan3NewBoxesGiveOneSummaryNotification() {
@@ -183,8 +184,8 @@ struct AlertMonitorCoreTests {
         let ids = alertIds(8)
         monitor.update(ids.map { alertRow($0, .none) })
         monitor.update(ids.map { alertRow($0, .red(.escalated, since: 601_000)) })
-        #expect(monitor.notes == [note("Bifrost", "8 sessions need you.", nil)])
-        #expect(monitor.sounds.count == 1)
+        expectEqual(monitor.notes, [note("Bifrost", "8 sessions require attention", nil)])
+        expectEqual(monitor.sounds.count, 1)
     }
 
     @Test func threeNewBoxesGiveThreeNotifications() {
@@ -192,7 +193,7 @@ struct AlertMonitorCoreTests {
         let ids = alertIds(3)
         monitor.update(ids.map { alertRow($0, .none) })
         monitor.update(ids.map { alertRow($0, .yellow(since: 1000)) })
-        #expect(monitor.notes.map(\.sessionId) == ids)
+        expectEqual(monitor.notes.map(\.sessionId), ids)
     }
 
     @Test func theSoundPlaysAtMostOnceEach2Seconds() {
@@ -206,7 +207,7 @@ struct AlertMonitorCoreTests {
                     alertRow(id, place <= index ? .red(.prompt, since: 1) : .none)
                 })
         }
-        #expect(monitor.sounds == [.zero, .seconds(2)])
+        expectEqual(monitor.sounds, [.zero, .seconds(2)])
     }
 
     // takeEffects gives each effect one time.
@@ -218,7 +219,7 @@ struct AlertMonitorCoreTests {
         core.update(
             [alertRow(a, .red(.prompt, since: 1))], now: .zero, notifications: true,
             redBoxSound: true, focused: false)
-        #expect(core.takeEffects().count == 2)
+        expectEqual(core.takeEffects().count, 2)
         #expect(core.takeEffects().isEmpty)
     }
 }

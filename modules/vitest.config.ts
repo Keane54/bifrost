@@ -45,16 +45,6 @@ const projects = [
   },
   {
     test: {
-      name: 'capcheck',
-      root: 'capcheck',
-      ...packageTests,
-      // The slowest test takes about 1.5 s on a quiet machine, and several times that under load,
-      // so 30 s only stops a hang.
-      testTimeout: 30_000,
-    },
-  },
-  {
-    test: {
       name: 'protocol',
       root: 'protocol',
       ...packageTests,
@@ -159,7 +149,7 @@ const runProjects = projects.map(({ test }) => ({
   test: {
     ...test,
     exclude: [
-      ...('exclude' in test ? test.exclude : configDefaults.exclude),
+      ...(test.exclude ?? configDefaults.exclude),
       ...leftOut.map(file => `**/${basename(file)}`),
     ],
   },

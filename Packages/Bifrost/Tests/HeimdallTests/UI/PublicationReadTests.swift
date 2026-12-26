@@ -146,11 +146,19 @@ struct PublicationReadTests {
         try await readWhileWriting(row)
     }
 
-    // Two of the tests share these rows by where the publication starts from.
+    // Each change has a read at each of its stops, from both kinds of folder.
     @Test func noPausedReadIsLeftOut() {
-        #expect(pausedReadRows.count { !$0.fromLegacy } == 18)
-        #expect(pausedReadRows.count(where: \.fromLegacy) == 18)
-        #expect(Set(pausedReadRows.map(\.testDescription)).count == 36)
+        var wanted: [PausedReadRow] = []
+        for fromLegacy in [false, true] {
+            for (change, stops) in stopsByHand {
+                wanted += stops.map {
+                    PausedReadRow(change: change, fromLegacy: fromLegacy, stop: $0)
+                }
+            }
+        }
+        expectEqual(
+            pausedReadRows.map(\.testDescription).sorted(),
+            wanted.map(\.testDescription).sorted())
     }
 
     private func readWhileWriting(_ row: PausedReadRow) async throws {
@@ -222,7 +230,7 @@ struct PublicationReadTests {
         let last = DevFolder.look(
             folder, limits: .standard, inventory: nil, install: .standard)
         let snapshot = try last.get()
-        #expect(snapshot.state == .complete)
+        expectEqual(snapshot.state, .complete)
         #expect(problem(with: snapshot, [newBuild]) == nil)
         #expect(bytes(PublicationRecord.markerName, in: folder) == nil)
     }
@@ -245,7 +253,7 @@ struct PublicationReadTests {
         let writer = try RealWriter(
             node: node, into: folder, build: change.build, scratch: scratch, flags: ["--pause"])
         var seen = 0
-        #expect(await writer.line(after: seen) == "locked")
+        await expectEqual(writer.line(after: seen), "locked")
         seen += 1
         // Lets the writer go on until it has said the step.
         let until = { (last: String) async throws in

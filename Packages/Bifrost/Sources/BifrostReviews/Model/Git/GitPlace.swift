@@ -4,6 +4,7 @@
 // worktree, and git would then use the repository, the work tree, the config and the filters
 // that the file names. With --git-dir, git also never searches the folders above for a
 // repository.
+import BifrostFoundation
 import Foundation
 
 package enum GitPlace: Sendable, Equatable {
@@ -35,7 +36,7 @@ package enum GitPlace: Sendable, Equatable {
         case .newClone(let folder): folder.plainPath
         case .clone(let repo): layout.clone(repo).plainPath
         case .worktree(let pr): Self.worktree(pr, layout)
-        case .saved(let pr, let id): CopyFiles.copy(pr, id, layout)
+        case .saved(let pr, let id): Self.savedCopy(pr, id, layout)
         }
     }
 
@@ -52,8 +53,8 @@ package enum GitPlace: Sendable, Equatable {
             ]
         case .saved(let pr, let id):
             [
-                "--git-dir=\(CopyFiles.record(pr, id, layout))",
-                "--work-tree=\(CopyFiles.copy(pr, id, layout))",
+                "--git-dir=\(Self.savedRecord(pr, id, layout))",
+                "--work-tree=\(Self.savedCopy(pr, id, layout))",
             ]
         }
     }
@@ -72,6 +73,16 @@ package enum GitPlace: Sendable, Equatable {
     // <clone>/.bifrost-worktrees/<number>
     package static func worktree(_ pr: PRKey, _ layout: ReviewsLayout) -> String {
         layout.worktree(pr.repo, number: pr.number).plainPath
+    }
+
+    // saved/<id>/<repository>-<number>
+    static func savedCopy(_ pr: PRKey, _ id: String, _ layout: ReviewsLayout) -> String {
+        layout.savedRoot.plainPath + "/\(id)/\(pr.repo.name)-\(pr.number)"
+    }
+
+    // <clone>/.git/worktrees/<id>
+    static func savedRecord(_ pr: PRKey, _ id: String, _ layout: ReviewsLayout) -> String {
+        gitFolder(pr.repo, layout) + "/worktrees/" + id
     }
 }
 

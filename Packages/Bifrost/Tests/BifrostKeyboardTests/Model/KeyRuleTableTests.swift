@@ -86,16 +86,16 @@ private let bindingForms: [Form] = [
 struct BindingFormTests {
     @Test("a text has its standard form or is no binding", arguments: bindingForms)
     fileprivate func standardForm(_ form: Form) {
-        #expect(Chord(form.text)?.description == form.standard)
+        expectEqual(Chord(form.text)?.description, form.standard)
         // The standard form is a fixed point.
-        if let standard = form.standard { #expect(Chord(standard)?.description == standard) }
+        if let standard = form.standard { expectEqual(Chord(standard)?.description, standard) }
     }
 
     @Test("a binding has a key equivalent for the menu", arguments: bindingForms)
     fileprivate func keyEquivalent(_ form: Form) {
         guard let chord = Chord(form.text) else { return }
         #expect(!chord.keyEquivalent.isEmpty)
-        #expect(chord.keyEquivalent == chord.keyEquivalent.lowercased())
+        expectEqual(chord.keyEquivalent, chord.keyEquivalent.lowercased())
     }
 }
 
@@ -111,7 +111,7 @@ struct ReservedKeyTests {
             "Mod+Control+Q",
         ])
     func macKeeps(_ binding: String) {
-        #expect(BindingRefusal.reserved(chord(binding)) == .reservedByMac)
+        expectEqual(BindingRefusal.reserved(chord(binding)), .reservedByMac)
     }
 
     @Test(
@@ -121,7 +121,7 @@ struct ReservedKeyTests {
             "Mod+=",
         ])
     func menuKeeps(_ binding: String) {
-        #expect(BindingRefusal.reserved(chord(binding)) == .reservedByMenu)
+        expectEqual(BindingRefusal.reserved(chord(binding)), .reservedByMenu)
     }
 
     @Test("each spelling of a reserved key gives the reason", arguments: reservedSpellings)
@@ -263,12 +263,12 @@ private let changedSlotCases: [SlotCase] = [
 struct SlotBindingTests {
     @Test("the default map gives the expected result", arguments: slotCases)
     fileprivate func onDefaults(_ item: SlotCase) {
-        #expect(item.result(defaultKeys) == item.result)
+        expectEqual(item.result(defaultKeys), item.result)
     }
 
     @Test("a map with changed keys gives the expected result", arguments: changedSlotCases)
     fileprivate func onChanged(_ item: SlotCase) {
-        #expect(item.result(changedKeys) == item.result)
+        expectEqual(item.result(changedKeys), item.result)
     }
 
     @Test("a slot may keep its own key", arguments: KeySlot.all.map(\.description))
@@ -297,7 +297,7 @@ struct SlotBindingTests {
             (.conflict(with: keySlot("open:mod")), "Open already uses this key."),
         ])
     func message(_ refusal: BindingRefusal, _ text: String) {
-        #expect(refusal.message == text)
+        expectEqual(refusal.message, text)
     }
 }
 
@@ -319,6 +319,12 @@ private let zoneCases: [ZoneCase] = [
     ZoneCase(slot: "new-session:mod", binding: "Mod+N", zones: allButModal),
     ZoneCase(slot: "close-panel:mod", binding: "Mod+W", zones: allButModal),
     ZoneCase(slot: "open:key", binding: "Mod+Shift+O", zones: allButModal),
+    // Cmd+Up and Cmd+Down move the cursor in the send box, whatever they run elsewhere.
+    ZoneCase(
+        slot: "select-prev:mod", binding: "Mod+ArrowUp", zones: [.chat, .text, .control, .other]),
+    ZoneCase(slot: "open:mod", binding: "Mod+ArrowDown", zones: [.chat, .text, .control, .other]),
+    ZoneCase(slot: "select-next:mod", binding: "Mod+Shift+ArrowDown", zones: allButModal),
+    ZoneCase(slot: "select-next:mod", binding: "Mod+K", zones: allButModal),
     // A key with Ctrl acts in every zone except a chat window.
     ZoneCase(
         slot: "new-session:mod", binding: "Control+K", zones: [.sendBox, .text, .control, .other]),
@@ -363,7 +369,7 @@ struct KeyZoneTests {
             return
         }
         let actual = Set(FocusZone.allCases.filter { slot.acts(chord, in: $0) })
-        #expect(actual == item.zones)
+        expectEqual(actual, item.zones)
         #expect(!slot.acts(chord, in: .modal))
     }
 }
@@ -451,7 +457,7 @@ struct KeyMapTests {
     @Test("stored keys are read", arguments: storedKeys)
     fileprivate func parse(_ item: StoredKeys) throws {
         let changes = KeyChanges(stored: try json(item.stored))
-        #expect(changes == keyChanges(item.kept))
+        expectEqual(changes, keyChanges(item.kept))
     }
 
     @Test("a missing value changes nothing")
@@ -466,11 +472,11 @@ struct KeyMapTests {
         let raw = try json(item.stored)
         let changes = KeyChanges(stored: raw)
         let stored = changes.stored(keeping: raw)
-        #expect(KeyChanges(stored: stored) == changes)
-        #expect(stored.unknownEntries == raw.unknownEntries)
-        #expect(changes.stored(keeping: stored) == stored)
+        expectEqual(KeyChanges(stored: stored), changes)
+        expectEqual(stored.unknownEntries, raw.unknownEntries)
+        expectEqual(changes.stored(keeping: stored), stored)
         // With no change, the stored keys stay as they are.
-        if case .object = raw { #expect(stored == raw) }
+        if case .object = raw { expectEqual(stored, raw) }
     }
 
     // A key that is the default key of its slot is no change, also in the stored keys.
@@ -478,7 +484,7 @@ struct KeyMapTests {
         let open = keySlot("open:mod")
         #expect(KeyChanges([open: .chord(open.defaultBinding)]).isEmpty)
         #expect(KeyChanges(stored: try json(#"{"open:mod":"cmd+enter"}"#)).isEmpty)
-        #expect(KeyChanges([open: .chord(chord("Mod+K"))])[open] == .chord(chord("Mod+K")))
+        expectEqual(KeyChanges([open: .chord(chord("Mod+K"))])[open], .chord(chord("Mod+K")))
     }
 
     @Test
@@ -519,18 +525,18 @@ struct KeyMapTests {
             case .set(let binding): changes.set(binding, for: step.slot)
             case .reset: changes.reset(step.slot)
             }
-            #expect(changes == step.result, "\(step)")
-            #expect((changes == before) == step.same, "\(step)")
+            expectEqual(changes, step.result, "\(step)")
+            expectEqual((changes == before), step.same, "\(step)")
         }
     }
 
     @Test("a change sets the effective key and null removes it")
     func effective() {
         let keys = KeyMap(keyChanges(["open:mod": "Mod+K", "stop:mod": nil]))
-        #expect(keys[keySlot("open:mod")] == .chord(chord("Mod+K")))
-        #expect(keys[keySlot("stop:mod")] == .off)
+        expectEqual(keys[keySlot("open:mod")], .chord(chord("Mod+K")))
+        expectEqual(keys[keySlot("stop:mod")], .off)
         let copy = keySlot("copy-id:mod")
-        #expect(keys[copy] == .chord(copy.defaultBinding))
+        expectEqual(keys[copy], .chord(copy.defaultBinding))
         #expect(KeySlot.all.allSatisfy { KeyMap.defaults[$0] == .chord($0.defaultBinding) })
     }
 
@@ -539,9 +545,9 @@ struct KeyMapTests {
         #expect(KeyMap.defaults.conflicts.isEmpty)
         let active = KeyMap.defaults.activeBindings.map(\.slot)
         let menu = KeySlot.all.filter(\.isMenu)
-        #expect(menu == [.closePanel, .toggleFullscreen])
+        expectEqual(menu, [.closePanel, .toggleFullscreen])
         let rest = KeySlot.all.filter { !active.contains($0) && !menu.contains($0) }
-        #expect(rest == [.dictation])
+        expectEqual(rest, [.dictation])
     }
 
     @Test("two slots of one class with one key conflict and the first keeps the key")
@@ -549,9 +555,9 @@ struct KeyMapTests {
         let keys = KeyMap(keyChanges(["select-row.4:mod": "Mod+ArrowUp"]))
         let pair = KeyConflict(
             first: keySlot("select-row.4:mod"), second: keySlot("select-prev:mod"))
-        #expect(keys.conflicts == [pair])
+        expectEqual(keys.conflicts, [pair])
         let active = keys.activeBindings.filter { $0.chord == chord("Mod+ArrowUp") }
-        #expect(active.map(\.slot) == [keySlot("select-row.4:mod")])
+        expectEqual(active.map(\.slot), [keySlot("select-row.4:mod")])
         #expect(!keys.activeBindings.contains { $0.slot == keySlot("select-prev:mod") })
     }
 
@@ -560,23 +566,23 @@ struct KeyMapTests {
         let keys = KeyMap(keyChanges(["open:key": "O"]))
         #expect(keys.conflicts.isEmpty)
         let both = keys.activeBindings.filter { $0.chord == chord("O") }.map(\.slot)
-        #expect(both == [keySlot("open:key"), keySlot("open:hold")])
+        expectEqual(both, [keySlot("open:key"), keySlot("open:hold")])
     }
 
     @Test
     func menuKeepsKey() {
         let keys = KeyMap(keyChanges(["stop:mod": "Mod+W"]))
-        #expect(keys.conflicts == [KeyConflict(first: .closePanel, second: keySlot("stop:mod"))])
+        expectEqual(keys.conflicts, [KeyConflict(first: .closePanel, second: keySlot("stop:mod"))])
         #expect(!keys.activeBindings.contains { $0.chord == chord("Mod+W") })
-        #expect(keys[.closePanel] == .chord(chord("Mod+W")))
+        expectEqual(keys[.closePanel], .chord(chord("Mod+W")))
     }
 
     @Test("a slot with no key is in no list")
     func noKey() {
         let keys = KeyMap(keyChanges(["event-log:mod": nil, "close-panel:mod": nil]))
         #expect(!keys.activeBindings.contains { $0.slot == keySlot("event-log:mod") })
-        #expect(keys[.closePanel] == .off)
-        #expect(keys[.toggleFullscreen] == .chord(chord("Mod+Control+F")))
+        expectEqual(keys[.closePanel], .off)
+        expectEqual(keys[.toggleFullscreen], .chord(chord("Mod+Control+F")))
     }
 }
 
@@ -595,26 +601,27 @@ struct SlotTableTests {
     @Test("the slots keep their number, order and IDs")
     func slots() {
         let all = KeySlot.all
-        #expect(all.count == 85)
-        #expect(Set(all.map(\.description)).count == 85)
-        #expect(all.first?.description == "new-session:mod")
-        #expect(all.last == .dictation)
-        #expect(all.filter(\.isMenu) == [.closePanel, .toggleFullscreen])
-        #expect(
-            all.filter { $0.group == .hold }.map(\.defaultBinding.description) == [
+        expectEqual(all.count, 90)
+        expectEqual(Set(all.map(\.description)).count, 90)
+        expectEqual(all.first?.description, "new-session:mod")
+        expectEqual(all.last, .dictation)
+        expectEqual(all.filter(\.isMenu), [.closePanel, .toggleFullscreen])
+        expectEqual(
+            all.filter { $0.group == .hold }.map(\.defaultBinding.description),
+            [
                 "O", "M", "I", "J", "X", "1", "2", "3", "4", "5",
             ])
-        #expect(all.filter { $0.group == .dictation }.map(\.defaultBinding) == [chord("Space")])
-        #expect(all.filter { $0.group == .single }.count == 24)
-        #expect(all.filter { $0.group == .always }.count == 50)
+        expectEqual(all.filter { $0.group == .dictation }.map(\.defaultBinding), [chord("Space")])
+        expectEqual(all.filter { $0.group == .single }.count, 28)
+        expectEqual(all.filter { $0.group == .always }.count, 51)
     }
 
     @Test(
         "each slot has its stored ID and each default key is a standard binding",
         arguments: KeySlot.all)
     func defaultKey(_ slot: KeySlot) {
-        #expect(KeySlot(slot.description) == slot)
-        #expect(Chord(slot.defaultBinding.description) == slot.defaultBinding)
+        expectEqual(KeySlot(slot.description), slot)
+        expectEqual(Chord(slot.defaultBinding.description), slot.defaultBinding)
     }
 
     @Test(
@@ -644,11 +651,14 @@ struct SlotTableTests {
             ("save-layout:mod", "Save the layout"),
             ("toggle-fullscreen:mod", "Toggle Fullscreen"),
             ("rename:key", "Rename"),
+            ("next-alert:key", "Next alert"),
+            ("show-agents:key", "Show agents or activity"),
+            ("dismiss:key", "Dismiss"),
             ("escape:key", "Open or close Settings, or leave the send box"),
             ("dictation:hold", "Dictation key"),
         ])
     func label(_ id: String, _ label: String) {
-        #expect(keySlot(id).label == label)
+        expectEqual(keySlot(id).label, label)
     }
 }
 
@@ -771,18 +781,18 @@ private let matchCases: [MatchCase] = [
 struct MatchTableTests {
     @Test("an event scores each binding", arguments: matchCases)
     fileprivate func score(_ item: MatchCase) {
-        #expect(item.actual == item.score)
+        expectEqual(item.actual, item.score)
     }
 
     @Test("an event of a composition matches nothing")
     func composing() {
         var shown = hit("n", us("N"), "M", "Mod+N", 0)
-        #expect(shown.actual == 3)
+        expectEqual(shown.actual, 3)
         shown.isComposing = true
-        #expect(shown.actual == 0)
+        expectEqual(shown.actual, 0)
         var enter = hit("", KeyCode(.enter), "", "Enter", 0)
         enter.isComposing = true
-        #expect(enter.actual == 0)
+        expectEqual(enter.actual, 0)
     }
 }
 
@@ -852,7 +862,7 @@ struct ReleaseTableTests {
     fileprivate func release(_ item: ReleaseCase) {
         let holdKeys = Set(item.hold.map(holdChord))
         let change = GateChange(item.event(.keyup), holdKeys: holdKeys)
-        #expect(change == item.released.map { GateChange.up(holdChord($0)) })
+        expectEqual(change, item.released.map { GateChange.up(holdChord($0)) })
         // A key down never changes the gate, except a Cmd key.
         #expect(GateChange(item.event(.keydown), holdKeys: holdKeys) == nil)
     }
@@ -864,7 +874,7 @@ struct ReleaseTableTests {
             let event = KeyEvent(
                 keyCode: KeyCode(rawValue: code), modifiers: isDown ? .command : [],
                 isDown: isDown)
-            #expect(GateChange(event, holdKeys: [holdChord("O")]) == .clear)
+            expectEqual(GateChange(event, holdKeys: [holdChord("O")]), .clear)
         }
     }
 }
@@ -875,7 +885,7 @@ struct ReleaseTableTests {
 struct ChatTextTests {
     @Test("the new line text is ESC and a carriage return")
     func newLine() {
-        #expect(KeyRoute.newLineText == "\(esc)\r")
+        expectEqual(KeyRoute.newLineText, "\(esc)\r")
     }
 
     // Only Shift+Enter has an override. Another key, or another modifier with Enter, has none.
@@ -886,13 +896,13 @@ struct ChatTextTests {
             shift: mods.contains("S"), alt: mods.contains("A"), ctrl: mods.contains("C"),
             meta: mods.contains("M"))
         let route: KeyRoute = text.map { $0.isEmpty ? .swallow : .send($0) } ?? .terminal
-        #expect(KeyRoute(ev(edge, key, mods)) == route)
+        expectEqual(KeyRoute(ev(edge, key, mods)), route)
     }
 
     @Test("the Enter key of the keypad is Enter")
     func keypadEnter() {
         let enter = KeyEvent(keyCode: KeyCode(rawValue: 76), modifiers: .shift)
-        #expect(KeyRoute(enter) == .send(KeyRoute.newLineText))
+        expectEqual(KeyRoute(enter), .send(KeyRoute.newLineText))
     }
 }
 
@@ -1004,24 +1014,24 @@ private let escapeCases: [EscapeCase] = {
 struct FocusTableTests {
     @Test("a target gives its zone and its change", arguments: focusCases)
     fileprivate func focus(_ item: FocusCase) {
-        #expect(FocusZone(item.target) == item.zone)
-        #expect(FocusChange(item.target, selectedId: "S2", rows: ["S1", "S2"]) == item.change)
+        expectEqual(FocusZone(item.target), item.zone)
+        expectEqual(FocusChange(item.target, selectedId: "S2", rows: ["S1", "S2"]), item.change)
     }
 
     @Test("no focus is the other zone with no change")
     func nothing() {
-        #expect(FocusZone(nil) == .other)
-        #expect(FocusChange(nil, selectedId: "S2", rows: ["S1", "S2"]) == noChange)
+        expectEqual(FocusZone(nil), .other)
+        expectEqual(FocusChange(nil, selectedId: "S2", rows: ["S1", "S2"]), noChange)
     }
 
     @Test("a session that is not a row selects nothing and a missing selection selects it")
     func selection() {
         let unknown = FocusTarget(kind: .text, chatSession: "S9")
-        #expect(FocusChange(unknown, selectedId: nil, rows: ["S1", "S2"]) == noChange)
+        expectEqual(FocusChange(unknown, selectedId: nil, rows: ["S1", "S2"]), noChange)
         let known = FocusTarget(kind: .text, chatSession: "S1")
-        #expect(
-            FocusChange(known, selectedId: nil, rows: ["S1", "S2"])
-                == FocusChange(select: "S1", clearGate: false))
+        expectEqual(
+            FocusChange(known, selectedId: nil, rows: ["S1", "S2"]),
+            FocusChange(select: "S1", clearGate: false))
     }
 
     @Test("the Esc key gives its intent", arguments: escapeCases)
@@ -1029,6 +1039,6 @@ struct FocusTableTests {
         let intent = EscapeIntent(
             zone: item.zone, escapeHandled: item.handled, isRepeat: item.isRepeat,
             settingsOnTop: item.onTop)
-        #expect(intent == item.intent)
+        expectEqual(intent, item.intent)
     }
 }

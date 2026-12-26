@@ -11,6 +11,6 @@ struct UITestAppTests {
     @Test func noTextFieldOffersACodeFromMailOrMessages() {
         UITestApp.prepare()
         let offers = UserDefaults.standard.object(forKey: "NSAutoFillHeuristicsEnabled") as? Bool
-        #expect(offers == false)
+        expectEqual(offers, false)
     }
 }
