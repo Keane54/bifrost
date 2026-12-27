@@ -325,6 +325,25 @@ struct OverviewTopViewTests {
         expectEqual(p.rows.topView.made - before, 1)
     }
 
+    // The scroll bar that a Mac with a mouse shows has a width of its own, and it comes once there
+    // are more rows than fit. The lines are drawn again beside it then, and not at the next news.
+    @Test func theLinesMakeRoomForAWideScrollBar() async throws {
+        let (p, now) = try await parts(2, asks: [1])
+        let scroll = p.rows.scrollView
+        scroll.scrollerStyle = .legacy
+        scroll.tile()
+        let all = p.rows.bounds.width
+        func widths() -> [CGFloat] { p.rows.topView.subviews.map(\.frame.width) }
+        expectEqual(widths(), [all, all])
+        p.source.apply(rows: Self.rows(40, asks: [1], now: now), error: nil)
+        await p.settle()
+        #expect(scroll.shownWidth < all)
+        expectEqual(widths(), [scroll.shownWidth, scroll.shownWidth])
+        scroll.scrollerStyle = .overlay
+        scroll.tile()
+        expectEqual(widths(), [all, all])
+    }
+
     @Test func aLongCommandKeepsItsTime() async throws {
         let (p, now) = try await parts(1)
         var row = Self.rows(1, now: now)[0]

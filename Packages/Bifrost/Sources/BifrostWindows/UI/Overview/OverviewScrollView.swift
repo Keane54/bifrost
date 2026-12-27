@@ -11,6 +11,9 @@ import AppKit
 package final class OverviewScrollView: NSScrollView {
     package private(set) var topView: OverviewTopView?
     package private(set) var topHeight: CGFloat = 0
+    // The lines have another width now, so they have to be drawn again.
+    var widthChanged: (() -> Void)?
+    private var tiledWidth: CGFloat = 0
 
     // Put the lines over the rows and under the scroll bars.
     func addTop(_ view: OverviewTopView) {
@@ -21,7 +24,7 @@ package final class OverviewScrollView: NSScrollView {
     }
 
     // The width the lines have: what shows of the rows.
-    var shownWidth: CGFloat {
+    package var shownWidth: CGFloat {
         max(0, contentView.frame.width - contentView.contentInsets.right)
     }
 
@@ -83,9 +86,14 @@ package final class OverviewScrollView: NSScrollView {
         }
     }
 
+    // A scroll bar with a width of its own comes and goes with the number of rows, and also when
+    // somebody connects a mouse.
     override package func tile() {
         super.tile()
         place()
+        guard shownWidth != tiledWidth else { return }
+        tiledWidth = shownWidth
+        widthChanged?()
     }
 
     // Each scroll comes through here.

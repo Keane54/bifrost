@@ -153,6 +153,7 @@ package final class OverviewRowsView: NSView, NSTableViewDataSource, NSTableView
         scrollView.contentView.drawsBackground = false
         scrollView.borderType = .noBorder
         scrollView.addTop(topView)
+        scrollView.widthChanged = { [weak self] in self?.showTop() }
         addSubview(scrollView)
         emptyText.textColor = ThemeTokens.textDim.nsColor
         emptyText.isHidden = true
@@ -200,10 +201,7 @@ package final class OverviewRowsView: NSView, NSTableViewDataSource, NSTableView
 
     override package func layout() {
         super.layout()
-        if scrollView.frame != bounds {
-            scrollView.frame = bounds
-            showTop()
-        }
+        if scrollView.frame != bounds { scrollView.frame = bounds }
         guard let metrics = input?.metrics else { return }
         let padding = metrics.points(8)
         let height = emptyText.intrinsicContentSize.height
