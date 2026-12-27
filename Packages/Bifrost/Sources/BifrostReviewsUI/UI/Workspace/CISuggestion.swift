@@ -68,7 +68,7 @@ struct CISuggestionLine: View {
     var body: some View {
         if let commits = page.suggestion.commits {
             VStack(alignment: .leading, spacing: 8) {
-                Text(CISuggestion.text(commits)).look(.note, Look.second)
+                Text(CISuggestion.text(commits)).look(.note, SoftLook.second)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 16) {
                     Button("Open in Settings") { page.links.openCISetting() }

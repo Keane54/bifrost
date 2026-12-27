@@ -16,7 +16,7 @@ struct FixLine: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: WritingLook.space) {
             Text(FixText.state(fix, isInDraft: page.fixes.isInDraft(fix)))
-                .look(.name, Look.second)
+                .look(.name, SoftLook.second)
             Text(verbatim: FixText.name(fix.change.message)).look(.name).lineLimit(1)
             Button("View fix") { page.open(fix: fix.id) }.buttonStyle(SheetButton(small: true))
         }
@@ -44,54 +44,34 @@ struct PageOver: View {
 
 struct FixView: View {
     let page: ReviewPage
-    // What the question is about. It stays while the sheet goes, so that never shows another one.
-    @State private var asked: SentPush?
-    @State private var isAsking = false
     private var fixes: ReviewFixes { page.fixes }
 
     var body: some View {
         if fixes.isOpen {
-            VStack(alignment: .leading, spacing: 0) {
-                PageBar(back: page.section.title) {
-                    fixes.close()
-                } actions: {
-                    if let fix = fixes.open {
-                        FixActions(fix: fix, page: page) {
-                            asked = fixes.current?.push
-                            isAsking = asked != nil
+            AsksToPush(page: page) { push in
+                VStack(alignment: .leading, spacing: 0) {
+                    PageBar(back: page.section.title) {
+                        fixes.close()
+                    } actions: {
+                        if let fix = fixes.open { FixActions(fix: fix, page: page, push: push) }
+                    }
+                    PageColumns {
+                        if let fix = fixes.open {
+                            FixReason(fix: fix, page: page)
+                            FixNotes(page: page)
+                            FixMessage(page: page)
                         }
+                        FixStatus(page: page)
+                    } code: {
+                        code
                     }
                 }
-                PageColumns {
-                    if let fix = fixes.open {
-                        FixReason(fix: fix, page: page)
-                        FixNotes(page: page)
-                        FixMessage(page: page)
-                    }
-                    FixStatus(page: page)
-                } code: {
-                    code
-                }
+                .look(.name)
+                .background(SoftLook.page.color)
             }
-            .look(.name)
-            .background(Look.page.color)
-            .sheet(isPresented: asks) {
-                if let fix = fixes.open, let asked {
-                    PushFixSheet(fix: fix, push: asked, page: page) { isAsking = false }
-                }
-            }
-            // One that closed by itself doesn't come back by itself.
-            .onChange(of: asks.wrappedValue) { _, asks in if !asks { isAsking = false } }
         } else {
             EmptyPage()
         }
-    }
-
-    // It goes by itself once the fix would be another commit, or can't be pushed any more.
-    private var asks: Binding<Bool> {
-        Binding(
-            get: { isAsking && asked.map(fixes.canApply) == true },
-            set: { if !$0 { isAsking = false } })
     }
 
     @ViewBuilder private var code: some View {
@@ -110,17 +90,17 @@ private struct FixReason: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: fix.card.summary).look(.heading, Look.strong).textSelection(.enabled)
+            Text(verbatim: fix.card.summary).look(.heading, SoftLook.strong).textSelection(.enabled)
                 .accessibilityAddTraits(.isHeader)
             HStack(spacing: 8) {
-                Text(FixText.files(fix.change.stat.files)).look(.name, Look.second)
+                Text(FixText.files(fix.change.stat.files)).look(.name, SoftLook.second)
                 SizeText(added: fix.change.stat.added, removed: fix.change.stat.removed)
                     .font(SheetLook.font(.name))
             }
             if let reason = FixText.reason(fix) {
-                Text(written: reason).look(.prose, Look.second).textSelection(.enabled)
+                Text(written: reason).look(.prose, SoftLook.second).textSelection(.enabled)
             }
-            if let note = fix.card.note { Text(note).look(.note, Look.second) }
+            if let note = fix.card.note { Text(note).look(.note, SoftLook.second) }
             if let left = fix.card.leftOut { Text(left).look(.note, Look.needsYou) }
             CommentLink(card: fix.card)
         }
@@ -128,7 +108,7 @@ private struct FixReason: View {
             PagePart("Failed checks") {
                 ForEach(failed, id: \.self) { name in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Image(systemName: "xmark.circle.fill")
+                        Image(systemName: "xmark.circle")
                             .foregroundStyle(Look.failed.color).accessibilityHidden(true)
                         Text(verbatim: name).look(.name)
                     }
@@ -144,7 +124,7 @@ private struct FixReason: View {
             PagePart("Answers") {
                 VStack(alignment: .leading, spacing: 2) {
                     if let author = fix.card.author {
-                        Text(author).look(.name, Look.text, .semibold)
+                        Text(author).look(.name, SoftLook.text, .semibold)
                     }
                     Text(written: quote).look(.prose).textSelection(.enabled)
                 }
@@ -167,7 +147,7 @@ private struct FixReason: View {
                     SaidView(said: said, page: page)
                 }
                 if talk.isPart {
-                    Text("There\u{2019}s more on GitHub").look(.second, Look.second)
+                    Text("There\u{2019}s more on GitHub").look(.second, SoftLook.second)
                 }
             }
             .quoted()
@@ -177,7 +157,7 @@ private struct FixReason: View {
                 if let text = answer.text {
                     Text(written: text).look(.prose).textSelection(.enabled)
                 }
-                Text(FixText.reply(answer)).look(.second, Look.second)
+                Text(FixText.reply(answer)).look(.second, SoftLook.second)
             }
         }
     }
@@ -196,7 +176,7 @@ private struct FixMessage: View {
                     .disabled(!fixes.canEditMessage)
             } else {
                 if let now = fixes.messageAboveBox {
-                    Text("The commit\u{2019}s message now").look(.second, Look.second)
+                    Text("The commit\u{2019}s message now").look(.second, SoftLook.second)
                     Text(verbatim: now).look(.name).textSelection(.enabled)
                 }
                 // An open box can be asked to take the focus again, and then it has to hear of it.
@@ -237,7 +217,7 @@ private struct FixMessage: View {
 }
 
 // What you'd like the agent to change, once you've pressed Revise.
-private struct FixNotes: View {
+struct FixNotes: View {
     let page: ReviewPage
     private var fixes: ReviewFixes { page.fixes }
 
@@ -292,9 +272,9 @@ private struct FixStatus: View {
             }
             if let fix = fixes.open {
                 if let line = standing(fix) {
-                    Text(line).look(.second, Look.second).help(fix.card.agentChecks?.tip ?? "")
+                    Text(line).look(.second, SoftLook.second).help(fix.card.agentChecks?.tip ?? "")
                 }
-                ForEach(lines(fix), id: \.self) { Text($0).look(.note, Look.second) }
+                ForEach(lines(fix), id: \.self) { Text($0).look(.note, SoftLook.second) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -321,43 +301,76 @@ private struct FixStatus: View {
     }
 }
 
-private struct FixActions: View {
+struct FixActions: View {
     let fix: ReadyFix
     let page: ReviewPage
+    // Huginn's card has the one that pushes first, and no way into your draft.
+    var isInCard = false
     // Asks before it's pushed.
     let push: () -> Void
     private var fixes: ReviewFixes { page.fixes }
 
     var body: some View {
         let actions = fix.card.actions
-        if fixes.isInDraft(fix) {
-            Button("Remove from draft") { fixes.takeOut() }.disabled(!fixes.canTakeOut)
-        } else {
-            if actions.contains(.handleMyself) || actions.contains(.clear) {
-                Button(ProposalTexts.discard) { Task { await fixes.discard() } }
-                    .help(FixText.discards(fix, isShared: fixes.isShared(fix)))
+        if isInCard {
+            Group {
+                if fixes.isInDraft(fix) {
+                    inDraft
+                } else {
+                    if actions.contains(.apply) { apply.buttonStyle(CardButtonStyle()) }
+                    redo.buttonStyle(CardButtonStyle())
+                    revise.buttonStyle(CardButtonStyle())
+                    discard
+                }
             }
+            .buttonStyle(WritingLook.button)
+        } else if fixes.isInDraft(fix) {
+            inDraft
+        } else {
+            discard
             if actions.contains(.bringBack) {
                 Button(ProposalTexts.bringBack) { Task { await fixes.bringBack() } }
             }
-            if actions.contains(.redo) {
-                Button(ProposalTexts.redoIt) { Task { await fixes.redo() } }
-                    .disabled(!fixes.can(.redo)).help(help("Makes it again on the newest commit"))
-            }
-            if actions.contains(.askForChanges), fixes.notes == nil {
-                Button(ProposalTexts.askForChanges) { fixes.revise() }
-                    .disabled(!fixes.can(.askForChanges)).help(help(""))
-            }
+            redo
+            revise
             if actions.contains(.apply) {
                 Button("Add to draft") { fixes.addToDraft() }
                     .disabled(!fixes.canAdd)
                     .help(addHelp)
-                Button("\(ProposalTexts.applyAndPush)\u{2026}", action: push)
-                    .buttonStyle(SheetButton(main: true))
-                    .disabled(!fixes.canApply)
-                    .help(help(fixes.typedMessage == nil ? "" : FixText.savesFirst))
+                apply.buttonStyle(AgentButtonStyle())
             }
         }
+    }
+
+    private var inDraft: some View {
+        Button("Remove from draft") { fixes.takeOut() }.disabled(!fixes.canTakeOut)
+    }
+
+    @ViewBuilder private var discard: some View {
+        if fix.card.actions.contains(.handleMyself) || fix.card.actions.contains(.clear) {
+            Button(ProposalTexts.discard) { Task { await fixes.discard() } }
+                .help(FixText.discards(fix, isShared: fixes.isShared(fix)))
+        }
+    }
+
+    @ViewBuilder private var redo: some View {
+        if fix.card.actions.contains(.redo) {
+            Button(ProposalTexts.redoIt) { Task { await fixes.redo() } }
+                .disabled(!fixes.can(.redo)).help(help("Makes it again on the newest commit"))
+        }
+    }
+
+    @ViewBuilder private var revise: some View {
+        if fix.card.actions.contains(.askForChanges), fixes.notes == nil {
+            Button(ProposalTexts.askForChanges) { fixes.revise() }
+                .disabled(!fixes.can(.askForChanges)).help(help(""))
+        }
+    }
+
+    private var apply: some View {
+        Button(ProposalTexts.applyAndPush, action: push)
+            .disabled(!fixes.canApply)
+            .help(help(fixes.typedMessage == nil ? "" : FixText.savesFirst))
     }
 
     private var addHelp: String {
@@ -372,6 +385,38 @@ private struct FixActions: View {
 }
 
 // MARK: - Before it's pushed
+
+// What has the button that pushes the open fix: its page, and Huginn's card. The press only opens
+// the sheet that asks.
+struct AsksToPush<Content: View>: View {
+    let page: ReviewPage
+    @ViewBuilder let content: (_ push: @escaping () -> Void) -> Content
+    // What the question is about. It stays while the sheet goes, so that never shows another one.
+    @State private var asked: SentPush?
+    @State private var isAsking = false
+    private var fixes: ReviewFixes { page.fixes }
+
+    var body: some View {
+        content {
+            asked = fixes.current?.push
+            isAsking = asked != nil
+        }
+        .sheet(isPresented: asks) {
+            if let fix = fixes.open, let asked {
+                PushFixSheet(fix: fix, push: asked, page: page) { isAsking = false }
+            }
+        }
+        // One that closed by itself doesn't come back by itself.
+        .onChange(of: asks.wrappedValue) { _, asks in if !asks { isAsking = false } }
+    }
+
+    // It goes by itself once the fix would be another commit, or can't be pushed any more.
+    private var asks: Binding<Bool> {
+        Binding(
+            get: { isAsking && asked.map(fixes.canApply) == true },
+            set: { if !$0 { isAsking = false } })
+    }
+}
 
 // What goes, on which branch and as whom, with what stays here beside it. Push is an
 // Apply like any other, with all of its own checks.
@@ -431,7 +476,7 @@ struct PushSheet: View {
                 SheetFacts(facts: facts).padding(.bottom, 12)
                 ForEach(going) { GoingRow(going: $0) }
                 Hairline(colour: Look.rowLine)
-                Text(SheetText.checksAgain).look(.second, Look.second).padding(.top, 9)
+                Text(SheetText.checksAgain).look(.second, SoftLook.second).padding(.top, 9)
             }
         } foot: {
             Spacer(minLength: 0)

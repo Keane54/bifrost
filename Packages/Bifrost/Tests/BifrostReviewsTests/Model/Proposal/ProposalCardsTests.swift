@@ -112,8 +112,8 @@ struct ProposalCardsTests {
         expectEqual(
             cards.map(\.place),
             [
-                ".github/workflows/_production.yml line 12 · Copilot",
-                "PTF-0808, acceptance criteria · user-b", "release.yml line 30 · Copilot",
+                "_production.yml:12 · Copilot", "PTF-0808, acceptance criteria · user-b",
+                "release.yml:30 · Copilot",
             ])
         expectEqual(cards[0].actions, [.apply, .askForChanges, .handleMyself])
         expectEqual(cards[1].actions, [.apply, .askForChanges, .handleMyself])
@@ -175,7 +175,7 @@ struct ProposalCardsTests {
             text: "Which limit?", place: "src/a.swift line 3", at: Rows.at(-60),
             seenUntil: Rows.at(-70))
         let asked = try #require(Self.cards(try Self.state([("PRRT_1", old)])).first)
-        #expect(asked.summary == "Which limit?" && asked.place == "src/a.swift line 3")
+        #expect(asked.summary == "Which limit?" && asked.place == "a.swift:3")
         #expect(asked.line == nil && asked.quote == nil)
     }
 

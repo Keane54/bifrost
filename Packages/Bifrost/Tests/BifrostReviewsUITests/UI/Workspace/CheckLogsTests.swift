@@ -72,6 +72,20 @@ struct CheckLogsTests {
         #expect(!f.logs.isOpen(last))
     }
 
+    // One that comes while you're looking would push down the checks under it, so it waits for a
+    // click, and then it's there at once.
+    @Test func aLogThatComesWhileYouLookStaysClosed() async throws {
+        let f = try await fixture([11, 12])
+        f.page.section = .checks
+        await look(f)
+        let all = try [11, 12].map { try #require(JobID($0)) }
+        #expect(f.logs.logs.count == 2 && !all.contains(where: f.logs.isOpen))
+        f.logs.fold(all[0])
+        expectEqual(all.map(f.logs.isOpen), [true, false])
+        await look(f)
+        expectEqual(f.asked.values.sorted(), [11, 12])
+    }
+
     // Another check fails while you read, and it's listed before them.
     @Test func whatIsOpenStaysOpen() async throws {
         let f = try await fixture([11, 12, 13])
@@ -148,7 +162,7 @@ struct CheckLogsTests {
         expectEqual(f.logs.shown(job, text), 0..<60)
     }
 
-    // Show in Files is there for a file of the pull request, and goes to the line.
+    // Open file is there for a file of the pull request, and goes to the line.
     @Test func theWayToTheFile() async throws {
         let f = try await fixture([11])
         let here = try #require(Self.log().text?.reason)

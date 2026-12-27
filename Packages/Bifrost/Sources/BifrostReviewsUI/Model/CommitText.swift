@@ -3,21 +3,19 @@ import BifrostReviews
 import Foundation
 
 package enum CommitText {
-    // Under the heading when a force-push took your reviewed commit out of the branch.
-    package static let replaced =
-        "This branch was force-pushed, so its commits were replaced. You can still see what "
-        + "changed since your review."
+    // In the open row when a force-push took your reviewed commit out of the branch.
+    package static let replaced = "Commits replaced by a force push"
     // For a comment, a viewed mark or anything else that belongs to the whole comparison.
     package static let refused = "Switch to All to comment or mark files as viewed."
     // Beside those in the menu.
     package static let isOpen = "one commit is open"
 
     package static func name(_ commits: NewCommits) -> String {
-        if commits.isReplaced { return "Commits replaced since your review" }
+        if commits.isReplaced { return "Commits replaced" }
         return switch commits.count {
         case 1: "1 new commit"
         case let count?: "\(count) new commits"
-        case nil: "New commits since your review"
+        case nil: "New commits"
         }
     }
 

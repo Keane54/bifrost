@@ -43,7 +43,7 @@ package enum PollQuery {
     // The fields of both kinds of PR. A PR of the For review list reads no reviews, threads or
     // comments.
     private static let head = """
-        id number title isDraft additions deletions createdAt updatedAt
+        id number title isDraft additions deletions changedFiles createdAt updatedAt
         repository { name owner { login } }
         author { login }
         reviewDecision

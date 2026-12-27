@@ -24,7 +24,7 @@ struct ApplyAllSheet: View {
             HStack(alignment: .top, spacing: 0) {
                 ItemList(rows: rows, model: model)
                     .frame(width: SheetLook.list)
-                    .background(Look.page.color)
+                    .background(SoftLook.page.color)
                     .overlay(alignment: .trailing) { Look.hairline.color.frame(width: 1) }
                 if let row = rows.first(where: { $0.id == model.selected }) ?? rows.first {
                     VStack(spacing: 0) {
@@ -77,7 +77,7 @@ extension ApplyAllState {
 
     fileprivate var colour: TokenColour {
         switch self {
-        case .ready, .waits, .removed: Look.second
+        case .ready, .waits, .removed: SoftLook.second
         case .changed: Look.needsYou
         case .applying, .working: Look.agent
         case .applied: Look.passed
@@ -136,11 +136,11 @@ private struct ItemRow: View {
                 model.select(row.id)
             } label: {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(verbatim: title).look(.name, Look.strong, .semibold)
+                    Text(verbatim: title).look(.name, SoftLook.strong, .semibold)
                     if let state = ApplyAllText.state(row.state) {
                         Text(state).look(.name, row.state.colour, .medium)
                     } else {
-                        Text(verbatim: model.place(row.card)).look(.name, Look.second)
+                        Text(verbatim: model.place(row.card)).look(.name, SoftLook.second)
                             .truncationMode(.middle)
                     }
                 }
@@ -155,7 +155,7 @@ private struct ItemRow: View {
             .opacity(isOff && !isSelected ? 0.6 : 1)
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
-        .background(isSelected ? Look.raised.color : .clear)
+        .background(isSelected ? SoftLook.raised.color : .clear)
         .overlay(alignment: .leading) {
             if isSelected {
                 Look.accent.color.frame(width: Look.stripe).accessibilityHidden(true)
@@ -278,7 +278,7 @@ private struct ItemDetails: View {
                 }
                 reply
                 if !card.asks {
-                    Text(ApplyAllText.does(together)).look(.note, Look.second)
+                    Text(ApplyAllText.does(together)).look(.note, SoftLook.second)
                         .padding(.top, 10)
                 }
             }
@@ -296,10 +296,10 @@ private struct ItemDetails: View {
 
     private var head: some View {
         HStack(spacing: 10) {
-            Text(verbatim: ApplyAllText.title(card)).look(.heading, Look.strong)
+            Text(verbatim: ApplyAllText.title(card)).look(.heading, SoftLook.strong)
                 .layoutPriority(1)
                 .accessibilityAddTraits(.isHeader)
-            Text(verbatim: model.place(card)).look(.name, Look.second).truncationMode(.middle)
+            Text(verbatim: model.place(card)).look(.name, SoftLook.second).truncationMode(.middle)
             if let state = ApplyAllText.state(row.state) {
                 Text(state).look(.name, row.state.colour, .medium).layoutPriority(1)
             }
@@ -316,7 +316,7 @@ private struct ItemDetails: View {
         let colour: TokenColour =
             switch row.state {
             case .failed: Look.failed
-            case .applied, .applying: Look.second
+            case .applied, .applying: SoftLook.second
             default: Look.needsYou
             }
         let state: String? =
@@ -327,7 +327,7 @@ private struct ItemDetails: View {
             }
         return [
             state.map { ($0, colour) }, card.leftOut.map { ($0, Look.needsYou) },
-            card.note.map { ($0, Look.needsYou) }, card.reading.map { ($0, Look.second) },
+            card.note.map { ($0, Look.needsYou) }, card.reading.map { ($0, SoftLook.second) },
         ].compactMap(\.self)
     }
 
@@ -348,7 +348,7 @@ private struct ItemDetails: View {
                     Boxed {
                         VStack(alignment: .leading, spacing: 4) {
                             Prose(going.text ?? FixText.fixedBy)
-                            Text(FixText.namesCommit).look(.note, Look.second)
+                            Text(FixText.namesCommit).look(.note, SoftLook.second)
                         }
                     }
                 }
@@ -391,7 +391,7 @@ private struct ItemPart<Content: View, Buttons: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 8) {
-                Text(title).look(.second, Look.second, .semibold)
+                Text(title).look(.second, SoftLook.second, .semibold)
                     .accessibilityAddTraits(.isHeader)
                 if let author { AuthorTag(author: author) }
                 Spacer(minLength: 0)
@@ -412,7 +412,7 @@ private struct Boxed<Content: View>: View {
         content
             .padding(.horizontal, 12).padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(isAgent ? Look.agent.opacity(0.06).color : Look.page.color)
+            .background(isAgent ? Look.agent.opacity(0.06).color : SoftLook.page.color)
             .border(isAgent ? Look.agent.opacity(0.27).color : Look.hairline.color)
     }
 }
@@ -463,7 +463,8 @@ private struct TalkPart: View {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text((said.isAgent ? DraftAuthor.agent : .you).rawValue)
                                     .look(
-                                        .second, said.isAgent ? Look.agent : Look.second, .semibold)
+                                        .second, said.isAgent ? Look.agent : SoftLook.second,
+                                        .semibold)
                                 Text(written: said.text).look(.prose).textSelection(.enabled)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -518,7 +519,7 @@ private struct TalkPart: View {
     }
 
     private var placeholder: some View {
-        Text(ApplyAllText.askOrChange).font(WritingLook.code).foregroundStyle(Look.faint.color)
+        Text(ApplyAllText.askOrChange).font(WritingLook.code).foregroundStyle(SoftLook.faint.color)
             .padding(.horizontal, WritingLook.inset.width)
             .padding(.vertical, WritingLook.inset.height)
             .allowsHitTesting(false).accessibilityHidden(true)
@@ -538,27 +539,28 @@ private struct AskedPart: View {
             ItemPart(talk.said.count > 1 ? ApplyAllText.conversation : ApplyAllText.comment) {
                 VStack(alignment: .leading, spacing: 0) {
                     HunkView(lines: code)
+                    if !code.isEmpty { HairLine() }
                     ForEach(talk.said) { said in
                         if said.id != talk.said.first?.id { Hairline(colour: Look.rowLine) }
                         self.said(said)
                     }
                     if talk.isPart {
-                        Text("There\u{2019}s more on GitHub").look(.note, Look.second)
+                        Text("There\u{2019}s more on GitHub").look(.note, SoftLook.second)
                             .padding(.horizontal, 12).padding(.bottom, 10)
                     }
                 }
-                .background(Look.page.color).border(Look.hairline.color)
+                .background(SoftLook.page.color).border(Look.hairline.color)
             }
         } else if let said = comment {
             ItemPart(ApplyAllText.comment) {
-                self.said(said).background(Look.page.color).border(Look.hairline.color)
+                self.said(said).background(SoftLook.page.color).border(Look.hairline.color)
             }
         } else if let quote = card.quote {
             ItemPart(ApplyAllText.comment) {
                 Boxed {
                     VStack(alignment: .leading, spacing: 5) {
                         if let author = card.author {
-                            Text(verbatim: author).look(.name, Look.strong, .semibold)
+                            Text(verbatim: author).look(.name, SoftLook.strong, .semibold)
                         }
                         Prose(quote, hidesHints: true)
                     }
@@ -605,7 +607,7 @@ private struct ChangePart: View {
                         .help(change.message)
                     if let checks = card.agentChecks {
                         Text("\(ProposalTexts.agentChecks): \(checks.text)")
-                            .look(.note, Look.second).help(checks.tip ?? "")
+                            .look(.note, SoftLook.second).help(checks.tip ?? "")
                     }
                 }
                 .textSelection(.enabled)
@@ -646,9 +648,9 @@ private struct PatchFileView: View {
         let shown = isLong && !showsAll ? lines.prefix(Self.most) : lines[...]
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 10) {
-                Text(verbatim: CodeText.visible(file.path)).look(.name, Look.strong)
+                Text(verbatim: CodeText.visible(file.path)).look(.name, SoftLook.strong)
                     .truncationMode(.middle).help(file.path)
-                ForEach(file.notes, id: \.self) { Text(verbatim: $0).look(.name, Look.second) }
+                ForEach(file.notes, id: \.self) { Text(verbatim: $0).look(.name, SoftLook.second) }
                 SizeText(added: file.added, removed: file.removed)
                     .font(SheetLook.font(.name)).fixedSize()
             }
@@ -666,7 +668,7 @@ private struct PatchFileView: View {
                     }
                 }
                 .padding(.vertical, 3)
-                .background(Look.field.color)
+                .background(SoftLook.field.color)
                 .border(Look.hairline.color)
             }
             if isLong {

@@ -153,7 +153,7 @@ final class ReviewTicketEditsTests: AgentCardsFixture {
         await end()
     }
 
-    // Beside a reply each leads to its own, and one whose comment is gone is under the strip.
+    // Beside a reply each leads to its own, and one whose comment is gone is under the card.
     @Test func eachHasItsOwnPlace() async throws {
         try await start()
         try await ask("T9", Self.edit())
@@ -168,7 +168,7 @@ final class ReviewTicketEditsTests: AgentCardsFixture {
                 .mine(.comments, .proposals(proposals: 2, questions: 0))
             ) { ($0.replies, $0.ticketEdits) = (1, 1) })
         page.run(.ticketEdits)
-        #expect(page.section == .overview && page.wanted == .held(one))
+        #expect(page.section == .feedback && page.wanted == .held(one))
         await end()
     }
 

@@ -13,6 +13,10 @@ final class SearchBox: NSView, NSTextFieldDelegate {
     var onGo: () -> Void = {}
     // Esc in an empty field.
     var onLeave: () -> Void = {}
+    // The keyboard went somewhere else.
+    var onEnd: () -> Void = {}
+    // It's only there while you search, so one Esc is enough whatever it says.
+    var closes = false
     private let icon = NSImageView()
     private let clear = NSButton()
     private var isEditing = false {
@@ -25,24 +29,24 @@ final class SearchBox: NSView, NSTextFieldDelegate {
         super.init(frame: .zero)
         wantsLayer = true
         icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        icon.contentTintColor = Look.second.nsColor
+        icon.contentTintColor = SoftLook.second.nsColor
         icon.symbolConfiguration = .init(pointSize: 12, weight: .regular)
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
         field.font = Fonts.look(.name)
-        field.textColor = Look.text.nsColor
+        field.textColor = SoftLook.text.nsColor
         field.cell?.isScrollable = true
         field.cell?.wraps = false
         field.placeholderAttributedString = NSAttributedString(
             string: placeholder,
-            attributes: [.foregroundColor: Look.faint.nsColor, .font: Fonts.look(.name)])
+            attributes: [.foregroundColor: SoftLook.faint.nsColor, .font: Fonts.look(.name)])
         field.setAccessibilityLabel(label)
         field.delegate = self
         clear.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Clear")
         clear.symbolConfiguration = .init(pointSize: 10, weight: .regular)
         clear.isBordered = false
-        clear.contentTintColor = Look.second.nsColor
+        clear.contentTintColor = SoftLook.second.nsColor
         clear.target = self
         clear.action = #selector(emptied)
         clear.isHidden = true
@@ -69,7 +73,7 @@ final class SearchBox: NSView, NSTextFieldDelegate {
     override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
-        layer?.backgroundColor = Look.field.cgColor
+        layer?.backgroundColor = SoftLook.field.cgColor
         layer?.borderWidth = 1
         layer?.borderColor = (isEditing ? Look.accent : Look.controlEdge).cgColor
     }
@@ -77,6 +81,8 @@ final class SearchBox: NSView, NSTextFieldDelegate {
     override func mouseDown(with event: NSEvent) { focus() }
 
     func focus() { window?.makeFirstResponder(field) }
+
+    var hasKeyboard: Bool { field.currentEditor() != nil }
 
     // The text as the page has it, which can change without anybody typing here.
     func show(_ text: String) {
@@ -90,7 +96,11 @@ final class SearchBox: NSView, NSTextFieldDelegate {
     }
 
     func controlTextDidBeginEditing(_ note: Notification) { isEditing = true }
-    func controlTextDidEndEditing(_ note: Notification) { isEditing = false }
+
+    func controlTextDidEndEditing(_ note: Notification) {
+        isEditing = false
+        onEnd()
+    }
 
     func controlTextDidChange(_ note: Notification) {
         clear.isHidden = field.stringValue.isEmpty
@@ -102,7 +112,9 @@ final class SearchBox: NSView, NSTextFieldDelegate {
     ) -> Bool {
         switch selector {
         case #selector(NSResponder.cancelOperation(_:)):
-            if field.stringValue.isEmpty { onLeave() } else { emptied() }
+            let leaves = closes || field.stringValue.isEmpty
+            if !field.stringValue.isEmpty { emptied() }
+            if leaves { onLeave() }
         case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.moveDown(_:)):
             onGo()
         default: return false

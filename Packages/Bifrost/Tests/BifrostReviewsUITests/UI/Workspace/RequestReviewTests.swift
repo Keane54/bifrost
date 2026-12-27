@@ -89,10 +89,6 @@ struct RequestReviewTests {
         workspace.links.askedAlready = { [work] in work.askedAlready(for: $1, on: $0) }
     }
 
-    private var goal: OverviewPoint.Goal? {
-        page.points.first { $0.id == "changes-user-b" }?.goal
-    }
-
     // MARK: - Where it's offered
 
     @Test func theMenuSaysWhyNobodyCanBeAsked() async throws {
@@ -103,7 +99,7 @@ struct RequestReviewTests {
         ) {
             expectEqual(
                 review.menuState.title(.requestReview),
-                why.map { "Request Review (\($0))" } ?? "Request Review\u{2026}",
+                why.map { "Request Review (\($0))" } ?? "Request Review",
                 sourceLocation: sourceLocation)
             #expect(
                 review.menuState.can(.requestReview) == (why == nil),
@@ -149,24 +145,28 @@ struct RequestReviewTests {
         await end()
     }
 
-    // There's still something to read before that.
-    @Test func thePointAsksOnceTheyHaveSomethingNewToLookAt() async throws {
-        submits()
+    // Overview's line about the changes leads to what they said.
+    @Test func whatTheyAskedForIsBehindItsLine() async throws {
         let review = workspace.window()
         defer { review.window.close() }
         await workspace.poll()
-        expectEqual(goal, .requestReview)
-        workspace.talk.reviews = [try self.review("user-b", of: "a")]
-        await workspace.poll()
-        expectEqual(goal, .comment("R-user-b"))
-        // At the side you can ask them all the same.
-        #expect(page.askOffer.people.map(\.login) == ["user-b"])
+        let lines = page.overviewRows(nil).first?.lines
+        expectEqual(
+            lines?.first { $0.text == "Changes requested" }?.goal, .comment("R-user-b"))
         await end()
     }
 
     // MARK: - The sheet
 
-    private enum Way: CaseIterable { case point, side, menu }
+    private func press(_ name: String, in view: some View) async throws {
+        let window = hosted(view, NSSize(width: 1000, height: 400))
+        defer { window.close() }
+        let host = try #require(window.contentView)
+        try #require(await waitUntil { host.element(name) != nil })
+        expectEqual(host.element(name)?.accessibilityPerformPress?(), true)
+    }
+
+    private enum Way: CaseIterable { case mainButton, more, menu }
 
     // Each of them opens the same sheet, and opening it sends nothing.
     @Test(arguments: Way.allCases)
@@ -175,18 +175,15 @@ struct RequestReviewTests {
         let review = workspace.window()
         defer { review.window.close() }
         await workspace.poll()
+        let state = review.split.bar
         switch way {
-        case .point:
-            expectEqual(goal, .requestReview)
-            page.requestReview()
-        case .side:
-            let side = hosted(AsideView(page: page), NSSize(width: 236, height: 500))
-            defer { side.close() }
-            let host = try #require(side.contentView)
-            await waitUntil { host.element("Request review\u{2026}") != nil }
-            let button = host.element("Request review\u{2026}")
-            expectEqual(button?.accessibilityPerformPress?(), true)
-            await waitUntil { review.submitting != nil }
+        case .mainButton:
+            try await press(
+                "Request review",
+                in: ReviewBar(page: page, state: state, search: SearchBox("Search")))
+        case .more:
+            try await press(
+                "Request review", in: VStack { MoreItems(page: page, state: state) })
         case .menu: #expect(review.run(.review(.requestReview)))
         }
         await review.submitting?.value
@@ -203,7 +200,7 @@ struct RequestReviewTests {
     }
 
     // It doesn't wait for the next look at GitHub, and closing it without a click reads nothing.
-    @Test func thePointGoesOnceYouHaveAsked() async throws {
+    @Test func nobodyIsOfferedOnceYouHaveAsked() async throws {
         github.takesRequests(
             on: try Workspace.facts(pr),
             from: ReviewerRules.reviewersToOffer(workspace.talk, viewer: "viewer-a"))
@@ -222,9 +219,9 @@ struct RequestReviewTests {
         #expect(github.requests == [["ID-user-b"]] && model.isSubmitted)
         expectEqual(page.askOffer, .held("nobody to ask"))
         workspace.talk.requested = ["user-b"]
-        #expect(goal != nil && review.run(.closePanel) && page.facts.isReading)
+        #expect(review.run(.closePanel) && page.facts.isReading)
         await page.facts.talkRead?.value
-        #expect(goal == nil)
+        expectEqual(page.askOffer, .held("nobody to ask"))
         await end()
     }
 
@@ -262,7 +259,7 @@ struct RequestReviewTests {
             review.window.setContentSize(NSSize(width: width, height: 800))
             page.section = .overview
             await workspace.poll()
-            await review.settle { goal == .requestReview }
+            await review.settle { !page.askOffer.people.isEmpty }
             review.window.layoutIfNeeded()
             let back = try #require(
                 Snapshot.image(of: review.split.view, background: .black))

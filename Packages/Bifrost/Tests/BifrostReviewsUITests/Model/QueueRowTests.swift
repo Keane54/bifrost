@@ -6,19 +6,6 @@ import Testing
 @testable import BifrostReviewsUI
 
 struct QueueRowTests {
-    @Test func onlyWholeReasonsAreShown() {
-        func fitting(_ widths: [Double], in width: Double) -> Int {
-            QueueRow.fitting(widths, gap: 10, more: 20, in: width)
-        }
-        expectEqual(fitting([], in: 100), 0)
-        expectEqual(fitting([40, 40], in: 90), 2)
-        // The second would fit by itself, but not with "+1" after it.
-        expectEqual(fitting([40, 40, 40], in: 100), 1)
-        expectEqual(fitting([40, 40, 40], in: 120), 2)
-        // One that's too long is cut off, as the row says something at least.
-        expectEqual(fitting([400, 40], in: 100), 1)
-    }
-
     @Test func theColumnsFillTheTable() {
         for width in [900.0, 1149, 1150, 1280, 1800] {
             let columns = TableColumns(width: width)
@@ -91,26 +78,67 @@ struct QueueRowTests {
         expectEqual(QueueRow(row, isOpen: false, now: Workspace.now, zone: .gmt).author, "You")
     }
 
-    // The queue has less room, and it only knows how many commits there are of the open one.
-    @MainActor @Test func theQueueSaysItShorter() throws {
-        var row = try Workspace.row(1, .forReview)
-        var checks = PRReason("lint failed", isBad: true, about: .checks)
-        checks.short = "1 check failed"
-        row.others = [checks, PRReason("New commits since Huginn\u{2019}s review", about: .commits)]
-        func reasons(_ commits: NewCommits?) -> [QueueRow.Reason] {
-            QueueRow(row, isOpen: true, newCommits: commits, now: Workspace.now, zone: .gmt)
-                .reasons.filter { $0.text != "Review requested" }
-        }
-        expectEqual(
-            reasons(nil).map(\.text), ["lint failed", "New commits since Huginn\u{2019}s review"])
-        expectEqual(reasons(nil)[0].inQueue, "1 check failed")
-        let known = reasons(try Workspace.newCommits(["One", "Two", "Three"]))[1]
-        #expect(known.inQueue == "3 new commits" && known.tone == .new)
-        let replaced = reasons(try Workspace.newCommits(["One"], isReplaced: true))[1]
-        expectEqual(replaced.inQueue, "Commits replaced")
+    // MARK: - The list
+
+    private func lead(_ row: PRQueueRow, _ commits: NewCommits? = nil) -> QueueRow.Lead? {
+        QueueRow(row, isOpen: false, newCommits: commits, now: Workspace.now, zone: .gmt).lead
     }
 
-    // The queue goes first, then the files.
+    // In its short words, and the tip has the others and all of it. New commits are yours to look
+    // at, and the failed check of somebody else's is theirs.
+    @MainActor @Test func theListShowsOneReason() throws {
+        var row = try Workspace.row(1, .forReview)
+        row.reason.isSaid = true
+        #expect(lead(row) == nil)
+        var checks = PRReason("lint failed", isBad: true, about: .checks)
+        checks.short = "1 check failed"
+        var commits = PRReason("New commits since Huginn\u{2019}s review", about: .commits)
+        commits.short = "New commits"
+        row.others = [checks]
+        #expect(lead(row) == .init(text: "1 check failed", tone: .bad, icon: .failed))
+        row.others = [checks, commits]
+        #expect(lead(row) == .init(text: "New commits", tone: .new, icon: .commits))
+        let tip = QueueRow(row, isOpen: false, now: Workspace.now, zone: .gmt).tip
+        for text in ["lint failed", commits.text, "Review requested"] {
+            #expect(tip.contains(text))
+        }
+        // How many there are is only known while it's open.
+        row.others = [commits]
+        #expect(lead(row) == .init(text: "New commits", tone: .new, icon: .commits))
+        let three = try Workspace.newCommits(["One", "Two", "Three"])
+        expectEqual(lead(row, three)?.text, "3 new commits")
+        let other = try Workspace.newCommits(["One"], isReplaced: true)
+        expectEqual(lead(row, other)?.text, "Commits replaced")
+        // It's red where it's yours to know, and what's Huginn's is always purple.
+        (row.group, row.others) = (.reviewed, [checks])
+        expectEqual(lead(row)?.tone, .plain)
+        row.others = [PRReason("Review ready", about: .findings)]
+        #expect(lead(row)?.tone == .agent && lead(row)?.icon == .agent)
+        row.others = [PRReason("Fix ready", about: .fixes)]
+        #expect(lead(row)?.tone == .agent && lead(row)?.icon == .fix)
+    }
+
+    // Your own row has no author, so without a reason its last line would be empty.
+    @MainActor @Test func aRowAlwaysSaysSomething() throws {
+        var row = try Workspace.row(1, .readyToMerge)
+        row.reason = PRReason("Ready to merge", step: .merge, isSaid: true, icon: .approved)
+        #expect(lead(row) == nil)
+        row.isYours = true
+        #expect(lead(row) == .init(text: "Ready to merge", tone: .ready, icon: .approved))
+        // That it's a draft is only the first thing to say when there's nothing else.
+        (row.group, row.isDraft) = (.needsAttention, true)
+        expectEqual(lead(row)?.text, "Draft")
+        row.others = [PRReason("user-b commented", step: .reply, about: .words)]
+        #expect(lead(row) == .init(text: "user-b commented", tone: .plain, icon: .talk))
+        // Without the small headings, one that waits says what for.
+        (row.group, row.wait) = (.waiting, .changes)
+        row.reason = PRReason("You requested changes", isSaid: true)
+        expectEqual(lead(row)?.text, "You requested changes")
+    }
+
+    // MARK: - What there's room for
+
+    // The list goes first, then the files.
     @Test func theCodeKeepsItsWidth() {
         expectEqual(room(.code, 1280), Self.all)
         expectEqual(room(.code, 1100), PanelRoom(list: false, files: true, notes: false))
@@ -121,11 +149,15 @@ struct QueueRowTests {
         expectEqual(room(.other, 900), Self.all)
     }
 
-    @Test func notesPushTheQueueAway() {
+    // The panel at the right is only beside the code, so nothing makes room for it elsewhere.
+    @Test func notesPushTheListAway() {
         let wants = PanelRoom(list: true, files: true, notes: true)
-        expectEqual(room(.other, 1280, wants: wants), wants)
-        expectEqual(room(.other, 1100, wants: wants).list, false)
-        expectEqual(room(.code, 1280, wants: wants).list, false)
+        for page in [PanelRoom.Page.other, .fix] {
+            expectEqual(room(page, 1100, wants: wants), Self.all)
+        }
+        expectEqual(
+            room(.code, 1280, wants: wants), PanelRoom(list: false, files: true, notes: true))
+        expectEqual(room(.code, 1800, wants: wants), wants)
     }
 
     @Test func theSessionAtTheSideTakesTheListsRoom() {

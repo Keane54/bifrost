@@ -91,7 +91,7 @@ package enum WritingText {
     // you've closed the sheet in the middle.
     package static func submit(_ saved: SavedReview, isOwn: Bool) -> String {
         if let count = saved.submissionCount { return count.text }
-        let title = isOwn ? "Submit comments\u{2026}" : "Submit review\u{2026}"
+        let title = isOwn ? "Submit comments" : "Submit review"
         let waiting = saved.draft.readyCount
         if waiting > 0 { return "\(title) \u{00b7} \(waiting) not sent" }
         let open = saved.draft.unfinishedCount

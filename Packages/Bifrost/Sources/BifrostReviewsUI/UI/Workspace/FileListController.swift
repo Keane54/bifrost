@@ -101,7 +101,7 @@ final class FileListController: NSViewController {
 
     private final class Background: NSView {
         override var wantsUpdateLayer: Bool { true }
-        override func updateLayer() { layer?.backgroundColor = Look.sideBar.cgColor }
+        override func updateLayer() { layer?.backgroundColor = SoftLook.sideBar.cgColor }
 
         override init(frame: NSRect) {
             super.init(frame: frame)
@@ -123,7 +123,7 @@ final class FileListController: NSViewController {
         // It follows you, and nothing else moves it.
         if here != revealed, list.canScroll {
             revealed = here
-            if let here { list.scroll(to: here, atTop: false) }
+            if let here { list.scroll(to: here) }
         }
     }
 
@@ -336,7 +336,7 @@ struct Chevron: View {
     var body: some View {
         Image(systemName: isOpen ? "chevron.down" : "chevron.right")
             .font(.system(size: size, weight: .medium)).frame(width: 12)
-            .foregroundStyle(Look.faint.color)
+            .foregroundStyle(SoftLook.faint.color)
             .accessibilityHidden(true)
     }
 }
@@ -374,20 +374,20 @@ private struct FileListRow: View {
             HStack(spacing: 0) {
                 if looks.showsFolder, !name.folder.isEmpty {
                     Text(name.folder + "/").truncationMode(.head)
-                        .foregroundStyle(Look.second.color)
+                        .foregroundStyle(SoftLook.second.color)
                 }
                 Text(name.name).truncationMode(.tail).layoutPriority(1)
-                    .foregroundStyle((isQuiet ? Look.second : Look.text).color)
+                    .foregroundStyle((isQuiet ? SoftLook.second : SoftLook.text).color)
             }
             Spacer(minLength: 0)
             Group {
                 if looks.marks.contains(.conversation) {
-                    Image(systemName: "bubble.left").foregroundStyle(Look.second.color)
+                    Image(systemName: "bubble.left").foregroundStyle(SoftLook.second.color)
                 }
                 if looks.marks.contains(.finding) { AgentMark(size: 12) }
                 if looks.marks.contains(.draft) {
                     Image(systemName: "pencil").fontWeight(.bold)
-                        .foregroundStyle(Look.second.color)
+                        .foregroundStyle(SoftLook.second.color)
                 }
             }
             .font(.system(size: 11))

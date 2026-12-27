@@ -15,14 +15,14 @@ struct ViewedIcon: View {
         let accent = Look.accent.color
         ZStack {
             switch state {
-            case .notViewed: ring(unit, Look.second.color)
+            case .notViewed: ring(unit, SoftLook.second.color)
             case .updated:
                 ring(unit, accent)
                 HalfDisc().fill(accent).padding(unit * 4.2)
             case .viewed:
                 Circle().fill(accent).padding(unit * 1.3)
                 Tick().stroke(
-                    Look.page.color,
+                    SoftLook.page.color,
                     style: StrokeStyle(lineWidth: unit * 1.7, lineCap: .round, lineJoin: .round))
             }
         }
@@ -57,25 +57,9 @@ struct ViewedIcon: View {
     }
 }
 
-// How much of the comparison you've viewed.
-struct ViewedRing: View {
-    let share: Double
-
-    var body: some View {
-        ZStack {
-            Circle().inset(by: 1).stroke(Look.accent.opacity(0.25).color, lineWidth: 2)
-            Circle().inset(by: 1).trim(from: 0, to: share)
-                .stroke(Look.accent.color, lineWidth: 2)
-                .rotationEffect(.degrees(-90))
-        }
-        .frame(width: 14, height: 14)
-        .accessibilityHidden(true)
-    }
-}
-
 // Words you can press, without an edge.
 struct WordButtonStyle: ButtonStyle {
-    var colour = Look.second
+    var colour = SoftLook.second
 
     func makeBody(configuration: Configuration) -> some View {
         Word(configuration: configuration, colour: colour)
@@ -90,7 +74,7 @@ struct WordButtonStyle: ButtonStyle {
         var body: some View {
             let isOn = isEnabled && isPointedAt
             configuration.label
-                .foregroundStyle((isOn ? Look.strong : colour).color)
+                .foregroundStyle((isOn ? SoftLook.strong : colour).color)
                 .contentShape(.rect)
                 .opacity(isEnabled ? 1 : 0.4)
                 .onHover { isPointedAt = $0 }

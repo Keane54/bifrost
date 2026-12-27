@@ -323,8 +323,10 @@ public final class Shell {
     private(set) var motion: BackgroundMotion?
     private var windowKey = false
     private var windowVisible = false
-    // The review window while it's open (ShellReviewWindow.swift). Closed, nothing of it is left.
+    // The review window while it's open (ShellReviewWindow.swift). Closed, nothing of it is left
+    // but the last reads, so they're there at once when it opens again.
     var reviewWindow: ReviewWindow?
+    private let keptFacts = KeptFacts()
     // Hears when the review window is covered or comes back.
     var reviewSight: Task<Void, Never>?
     // The session whose chat is in the review window (ShellReviewSession.swift).
@@ -1143,6 +1145,7 @@ public final class Shell {
                 openOnGitHub: { [weak self] pr in try await self?.reviews.links.openOnGitHub(pr) },
                 openSettings: { [weak self] in self?.openSettingsFromReview() },
                 explain: explainModel))
+        links.kept = keptFacts
         links.openCISetting = { [weak self] in
             self?.openSettingsFromReview(at: SettingsTarget(.reviews(.fixCI)))
         }

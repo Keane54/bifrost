@@ -48,6 +48,41 @@ package enum AgentText {
         return left == 0 ? "All findings checked." : "\(findings(left)) to check."
     }
 
+    // MARK: - In the card
+
+    static let huginn = "Huginn"
+    static let answer = "Answer"
+    static let notReviewed = "Not reviewed"
+
+    static func commitsNotReviewed(_ commits: Int?) -> String {
+        "\(commits.map { count($0, "commit") } ?? newCommitsShort) not reviewed"
+    }
+
+    // "Question", or "2 questions, 1 fix ready" with something to look at besides.
+    static func asks(_ questions: Int, _ ready: AgentWork.Ready) -> String {
+        let asked = questions == 1 ? question : self.questions(questions)
+        if ready.all == 0 { return asked }
+        let rest = self.ready(ready)
+        return "\(asked), \(rest.prefix(1).lowercased())\(rest.dropFirst())"
+    }
+
+    // "a.ts", "3 files".
+    static func files(_ paths: [String]) -> String? {
+        guard let path = paths.first else { return nil }
+        return paths.count == 1
+            ? path.split(separator: "/").last.map(String.init) : "\(paths.count) files"
+    }
+
+    // The card says what's ready, so its button only has to say that you'll see it. Beside a list
+    // of the fixes it says what else there is.
+    static func card(_ action: AgentAction, _ naming: AgentWork.Naming) -> String {
+        switch action {
+        case .replies, .ticketEdits: naming.ready.fixes > 0 ? button(action, naming) : "View"
+        case .fixes where naming.ready.all > 1: "View"
+        default: button(action, naming)
+        }
+    }
+
     // MARK: - Your own
 
     static let fromCopilot = "From Copilot\u{2019}s latest review."
@@ -230,10 +265,9 @@ package enum AgentText {
     package static func button(_ action: AgentAction, _ naming: AgentWork.Naming) -> String {
         switch action {
         case .findings: "View findings"
-        case .fixes: naming.ready.fixes == 1 ? "Review fix" : "Review fixes"
-        case .replies: naming.ready.replies == 1 ? "Review reply" : "Review replies"
-        case .ticketEdits:
-            naming.ready.ticketEdits == 1 ? "Review ticket edit" : "Review ticket edits"
+        case .fixes: naming.ready.fixes == 1 ? "View fix" : "View fixes"
+        case .replies: naming.ready.replies == 1 ? "View reply" : "View replies"
+        case .ticketEdits: naming.ready.ticketEdits == 1 ? "View ticket edit" : "View ticket edits"
         case .merge: "View merge"
         case .applyAll: ApplyAllText.open(naming.applyAll)
         case .trust: "Trust"
@@ -245,7 +279,7 @@ package enum AgentText {
             // With no comments the agent looks again at what stopped the last round.
             case .handleNow: naming.hasComments ? address : "Check again"
             case .handleCopilot: address
-            case .answerClaude: "Answer"
+            case .answerClaude: answer
             default: item.label
             }
         }
@@ -254,8 +288,6 @@ package enum AgentText {
     // In the menu each one stands by itself, and it's the same words whatever there is to do.
     package static func menu(_ action: AgentAction, _ work: AgentWork) -> String {
         switch action {
-        case .item(.review) where !work.naming.isAgain: reviewWithAgent
-        case .item(.tryAgain) where !work.naming.isYours: reviewAgain
         case .item(.handleNow) where work.naming.hasComments || work.grey.contains(action):
             "Address comments"
         case .item(.handleCopilot): ReviewsMenuItem.handleCopilot.label
@@ -264,9 +296,6 @@ package enum AgentText {
         default: button(action, work.naming)
         }
     }
-
-    // As the menu of a row says it.
-    package static func off(_ name: String) -> String { "\(name) (off in this version)" }
 
     private static func count(_ all: Int, _ one: String) -> String {
         all == 1 ? "1 \(one)" : "\(all) \(one)s"

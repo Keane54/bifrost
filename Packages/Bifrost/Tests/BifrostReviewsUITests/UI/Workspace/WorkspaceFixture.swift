@@ -132,19 +132,30 @@ final class Workspace {
             target: target, tip: try #require(CommitID(String(repeating: "b", count: 40))))
     }
 
+    // lines: what changed in each of them, which gives it a size.
     static func comparison(
-        _ now: PRNow, _ scope: ReviewScope = .all, files: Int, unread: Set<String> = []
+        _ now: PRNow, _ scope: ReviewScope = .all, files: Int, unread: Set<String> = [],
+        lines: LineChange? = nil
     ) -> Comparison {
-        Comparison(
+        let files = (0..<files).map {
+            ChangedFile(
+                path: "Sources/File\($0).swift", old: nil, new: now.head.hex,
+                hunks: [Hunk(left: nil, right: 1...100)])
+        }
+        let shown = files.compactMap { file -> (String, ComparedFile)? in
+            guard let lines else { return nil }
+            var made = ComparedFile(
+                RawEntry(path: file.path, new: file.new, changedType: false), [])
+            made.changes = [lines]
+            return (file.path, made)
+        }
+        return Comparison(
             scope: scope,
             bases: FullBases(
                 head: now.head, tip: now.tip,
                 base: ReviewedBase(branch: now.target, mergeBases: [now.tip])),
-            files: (0..<files).map {
-                ChangedFile(
-                    path: "Sources/File\($0).swift", old: nil, new: now.head.hex,
-                    hunks: [Hunk(left: nil, right: 1...100)])
-            }, says: .all, target: .same, unread: unread)
+            files: files, says: .all, target: .same, from: now.head.hex,
+            shown: Dictionary(uniqueKeysWithValues: shown), unread: unread)
     }
 
     // Commits that came after your review, each on top of the one before it.
@@ -276,16 +287,23 @@ func hosted(_ view: some View, _ size: NSSize) -> NSWindow {
 extension NSView {
     // By its label, or by its value when it's a text. SwiftUI's elements answer these calls without
     // declaring the protocol.
-    func element(_ text: String) -> AnyObject? {
+    func element(_ text: String) -> AnyObject? { elements(text).first }
+
+    func elements(_ text: String) -> [AnyObject] {
+        elements { item in
+            let value: Any? = item.accessibilityValue?() ?? nil
+            return (item.accessibilityLabel?() ?? nil) == text || value as? String == text
+        }
+    }
+
+    func elements(where isOne: (AnyObject) -> Bool) -> [AnyObject] {
         layoutSubtreeIfNeeded()
         var next: [AnyObject] = [self]
+        var found: [AnyObject] = []
         while let item = next.popLast() {
-            let value: Any? = item.accessibilityValue?() ?? nil
-            if (item.accessibilityLabel?() ?? nil) == text || value as? String == text {
-                return item
-            }
+            if isOne(item) { found.append(item) }
             next += ((item.accessibilityChildren?() ?? nil) ?? []).map { $0 as AnyObject }
         }
-        return nil
+        return found
     }
 }

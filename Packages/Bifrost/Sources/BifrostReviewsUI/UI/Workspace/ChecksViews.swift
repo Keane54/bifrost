@@ -1,5 +1,5 @@
-// Checks of the review window: what failed first, then what still runs, and what passed folded
-// away (docs/behaviour/review-window.md, "Checks").
+// Checks of the review window: what failed first, then what still runs, and what passed or was
+// skipped folded away (docs/behaviour/review-window.md, "Checks").
 import AppKit
 import BifrostLook
 import BifrostReviews
@@ -7,22 +7,18 @@ import SwiftUI
 
 struct ChecksView: View {
     let page: ReviewPage
-    // The ones that passed are only a number until you want them.
-    @State private var showsPassed = false
 
     var body: some View {
         if page.pr == nil {
             EmptyPage()
         } else {
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) { content }
-                    .font(OverviewLook.font(.name))
-                    .tracking(Look.Role.name.tracking)
-                    .foregroundStyle(Look.text.color)
-                    .padding(EdgeInsets(top: 26, leading: 32, bottom: 60, trailing: 32))
-                    .frame(maxWidth: 860, alignment: .leading)
+                ChecksContent(page: page)
+                    .frame(maxWidth: OverviewLook.column, alignment: .leading)
+                    .padding(EdgeInsets(top: 28, leading: 24, bottom: 60, trailing: 24))
                     .frame(maxWidth: .infinity)
             }
+            // Another pull request starts at the top, with everything folded.
             .id(page.pr)
             .task(id: page.suggestion.failure) { await page.suggestion.look() }
             .onChange(of: page.logs.jobs, initial: true) { page.logs.look() }
@@ -33,16 +29,29 @@ struct ChecksView: View {
             }
             // The files say where in the pull request the reason of a log is.
             .task(id: page.logs.jobs.isEmpty) {
-                if !page.logs.jobs.isEmpty { page.files.loadSoon() }
+                if !page.logs.jobs.isEmpty { page.files.loadOnce() }
             }
             .onChange(of: page.files.changes) { page.logs.place() }
         }
+    }
+}
+
+struct ChecksContent: View {
+    let page: ReviewPage
+    // The ones that passed and the skipped ones are only a number until you want them.
+    @State private var open: Set<HeadCheck.Folded> = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) { content }
+            .font(OverviewLook.font(.name))
+            .tracking(Look.Role.name.tracking)
+            .foregroundStyle(SoftLook.text.color)
     }
 
     @ViewBuilder
     private var content: some View {
         switch page.facts.head {
-        case nil: Text("Loading checks\u{2026}").foregroundStyle(Look.second.color)
+        case nil: LoadingText()
         case .unread(let why):
             ReadProblem(page: page, text: "Couldn\u{2019}t load checks", detail: why)
         case .whole(let head, let at), .part(let head, let at):
@@ -52,22 +61,22 @@ struct ChecksView: View {
                     .padding(.bottom, 14)
             }
             let listed = page.listedChecks
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text(listed?.text ?? PRText.checks(checks)).font(OverviewLook.font(.title))
-                    .tracking(Look.Role.title.tracking)
-                    .foregroundStyle(Look.strong.color)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                RerunButton(page: page)
-                AgentFixButton(page: page)
+            // The buttons go under the words before those have to be cut.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    heading(checks, listed, head.read.head)
+                    Spacer(minLength: 0)
+                    buttons
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    heading(checks, listed, head.read.head)
+                    buttons
+                }
             }
-            Text("On commit \(head.read.head.short)").foregroundStyle(Look.second.color)
-                .padding(.top, 4)
-                .textSelection(.enabled)
             RerunLines(page: page)
             AgentFixLine(page: page)
             if let listed {
-                if let from = listed.detail { Text(from).foregroundStyle(Look.second.color) }
+                if let from = listed.detail { Text(from).foregroundStyle(SoftLook.second.color) }
                 ReadProblem(page: page, text: "Couldn\u{2019}t load checks").padding(.top, 14)
             }
             // The ones of another commit would say something about this one.
@@ -75,103 +84,161 @@ struct ChecksView: View {
         }
     }
 
+    private func heading(
+        _ checks: HeadChecks, _ listed: MergeNeed?, _ commit: CommitID
+    ) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(listed?.text ?? PRText.checks(checks))
+                .font(OverviewLook.font(.heading)).tracking(Look.Role.heading.tracking)
+                .foregroundStyle(SoftLook.strong.color)
+            if listed == nil, let running = CheckText.alsoRunning(checks) {
+                Text(running).foregroundStyle(SoftLook.second.color)
+            }
+        }
+        .fixedSize()
+        .frame(minHeight: 24)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+        .help("On commit \(commit.short)")
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 10) {
+            RerunButton(page: page)
+            AgentFixButton(page: page)
+        }
+    }
+
+    // MARK: - The rows
+
     @ViewBuilder
     private func list(_ checks: HeadChecks) -> some View {
         let sorted = PRText.sorted(checks.checks)
-        let passed = sorted.filter { $0.outcome == .passed && $0.passedAs == nil }
-        let skipped = sorted.filter { $0.outcome == .passed && $0.passedAs != nil }
         let failed = sorted.filter(\.isFailed)
-        let others = sorted.filter { $0.outcome != .passed && !$0.isFailed }
-        if !failed.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(failed.indices, id: \.self) { index in
-                    HairLine()
-                    if let job = failed[index].job {
-                        FailedCheckView(page: page, check: failed[index], job: job)
-                    } else {
-                        CheckLine(check: failed[index], isStrong: true)
-                    }
-                }
-                HairLine()
-            }
-            .padding(.top, 22)
-            if let fix = page.fixes.fix(for: CIHold.item) {
-                FixLine(fix: fix, page: page).padding(.top, 12)
-            }
-            CISuggestionLine(page: page).padding(.top, 12)
-        }
+        let others = sorted.filter { !$0.isFailed && $0.folded == nil }
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(others.indices, id: \.self) { CheckLine(check: others[$0]) }
-            if !passed.isEmpty {
-                Button {
-                    showsPassed.toggle()
-                } label: {
-                    HStack(spacing: 10) {
-                        StateIcon(state: .passed)
-                        Text(passed.count == 1 ? "1 check passed" : "\(passed.count) checks passed")
-                            .font(OverviewLook.font(.name, .semibold))
-                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(Look.second.color)
-                            .rotationEffect(.degrees(showsPassed ? 90 : 0))
-                    }
-                    .frame(height: 32)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityValue(showsPassed ? "Shown" : "Hidden")
-                if showsPassed {
-                    ForEach(passed.indices, id: \.self) {
-                        CheckLine(check: passed[$0], isListed: true)
-                    }
+            if !sorted.isEmpty { HairLine() }
+            ForEach(failed.indices, id: \.self) { index in
+                if let job = failed[index].job {
+                    FailedCheckView(page: page, check: failed[index], job: job)
+                } else {
+                    CheckRow(page: page, check: failed[index])
                 }
             }
-            ForEach(skipped.indices, id: \.self) { CheckLine(check: skipped[$0]) }
+            if !failed.isEmpty { afterFailed }
+            ForEach(others.indices, id: \.self) { CheckRow(page: page, check: others[$0]) }
+            ForEach(HeadCheck.Folded.allCases, id: \.self) { kind in
+                let folded = sorted.filter { $0.folded == kind }
+                if !folded.isEmpty {
+                    PageRow(
+                        name: CheckText.folded(folded), isOpen: open.contains(kind)
+                    ) {
+                        open.formSymmetricDifference([kind])
+                    } icon: {
+                        StateIcon(state: kind == .passed ? .passed : .skipped)
+                    }
+                    if open.contains(kind) { FoldedChecks(page: page, checks: folded) }
+                }
+            }
             if checks.cut {
-                Text("There are more on GitHub").foregroundStyle(Look.second.color)
-                    .padding(.top, 8)
+                Text("There are more on GitHub").foregroundStyle(SoftLook.second.color)
+                    .padding(.top, 12)
             }
         }
-        .padding(.top, 22)
+        .padding(.top, 10)
+    }
+
+    // What the agent has for the failed ones is right under them.
+    @ViewBuilder private var afterFailed: some View {
+        if let fix = page.fixes.fix(for: CIHold.item) {
+            FixLine(fix: fix, page: page).padding(12)
+            HairLine()
+        }
+        if page.suggestion.commits != nil {
+            CISuggestionLine(page: page).padding(12)
+            HairLine()
+        }
     }
 }
 
-private struct CheckLine: View {
+// One without a log in Bifrost, so a click opens its page.
+private struct CheckRow: View {
+    let page: ReviewPage
     let check: HeadCheck
-    var isStrong = false
-    // Under its heading, which has the mark.
-    var isListed = false
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
-        HStack(spacing: 10) {
-            if isListed { Color.clear.frame(width: 14, height: 1) } else { icon }
-            Text(check.name).font(OverviewLook.font(.name, isStrong ? .semibold : nil))
-                .lineLimit(1).truncationMode(.middle)
-                .textSelection(.enabled)
-                .help(check.name)
-            // The heading says that these passed.
-            if !isListed {
-                Text(PRText.outcome(check) + (isOptional ? ", optional" : ""))
-                    .foregroundStyle(Look.second.color).fixedSize()
-            }
-            Spacer(minLength: 0)
-            if let url = check.url {
-                Link(destination: url) { Text("View") }
-                    .buttonStyle(LookButtonStyle(style: QueueLook.style, small: true))
-                    .accessibilityLabel("View \(check.name)")
+        PageRow(
+            name: check.name, summary: CheckText.summary(check, nil), leadsOut: check.url != nil,
+            press: check.url.map { url in { openURL(url) } }
+        ) {
+            StateIcon(state: CheckText.icon(check))
+        }
+        .checkName(check, CheckText.leads(check), page)
+    }
+}
+
+// The ones that passed or were skipped, under their row.
+private struct FoldedChecks: View {
+    let page: ReviewPage
+    let checks: [HeadCheck]
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(checks.indices, id: \.self) { index in
+                if index > 0 { HairLine().opacity(0.6) }
+                row(checks[index])
             }
         }
-        .frame(height: isStrong ? 40 : 30)
+        .background(SoftLook.sideBar.color)
+        HairLine()
     }
 
-    // It's in nobody's way, although it failed.
-    private var isOptional: Bool { check.isFailed && check.need == .notRequired }
-
-    @ViewBuilder private var icon: some View {
-        switch check.outcome {
-        case .failed: StateIcon(state: isOptional ? .warning : .failed)
-        case .running: StateIcon(state: .running)
-        case .other: StateIcon(state: .unknown)
-        case .passed: StateIcon(state: .skipped)
+    private func row(_ check: HeadCheck) -> some View {
+        let word = check.passedAs == nil ? nil : PRText.outcome(check)
+        return Group {
+            if let url = check.url {
+                Button { openURL(url) } label: { line(check, word) }
+                    .buttonStyle(FoldedCheckStyle())
+            } else {
+                line(check, word).accessibilityElement(children: .ignore)
+            }
         }
+        .accessibilityLabel([check.name, word].compactMap(\.self).joined(separator: ", "))
+        .checkName(check, CheckText.leads(check), page)
+    }
+
+    private func line(_ check: HeadCheck, _ word: String?) -> some View {
+        HStack(spacing: PageRowLook.gap) {
+            Text(check.name).lineLimit(1)
+            if let word { Text(word).foregroundStyle(SoftLook.second.color).fixedSize() }
+            Spacer(minLength: 0)
+            if check.url != nil { PageRowArrow() }
+        }
+        .padding(.leading, PageRowLook.inside)
+        .padding(.trailing, PageRowLook.side)
+        .frame(minHeight: 34)
+    }
+}
+
+private struct FoldedCheckStyle: ButtonStyle {
+    @State private var isOver = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(isOver ? Look.hover.color : .clear)
+            .contentShape(.rect)
+            .onHover { isOver = $0 }
+    }
+}
+
+extension View {
+    // A long name is cut in the middle, as many of them only differ at the end. The tip has all of
+    // it with what there's no room for, and the menu copies it.
+    func checkName(_ check: HeadCheck, _ more: String?, _ page: ReviewPage) -> some View {
+        truncationMode(.middle)
+            .help([check.name, more].compactMap(\.self).joined(separator: "\n"))
+            .contextMenu { Button("Copy name") { page.links.copy(check.name) } }
     }
 }

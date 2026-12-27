@@ -907,8 +907,11 @@ struct RequestJourneyTests {
         await w.rest()
         let answers = w.github.onQuery
         w.github.onQuery = { query in
-            guard query.name == RequestQueries.threadsName else { return answers?(query) }
-            return .success(WritesData.threads(CIWorld.two, cut: true))
+            let answer = answers?(query)
+            guard query.name == RequestQueries.contextName, let answer else { return answer }
+            return WritesData.together([
+                answer, .success(WritesData.threads(CIWorld.two, cut: true)),
+            ])
         }
         await w.rounds.handle(w.pr, copilot: false)
         await w.rest()

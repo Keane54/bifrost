@@ -55,7 +55,7 @@ final class ReviewRepliesTests: AgentCardsFixture {
         await end()
     }
 
-    // The code doesn't show it, so M goes to its box in Overview, and past it once that's over.
+    // The code doesn't show it, so M goes to its box in Feedback, and past it once that's over.
     @Test func theNextOneIsItsBox() async throws {
         try await start(["T1", "T2"])
         page.files.show(
@@ -63,7 +63,7 @@ final class ReviewRepliesTests: AgentCardsFixture {
         try await ask("T1", Self.reply)
         await load()
         page.goToStop(1)
-        #expect(page.section == .overview && page.lastStop?.stop.line == nil)
+        #expect(page.section == .feedback && page.lastStop?.stop.line == nil)
         while page.lastStop?.stop.card != .conversation(try node("T1")) { page.goToStop(1) }
         expectEqual(page.wanted, .held(.item(try node("T1"))))
         await end()
@@ -290,7 +290,45 @@ final class ReviewRepliesTests: AgentCardsFixture {
         await end()
     }
 
-    @Test func oneWithoutACardIsUnderTheStrip() async throws {
+    // With a hundred of them you'd feel it in each letter.
+    @Test func aLetterDrawsNoOtherConversation() async throws {
+        let store = store
+        workspace.links.saved = { store.files[$0] }
+        workspace.links.type = { store.files.type($0, $1) }
+        let ids = (1...8).map { "T\($0)" }
+        try await start(ids)
+        try await ask("T2", Self.reply)
+        await load()
+        page.section = .feedback
+        let window = hosted(TalksView(page: page), NSSize(width: 700, height: 4000))
+        defer { window.close() }
+        page.writing.reply(to: try node("T1"))
+        let reply = try #require(page.writing.reply(in: node("T1"))?.id)
+        await waitUntil {
+            window.layoutIfNeeded()
+            return page.talkFolds.drawn == .max && page.writing.focus == nil
+        }
+        // Each one that's drawn asks who you are.
+        var draws = 0
+        workspace.links.list = { [list = workspace.links.list] in
+            draws += 1
+            return list()
+        }
+        for text in ["N", "No"] {
+            page.writing.type(reply, text)
+            for _ in 0..<3 {
+                window.layoutIfNeeded()
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        expectEqual(draws, 0)
+        page.writing.resolve(try node("T3"), true)
+        window.layoutIfNeeded()
+        #expect(draws > 0)
+        await end()
+    }
+
+    @Test func oneWithoutACardIsUnderHuginns() async throws {
         try await start(["T1", "T2"])
         for id in ["T9", "T2", "T1"] { try await ask(id, Self.reply) }
         try await ask("T8")
@@ -308,9 +346,9 @@ final class ReviewRepliesTests: AgentCardsFixture {
         await end()
     }
 
-    // The strip and the list both know it as a reply, and a press lands on its box, wherever it is
-    // on the page. The button that posts it doesn't get the keyboard by itself.
-    @Test func theStripLeadsToIt() async throws {
+    // Huginn's card and the list both know it as a reply, and a press lands on its box, wherever it
+    // is on the page. The button that posts it doesn't get the keyboard by itself.
+    @Test func theCardLeadsToIt() async throws {
         let ids = (1...9).map { "T\($0)" }
         try await start(ids)
         try await ask("T9", Self.reply)
@@ -330,7 +368,7 @@ final class ReviewRepliesTests: AgentCardsFixture {
             let places = targets().map { $0.convert($0.bounds, to: nil).midY }
             return places.count == 3 && places.allSatisfy((0..<height).contains)
         }
-        #expect(page.section == .overview && targets().count == 3)
+        #expect(page.section == .feedback && targets().count == 3)
         #expect(!(review.window.firstResponder is KeyTargetView))
         // A row of the main window leads there too, and leaves the keyboard alone as well.
         page.section = .files
@@ -340,7 +378,7 @@ final class ReviewRepliesTests: AgentCardsFixture {
             return page.wanted == nil && places.count == 3
                 && places.allSatisfy((0..<height).contains)
         }
-        #expect(page.section == .overview && targets().count == 3)
+        #expect(page.section == .feedback && targets().count == 3)
         #expect(!(review.window.firstResponder is KeyTargetView))
         #expect(applied.isEmpty)
         await end()

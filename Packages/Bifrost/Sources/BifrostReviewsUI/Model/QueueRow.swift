@@ -1,4 +1,4 @@
-// What a row of the queue and of the table of all pull requests says, as plain data
+// What a row of the list and of the table of all pull requests says, as plain data
 // (docs/behaviour/review-window.md, "The list"). Only what's drawn is in here, so a row isn't made
 // again for a second that changes no word of it.
 import BifrostFoundation
@@ -7,14 +7,19 @@ import Foundation
 
 package struct QueueRow: Hashable, Sendable {
     package struct Reason: Hashable, Sendable {
-        // strong: all there is to say about it, as its heading says the rest.
-        package enum Tone: Hashable, Sendable { case plain, strong, new, bad }
+        // strong: all there is to say about it, as its heading says the rest. ready and agent are
+        // only for the list.
+        package enum Tone: Hashable, Sendable { case plain, strong, new, bad, ready, agent }
 
         package var text: String
         package var tone: Tone
-        // The queue has less room for it than the table.
-        package var short: String?
-        package var inQueue: String { short ?? text }
+    }
+
+    // The one reason the list has room for, in as few words as there are for it.
+    package struct Lead: Hashable, Sendable {
+        package var text: String
+        package var tone: Reason.Tone
+        package var icon: PRReason.Icon
     }
 
     // What you've written and haven't sent, and a submission that isn't done.
@@ -50,7 +55,11 @@ package struct QueueRow: Hashable, Sendable {
     // Nothing's in the way of it.
     package var isReady: Bool
     package var title: String
+    // All of them, for the table.
     package var reasons: [Reason]
+    package var lead: Lead?
+    // What the step says already, so the table doesn't. The list has no step.
+    private var asked: [String]
     // Empty for your own, except in Drafts, where they're beside somebody else's.
     package var author: String
     package var repo: String
@@ -82,15 +91,19 @@ package struct QueueRow: Hashable, Sendable {
             : row.said.map { reason in
             // How many there are is only known while it's open.
             if reason.about == .commits, let newCommits {
-                return Reason(
-                    text: CommitText.name(newCommits), tone: .new,
-                    short: newCommits.isReplaced ? "Commits replaced" : nil)
+                return Reason(text: CommitText.name(newCommits), tone: .new)
             }
             let isNew = reason.isNew || reason.about == .commits && row.isNew
             return Reason(
-                text: reason.text, tone: reason.isBad && !isQuiet ? .bad : isNew ? .new : .plain,
-                short: reason.short)
+                text: reason.text, tone: reason.isBad && !isQuiet ? .bad : isNew ? .new : .plain)
         }
+        lead = row.lead.map { reason in
+            Lead(
+                text: Self.short(reason, newCommits),
+                tone: Self.tone(reason, isQuiet: isQuiet, isYours: row.isYours),
+                icon: reason.icon)
+        }
+        asked = wait == nil ? ([row.reason] + row.others).filter(\.isSaid).map(\.text) : []
         author = !row.isYours ? row.author : row.group == .drafts ? "You" : ""
         repo = row.id.repo.name
         number = "#\(row.id.number)"
@@ -103,6 +116,24 @@ package struct QueueRow: Hashable, Sendable {
         self.unsent = unsent
     }
 
+    private static func short(_ reason: PRReason, _ newCommits: NewCommits?) -> String {
+        if reason.about == .commits, let newCommits {
+            if newCommits.isReplaced { return "Commits replaced" }
+            if newCommits.count != nil { return CommitText.name(newCommits) }
+        }
+        return reason.short ?? reason.text
+    }
+
+    private static func tone(_ reason: PRReason, isQuiet: Bool, isYours: Bool) -> Reason.Tone {
+        switch reason.icon {
+        case .commits: .new
+        case .fix, .agent: .agent
+        case .approved: isYours ? .ready : .plain
+        case .failed where !isQuiet: .bad
+        default: reason.isBad && !isQuiet ? .bad : reason.isNew ? .new : .plain
+        }
+    }
+
     package var why: String { reasons.map(\.text).joined(separator: " \u{00b7} ") }
 
     // What the icon says, unless the words do too.
@@ -112,7 +143,8 @@ package struct QueueRow: Hashable, Sendable {
 
     // Everything the row can cut off.
     package var tip: String {
-        [title, status, wait ?? "", why, author, "\(repo) \(number)", unsent?.tip ?? ""]
+        ([title, status, wait ?? "", why] + asked
+            + [author, "\(repo) \(number)", unsent?.tip ?? ""])
             .filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
@@ -124,17 +156,6 @@ package struct QueueRow: Hashable, Sendable {
             isYours ? "Yours" : author, "\(repo) \(number)", age, unsent?.tip ?? "",
             isWorking ? "Huginn working" : "",
         ].filter { !$0.isEmpty }.joined(separator: ". ")
-    }
-
-    // How many of the reasons fit in the width, the first ones first. There's always one, and with
-    // some left out there has to be room for "+2" as well.
-    package static func fitting(
-        _ widths: [Double], gap: Double, more: Double, in width: Double
-    ) -> Int {
-        var ends: [Double] = []
-        for one in widths { ends.append((ends.last.map { $0 + gap } ?? 0) + one) }
-        guard let last = ends.last, last > width else { return widths.count }
-        return max(1, ends.dropLast().count { $0 + gap + more <= width })
     }
 }
 
@@ -173,7 +194,9 @@ package struct PanelRoom: Equatable, Sendable {
     package enum Page: Sendable { case code, codeSideBySide, fix, other }
 
     // How wide each is until you drag its edge, on a laptop and in a large window.
-    package static let lists = [356.0, 384.0]
+    package static let lists = [320.0, 352.0]
+    // What the list was until 2.2. macOS remembers those, and nobody chose them.
+    package static let oldLists = [356.0, 384.0]
     package static let fileLists = [248.0, 272.0]
     package static let list = lists[0]
     package static let files = fileLists[0]
@@ -208,13 +231,13 @@ package struct PanelRoom: Equatable, Sendable {
         let isCode = page == .code || page == .codeSideBySide
         list = wants.list && !reading
         files = wants.files && isCode && !reading
-        notes = wants.notes && !reading
+        notes = wants.notes && isCode && !reading
         let least = Self.least(page)
         func room() -> Double {
             width - session - (list ? listWidth : 0) - (files ? filesWidth : 0)
                 - (notes ? notesWidth : 0)
         }
-        let isShared = isCode || page == .fix || notes || session > 0
+        let isShared = isCode || page == .fix || session > 0
         if room() < least, list, !pinned.list, isShared { list = false }
         if room() < least, files, !pinned.files { files = false }
         // The files are hidden with the code anyway, so elsewhere they keep what you chose.

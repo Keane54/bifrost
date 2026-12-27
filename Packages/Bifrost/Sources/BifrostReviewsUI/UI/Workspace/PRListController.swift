@@ -1,5 +1,5 @@
-// The queue at the left of the review window: its own part of the bar, a search, the groups, and
-// the groups that are further down (docs/behaviour/review-window.md, "The list").
+// The list at the left of the review window: its own part of the bar, a search that's there while
+// you use it, and the groups (docs/behaviour/review-window.md, "The list").
 import AppKit
 import BifrostFoundation
 import BifrostLook
@@ -13,10 +13,12 @@ final class PRListController: NSViewController {
     let page: ReviewPage
     let bar: ReviewBarState
     let search = SearchBox("Search pull requests")
-    let list = RowTable(hasLines: true)
-    let below = QueueBelow()
-    // Esc in an empty search field, or Return in the list, gives the focus back to the content.
+    let list = RowTable(look: RowLook(line: SoftLook.listLine, stripe: Look.accent))
+    // Leaving the search, or Return in the list, gives the focus back to the content.
     var onLeave: () -> Void = {}
+    private let box = QueueSearch()
+    private var belowSearch: NSLayoutConstraint?
+    private var belowBar: NSLayoutConstraint?
     private var follow: Task<Void, Never>?
     // The pull request the list was last scrolled to.
     private var revealed: PRKey?
@@ -37,8 +39,11 @@ final class PRListController: NSViewController {
 
     override func loadView() {
         search.onType = { [page] in page.search = $0 }
-        search.onLeave = { [weak self] in self?.onLeave() }
+        search.closes = true
+        search.onLeave = { [weak self] in self?.closeSearch() }
         search.onGo = { [weak self] in self?.openFirst() }
+        // The focus is still on its way then, and hiding the box would send it somewhere else.
+        search.onEnd = { [weak self] in Task { self?.showSearch() } }
         list.table.setAccessibilityLabel("Pull requests")
         list.onSelect = { [weak self] _, last in
             guard let self else { return }
@@ -52,21 +57,28 @@ final class PRListController: NSViewController {
         list.onReturn = { [weak self] in self?.onLeave() }
         list.onPointer = { [weak self] in self?.page.pointer(isOverList: $0) }
         list.onPointed = { [weak self] in self?.page.pointer(isOn: $0) }
-        list.onSight = { [weak self] _ in self?.lookBelow() }
-        below.go = { [weak self] in self?.list.scroll(to: "group:\($0)", atTop: true) }
-        let top = BarHost(rootView: AnyView(QueueBar(page: page, state: bar)))
-        // As wide as the queue also when it's empty, or it would hold the queue at its narrowest.
-        let chips = NSHostingView(rootView: FilterChips(page: page).frame(maxWidth: .infinity))
-        let foot = NSHostingView(rootView: QueueFoot(page: page, below: below))
+        let top = BarHost(rootView: AnyView(EmptyView()))
+        top.rootView = AnyView(
+            QueueBar(
+                page: page, state: bar, box: box,
+                search: { [weak self] in self?.toggleSearch() },
+                filter: { [weak self, weak top] in
+                    guard let self, let top else { return }
+                    QueueMenu.open(QueueMenu.menu(page) { self.bar.run($0) }, under: top)
+                }))
+        // As wide as the list also when it's empty, or it would hold the list at its narrowest.
+        let chips = NSHostingView(
+            rootView: FilterChips(page: page, box: box).frame(maxWidth: .infinity))
+        let foot = NSHostingView(rootView: QueueFoot(page: page))
         for view in [chips, foot] as [NSView] {
             view.setContentHuggingPriority(.required, for: .vertical)
-            // What's in them never decides how wide the queue is.
+            // What's in them never decides how wide the list is.
             view.setContentHuggingPriority(.init(1), for: .horizontal)
             view.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         }
         chips.sizingOptions = .intrinsicContentSize
         foot.sizingOptions = .intrinsicContentSize
-        let view = FilledView(Look.sideBar)
+        let view = FilledView(SoftLook.sideBar)
         for part in [top, search, chips, list, foot] as [NSView] {
             part.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(part)
@@ -75,14 +87,18 @@ final class PRListController: NSViewController {
             part.leadingAnchor.constraint(equalTo: view.leadingAnchor).isActive = true
             part.trailingAnchor.constraint(equalTo: view.trailingAnchor).isActive = true
         }
+        belowSearch = chips.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 8)
+        belowBar = chips.topAnchor.constraint(equalTo: top.bottomAnchor)
+        belowBar?.isActive = true
+        search.isHidden = true
         NSLayoutConstraint.activate([
             top.topAnchor.constraint(equalTo: view.topAnchor),
             top.heightAnchor.constraint(equalToConstant: BarLook.height),
-            search.topAnchor.constraint(equalTo: top.bottomAnchor, constant: 7),
+            search.topAnchor.constraint(equalTo: top.bottomAnchor, constant: 8),
             search.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 10),
             search.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -10),
-            chips.topAnchor.constraint(equalTo: search.bottomAnchor),
-            list.topAnchor.constraint(equalTo: chips.bottomAnchor, constant: 8),
+            // A band has a line on top, which lies on the one under the bar.
+            list.topAnchor.constraint(equalTo: chips.bottomAnchor, constant: -1),
             list.bottomAnchor.constraint(equalTo: foot.topAnchor),
             foot.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
@@ -109,27 +125,45 @@ final class PRListController: NSViewController {
     // Shows the list of now. A list that says the same changes nothing at all.
     func refresh() {
         search.show(page.search)
+        showSearch()
         list.show(
             QueueRows.make(page, height: height) { QueueRows.narrow($0, width: self.width) })
         list.select(page.pr.map { [Self.id($0)] } ?? [])
         // Only when another one opens, and never because of a poll.
         if page.pr != revealed, list.canScroll {
             revealed = page.pr
-            if let pr = page.pr { list.scroll(to: Self.id(pr), atTop: false) }
+            if let pr = page.pr { list.scroll(to: Self.id(pr)) }
         }
-        lookBelow()
     }
 
-    // The groups that start below what you can see. The folded ones can wait.
-    private func lookBelow() {
-        let ids = Set(list.below(slack: QueueLook.heading).filter(\.isHeading).map(\.id))
-        let new = page.queue.groups
-            .filter { ids.contains("group:\($0.id)") && !$0.id.startsFolded }
-            .map { QueueRows.heading($0, page) }
-        if new != below.headings { below.headings = new }
+    // MARK: - The search
+
+    func focusSearch() {
+        showSearch(true)
+        search.focus()
     }
 
-    func focusSearch() { search.focus() }
+    // The button opens it and closes it.
+    func toggleSearch() {
+        if box.isOpen { closeSearch() } else { focusSearch() }
+    }
+
+    private func closeSearch() {
+        page.search = ""
+        onLeave()
+        refresh()
+    }
+
+    // It's there while you're in it, and while it leaves something out of the list.
+    private func showSearch(_ isWanted: Bool = false) {
+        let isOpen = isWanted || search.hasKeyboard || !page.search.isEmpty
+        guard isOpen != box.isOpen else { return }
+        box.isOpen = isOpen
+        search.isHidden = !isOpen
+        // The one that goes first, as both can't hold at once.
+        (isOpen ? belowBar : belowSearch)?.isActive = false
+        (isOpen ? belowSearch : belowBar)?.isActive = true
+    }
 
     private func openFirst() {
         refresh()
@@ -143,7 +177,8 @@ final class PRListController: NSViewController {
 
 // MARK: - The rows
 
-// The rows of the queue and of the table of all pull requests, which only differ in how one looks.
+// The rows of the list and of the table of all pull requests. They're the same ones in the same
+// order, and only the table has the small headings of Waiting.
 @MainActor
 enum QueueRows {
     // How a row looks and how high it is.
@@ -197,24 +232,28 @@ enum QueueRows {
                     view: { AnyView(NothingToDo(isPart: queue.isPart)) }))
         }
         let unsent = page.unsent
+        var isAfterFolded: Bool?
         for group in queue.groups where !group.rows.isEmpty {
             let head = heading(group, page)
+            let fold = { page.fold(group.id) }
+            if !isWide, let isAfterFolded { rows.append(gap(before: group.id, isAfterFolded)) }
+            isAfterFolded = head.isFolded
             rows.append(
                 TableRow(
-                    id: "group:\(group.id)", height: QueueLook.heading, isSelectable: false,
-                    isHeading: true, shows: head,
+                    id: "group:\(group.id)",
+                    height: isWide ? QueueLook.heading : QueueLook.band, isSelectable: false,
+                    isHeading: true, tint: isWide ? nil : group.id.colour, shows: head,
                     view: {
-                        AnyView(
-                            QueueHeadingView(heading: head, isWide: isWide) {
-                                page.fold(group.id)
-                            })
+                        isWide
+                            ? AnyView(QueueHeadingView(heading: head, fold: fold))
+                            : AnyView(QueueBand(heading: head, fold: fold))
                     }))
             if head.isFolded { continue }
             var wait: PRWait?
             for row in group.rows {
-                if group.id == .waiting, let next = row.wait, next != wait {
+                if isWide, group.id == .waiting, let next = row.wait, next != wait {
                     wait = next
-                    rows.append(small(WaitHeading(wait: next, count: queue.count(next)), isWide))
+                    rows.append(small(WaitHeading(wait: next, count: queue.count(next))))
                 }
                 let made = make(
                     QueueRow(
@@ -223,13 +262,22 @@ enum QueueRows {
                         now: page.now, zone: page.zone))
                 rows.append(
                     TableRow(
-                        id: PRListController.id(row.id), height: made.height, shows: made.shows,
+                        id: PRListController.id(row.id), height: made.height,
+                        // The gap after the last one is all that ends a group of the list.
+                        hasLine: isWide || row.id != group.rows.last?.id, shows: made.shows,
                         view: made.view,
                         // What can act is read at the click, as it changes no word of the row.
                         menu: { menu(row.id, page) }))
             }
         }
         return rows
+    }
+
+    private static func gap(before group: PRGroup, _ isAfterFolded: Bool) -> TableRow {
+        TableRow(
+            id: "gap:\(group)", height: isAfterFolded ? QueueLook.foldedGap : QueueLook.groupGap,
+            isSelectable: false, shows: isAfterFolded,
+            view: { AnyView(SoftLook.listGap.color.accessibilityHidden(true)) })
     }
 
     private static func menu(_ pr: PRKey, _ page: ReviewPage) -> NSMenu? {
@@ -240,11 +288,11 @@ enum QueueRows {
     }
 
     // The heading of Waiting stays at the top while its rows go by, and this one goes with them.
-    private static func small(_ heading: WaitHeading, _ isWide: Bool) -> TableRow {
+    private static func small(_ heading: WaitHeading) -> TableRow {
         TableRow(
             id: "wait:\(heading.wait)", height: QueueLook.smallHeading, isSelectable: false,
             shows: heading,
-            view: { AnyView(WaitHeadingView(heading: heading, isWide: isWide)) })
+            view: { AnyView(WaitHeadingView(heading: heading)) })
     }
 
     private static func note(
@@ -280,7 +328,7 @@ private struct NothingToDo: View {
     var body: some View {
         Text(isPart ? Self.part : "Nothing needs attention")
             .font(QueueLook.font(isPart ? .name : .heading))
-            .foregroundStyle(Look.second.color)
+            .foregroundStyle(SoftLook.second.color)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -315,7 +363,7 @@ struct QueueNote: View {
             case .none(nil), .text: EmptyView()
             }
         }
-        .foregroundStyle(Look.second.color)
+        .foregroundStyle(SoftLook.second.color)
         .padding(.horizontal, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -338,10 +386,11 @@ struct QueueNote: View {
     }
 }
 
-// What the list is narrowed to, right below the search, so it's never a mystery why a row is
-// missing. A click takes it off.
+// What the list is narrowed to, right above it, so it's never a mystery why a row is missing. A
+// click takes it off.
 struct FilterChips: View {
     let page: ReviewPage
+    let box: QueueSearch
 
     var body: some View {
         if page.repo != nil || page.onlyNew {
@@ -354,7 +403,9 @@ struct FilterChips: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
-            .padding(.top, 8)
+            // The search has the same room under it.
+            .padding(.top, box.isOpen ? 0 : 8)
+            .padding(.bottom, 8)
         }
     }
 
@@ -386,7 +437,7 @@ struct ChipStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .font(QueueLook.font(.name))
-                .foregroundStyle((isOn || isPointed ? Look.strong : Look.second).color)
+                .foregroundStyle((isOn || isPointed ? SoftLook.strong : SoftLook.second).color)
                 .padding(.horizontal, 9)
                 .frame(height: 24)
                 .background(

@@ -15,12 +15,15 @@ struct PrivateNoteView: View {
         if let note = notes.note(id) {
             let spot = notes.spot(note)
             VStack(alignment: .leading, spacing: WritingLook.space) {
-                HStack(spacing: WritingLook.space) {
-                    Text("Note").fontWeight(.medium)
-                    Label(AgentReviewText.isPrivate, systemImage: "lock")
-                        .foregroundStyle(WritingLook.dim)
+                // In Feedback the heading over them says all of that.
+                if side != .feedback {
+                    HStack(spacing: WritingLook.space) {
+                        Text("Note").fontWeight(.medium)
+                        Label(AgentReviewText.isPrivate, systemImage: "lock")
+                            .foregroundStyle(WritingLook.dim)
+                    }
+                    lines(note, spot)
                 }
-                lines(note, spot)
                 if notes.isOpen(id, in: side) { box } else { words(note, spot) }
             }
         }
@@ -37,7 +40,7 @@ struct PrivateNoteView: View {
                     Text(WritingText.place(place)).foregroundStyle(WritingLook.dim)
                         .help(place.path)
                     if side == .panel, let now, page.files.row(now.path) != nil {
-                        Button("View") {
+                        Button("Open file") {
                             page.section = .files
                             page.files.go(
                                 to: now, takesFocus: true, card: .privateNote(id))
@@ -62,7 +65,8 @@ struct PrivateNoteView: View {
         WritingField(
             text: { notes.note(id)?.text ?? "" }, wantsFocus: { page.writing.focus == id },
             label: "Note", type: { notes.type(id, $0) }, finish: { notes.close(id) },
-            close: { notes.close(id) }, tookFocus: { page.writing.tookFocus(id) }
+            close: { notes.close(id) }, tookFocus: { page.writing.tookFocus(id) },
+            foot: side == .feedback ? 44 : 0
         )
         .background(WritingLook.box)
         HStack(spacing: WritingLook.space) {
@@ -91,6 +95,35 @@ struct PrivateNoteView: View {
     }
 }
 
+// The ones about the whole pull request, in Feedback.
+struct WholeNotesView: View {
+    let page: ReviewPage
+
+    var body: some View {
+        let notes = page.wholeNotes
+        if !notes.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    PartTitle("Notes")
+                    PrivateMark()
+                }
+                ForEach(notes) { note in
+                    PrivateNoteView(id: note.id, page: page, side: .feedback)
+                        .writingLook()
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(SoftLook.sideBar.color)
+                        .border(Look.hairline.color)
+                }
+            }
+        }
+    }
+}
+
+extension ReviewPage {
+    var wholeNotes: [PrivateNote] { notes.all.filter { $0.anchor == nil } }
+}
+
 // All of them, in the order you wrote them, under Private in the panel.
 struct NotesView: View {
     let page: ReviewPage
@@ -107,7 +140,7 @@ struct NotesView: View {
                     .help("Write a note about the whole pull request")
             }
             if let trouble = notes.trouble { Text(trouble) }
-            if notes.all.isEmpty { Text("No private notes").foregroundStyle(Look.second.color) }
+            if notes.all.isEmpty { Text("No private notes").foregroundStyle(SoftLook.second.color) }
             ForEach(notes.all) { note in
                 PrivateNoteView(id: note.id, page: page, side: .panel)
                     .padding(WritingLook.padding)

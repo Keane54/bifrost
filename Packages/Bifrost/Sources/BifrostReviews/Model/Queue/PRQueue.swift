@@ -72,8 +72,14 @@ package struct PRReason: Sendable, Hashable {
         case more
     }
 
+    // What the list puts in front of it.
+    package enum Icon: Sendable, Hashable {
+        // branch is for a conflict and for being behind, and state is the pull request's own icon.
+        case failed, branch, commits, talk, fix, agent, approved, person, running, clock, state
+    }
+
     package var text: String
-    // For the queue, where there's less room: "1 check failed" without its name.
+    // For the list, where there's less room: "1 check failed" without its name.
     package var short: String?
     package var at: Date?
     package var step: PRStep
@@ -84,19 +90,33 @@ package struct PRReason: Sendable, Hashable {
     // It's from after the last time you had the pull request open.
     package var isNew = false
     package var about: About?
+    package var icon: Icon
     // When you last had the pull request open, on the ones that can be new.
     package var seen: Date?
 
+    // icon: only when what it's about doesn't say which one.
     package init(
         _ text: String, at: Date? = nil, step: PRStep = .view, isBad: Bool = false,
-        isSaid: Bool = false, about: About? = nil
+        isSaid: Bool = false, about: About? = nil, icon: Icon? = nil
     ) {
         self.about = about
+        self.icon = icon ?? Self.icon(about)
         self.text = text
         self.at = at
         self.step = step
         self.isBad = isBad
         self.isSaid = isSaid
+    }
+
+    private static func icon(_ about: About?) -> Icon {
+        switch about {
+        case .changes, .checks: .failed
+        case .commits: .commits
+        case .words, .more: .talk
+        case .fixes: .fix
+        case .replies, .ticketEdits, .findings, .questions, .input: .agent
+        case nil: .clock
+        }
     }
 
     // "Review requested · 40m ago".
@@ -114,10 +134,32 @@ package struct PRQueueRow: Sendable, Hashable, Identifiable {
     package struct Size: Sendable, Hashable {
         package var added: Int
         package var removed: Int
+        // nil: GitHub didn't say.
+        package var files: Int?
 
-        package init(added: Int, removed: Int) {
+        package init(added: Int, removed: Int, files: Int? = nil) {
             self.added = added
             self.removed = removed
+            self.files = files
+        }
+    }
+
+    // What GitHub said about it for the list. While that's the same, what was read of the whole
+    // pull request before is still worth showing.
+    package struct Stamp: Sendable, Hashable {
+        package var updatedAt: Date?
+        package var head: String?
+        package var checks: CIState?
+        package var mergeable: Mergeable?
+
+        package init(
+            updatedAt: Date? = nil, head: String? = nil, checks: CIState? = nil,
+            mergeable: Mergeable? = nil
+        ) {
+            self.updatedAt = updatedAt
+            self.head = head
+            self.checks = checks
+            self.mergeable = mergeable
         }
     }
 
@@ -150,8 +192,9 @@ package struct PRQueueRow: Sendable, Hashable, Identifiable {
     // Its reason is newer than the last time you had it open.
     package var isNew: Bool
     package var actions: [Action]
-    // How many lines it adds and takes out. nil: Bifrost doesn't know it.
+    // How many lines it adds and takes out, and in how many files. nil: Bifrost doesn't know it.
     package var size: Size?
+    package var stamp: Stamp?
     // Its part of the group: what asks you by name, then your team, then what others have approved.
     package var part = 0
 
@@ -194,13 +237,34 @@ package struct PRQueueRow: Sendable, Hashable, Identifiable {
     // The reasons as the row says them: what's broken first, and nothing the step says already.
     // A draft says so where the row starts with a step, as it has no mark there.
     package var said: [PRReason] {
-        let said = ([reason] + others).filter { !$0.isSaid }
-        func extra(_ text: String, _ isOn: Bool) -> [PRReason] {
-            isOn && !said.contains { $0.text == text } ? [PRReason(text)] : []
+        let said = unsaid
+        func extra(_ text: String, _ icon: PRReason.Icon, _ isOn: Bool) -> [PRReason] {
+            isOn && !said.contains { $0.text == text } ? [PRReason(text, icon: icon)] : []
         }
-        return said.filter(\.isBad) + extra("Draft", isDraft && step != nil)
+        return said.filter(\.isBad) + extra("Draft", .state, isDraft && step != nil)
             + said.filter { !$0.isBad }
-            + extra("Checks running", group.isYourMove && mark == .running)
+            + extra("Checks running", .running, group.isYourMove && mark == .running)
+    }
+
+    private var unsaid: [PRReason] { ([reason] + others).filter { !$0.isSaid } }
+
+    // The one reason the list has room for: what brings somebody else's back to you, then what's
+    // broken, then the first one. In Waiting it's what it waits for. nil: the group says it
+    // already. One with no author to name always says something, so the last line of a row is never
+    // empty.
+    package var lead: PRReason? {
+        if group == .waiting { return reason }
+        return back ?? unsaid.first(where: \.isBad) ?? unsaid.first ?? said.first
+            ?? (isYours || author.isEmpty ? reason : nil)
+    }
+
+    // A question from Huginn, being asked again, and then new commits. The step says the second one
+    // in the table, and the list has no steps.
+    private var back: PRReason? {
+        guard group == .forReview else { return nil }
+        let all = [reason] + others
+        return all.first { $0.about == .input } ?? all.first { $0.isSaid && $0.step == .reReview }
+            ?? all.first { $0.about == .commits }
     }
 }
 

@@ -167,8 +167,9 @@ extension CodeView {
         arriving = nil
         isUnsettled = false
         var to = CodePlace(path: place.path, side: place.side, line: place.line)
-        // The lines of a finding are marked already, so those keep their own colours.
-        let isMarked = shown?.agents.contains(place) == true
+        // The lines of a finding or a comment are marked already, so those keep their own colours.
+        let isMarked =
+            shown.map { $0.agents.contains(place) || $0.comments.contains(place) } == true
         if let start = place.startLine, start != place.line, !isMarked {
             let from = CodePlace(path: place.path, side: place.side, line: start)
             to = codeLines.end(of: to)

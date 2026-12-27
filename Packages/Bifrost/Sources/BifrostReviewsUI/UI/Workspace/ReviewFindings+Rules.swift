@@ -20,7 +20,7 @@ struct FindingRuling {
     fileprivate var dismissed: String?
     fileprivate var doing: Doing?
     var reason = ""
-    // In Overview: the rules are open, and the one you're changing with your words for it.
+    // In Feedback: the rules are open, and the one you're changing with your words for it.
     var showsRules = false
     fileprivate(set) var editing: String?
     var text = ""

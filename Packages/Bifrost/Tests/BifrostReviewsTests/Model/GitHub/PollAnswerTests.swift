@@ -581,7 +581,7 @@ struct PollAnswerTests {
             "rebaseMergeAllowed", "startedAt", "potentialMergeCommit", "retarget",
             "BASE_REF_CHANGED_EVENT", "AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT",
             "BaseRefChangedEvent", "AutomaticBaseChangeSucceededEvent", "viewerPermission",
-            "workflow",
+            "workflow", "changedFiles",
         ]
         expectEqual(names(text), earlier.union(added))
         #expect(!toReview.contains("ReviewedFields on") && !mine.contains("ReviewedFields on"))

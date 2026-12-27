@@ -14,13 +14,17 @@ private enum ButtonLook {
 
     static func edge(main: Bool) -> TokenColour { main ? Look.accent : Look.controlEdge }
 
-    static func text(main: Bool, hovered: Bool) -> TokenColour {
-        main || hovered ? Look.strong : Look.text
+    static func text(main: Bool, hovered: Bool, soft: Bool = false) -> TokenColour {
+        if soft { return main || hovered ? SoftLook.strong : SoftLook.text }
+        return main || hovered ? Look.strong : Look.text
     }
 
-    static func fill(main: Bool, hovered: Bool, pressed: Bool) -> TokenColour? {
+    static func fill(
+        main: Bool, hovered: Bool, pressed: Bool, soft: Bool = false
+    ) -> TokenColour? {
         if main { return Look.accent.opacity(hovered || pressed ? 0.3 : 0.18) }
         if pressed { return Look.accent.opacity(0.12) }
+        if soft { return hovered ? SoftLook.raisedMore : SoftLook.raised }
         return hovered ? Look.raisedMore : Look.raised
     }
 }
@@ -49,14 +53,18 @@ package struct LookButtonStyle: ButtonStyle {
         var body: some View {
             let hovered = enabled && pointed
             let fill = ButtonLook.fill(
-                main: look.main, hovered: hovered, pressed: enabled && configuration.isPressed)
+                main: look.main, hovered: hovered, pressed: enabled && configuration.isPressed,
+                soft: look.style.isSoft)
             let height = look.small ? ButtonLook.small : ButtonLook.height
             configuration.label
                 .font(look.style.font(.name, weight: .medium))
                 .tracking(Look.Role.name.tracking)
                 .lineLimit(1)
                 .fixedSize()
-                .foregroundStyle(ButtonLook.text(main: look.main, hovered: hovered).color)
+                .foregroundStyle(
+                    ButtonLook.text(main: look.main, hovered: hovered, soft: look.style.isSoft)
+                        .color
+                )
                 .padding(.horizontal, look.style.points(ButtonLook.side))
                 .frame(height: look.style.points(height))
                 .background(fill?.color ?? .clear)

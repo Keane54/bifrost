@@ -298,7 +298,7 @@ struct ProposalJourneyTests {
             p.resolve(card, nil)
             why = .notChecked
         case "down":
-            p.down = [RequestQueries.threadsName]
+            p.down = [RequestQueries.contextName]
             why = .readFailed(.timedOut)
         case "new", "yours":
             let login = what == "yours" ? Rows.viewer : "user-z"
@@ -370,7 +370,7 @@ struct ProposalJourneyTests {
     // The first read had nothing new, and the one right before the writes does.
     @Test func aCommentJustBeforeTheReplyIsShownFirst() async throws {
         let p = try await ProposalWorld()
-        p.before(RequestQueries.threadsName, 2) { p.say("Wait.", in: Card.reply, by: "user-z") }
+        p.before(RequestQueries.contextName, 2) { p.say("Wait.", in: Card.reply, by: "user-z") }
         await p.didntGo(p.click(Card.reply))
         p.nothingWent()
         #expect(p.state.lastError == nil && p.card(Card.reply)?.outOfDate == false)

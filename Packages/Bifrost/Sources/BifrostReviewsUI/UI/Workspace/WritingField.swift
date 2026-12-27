@@ -20,6 +20,8 @@ struct WritingField: NSViewRepresentable {
     let tookFocus: () -> Void
     // Which box it is, for one that can close while you're typing in another.
     var box: UUID?
+    // The room its buttons take under it, which comes into view along with it.
+    var foot: CGFloat = 0
 
     func makeCoordinator() -> Keeper { Keeper(self) }
 
@@ -31,8 +33,8 @@ struct WritingField: NSViewRepresentable {
         view.allowsUndo = true
         view.drawsBackground = false
         view.font = WritingLook.font
-        view.textColor = Look.text.nsColor
-        view.insertionPointColor = Look.strong.nsColor
+        view.textColor = SoftLook.text.nsColor
+        view.insertionPointColor = SoftLook.strong.nsColor
         let lines = NSMutableParagraphStyle()
         lines.lineSpacing = WritingLook.leading
         view.defaultParagraphStyle = lines
@@ -55,6 +57,7 @@ struct WritingField: NSViewRepresentable {
         view.finish = finish
         view.tookFocus = tookFocus
         view.box = box
+        view.foot = foot
         view.show(text())
         view.wantsFocus = wantsFocus
         view.takeFocus()
@@ -95,6 +98,7 @@ final class WritingTextView: NSTextView {
     var finish: () -> Void = {}
     var tookFocus: () -> Void = {}
     var box: UUID?
+    var foot: CGFloat = 0
     var wantsFocus: () -> Bool = { false }
     // Its text is being put in from the draft.
     private(set) var isGiven = false
@@ -123,7 +127,7 @@ final class WritingTextView: NSTextView {
 
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] { [.string] }
 
-    // A text from somewhere else: a suggestion, or the same draft in Overview. Cmd+Z takes it back.
+    // A text from somewhere else: a suggestion, or the same draft in Feedback. Cmd+Z takes it back.
     func show(_ text: String) {
         guard string != text, !hasMarkedText() else { return }
         isGiven = true
@@ -156,12 +160,20 @@ final class WritingTextView: NSTextView {
         Task { [weak self] in
             guard let self else { return }
             tookFocus()
-            scrollToVisible(bounds)
+            var shown = bounds
+            shown.size.height += foot
+            scrollToVisible(shown)
         }
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        takeFocus()
+    }
+
+    // It can be asked for while its tab isn't the one that shows yet.
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
         takeFocus()
     }
 

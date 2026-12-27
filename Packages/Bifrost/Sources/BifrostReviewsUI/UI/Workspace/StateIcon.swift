@@ -12,16 +12,14 @@ struct StateIcon: View {
     var body: some View {
         Group {
             switch state {
-            case .failed: symbol("xmark.circle.fill", Look.failed)
-            case .passed: symbol("checkmark.circle.fill", Look.passed)
-            case .warning: symbol("exclamationmark.circle.fill", Look.needsYou)
+            case .failed: symbol("xmark.circle", Look.failed)
+            case .passed: symbol("checkmark.circle", Look.passed)
+            case .warning: symbol("exclamationmark.circle", Look.needsYou)
             case .approval:
                 Image(systemName: "person").resizable().scaledToFit().fontWeight(.semibold)
                     .foregroundStyle(Look.asked.color)
                     .padding(size / 14)
-            case .skipped:
-                Image(systemName: "minus.circle").resizable().fontWeight(.medium)
-                    .foregroundStyle(Look.second.color)
+            case .skipped: symbol("minus.circle", SoftLook.second)
             case .running:
                 ZStack {
                     Circle().strokeBorder(Look.needsYou.opacity(0.3).color, lineWidth: 1.5)
@@ -32,9 +30,9 @@ struct StateIcon: View {
             case .unknown:
                 ZStack {
                     Circle().strokeBorder(
-                        Look.second.color, style: StrokeStyle(lineWidth: 1.2, dash: [2.2, 1.8]))
+                        SoftLook.second.color, style: StrokeStyle(lineWidth: 1.2, dash: [2.2, 1.8]))
                     Text(verbatim: "?").font(.system(size: size * 0.6, weight: .semibold))
-                        .foregroundStyle(Look.second.color)
+                        .foregroundStyle(SoftLook.second.color)
                 }
             }
         }
@@ -43,8 +41,7 @@ struct StateIcon: View {
     }
 
     private func symbol(_ name: String, _ colour: TokenColour) -> some View {
-        Image(systemName: name).resizable().symbolRenderingMode(.palette)
-            .foregroundStyle(Look.page.color, colour.color)
+        Image(systemName: name).resizable().fontWeight(.medium).foregroundStyle(colour.color)
     }
 
     static func word(_ state: MergeNeed.State) -> String {

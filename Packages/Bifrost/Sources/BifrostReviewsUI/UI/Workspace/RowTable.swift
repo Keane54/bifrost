@@ -17,6 +17,11 @@ struct TableRow: Equatable {
     var isSelectable = true
     // It stands above the rows after it, and stays at the top while they go by.
     var isHeading = false
+    // The colour of a heading, which is an edge at its left and a fade over the rest of it. nil:
+    // it's a plain band.
+    var tint: TokenColour?
+    // Whether it has the list's line under it.
+    var hasLine = true
     // What the view shows. A row with the same one isn't drawn again.
     var shows: AnyHashable
     var view: @MainActor () -> AnyView
@@ -25,8 +30,17 @@ struct TableRow: Equatable {
     static func == (left: TableRow, right: TableRow) -> Bool {
         left.id == right.id && left.height == right.height
             && left.isSelectable == right.isSelectable && left.isHeading == right.isHeading
+            && left.tint == right.tint && left.hasLine == right.hasLine
             && left.shows == right.shows
     }
+}
+
+// How the rows of one list differ from the ones of another.
+struct RowLook {
+    // The thin line under every row but a heading. nil: there's none.
+    var line: TokenColour?
+    // At the left of the selected row while the keyboard is somewhere else.
+    var stripe = Look.accentQuiet
 }
 
 @MainActor
@@ -37,8 +51,6 @@ final class RowTable: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
 
     // A person changed the selection, with the row they went to last.
     var onSelect: (_ selection: Set<String>, _ last: String?) -> Void = { _, _ in }
-    // What can be seen changed. The number is the points it was scrolled by hand.
-    var onSight: (_ byHand: Double) -> Void = { _ in }
     var onReturn: () -> Void = {}
     // A click on a row, also on the one that's selected already.
     var onClick: (_ id: String) -> Void = { _ in }
@@ -51,13 +63,11 @@ final class RowTable: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
 
     // Above 0 while this view changes the table itself, so none of it counts as a person's doing.
     private var changing = 0
-    private var lastTop: CGFloat = 0
-    private let hasLines: Bool
+    private let look: RowLook
 
-    // hasLines: a thin line under every row but a heading.
-    init(hasLines: Bool = false) {
+    init(look: RowLook = RowLook()) {
         table = RowTableView()
-        self.hasLines = hasLines
+        self.look = look
         super.init(frame: .zero)
         table.style = .plain
         table.headerView = nil
@@ -108,7 +118,7 @@ final class RowTable: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
         if let anchors { keep(anchors, of: old, besides: moved) }
         giveBack(focus)
         changing -= 1
-        sightChanged(byHand: 0)
+        table.followPointer()
     }
 
     // The rows that went to another place, for the caller.
@@ -133,6 +143,8 @@ final class RowTable: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
             for (index, row) in rows.enumerated() {
                 guard let was = before[row.id], old[was] != row else { continue }
                 cell(at: index)?.rootView = row.view()
+                let behind = table.rowView(atRow: index, makeIfNecessary: false) as? LookRow
+                behind?.hasLine = row.hasLine
                 if old[was].height != row.height || row.height == nil { resized.insert(index) }
                 if old[was].isHeading != row.isHeading { turned.insert(index) }
             }
@@ -219,19 +231,15 @@ final class RowTable: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
     // It has a place in the window, so a row can be brought into sight.
     var canScroll: Bool { contentView.bounds.height > 0 }
 
-    // Brings the row to the top, or only into sight. A heading that stays there never covers it.
-    func scroll(to id: String, atTop: Bool) {
+    // Brings the row into sight. The heading that stays at the top never covers it.
+    func scroll(to id: String) {
         guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
         changing += 1
         layoutSubtreeIfNeeded()
-        if atTop {
-            scroll(toY: table.rect(ofRow: index).minY - covered(above: index))
-        } else {
-            table.scrollRowToVisible(index)
-            uncover(index)
-        }
+        table.scrollRowToVisible(index)
+        uncover(index)
         changing -= 1
-        sightChanged(byHand: 0)
+        table.followPointer()
     }
 
     // The height of the heading that stands over a row once that's at the top.
@@ -248,14 +256,6 @@ final class RowTable: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
         if top < contentView.bounds.minY { scroll(toY: top) }
     }
 
-    // The rows that start further down than what can be seen, or than slack above its end.
-    func below(slack: CGFloat = 0) -> ArraySlice<TableRow> {
-        let end = contentView.bounds.maxY - slack
-        var first = rows.count
-        while first > 0, table.rect(ofRow: first - 1).minY > end { first -= 1 }
-        return rows[first...]
-    }
-
     // The rows that can be seen, with how many points of each. slack: how far beyond the edges.
     func inSight(slack: CGFloat = 0) -> [(row: TableRow, height: CGFloat)] {
         let visible = contentView.bounds.insetBy(dx: 0, dy: -slack)
@@ -269,25 +269,18 @@ final class RowTable: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
     }
 
     @objc private func boundsChanged(_ note: Notification) {
-        guard changing == 0 else { return }
-        sightChanged(byHand: Double(contentView.bounds.minY - lastTop))
-    }
-
-    private func sightChanged(byHand: Double) {
-        lastTop = contentView.bounds.minY
-        table.followPointer()
-        onSight(byHand)
+        if changing == 0 { table.followPointer() }
     }
 
     override func tile() {
         super.tile()
         // The first layout and a new size show other rows without any scrolling.
-        if changing == 0, window != nil { sightChanged(byHand: 0) }
+        if changing == 0, window != nil { table.followPointer() }
     }
 
     override func viewDidUnhide() {
         super.viewDidUnhide()
-        sightChanged(byHand: 0)
+        table.followPointer()
     }
 
     // The arrow keys move the view too, but by going somewhere and not by scrolling.
@@ -296,7 +289,7 @@ final class RowTable: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
         keys()
         uncover(table.selectedRow)
         changing -= 1
-        sightChanged(byHand: 0)
+        table.followPointer()
     }
 
     // MARK: - The table's questions
@@ -327,9 +320,10 @@ final class RowTable: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
 
     func tableView(_ tableView: NSTableView, rowViewForRow index: Int) -> NSTableRowView? {
         let row = rows[index]
-        return LookRow(
-            isHeading: row.isHeading, hasLine: hasLines && row.isSelectable && !row.isHeading,
-            answers: row.isSelectable)
+        let behind = LookRow(
+            isHeading: row.isHeading, tint: row.tint, look: look, answers: row.isSelectable)
+        behind.hasLine = row.hasLine
+        return behind
     }
 
     @objc private func clicked() {
@@ -370,15 +364,20 @@ final class RowCell: NSHostingView<AnyView> {}
 // band.
 final class LookRow: NSTableRowView {
     private let isHeading: Bool
-    private let hasLine: Bool
+    private let tint: TokenColour?
+    private let look: RowLook
     private let answers: Bool
+    fileprivate(set) var hasLine = true {
+        didSet { if hasLine != oldValue { needsDisplay = true } }
+    }
     fileprivate(set) var isPointedAt = false {
         didSet { if isPointedAt != oldValue { needsDisplay = true } }
     }
 
-    init(isHeading: Bool, hasLine: Bool, answers: Bool) {
+    init(isHeading: Bool, tint: TokenColour?, look: RowLook, answers: Bool) {
         self.isHeading = isHeading
-        self.hasLine = hasLine
+        self.tint = tint
+        self.look = look
         self.answers = answers
         super.init(frame: .zero)
     }
@@ -389,14 +388,23 @@ final class LookRow: NSTableRowView {
     override var isEmphasized: Bool { didSet { needsDisplay = true } }
 
     override func drawBackground(in dirty: NSRect) {
+        if isHeading, let tint {
+            // Rows go by under it, so it's filled before the fade.
+            fill(bounds, SoftLook.sideBar)
+            NSGradient(
+                starting: tint.opacity(0.22).nsColor, ending: tint.opacity(0.07).nsColor)?
+                .draw(in: bounds, angle: 0)
+            fill(NSRect(x: 0, y: 0, width: 3, height: bounds.height), tint)
+            return
+        }
         if isHeading {
-            fill(bounds, Look.band)
+            fill(bounds, SoftLook.band)
             fill(NSRect(x: 0, y: 0, width: bounds.width, height: 1), Look.hairline)
             fill(NSRect(x: 0, y: bounds.maxY - 1, width: bounds.width, height: 1), Look.hairline)
             return
         }
-        if hasLine {
-            fill(NSRect(x: 0, y: bounds.maxY - 1, width: bounds.width, height: 1), Look.rowLine)
+        if let line = look.line, answers, hasLine {
+            fill(NSRect(x: 0, y: bounds.maxY - 1, width: bounds.width, height: 1), line)
         }
         if isPointedAt, answers, !isSelected { fill(bounds, Look.hover) }
     }
@@ -405,7 +413,7 @@ final class LookRow: NSTableRowView {
         fill(bounds, isEmphasized ? Look.selected : Look.selectedQuiet)
         fill(
             NSRect(x: 0, y: 0, width: Look.stripe, height: bounds.height),
-            isEmphasized ? Look.accent : Look.accentQuiet)
+            isEmphasized ? Look.accent : look.stripe)
     }
 
     override func drawSeparator(in dirty: NSRect) {}

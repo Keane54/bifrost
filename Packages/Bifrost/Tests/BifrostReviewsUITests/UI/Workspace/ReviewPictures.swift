@@ -85,15 +85,18 @@ struct ReviewPictures {
 
     // The agent has a fix for the first conversation.
     private static func addFix(_ workspace: Workspace, number: Int) async throws {
-        let item = try #require(NodeID("T_1"))
-        let change = HeldChange(
-            owner: item, commit: try #require(CommitID(hex("1"))),
-            base: try #require(CommitID(hex("a"))),
-            message: "fix(checkout): keep the last point with the account",
-            paths: ["Sources/File1.swift"], stat: DiffStat(files: 1, added: 12, removed: 4))
+        let fix = try change("T_1", "1", "fix(checkout): keep the last point with the account")
         try await add(
-            [(item.text, "Keep the point with the account.", .change(change))], workspace,
-            number: number)
+            [("T_1", "Keep the point with the account.", .change(fix))], workspace, number: number)
+    }
+
+    private static func change(
+        _ owner: String, _ commit: String, _ message: String
+    ) throws -> HeldChange {
+        HeldChange(
+            owner: try #require(NodeID(owner)), commit: try #require(CommitID(hex(commit))),
+            base: try #require(CommitID(hex("a"))), message: message,
+            paths: ["Sources/File1.swift"], stat: DiffStat(files: 1, added: 12, removed: 4))
     }
 
     // What the agent has for these conversations.
@@ -129,7 +132,7 @@ struct ReviewPictures {
                 answer: { _ in !refuses }, answerCI: { _ in false }, ciQuestion: { nil },
                 applying: { [] }, lacksWorkflowScope: { false },
                 board: { BoardFacts(name: "Tracker") { _ in true } },
-                patch: { _ in .text("") }))
+                patch: { _ in .text(patch) }))
         if let typed, let first = asks.first.flatMap({ NodeID($0.id) }) {
             flow.somethingElse(.item(first))
             flow.askForChanges(.item(first))
@@ -141,6 +144,18 @@ struct ReviewPictures {
             return one == pr ? flow : nil
         }
     }
+
+    // One that can be shown, so that a fix can be applied.
+    private static let patch = """
+        diff --git a/Sources/File1.swift b/Sources/File1.swift
+        index 1111111..2222222 100644
+        --- a/Sources/File1.swift
+        +++ b/Sources/File1.swift
+        @@ -24 +24 @@
+        -store.keep(point, for: .browser)
+        +store.keep(point, for: .account)
+
+        """
 
     // The lines the first conversation is about.
     private static func addCode(_ workspace: Workspace) {
@@ -207,9 +222,10 @@ struct ReviewPictures {
             "Require the key, and test two requests at once",
         ])
         workspace.links.compareCommit = { pr, commit in
-            Workspace.comparison(try Workspace.facts(pr), files: 2)
+            Workspace.comparison(
+                try Workspace.facts(pr), files: 2, lines: LineChange(old: 1..<4, new: 1..<24))
         }
-        workspace.links.commitSize = { _, _ in DiffStat(files: 2, added: 46, removed: 5) }
+        workspace.links.commitSize = { _, _ in DiffStat(files: 2, added: 46, removed: 6) }
         workspace.links.compare = { now, scope in
             var made = try await compare(now, scope)
             guard scope == .sinceReview else { return made }
@@ -419,6 +435,10 @@ struct ReviewPictures {
             try await save("table", size, isTable: true) { _ in }
             try await save("queue", size, open: 1284) { _ in }
             try await save("queue-end", size, open: 1270) { _ in }
+            try await save("queue-search", size, open: 1284) { workspace in
+                workspace.page.search = "refund"
+                workspace.page.repo = RepoName(owner: "Owner", name: "checkout-api")
+            }
             try await save("waiting", size, open: 407) { workspace in
                 workspace.source.list.queue = PRQueue(
                     try PictureQueue.make().rows.filter { !$0.group.isYourMove })
@@ -441,17 +461,85 @@ struct ReviewPictures {
         }
     }
 
+    // One you open before Bifrost has read it, and the same one once it's there.
+    @Test func overviewWhileItLoads() async throws {
+        for size in Self.sizes {
+            let workspace = try Self.workspace()
+            let answered = TestSignal()
+            workspace.links.head = { [head = workspace.head] _ in
+                _ = await answered.value(within: testWaitLimit)
+                return head
+            }
+            workspace.links.talk = { [talk = workspace.talk] _ in
+                _ = await answered.value(within: testWaitLimit)
+                return talk
+            }
+            let review = workspace.window()
+            defer { review.window.close() }
+            review.window.setContentSize(size)
+            let row = try #require(
+                workspace.source.list.queue.rows.first { $0.id.number == 1284 })
+            workspace.page.open(row.id)
+            func save(_ name: String) throws {
+                review.window.layoutIfNeeded()
+                let image = try #require(Snapshot.image(of: review.split.view, background: .black))
+                try write(image, "\(name)-\(Int(size.width))")
+            }
+            // SwiftUI gives a test nothing of a scroll view, so it can't look for the word.
+            await review.settle { workspace.page.facts.isReading }
+            try await Task.sleep(for: LoadingText.delay * 2)
+            try save("overview-loading")
+            answered.send()
+            await review.settle { workspace.page.facts.isRead }
+            try save("overview-loaded")
+        }
+    }
+
+    // The list at its narrowest, with something in every place of a row.
+    @Test func theNarrowestList() async throws {
+        let size = NSSize(width: 1280, height: 1600)
+        try await save("queue-narrow", size, open: 1284, listWidth: 280) { workspace in
+            workspace.source.list.queue = PRQueue(
+                workspace.source.list.queue.rows.enumerated().map { at, row in
+                    var row = row
+                    row.isWorking = at % 3 == 0
+                    if row.id.number == 903 {
+                        row.reason = PRReason("Fix ready", about: .fixes)
+                        row.others = []
+                    }
+                    return row
+                }, isPart: true)
+            workspace.page.fold(.waiting)
+            workspace.page.fold(.drafts)
+            workspace.page.fold(.closed)
+            for number in [1284, 1286] {
+                let pr = try #require(PRKey(text: "Owner/checkout-api#\(number)"))
+                var saved = SavedReview()
+                saved.draft.summary = "One thing is open."
+                workspace.source.reviews[pr] = saved
+            }
+        }
+        try await save("offline-narrow", size, open: 919, listWidth: 280) {
+            $0.source.list.problem = .timedOut
+        }
+    }
+
     @Test func overviewAndChecks() async throws {
         let passed = Self.failing.map { ($0.0, CheckOutcome.passed) }
-        // Tall enough for both of the lists.
-        try await save("overview-lists", NSSize(width: 1280, height: 1200), open: 1284) {
-            try Self.fill($0)
-            $0.page.open(try #require(PRKey(text: "Owner/checkout-api#1284")))
-            $0.page.fold(.commits)
-            $0.page.fold(.said)
-        }
-        for size in Self.sizes {
+        // The narrowest the window usually is, and the usual one.
+        for size in [NSSize(width: 900, height: 800), NSSize(width: 1280, height: 800)] {
             try await save("overview-open", size, open: 1284, Self.fill)
+            // Tall enough for all that opens in it.
+            let tall = NSSize(width: size.width, height: 1200)
+            try await save("overview-rows", tall, open: 1284) {
+                try Self.fill($0)
+                try Self.unfold($0, 1284, commit: true)
+            }
+            try await save("overview-yours-rows", tall, open: 919) {
+                try await Self.fillYours($0)
+                try Self.setAgent($0, 919, .mine(.comments, .waiting), nil)
+                try Self.unfold($0, 919)
+            }
             try await save("overview-replaced", size, open: 1284) {
                 try Self.fill($0)
                 let compare = $0.links.compare
@@ -465,21 +553,7 @@ struct ReviewPictures {
             }
             try await save("files-since", size, open: 1284, section: .files, Self.fill)
             try await save("files-commit", size, open: 1284, section: .files, step: 2, Self.fill)
-            try await save("overview-yours", size, open: 919) {
-                $0.head = try Self.head(
-                    .dirty, .conflicting, .failing, Self.failing, decision: .changesRequested)
-                let said =
-                    "The last point is kept per browser and not per customer. Could it be "
-                    + "with the account instead?"
-                $0.talk.reviews = [
-                    PRReview(
-                        id: try #require(NodeID("R_1")), databaseID: 1,
-                        author: Author(login: "payments-dev", isBot: false, association: .member),
-                        state: .changesRequested, body: said, submittedAt: Self.ago(185),
-                        commit: Self.hex("a"), url: nil)
-                ]
-                try await Self.addFix($0, number: 919)
-            }
+            try await save("overview-yours", size, open: 919, Self.fillYours)
             try await save("overview-met", size, open: 1279) {
                 $0.head = try Self.head(.clean, .mergeable, .passed, passed, decision: .approved)
                 $0.talk.threads = []
@@ -505,19 +579,49 @@ struct ReviewPictures {
         }
     }
 
+    // Your own, that somebody wants changed and that can't be merged yet.
+    private static func fillYours(_ workspace: Workspace) async throws {
+        workspace.head = try Self.head(
+            .dirty, .conflicting, .failing, Self.failing, decision: .changesRequested)
+        let said =
+            "The last point is kept per browser and not per customer. Could it be "
+            + "with the account instead?"
+        workspace.talk.reviews = [
+            PRReview(
+                id: try #require(NodeID("R_1")), databaseID: 1,
+                author: Author(login: "payments-dev", isBot: false, association: .member),
+                state: .changesRequested, body: said, submittedAt: Self.ago(185),
+                commit: Self.hex("a"), url: nil)
+        ]
+        try await Self.addFix(workspace, number: 919)
+    }
+
+    // The rows of Overview opened, and the newest but one of the commits.
+    private static func unfold(
+        _ workspace: Workspace, _ number: Int, commit: Bool = false
+    ) throws {
+        let page = workspace.page
+        page.open(
+            try #require(workspace.source.list.queue.rows.first { $0.id.number == number }).id)
+        for fold in [TalkFold.merge, .commits, .said] { page.fold(fold) }
+        if commit { page.fold(.commit(try #require(CommitID(String(repeating: "2", count: 40))))) }
+    }
+
     // On a window far taller than any screen, so all of them are there.
     @Test func theConversations() async throws {
-        for size in [NSSize(width: 1280, height: 2600), NSSize(width: 1800, height: 2000)] {
-            try await save("talks", size, open: 1284, Self.converse)
-            try await save("talks-all", size, open: 1284) { workspace in
+        for size in [NSSize(width: 900, height: 2600), NSSize(width: 1280, height: 2600)] {
+            try await save("talks", size, open: 1284, section: .feedback, Self.converse)
+            try await save("talks-all", size, open: 1284, section: .feedback) { workspace in
                 try Self.converse(workspace)
                 let page = workspace.page
                 page.open(try #require(PRKey(text: "Owner/checkout-api#1284")))
+                await page.facts.talkRead?.value
                 page.talkFolds.start(page.pr)
                 page.talkFolds.showsAll = true
-                page.talkFolds.fold(.replies(try #require(NodeID("T_1"))), true)
-                page.talkFolds.fold(.talks("R_sql"), true)
-                page.talkFolds.fold(.words("R_bot"), false)
+                let agents = page.agentCards
+                for item in page.talkItems(page.talkCards, agents).dropLast() {
+                    page.talkFolds.fold(item.fold, false)
+                }
                 page.talkFolds.go(to: NodeID("T_2"))
             }
         }
@@ -611,7 +715,10 @@ struct ReviewPictures {
             ("b", "Errors of this API have no codes", "The new address has no error code"),
         ].map { ReviewRule(id: $0, text: $1, finding: "", title: $2, number: 1270) }
         for width in [900.0, 1280] {
-            try await save("overview-findings", NSSize(width: width, height: 2600), open: 1284) {
+            try await save(
+                "feedback-findings", NSSize(width: width, height: 2000), open: 1284,
+                section: .feedback
+            ) {
                 try Self.fill($0)
                 var saved = try #require($0.source.reviews[key])
                 var run = ReviewRun(
@@ -645,7 +752,7 @@ struct ReviewPictures {
                 $0.source.reviews[key] = saved
             }
         }
-        // The dismissed ones are folded in the page.
+        // The dismissed ones are behind Huginn's menu in the page.
         var nit = all[4]
         nit.rule = "b"
         let saved = [all[1], nit].map { SavedFinding(id: "D", $0, lines: nil).ruled(by: ["b"]) }
@@ -678,10 +785,13 @@ struct ReviewPictures {
         ]
         for size in [NSSize(width: 900, height: 700)] + Self.sizes {
             for (name, state, session) in theirs {
-                try await agent(
-                    "agent-\(name)", size, open: 1284, .toReview(state), session
-                ) { workspace in
-                    if name == "none" || name == "queued" { workspace.source.reviews = [:] }
+                for section in [ReviewSection.feedback, .overview] {
+                    try await agent(
+                        Self.name(name, section), size, open: 1284, .toReview(state), session,
+                        section: section
+                    ) { workspace in
+                        if name == "none" || name == "queued" { workspace.source.reviews = [:] }
+                    }
                 }
             }
             let yours: [(String, ClaudeState, AgentFacts.Session?)] = [
@@ -691,12 +801,15 @@ struct ReviewPictures {
                 ("conflicts", .conflicts(nil), nil), ("resolved", .mergeReady(nil), .open),
             ]
             for (name, state, session) in yours {
-                try await agent(
-                    "agent-yours-\(name)", size, open: 919, .mine(.comments, state), session
-                ) { workspace in
-                    guard name == "question" else { return }
-                    try await Self.add(
-                        [("T_1", Self.question, .question(.asked))], workspace, number: 919)
+                for section in [ReviewSection.feedback, .overview] {
+                    try await agent(
+                        Self.name("yours-\(name)", section), size, open: 919,
+                        .mine(.comments, state), session, section: section
+                    ) { workspace in
+                        guard name == "question" else { return }
+                        try await Self.add(
+                            [("T_1", Self.question, .question(.asked))], workspace, number: 919)
+                    }
                 }
             }
             try await agent(
@@ -705,7 +818,11 @@ struct ReviewPictures {
         }
     }
 
-    // The strip has two lines of the question, and the conversation has all of it with the answer.
+    private static func name(_ name: String, _ section: ReviewSection) -> String {
+        section == .overview ? "agent-\(name)-overview" : "agent-\(name)"
+    }
+
+    // Huginn's card has the question with its answers, and so has the conversation.
     @Test func theAgentsQuestion() async throws {
         let choices = Ask.choices([
             Choice(
@@ -724,16 +841,70 @@ struct ReviewPictures {
             ("plain", "T_1", .question(.asked), nil, false),
             ("stray", "T_gone", choices, nil, false),
         ]
-        for one in cases {
-            try await agent(
-                "question-\(one.name)", NSSize(width: 1280, height: 1500), open: 919,
-                .mine(.comments, .proposals(proposals: 0, questions: 1)), .open
-            ) { workspace in
-                Self.addCode(workspace)
-                try await Self.add(
-                    [(one.id, Self.question, one.ask)], workspace, number: 919, typed: one.typed,
-                    refuses: one.refuses)
+        for width: CGFloat in [900, 1280] {
+            for one in cases {
+                try await agent(
+                    "question-\(one.name)", NSSize(width: width, height: 1500), open: 919,
+                    .mine(.comments, .proposals(proposals: 0, questions: 1)), .open
+                ) { workspace in
+                    Self.addCode(workspace)
+                    try await Self.add(
+                        [(one.id, Self.question, one.ask)], workspace, number: 919,
+                        typed: one.typed, refuses: one.refuses)
+                }
             }
+        }
+    }
+
+    // The one there is, opened in Huginn's card, and two with a line for each, of which the first
+    // is in your draft.
+    @Test func theFixes() async throws {
+        let one = try Self.change(
+            "T_1", "1", "fix(checkout): keep the last point with the account")
+        let two = try Self.change(
+            "T_2", "2", "fix(checkout): forget the point when somebody signs out")
+        for width: CGFloat in [900, 1280] {
+            for (name, fixes) in [("open", [one]), ("two", [one, two])] {
+                for section in [ReviewSection.feedback, .overview] {
+                    let state = ClaudeState.proposals(proposals: fixes.count, questions: 0)
+                    try await agent(
+                        Self.name("fix-\(name)", section), NSSize(width: width, height: 1100),
+                        open: 919, .mine(.comments, state), .open, section: section
+                    ) { workspace in
+                        Self.addCode(workspace)
+                        Self.dropFix(workspace)
+                        try await Self.add(
+                            fixes.map { ($0.owner.text, "Keep it.", .change($0)) }, workspace,
+                            number: 919)
+                        try Self.show(fixes, workspace)
+                    }
+                }
+            }
+        }
+    }
+
+    private static func show(_ fixes: [HeldChange], _ workspace: Workspace) throws {
+        workspace.links.sendsFixes = true
+        workspace.links.fix = { pr, change, head in
+            let fix = SentFix(
+                id: change.owner, commit: change.commit, name: FixText.name(change.message),
+                paths: change.paths)
+            let push = SentPush(
+                from: head.read.head, to: change.commit, fixes: [fix], message: change.message,
+                paths: change.paths, isSigned: false)
+            let changes = Workspace.comparison(try Workspace.facts(pr), files: 1)
+            return .success(FixShown(push: push, comparison: changes))
+        }
+        let row = try #require(
+            workspace.source.list.queue.rows.first { $0.id.number == 919 })
+        let first = try #require(fixes.first)
+        if fixes.count == 1 {
+            workspace.page.open(row.id)
+            workspace.page.fixes.showInCard(.item(first.owner))
+        } else {
+            workspace.source.reviews[row.id, default: SavedReview()].draft.fixes = [
+                DraftFix(id: first.owner, commit: first.commit)
+            ]
         }
     }
 
@@ -753,18 +924,20 @@ struct ReviewPictures {
             ("reply-revise", "T_1", .reply(Self.reply), "Say it in one sentence.", true),
             ("reply-stray", "T_gone", .reply(Self.reply), nil, false),
         ]
-        for one in cases {
-            try await agent(
-                "ready-\(one.name)", NSSize(width: 1280, height: 1500), open: 919,
-                .mine(.comments, .proposals(proposals: 1, questions: 0)), .open
-            ) { workspace in
-                workspace.links.sendsFixes = true
-                workspace.source.agent?.row?.replies = 1
-                Self.addCode(workspace)
-                Self.dropFix(workspace)
-                try await Self.add(
-                    [(one.id, Self.question, one.ask)], workspace, number: 919, typed: one.typed,
-                    refuses: one.refuses)
+        for width: CGFloat in [900, 1280] {
+            for one in cases {
+                try await agent(
+                    "ready-\(one.name)", NSSize(width: width, height: 1500), open: 919,
+                    .mine(.comments, .proposals(proposals: 1, questions: 0)), .open
+                ) { workspace in
+                    workspace.links.sendsFixes = true
+                    workspace.source.agent?.row?.replies = 1
+                    Self.addCode(workspace)
+                    Self.dropFix(workspace)
+                    try await Self.add(
+                        [(one.id, Self.question, one.ask)], workspace, number: 919,
+                        typed: one.typed, refuses: one.refuses)
+                }
             }
         }
     }
@@ -830,15 +1003,17 @@ struct ReviewPictures {
         _ name: String, replies: Int, _ change: (Workspace) async throws -> Void
     ) async throws {
         let state = RowState.mine(.comments, .proposals(proposals: replies + 1, questions: 0))
-        try await agent(
-            name, NSSize(width: 1280, height: 1700), open: 919, state, .open
-        ) { workspace in
-            workspace.links.sendsFixes = true
-            workspace.source.agent?.row?.replies = replies
-            workspace.source.agent?.row?.ticketEdits = 1
-            Self.addCode(workspace)
-            Self.dropFix(workspace)
-            try await change(workspace)
+        for width: CGFloat in [900, 1280] {
+            try await agent(
+                name, NSSize(width: width, height: 1700), open: 919, state, .open
+            ) { workspace in
+                workspace.links.sendsFixes = true
+                workspace.source.agent?.row?.replies = replies
+                workspace.source.agent?.row?.ticketEdits = 1
+                Self.addCode(workspace)
+                Self.dropFix(workspace)
+                try await change(workspace)
+            }
         }
     }
 
@@ -877,7 +1052,7 @@ struct ReviewPictures {
 
     private func agent(
         _ name: String, _ size: NSSize, open number: Int, _ state: RowState,
-        _ session: AgentFacts.Session?, section: ReviewSection = .overview,
+        _ session: AgentFacts.Session?, section: ReviewSection = .feedback,
         _ change: (Workspace) async throws -> Void
     ) async throws {
         try await save(name, size, open: number, section: section) { workspace in
@@ -916,7 +1091,8 @@ struct ReviewPictures {
     private func save(
         _ name: String, _ size: NSSize, open number: Int? = nil,
         section: ReviewSection = .overview, isTable: Bool = false, step: Int = 0,
-        hasSession: Bool = false, _ change: (Workspace) async throws -> Void
+        hasSession: Bool = false, listWidth: CGFloat? = nil,
+        _ change: (Workspace) async throws -> Void
     ) async throws {
         let workspace = try Self.workspace()
         try await change(workspace)
@@ -935,10 +1111,14 @@ struct ReviewPictures {
             workspace.page.files.load()
             await workspace.page.files.loading?.value
             for _ in 0..<step {
-                workspace.page.steps.neighbour(1).map(workspace.page.show(commit:))
+                workspace.page.steps.neighbour(1).map { workspace.page.show(commit: $0) }
                 await workspace.page.steps.loading?.value
             }
             if step > 0 { await review.settle { review.code?.hasLines == true } }
+            let fixes = workspace.page.fixes
+            if fixes.cardID != nil {
+                await review.settle { fixes.code.shown.first?.diff != nil }
+            }
         }
         if isTable { workspace.page.wantsTable = true }
         if hasSession { workspace.page.openSession() }
@@ -946,7 +1126,17 @@ struct ReviewPictures {
             review.split.content.section == workspace.page.section
                 && review.split.main.all.view.isHidden != workspace.page.showsTable
         }
+        let steps = workspace.page.steps
+        if let commit = steps.list.first(where: {
+            !workspace.page.talkFolds.isFolded(.commit($0.id), usually: true)
+        }) {
+            await review.settle { steps.changed[commit.id].map { $0 != .loading } == true }
+        }
         review.window.layoutIfNeeded()
+        if let listWidth {
+            review.split.splitView.setPosition(listWidth, ofDividerAt: 0)
+            review.window.layoutIfNeeded()
+        }
         let image = try #require(Snapshot.image(of: review.split.view, background: .black))
         try write(image, "\(name)-\(Int(size.width))")
     }

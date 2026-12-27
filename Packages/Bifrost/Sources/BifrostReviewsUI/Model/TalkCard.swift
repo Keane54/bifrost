@@ -4,17 +4,27 @@
 import BifrostReviews
 import Foundation
 
-// What a fold is about. A card can have two: its long text, and what hangs from it.
+// What a fold is about.
 enum TalkFold: Hashable {
+    // What a review or a comment on the whole says, and a conversation.
     case words(String)
-    case talks(String)
     case talk(NodeID)
-    case replies(NodeID)
+    // The same conversation between the lines in Files.
+    case inCode(NodeID)
     // A long text the agent wrote: the reply, and the new text of a ticket.
     case held(CardID), ticket(CardID)
-    // The points that are lists: the new commits, and what was said to you.
-    case commits, said
+    // The rows of Overview that open: how the merge stands, the new commits and one of those, and
+    // what was said to you.
+    case merge, commits, commit(CommitID), said
+    // The rows under Huginn's heading, and what its menu opens under them.
+    case finding(String), summary, note, list(HuginnListID)
+    // What you haven't sent, with the summary of your review and new words for a sent comment, and
+    // a fix that goes with it.
+    case draft(UUID), fix(NodeID)
 }
+
+// What Huginn's menu opens under the findings. It's also what Feedback scrolls to.
+enum HuginnListID: Hashable, Sendable, CaseIterable { case dismissed, rules, unused }
 
 package struct TalkCard: Sendable, Equatable, Identifiable {
     package enum Kind: Sendable, Equatable {
@@ -74,12 +84,62 @@ package struct HunkLine: Sendable, Equatable {
     package var text: String
 
     package static let shown = 4
+    // Of a finding, which can be about a whole function.
+    static let most = 12
     // A line in a card is cut off long before this.
     static let longest = 400
 
     // Nothing for one on a whole file, as its lines would be about nothing in particular.
     package static func of(_ full: FullThread) -> [HunkLine] {
         full.thread.line == nil && !full.isOutdated ? [] : last(full.diffHunk)
+    }
+
+    // How many of these last lines the conversation is about. Those of the other side in between
+    // don't count for its own lines, and the numbers can be from before a push, so it's the
+    // distance that counts.
+    static func marked(by full: FullThread, in lines: [HunkLine]) -> Int {
+        guard !full.isOutdated, let line = full.thread.line, let start = full.startLine,
+            start < line
+        else { return 1 }
+        let other: Kind = full.side == .left ? .added : .removed
+        var left = line - start + 1
+        return lines.reversed().prefix { line in
+            guard left > 0 else { return false }
+            if line.kind != other { left -= 1 }
+            return true
+        }.count
+    }
+
+    // The first lines that a change is about, with the one above them. It's worked out while it's
+    // drawn, so it never goes through the whole file.
+    static func first(of diff: FileDiff, _ count: Int = 8) -> [HunkLine] {
+        guard let change = diff.changes.first else { return [] }
+        func line(_ number: Int, _ side: DiffSide, _ kind: Kind) -> HunkLine {
+            let text = diff.line(number, side).prefix(longest)
+            return HunkLine(kind: kind, number: number, text: String(text))
+        }
+        let above = change.new.lowerBound - 1
+        let lines =
+            (above > 0 ? [line(above, .right, .both)] : [])
+            + change.old.prefix(count).map { line($0, .left, .removed) }
+            + change.new.prefix(count).map { line($0, .right, .added) }
+        return Array(lines.prefix(count))
+    }
+
+    // The lines a finding is about, from the top. diff: the file's, once it's here, as only that
+    // says which of them are new.
+    static func of(_ place: FindingPlace, _ text: String, in diff: FileDiff?) -> [HunkLine] {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).prefix(most)
+        return lines.enumerated().map { at, text in
+            let number = (place.startLine ?? place.line) + at
+            let isChanged =
+                diff?.changes.contains {
+                    (place.side == .left ? $0.old : $0.new).contains(number)
+                } == true
+            return HunkLine(
+                kind: !isChanged ? .both : place.side == .left ? .removed : .added,
+                number: number, text: String(text.prefix(longest)))
+        }
     }
 
     // The last lines, as a comment is on the last one. Nothing when it doesn't start as Git's do,

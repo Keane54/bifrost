@@ -108,8 +108,10 @@ struct CodeLookTests {
                 }
             }
             for own in [plain, plain.under(CodeLook.current)] {
-                let below = own.under(CodeLook.agentNumber)
-                #expect(below.under(CodeLook.changedNumber).contrast(below) >= 4.5)
+                for mark in [LineMark.comment, .agent] {
+                    let below = own.under(CodeLook.behindNumber(mark))
+                    #expect(below.under(CodeLook.number(mark)).contrast(below) >= 4.5)
+                }
             }
             for below in [plain, plain.under(CodeLook.current)] {
                 #expect(below.under(CodeLook.number).contrast(below) >= 4.5)

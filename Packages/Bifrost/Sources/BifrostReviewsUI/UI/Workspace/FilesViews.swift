@@ -17,7 +17,7 @@ struct FilesView: View {
         case .loading:
             if let line = files.copy.line {
                 VStack(spacing: 8) {
-                    Text(line).foregroundStyle(Look.second.color).monospacedDigit()
+                    Text(line).foregroundStyle(SoftLook.second.color).monospacedDigit()
                     Button("Cancel") { files.cancelCopy() }
                 }
                 .writingLook()
@@ -30,7 +30,7 @@ struct FilesView: View {
                 Text("Couldn\u{2019}t load changes").font(WritingLook.text(.heading))
                 if let problem = files.problem {
                     Text(problem).font(WritingLook.text(.prose))
-                        .foregroundStyle(Look.second.color)
+                        .foregroundStyle(SoftLook.second.color)
                         .multilineTextAlignment(.center).frame(maxWidth: 420)
                 }
                 Button("Try again") { files.load() }
@@ -61,7 +61,7 @@ struct FilesView: View {
                 header: { AnyView(FileHeader(path: $0, files: files)) },
                 card: { AnyView(WritingCard(id: $0, page: page)) },
                 picked: page.writing.picked + (page.explainedPlace.map { [$0] } ?? []),
-                agents: page.findings.lines,
+                agents: page.findings.lines, comments: page.writing.lines,
                 actions: page.codeActions,
                 foot: AnyView(FilesFoot(page: page))),
             jump: files.jump, tell: { files.heard($0) }
@@ -75,195 +75,67 @@ struct FilesView: View {
 struct FilesBar: View {
     let page: ReviewPage
     private var files: FilesPage { page.files }
-    @State private var width = 0.0
 
     var body: some View {
         HStack(spacing: 8) {
             if files.finder.find != nil {
                 FindBar(page: page)
             } else {
-                BarButton(
-                    "File list", "list.bullet", key: "F", isOn: page.showsFileList,
-                    run: page.toggleFiles)
-                // With no room for all of it, what's left to view is said in fewer words first.
-                scope.layoutPriority(2)
-                if width > 700, let commits = files.commits {
-                    Text(commits).foregroundStyle(Look.second.color)
-                        .help("The versions that are compared").layoutPriority(2)
-                }
-                left.padding(.leading, 4).layoutPriority(1)
-                open
+                comparison.layoutPriority(1)
                 if files.hidesSome {
                     Button("\(FilesText.hidden(files.rows)) \u{00b7} Show all") { files.showAll() }
                         .buttonStyle(WordButtonStyle()).layoutPriority(2)
                 }
                 Spacer(minLength: 0)
                 if files.isLoading { ProgressView().controlSize(.small) }
-                options
                 BarButton("Find in changes", "magnifyingglass", key: "\u{2318}F") {
                     files.finder.open()
                 }
-                if !page.steps.list.isEmpty { CommitArrows(page: page) }
-                LayoutPicker(files: files)
-                OnlyCodeButton(page: page)
+                ViewMenu(page: page)
+                PanelButton(page: page)
             }
         }
         .lineLimit(1)
         .writingLook()
         .padding(.horizontal, 12)
         .frame(height: 40)
-        .background(Look.page.color)
+        .background(SoftLook.page.color)
         .overlay(alignment: .bottom) { HairLine() }
-        .onGeometryChange(for: Double.self) {
-            $0.size.width
-        } action: {
-            width = $0
-        }
     }
 
-    // What's left to view is right beside the name of its comparison.
-    @ViewBuilder private var left: some View {
-        if let left = files.leftNow {
-            HStack(spacing: 7) {
-                ViewedRing(share: files.shareViewed)
-                ViewThatFits(in: .horizontal) {
-                    Text(left.text)
-                    Text(left.brief)
-                }
-                .monospacedDigit()
-            }
-            .foregroundStyle(Look.second.color)
-            .help(files.leftTip)
-            .accessibilityElement(children: .combine)
-        }
-    }
-
-    // How many conversations and findings are still open. A click is M.
-    @ViewBuilder private var open: some View {
-        let count = page.walk.stops.count
-        if count > 0 {
-            Button {
-                page.goToStop(1)
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "bubble.left").font(.system(size: 12))
-                    Text("\(count)").monospacedDigit()
-                }
-                .padding(.horizontal, 5)
-                .frame(height: 24)
-            }
-            .buttonStyle(WordButtonStyle())
-            .fixedSize()
-            .help("Next conversation or finding  M")
-            .accessibilityLabel("Next conversation or finding")
-            .accessibilityValue("\(count) open")
-        }
-    }
-
-    @ViewBuilder private var scope: some View {
+    // The comparison with what's left to view in it, and everything about it in one menu.
+    private var comparison: some View {
         let name = FilesText.scope(files.comparison, isSince: files.isSince)
-        if files.canChoose {
-            Menu {
-                choice(.sinceReview, FilesText.sinceReview)
-                    .disabled(!files.canCompareWithReview)
-                choice(.all, FilesText.allChanges)
-            } label: {
-                HStack(spacing: 6) {
-                    Text(name).font(WritingLook.text(.name, .semibold))
-                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 9))
-                        .foregroundStyle(Look.faint.color)
-                }
-                .padding(.horizontal, 8)
-                .frame(height: 26)
-            }
-            .menuStyle(.button)
-            .buttonStyle(WordButtonStyle(colour: Look.text))
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help(files.whyAll ?? "")
-        } else {
-            Text(name).font(WritingLook.text(.name, .semibold)).padding(.horizontal, 8)
-        }
-    }
-
-    // Each says what's left in it.
-    private func choice(_ scope: ReviewScope, _ name: String) -> some View {
-        let left = files.leftLines.first { $0.scope == scope }
-        return Toggle(
-            isOn: Binding(
-                get: { files.isSince == (scope == .sinceReview) }, set: { _ in files.load(scope) })
-        ) {
-            Text(name)
-            if let left { Text(left.text) }
-        }
-    }
-
-    private var options: some View {
-        @Bindable var files = files
-        let open = files.rows.rows.count { $0.counts && $0.viewed != .yes }
-        return Menu {
-            Toggle("Hide viewed files", isOn: $files.hidesViewed)
-            Picker("Order", selection: $files.choices.byPath) {
-                Text("Reading order").tag(false)
-                Text("By path").tag(true)
-            }
-            if !files.filter.isEmpty, open > 0 {
-                Divider()
-                Button(open == 1 ? "Mark 1 file as viewed" : "Mark \(open) files as viewed") {
-                    files.markViewed(files.rows.rows.map(\.path))
+        let left = files.leftNow
+        let tip = [files.whyAll, left == nil ? nil : files.leftTip].compactMap(\.self)
+        return MenuPart(
+            title: name, says: left?.brief, tip: tip.isEmpty ? name : tip.joined(separator: "\n"),
+            menu: { FilesMenu.comparison(page) }
+        ) { isLit in
+            HStack(spacing: 7) {
+                Text(name).font(WritingLook.text(.name, .semibold))
+                    .foregroundStyle(SoftLook.strong.color).truncationMode(.tail)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle((isLit ? SoftLook.strong : SoftLook.second).color)
+                if let left {
+                    Text(left.brief).monospacedDigit().padding(.leading, 3)
+                        .foregroundStyle((isLit ? SoftLook.text : SoftLook.second).color)
+                        .fixedSize()
                 }
             }
-        } label: {
-            Image(systemName: "slider.horizontal.3")
+            .frame(height: 26)
         }
-        .menuStyle(.button)
-        .buttonStyle(BarButtonStyle())
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("View options")
-        .accessibilityLabel("View options")
     }
 }
 
-struct OnlyCodeButton: View {
+// The panel at the right, in the bar of Files and of a commit.
+struct PanelButton: View {
     let page: ReviewPage
 
     var body: some View {
         BarButton(
-            "Only the code",
-            page.showsOnlyCode
-                ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-            key: ".", isOn: page.showsOnlyCode, run: page.toggleOnlyCode)
-    }
-}
-
-// One column or side by side.
-struct LayoutPicker: View {
-    let files: FilesPage
-
-    var body: some View {
-        HStack(spacing: 0) {
-            part("One column", "text.rectangle", isSide: false)
-            Look.hairline.color.frame(width: 1)
-            part("Side by side", "rectangle.split.2x1", isSide: true)
-        }
-        .frame(height: 22)
-        .padding(1)
-        .overlay { Rectangle().strokeBorder(Look.controlEdge.color).allowsHitTesting(false) }
-        .fixedSize()
-    }
-
-    private func part(_ title: String, _ symbol: String, isSide: Bool) -> some View {
-        let isOn = files.choices.sideBySide == isSide
-        return Button {
-            files.choices.sideBySide = isSide
-        } label: {
-            Image(systemName: symbol).font(.system(size: 12))
-        }
-        .buttonStyle(TabStyle(isOn: isOn))
-        .help("\(title)  U")
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
+            "Conversations, draft and private notes", "sidebar.trailing", key: "P",
+            isOn: page.showsPanel, run: page.togglePanel)
     }
 }
 
@@ -282,12 +154,12 @@ private struct FindBar: View {
             )
             .padding(.horizontal, 9)
             .frame(maxWidth: 320, minHeight: 28, maxHeight: 28)
-            .background(Look.field.color)
+            .background(SoftLook.field.color)
             .border(Look.accent.color)
             Text(files.finder.find.map(FilesText.matches) ?? "").monospacedDigit()
-                .foregroundStyle(Look.second.color)
+                .foregroundStyle(SoftLook.second.color)
             if let part = files.finder.find.flatMap(FilesText.part) {
-                Text(part).foregroundStyle(Look.second.color)
+                Text(part).foregroundStyle(SoftLook.second.color)
             }
             Group {
                 BarButton("Previous match", "chevron.up") { files.finder.nextMatch(-1) }
@@ -323,10 +195,10 @@ private struct FindField: NSViewRepresentable {
         field.drawsBackground = false
         field.focusRingType = .none
         field.font = Fonts.look(.name)
-        field.textColor = Look.text.nsColor
+        field.textColor = SoftLook.text.nsColor
         field.placeholderAttributedString = NSAttributedString(
             string: "Find in changes",
-            attributes: [.foregroundColor: Look.faint.nsColor, .font: Fonts.look(.name)])
+            attributes: [.foregroundColor: SoftLook.faint.nsColor, .font: Fonts.look(.name)])
         field.setAccessibilityLabel("Find in changes")
         field.delegate = context.coordinator
         return field
@@ -382,13 +254,10 @@ private struct FilesNotice: View {
     let files: FilesPage
     let writing: ReviewWriting
 
-    // One at a time, and what could cost you your words comes first. Only a push is said as well
-    // when something else couldn't be loaded.
+    // One at a time. Only a push is said as well when something else couldn't be loaded.
     var body: some View {
         let unplaced = writing.unplaced.count
-        if writing.trouble == .unsaved {
-            line(DraftTrouble.unsaved.message)
-        } else if files.couldntChange {
+        if files.couldntChange {
             line("Couldn\u{2019}t load changes", "Try again", why: files.problem) { files.load() }
             if !files.wantsLatest, let news = files.news { line(news) }
         } else if let news = files.news {
@@ -407,8 +276,6 @@ private struct FilesNotice: View {
             line(text, FilesText.Page.Way.reviewChanges.title) {
                 files.load(.all, toFirstNotViewed: true)
             }
-        } else if let trouble = writing.trouble {
-            line(trouble.message)
         }
     }
 
@@ -430,7 +297,7 @@ private struct FilesNotice: View {
         HStack(spacing: 8) {
             Text(text).font(WritingLook.text(.note)).layoutPriority(1)
             if let why {
-                Text(why).font(WritingLook.text(.note)).foregroundStyle(Look.second.color)
+                Text(why).font(WritingLook.text(.note)).foregroundStyle(SoftLook.second.color)
                     .lineLimit(1).help(why)
             }
             if let button { Button(button, action: press) }
@@ -439,7 +306,7 @@ private struct FilesNotice: View {
         .writingLook()
         .padding(.horizontal, WritingLook.side)
         .padding(.vertical, 8)
-        .background(Look.sideBar.color)
+        .background(SoftLook.sideBar.color)
         .overlay(alignment: .bottom) { HairLine() }
     }
 }
@@ -461,7 +328,7 @@ private struct NoFiles: View {
                 Text(says.title).font(WritingLook.text(.heading))
                 if let detail = says.detail {
                     Text(detail).font(WritingLook.text(.prose))
-                        .foregroundStyle(Look.second.color)
+                        .foregroundStyle(SoftLook.second.color)
                 }
                 if let way = says.way { Button(way.title) { go(way) }.padding(.top, 4) }
             }
@@ -499,13 +366,13 @@ private struct FilesFoot: View {
                     Button("Next file") { files.goToNext() }.help("Next file to view")
                         .keepsPlace(isShown: files.hasNext)
                 } else {
-                    Button("Submit review\u{2026}") { page.submitReview() }
+                    Button("Submit review") { page.submitReview() }
                         .disabled(!page.canSubmit)
                         .help(page.submitHold ?? "")
                 }
             }
             .writingLook()
-            .foregroundStyle(Look.second.color)
+            .foregroundStyle(SoftLook.second.color)
             .lineLimit(1)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -534,7 +401,7 @@ struct FileTitle: View {
         HStack(spacing: 0) {
             if !name.folder.isEmpty {
                 Text(name.folder + "/").truncationMode(.head)
-                    .foregroundStyle(Look.second.color)
+                    .foregroundStyle(SoftLook.second.color)
             }
             Text(name.name).font(WritingLook.text(.name, .semibold)).truncationMode(.middle)
                 .layoutPriority(1)
@@ -552,7 +419,7 @@ extension View {
             .padding(.leading, 12)
             .padding(.trailing, WritingLook.end)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Look.band.color)
+            .background(SoftLook.band.color)
             .overlay(alignment: .bottom) { HairLine() }
     }
 }
@@ -578,7 +445,7 @@ struct FileHeader: View {
             FileTitle(path: path, isFolded: isFolded, isOff: isUnloaded) { files.fold(path) }
             if let row {
                 SizeText(added: row.added, removed: row.removed).fixedSize()
-                about(row).font(WritingLook.text(.second)).foregroundStyle(Look.second.color)
+                about(row).font(WritingLook.text(.second)).foregroundStyle(SoftLook.second.color)
             }
             Spacer(minLength: 0)
             if isUnloaded {
@@ -649,7 +516,7 @@ private struct StateButton: View {
             .padding(.leading, 8)
             .frame(height: 26)
         }
-        .buttonStyle(WordButtonStyle(colour: state == .updated ? Look.accent : Look.second))
+        .buttonStyle(WordButtonStyle(colour: state == .updated ? Look.accent : SoftLook.second))
         .fixedSize()
         .disabled(isOff)
         .help([why, "\(state.act) (\u{21e7}V)"].compactMap(\.self).joined(separator: "\n"))

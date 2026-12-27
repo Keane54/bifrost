@@ -41,7 +41,9 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
     // The sheet of Update branch, and its first read. A test waits for that.
     package private(set) var update: UpdateModel?
     package private(set) var updating: Task<Void, Never>?
-    // The same for the sheet of Merge.
+    // The same for the sheet of Ready for review, and for the one of Merge.
+    package private(set) var ready: ReadyModel?
+    package private(set) var readyRead: Task<Void, Never>?
     package internal(set) var merge: MergeModel?
     package internal(set) var mergeRead: Task<Void, Never>?
     // What the sheet of Apply all sends, while that one is up.
@@ -69,7 +71,7 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
         window.tabbingMode = .disallowed
         window.collectionBehavior = .fullScreenPrimary
         window.minSize = Self.minSize
-        window.backgroundColor = Look.page.nsColor
+        window.backgroundColor = SoftLook.page.nsColor
         // Bifrost is dark, whatever the Mac is.
         window.appearance = NSAppearance(named: .darkAqua)
         // Before the content, as the first view that asks for an undo manager would otherwise get
@@ -94,6 +96,7 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
             self?.strayKey = ProcessInfo.processInfo.systemUptime
         }
         split.bar.run = { [weak self] in self?.run($0) }
+        split.bar.addNote = { [weak self] in self?.addNote() }
         split.bar.doubleClicked = { [weak self] in self?.doubleClicked() }
         page.submitReview = { [weak self] in self?.run(.submit) }
         page.requestReview = { [weak self] in self?.run(.requestReview) }
@@ -101,6 +104,7 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
         closeSheet = { [split] in split.dismiss($0) }
         page.applyAll = { [weak self] in self?.showApplyAll() }
         page.updateBranch = { [weak self] in self?.run(.updateBranch) }
+        page.makeReady = { [weak self] in self?.makeReady() }
         page.mergePR = { [weak self] in self?.showMerge($0) }
         page.showSession = { [weak self] in self?.refresh() }
         page.focusSession = { [weak split] in split?.session.pane.focus() }
@@ -149,11 +153,9 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
         open(pr)
         page.section = .overview
         switch place {
-        case .findings: page.wanted = .findings
-        // Overview has it all when the pull request isn't in the list.
-        case .text where page.row != nil:
-            page.panelTab = page.links.saved(pr).draft.isSpent ? .mine : .draft
-            if split.notesItem.isCollapsed { split.toggle(split.notesItem) }
+        case .findings: page.showInFeedback(.findings)
+        // The page has it all when the pull request isn't in the list.
+        case .text where page.row != nil: page.showWritten()
         case .text, .merge: break
         case .proposals: page.showProposals()
         }
@@ -216,6 +218,7 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
         if page.pr != nil {
             switch page.section {
             case .overview: on.insert(.overview)
+            case .feedback: on.insert(.feedback)
             case .files: on.insert(.files)
             case .checks: on.insert(.checks)
             }
@@ -224,11 +227,11 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
         if page.showsTable { on.insert(.allPullRequests) }
         if !split.notesItem.isCollapsed { on.insert(.notes) }
         var off: Set<ReviewCommand> = []
-        if page.pr == nil { off = [.overview, .files, .checks, .notes] }
+        if page.pr == nil { off = [.overview, .feedback, .files, .checks, .notes] }
         // The one that's open is behind the table, where you can't see what you'd act on.
         if page.showsTable {
             off.formUnion([
-                .pullRequests, .notes, .submit, .requestReview, .updateBranch, .openOnGitHub,
+                .pullRequests, .submit, .requestReview, .updateBranch, .openOnGitHub,
             ])
         }
         // With nothing open it's up already, and there's nothing to go back to.
@@ -251,6 +254,8 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
             off.insert(.updateBranch)
             why[.updateBranch] = page.branchOffer?.why
         }
+        // The panel at the right is only there beside the code.
+        if page.showsTable || !(page.showsFiles || page.steps.isOpen) { off.insert(.notes) }
         if page.pr != nil, page.showsFiles {
             if !split.content.files.listItem.isCollapsed { on.insert(.fileList) }
         } else {
@@ -297,6 +302,7 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
         guard menuState.can(command) else { return }
         switch command {
         case .overview: go(to: .overview)
+        case .feedback: go(to: .feedback)
         case .files: go(to: .files)
         case .checks: go(to: .checks)
         case .pullRequests: split.toggle(split.listItem)
@@ -392,6 +398,8 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
         submission = nil
         update?.closed()
         update = nil
+        ready?.closed()
+        ready = nil
         merge?.closed()
         merge = nil
         // One that runs goes on, and each item says on the page how it went.
@@ -471,7 +479,22 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
         put(UpdateSheet(model: model, page: page) { [weak self] in self?.endSheet() })
     }
 
-    // Only a click on the strip of Overview gets here.
+    private func makeReady() {
+        guard let pr = page.pr, !hasSheet, let changes = page.links.ownChanges?() else { return }
+        let model = ReadyModel(pr: pr, known: page.ready.draft, changes: changes)
+        ready = model
+        model.made = { [weak self, weak model] in
+            // It can be another one by now.
+            if let self, ready === model { endSheet() }
+        }
+        readyRead = Task { await model.open() }
+        put(
+            ReadySheet(model: model, account: page.list.account) { [weak self] in
+                self?.endSheet()
+            })
+    }
+
+    // Only a click on the agent's card gets here.
     private func showApplyAll() {
         guard !hasSheet, let model = ApplyAllModel(page: page) else { return }
         applyAll = model
@@ -484,6 +507,19 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
                 self?.endSheet()
                 if let item { page.show(card: item) }
             })
+    }
+
+    // About the whole pull request. In Files the panel has the notes, and anywhere else Feedback.
+    private func addNote() {
+        guard page.pr != nil, !page.showsTable, !hasSheet else { return }
+        guard page.showsFiles else {
+            // It goes there first, as a box only takes the keyboard where you can see it.
+            page.go(.notes)
+            return page.notes.writeOnAll(in: .feedback)
+        }
+        page.notes.writeOnAll(in: .panel)
+        page.panelTab = .mine
+        if split.notesItem.isCollapsed { split.toggle(split.notesItem) }
     }
 
     private func showShortcuts() {

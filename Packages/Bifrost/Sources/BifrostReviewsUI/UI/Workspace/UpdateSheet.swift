@@ -1,30 +1,9 @@
-// Update branch: its row in Overview, and the sheet, which says what goes to GitHub, on which
-// branch and as whom, and what comes in with it. All they know is in UpdateModel.
+// The sheet of Update branch, which says what goes to GitHub, on which branch and as whom, and what
+// comes in with it. All it knows is in UpdateModel.
 import BifrostFoundation
 import BifrostLook
 import BifrostReviews
 import SwiftUI
-
-// Under the branch in Overview, and only there when it has something to say.
-struct BranchUpdateRow: View {
-    let page: ReviewPage
-
-    var body: some View {
-        let (isOffered, note) = (page.branchOffer == .offered, page.branchNote)
-        if isOffered || note != nil {
-            GridRow {
-                Text("").accessibilityHidden(true)
-                HStack(spacing: 8) {
-                    if isOffered {
-                        Button("Update branch\u{2026}") { page.updateBranch() }
-                            .buttonStyle(SheetButton(small: true))
-                    }
-                    if let note { Text(note).look(.name, Look.second) }
-                }
-            }
-        }
-    }
-}
 
 struct UpdateSheet: View {
     let model: UpdateModel
@@ -91,16 +70,16 @@ struct UpdateSheet: View {
 
     private func incoming(_ title: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(title).look(.name, Look.strong, .semibold).padding(.bottom, 6)
+            Text(title).look(.name, SoftLook.strong, .semibold).padding(.bottom, 6)
                 .accessibilityAddTraits(.isHeader)
             ForEach(model.commits, id: \.id) { commit in
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(commit.id.short).look(.name, Look.second)
+                    Text(commit.id.short).look(.name, SoftLook.second)
                         .frame(minWidth: 56, alignment: .leading)
                     Text(clean(commit.headline)).look(.name)
                         .help(clean(commit.headline))
                     Spacer(minLength: 0)
-                    Text(clean(commit.author ?? "")).look(.name, Look.second)
+                    Text(clean(commit.author ?? "")).look(.name, SoftLook.second)
                         .layoutPriority(1)
                 }
                 .lineLimit(1)
@@ -108,7 +87,7 @@ struct UpdateSheet: View {
                 .accessibilityElement(children: .combine)
             }
             if model.more > 0 {
-                Text("\(model.more) more").look(.name, Look.second).frame(height: 26)
+                Text("\(model.more) more").look(.name, SoftLook.second).frame(height: 26)
             }
         }
     }
@@ -119,7 +98,7 @@ struct UpdateSheet: View {
         if !lines.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(lines, id: \.self) { line in
-                    Text(line).look(.name, line == lines.first ? Look.strong : Look.text)
+                    Text(line).look(.name, line == lines.first ? SoftLook.strong : SoftLook.text)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

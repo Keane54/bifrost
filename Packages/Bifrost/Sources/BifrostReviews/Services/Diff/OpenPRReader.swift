@@ -31,6 +31,7 @@ extension PRHead {
             }
             let commit = pull?["mergeCommit"]?.object
             let parent = commit?["parents"]?.object?["nodes"]?.array?.first?.object?["oid"]
+            let tip = pull?["baseRef"]?.object?["target"]?.object?["oid"]
             let head = PRHead(
                 read: read,
                 merged: merged(
@@ -39,7 +40,9 @@ extension PRHead {
                 status: pull?["mergeStateStatus"]?.string.flatMap(MergeStatus.init),
                 decision: pull?["reviewDecision"]?.string.flatMap(ReviewDecision.init),
                 canUpdate: flag("viewerCanUpdateBranch"), hasQueue: flag("isMergeQueueEnabled"),
-                isPart: isPart, repository: pull?["repository"]?.object?["databaseId"]?.wholeNumber)
+                isPart: isPart, repository: pull?["repository"]?.object?["databaseId"]?.wholeNumber,
+                files: pull?["changedFiles"]?.wholeNumber,
+                tip: tip?.string.flatMap(CommitID.init))
             return Answer(head: head, faults: faults, errors: errors)
         }
     }
@@ -70,8 +73,8 @@ package struct OpenPRReader {
     static let headText = HeadQueries.text(
         "OpenPR",
         and: "mergeStateStatus reviewDecision viewerCanUpdateBranch isMergeQueueEnabled "
-            + "mergeCommit { oid parents(first: 1) { nodes { oid } } } "
-            + "repository { databaseId } " + required)
+            + "changedFiles mergeCommit { oid parents(first: 1) { nodes { oid } } } "
+            + "baseRef { target { oid } } repository { databaseId } " + required)
 
     // The checks a second time, with whether each has to pass. GitHub gives that field no null, so
     // an error in it takes the whole check with it, and this way that's never one of the real list.
@@ -146,41 +149,51 @@ package struct OpenPRReader {
 extension CloneReader {
     // The pull request with its commits in the clone. The head is exactly the one GitHub named, so
     // a push in the meantime can't slip in under the old one's name. The refs are the window's own,
-    // so it never gets in the way of a round that fetches the same pull request.
+    // so it never gets in the way of a round that fetches the same pull request. A trip to GitHub
+    // takes more than a second, so the head and the target don't wait for each other.
     @concurrent func now(_ pr: PRKey, _ head: PRHead) async throws -> PRNow {
-        let commit = head.read.head
-        if try await !isHere(commit) {
-            let ref = "refs/bifrost/window/\(pr.number)"
-            let fetched = await git.run(
-                .fetch(refspec: "+refs/pull/\(pr.number)/head:\(ref)"), in: .clone(repo))
-            if fetched.end == .cancelled { throw CancellationError() }
-            // By its ID when that didn't bring it, as the ref can be a moment behind.
-            guard try await has(commit, pr) else {
-                throw RepoError.git("GitHub doesn\u{2019}t have commit \(commit.short) any more.")
-            }
-        }
-        func made(_ tip: CommitID, _ merged: PRNow.Merged) -> PRNow {
-            PRNow(key: pr, head: commit, target: head.read.baseRef, tip: tip, merged: merged)
-        }
-        if case .into(let parent) = head.merged {
-            if try await has(parent, pr) { return made(parent, .into(parent)) }
-            return made(try await tip(pr, head.read), .unknown)
-        }
-        return made(try await tip(pr, head.read), head.merged)
+        async let target = target(pr, head)
+        try await bring(head.read.head, pr)
+        let (tip, merged) = try await target
+        return PRNow(
+            key: pr, head: head.read.head, target: head.read.baseRef, tip: tip, merged: merged)
     }
 
-    // The newest commit of the target. A branch that's gone still has the one GitHub kept with the
-    // pull request.
-    private func tip(_ pr: PRKey, _ head: HeadRead) async throws -> CommitID {
+    private func bring(_ commit: CommitID, _ pr: PRKey) async throws {
+        if try await isHere(commit) { return }
+        let ref = "refs/bifrost/window/\(pr.number)"
+        let fetched = await git.run(
+            .fetch(refspec: "+refs/pull/\(pr.number)/head:\(ref)"), in: .clone(repo))
+        if fetched.end == .cancelled { throw CancellationError() }
+        // By its ID when that didn't bring it, as the ref can be a moment behind.
+        guard try await has(commit, pr) else {
+            throw RepoError.git("GitHub doesn\u{2019}t have commit \(commit.short) any more.")
+        }
+    }
+
+    private func target(
+        _ pr: PRKey, _ head: PRHead
+    ) async throws -> (tip: CommitID, merged: PRNow.Merged) {
+        guard case .into(let parent) = head.merged else {
+            return (try await tip(pr, head), head.merged)
+        }
+        if try await has(parent, pr) { return (parent, .into(parent)) }
+        return (try await tip(pr, head), .unknown)
+    }
+
+    // The newest commit of the target, which is only fetched when it isn't here. A branch that's
+    // gone still has the one GitHub kept with the pull request.
+    private func tip(_ pr: PRKey, _ head: PRHead) async throws -> CommitID {
+        if let tip = head.tip, try await isHere(tip) { return tip }
         let ref = "refs/bifrost/window-target/\(pr.number)"
         let fetched = await git.run(
-            .fetch(refspec: "+refs/heads/\(head.baseRef):\(ref)"), in: .clone(repo))
+            .fetch(refspec: "+refs/heads/\(head.read.baseRef):\(ref)"), in: .clone(repo))
         if fetched.end == .cancelled { throw CancellationError() }
         if fetched.succeeded {
             let read = try await mustRun(.revParse(ref + "^{commit}"))
             if let tip = CommitID(read.stdout.trimmed()) { return tip }
         }
-        if let base = head.base, try await has(base, pr) { return base }
+        if let base = head.read.base, try await has(base, pr) { return base }
         _ = try Self.checked(fetched)
         throw Self.unreadable
     }

@@ -74,7 +74,7 @@ package enum ProposalTexts {
     package static let replyAndResolve = "Reply and resolve"
     // For a comment outside a conversation, as there's nothing to resolve.
     package static let postReply = "Post reply"
-    package static let askForChanges = "Revise\u{2026}"
+    package static let askForChanges = "Revise"
     package static let discard = "Discard"
     // On a question, which leaves nothing to discard.
     package static let handleIt = "Dismiss"

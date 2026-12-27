@@ -1,3 +1,4 @@
+import AppKit
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -81,6 +82,18 @@ struct ReviewNotesTests {
         #expect(whole.anchor == nil && notes.spot(whole) == .whole && card(whole.id) == nil)
         notes.writeOnAll()
         expectEqual(notes.all.count, 2)
+    }
+
+    @Test func thePanelLeadsToTheLines() async throws {
+        try await load()
+        _ = try write("Here", on: place(3))
+        workspace.page.section = .overview
+        let window = hosted(NotesView(page: workspace.page), NSSize(width: 320, height: 400))
+        defer { window.close() }
+        let host = try #require(window.contentView)
+        await waitUntil { host.element("Open file") != nil }
+        _ = host.element("Open file")?.accessibilityPerformPress?()
+        expectEqual(workspace.page.section, .files)
     }
 
     @Test func aDeletedOrClearedNoteComesBack() async throws {
@@ -242,7 +255,7 @@ struct ReviewNotesTests {
         notes.write(on: place(6))
         expectEqual(stays(), ["Note Here", "Note There"])
         // They're no reason for the button to say that something isn't sent.
-        expectEqual(writing.submitTitle, "Submit review\u{2026}")
+        expectEqual(writing.submitTitle, "Submit review")
     }
 
     @Test func yourOwnPullRequestHasThemToo() async throws {

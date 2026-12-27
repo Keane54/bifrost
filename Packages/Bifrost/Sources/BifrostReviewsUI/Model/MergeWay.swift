@@ -9,7 +9,7 @@ package enum MergeWay: Sendable, Equatable {
     case here(String?)
     case onGitHub(String?)
 
-    static let open = "Merge\u{2026}"
+    static let open = "Merge"
 
     var note: String? {
         switch self {
@@ -24,7 +24,7 @@ package enum MergeWay: Sendable, Equatable {
         }
     }
 
-    var goal: OverviewPoint.Goal {
+    var goal: ReviewGoal {
         switch self {
         case .here: .mergePR
         case .onGitHub: .github

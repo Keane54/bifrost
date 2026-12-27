@@ -8,11 +8,12 @@ import Foundation
 import Observation
 
 package enum ReviewSection: Sendable, CaseIterable {
-    case overview, files, checks
+    case overview, feedback, files, checks
 
     package var title: String {
         switch self {
         case .overview: "Overview"
+        case .feedback: "Feedback"
         case .files: "Files"
         case .checks: "Checks"
         }
@@ -91,6 +92,8 @@ package final class ReviewPageLinks {
     // How it is on GitHub, and everything that's been said in it.
     package var head: @MainActor (PRKey) async throws -> PRHead = { _ in throw CancellationError() }
     package var talk: @MainActor (PRKey) async throws -> FullPR = { _ in throw CancellationError() }
+    // The last ones, which outlive the window.
+    package var kept = KeptFacts()
     // How you like to read code, and what you've changed about it.
     package var choices: @MainActor () -> ReviewChoices = { ReviewChoices() }
     package var keep: @MainActor (ReviewChoices) -> Void = { _ in }
@@ -106,6 +109,9 @@ package final class ReviewPageLinks {
     // How far the copying is, or nil while it waits for its turn, and the end of it for everybody.
     package var copyProgress: @MainActor (PRKey) -> CloneProgress? = { _ in nil }
     package var cancelCopy: @MainActor (PRKey) -> Void = { _ in }
+    // The copying before anybody needs it, and whether it may start now.
+    package var canCopyAhead: @MainActor (PRKey) -> Bool = { _ in false }
+    package var copyAhead: @MainActor (PRKey) async throws -> Void = { _ in }
     // Its commits brought here, its comparison, and the diff of one file.
     package var now: @MainActor (PRKey, PRHead) async throws -> PRNow = { _, _ in
         throw CancellationError()
@@ -209,13 +215,13 @@ package final class ReviewPage {
                 writing.dropFocus()
                 findings.wentElsewhere()
             }
-            if showsFiles, files.changes == .none { files.load() }
+            if showsFiles { files.loadOnce() }
         }
     }
     // Whether the files can be seen. Everything that depends on it asks here.
     package var showsFiles: Bool { section == .files && !isPageOpen && !showsTable }
     package var showsChecks: Bool { section == .checks && !isPageOpen && !showsTable }
-    // The page of a fix or of a resolved merge covers whichever of the three you came from, and one
+    // The page of a fix or of a resolved merge covers whichever of the four you came from, and one
     // commit covers Files.
     package var isPageOpen: Bool { fixes.isOpen || merge.isOpen || steps.isOpen }
     package func closePage() {
@@ -234,9 +240,10 @@ package final class ReviewPage {
         steps.close()
         merge.openPage()
     }
-    package func show(commit: NewCommit) {
+    // path: a file of it to go to.
+    package func show(commit: NewCommit, at path: String? = nil) {
         section = .files
-        steps.show(commit)
+        steps.show(commit, at: path)
     }
     package var search = ""
     // Only the ones of a repository, or only the new ones.
@@ -270,9 +277,12 @@ package final class ReviewPage {
     package let logs: CheckLogs
     package let rerun: RerunModel
     package let agentFix: AgentFix
-    // Which list the panel at the right shows, and what a line of it wants from Overview.
+    // Which list the panel at the right of the code shows, whether it's there, and the button for
+    // that. What a line of it wants from Feedback is wanted.
     package var panelTab = PanelTab.conversations
-    var wanted: OverviewPoint.Goal?
+    package var showsPanel = false
+    @ObservationIgnored package var togglePanel: () -> Void = {}
+    var wanted: ReviewGoal?
     // Where M went last (ReviewPage+Walk.swift).
     @ObservationIgnored var lastStop: ReviewWalk.Last?
     // What the sheet of Apply all took you to, until you go somewhere else.
@@ -291,6 +301,8 @@ package final class ReviewPage {
     @ObservationIgnored package var focusCode: () -> Void = {}
     // Opens the sheet of Update branch.
     @ObservationIgnored package var updateBranch: () -> Void = {}
+    // The same for Ready for review.
+    @ObservationIgnored package var makeReady: () -> Void = {}
     // Opens the sheet of Apply all.
     @ObservationIgnored package var applyAll: () -> Void = {}
     // Opens a pull request with the sheet of Merge over it, and the one that was after it in the
@@ -365,7 +377,10 @@ package final class ReviewPage {
             guard let self else { return false }
             return isExplained(place) || notes.isWriting(at: place)
         }
+        logs.isInSight = { [weak self] in self?.showsChecks ?? false }
         facts.onHead = { [weak self] in self?.tryAgain() }
+        facts.order = { [weak self] in self?.readsAhead ?? [] }
+        facts.onAhead = { [weak self] in self?.files.ahead.goOn() }
     }
 
     // GitHub has answered again, so what couldn't be read on this Mac before is tried once more.
@@ -380,6 +395,7 @@ package final class ReviewPage {
 
     package func start() {
         now = wallNow()
+        facts.start()
         timer.start(after: Self.tick) { [weak self] in self?.start() }
     }
 
@@ -397,6 +413,7 @@ package final class ReviewPage {
         holdTimer.stop()
         facts.stop()
         files.stop()
+        files.ahead.stop()
         left()
     }
 
@@ -416,8 +433,8 @@ package final class ReviewPage {
 
     package var list: ReviewList { links.list() }
 
-    // The list as it's drawn. It's read for every heading and at every scroll, so it's only worked
-    // out again when something in ShownQueue is different.
+    // The list as it's drawn. It's read for every heading and for every row the pointer comes to,
+    // so it's only worked out again when something in ShownQueue is different.
     package var queue: PRQueue {
         let shown = ShownQueue(
             all: links.list().queue, merged: merged, held: held, repo: repo, onlyNew: onlyNew,
@@ -491,6 +508,12 @@ package final class ReviewPage {
         return !(queue.groups.first { $0.id == group }?.rows.contains { $0.id == pr } ?? false)
     }
 
+    // What's read ahead: every group that's open, whatever you search for. One of the quiet ones
+    // that's only open for the pull request you're in doesn't count.
+    private var readsAhead: [PRQueueRow] {
+        links.list().queue.groups.filter { !(folds[$0.id] ?? $0.id.startsFolded) }.flatMap(\.rows)
+    }
+
     package func fold(_ group: PRGroup) { folds[group] = !isFolded(group) }
 
     // The pull requests in the order they're drawn, without the folded ones.
@@ -550,6 +573,7 @@ package final class ReviewPage {
         closeExplain()
         // Another one starts at Overview. Whatever leads to a place in it goes there after this.
         section = .overview
+        fixes.showInCard(nil)
         lastStop = nil
         writing.left()
         notes.left()

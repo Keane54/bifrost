@@ -61,7 +61,11 @@ package final class CommitCode {
         guard let here = shown.firstIndex(where: { $0.path == current }),
             shown.indices.contains(here + step)
         else { return }
-        let path = shown[here + step].path
+        go(to: shown[here + step].path)
+    }
+
+    func go(to path: String) {
+        guard shown.contains(where: { $0.path == path }) else { return }
         jump = DiffJump(to: .file(path), takesFocus: false)
         reading.went(to: path)
     }

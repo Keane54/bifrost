@@ -57,7 +57,7 @@ final class SheetRoom {
 extension View {
     // A role of the look with its colour.
     func look(
-        _ role: Look.Role, _ colour: TokenColour = Look.text, _ weight: NSFont.Weight? = nil
+        _ role: Look.Role, _ colour: TokenColour = SoftLook.text, _ weight: NSFont.Weight? = nil
     ) -> some View {
         font(SheetLook.font(role, weight)).foregroundStyle(colour.color)
     }
@@ -82,7 +82,7 @@ struct SheetButton: ButtonStyle {
 struct SheetLink: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .look(.name, Look.strong)
+            .look(.name, SoftLook.strong)
             .overlay(alignment: .bottom) { Look.accent.color.opacity(0.6).frame(height: 1) }
             .opacity(configuration.isPressed ? 0.6 : 1)
             .contentShape(Rectangle())
@@ -109,9 +109,9 @@ struct SheetFrame<Subtitle: View, Accessory: View, Content: View, Foot: View>: V
             Look.accent.color.frame(height: 1).accessibilityHidden(true)
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).look(.heading, Look.strong)
+                    Text(title).look(.heading, SoftLook.strong)
                         .accessibilityAddTraits(.isHeader)
-                    subtitle.look(.name, Look.second).lineLimit(1).truncationMode(.middle)
+                    subtitle.look(.name, SoftLook.second).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer(minLength: 0)
                 accessory
@@ -121,12 +121,12 @@ struct SheetFrame<Subtitle: View, Accessory: View, Content: View, Foot: View>: V
             content.layoutPriority(-1)
             Hairline()
             HStack(spacing: 8) { foot }
-                .look(.name, Look.second)
+                .look(.name, SoftLook.second)
                 .padding(EdgeInsets(top: 13, leading: SheetLook.side, bottom: 14, trailing: 20))
-                .background(Look.band.color)
+                .background(SoftLook.band.color)
         }
         .look(.name)
-        .background(Look.sideBar.color)
+        .background(SoftLook.sideBar.color)
         .frame(width: min(width, room.width))
         .frame(maxHeight: room.height)
         .fixedSize(horizontal: false, vertical: true)
@@ -147,12 +147,12 @@ struct SheetSides<Goes: View>: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 7) {
-                        Image(systemName: "globe").foregroundStyle(Look.second.color)
+                        Image(systemName: "globe").foregroundStyle(SoftLook.second.color)
                             .accessibilityHidden(true)
-                        Text(SheetText.goes(as: account)).look(.name, Look.strong, .semibold)
+                        Text(SheetText.goes(as: account)).look(.name, SoftLook.strong, .semibold)
                             .accessibilityAddTraits(.isHeader)
                         Spacer(minLength: 12)
-                        Text(SheetText.audience).look(.name, Look.second)
+                        Text(SheetText.audience).look(.name, SoftLook.second)
                     }
                     .lineLimit(1)
                     .padding(.bottom, 12)
@@ -167,10 +167,10 @@ struct SheetSides<Goes: View>: View {
                         Text(SheetText.staysHere).font(SheetLook.font(.name, .semibold))
                             .accessibilityAddTraits(.isHeader)
                     }
-                    .foregroundStyle(Look.second.color)
+                    .foregroundStyle(SoftLook.second.color)
                     .padding(.bottom, 4)
                     if stays.isEmpty {
-                        Text(SheetText.nothingPrivate).look(.name, Look.second).padding(.top, 8)
+                        Text(SheetText.nothingPrivate).look(.name, SoftLook.second).padding(.top, 8)
                     }
                     ForEach(stays) { entry in
                         if entry.id != stays.first?.id { Hairline(colour: Look.rowLine) }
@@ -180,7 +180,7 @@ struct SheetSides<Goes: View>: View {
                 .sheetSide()
             }
             .frame(width: SheetLook.stays)
-            .background(Look.page.color)
+            .background(SoftLook.page.color)
             .overlay(alignment: .leading) { Look.hairline.color.frame(width: 1) }
         }
         .scrollBounceBehavior(.basedOnSize)
@@ -201,8 +201,8 @@ private struct StayingRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             // The place goes under the name when both don't fit.
-            Text(title).look(.name, Look.second).fixedSize(horizontal: false, vertical: true)
-            Text(verbatim: entry.text).look(.note, Look.second).lineLimit(3)
+            Text(title).look(.name, SoftLook.second).fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: entry.text).look(.note, SoftLook.second).lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .help(entry.text)
             if entry.box != nil, let open {
@@ -218,7 +218,7 @@ private struct StayingRow: View {
     private var title: AttributedString {
         var kind = AttributedString(entry.kind.rawValue)
         kind.font = SheetLook.font(.name, .medium)
-        kind.foregroundColor = Look.text.color
+        kind.foregroundColor = SoftLook.text.color
         return kind + AttributedString(entry.place.map { " \($0)" } ?? "")
     }
 }
@@ -234,13 +234,13 @@ struct GoingRow: View {
         VStack(spacing: 0) {
             Hairline(colour: Look.rowLine)
             HStack(alignment: .top, spacing: 10) {
-                Text(going.kind.rawValue).look(.name, Look.text, .medium)
+                Text(going.kind.rawValue).look(.name, SoftLook.text, .medium)
                     .frame(width: SheetLook.kind, alignment: .leading)
                 VStack(alignment: .leading, spacing: 3) {
                     if going.name != nil || going.place != nil {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             if let name = going.name { Text(name).look(.name) }
-                            if let place = going.place { Text(place).look(.name, Look.second) }
+                            if let place = going.place { Text(place).look(.name, SoftLook.second) }
                         }
                         .lineLimit(1)
                     }
@@ -250,7 +250,7 @@ struct GoingRow: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if let change = going.suggestion { SuggestedChange(change: change) }
-                    if let note = going.note { Text(note).look(.second, Look.second) }
+                    if let note = going.note { Text(note).look(.second, SoftLook.second) }
                 }
                 Spacer(minLength: 0)
                 if let state = going.state {
@@ -278,7 +278,7 @@ struct GoingRow: View {
 
     private func colour(_ state: SheetText.State) -> TokenColour {
         switch state {
-        case .sending: Look.second
+        case .sending: SoftLook.second
         case .sent: Look.passed
         case .refused: Look.failed
         case .onlyYou, .notConfirmed: Look.needsYou
@@ -293,10 +293,10 @@ private struct SuggestedChange: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Hairline()
-            Text("Suggested change").look(.name, Look.second)
+            Text("Suggested change").look(.name, SoftLook.second)
                 .padding(.horizontal, 8)
                 .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                .background(Look.band.color)
+                .background(SoftLook.band.color)
             Hairline()
             VStack(alignment: .leading, spacing: 0) {
                 lines(change.old, isNew: false)
@@ -305,7 +305,7 @@ private struct SuggestedChange: View {
             .padding(.vertical, 3)
             Hairline()
         }
-        .background(Look.page.color)
+        .background(SoftLook.page.color)
         .padding(.top, 5)
     }
 
@@ -330,7 +330,7 @@ struct SheetCodeLine: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            Text(number.map { "\($0)" } ?? "").look(.second, Look.second)
+            Text(number.map { "\($0)" } ?? "").look(.second, SoftLook.second)
                 .frame(width: numbers, height: SuggestedLine.height, alignment: .trailing)
                 .padding(.trailing, 7)
             Text(sign.text).look(.code, sign.colour)
@@ -350,7 +350,7 @@ struct SheetCodeLine: View {
         switch kind {
         case .added: ("+", "Added", Look.added)
         case .removed: ("\u{2212}", "Removed", Look.removed)
-        case .both: ("", "", Look.second)
+        case .both: ("", "", SoftLook.second)
         }
     }
 
@@ -409,7 +409,7 @@ private struct SuggestedLine: NSViewRepresentable {
         let all = NSMutableAttributedString(
             string: shown,
             attributes: [
-                .font: font, .foregroundColor: Look.text.nsColor, .paragraphStyle: style,
+                .font: font, .foregroundColor: SoftLook.text.nsColor, .paragraphStyle: style,
             ])
         for colour in colours where colour.range.upperBound <= all.length {
             all.addAttribute(
@@ -432,7 +432,7 @@ extension Text {
         for run in written.runs where run.inlinePresentationIntent == .code {
             written[run.range].inlinePresentationIntent = nil
             written[run.range].font = SheetLook.font(.code)
-            written[run.range].backgroundColor = Look.raised.color
+            written[run.range].backgroundColor = SoftLook.raised.color
         }
         self.init(written)
     }
@@ -453,7 +453,7 @@ struct SheetNote<Actions: View>: View {
                 Image(systemName: icon).foregroundStyle(colour.color).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).look(.name)
-                    if let detail { Text(verbatim: detail).look(.name, Look.second) }
+                    if let detail { Text(verbatim: detail).look(.name, SoftLook.second) }
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
@@ -482,7 +482,7 @@ struct SheetFacts: View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 6) {
             ForEach(facts) { fact in
                 GridRow {
-                    Text(fact.label).look(.name, Look.second)
+                    Text(fact.label).look(.name, SoftLook.second)
                         .frame(minWidth: SheetLook.label - 12, alignment: .leading)
                     value(fact).look(.name).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
@@ -513,7 +513,7 @@ struct PageBar<Actions: View>: View {
                     Image(systemName: "chevron.left").accessibilityHidden(true)
                     Text(back)
                 }
-                .look(.name, Look.text, .semibold)
+                .look(.name, SoftLook.text, .semibold)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -577,7 +577,7 @@ struct PagePart<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).look(.name, Look.second, .semibold).accessibilityAddTraits(.isHeader)
+            Text(title).look(.name, SoftLook.second, .semibold).accessibilityAddTraits(.isHeader)
             content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -587,7 +587,7 @@ struct PagePart<Content: View>: View {
 extension View {
     // Where you type: darker than the page, with an edge.
     func sheetField() -> some View {
-        background(Look.field.color)
+        background(SoftLook.field.color)
             .overlay { Rectangle().strokeBorder(Look.controlEdge.color).allowsHitTesting(false) }
     }
 

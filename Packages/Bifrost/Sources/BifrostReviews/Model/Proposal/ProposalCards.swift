@@ -235,6 +235,19 @@ package struct ProposalCard: Identifiable, Equatable {
     }
 }
 
+extension Question {
+    // "a.swift:12", as the review window writes every place. The state has it as "src/a.swift line
+    // 12", and one on a whole file is only its path.
+    fileprivate var shownPlace: String {
+        if kind == .comment { return place }
+        func name(_ path: Substring) -> String { String(path.split(separator: "/").last ?? path) }
+        if let place = place.wholeMatch(of: /(.+) line (\d+)/) {
+            return "\(name(place.1)):\(place.2)"
+        }
+        return kind == .thread ? name(place[...]) : place
+    }
+}
+
 package enum ProposalCards {
     // The CI card first, then each unanswered question, oldest first.
     package static func cards(
@@ -252,7 +265,7 @@ package enum ProposalCards {
         _ id: NodeID, _ question: Question, board: BoardFacts, lacksWorkflowScope: Bool
     ) -> ProposalCard {
         let author = question.author.map(displayName)
-        var place = question.place
+        var place = question.shownPlace
         if question.kind == .thread, let author {
             place = ProposalTexts.place(place, author: author)
         }

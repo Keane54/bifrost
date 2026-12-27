@@ -40,7 +40,8 @@ struct MergeNeedTests {
         testMerge: TestMerge = .none
     ) throws -> String? {
         let head = try head(status, rollup, checks, cut: cut, testMerge: testMerge)
-        let lines = MergeNeed.all(head, talk: nil, viewer: "").filter(\.opensChecks).map(line)
+        let lines = MergeNeed.all(head, talk: nil, viewer: "")
+            .filter { $0.about == .checks }.map(line)
         return lines.isEmpty ? nil : lines.joined(separator: ", ")
     }
 
@@ -88,10 +89,10 @@ struct MergeNeedTests {
             lines(head, talk),
             [
                 "failed Conflicts with main",
-                "failed 1 required check failed: a",
+                "failed a failed",
                 "failed Changes requested: By user-b",
-                "warning 2 optional checks failed: Not required to merge",
-                "running 1 required check running",
+                "warning a failed: Not required to merge",
+                "running 1 check running",
             ])
     }
 
@@ -120,14 +121,14 @@ struct MergeNeedTests {
     @Test func requiredAndOptionalChecksAreToldApart() throws {
         let failed = Self.failed
         let two: [Check] = [(failed, .required), (failed, .required), (.passed, .required)]
-        try expectEqual(checks(.blocked, .failing, two), "failed 2 required checks failed: a and a")
-        let optional = "warning 1 optional check failed: Not required to merge"
+        try expectEqual(checks(.blocked, .failing, two), "failed a failed")
+        let optional = "warning a failed: Not required to merge"
         try expectEqual(
             checks(.blocked, .failing, two + [(failed, .required)]),
-            "failed 3 required checks failed")
+            "failed a failed")
         try expectEqual(
             checks(.blocked, .running, [(.running, .required), (failed, .notRequired)]),
-            "\(optional), running 1 required check running")
+            "\(optional), running 1 check running")
         try expectEqual(
             checks(.unstable, .failing, [(.passed, .required), (failed, .notRequired)]),
             "\(optional), passed All required checks passed")
@@ -141,6 +142,26 @@ struct MergeNeedTests {
         // While GitHub blocks it, only what's in the list is sure.
         try expectEqual(checks(.blocked, .passed, [(.passed, .required)]), "passed 1 check passed")
         #expect(try checks(.clean, .absent, []) == nil)
+    }
+
+    // Two have room for their names. With a third their number says more.
+    @Test(arguments: [
+        (["lint"], "lint failed"), (["lint", "types"], "lint and types failed"),
+        (["lint", "types", "unit"], "3 checks failed"),
+        (["lint", "types", "unit", "lint"], "4 checks failed"),
+    ])
+    func upToTwoFailedChecksHaveTheirNames(_ names: [String], _ text: String) throws {
+        for need in [CheckNeed.required, .notRequired] {
+            var head = try head(.blocked, .failing, [])
+            head.read.checks.checks = names.map {
+                HeadCheck(name: $0, outcome: Self.failed, source: .status, need: need)
+            }
+            let said = MergeNeed.all(head, talk: nil, viewer: "").first { $0.about == .checks }
+            let isCounted = names.count > 2 && need == .notRequired
+            expectEqual(
+                said?.text, isCounted ? text.replacing("checks", with: "optional checks") : text)
+            #expect(said?.isNamed == (names.count < 3))
+        }
     }
 
     // An optional failure can't be what GitHub blocks it for.
@@ -183,11 +204,11 @@ struct MergeNeedTests {
 
     // The list and the requirements never say two things.
     @Test func checksThatCouldNotBeReadAreTheOnesOfTheList() throws {
-        let listed = MergeNeed(.failed, "2 checks failed", "From 09:07", opensChecks: true)
+        let listed = MergeNeed(.failed, "2 checks failed", "From 09:07", about: .checks)
         func said(_ rollup: Rollup, _ checks: [Check]) throws -> String? {
             MergeNeed.all(
                 try head(.blocked, rollup, checks), talk: nil, viewer: "", listed: listed
-            ).first(where: \.opensChecks).map(line)
+            ).first { $0.about == .checks }.map(line)
         }
         try expectEqual(said(.unread, []), "failed 2 checks failed: From 09:07")
         #expect(try said(.passed, [(.passed, .required)]) != "failed 2 checks failed: From 09:07")
@@ -209,7 +230,8 @@ struct MergeNeedTests {
         func said(_ status: MergeStatus, _ checks: [Check], cut: Bool = false) throws -> [String] {
             var head = try head(status, .passed, checks, cut: cut)
             head.read.checks.checks += Self.skipped
-            return MergeNeed.all(head, talk: nil, viewer: "").filter(\.opensChecks).map(line)
+            return MergeNeed.all(head, talk: nil, viewer: "")
+                .filter { $0.about == .checks }.map(line)
         }
         let passed: [Check] = [(.passed, .required)]
         try expectEqual(

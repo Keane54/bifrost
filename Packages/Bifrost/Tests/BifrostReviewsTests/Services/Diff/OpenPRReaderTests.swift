@@ -21,10 +21,11 @@ struct OpenPRReaderTests {
             "headRefName": "work", "baseRefName": "main", "baseRefOid": oid("a"),
             "isCrossRepository": false, "mergeable": "MERGEABLE", "mergeStateStatus": status,
             "reviewDecision": "REVIEW_REQUIRED", "viewerCanUpdateBranch": true,
-            "isMergeQueueEnabled": false,
+            "isMergeQueueEnabled": false, "changedFiles": 12,
             "repository": ["defaultBranchRef": ["name": "main"], "databaseId": 5],
         ]
         pull["mergeCommit"] = merge ?? NSNull()
+        pull["baseRef"] = ["target": ["oid": oid("b")]]
         return try JSONSerialization.data(
             withJSONObject: ["data": ["repository": ["pullRequest": pull]]])
     }
@@ -38,7 +39,9 @@ struct OpenPRReaderTests {
         #expect(GitHubQuery(name: "", text: OpenPRReader.headText, variables: [:]).isRead)
         let open = try PRHead.decode(try answer()).get().head
         #expect(open.read.head.hex == oid("c") && open.read.baseRef == "main")
-        expectEqual(open.repository, 5)
+        #expect(open.repository == 5 && open.files == 12)
+        #expect(OpenPRReader.headText.contains("baseRef { target { oid } }"))
+        #expect(open.tip?.hex == oid("b") && open.read.base?.hex == oid("a"))
         #expect(open.status == .blocked && open.decision == .reviewRequired && open.merged == .no)
         // A word Bifrost doesn't know is no answer.
         #expect(try PRHead.decode(try answer(status: "NEW")).get().head.status == nil)
@@ -179,11 +182,98 @@ struct OpenPRReaderTests {
 
     private func head(
         _ commit: CommitID, base: CommitID? = nil, target: String = "main",
-        merged: PRNow.Merged = .no
+        merged: PRNow.Merged = .no, tip: CommitID? = nil
     ) -> PRHead {
         PRHead(
             read: HeadRead(author: "user-a", head: commit, baseRef: target, base: base),
-            merged: merged)
+            merged: merged, tip: tip)
+    }
+
+    // A pull request with a commit of its own, on a target that went on after it. The clone is from
+    // before both of those.
+    private func behind(_ repo: DiffRepo) async throws -> (head: CommitID, tip: CommitID) {
+        try repo.write("a.txt", "one\n")
+        _ = try await repo.commit()
+        try await repo.fetch()
+        try await repo.run(["checkout", "-q", "-b", "work"])
+        try repo.write("b.txt", "two\n")
+        let head = try await repo.commit()
+        try await repo.run(["update-ref", "refs/pull/7/head", head.hex])
+        try await repo.run(["checkout", "-q", "main"])
+        try repo.write("c.txt", "three\n")
+        return (head, try await repo.commit())
+    }
+
+    // Each fetch is a trip to GitHub of more than a second, so nothing that's here already is
+    // fetched again. GitHub's answer says which commit the target has, and one it left out is still
+    // asked for. Asking whether a commit is here never brings it, as the second look would find it.
+    @Test func whatsHereIsNotFetchedAgain() async throws {
+        let runner = StepRunner()
+        let repo = try await DiffRepo(runner: runner)
+        let (pushed, tip) = try await behind(repo)
+        let fetches = Recorder<String>()
+        runner.onCommand { arguments, ended in
+            if !ended, arguments.contains("fetch") { fetches.record(arguments.last ?? "") }
+        }
+        for commit in [pushed, tip, pushed, tip] {
+            #expect(try await !repo.reader.isHere(commit))
+        }
+        #expect(fetches.values.isEmpty)
+        for _ in 0..<2 {
+            let now = try await repo.reader.now(repo.key, head(pushed, tip: tip))
+            expectEqual(now, PRNow(key: repo.key, head: pushed, target: "main", tip: tip))
+        }
+        expectEqual(
+            fetches.values.sorted(),
+            [
+                "+refs/heads/main:refs/bifrost/window-target/7",
+                "+refs/pull/7/head:refs/bifrost/window/7",
+            ])
+        _ = try await repo.reader.now(repo.key, head(pushed))
+        expectEqual(fetches.values.count, 3)
+    }
+
+    // The clone starts without the text of any file, and making the comparison brings what it
+    // needs. So the lines are there at once after that, also with no network at all.
+    @Test func theLinesComeWithTheComparison() async throws {
+        let repo = try await DiffRepo()
+        let long = (1...40).map { "line \($0)\n" }.joined()
+        for name in ["changed", "gone", "edited", "moved"] {
+            try repo.write("\(name).txt", name + "\n" + long)
+        }
+        let base = try await repo.commit()
+        try repo.write("changed.txt", "new\n" + long)
+        try repo.write("added.txt", "all of it\n")
+        for name in ["gone", "edited", "moved"] { try repo.remove("\(name).txt") }
+        try repo.write("to/edited.txt", "edited\n" + long + "and more\n")
+        try repo.write("to/moved.txt", "moved\n" + long)
+        let head = try await repo.commit()
+        try await repo.fetch()
+        let all = try await repo.all(head, base)
+        expectEqual(
+            all.files.map(\.path),
+            ["added.txt", "changed.txt", "gone.txt", "to/edited.txt", "to/moved.txt"])
+        try FileManager.default.moveItem(atPath: repo.work, toPath: repo.work + "-away")
+        for file in all.files {
+            let diff = try await repo.reader.diff(file, in: all)
+            #expect(diff.kind == .text, "\(file.path)")
+        }
+    }
+
+    // The one doesn't wait for the other.
+    @Test func theHeadAndTheTargetAreFetchedAtOnce() async throws {
+        let runner = StepRunner()
+        let repo = try await DiffRepo(runner: runner)
+        let (pushed, tip) = try await behind(repo)
+        let (started, both) = (Recorder<Bool>(), TestSignal())
+        runner.onCommand { arguments, ended in
+            guard !ended, arguments.contains("fetch") else { return }
+            started.record(true)
+            if started.values.count == 2 { both.send() }
+            #expect(await both.value(within: testWaitLimit))
+        }
+        let now = try await repo.reader.now(repo.key, head(pushed, tip: tip))
+        #expect(now.head == pushed && now.tip == tip)
     }
 
     @Test func aPushIsFetchedForTheComparison() async throws {

@@ -5,14 +5,14 @@ import BifrostReviews
 extension ReviewPage {
     // What you've ticked or finished a reply to is done until you submit.
     var walk: ReviewWalk {
-        let talks = talkCards.flatMap(\.talks).filter { !$0.isResolved }
+        let agents = agentCards
+        let talks = talkItems(talkCards, agents).filter { !$0.isResolved }
             .compactMap(\.conversation)
             .filter { !writing.isTicked($0) && writing.reply(in: $0)?.finished != true }
         let all = talks.map(WritingCardID.conversation)
             + findings.open.map { WritingCardID.finding($0.id) }
         guard !all.isEmpty else { return ReviewWalk([], files: []) }
         let open = Dictionary(all.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
-        let agents = agentCards
         // The cards are in the order they're drawn in on a line.
         let inCode = (writing.cards + findings.cards).compactMap { place in
             open[place.id].flatMap { card in
@@ -27,7 +27,7 @@ extension ReviewPage {
     }
 
     // nil when there's no line to go to: it's about a whole file, a filter hides that, or it
-    // couldn't be loaded. What the agent has for a conversation is only in Overview.
+    // couldn't be loaded. What the agent has for a conversation is only in Feedback.
     private func line(
         of card: WritingCardID, at place: CardPlace, _ agents: AgentCards
     ) -> LinePlace? {
@@ -46,15 +46,16 @@ extension ReviewPage {
         switch stop.card {
         case .conversation(let id):
             if let line = stop.line {
+                talkFolds.fold(.inCode(id), false)
                 _ = showInCode(
                     FindingPlace(path: line.path, line: line.line, side: line.side), stop.card)
             } else {
-                showInOverview(agentCards.waits(id) ? .held(.item(id)) : .comment(id.text))
+                showInFeedback(agentCards.waits(id) ? .held(.item(id)) : .comment(id.text))
             }
         // This one opens it as well.
         case .finding(let id):
-            if stop.line == nil || !showInCode(OverviewPoint.Goal.finding(id)) {
-                showInOverview(.finding(id))
+            if stop.line == nil || !showInCode(ReviewGoal.finding(id)) {
+                showInFeedback(.finding(id))
             }
         case .note, .privateNote, .refusal, .explain: break
         }

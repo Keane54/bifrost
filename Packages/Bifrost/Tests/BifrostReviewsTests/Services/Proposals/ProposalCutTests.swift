@@ -225,7 +225,7 @@ struct ProposalCutTests {
             if telling.cut == nil {
                 let steps = p.w.steps.names
                 let job = steps.firstIndex(of: "ticket job") ?? 0
-                #expect(steps[..<job].contains("read \(RequestQueries.threadsName)"), "\(steps)")
+                #expect(steps[..<job].contains("read \(RequestQueries.contextName)"), "\(steps)")
                 #expect(!steps[..<job].contains { $0.hasPrefix("write") }, "\(steps)")
             }
         }

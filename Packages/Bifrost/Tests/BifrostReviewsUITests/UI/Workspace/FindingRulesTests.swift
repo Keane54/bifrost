@@ -6,8 +6,8 @@ import Testing
 @testable import BifrostReviews
 @testable import BifrostReviewsUI
 
-// Dismiss with a reason, and the rules that come of it (docs/behaviour/review-window.md, "The
-// agent's findings").
+// Dismiss with a reason, and the rules that come of it (docs/behaviour/review-window.md, "Huginn's
+// findings").
 @Suite("the rules of dismissed findings", .testTimeLimit, .tags(.window))
 @MainActor
 struct FindingRulesTests {
@@ -236,8 +236,8 @@ struct FindingRulesTests {
         expectEqual(findings.ruling.reason, "More.")
     }
 
-    // Folded until you ask, and nothing at all without one.
-    @Test func overviewHasTheRules() async throws {
+    // They're there once you ask for them in Huginn's menu, and gone with the last one.
+    @Test func feedbackHasTheRules() async throws {
         try add("r", "Names can be short.")
         try found(rule: "r")
         try await load()
@@ -245,17 +245,20 @@ struct FindingRulesTests {
         defer { window.close() }
         let host = try #require(window.contentView)
         func press(_ name: String) { _ = host.element(name)?.accessibilityPerformPress?() }
-        await waitUntil { host.element("Matches rule") != nil && host.element("1 rule") != nil }
+        await waitUntil { host.element("Matches rule") != nil }
         #expect(host.element("Rules for repo") == nil && host.element("By rule") == nil)
-        press("2 dismissed")
+        #expect(page.count(.dismissed) == 2 && page.count(.rules) == 1)
+        page.open(.dismissed, true)
         await waitUntil { host.element("By rule") != nil && host.element("Rule") != nil }
-        press("1 rule")
+        page.open(.rules, true)
         await waitUntil { host.element("Rules for repo") != nil }
         #expect(host.element("The old one, #7") != nil)
         press("Delete")
-        await waitUntil { host.element("Rules for repo") == nil && host.element("1 rule") == nil }
+        await waitUntil { host.element("Rules for repo") == nil }
         // Nobody can say which rule it was any more, and it's still dismissed by one.
         #expect(host.element("Matches rule") == nil && host.element("Rule") == nil)
         #expect(rules.isEmpty && host.element("By rule") != nil)
+        page.open(.dismissed, false)
+        await waitUntil { host.element("By rule") == nil }
     }
 }

@@ -26,8 +26,8 @@ struct CommitField: NSViewRepresentable {
         view.allowsUndo = true
         view.drawsBackground = false
         view.font = WritingLook.font
-        view.textColor = Look.text.nsColor
-        view.insertionPointColor = Look.strong.nsColor
+        view.textColor = SoftLook.text.nsColor
+        view.insertionPointColor = SoftLook.strong.nsColor
         let lines = NSMutableParagraphStyle()
         lines.lineSpacing = WritingLook.leading
         view.defaultParagraphStyle = lines

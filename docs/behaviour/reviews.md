@@ -1105,7 +1105,7 @@ applied, sent back or cleared.
 
 **Asking people to look again** goes to the people on the sheet and nobody else (`requestReviews`,
 with the login and the ID the sheet had). The sheet only has the part when there's a fix in the
-draft or you've opened it with Request review…, and offers whoever's latest decision asks for
+draft or you've opened it with Request review, and offers whoever's latest decision asks for
 changes or was dismissed (`ReviewerRules.reviewersToOffer`). Without a fix it leaves out whoever has
 been asked about that commit already. Right before it, Bifrost reads who GitHub lists as asked and
 leaves those out, and if that's everybody it counts as done. Whoever has approved since comes off
@@ -1687,6 +1687,12 @@ two gits never write into one folder. A clone also removes any temporary folder 
 that an earlier run left. Only one clone runs at a time. Whoever asks for one that's running or
 waiting gets that same one, and one that nobody waits for any more when its turn comes isn't made.
 
+While the review window is open, the repositories of the pull requests in its list are copied before
+you need them, once everything else the window reads ahead is there. Such a clone only starts while
+nobody waits for another one and runs at low priority, and it ends as soon as a round or a click
+wants another repository, to start over later. That's no failure. After Remove all copies, none is
+made ahead until Bifrost has started again.
+
 git says how far it is, and Files in the review window shows that with a Cancel, which ends the
 clone for everybody who waits for it. While another one goes first, it says that it's waiting. When
 nothing at all has come for a minute git gives up by itself (`http.lowSpeedLimit` and
@@ -1764,17 +1770,17 @@ trust per folder in `~/.claude.json`. Bifrost never accepts the trust prompt for
 writes that file; it only reads it, with the same 20 MB cap as the usage notification. So the
 first time Bifrost has a clone of a repository, you trust it once:
 
-1. **The set-up of the automatic rounds.** A clone is made when you open a pull request or start a
-   round, and not for every repository in a poll. A round that starts by itself can't wait for you
-   to be there, so once you've turned one of those on, Bifrost clones each repository of your own
-   open PRs that isn't ignored, one at a time, and lists each one that needs trust once its clone is
-   there. PRs from a fork are left out, as no round starts by itself there. The set-up sends no
-   notification.
+1. **The set-up of the automatic rounds.** A clone is made when you open a pull request, start a
+   round or have the review window open, and not for every repository in a poll. A round that starts
+   by itself can't wait for you to be there, so once you've turned one of those on, Bifrost clones
+   each repository of your own open PRs that isn't ignored, one at a time, and lists each one that
+   needs trust once its clone is there. PRs from a fork are left out, as no round starts by itself
+   there. The set-up sends no notification.
 2. **The Requires trust strip.** The top of the Reviews panel lists each repository that needs
    trust, with the number of its pull requests that wait ("2 pull requests waiting") and a Trust
    button. Those are the ones with a round in the queue and your own where one could start by
    itself. A repository where nothing waits isn't listed, for example when you only opened a pull
-   request to read it.
+   request to read it, or when it was only copied ahead.
 3. **The trust panel.** Trust opens a Bifrost panel with a chat terminal that runs `claude` in the
    clone, so the real trust prompt appears there and you answer it yourself. Bifrost never types
    into that terminal. Closing the panel stops its `claude`.
@@ -2652,13 +2658,14 @@ held a merge or that changed nothing. When git couldn't list the files for it, a
 
 1. **The clone and the trust**, exactly as for a review round.
 2. **The full read.** The poll only reads the newest items of a PR, so the round reads every thread,
-   comment and review, page by page: at most 10 pages per list and 200 calls for the whole read,
-   with the main lists first so that a few very long threads can't crowd them out. A merged or
-   closed PR ends the round quietly (the next poll tidies it up), and a PR that isn't yours or
-   comes from a fork fails it. If GitHub has more than Bifrost can read and there's work, the round
-   fails with "This pull request has too many comments for Bifrost to check, so nothing was posted.
-   Reply to them on GitHub." and holds the items, because the unread part could hide a reply that
-   Bifrost already sent. Otherwise the round chooses its items; with none, it just ends.
+   comment and review. The first call has the first page of all three, which for most PRs is
+   everything, and the rest comes page by page: at most 10 pages per list and 200 calls for the
+   whole read, with the main lists first so that a few very long threads can't crowd them out. A
+   merged or closed PR ends the round quietly (the next poll tidies it up), and a PR that isn't
+   yours or comes from a fork fails it. If GitHub has more than Bifrost can read and there's work,
+   the round fails with "This pull request has too many comments for Bifrost to check, so nothing
+   was posted. Reply to them on GitHub." and holds the items, because the unread part could hide a
+   reply that Bifrost already sent. Otherwise the round chooses its items; with none, it just ends.
 3. **The input folder.** Bifrost fetches the head. Then it waits until the PR's request session
    is idle with no box, has stopped, or is gone (see "PR sessions"). If an own request of yours is
    waiting, it goes to GitHub first and the round starts again from the full read, on the new
@@ -4826,7 +4833,7 @@ Each click is one fresh read, one write and GitHub's answer:
 - What GitHub has must be what was on the screen, or nothing goes and you see what it has now. A PR
   that's closed, or a comment you may not change, stops it too. If GitHub has it the way you want
   already, it's done without a write.
-- Ready for review carries the names that were beside the button. If other people are asked by then,
+- Ready for review carries the names that were in its sheet. If other people are asked by then,
   nothing goes and you see the new names, so it never asks somebody you hadn't seen.
 - A clear no from GitHub is shown, and you can click again.
 - When the answer got lost, or says something else than it should, it's in doubt. Bifrost never
@@ -4840,8 +4847,8 @@ GitHub takes no "only if it still says this" for a comment. So if somebody else 
 moment between the read and the write, your text wins, and GitHub keeps theirs in the comment's
 history. A delete in that moment takes theirs with it.
 
-`OwnChange` has the texts, and `SentComments` and `ReadyForReview` are what the window knows.
-`OwnChangesTests`, `SentCommentsTests` and `GitHubWriteTests` cover them.
+`OwnChange` has the texts, and `SentComments`, `ReadyForReview` and `ReadyModel` are what the window
+knows. `OwnChangesTests`, `SentCommentsTests`, `ReadyModelTests` and `GitHubWriteTests` cover them.
 
 ### Opening a review
 

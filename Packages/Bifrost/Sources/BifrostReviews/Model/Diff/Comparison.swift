@@ -33,6 +33,13 @@ package struct PRNow: Sendable, Equatable {
         self.tip = tip
         self.merged = merged
     }
+
+    // GitHub still has it at the same commits. The target goes on without a merged one.
+    package func isStill(_ now: PRHead) -> Bool {
+        guard head == now.read.head, target == now.read.baseRef else { return false }
+        guard now.merged == .no, let newest = now.tip else { return true }
+        return tip == newest
+    }
 }
 
 // What a comparison was worked out from. The tip of a merged pull request is the merge commit's

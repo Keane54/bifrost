@@ -1,7 +1,8 @@
 // The panel at the right: what's been said, what you've written and not sent, and what only you can
 // see (docs/behaviour/review-window.md, "The bar and the panels"). Conversations, comments and
-// findings are lines that take you to their place in the code, or in Overview when they have none,
+// findings are lines that take you to their place in the code, or in Feedback when they have none,
 // and the panel never has a box of theirs, so no text is on the screen twice. Notes are here whole.
+import BifrostFoundation
 import BifrostLook
 import BifrostReviews
 import SwiftUI
@@ -14,13 +15,13 @@ package enum PanelTab: String, CaseIterable, Sendable {
 
 struct PanelLine: Equatable, Identifiable {
     var id: String
-    var icon: OverviewPoint.Icon
+    var icon: OverviewIcon
     var name: String
     var place: String?
     var text: String
     // "Resolved", or that it isn't finished.
     var state: String?
-    var goal: OverviewPoint.Goal
+    var goal: ReviewGoal
     // Whose words a comment of your draft has.
     var author: DraftAuthor?
 }
@@ -32,7 +33,7 @@ extension ReviewPage {
         return (all.filter { !$0.isResolved } + all.filter(\.isResolved)).map { talk in
             PanelLine(
                 id: talk.id, icon: .talk, name: talk.said.first?.author ?? "", place: talk.place,
-                text: OverviewPoints.line(talk.said.first?.text ?? ""),
+                text: PRText.line(talk.said.first?.text ?? ""),
                 state: talk.isResolved ? "Resolved" : nil,
                 goal: talk.conversation.map { .conversation($0) } ?? .comment(talk.id))
         }
@@ -43,7 +44,7 @@ extension ReviewPage {
         let comments = draft.comments.map { note in
             PanelLine(
                 id: note.id.uuidString, icon: .talk, name: "Comment",
-                place: WritingText.place(note.anchor.place), text: OverviewPoints.line(note.text),
+                place: WritingText.place(note.anchor.place), text: PRText.line(note.text),
                 state: note.finished ? nil : "Unfinished", goal: .draft(note.id),
                 author: findings.author(note))
         }
@@ -51,24 +52,24 @@ extension ReviewPage {
             PanelLine(
                 id: reply.id.uuidString, icon: .talk, name: "Reply",
                 place: writing.thread(reply.conversation).flatMap { PRText.talk($0).place },
-                text: OverviewPoints.line(reply.text),
+                text: PRText.line(reply.text),
                 state: reply.finished ? nil : "Unfinished", goal: .conversation(reply.conversation))
         }
         let ticks = draft.resolves.map { tick in
             let talk = writing.thread(tick.conversation).map { PRText.talk($0) }
             return PanelLine(
                 id: "resolve-\(tick.conversation.text)", icon: .passed, name: "Resolve",
-                place: talk?.place, text: OverviewPoints.line(talk?.said.first?.text ?? ""),
+                place: talk?.place, text: PRText.line(talk?.said.first?.text ?? ""),
                 goal: .conversation(tick.conversation))
         }
         let fixes = draft.fixes.map { fix in
             let known = self.fixes.all.first { $0.change.owner == fix.id }
             return PanelLine(
-                id: "fix-\(fix.id.text)", icon: .fix, name: "Fix",
+                id: "fix-\(fix.id.text)", icon: .agent, name: "Fix",
                 text: known.map { FixText.name($0.change.message) } ?? "",
                 goal: known.map { .fix($0.id) } ?? .submit)
         }
-        let summary = OverviewPoints.line(draft.summary)
+        let summary = PRText.line(draft.summary)
         return comments + replies + ticks + fixes
             + (summary.isEmpty
                 ? []
@@ -85,23 +86,52 @@ extension ReviewPage {
             PanelLine(
                 id: saved.id, icon: .agent, name: "Finding",
                 place: saved.finding.place.map(WritingText.place),
-                text: OverviewPoints.line(saved.current.body), goal: .finding(saved.id))
+                text: PRText.line(saved.current.body), goal: .finding(saved.id))
         }
     }
 
-    // Its place in the code, or else Overview, which goes to it once it's up.
-    func follow(_ goal: OverviewPoint.Goal) {
+    // Its place in the code, or else Feedback, which goes to it once it's up.
+    func follow(_ goal: ReviewGoal) {
         switch goal {
         case .fix(let id): return open(fix: id)
         case .submit: return submitReview()
         default: if showInCode(goal) { return }
         }
-        section = .overview
-        wanted = goal
+        go(goal)
+    }
+
+    // Goes to Files with this list beside the code.
+    func showPanel(_ tab: PanelTab) {
+        wantsTable = false
+        closePage()
+        section = .files
+        panelTab = tab
+        if !showsPanel { togglePanel() }
+    }
+
+    // What you've written, from a row or an alert in the main window. Feedback has all of your
+    // draft, and the panel has your notes.
+    func showWritten() {
+        let hasNotes = notes.all.contains { !$0.isNothing }
+        guard writing.draft.isSpent, hasNotes else { return showInFeedback(writtenGoal) }
+        showPanel(.mine)
+    }
+
+    // The replies and the ticks are with their conversations.
+    private var writtenGoal: ReviewGoal {
+        let draft = writing.draft
+        let own = draft.comments.first { !$0.text.trimmed().isEmpty }?.id
+        let talk = draft.replies.first { !$0.text.trimmed().isEmpty }?.conversation
+        if own == nil, draft.summary.trimmed().isEmpty,
+            let talk = talk ?? draft.resolves.first?.conversation
+        {
+            return .conversation(talk)
+        }
+        return .draft(own ?? ReviewWriting.summary)
     }
 
     // false: it isn't in the code, or its lines aren't there any more.
-    func showInCode(_ goal: OverviewPoint.Goal) -> Bool {
+    func showInCode(_ goal: ReviewGoal) -> Bool {
         switch goal {
         case .conversation(let id), .answer(let id): return showInCode(id)
         case .finding(let id):
@@ -139,7 +169,7 @@ struct PanelView: View {
                         if page.panelTab == .mine {
                             NotesView(page: page)
                         } else if lines.isEmpty {
-                            Text(nothing).foregroundStyle(Look.second.color).padding(14)
+                            Text(nothing).foregroundStyle(SoftLook.second.color).padding(14)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -148,8 +178,8 @@ struct PanelView: View {
                 .id("\(page.pr?.text ?? "") \(page.panelTab.rawValue)")
             }
             .font(QueueLook.font(.name))
-            .foregroundStyle(Look.text.color)
-            .background(Look.sideBar.color)
+            .foregroundStyle(SoftLook.text.color)
+            .background(SoftLook.sideBar.color)
         }
     }
 
@@ -203,7 +233,7 @@ struct PanelTabs: View {
                 Text(tab.rawValue)
                 if count > 0 {
                     Text(count > 99 ? "99+" : "\(count)").font(QueueLook.font(.second))
-                        .foregroundStyle(Look.second.color)
+                        .foregroundStyle(SoftLook.second.color)
                 }
             }
             .fixedSize()
@@ -248,7 +278,7 @@ private struct PanelLineView: View {
     var body: some View {
         Button(action: open) {
             HStack(alignment: .top, spacing: 8) {
-                PointIcon(icon: line.icon, size: 14).padding(.top, 2)
+                OverviewIconView(icon: line.icon, size: 14).padding(.top, 2)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 8) {
                         if let author = line.author {
@@ -256,7 +286,7 @@ private struct PanelLineView: View {
                                 .accessibilityLabel("\(line.name), \(author.rawValue)")
                         } else {
                             Text(line.name).font(QueueLook.font(.name, .semibold)).lineLimit(1)
-                                .foregroundStyle(Look.text.color)
+                                .foregroundStyle(SoftLook.text.color)
                         }
                         Spacer(minLength: 0)
                         if let state = line.state {

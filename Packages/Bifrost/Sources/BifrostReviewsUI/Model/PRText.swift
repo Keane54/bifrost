@@ -72,9 +72,6 @@ package enum PRText {
         // There's more of it on GitHub.
         package var isPart = false
         package var said: [Said]
-
-        // The last thing a person said, or what a bot did when nobody has.
-        var lastByPerson: Said? { said.last { !$0.isBot } ?? said.last }
     }
 
     // "PD" for payments-dev, "JO" for joanne.
@@ -87,10 +84,12 @@ package enum PRText {
     package static func talk(_ full: FullThread) -> Talk {
         let thread = full.thread
         let name = thread.path.split(separator: "/").last.map(String.init) ?? thread.path
+        let lines = thread.line.map { line in
+            full.startLine.map { "\($0)\u{2013}\(line)" } ?? "\(line)"
+        }
         // One on the whole file has no line either, and isn't outdated for that.
         let place =
-            full.isOutdated
-            ? "\(name), outdated" : thread.line.map { "\(name):\($0)" } ?? name
+            full.isOutdated ? "\(name), outdated" : lines.map { "\(name):\($0)" } ?? name
         return Talk(
             id: thread.id.text, conversation: thread.id, place: place, path: thread.path,
             isOutdated: full.isOutdated, isResolved: thread.isResolved, isPart: thread.commentsCut,

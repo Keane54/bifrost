@@ -14,6 +14,7 @@
 //   failure. Reviews calls it at a turn-off and at a quit, so no git outlives Reviews.
 // - A failed clone logs one line, and the repository counts as failed for retryAfter on the
 //   clock (failedRecently). The set-up skips it until then; a click on Review tries at once.
+// - One that's made before anybody needs it (cloneAhead) ends as soon as somebody wants another.
 import BifrostFoundation
 import Foundation
 import OSLog
@@ -25,6 +26,8 @@ import Synchronization
 private final class WantedClone {
     var waiters: [UUID: CheckedContinuation<Result<Void, RepoError>, Never>] = [:]
     var hasStarted = false
+    // Nobody needs it yet, so it's in nobody's way.
+    var isAhead = false
     // Its git, from when it runs.
     var git: Task<Result<Void, RepoError>, Never>?
 }
@@ -58,6 +61,8 @@ package final class RepoClones {
     // When git last tidied each clone, on the timeline, and the git that does it now.
     private var maintained: [RepoName: Duration] = [:]
     private var isMaintaining = false
+    // Whether one may be made before anybody needs it.
+    private var clonesAhead = true
     private var maintenance: Task<ExecResult, Never>?
 
     private static let logger = Logger(bifrost: "reviews")
@@ -120,14 +125,39 @@ package final class RepoClones {
     // A caller that's cancelled before the clone's turn leaves, and one that nobody waits for any
     // more isn't made. One that runs goes on until it's done or cancelClone stops it.
     package func ensureClone(_ repo: RepoName) async throws(RepoError) {
+        stopMaintenance()
+        stopAhead(but: repo)
+        try await clone(repo, isAhead: false)
+    }
+
+    // The clone of a repository that somebody may open next, which is only made while nobody waits
+    // for another one. One that ends for that is no failure.
+    package func cloneAhead(_ repo: RepoName) async throws(RepoError) {
+        try await clone(repo, isAhead: true)
+    }
+
+    // One that failed waits its hour, as in the set-up.
+    package func canCloneAhead(_ repo: RepoName) -> Bool {
+        clonesAhead && wanted.isEmpty && !failedRecently(repo)
+    }
+
+    private func stopAhead(but repo: RepoName? = nil) {
+        for (other, clone) in wanted where clone.isAhead && other != repo {
+            clone.git?.cancel()
+            end(clone, of: other, .failure(.cancelled))
+        }
+    }
+
+    private func clone(_ repo: RepoName, isAhead: Bool) async throws(RepoError) {
         let clone: WantedClone
         if let wanted = wanted[repo] {
             clone = wanted
+            if !isAhead { clone.isAhead = false }
         } else {
             clone = WantedClone()
+            clone.isAhead = isAhead
             wanted[repo] = clone
             progress[repo] = .waiting
-            stopMaintenance()
             work.add { [weak self] in await self?.make(clone, of: repo) }
         }
         let id = UUID()
@@ -172,10 +202,11 @@ package final class RepoClones {
         }
         let (git, folders, layout) = (git, folders, layout)
         let address = cloneAddress(repo)
+        let priority: QualityOfService? = clone.isAhead ? .utility : nil
         let running = Task {
-            await Self.makeClone(repo, from: address, git: git, folders: folders, layout: layout) {
-                say.yield($0)
-            }
+            await Self.makeClone(
+                repo, from: address, git: git, priority, folders: folders, layout: layout
+            ) { say.yield($0) }
         }
         clone.git = running
         let result = await running.value
@@ -291,14 +322,16 @@ package final class RepoClones {
     // something saved from it or anything Bifrost can't tell (SavedCopies.clearClone). One that
     // fails doesn't stop the others. The result is the clones that stay. busy: the PRs whose
     // session may still run, so their clones stay. The removal waits for the clone that runs, and a
-    // later clone waits for the removal. Each folder first moves to <name>~deleting and gets one
-    // more look there, so a removal that stops half way never leaves a folder that looks like a
-    // clone.
+    // later clone waits for the removal. None is made ahead any more until the next start, or
+    // they'd all be back at once. Each folder first moves to <name>~deleting and gets one more look
+    // there, so a removal that stops half way never leaves a folder that looks like a clone.
     func removeAll(busy: Set<PRKey>) async throws(RepoError) -> KeptClones {
         let (folders, saved) = (folders, saved)
         failures = [:]
         keepsForGood = []
+        clonesAhead = false
         stopMaintenance()
+        stopAhead()
         let removal = await work.run { () -> Result<KeptClones, FileError> in
             let all: [RepoName]
             do throws(FileError) {
@@ -360,8 +393,9 @@ package final class RepoClones {
     // git fails it's asked once more, as a line that dropped or a server that went quiet for a
     // moment is the usual reason.
     @concurrent private static func makeClone(
-        _ repo: RepoName, from address: URL, git: RepoGit, folders: RepoFolders,
-        layout: ReviewsLayout, say: @escaping @Sendable (CloneProgress) -> Void
+        _ repo: RepoName, from address: URL, git: RepoGit, _ priority: QualityOfService?,
+        folders: RepoFolders, layout: ReviewsLayout,
+        say: @escaping @Sendable (CloneProgress) -> Void
     ) async -> Result<Void, RepoError> {
         guard !Task.isCancelled else { return .failure(.cancelled) }
         let clone = layout.clone(repo).plainPath
@@ -387,6 +421,7 @@ package final class RepoClones {
             let reader = Mutex(CloneProgressReader())
             result = await git.run(
                 .clone(address), in: .newClone(URL(filePath: temp, directoryHint: .isDirectory)),
+                priority: priority,
                 onStderr: { piece in
                     if let figure = reader.withLock({ $0.read(piece) }) { say(figure) }
                 })

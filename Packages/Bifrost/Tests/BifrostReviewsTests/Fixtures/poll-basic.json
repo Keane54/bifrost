@@ -10,6 +10,7 @@
       "nodes": [
         {
           "additions": 10,
+          "changedFiles": 3,
           "author": {
             "login": "viewer-a"
           },

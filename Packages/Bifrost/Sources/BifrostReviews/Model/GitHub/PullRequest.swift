@@ -218,6 +218,7 @@ package struct PullRequest: Sendable, Equatable {
     package var failsOnlyOptional: Bool?
     // GitHub's own ID, which a rename or a move of the repository doesn't change.
     package var id: NodeID?
+    package var changedFiles: Int?
 
     // A failed check stops an agent's review, unless it's known not to be a required one. A failure
     // of the test merge isn't about any single check, so that stops it too.

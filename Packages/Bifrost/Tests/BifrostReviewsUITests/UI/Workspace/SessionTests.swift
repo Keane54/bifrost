@@ -167,15 +167,21 @@ struct SessionTests {
         page.moveSession()
         window.window.layoutIfNeeded()
         #expect(window.split.listItem.isCollapsed && rect(window).width == 432)
+        page.section = .files
+        page.showSession()
         window.run(.notes)
         window.window.layoutIfNeeded()
         #expect(page.sessionPlace.isBeside && rect(window).width <= 348)
         window.run(.notes)
-        page.section = .files
-        page.showSession()
         window.run(.pullRequests)
         window.window.layoutIfNeeded()
+        // There's just enough room for it beside one of the lists, and not beside both.
         #expect(!window.split.listItem.isCollapsed)
+        #expect(page.sessionPlace.isBeside && rect(window).width >= 320)
+        window.run(.fileList)
+        window.window.layoutIfNeeded()
+        #expect(!window.split.listItem.isCollapsed)
+        #expect(!window.split.content.files.listItem.isCollapsed)
         expectEqual(page.sessionPlace, SessionPlace(isBeside: false, canMove: false))
         #expect(rect(window).minY == 0 && window.window.frame.width == 900)
     }
@@ -186,12 +192,12 @@ struct SessionTests {
         defer { window.window.close() }
         let chat = try chat()
         #expect(window.window.firstResponder === chat && chat.focus == [true])
-        for id in ["n", "j", "2", "Escape", "Space"] { try window.press(id) }
+        for id in ["n", "j", "3", "Escape", "Space"] { try window.press(id) }
         #expect(chat.keys.count == 5 && chat.typed.count == 4)
         #expect(page.section == .overview && window.split.notesItem.isCollapsed)
         window.window.makeFirstResponder(nil)
         expectEqual(chat.focus, [true, false])
-        try window.press("2")
+        try window.press("3")
         #expect(page.section == .files && chat.keys.count == 5)
     }
 
@@ -202,10 +208,10 @@ struct SessionTests {
         #expect(try window.window.firstResponder === chat())
         seat.session = nil
         await window.settle { window.split.session.pane.session == nil }
-        for id in ["2", "p"] { try window.press(id) }
+        for id in ["3", "p"] { try window.press(id) }
         #expect(page.section == .overview && window.split.notesItem.isCollapsed)
         window.strayKey = ProcessInfo.processInfo.systemUptime - 2
-        try window.press("2")
+        try window.press("3")
         #expect(page.section == .files && window.strayKey == nil)
     }
 
@@ -213,7 +219,7 @@ struct SessionTests {
         let window = try open()
         defer { window.window.close() }
         page.closeSession()
-        try window.press("2")
+        try window.press("3")
         expectEqual(page.section, .files)
     }
 

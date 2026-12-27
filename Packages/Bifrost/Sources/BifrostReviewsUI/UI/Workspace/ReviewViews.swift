@@ -14,7 +14,7 @@ struct PartTitle: View {
 
     var body: some View {
         Text(title).font(QueueLook.font(.heading))
-            .foregroundStyle(Look.strong.color)
+            .foregroundStyle(SoftLook.strong.color)
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -39,7 +39,7 @@ struct ReadProblem: View {
                     .disabled(page.facts.isReading)
             }
             if let detail {
-                Text(detail).foregroundStyle(Look.second.color)
+                Text(detail).foregroundStyle(SoftLook.second.color)
             }
         }
     }
@@ -55,7 +55,7 @@ struct SaidView: View {
             HStack(spacing: 8) {
                 Text(said.author).fontWeight(.medium)
                 Text(ShortTime.text(said.at, now: page.now, zone: page.zone))
-                    .foregroundStyle(Look.second.color)
+                    .foregroundStyle(SoftLook.second.color)
             }
             Prose(said.typed, hidesHints: true)
         }
@@ -77,7 +77,7 @@ struct ShortcutsView: View {
 
     private static let others: [(String, String)] = [
         ("Other Side", "\u{2325}\u{2318}\u{2190}  \u{2325}\u{2318}\u{2192}"),
-        ("Conversation, in Overview", "J  K"),
+        ("Conversation, in Feedback", "J  K"),
         ("Add to Draft", "\u{2318}\u{21a9}"),
         ("Code Size", "\u{2318}+  \u{2318}\u{2212}  \u{2318}0"),
         ("One Step Back", "Esc"),
@@ -118,7 +118,7 @@ struct ShortcutsView: View {
     private func line(_ title: String, _ keys: String) -> some View {
         GridRow {
             Text(title)
-            Text(keys).foregroundStyle(Look.second.color).gridColumnAlignment(.trailing)
+            Text(keys).foregroundStyle(SoftLook.second.color).gridColumnAlignment(.trailing)
         }
     }
 }

@@ -60,7 +60,7 @@ struct PRTextTests {
     }
 
     @Test func aCommentOnAWholeFileIsNotOutdated() throws {
-        func place(line: Int?, isOutdated: Bool) throws -> String? {
+        func place(from: Int? = nil, line: Int?, isOutdated: Bool) throws -> String? {
             let thread = PRThread(
                 id: try #require(NodeID("T1")), resolved: false, path: "Sources/A.swift",
                 line: line, comments: [try comment("C1", "First", at: 20)])
@@ -69,12 +69,14 @@ struct PRTextTests {
                 headSHA: try commit(),
                 threads: [
                     FullThread(
-                        thread: thread, isOutdated: isOutdated, diffHunk: "", viewerCanReply: true)
+                        thread: thread, isOutdated: isOutdated, diffHunk: "", viewerCanReply: true,
+                        startLine: from)
                 ])
             return PRText.talks(pr).first?.place
         }
         try expectEqual(place(line: nil, isOutdated: false), "A.swift")
         try expectEqual(place(line: 12, isOutdated: false), "A.swift:12")
+        try expectEqual(place(from: 10, line: 12, isOutdated: false), "A.swift:10\u{2013}12")
         try expectEqual(place(line: nil, isOutdated: true), "A.swift, outdated")
     }
 

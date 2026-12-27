@@ -20,9 +20,13 @@ package final class CheckLogs {
     static let mostAtOnce = 3
 
     package private(set) var logs: [JobID: Reading] = [:]
-    // The ones you've opened or folded yourself, and how much more of a log you've asked for.
+    // The ones that are open or folded, and how much more of a log you've asked for.
     private var folds: [JobID: Bool] = [:]
     private var extra: [JobID: Int] = [:]
+    // The first ones, which are read without a click.
+    @ObservationIgnored private var first: Set<JobID> = []
+    // Checks is what you're looking at.
+    @ObservationIgnored var isInSight: () -> Bool = { false }
     // The ones that have been read a second time for the files.
     @ObservationIgnored private var placed: Set<JobID> = []
     @ObservationIgnored private let links: ReviewPageLinks
@@ -44,6 +48,7 @@ package final class CheckLogs {
         logs = [:]
         folds = [:]
         extra = [:]
+        first = []
         placed = []
     }
 
@@ -53,31 +58,28 @@ package final class CheckLogs {
         return PRText.sorted(checks.checks).filter(\.isFailed).compactMap(\.job)
     }
 
-    package func isOpen(_ job: JobID) -> Bool { folds[job] ?? openAlone.contains(job) }
-
-    // The next ones that open by themselves, as long as fewer than that many have.
-    private var openAlone: ArraySlice<JobID> {
-        let jobs = jobs
-        let new = jobs.filter { folds[$0] == nil }
-        return new.prefix(max(0, Self.mostAtOnce - (jobs.count - new.count)))
-    }
+    package func isOpen(_ job: JobID) -> Bool { folds[job] ?? false }
 
     package func fold(_ job: JobID) {
         folds[job] = !isOpen(job)
         look()
     }
 
-    // Reads the ones that are open and haven't been read. A re-run has jobs of its own, so a log
-    // is never read twice, and the ones that aren't listed any more go. One that has opened stays
-    // open until you fold it, also when another check fails that's listed before it.
+    // Reads the first ones and the ones that are open, unless they have been. A re-run has jobs of
+    // its own, so a log is never read twice, and the ones that aren't listed any more go. One that
+    // has opened stays open until you fold it, also when another check fails that's listed before
+    // it.
     package func look() {
         let jobs = jobs
         for job in Set(logs.keys).subtracting(jobs) {
             reads.removeValue(forKey: job)?.cancel()
             logs[job] = nil
         }
-        for job in openAlone { folds[job] = true }
-        for job in jobs where logs[job] == nil && isOpen(job) { read(job) }
+        let new = jobs.filter { folds[$0] == nil && !first.contains($0) }
+        first.formUnion(new.prefix(max(0, Self.mostAtOnce - (jobs.count - new.count))))
+        for job in jobs where logs[job] == nil && (isOpen(job) || first.contains(job)) {
+            read(job)
+        }
     }
 
     // The repository's files are here now, so what a log says can be placed in them. That takes
@@ -108,6 +110,8 @@ package final class CheckLogs {
                 return
             }
             logs[job] = reading
+            // One that opened under your eyes would push down whatever is under it.
+            if folds[job] == nil { folds[job] = !isInSight() }
             // The files can have come while it was being read.
             place()
         }

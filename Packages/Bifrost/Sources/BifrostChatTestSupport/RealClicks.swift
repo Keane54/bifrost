@@ -42,30 +42,32 @@ package final class RealClicks {
         window.orderOut(nil)
     }
 
-    // An event at a point of a view. It goes to the window somebody would hit there: a panel of
-    // the open menu, or else the window.
-    package func send(_ type: NSEvent.EventType, at point: CGPoint, in view: NSView) throws {
+    // A press and its release at a point of a view, with a drag of no distance between. The press
+    // goes to the window somebody would hit there, a panel of the open menu or else the window. The
+    // rest goes to that one too, as it does with a real mouse, whatever the press has opened.
+    //
+    // There's no way to send only a press. While a SwiftUI view waits for a release, SwiftUI takes
+    // no click in any window of the process, so the clicks of a test that runs at the same time
+    // would do nothing.
+    package func click(_ button: Button, at point: CGPoint, in view: NSView) throws {
         let from = try #require(view.window)
         let screen = from.convertPoint(toScreen: view.convert(point, to: nil))
         let panels: [NSWindow] = menu?.panels ?? []
         let target = panels.last { $0.frame.contains(screen) } ?? window
         let place = target.convertPoint(fromScreen: screen)
-        if type == .leftMouseDown {
+        if button == .left {
             let hit = target.contentView?.superview?.hitTest(place)
             try #require(!(hit is NSControl), "a left press would wait in \(hit as Any)")
         }
-        let event = try Self.event(type, at: place, in: target)
-        if let menu, menu.isOpen, menu.handleMouse(event) == nil { return }
-        target.sendEvent(event)
+        for type in button.events {
+            let event = try Self.event(type, at: place, in: target)
+            if let menu, menu.isOpen, menu.handleMouse(event) == nil { continue }
+            target.sendEvent(event)
+        }
         for shown in [window] + (window.childWindows ?? []) where !Self.isHidden(shown) {
             shown.orderOut(nil)
             Issue.record("A window of the click sweep was on the screen, at \(shown.frame).")
         }
-    }
-
-    // A press and its release, with a drag of no distance between.
-    package func click(_ button: Button, at point: CGPoint, in view: NSView) throws {
-        for type in button.events { try send(type, at: point, in: view) }
     }
 
     package enum Button: CaseIterable {
@@ -97,12 +99,24 @@ package final class RealClicks {
     private static func event(_ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow)
         throws -> NSEvent
     {
-        try #require(
+        let event = try #require(
             NSEvent.mouseEvent(
                 with: type, location: point, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
                 pressure: 1))
+        // AppKit makes every one of them with the number of the left button, and SwiftUI goes by
+        // the number: a right-click pressed its buttons, which it never does with a real mouse.
+        let number: Int64 =
+            switch type {
+            case .rightMouseDown, .rightMouseDragged, .rightMouseUp: 1
+            case .otherMouseDown, .otherMouseDragged, .otherMouseUp: 2
+            default: 0
+            }
+        guard number > 0 else { return event }
+        let numbered = try #require(event.cgEvent)
+        numbered.setIntegerValueField(.mouseEventButtonNumber, value: number)
+        return try #require(NSEvent(cgEvent: numbered))
     }
 
     // MARK: - Whether this Mac does it

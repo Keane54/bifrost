@@ -249,8 +249,37 @@ struct ReviewPageTests {
         #expect(page.facts.head != nil && page.facts.headRead == nil)
     }
 
-    // Drawing the list reads it for every heading, and so does each scroll. It's only worked out
-    // again for a change, and then once.
+    // Every group that's open is read and compared ahead while the window is up, whatever you
+    // search for. Nothing happens to the others, and none counts as opened.
+    @Test func theOpenGroupsAreReadAhead() async throws {
+        let workspace = try Workspace()
+        var asked: [PRKey] = []
+        workspace.links.hasCopy = {
+            asked.append($0)
+            return true
+        }
+        workspace.source.list.queue = PRQueue([
+            try Workspace.row(1), try Workspace.row(2, .waiting), try Workspace.row(3, .drafts),
+            try Workspace.row(4, .waiting), try Workspace.row(5, .closed),
+        ])
+        let (page, facts) = (workspace.page, workspace.page.facts)
+        page.fold(.drafts)
+        page.search = "Change 1"
+        page.open(try Workspace.key(1))
+        page.start()
+        let (two, three, four) = (
+            try Workspace.key(2), try Workspace.key(3), try Workspace.key(4)
+        )
+        await waitUntil { [two, three, four].allSatisfy(facts.isKept) }
+        await waitUntil { workspace.links.kept.comparedCount == 3 }
+        #expect(!facts.isKept(try Workspace.key(5)) && workspace.opened.isEmpty)
+        #expect(!asked.contains { $0.number == 5 })
+        page.stop()
+        #expect(workspace.links.kept[four] != nil)
+    }
+
+    // Drawing the list reads it many times over. It's only worked out again for a change, and then
+    // once.
     @Test func theListIsWorkedOutOnceForEachChange() throws {
         let workspace = try Workspace()
         workspace.source.list.queue = try PictureQueue.make()
@@ -264,7 +293,6 @@ struct ReviewPageTests {
             change()
             _ = page.listSeen
             list.refresh()
-            list.list.onSight(0)
             return (page.keptQueue.count - count, page.queue.rows)
         }
         let all = page.queue.rows
@@ -315,10 +343,8 @@ struct ReviewPageTests {
         row.mark = .failed
         workspace.source.list.queue = PRQueue([row])
         workspace.page.open(row.id)
-        expectEqual(workspace.page.points.map(\.name), ["Review requested"])
         workspace.source.list.queue = try Workspace.queue([1])
         #expect(workspace.page.row?.title == "Change 2" && workspace.page.row?.mark == nil)
-        #expect(workspace.page.points.isEmpty)
     }
 
     // Down to the panel's narrowest there's room for the whole name of each tab, with its number.
@@ -368,7 +394,7 @@ struct ReviewPageTests {
         page.follow(page.talkLines[0].goal)
         #expect(page.section == .files && page.wanted == nil)
         page.follow(page.talkLines[1].goal)
-        expectEqual(page.section, .overview)
+        expectEqual(page.section, .feedback)
         expectEqual(page.wanted, page.talkLines[1].goal)
     }
 
@@ -405,8 +431,19 @@ struct ReviewPageTests {
         ]
         workspace.page.open(try Workspace.key(1))
         await workspace.page.facts.talkRead?.value
-        expectEqual(
-            Set(workspace.page.points.flatMap(\.said).map(\.author)), ["user-b", "user-c"])
+        expectEqual(Set(workspace.page.waitingReplies.map(\.author)), ["user-b", "user-c"])
+        // In somebody else's only a conversation you're in waits for you.
+        row.isYours = false
+        workspace.source.list.queue = PRQueue([row])
+        expectEqual(workspace.page.waitingReplies.map(\.author), [])
+        workspace.talk.threads[0].thread.comments.insert(try comment("C_0", "user-a"), at: 0)
+        await workspace.poll()
+        expectEqual(workspace.page.waitingReplies.map(\.author), ["user-b"])
+        #expect(workspace.page.waitingReplies[0].isAnswer)
+        // And not once you've answered, whatever a bot has said after it.
+        workspace.talk.threads[0].thread.comments.insert(try comment("C_3", "user-a"), at: 2)
+        await workspace.poll()
+        expectEqual(workspace.page.waitingReplies.map(\.author), [])
     }
 
     // A list you've opened in Overview is still open when you come back to it, and another pull
@@ -466,6 +503,8 @@ struct ReviewPageTests {
         page.open(try Workspace.key(1))
         await page.facts.talkRead?.value
         page.talkFolds.start(page.pr)
+        #expect(!page.stepsTalks)
+        page.section = .feedback
         #expect(page.stepsTalks && page.talkOrder.map(\.text) == ["T4", "T1", "T3"])
         var steps: [String?] = []
         for step in [1, 1, 1, 1, -1] {
@@ -473,17 +512,19 @@ struct ReviewPageTests {
             steps.append(page.talkFolds.current?.text)
         }
         expectEqual(steps, ["T4", "T1", "T3", "T3", "T1"])
+        page.reveal("T2")
+        expectEqual(page.talkOrder.map(\.text), ["T4", "T1", "T3", "T2"])
+        // What leads to one opens it, and so did J and K.
+        let agents = page.agentCards
+        let items = page.talkItems(page.talkCards, agents)
+        expectEqual(items.map(\.id), ["T4", "T1", "T3", "T2"])
+        #expect(items.allSatisfy { !page.isFolded($0, agents) })
         // One that isn't on the screen any more isn't where the next step starts.
-        page.talkFolds.fold(.talks("R1"), true)
-        expectEqual(page.talkOrder.map(\.text), ["T4"])
+        page.stepTalk(2)
+        expectEqual(page.talkFolds.current?.text, "T2")
+        page.talkFolds.showsAll = false
         page.stepTalk(1)
         expectEqual(page.talkFolds.current?.text, "T4")
-        page.reveal("T2")
-        expectEqual(page.talkOrder.map(\.text), ["T4", "T1", "T2", "T3"])
-        let card = try #require(page.talkCards.last)
-        let agents = page.agentCards
-        #expect(!page.isFolded(card, agents))
-        #expect(card.talks.allSatisfy { !page.isFolded($0, agents) })
         page.talkFolds.start(try Workspace.key(2))
         #expect(!page.talkFolds.showsAll && page.talkFolds.current == nil)
         page.section = .checks
@@ -516,7 +557,7 @@ struct ReviewPageTests {
     @Test func aPartOfTheListIsNotAnEmptyOne() throws {
         let workspace = try Workspace()
         let rows = {
-            QueueRows.make(workspace.page) { QueueRows.narrow($0, width: 356) }
+            QueueRows.make(workspace.page) { QueueRows.narrow($0, width: 320) }
                 .map { "\($0.id) \($0.shows)" }
         }
         workspace.source.list.queue = PRQueue([try Workspace.row(1, .waiting)], isPart: true)
@@ -569,13 +610,15 @@ struct ReviewPageTests {
     @Test func theFootSaysWhatsWrongWithTheList() {
         var list = ReviewList(phase: .on, lastPoll: Workspace.now)
         func updated() -> String? { QueueFoot.updated(list, now: Workspace.now, zone: .gmt) }
-        #expect(updated() == "Updated 12:00" && QueueFoot.trouble(list) == nil)
+        func trouble() -> String? { QueueFoot.trouble(list, now: Workspace.now, zone: .gmt) }
+        #expect(updated() == "Updated 12:00" && trouble() == nil)
         list.queue = PRQueue([], isPart: true)
-        expectEqual(QueueFoot.trouble(list), "Couldn\u{2019}t load the whole list")
+        expectEqual(trouble(), "Couldn\u{2019}t load the whole list")
+        // With the time of the list you still see.
         list.problem = .timedOut
-        expectEqual(QueueFoot.trouble(list), "Couldn\u{2019}t refresh")
+        expectEqual(trouble(), "Couldn\u{2019}t refresh, 12:00")
         list.lastPoll = nil
-        #expect(updated() == nil && QueueFoot.trouble(list) == nil)
+        #expect(updated() == nil && trouble() == nil)
     }
 
     // With nothing open there's no empty right half. Opening one, from anywhere, closes the table.
@@ -604,7 +647,7 @@ struct ReviewPageTests {
         let page = workspace.page
         page.onlyNew = true
         func first() throws -> String {
-            let rows = QueueRows.make(page) { QueueRows.narrow($0, width: 356) }
+            let rows = QueueRows.make(page) { QueueRows.narrow($0, width: 320) }
             return "\(try #require(rows.first).shows)"
         }
         #expect(try first().contains("noResults"))

@@ -187,18 +187,19 @@ struct FilesPictureTests {
                 createdAt: Workspace.now.addingTimeInterval(-7200))
         }
         func thread(
-            _ id: String, _ path: String, _ line: Int, isResolved: Bool, _ comments: [PRComment]
+            _ id: String, _ path: String, _ line: Int, from start: Int? = nil, isResolved: Bool,
+            _ comments: [PRComment]
         ) throws -> FullThread {
             FullThread(
                 thread: PRThread(
                     id: try #require(NodeID(id)), resolved: isResolved, path: path, line: line,
                     comments: comments),
                 isOutdated: false, diffHunk: "", viewerCanReply: true, side: .right,
-                viewerCanResolve: true)
+                startLine: start, viewerCanResolve: true)
         }
         workspace.talk.threads = [
             try thread(
-                "T1", Self.main, 45, isResolved: false,
+                "T1", Self.main, 30, from: 28, isResolved: false,
                 [
                     try comment(
                         "C1", "refunds-developer",
@@ -250,7 +251,7 @@ struct FilesPictureTests {
     // The bar with the least room.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["BIFROST_PICTURES"] == "1"))
     func narrowPicture() async throws {
-        for shot in [Shot.files, .dismissed, .ruled] {
+        for shot in [Shot.files, .comments, .splitComments, .dismissed, .ruled] {
             try await pictures(shot, NSSize(width: 900, height: 800))
         }
     }
@@ -261,6 +262,9 @@ struct FilesPictureTests {
         case alone = "files-no-queue"
         case splitAlone = "files-split-no-queue"
         case writing, finding, end
+        // A finding, a comment in your draft and a conversation, each about its own lines.
+        case comments
+        case splitComments = "comments-split"
         // Right after Dismiss, with the rule that came of it, and a bug that a rule covers.
         case dismissed, ruled
         case matches = "matches-rule"
@@ -286,7 +290,9 @@ struct FilesPictureTests {
         page.section = .files
         await review.settle { review.code?.hasLines == true }
         await review.settle { files.left != nil && !page.findings.cards.isEmpty }
-        if [.split, .splitAlone, .splitLines].contains(shot) { files.choices.sideBySide = true }
+        if [.split, .splitAlone, .splitLines, .splitComments].contains(shot) {
+            files.choices.sideBySide = true
+        }
         files.go(to: Self.main)
         await review.settle { files.file(Self.main)?.diff != nil }
         switch shot {
@@ -297,6 +303,14 @@ struct FilesPictureTests {
             let id = try #require(workspace.review.draft.comments.first?.id)
             page.writing.type(id, "Can this wait for ever if the provider never answers?")
             files.go(to: place, takesFocus: false)
+        case .comments, .splitComments:
+            page.findings.unfold("F1")
+            let place = FindingPlace(path: Self.main, line: 27, side: .right, startLine: 25)
+            page.writing.comment(on: place)
+            let id = try #require(workspace.review.draft.comments.first?.id)
+            page.writing.type(id, "Can this wait for ever if the provider never answers?")
+            page.writing.finish(id)
+            files.go(to: FindingPlace(path: Self.main, line: 23, side: .right), takesFocus: false)
         case .finding:
             page.findings.unfold("F1")
             files.go(to: FindingPlace(path: Self.main, line: 23, side: .right), takesFocus: false)

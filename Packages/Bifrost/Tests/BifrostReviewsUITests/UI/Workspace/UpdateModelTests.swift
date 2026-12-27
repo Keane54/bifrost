@@ -257,7 +257,7 @@ struct UpdateModelTests {
         await workspace.poll()
         #expect(page.branchOffer == .offered && page.branchNote == nil)
         #expect(review.menuState.can(.updateBranch))
-        expectEqual(review.menuState.title(.updateBranch), "Update Branch\u{2026}")
+        expectEqual(review.menuState.title(.updateBranch), "Update Branch")
 
         workspace.head.canUpdate = false
         await workspace.poll()

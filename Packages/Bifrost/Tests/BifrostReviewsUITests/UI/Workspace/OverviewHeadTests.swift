@@ -62,50 +62,30 @@ struct OverviewHeadTests {
         workspace.source.list.queue = PRQueue([row])
         let before = try #require(await place(page, row, width: width))
         #expect(page.facts.head == nil)
+        // The list doesn't always have it.
+        workspace.head.files = 3
         page.open(row.id)
         _ = try? await page.facts.headRead?.value
-        page.files.load()
-        await waitUntil { page.files.left?.all.total == 3 }
         #expect(page.facts.head?.value != nil)
         let after = try #require(await place(page, row, width: width))
         expectEqual(after, before)
         page.stop()
     }
 
-    // On somebody else's the description is over what there is to do, and it's only there after
-    // that. A click on a point has to land where it was aimed, so one of three lines moves nothing.
-    @Test func thePointsStayWhereTheyAre() async throws {
-        let workspace = try Workspace()
-        let page = workspace.page
-        let gate = TestSignal()
-        workspace.talk.body = "Why.\nWhat.\nHow.\n\nAnd the rest."
-        let talk = workspace.links.talk
-        workspace.links.talk = {
-            _ = await gate.value(within: testWaitLimit)
-            return try await talk($0)
+    // Every row is as high as the others, whether it opens, leads somewhere or does neither, so
+    // nothing under it moves when it says more.
+    @Test func everyRowIsAsHigh() {
+        func height(_ summary: String, opens: Bool?, _ press: (() -> Void)?) -> CGFloat {
+            NSHostingView(
+                rootView: PageRow(
+                    name: "Merge status", summary: summary, isOpen: opens, press: press
+                ) {
+                    OverviewIconView(icon: .clock, size: OverviewLook.icon)
+                }.frame(width: 576)
+            ).fittingSize.height
         }
-        page.open(try Workspace.key(1))
-        defer { page.stop() }
-        let host = NSHostingView(
-            rootView: DescriptionView(page: page, isShort: true)
-                .frame(width: 576, alignment: .leading)
-                .environment(\.accessibilityEnabled, true))
-        let window = SnapshotWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 576, height: 200), styleMask: [.borderless],
-            backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        func height(with text: String, without gone: String) async -> CGFloat? {
-            let isThere = await waitUntil {
-                host.layoutSubtreeIfNeeded()
-                return frame(in: host) { $0 == text } != nil
-                    && frame(in: host) { $0 == gone } == nil
-            }
-            return isThere ? host.fittingSize.height : nil
-        }
-        let (loading, more) = ("Loading\u{2026}", "Show more")
-        let before = try #require(await height(with: loading, without: more))
-        gate.send()
-        expectEqual(await height(with: more, without: loading), before)
+        let still = height("Loading", opens: nil, nil)
+        expectEqual(height("integration-tests failed", opens: false) {}, still)
+        expectEqual(height("From user-b", opens: nil) {}, still)
     }
 }

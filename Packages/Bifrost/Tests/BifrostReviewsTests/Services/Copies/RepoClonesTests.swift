@@ -250,10 +250,77 @@ struct RepoClonesTests {
             "Bifrost couldn't open owner-a/repo-a with your GitHub account.")
     }
 
-    private func asking(_ f: RepoFixture, _ name: RepoName) -> Task<RepoError?, Never> {
+    // One that's made ahead ends for one that somebody waits for, as if it had never started, and
+    // it only starts when nobody waits for any.
+    @Test func aCloneMadeAheadIsInNobodysWay() async throws {
+        let f = try RepoFixture(holding: true)
+        defer { f.folder.remove() }
+        let holding = try #require(f.holding)
+        let (a, b) = (try repo("owner-a/repo-a"), try repo("owner-b/repo-b"))
+        #expect(f.store.clones.canCloneAhead(a))
+        let ahead = asking(f, a, ahead: true)
+        try #require(await waitUntil { holding.clones.count == 1 })
+        #expect(!f.store.clones.canCloneAhead(b))
+        let wanted = asking(f, b)
+        await expectEqual(ended(ahead), .cancelled)
+        #expect(!f.store.clones.failedRecently(a) && f.log.values.isEmpty)
+        try #require(await waitUntil { f.graceSleeps() })
+        try #require(f.gitClock).advance(by: RepoGit.stopGrace)
+        try #require(await waitUntil { holding.clones.count == 2 })
+        #expect(f.temporaryFolders(a).isEmpty && f.temporaryFolders(b).count == 1)
+        #expect(!f.store.clones.canCloneAhead(a))
+        await f.stop(f.store)
+        await expectEqual(ended(wanted), .cancelled)
+        #expect(f.store.clones.canCloneAhead(a))
+    }
+
+    // Once somebody asks for the one that's made ahead it's theirs, and it ends for nobody.
+    @Test func aCloneMadeAheadCanBecomeOneThatsWanted() async throws {
+        let f = try RepoFixture(holding: true)
+        defer { f.folder.remove() }
+        let holding = try #require(f.holding)
+        let (a, b) = (try repo("owner-a/repo-a"), try repo("owner-b/repo-b"))
+        let ahead = asking(f, a, ahead: true)
+        try #require(await waitUntil { holding.clones.count == 1 })
+        let wanted = asking(f, a)
+        for _ in 0..<20 { await Task.yield() }
+        let next = asking(f, b)
+        #expect(await waitUntil { f.store.clones.progress[b] == .waiting })
+        expectEqual(f.store.clones.progress[a], .starting)
+        #expect(holding.clones.count == 1 && kill(holding.clones[0].pid, 0) == 0)
+        await f.stop(f.store)
+        for task in [ahead, wanted, next] { await expectEqual(ended(task), .cancelled) }
+    }
+
+    // One that has just failed waits its hour. After Remove all copies none comes back by itself,
+    // as somebody who wants the room would have them all again.
+    @Test func noneIsMadeAheadAfterAFailureOrARemoval() async throws {
+        let f = try RepoFixture()
+        defer { f.folder.remove() }
+        let (missing, name) = (try repo("owner-a/missing"), try repo("owner-a/repo-a"))
+        await #expect(throws: RepoError.self) { try await f.store.clones.cloneAhead(missing) }
+        #expect(!f.store.clones.canCloneAhead(missing) && f.store.clones.canCloneAhead(name))
+        f.clock.advance(by: RepoClones.retryAfter)
+        #expect(f.store.clones.canCloneAhead(missing))
+        try await f.source(name)
+        try await f.store.clones.cloneAhead(name)
+        #expect(await f.store.clones.hasClone(name))
+        _ = try await f.store.clones.removeAll(busy: [])
+        #expect(!f.store.clones.canCloneAhead(name))
+        try await f.store.clones.ensureClone(name)
+        #expect(await f.store.clones.hasClone(name))
+    }
+
+    private func asking(
+        _ f: RepoFixture, _ name: RepoName, ahead: Bool = false
+    ) -> Task<RepoError?, Never> {
         Task {
             do throws(RepoError) {
-                try await f.store.clones.ensureClone(name)
+                if ahead {
+                    try await f.store.clones.cloneAhead(name)
+                } else {
+                    try await f.store.clones.ensureClone(name)
+                }
                 return nil
             } catch {
                 return error

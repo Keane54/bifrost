@@ -339,6 +339,7 @@ struct PullRequestWire: Decodable {
     var isDraft: Bool?
     var additions: Int?
     var deletions: Int?
+    var changedFiles: Int?
     var createdAt: String?
     var updatedAt: String?
     var repository: Repository?
@@ -382,6 +383,7 @@ struct PullRequestWire: Decodable {
         isDraft = fields.lenient("isDraft")
         additions = fields.lenient("additions")
         deletions = fields.lenient("deletions")
+        changedFiles = fields.lenient("changedFiles")
         createdAt = fields.lenient("createdAt")
         updatedAt = fields.lenient("updatedAt")
         repository = fields.lenient("repository")
@@ -508,7 +510,8 @@ extension PullRequestWire {
             truncatedComments: comments.mayLack(asked: mine), truncatedChecks: headChecks.cut,
             mergeStatus: merge?.status, mergeSettings: merge?.settings,
             canWrite: Self.writers.contains(baseRepository?.viewerPermission ?? ""),
-            hasMoreThreads: reviewThreads.mayLack(asked: mine), id: id.flatMap(NodeID.init))
+            hasMoreThreads: reviewThreads.mayLack(asked: mine), id: id.flatMap(NodeID.init),
+            changedFiles: changedFiles)
     }
 
     // What the Merge button reads of a PR of the user: GitHub's merge status and the merge

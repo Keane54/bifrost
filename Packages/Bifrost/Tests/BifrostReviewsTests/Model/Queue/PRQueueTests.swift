@@ -63,6 +63,37 @@ struct PRQueueTests {
         expectEqual(row.said.map(\.isBad), [true, false])
     }
 
+    // The list has room for one reason and no step beside it. What brings the pull request back to
+    // you is the one, and a failed check only when there's nothing of that, as its author has it.
+    @Test func whatBringsItBackToYouIsTheOneReason() throws {
+        func lead(asks: Bool, again: Bool, commits: Bool) throws -> String? {
+            let yours = ViewerOpinion(
+                state: .changesRequested, commit: R.base, submittedAt: R.at(-600))
+            let pr = try R.pull("o/r#1", ci: .failing, viewerReviews: again ? [yours] : [])
+            var state = R.turnedOn()
+            var prState = PRState()
+            if commits {
+                prState.recommendation = RecommendationMark(
+                    value: .requestChanges, why: "A", headSHA: try R.commit("e"), reviewID: nil,
+                    at: R.at(-30))
+            }
+            if asks {
+                var round = ActiveRound(
+                    phase: .running, startedAt: R.at(-5), at: R.at(-6), kind: .review)
+                round.askedAt = R.at(-1)
+                prState.round = round
+            }
+            state.prs[pr.key] = prState
+            let row = try #require(queue(R.answer(toReview: [pr]), state).rows.first)
+            #expect(row.group == .forReview && row.said.contains { $0.isBad })
+            return row.lead.map { $0.short ?? $0.text }
+        }
+        try expectEqual(lead(asks: true, again: true, commits: true), "Question")
+        try expectEqual(lead(asks: false, again: true, commits: true), "Re-review requested")
+        try expectEqual(lead(asks: false, again: false, commits: true), "New commits")
+        try expectEqual(lead(asks: false, again: false, commits: false), "Checks failed")
+    }
+
     // The conflict comes first, as nothing else helps before it's gone, and the tooltip has the
     // rest.
     @Test func yourOwnSaysWhatStandsInItsWay() throws {
@@ -74,7 +105,7 @@ struct PRQueueTests {
         #expect(row.group == .needsAttention && row.isYours && row.mark == .failed)
         expectEqual(row.reason.text, "Conflicts with main")
         expectEqual(row.others.map(\.text), ["Changes requested", "Checks failed"])
-        expectEqual(row.step, .resolve)
+        #expect(row.step == .resolve && row.lead?.text == "Conflicts with main")
         expectEqual(row.said.map(\.isBad), [true, true, false])
     }
 
@@ -270,6 +301,23 @@ struct PRQueueTests {
             try expectEqual(row(.requestChanges).isNew, false)
         }
         #expect(try row(.approve).group == .reviewed && row(.comment).group == .reviewed)
+    }
+
+    // The window reads one of these ahead again when any of it changes.
+    @Test func aRowKnowsWhenItChangedOnGitHub() throws {
+        let pr = try R.pull("o/r#1")
+        func stamp(_ change: (inout PullRequest) -> Void = { _ in }) throws -> PRQueueRow.Stamp {
+            var new = pr
+            change(&new)
+            return try #require(queue(R.answer(mine: [new])).rows.first?.stamp)
+        }
+        let before = try stamp()
+        #expect(before.updatedAt == pr.updatedAt && before.head == pr.headSHA)
+        #expect(try stamp { $0.title = "Another title" } == before)
+        #expect(try stamp { $0.updatedAt += 1 } != before)
+        #expect(try stamp { $0.headSHA = "f" } != before)
+        #expect(try stamp { $0.ci = .running } != stamp { $0.ci = .failing })
+        #expect(try stamp { $0.mergeable = .conflicting } != stamp { $0.mergeable = .mergeable })
     }
 
     // The number is of all of the checks, so it's only there when they all are.

@@ -28,16 +28,17 @@ extension ReviewPage {
         return .here(result?.message)
     }
 
-    // The merge you wanted didn't go, or nobody knows, and the pull request isn't ready any more,
-    // so nothing else on the page would say it. It's there until you go to another one.
-    var mergeRefused: OverviewPoint? {
-        guard let pr, mergeWay == nil, let result = merger?.results[pr], result.base == nil
-        else { return nil }
-        guard result.refusedHead == nil else {
-            return OverviewPoint(
-                id: "not-merged", icon: .failed, name: "Not merged", text: result.message)
-        }
-        return OverviewPoint(id: "not-merged", icon: .merge, name: result.message)
+    // What became of merging it, for the row in Overview. It's there until you go to another one,
+    // and a refusal is only about the commit it was at.
+    var mergeOutcome: OverviewRow.Merge.Outcome? {
+        if let base = mergedInto { return .merged(into: base) }
+        guard let pr, let merger else { return nil }
+        if merger.running.contains(pr) { return .merging }
+        if merger.waitsForPoll(pr) { return .inDoubt(MergeResult.notConfirmed.message) }
+        guard let result = merger.results[pr] else { return nil }
+        guard let head = result.refusedHead else { return .inDoubt(result.message) }
+        if let offer = links.mergeOffer(pr)?.offer, offer.head != head { return nil }
+        return .refused(result.message)
     }
 
     // Whether the sheet has anything to do for a row. It asks GitHub about the queue itself, as
@@ -68,12 +69,5 @@ extension ReviewPage {
     var nextAfterMerge: PRKey? {
         guard mergedInto != nil, let afterMerge, afterMerge.pr == pr else { return nil }
         return afterMerge.next
-    }
-
-    func mergedPoint(_ base: String) -> OverviewPoint {
-        var point = OverviewPoint(id: "merged", icon: .passed, name: "Merged")
-        point.text = "Into \(withoutHiddenCharacters(base))"
-        if neighbour(1) != nil { (point.button, point.goal) = ("Next pull request", .next) }
-        return point
     }
 }

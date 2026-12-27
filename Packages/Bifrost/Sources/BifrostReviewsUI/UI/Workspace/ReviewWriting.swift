@@ -11,6 +11,18 @@ import Observation
 @MainActor
 @Observable
 package final class ReviewWriting {
+    package struct Answers: Sendable, Equatable {
+        // The ones you're answering: with a reply, with a tick, or by changing what you've sent.
+        var conversations: Set<NodeID> = []
+        var ticked: Set<NodeID> = []
+        // Their tick is on its way, so it stays.
+        var locked: Set<NodeID> = []
+        // Your sent comments that you're changing.
+        var edited: Set<NodeID> = []
+        // A box of this draft is open.
+        var hasBox = false
+    }
+
     package struct Refused: Equatable {
         package var place: FindingPlace
         package var why: WritingText.Refusal
@@ -22,11 +34,16 @@ package final class ReviewWriting {
 
     // What stands between the lines of the code, in its order.
     package private(set) var cards: [CardPlace] = []
+    // The lines the conversations and your comments are about, for the ones that stand under them.
+    package private(set) var lines: [FindingPlace] = []
     // A box stands where the menu under the selection would be. It's kept and not worked out by the
     // view, as that would then draw the code again with every letter.
     package private(set) var hidesMenu = false
     // The lines the open boxes are about, kept for the same reason.
     package private(set) var picked: [FindingPlace] = []
+    // What the conversations have of your draft. It's kept for the same reason: a page with a
+    // hundred of them would draw each again with every letter you type in one.
+    package private(set) var answers = Answers()
     // The line you wanted to comment on that takes none.
     package private(set) var refused: Refused?
     // The box that takes the keyboard as soon as it's there. Until then a letter is nobody's.
@@ -46,7 +63,7 @@ package final class ReviewWriting {
 
     // Where the conversations are in the version that's up. After a push GitHub gives the lines of
     // the new one, and nothing may move while you still read the old.
-    @ObservationIgnored private var known: (head: CommitID, places: [NodeID: CardPlace])?
+    @ObservationIgnored private var known: (head: CommitID, places: [NodeID: FindingPlace?])?
     @ObservationIgnored private var follow: Task<Void, Never>?
     @ObservationIgnored private var followTicks: Task<Void, Never>?
     // The work that runs. A test waits for it.
@@ -65,9 +82,9 @@ package final class ReviewWriting {
         files.onPressed = { [weak self] in self?.comment(on: $0) }
         files.onMoved = { [weak self] in self?.moved() }
         // GitHub, another comparison and the sheet change what's to be shown as well.
-        let changes = Observations { [weak self] in self?.placed() ?? [] }
+        let changes = Observations { [weak self] in self?.placed() }
         follow = Task { [weak self] in
-            for await cards in changes { self?.take(cards) }
+            for await new in changes { new.map { self?.take($0) } }
         }
         let lost = Observations { [weak self] in self?.lostTicks ?? [] }
         followTicks = Task { [weak self] in
@@ -102,15 +119,31 @@ package final class ReviewWriting {
     // You've said something to it or ticked it, and Bifrost keeps what was newest there for that.
     // So it's shown whole from then on, or that would be something you haven't seen.
     package func isAnswering(_ conversation: NodeID) -> Bool {
-        reply(in: conversation) != nil || isTicked(conversation) || isEditing(in: conversation)
+        answers.conversations.contains(conversation)
     }
 
-    // You're changing something you've sent there (SentComments).
-    private func isEditing(in conversation: NodeID) -> Bool {
-        let edited = saved.edits.map(\.comment)
-        guard !edited.isEmpty, let thread = thread(conversation) else { return false }
-        return thread.thread.comments.contains { edited.contains($0.id) }
+    private func answersNow() -> Answers {
+        let (saved, draft) = (saved, draft)
+        var now = Answers()
+        now.ticked = Set(draft.resolves.map(\.conversation))
+        now.edited = Set(saved.edits.map(\.comment))
+        now.conversations = now.ticked.union(draft.replies.map(\.conversation))
+        if !now.edited.isEmpty {
+            for full in facts.talk?.value?.threads ?? []
+            where full.thread.comments.contains(where: { now.edited.contains($0.id) }) {
+                now.conversations.insert(full.thread.id)
+            }
+        }
+        now.locked = Set(
+            sent.compactMap { if case .resolve(let tick) = $0 { tick.conversation } else { nil } })
+        now.hasBox =
+            open.contains(Self.summary)
+            || (draft.comments.map(\.id) + draft.replies.map(\.id)).contains(where: open.contains)
+        return now
     }
+
+    // You've changed a sent comment (SentComments), or a box opened or closed.
+    func changed() { take(placed()) }
 
     // Replies to conversations that GitHub doesn't have any more. While it gives only a part of
     // them, nobody can tell.
@@ -433,6 +466,7 @@ package final class ReviewWriting {
         if isFinished, before[id] == nil { before[id] = text }
         open.insert(id)
         focus = id
+        changed()
         moved()
     }
 
@@ -487,6 +521,7 @@ package final class ReviewWriting {
     func closeSummary() {
         open.remove(Self.summary)
         before[Self.summary] = nil
+        changed()
         tookFocus(Self.summary)
     }
 
@@ -521,6 +556,7 @@ package final class ReviewWriting {
     private func shut(_ id: UUID) {
         open.remove(id)
         before[id] = nil
+        changed()
         moved()
         tookFocus(id)
         leave()
@@ -688,47 +724,48 @@ package final class ReviewWriting {
 
     // MARK: - Where it stands
 
-    private func take(_ new: [CardPlace]) { if new != cards { cards = new } }
+    private struct Placed: Sendable, Equatable {
+        var answers = Answers()
+        var cards: [CardPlace] = []
+        var lines: [FindingPlace] = []
+    }
+
+    private func take(_ new: Placed) {
+        if new.answers != answers { answers = new.answers }
+        if new.cards != cards { cards = new.cards }
+        if new.lines != lines { lines = new.lines }
+    }
 
     // The conversations of a line first, then yours, then why it takes none.
-    private func placed() -> [CardPlace] {
-        guard files.changes == .shown, let comparison = files.comparison else { return [] }
+    private func placed() -> Placed {
+        var all = Placed(answers: answersNow())
+        guard files.changes == .shown, let comparison = files.comparison else { return all }
         let head = comparison.bases.head
-        var all: [CardPlace] = []
+        func add(_ id: WritingCardID, path: String, _ place: FindingPlace?) {
+            let line = place.map { LinePlace(path: $0.path, side: $0.side, line: $0.line) }
+            let under = shown(line, comparison)
+            all.cards.append(CardPlace(id: id.text, path: path, under: under))
+            if let place, under != nil { all.lines.append(place) }
+        }
         if let talk = facts.talk?.value {
             let isSame = talk.headSHA == head
             var places = known?.head == head ? known?.places ?? [:] : [:]
             for full in talk.threads {
                 let thread = full.thread
                 guard !thread.comments.isEmpty else { continue }
-                let before = places[thread.id]
-                // One whose line is gone is in Overview.
-                if full.isOutdated, isSame || before == nil { continue }
-                var card = CardPlace(
-                    id: WritingCardID.conversation(thread.id).text, path: thread.path, under: nil)
-                if isSame {
-                    if let line = thread.line, let side = full.side {
-                        card.under = LinePlace(path: thread.path, side: side, line: line)
-                    }
-                    places[thread.id] = card
-                } else if let before {
-                    card = before
-                }
-                card.under = shown(card.under, comparison)
-                all.append(card)
+                // One whose line is gone is in Feedback.
+                if full.isOutdated, isSame || !places.keys.contains(thread.id) { continue }
+                if isSame { places.updateValue(full.place, forKey: thread.id) }
+                add(.conversation(thread.id), path: thread.path, places[thread.id] ?? nil)
             }
             known = (head, places)
         }
         for note in draft.comments {
             let place = note.anchor.place
-            let line = LinePlace(path: place.path, side: place.side, line: place.line)
-            all.append(
-                CardPlace(
-                    id: WritingCardID.note(note.id).text, path: place.path,
-                    under: isPlaced(note) ? shown(line, comparison) : nil))
+            add(.note(note.id), path: place.path, isPlaced(note) ? place : nil)
         }
         if let place = refused?.place {
-            all.append(
+            all.cards.append(
                 CardPlace(
                     id: WritingCardID.refusal.text, path: place.path,
                     under: LinePlace(path: place.path, side: place.side, line: place.line)))

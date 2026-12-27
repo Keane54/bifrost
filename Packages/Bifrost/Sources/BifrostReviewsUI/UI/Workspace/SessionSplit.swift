@@ -141,7 +141,7 @@ final class SessionPane: NSViewController {
     required init?(coder: NSCoder) { nil }
 
     override func loadView() {
-        let view = FilledView(Look.page)
+        let view = FilledView(SoftLook.page)
         let head = NSHostingView(rootView: SessionHead(page: page))
         let foot = NSHostingView(rootView: SessionFoot(page: page))
         head.sizingOptions = []
@@ -234,7 +234,7 @@ struct SessionHead: View {
         .padding(.leading, 13)
         .padding(.trailing, 7)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Look.band.color)
+        .background(SoftLook.band.color)
         .overlay(alignment: .bottom) { HairLine() }
         .tracking(QueueLook.tracking)
     }
@@ -244,10 +244,10 @@ struct SessionHead: View {
         return HStack(spacing: 8) {
             AgentIcon(icon: icon(state), size: AgentLook.icon)
             Text(AgentText.sessionTitle(isYours: page.row?.isYours == true))
-                .font(QueueLook.font(.name, .semibold)).foregroundStyle(Look.strong.color)
+                .font(QueueLook.font(.name, .semibold)).foregroundStyle(SoftLook.strong.color)
                 .fixedSize()
             Text(page.sessionListens ? AgentText.listening : AgentText.state(state))
-                .font(QueueLook.font(.note)).foregroundStyle(Look.second.color)
+                .font(QueueLook.font(.note)).foregroundStyle(SoftLook.second.color)
                 .fixedSize()
             Spacer(minLength: 4)
             if hasWords {
@@ -300,7 +300,7 @@ struct SessionFoot: View {
             if let line = page.sessionTrouble ?? hint {
                 Text(line).font(QueueLook.font(.note))
                     .foregroundStyle(
-                        (page.sessionTrouble == nil ? Look.second : Look.needsYou).color
+                        (page.sessionTrouble == nil ? SoftLook.second : Look.needsYou).color
                     )
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -355,7 +355,7 @@ private struct UpdateBox: View {
     private var words: some View {
         Text(update.hasFailed ? AgentText.notUpdated : AgentText.notInFindings)
             .font(QueueLook.font(.note))
-            .foregroundStyle((update.hasFailed ? Look.needsYou : Look.text).color)
+            .foregroundStyle((update.hasFailed ? Look.needsYou : SoftLook.text).color)
     }
 
     private var button: some View {

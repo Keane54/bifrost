@@ -1,17 +1,17 @@
-// The new commits since your review: the list in Overview, the arrows in the bar of Files, and one
-// of them by itself (docs/behaviour/review-window.md, "One commit at a time"). Every rule is in
-// CommitSteps.
+// The new commits since your review: what's in their row in Overview, and one of them by itself,
+// with the arrows to the others (docs/behaviour/review-window.md, "The rows" and "One commit at a
+// time"). Every rule is in CommitSteps.
 import BifrostLook
 import BifrostReviews
 import BifrostWindows
 import SwiftUI
 
-// MARK: - The list in Overview
+// MARK: - The row in Overview
 
+// The new commits in their open row, the oldest first. One of them opens again, and has its files.
 struct NewCommitsView: View {
     let commits: NewCommits
     let page: ReviewPage
-    let go: (OverviewPoint.Goal) -> Void
     @State private var showsAll = false
 
     private var rows: [NewCommit] {
@@ -20,65 +20,121 @@ struct NewCommitsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            range.padding(.bottom, 4)
-            ForEach(rows) { commit in
-                HairLine()
-                row(commit)
+            if commits.isReplaced {
+                RowLine(isFirst: true) {
+                    Text(CommitText.replaced).font(OverviewLook.font(.note))
+                        .foregroundStyle(SoftLook.second.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            if rows.count < commits.list.count {
-                HairLine()
-                Button("Show all \(commits.list.count)") { showsAll = true }
-                    .buttonStyle(QuietLink())
-                    .padding(.top, 9)
+            ForEach(rows) { commit in
+                CommitLine(
+                    commit: commit, isFirst: !commits.isReplaced && commit.id == rows.first?.id,
+                    page: page)
+            }
+            RowLine(isFirst: rows.isEmpty && !commits.isReplaced) {
+                if rows.count < commits.list.count {
+                    Button("Show all \(commits.list.count)") { showsAll = true }
+                        .buttonStyle(QuietLink(isUnderlined: true))
+                } else if commits.isReplaced, let size = page.files.newSize {
+                    Text(CommitText.differ(size.files)).foregroundStyle(SoftLook.second.color)
+                }
+                Spacer(minLength: 0)
+                Button(CommitText.button(commits)) { page.go(.sinceReview) }
+                    .buttonStyle(LookButtonStyle(style: QueueLook.style, small: true))
+                    .help(CommitText.range(commits) ?? "")
             }
         }
         .task(id: rows.map(\.id)) { await page.steps.readSizes(rows) }
     }
+}
 
-    private var range: some View {
-        HStack(spacing: 10) {
-            if let range = CommitText.range(commits) { Text(range) }
-            if let size = page.files.newSize {
-                if commits.isReplaced { Text(CommitText.differ(size.files)) }
-                SizeText(added: size.added, removed: size.removed)
+private struct CommitLine: View {
+    let commit: NewCommit
+    let isFirst: Bool
+    let page: ReviewPage
+
+    private var fold: TalkFold { .commit(commit.id) }
+
+    var body: some View {
+        let isOpen = !page.talkFolds.isFolded(fold, usually: true)
+        RowLine(isFirst: isFirst, press: { page.fold(fold) }) {
+            PageRowChevron(isOpen: isOpen)
+            Text(verbatim: commit.title).foregroundStyle(SoftLook.text.color)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: PageRowLook.gap) {
+                if commit.isMerge {
+                    Text("Merge")
+                } else if let size = page.steps.sizes[commit.id] {
+                    Text(size.files == 1 ? "1 file" : "\(size.files) files")
+                }
+                Text(commit.id.short)
+            }
+            .font(OverviewLook.font(.second)).foregroundStyle(SoftLook.second.color).fixedSize()
+        }
+        .lineLimit(1)
+        .help("\(commit.title)\n\(CommitText.about(commit, now: page.now, zone: page.zone))")
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+        if isOpen { CommitFiles(commit: commit, page: page) }
+    }
+}
+
+// They're only read once you open it.
+private struct CommitFiles: View {
+    let commit: NewCommit
+    let page: ReviewPage
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            switch page.steps.changed[commit.id] {
+            case .loading, nil: note("Loading\u{2026}")
+            case .failed(let why):
+                HStack(spacing: 8) {
+                    note("Couldn\u{2019}t load files").help(why ?? "")
+                    Button("Try again") { page.steps.readFiles(of: commit) }
+                        .buttonStyle(QuietLink(isUnderlined: true))
+                }
+            case .files(let files, let all):
+                if files.isEmpty { note("No files") }
+                ForEach(files) { file in
+                    Button {
+                        page.go(.commitFile(commit.id, file.path))
+                    } label: {
+                        HStack(spacing: PageRowLook.gap) {
+                            Text(verbatim: file.path).lineLimit(1).truncationMode(.middle)
+                            Spacer(minLength: 0)
+                            SizeText(added: file.added, removed: file.removed).fixedSize()
+                        }
+                        .frame(height: 24)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(QuietLink(isPlain: true))
+                    .help(file.path)
+                }
+                if files.count < all {
+                    Button("View all \(all)") { page.go(.commit(commit.id)) }
+                        .buttonStyle(QuietLink(isUnderlined: true)).frame(height: 24)
+                }
             }
         }
-        .font(OverviewLook.font(.second)).foregroundStyle(Look.second.color).lineLimit(1)
+        // Under the title of the commit.
+        .padding(.leading, PageRowLook.inside + 12 + PageRowLook.gap)
+        .padding(.trailing, PageRowLook.side)
+        .padding(.bottom, 8)
+        .task(id: commit.id) { page.steps.readFiles(of: commit) }
     }
 
-    private func row(_ commit: NewCommit) -> some View {
-        Button {
-            go(.commit(commit.id))
-        } label: {
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(verbatim: commit.title).font(OverviewLook.font(.name))
-                        .tracking(Look.Role.name.tracking)
-                        .foregroundStyle(Look.text.color).truncationMode(.tail)
-                    Spacer(minLength: 0)
-                    if let size = page.steps.sizes[commit.id] {
-                        SizeText(added: size.added, removed: size.removed)
-                            .font(OverviewLook.font(.second)).fixedSize()
-                    }
-                }
-                Text(verbatim: CommitText.about(commit, now: page.now, zone: page.zone))
-                    .font(OverviewLook.font(.second)).foregroundStyle(Look.second.color)
-            }
-            .lineLimit(1)
-            .padding(.vertical, 5)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect)
-        }
-        .buttonStyle(QuietLink(isPlain: true))
-        .help(commit.title)
+    private func note(_ text: String) -> some View {
+        Text(text).foregroundStyle(SoftLook.second.color).frame(height: 24)
     }
 }
 
 // MARK: - In Files
 
-// One commit back or forward. They're at the same place in both bars, counted from the right, so
-// the next click is where the last one was. One that leads nowhere isn't drawn, and its place
-// stays.
+// One commit back or forward. One that leads nowhere isn't drawn, and its place stays, so the next
+// click is where the last one was.
 struct CommitArrows: View {
     let page: ReviewPage
 
@@ -110,7 +166,7 @@ struct CommitView: View {
                 about(commit)
                 code
             }
-            .background(Look.page.color)
+            .background(SoftLook.page.color)
         }
     }
 
@@ -118,7 +174,7 @@ struct CommitView: View {
         HStack(spacing: 8) {
             if let at = steps.at {
                 Text("\(at + 1) of \(steps.list.count)").monospacedDigit()
-                    .foregroundStyle(Look.second.color).fixedSize()
+                    .foregroundStyle(SoftLook.second.color).fixedSize()
             }
             Text(verbatim: commit.title).font(WritingLook.text(.name, .semibold))
                 .truncationMode(.tail).help(commit.title)
@@ -127,8 +183,8 @@ struct CommitView: View {
             Button("All") { steps.close() }.help("Back to all the changes (Esc)")
                 .accessibilityLabel("Back to all the changes")
             CommitArrows(page: page)
-            LayoutPicker(files: page.files)
-            OnlyCodeButton(page: page)
+            ViewMenu(page: page)
+            PanelButton(page: page)
         }
         .lineLimit(1)
         .writingLook()
@@ -149,7 +205,7 @@ struct CommitView: View {
                 }
             } else {
                 Text(verbatim: CommitText.about(commit, now: page.now, zone: page.zone))
-                    .foregroundStyle(Look.second.color)
+                    .foregroundStyle(SoftLook.second.color)
             }
             Spacer(minLength: 0)
         }
@@ -157,7 +213,7 @@ struct CommitView: View {
         .writingLook()
         .padding(.horizontal, WritingLook.side)
         .padding(.vertical, 8)
-        .background(Look.sideBar.color)
+        .background(SoftLook.sideBar.color)
         .overlay(alignment: .bottom) { HairLine() }
     }
 
@@ -167,7 +223,7 @@ struct CommitView: View {
                 Text("Couldn\u{2019}t load commit").font(WritingLook.text(.heading))
                 if let problem {
                     Text(problem).font(WritingLook.text(.prose))
-                        .foregroundStyle(Look.second.color)
+                        .foregroundStyle(SoftLook.second.color)
                         .multilineTextAlignment(.center).frame(maxWidth: 420)
                 }
                 Button("Try again") { steps.load() }

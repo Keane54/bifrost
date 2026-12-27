@@ -1,5 +1,5 @@
 // A reply or a ticket edit the agent has ready, with everything you can do about it, in the card of
-// the conversation it's for or under the agent's strip (docs/behaviour/review-window.md, "A reply
+// the conversation it's for or under Huginn's card (docs/behaviour/review-window.md, "A reply
 // that's ready" and "A ticket edit").
 import BifrostLook
 import BifrostReviews
@@ -16,25 +16,27 @@ struct HeldPart: View {
             VStack(alignment: .leading, spacing: 6) {
                 head
                 if case .ticket(let edit)? = card.ask {
-                    text(ProposalTexts.ticketPlace(key: edit.key, field: edit.field), Look.text)
+                    text(ProposalTexts.ticketPlace(key: edit.key, field: edit.field), SoftLook.text)
                 }
                 if isStray {
-                    if card.tag != .ticket { text(card.place, Look.second) }
+                    if card.tag != .ticket { text(card.place, SoftLook.second) }
                     // What they want is in what they said, when that's known.
                     if let quote = card.quote {
-                        text("\u{201C}\(quote)\u{201D}", Look.second).lineLimit(3)
+                        text("\u{201C}\(quote)\u{201D}", SoftLook.second).lineLimit(3)
                     } else {
-                        text(card.summary, Look.second)
+                        text(card.summary, SoftLook.second)
                     }
                 }
-                if let line = card.line { text(line, Look.second) }
+                if let line = card.line { text(line, SoftLook.second) }
                 if let left = card.leftOut { text(left, Look.needsYou) }
-                if let note = card.note { text(note, card.isQuiet ? Look.second : Look.needsYou) }
+                if let note = card.note {
+                    text(note, card.isQuiet ? SoftLook.second : Look.needsYou)
+                }
             }
             // Once it's posted it's among what's been said.
             if !isDone { texts }
             if card.phase.isSettled {
-                if let says = HeldText.says(card) { text(says, Look.second) }
+                if let says = HeldText.says(card) { text(says, SoftLook.second) }
             } else if card.isQuiet {
                 UnusedActions(card: card, page: page)
             } else {
@@ -48,12 +50,12 @@ struct HeldPart: View {
         HStack(spacing: 8) {
             icon
             Text(verbatim: HeldText.title(card)).font(OverviewLook.font(.name, .semibold))
-                .foregroundStyle(Look.strong.color)
+                .foregroundStyle(SoftLook.strong.color)
             if card.isEdited {
                 AuthorTag(author: .edited)
             } else {
                 Text(HeldText.written).font(OverviewLook.font(.note))
-                    .foregroundStyle(Look.second.color).fixedSize()
+                    .foregroundStyle(SoftLook.second.color).fixedSize()
             }
             Spacer(minLength: 0)
             CommentLink(card: card)
@@ -80,7 +82,8 @@ struct HeldPart: View {
 
     private func part(_ title: String, @ViewBuilder _ what: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(OverviewLook.font(.note, .semibold)).foregroundStyle(Look.text.color)
+            Text(title).font(OverviewLook.font(.note, .semibold))
+                .foregroundStyle(SoftLook.text.color)
             what()
         }
     }
@@ -117,11 +120,11 @@ struct HeldPart: View {
         if let why = HeldText.says(card) {
             text(why, isOutOfDate || waits ? Look.needsYou : Look.failed)
         }
-        if let reading = card.reading { text(reading, Look.second) }
+        if let reading = card.reading { text(reading, SoftLook.second) }
         if page.links.readsOnly {
-            text(AgentText.isOff, Look.second)
+            text(AgentText.isOff, SoftLook.second)
         } else if !hasBox, card.canApply {
-            text(HeldText.goes(card, asked: questions.asksAgain(card)), Look.second)
+            text(HeldText.goes(card, asked: questions.asksAgain(card)), SoftLook.second)
         }
         HStack(spacing: 8) {
             if hasBox, card.canAskForChanges, !isOutOfDate {
@@ -194,17 +197,17 @@ struct TicketText: View {
         let isLong = short != pieces || Prose.isLong(texts.new, lines: Self.lines)
         let isFolded = isLong && page.talkFolds.isFolded(.ticket(id), usually: true)
         VStack(alignment: .leading, spacing: 7) {
-            if pieces == nil { AgentBoxText(text: HeldText.tooLongToMark, colour: Look.second) }
+            if pieces == nil { AgentBoxText(text: HeldText.tooLongToMark, colour: SoftLook.second) }
             Text(TicketMarks.text(isFolded ? short : pieces, new: texts.new))
                 .font(OverviewLook.font(.note))
                 .lineHeight(.exact(points: Look.Role.note.line))
-                .foregroundStyle(Look.text.color)
+                .foregroundStyle(SoftLook.text.color)
                 .lineLimit(isFolded ? Self.lines : nil)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
                 .padding(.horizontal, 10).padding(.vertical, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Look.field.color)
+                .background(SoftLook.field.color)
             if isLong { ShowAll(part: .ticket(id), isFolded: isFolded, page: page) }
         }
     }

@@ -305,7 +305,7 @@ public struct MenuModel: Sendable, Equatable {
     // there with an agent.
     private static func reviewEntries(explains: Bool) -> [MenuEntry] {
         let groups: [[ReviewCommand]] = [
-            [.overview, .files, .checks],
+            [.overview, .feedback, .files, .checks],
             [.pullRequests, .allPullRequests, .fileList, .notes, .codeOnly],
             [.previousPullRequest, .nextPullRequest, .search, .refresh],
             [.previousFile, .nextFile, .previousStop, .nextStop, .previousChange, .nextChange],

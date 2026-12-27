@@ -7,7 +7,7 @@
 // - A change can be for several comments, and one Apply answers all of those, so they're ticked
 //   together.
 // - Your words in a reply and your notes for the agent go through the flow and are saved there as
-//   you type, so the card in Overview has the same ones. One with something you haven't saved or
+//   you type, so the card in Feedback has the same ones. One with something you haven't saved or
 //   sent stays behind until you have.
 import BifrostFoundation
 import BifrostReviews

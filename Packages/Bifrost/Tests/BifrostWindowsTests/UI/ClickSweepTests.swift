@@ -139,13 +139,14 @@ struct ClickSweepTests {
         chat.window.contentView = NSView()
         window.contentView = chat.canvas
         let clicks = try RealClicks(window)
-        // The reports that each session got, two for a click. An event that a test makes has no
-        // button number, so SwiftTerm reports them all as button 0. They get to the session a
-        // moment after the click, so the counts are compared once, at the end.
+        // The reports that each session got, two for a click, where the left button is 0 and the
+        // right one 2. They get to the session a moment after the click, so the counts are
+        // compared once, at the end.
         var expected = ids.map { _ in 0 }
         func reports(_ id: String) -> Int {
-            String(decoding: chat.input(id), as: UTF8.self)
-                .components(separatedBy: "\u{1b}[<0;").count - 1
+            let input = String(decoding: chat.input(id), as: UTF8.self)
+            return ["0", "2"].map { input.components(separatedBy: "\u{1b}[<\($0);").count - 1 }
+                .reduce(0, +)
         }
         for point in Self.points(every: 47) {
             // A click on a chat brings it to the front, over the panel that covers it.
@@ -159,14 +160,10 @@ struct ClickSweepTests {
                 let place = view.convert(point, from: chat.canvas)
                 guard view.bounds.insetBy(dx: 20, dy: 20).contains(place) else { continue }
                 expected[index] += 4
-                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                    try clicks.send(type, at: point, in: chat.canvas)
-                }
+                try clicks.click(.left, at: point, in: chat.canvas)
                 #expect(window.firstResponder === view, "\(point): the keys")
             }
-            for type in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
-                try clicks.send(type, at: point, in: chat.canvas)
-            }
+            try clicks.click(.right, at: point, in: chat.canvas)
         }
         await waitUntil { zip(ids, expected).allSatisfy { reports($0) >= $1 } }
         // A click that both got, or the wrong one, makes the counts differ.

@@ -65,6 +65,11 @@ private func page(_ list: String, nodes: [JSONValue], next: String?) -> Data {
     ])
 }
 
+// The first answer, which has the first page of each list.
+private func first(_ pages: Data...) throws -> Data {
+    try WritesData.together(pages.map { .success($0) }).get()
+}
+
 // A thread with one comment, whose comments have a next page when more is true.
 private func thread(_ id: String, more: Bool) -> JSONValue {
     [
@@ -86,32 +91,32 @@ private func thread(_ id: String, more: Bool) -> JSONValue {
 @MainActor
 @Suite("the full read of a request round", .testTimeLimit)
 struct RequestQueriesTests {
-    // The read takes the PR fields with the first page of the reviews, then each page of the
-    // threads with the later comments of a long thread, and the PR comments. Each value goes in a
-    // variable.
+    // The first call has the PR fields with the first page of the reviews, the threads and the PR
+    // comments, so most PRs need no other. Then come the later pages of each list and the later
+    // comments of a long thread. Each value goes in a variable.
     @Test func theFullReadReadsEveryPage() async throws {
         let github = AnsweringGitHub(pages: [
-            RequestQueries.contextName: [try FixtureFiles.data("request-context-1")],
-            RequestQueries.threadsName: [
-                try FixtureFiles.data("request-threads-1"),
-                try FixtureFiles.data("request-threads-2"),
+            RequestQueries.contextName: [
+                try first(
+                    FixtureFiles.data("request-context-1"), FixtureFiles.data("request-threads-1"),
+                    FixtureFiles.data("request-comments-1"))
             ],
+            RequestQueries.threadsName: [try FixtureFiles.data("request-threads-2")],
             RequestQueries.threadCommentsName: [try FixtureFiles.data("thread-comments-1")],
-            RequestQueries.commentsName: [try FixtureFiles.data("request-comments-1")],
         ])
         let pr = try ReviewData.pr("owner-a/repo-a#9")
         let full = try await RequestQueries.full(pr, client: GitHubClient(access: github))
         expectEqual(
             github.names(),
             [
-                RequestQueries.contextName, RequestQueries.threadsName, RequestQueries.threadsName,
-                RequestQueries.commentsName, RequestQueries.threadCommentsName,
+                RequestQueries.contextName, RequestQueries.threadsName,
+                RequestQueries.threadCommentsName,
             ])
         expectEqual(github.queries[0].variables["head"], .bool(true))
         expectEqual(github.queries[0].variables["number"], .int(9))
-        expectEqual(github.queries[2].variables["after"], .string("THREADS_1"))
+        expectEqual(github.queries[1].variables["after"], .string("THREADS_1"))
         let long: [String: GraphQLValue] = ["id": .string("PRRT_long1"), "after": .string("LONG_1")]
-        expectEqual(github.queries[4].variables, long)
+        expectEqual(github.queries[2].variables, long)
         #expect(full.key == pr && full.id?.text == "PR_kwDOowner-a9" && full.state == .open)
         #expect(full.author == "user-d" && !full.isCrossRepository && full.defaultBranch == "main")
         expectEqual(full.headSHA.hex, String(repeating: "b", count: 40))
@@ -134,6 +139,9 @@ struct RequestQueriesTests {
             ])
         #expect(full.threads[0].diffHunk.hasPrefix("@@ -10,3 +10,4 @@"))
         #expect(full.threads[0].side == .right && full.threads[0].viewerCanResolve)
+        expectEqual(
+            full.threads[0].place,
+            FindingPlace(path: "src/limit.ts", line: 12, side: .right, startLine: 10))
         // GitHub left it out here, so nobody guesses.
         #expect(full.threads[1].side == nil && !full.threads[1].viewerCanResolve)
         expectEqual(full.threads[0].thread.reviewID?.text, "PRR_user-a1")
@@ -172,22 +180,19 @@ struct RequestQueriesTests {
         }
         let github = AnsweringGitHub(pages: [
             RequestQueries.contextName: [
-                try edit("request-context-1", "reviews") { $0["lastEditedAt"] = edited }
+                try first(
+                    edit("request-context-1", "reviews") { $0["lastEditedAt"] = edited },
+                    edit("request-threads-1", "reviewThreads") { thread in
+                        var comments = thread["comments"] as? [String: Any] ?? [:]
+                        var nodes = comments["nodes"] as? [[String: Any]] ?? []
+                        if !nodes.isEmpty { nodes[0]["lastEditedAt"] = edited }
+                        comments["nodes"] = nodes
+                        thread["comments"] = comments
+                    },
+                    edit("request-comments-1", "comments") { $0["lastEditedAt"] = edited })
             ],
-            RequestQueries.threadsName: [
-                try edit("request-threads-1", "reviewThreads") { thread in
-                    var comments = thread["comments"] as? [String: Any] ?? [:]
-                    var nodes = comments["nodes"] as? [[String: Any]] ?? []
-                    if !nodes.isEmpty { nodes[0]["lastEditedAt"] = edited }
-                    comments["nodes"] = nodes
-                    thread["comments"] = comments
-                },
-                try FixtureFiles.data("request-threads-2"),
-            ],
+            RequestQueries.threadsName: [try FixtureFiles.data("request-threads-2")],
             RequestQueries.threadCommentsName: [try FixtureFiles.data("thread-comments-1")],
-            RequestQueries.commentsName: [
-                try edit("request-comments-1", "comments") { $0["lastEditedAt"] = edited }
-            ],
         ])
         let full = try await RequestQueries.full(
             try ReviewData.pr("owner-a/repo-a#9"), client: GitHubClient(access: github))
@@ -205,40 +210,65 @@ struct RequestQueriesTests {
     }
 
     // A list stops after 10 pages, and a list with more items but no cursor stops too: either
-    // way the read is cut.
+    // way the read is cut. The first page came with the first call.
     @Test func aListOfMoreThanTenPagesIsCut() async throws {
         let context = try FixtureFiles.data("request-context-1")
         let comments = page("comments", nodes: [], next: nil)
+        let threads = page("reviewThreads", nodes: [thread("PRRT_x", more: false)], next: "N")
+        let all = try first(context, threads, comments)
         let endless = AnsweringGitHub { query throws(GitHubError) in
-            switch query.name {
-            case RequestQueries.contextName: return context
-            case RequestQueries.threadsName:
-                return page("reviewThreads", nodes: [thread("PRRT_x", more: false)], next: "N")
-            default: return comments
-            }
+            query.name == RequestQueries.contextName ? all : threads
         }
         let pr = try ReviewData.pr("owner-a/repo-a#9")
         let full = try await RequestQueries.full(pr, client: GitHubClient(access: endless))
-        expectEqual(endless.names().filter { $0 == RequestQueries.threadsName }.count, 10)
+        let more = Array(repeating: RequestQueries.threadsName, count: 9)
+        expectEqual(endless.names(), [RequestQueries.contextName] + more)
         #expect(full.truncated && full.threads.count == 10)
-        let noCursor = AnsweringGitHub { query throws(GitHubError) in
-            switch query.name {
-            case RequestQueries.contextName: return context
-            case RequestQueries.threadsName: return page("reviewThreads", nodes: [], next: nil)
-            default:
-                return ReviewData.json([
-                    "data": [
-                        "repository": [
-                            "pullRequest": [
-                                "comments": ["nodes": [], "pageInfo": ["hasNextPage": true]]
-                            ]
+        let noCursor = try first(
+            context, page("reviewThreads", nodes: [], next: nil),
+            ReviewData.json([
+                "data": [
+                    "repository": [
+                        "pullRequest": [
+                            "comments": ["nodes": [], "pageInfo": ["hasNextPage": true]]
                         ]
                     ]
-                ])
-            }
-        }
-        let cut = try await RequestQueries.full(pr, client: GitHubClient(access: noCursor))
-        #expect(cut.truncated && noCursor.queries.count == 3)
+                ]
+            ]))
+        let github = AnsweringGitHub { _ throws(GitHubError) in noCursor }
+        let cut = try await RequestQueries.full(pr, client: GitHubClient(access: github))
+        #expect(cut.truncated && github.queries.count == 1)
+    }
+
+    // More than a hundred people decided something, and that's still so once the later reviews are
+    // there.
+    @Test func aCutListOfThePRStaysCutWithMoreReviews() async throws {
+        let reviews = page("reviews", nodes: [], next: "R1")
+        let decisions = ReviewData.json([
+            "data": [
+                "repository": [
+                    "pullRequest": [
+                        "latestOpinionatedReviews": [
+                            "nodes": [], "pageInfo": ["hasNextPage": true],
+                        ]
+                    ]
+                ]
+            ]
+        ])
+        let github = AnsweringGitHub(pages: [
+            RequestQueries.contextName: [
+                try first(
+                    FixtureFiles.data("request-context-1"), reviews, decisions,
+                    page("reviewThreads", nodes: [], next: nil),
+                    page("comments", nodes: [], next: nil)),
+                page("reviews", nodes: [], next: nil),
+            ]
+        ])
+        let full = try await RequestQueries.full(
+            try ReviewData.pr("owner-a/repo-a#9"), client: GitHubClient(access: github))
+        #expect(full.truncated && github.queries.count == 2)
+        expectEqual(github.queries[1].variables["head"], .bool(false))
+        expectEqual(github.queries[1].variables["after"], .string("R1"))
     }
 
     // A list that's missing, or has an entry or its page info missing, isn't a short list. Taken
@@ -277,10 +307,12 @@ struct RequestQueriesTests {
     // The long threads share what is left of 200 calls after the main lists, so a busy PR costs
     // at most 200 calls, and the read is cut.
     @Test func oneReadMakesAtMost200Calls() async throws {
-        let context = try FixtureFiles.data("request-context-1")
-        let threads = page(
-            "reviewThreads", nodes: (0..<50).map { thread("PRRT_\($0)", more: true) }, next: nil)
-        let comments = page("comments", nodes: [], next: nil)
+        let all = try first(
+            FixtureFiles.data("request-context-1"),
+            page(
+                "reviewThreads", nodes: (0..<50).map { thread("PRRT_\($0)", more: true) },
+                next: nil),
+            page("comments", nodes: [], next: nil))
         let more = ReviewData.json([
             "data": [
                 "node": [
@@ -291,12 +323,7 @@ struct RequestQueriesTests {
             ]
         ])
         let github = AnsweringGitHub { query throws(GitHubError) in
-            switch query.name {
-            case RequestQueries.contextName: context
-            case RequestQueries.threadsName: threads
-            case RequestQueries.commentsName: comments
-            default: more
-            }
+            query.name == RequestQueries.contextName ? all : more
         }
         let full = try await RequestQueries.full(
             try ReviewData.pr("owner-a/repo-a#9"), client: GitHubClient(access: github))

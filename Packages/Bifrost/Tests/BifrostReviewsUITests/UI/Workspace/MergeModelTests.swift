@@ -23,8 +23,8 @@ struct MergeModelTests {
     @Test func theSheetSaysWhatGitHubSaid() async throws {
         let f = try await MergeFixture()
         defer { f.review.window.close() }
-        #expect(f.point?.name == "Ready to merge" && f.point?.text == "Approved by reviewer-b")
-        #expect(f.point?.button == "Merge\u{2026}" && f.point?.goal == .mergePR)
+        #expect(f.row?.name == "Ready to merge" && f.row?.summary == "Approved by reviewer-b")
+        #expect(f.page.mergeWay == .here(nil))
         f.note = "2 of 5 checks."
         f.github.onRead = { [weak review = f.review] _ in
             #expect(review?.merge?.canAct != true)
@@ -291,7 +291,7 @@ struct MergeModelTests {
         f.github.onWrite = { [weak github = f.github] _ in
             github?.onWrite = nil
             #expect(!model.canAct && model.isRunning)
-            #expect(f.point?.text?.hasSuffix("Merging\u{2026}") == true)
+            #expect(f.row?.name == "Merging" && f.row?.summary == "Into main")
             await model.act(.merge, click: UserClick())
         }
         async let one: Void = model.act(.merge, click: UserClick())
@@ -305,15 +305,15 @@ struct MergeModelTests {
                     method: .merge, click: UserClick())
             ])
         #expect(f.review.sheet == nil && f.review.merge == nil)
-        expectEqual(f.point?.name, "Merged")
-        #expect(f.point?.text == "Into main" && f.point?.goal == .next && f.page.needs.isEmpty)
+        #expect(f.row?.name == "Merged" && f.row?.summary == "Into main" && f.page.needs.isEmpty)
+        expectEqual(f.row?.lines.map(\.goal), [.next])
         #expect(f.page.mergeWay == nil && f.page.queue.rows.map(\.id) == [f.next])
         #expect(f.page.neighbour(1) == f.next)
         // The poll has caught up, and nothing about it changes here.
         f.workspace.source.list.queue = try MergeFixture.queue([2])
         f.workspace.head.read.state = .merged
         await f.poll()
-        #expect(f.point?.name == "Merged" && f.page.pr == f.pr)
+        #expect(f.row?.name == "Merged" && f.page.pr == f.pr)
         f.page.mergePR(f.pr)
         #expect(f.writes.count == 1)
     }
@@ -343,16 +343,16 @@ struct MergeModelTests {
         expectEqual(model.status, "GitHub refused the request: \(said)")
         #expect(f.review.sheet != nil && f.writes.count == 1 && model.canAct)
         await f.poll()
-        #expect(f.writes.count == 1 && f.point?.name == "Ready to merge")
-        #expect(f.point?.text?.contains(said) == true)
+        #expect(f.writes.count == 1 && f.row?.name == "Not merged")
+        #expect(f.row?.summary.contains(said) == true)
         // It isn't about a newer commit.
         let offer = f.offer
         f.offer?.head = try MergeFixture.commit("c")
-        #expect(f.point?.text == "Approved by reviewer-b")
+        #expect(f.row?.summary == "Approved by reviewer-b")
         f.offer = offer
         f.github.answers["mergePullRequest"] = .success(MergeFixture.took)
         await model.act(.merge, click: UserClick())
-        #expect(f.writes.count == 2 && f.point?.name == "Merged")
+        #expect(f.writes.count == 2 && f.row?.name == "Merged")
     }
 
     // No answer may mean that it's merged. It's never sent again by itself, the button only looks,
@@ -366,7 +366,7 @@ struct MergeModelTests {
         expectEqual(f.review.merge?.status, "Merge not confirmed.")
         #expect(f.review.merge?.facts == nil && f.review.merge?.action == .checkAgain)
         f.review.endSheet()
-        #expect(f.point?.text?.hasSuffix("Merge not confirmed") == true)
+        #expect(f.row?.name == "Merge not confirmed")
 
         let model = try await f.open()
         #expect(model.action == .checkAgain && model.canAct)
@@ -387,7 +387,7 @@ struct MergeModelTests {
         await f.poll()
         expectEqual(f.writes.count, 1)
         expectEqual(f.review.sheet == nil, merges)
-        expectEqual(f.point?.name, merges ? "Merged" : "Ready to merge")
+        expectEqual(f.row?.name, merges ? "Merged" : "Still not merged")
         guard !merges else { return }
         let last = try #require(f.review.merge)
         #expect(last.status == "Still not merged. You can try again." && last.canAct)
@@ -484,7 +484,9 @@ struct MergeModelTests {
         await model.act(.merge, click: UserClick())
         #expect(f.writes.count == 1 && f.page.pr == f.next)
         expectEqual(f.page.queue.rows.map(\.id), [f.next])
-        #expect(f.point?.name == "Ready to merge")
+        _ = try await f.page.facts.headRead?.value
+        await f.page.facts.talkRead?.value
+        #expect(f.row?.name == "Ready to merge")
     }
 
     // One that fails after the sheet is closed has Overview to say so, until you've been back.
@@ -514,11 +516,11 @@ struct MergeModelTests {
         f.offer = nil
         f.workspace.source.list.queue = try Workspace.queue([1, 2])
         #expect(f.page.mergeWay == nil)
-        #expect(f.point?.name == "Not merged" && f.point?.text == MergeTexts.notReady)
+        #expect(f.row?.name == "Not merged" && f.row?.summary == MergeTexts.notReady)
         // It's been seen once you go to another one.
         f.page.open(f.next)
         f.page.open(f.pr)
-        #expect(f.point?.name != "Not merged" && f.flow.results.isEmpty)
+        #expect(f.row?.name != "Not merged" && f.flow.results.isEmpty)
     }
 
     // MARK: - Where it isn't done here
@@ -543,9 +545,9 @@ struct MergeModelTests {
         // The page has read it too, so there's no Merge any more.
         f.workspace.head.hasQueue = hasQueue
         await f.poll()
-        #expect(f.point?.button == "Open on GitHub" && f.point?.goal == .github)
         let words = hasQueue == true ? "main has a merge queue" : "Merge queue status unavailable"
-        expectEqual(f.point?.text, "Approved by reviewer-b \u{00b7} \(words)")
+        let summary = try #require(f.row?.summary.lowercased())
+        #expect(f.row?.name == "Ready to merge" && summary.hasSuffix(", \(words.lowercased())"))
         #expect(f.page.mergeWay == .onGitHub(words) && !f.page.canMerge(f.pr))
         #expect(f.writes.isEmpty)
     }
@@ -557,7 +559,7 @@ struct MergeModelTests {
         let notWatching: @MainActor () -> MergeFlow? = { nil }
         for merger in [nil, notWatching] {
             f.workspace.links.merger = merger
-            #expect(f.page.mergeWay == .onGitHub(nil) && f.point?.goal == .github)
+            #expect(f.page.mergeWay == .onGitHub(nil) && f.row?.name == "Ready to merge")
             #expect(!f.page.canMerge(f.pr))
             f.page.mergePR(f.pr)
             #expect(f.review.sheet == nil && f.review.merge == nil)
@@ -570,13 +572,12 @@ struct MergeModelTests {
     @Test func theBarHasItAfterWhatYouHaveWritten() async throws {
         let f = try await MergeFixture()
         defer { f.review.window.close() }
-        #expect(MergeBarButton.width(f.page) > 0 && SubmitButton.width(f.page) == 0)
+        expectEqual(f.page.mainAction?.press, .go(.mergePR))
         f.workspace.review.draft.summary = "Ready"
-        let hasWritten = SubmitButton.words(f.page) != nil
-        #expect(hasWritten && MergeBarButton.width(f.page) == 0)
+        expectEqual(f.page.mainAction?.press, .go(.submit))
         f.workspace.review = SavedReview()
         f.page.open(try Workspace.key(3))
-        #expect(MergeBarButton.width(f.page) == 0)
+        #expect(f.page.mainAction?.press != .go(.mergePR))
     }
 
     // The row's menu opens the pull request with the sheet over it. It's only there when it can.
@@ -589,15 +590,15 @@ struct MergeModelTests {
                 f.review.listTable.rows.first { $0.id == PRListController.id(pr) })
             return try #require(row.menu?())
         }
-        let item = try #require(try menu(f.pr).items.first { $0.title == "Merge\u{2026}" })
-        #expect(try menu(f.next).items.allSatisfy { $0.title != "Merge\u{2026}" })
+        let item = try #require(try menu(f.pr).items.first { $0.title == "Merge" })
+        #expect(try menu(f.next).items.allSatisfy { $0.title != "Merge" })
         _ = item.target?.perform(item.action)
         await f.review.mergeRead?.value
         #expect(f.page.pr == f.pr && f.review.merge?.pr == f.pr && f.writes.isEmpty)
         #expect(f.review.merge?.canAct == true)
         // Also not on one that isn't open, when its row offers no merge.
         f.review.endSheet()
-        #expect(try menu(f.next).items.allSatisfy { $0.title != "Merge\u{2026}" })
+        #expect(try menu(f.next).items.allSatisfy { $0.title != "Merge" })
     }
 
     // Merge… of the Reviews panel brings the window up with the same sheet, so only what the rules

@@ -78,7 +78,7 @@ struct SelectionMenu: View {
         }
         .padding(.vertical, 4)
         .frame(width: 216)
-        .background(Look.band.color)
+        .background(SoftLook.band.color)
         .border(Look.controlEdge.color)
     }
 
@@ -88,12 +88,12 @@ struct SelectionMenu: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: action.symbol).font(.system(size: 12)).frame(width: 14)
-                    .foregroundStyle((action.isAgents ? Look.agent : Look.text).color)
+                    .foregroundStyle((action.isAgents ? Look.agent : SoftLook.text).color)
                     .accessibilityHidden(true)
                 Text(action.name)
                 Spacer(minLength: 0)
                 Text(action.keyText).font(WritingLook.text(.second))
-                    .foregroundStyle(Look.faint.color).accessibilityHidden(true)
+                    .foregroundStyle(SoftLook.faint.color).accessibilityHidden(true)
             }
         }
         .buttonStyle(RowStyle())
@@ -112,7 +112,7 @@ struct SelectionMenu: View {
                 let isLit = isPointed || configuration.isPressed
                 configuration.label
                     .font(WritingLook.name)
-                    .foregroundStyle((isLit ? Look.strong : Look.text).color)
+                    .foregroundStyle((isLit ? SoftLook.strong : SoftLook.text).color)
                     .padding(.horizontal, 12).frame(height: 28)
                     .background(isLit ? Look.accent.opacity(0.18).color : .clear)
                     .contentShape(.rect)

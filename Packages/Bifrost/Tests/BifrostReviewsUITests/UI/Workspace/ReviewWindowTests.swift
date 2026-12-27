@@ -71,7 +71,7 @@ struct ReviewWindowTests {
         }
         let review = workspace.window()
         defer { review.window.close() }
-        try review.press("2")
+        try review.press("3")
         try review.press("1")
         await review.settle { review.split.content.section == .overview }
         gate.send()
@@ -81,7 +81,7 @@ struct ReviewWindowTests {
             await Task.yield()
         }
         #expect(workspace.page.files.changes == .shown && workspace.page.comparisonShown == nil)
-        try review.press("2")
+        try review.press("3")
         await review.settle { workspace.page.comparisonShown != nil }
     }
 
@@ -94,28 +94,38 @@ struct ReviewWindowTests {
         expectEqual(workspace.page.pr?.number, 1)
         try review.press("]")
         expectEqual(workspace.page.pr?.number, 2)
-        try review.press("2")
+        try review.press("3")
         expectEqual(workspace.page.section, .files)
         try review.press("f")
         #expect(review.split.content.files.listItem.isCollapsed)
-        try review.press("3")
+        try review.press("4")
         expectEqual(workspace.page.section, .checks)
         try review.press("1")
         expectEqual(workspace.page.section, .overview)
         try review.press("q")
         #expect(review.split.listItem.isCollapsed)
+        // Only Files has the panel at the right, and what you chose there comes back with it.
         try review.press("p")
-        #expect(!review.split.notesItem.isCollapsed)
+        #expect(review.split.notesItem.isCollapsed && !review.menuState.can(.notes))
+        for key in ["3", "p"] { try review.press(key) }
+        #expect(!review.split.notesItem.isCollapsed && workspace.page.showsPanel)
         // Holding a panel's key down doesn't make it flicker.
         try review.press("p", isRepeat: true)
         #expect(!review.split.notesItem.isCollapsed)
+        for key in ["2", "4", "1"] {
+            try review.press(key)
+            #expect(review.split.notesItem.isCollapsed, "\(key)")
+        }
+        try review.press("3")
+        #expect(!review.split.notesItem.isCollapsed)
+        try review.press("1")
         // It brings the list back, as there's nothing to type in otherwise.
         try review.press("/")
         #expect(!review.split.listItem.isCollapsed)
         #expect(review.split.list.search.field.currentEditor() != nil)
         // Now they're only text.
         try review.press("q")
-        try review.press("2")
+        try review.press("3")
         #expect(!review.split.listItem.isCollapsed && workspace.page.section == .overview)
     }
 
@@ -203,22 +213,22 @@ struct ReviewWindowTests {
         func isInCode() -> Bool {
             review.code != nil && review.window.firstResponder === review.code?.code
         }
-        try review.press("2")
+        try review.press("3")
         await review.settle(isInCode)
         try review.press("1")
         await review.settle { review.window.firstResponder === review.window }
-        try review.press("2")
+        try review.press("3")
         await review.settle(isInCode)
         let first = review.code
         // The next one starts at Overview.
         try review.press("]")
         await review.settle { review.window.firstResponder === review.window }
-        try review.press("2")
+        try review.press("3")
         await review.settle { review.code !== first && isInCode() }
         // A focus in a list stays there.
         #expect(review.window.makeFirstResponder(review.listTable.table))
         try review.press("1")
-        try review.press("2")
+        try review.press("3")
         await review.settle { review.split.content.section == .files }
         #expect(review.window.firstResponder === review.listTable.table)
     }
@@ -280,8 +290,10 @@ struct ReviewWindowTests {
         expectEqual(open(), [true, false, true])
         // Another view has no code to be alone with, and another pull request starts at one.
         for away in ["1", "]"] {
-            for key in ["2", ".", away] { try review.press(key) }
-            #expect(open() == [true, false, true] && !split.isCodeOnly, "\(away)")
+            for key in ["3", ".", away] { try review.press(key) }
+            #expect(open() == [true, false, false] && !split.isCodeOnly, "\(away)")
+            try review.press("3")
+            expectEqual(open(), [true, false, true])
         }
     }
 
@@ -342,7 +354,7 @@ struct ReviewWindowTests {
         for key in ["q", "f"] { try review.press(key) }
         #expect(areClosed())
         // Another file, layout, view and pull request, reading and the table.
-        let around = ["1", "2", "3", "2", "]", "[", "2", "0", "Escape"]
+        let around = ["1", "3", "2", "4", "3", "]", "[", "3", "0", "Escape"]
         for key in ["j", "k", "u", "u", ".", "."] + around {
             try review.press(key)
             #expect(areClosed(), "after \(key)")
@@ -385,9 +397,9 @@ struct ReviewWindowTests {
             review.window.layoutIfNeeded()
             return [split.list.view, files.list.view].map { Double($0.frame.width) }
         }
-        expectEqual(widths(), [356, 248])
+        expectEqual(widths(), [320, 248])
         review.window.setContentSize(NSSize(width: 1800, height: 1100))
-        expectEqual(widths(), [384, 272])
+        expectEqual(widths(), [352, 272])
         split.splitView.setPosition(300, ofDividerAt: 0)
         expectEqual(widths(), [300, 272])
         review.window.setContentSize(NSSize(width: 1280, height: 800))
@@ -484,13 +496,15 @@ struct ReviewWindowTests {
         #expect(!review.menuState.can(.nextFile))
         page.open(try Workspace.key(1))
         await page.facts.talkRead?.value
+        #expect(!review.menuState.can(.nextFile))
+        try review.press("2")
         #expect(review.menuState.can(.nextFile) && !review.menuState.can(.nextChange))
         expectEqual(review.menuState.title(.nextFile), "Next Conversation")
         try review.press("j")
         try review.press("j")
         expectEqual(page.talkFolds.current?.text, "T1")
         try review.press("k")
-        #expect(page.talkFolds.current?.text == "T2" && page.section == .overview)
+        #expect(page.talkFolds.current?.text == "T2" && page.section == .feedback)
         await review.openFiles(try Workspace.key(1))
         try review.press("j")
         expectEqual(page.files.current, "Sources/File1.swift")
@@ -810,19 +824,20 @@ struct ReviewWindowTests {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
         let workspace = try Workspace()
-        let review = workspace.window()
-        defer { review.window.close() }
-        let store = try await submits(workspace, FakeGitHub(), in: folder)
-        workspace.source.list.account = "viewer-a"
         let gate = TestSignal()
         let compare = workspace.links.compare
+        // Overview asks for it as well, as soon as it opens.
         workspace.links.compare = { now, scope in
             _ = await gate.value(within: testWaitLimit)
             return try await compare(now, scope)
         }
+        let review = workspace.window()
+        defer { review.window.close() }
+        let store = try await submits(workspace, FakeGitHub(), in: folder)
+        workspace.source.list.account = "viewer-a"
         review.run(.submit)
-        await review.settle { workspace.page.files.isLoading }
-        expectEqual(workspace.page.section, .files)
+        await review.settle { workspace.page.section == .files }
+        #expect(workspace.page.files.isLoading)
         // Another load takes the place of the one it waited for.
         workspace.page.files.load()
         if goesOn { review.run(.overview) }
@@ -858,7 +873,7 @@ struct ReviewWindowTests {
         workspace.page.writing.type(id, "Use a set.")
         workspace.page.writing.finish(id)
         await review.settle {
-            workspace.page.writing.submitTitle == "Submit review\u{2026} \u{00b7} 1 not sent"
+            workspace.page.writing.submitTitle == "Submit review \u{00b7} 1 not sent"
         }
         workspace.page.writing.edit(ReviewWriting.summary)
         review.run(.submit)

@@ -97,6 +97,26 @@ struct NextStopTests {
         #expect(workspace.review.viewed.isEmpty && workspace.review.draft.resolves.isEmpty)
     }
 
+    // One you'd folded is open once you get there, and one you're answering doesn't fold.
+    @Test func itOpensTheConversationItGoesTo() async throws {
+        let id = try #require(NodeID("T1"))
+        workspace.talk.threads = [try thread("T1", 1, 30)]
+        let review = workspace.window()
+        defer { review.window.close() }
+        try await start(review, inCode: 1)
+        for go in [
+            { _ = try await self.press(review) }, { _ = self.page.showInCode(id) },
+        ] as [() async throws -> Void] {
+            page.talkFolds.fold(.inCode(id), true)
+            try await go()
+            #expect(!page.talkFolds.isFolded(.inCode(id)))
+        }
+        page.talkFolds.fold(.inCode(id), true)
+        await review.settle { page.files.reading.currentLine != nil }
+        try review.press("r")
+        await review.settle { review.window.firstResponder is WritingTextView }
+    }
+
     @Test func itPassesWhatYouHaveDealtWith() async throws {
         let ids = try ["T1", "T2"].map { try #require(NodeID($0)) }
         workspace.talk.threads = [try thread("T1", 0, 10), try thread("T2", 1, 20)]
@@ -128,7 +148,7 @@ struct NextStopTests {
     }
 
     // The ones without a line come after the code, and then it starts with the code again.
-    @Test func whatTheCodeDoesNotHaveIsInOverview() async throws {
+    @Test func whatTheCodeDoesNotHaveIsInFeedback() async throws {
         workspace.talk.threads = [
             try thread("T1", 0, nil), try thread("T2", 1, 20), try thread("T3", 2, nil),
         ]
@@ -137,14 +157,14 @@ struct NextStopTests {
         defer { review.window.close() }
         try await start(review, inCode: 1)
         for there in [
-            "conversation:T2, files", "conversation:T3, overview", "conversation:T1, overview",
-            "finding:F0, overview", "conversation:T2, files",
+            "conversation:T2, files", "conversation:T3, feedback", "conversation:T1, feedback",
+            "finding:F0, feedback", "conversation:T2, files",
         ] {
             expectEqual(try await press(review), there)
         }
     }
 
-    @Test func aFileThatIsNotInTheListIsInOverview() async throws {
+    @Test func aFileThatIsNotInTheListIsInFeedback() async throws {
         workspace.reviewed = [try Workspace.key(1)]
         workspace.links.compare = { now, scope in
             Workspace.comparison(now, scope, files: scope == .sinceReview ? 2 : 3)
@@ -156,8 +176,8 @@ struct NextStopTests {
         defer { review.window.close() }
         try await start(review, inCode: 0)
         #expect(page.files.isSince)
-        expectEqual(try await press(review), "conversation:T1, overview")
-        expectEqual(try await press(review), "finding:F0, overview")
+        expectEqual(try await press(review), "conversation:T1, feedback")
+        expectEqual(try await press(review), "finding:F0, feedback")
         // View on it would lead nowhere, and it has to be in the list there.
         #expect(!page.isInCode(finding: "F0"))
         page.section = .files
@@ -174,11 +194,7 @@ struct NextStopTests {
         expectEqual(page.walk.stops.map { $0.line != nil }, [true, false])
     }
 
-    // MARK: - The count in the bar
-
-    private func bar(_ width: Double) -> NSWindow {
-        hosted(FilesBar(page: page), NSSize(width: width, height: 40))
-    }
+    // MARK: - The count in the menu
 
     @Test func theCountIsWhatIsLeftAndAClickGoesThere() async throws {
         workspace.talk.threads = [try thread("T1", 0, 10), try thread("T2", 1, nil)]
@@ -186,40 +202,19 @@ struct NextStopTests {
         let review = workspace.window()
         defer { review.window.close() }
         try await start(review, inCode: 2)
-        let bar = bar(900)
-        defer { bar.close() }
-        let host = try #require(bar.contentView)
-        let label = "Next conversation or finding"
-        func says(_ text: String) async {
-            await waitUntil {
-                let value: Any? = host.element(label)?.accessibilityValue?() ?? nil
-                return value as? String == text
-            }
+        func next() -> NSMenuItem? {
+            FilesMenu.comparison(page).items.first { $0.title.hasPrefix("Next conversation") }
         }
-        await says("3 open")
+        #expect(next()?.title.hasSuffix("(3)") == true)
         page.writing.resolve(try #require(NodeID("T1")), true)
-        await says("2 open")
-        expectEqual(host.element(label)?.accessibilityPerformPress?(), true)
+        #expect(next()?.title.hasSuffix("(2)") == true)
+        let item = try #require(next())
+        #expect(NSApp.sendAction(try #require(item.action), to: item.target, from: item))
         await waitUntil { page.lastStop?.stop.card == .finding("F0") }
         expectEqual(page.section, .files)
         page.findings.dismiss("F0")
         page.writing.resolve(try #require(NodeID("T2")), true)
-        await waitUntil { host.element(label) == nil }
-    }
-
-    // "remaining" is the first thing that goes.
-    @Test func whatIsLeftToViewIsShortWithoutRoom() async throws {
-        workspace.talk.threads = [try thread("T1", 0, 10)]
-        let review = workspace.window()
-        defer { review.window.close() }
-        try await start(review, inCode: 1)
-        for (width, text) in [(900.0, "3 files remaining"), (400, "3 files")] {
-            let bar = bar(width)
-            defer { bar.close() }
-            let host = try #require(bar.contentView)
-            await waitUntil { host.element(text) != nil }
-            #expect(host.element("Next conversation or finding") != nil)
-        }
+        await waitUntil { next() == nil }
     }
 
     // MARK: - All pull requests

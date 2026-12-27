@@ -1,4 +1,4 @@
-// Every pull request over the whole window, in the groups of the queue: what you see with nothing
+// Every pull request over the whole window, in the groups of the list: what you see with nothing
 // open, or when you press 0 (docs/behaviour/review-window.md, "All pull requests").
 import AppKit
 import BifrostLook
@@ -8,7 +8,7 @@ import SwiftUI
 @MainActor
 final class AllPullRequests: NSViewController {
     let page: ReviewPage
-    let list = RowTable(hasLines: true)
+    let list = RowTable(look: RowLook(line: Look.rowLine))
     private var follow: Task<Void, Never>?
     private var width: CGFloat = 0
     private var height: CGFloat = 0
@@ -45,7 +45,7 @@ final class AllPullRequests: NSViewController {
         list.onPointed = { [weak self] in self?.page.pointer(isOn: $0) }
         let repos = NSHostingView(rootView: RepoChips(page: page))
         repos.sizingOptions = []
-        let view = FilledView(Look.page)
+        let view = FilledView(SoftLook.page)
         for part in [repos, list] as [NSView] {
             part.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(part)
@@ -75,7 +75,7 @@ final class AllPullRequests: NSViewController {
         }
         here = page.pr
         refresh()
-        if let here { list.scroll(to: PRListController.id(here), atTop: false) }
+        if let here { list.scroll(to: PRListController.id(here)) }
         view.window?.makeFirstResponder(list.table)
         let changes = Observations { [page] in page.listSeen }
         follow = Task { [weak self] in
@@ -135,7 +135,7 @@ private struct RepoChips: View {
         Button(action: run) {
             HStack(spacing: 6) {
                 Text(title)
-                Text("\(count)").foregroundStyle(Look.second.color)
+                Text("\(count)").foregroundStyle(SoftLook.second.color)
             }
             .lineLimit(1)
             .fixedSize()

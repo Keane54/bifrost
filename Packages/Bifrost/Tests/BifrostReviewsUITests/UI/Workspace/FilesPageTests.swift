@@ -462,7 +462,7 @@ struct FilesPageTests {
         #expect(files.news == nil)
     }
 
-    @Test func onlyTheLastFewAreKeptAndNoneForAnotherReview() async throws {
+    @Test func allOfTheListAreKeptAndNoneForAnotherReview() async throws {
         let workspace = try Workspace(rows: 7)
         let files = try await loaded(workspace)
         workspace.review.unreadReview = Workspace.now
@@ -472,14 +472,73 @@ struct FilesPageTests {
         }
         // The first one was compared again after your review.
         expectEqual(workspace.asked.count, 7)
-        for number in [3, 1] {
+        for number in [3, 1, 2] {
             openFiles(try Workspace.key(number), in: workspace)
             await files.loading?.value
         }
         expectEqual(workspace.asked.count, 7)
-        openFiles(try Workspace.key(2), in: workspace)
+        // One that has left the list is gone from here too.
+        workspace.source.list.queue = try Workspace.queue([1, 2, 4, 5, 6, 7])
+        await workspace.poll()
+        openFiles(try Workspace.key(3), in: workspace)
         await files.loading?.value
         expectEqual(workspace.asked.count, 8)
+    }
+
+    // The target went on while you were away, which can change what the pull request does. The one
+    // before stays up until the new one's there.
+    @Test func aTargetThatWentOnIsComparedAgain() async throws {
+        let workspace = try Workspace()
+        workspace.head.tip = try Workspace.facts(try Workspace.key(1)).tip
+        let files = try await loaded(workspace)
+        openFiles(try Workspace.key(2), in: workspace)
+        await files.loading?.value
+        await workspace.poll()
+        let tip = try #require(CommitID(String(repeating: "c", count: 40)))
+        workspace.head.tip = tip
+        workspace.links.now = { pr, head in
+            PRNow(key: pr, head: head.read.head, target: "main", tip: tip)
+        }
+        openFiles(try Workspace.key(1), in: workspace)
+        await waitUntil { files.changes == .shown }
+        await files.loading?.value
+        #expect(files.comparison?.bases.tip == tip && workspace.asked.count == 3)
+    }
+
+    // MARK: - The number
+
+    // GitHub's own stands there until the comparison is here, unless some of it may be done.
+    @Test func theNumberIsThereBeforeTheComparison() async throws {
+        let workspace = try Workspace()
+        let (one, two, three) = (
+            try Workspace.key(1), try Workspace.key(2), try Workspace.key(3)
+        )
+        workspace.source.list.queue = PRQueue(
+            try (1...3).map {
+                var row = try Workspace.row($0)
+                row.size = .init(added: 5, removed: 5, files: 4)
+                return row
+            })
+        workspace.head.files = 9
+        workspace.reviewed = [two]
+        workspace.source.reviews[three] = SavedReview()
+        workspace.source.reviews[three]?.viewed[path(0)] =
+            Workspace.comparison(try Workspace.facts(three), files: 1).files[0].mark
+        let page = workspace.page
+        page.open(one)
+        #expect(page.files.changes == .none && page.count(.files) == 4)
+        page.files.loadOnce()
+        await page.files.loading?.value
+        expectEqual(page.count(.files), 3)
+        for pr in [two, three] {
+            page.open(pr)
+            #expect(page.count(.files) == nil)
+        }
+        // One you've followed a link to isn't in the list.
+        workspace.source.list.queue = try Workspace.queue(1...3)
+        page.open(one)
+        _ = try await page.facts.headRead?.value
+        expectEqual(page.count(.files), 9)
     }
 
     @Test func aPushThatDropsYourFileTakesYouToTheNext() async throws {
@@ -511,11 +570,11 @@ struct FilesPageTests {
         }
         let both = [
             FilesText.Left(
-                scope: .sinceReview, text: "1 file remaining", brief: "1 file",
+                scope: .sinceReview, text: "1 file remaining", brief: "1 left",
                 whole: "1 file remaining since your review",
                 full: "1 file remaining since your review", isDone: false),
             FilesText.Left(
-                scope: .all, text: "3 files remaining", brief: "3 files",
+                scope: .all, text: "3 files remaining", brief: "3 left",
                 whole: "3 files remaining in all changes",
                 full: "3 files remaining in all changes", isDone: false),
         ]
@@ -529,10 +588,9 @@ struct FilesPageTests {
         expectEqual(files.newCommits?.count, 2)
         files.markAndGoOn()
         expectEqual(files.leftLines.map(\.text), ["All files viewed", "2 of 3 files remaining"])
-        expectEqual(files.leftLines.map(\.brief), ["All viewed", "2 of 3 files"])
+        expectEqual(files.leftLines.map(\.brief), ["All viewed", "2 of 3 left"])
         expectEqual(files.leftNow?.whole, "2 of 3 files remaining in all changes")
         expectEqual(files.leftNow?.full, "2 files remaining in all changes")
-        #expect(abs(files.shareViewed - 1.0 / 3) < 0.001)
         // What came before your newest review isn't what's new since that one.
         workspace.review.unreadReview = Workspace.now
         expectEqual(files.left, FilesLeft(all: .init(files: 2, total: 3)))
@@ -553,9 +611,9 @@ struct FilesPageTests {
         workspace.page.open(try Workspace.key(1))
         let files = workspace.page.files
         #expect(files.left == nil)
-        files.loadSoon()
-        await workspace.stay()
-        await files.counting?.value
+        // The repository is here, so there's nothing to wait for.
+        files.loadOnce()
+        #expect(files.isLoading)
         await files.loading?.value
         expectEqual(files.left, FilesLeft(all: .init(files: 3, total: 3)))
         #expect(files.comparisonShown == nil)

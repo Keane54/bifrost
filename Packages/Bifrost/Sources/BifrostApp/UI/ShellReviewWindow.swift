@@ -155,6 +155,12 @@ extension Shell {
         links.cancelCopy = { [weak services] in
             services?.reviews?.repos?.clones.cancelClone($0.repo)
         }
+        links.canCopyAhead = { [weak services] in
+            services?.reviews?.repos?.clones.canCloneAhead($0.repo) ?? false
+        }
+        links.copyAhead = { [weak services] in
+            try await services?.reviews?.repos?.clones.cloneAhead($0.repo)
+        }
         links.now = { try await reader().now($0, $1) }
         links.compare = { try await reader().compare($0, $1) }
         links.compareCommit = { try await reader().reader($0).compare(from: $1.parent, to: $1.id) }

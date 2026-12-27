@@ -65,6 +65,10 @@ final class ReviewSplit: NSSplitViewController {
             guard let self else { return }
             toggle(filesItem)
         }
+        page.togglePanel = { [weak self] in
+            guard let self else { return }
+            toggle(notesItem)
+        }
         page.toggleOnlyCode = { [weak self] in self?.toggleCodeOnly() }
         folded = foldedNow
         // A divider can fold a panel as well.
@@ -113,6 +117,9 @@ final class ReviewSplit: NSSplitViewController {
         return page.files.choices.sideBySide ? .codeSideBySide : .code
     }
 
+    // The panel at the right is only there beside the code.
+    private var isCode: Bool { place == .code || place == .codeSideBySide }
+
     private var room: PanelRoom {
         let window = Double(view.bounds.width)
         let usual = PanelRoom.usual(window)
@@ -130,7 +137,7 @@ final class ReviewSplit: NSSplitViewController {
         let room =
             window - (pinned.list && wants.list ? usual.list : 0)
             - (pinned.files && wants.files && place != .other ? usual.files : 0)
-            - (wants.notes ? PanelRoom.notes : 0) - SessionSplit.leastCode
+            - (wants.notes && isCode ? PanelRoom.notes : 0) - SessionSplit.leastCode
         return room < SessionSplit.leastWidth
             ? nil : min(room, page.files.choices.sessionWidth ?? SessionSplit.usualWidth)
     }
@@ -156,7 +163,8 @@ final class ReviewSplit: NSSplitViewController {
         fold(listItem, !room.list || page.showsTable)
         fold(filesItem, !room.files)
         fold(notesItem, !room.notes || page.pr == nil)
-        size(listItem, in: splitView, to: usual.list, from: PanelRoom.lists)
+        size(
+            listItem, in: splitView, to: usual.list, from: PanelRoom.lists + PanelRoom.oldLists)
         size(filesItem, in: content.files.splitView, to: usual.files, from: PanelRoom.fileLists)
         let sessionPlace = SessionPlace(
             isBeside: atSide != nil, canMove: atSide != nil || roomAtSide != nil)
@@ -217,7 +225,7 @@ final class ReviewSplit: NSSplitViewController {
     // The bars show what's there.
     private func tell() {
         if bar.isListHidden != listItem.isCollapsed { bar.isListHidden = listItem.isCollapsed }
-        if bar.isNotesOpen == notesItem.isCollapsed { bar.isNotesOpen = !notesItem.isCollapsed }
+        if page.showsPanel == notesItem.isCollapsed { page.showsPanel = !notesItem.isCollapsed }
         if page.showsOnlyCode != isCodeOnly { page.showsOnlyCode = isCodeOnly }
         if page.showsFileList == filesItem.isCollapsed {
             page.showsFileList = !filesItem.isCollapsed
@@ -327,22 +335,27 @@ final class ReviewMain: NSViewController {
         search.onLeave = { [weak self] in self?.focusTable() }
         search.onGo = { [weak self] in self?.focusTable() }
         let top = BarHost(rootView: AnyView(ReviewBar(page: page, state: bar, search: search)))
-        let view = FilledView(Look.page)
+        // It's as high as what it says, so without that there's nothing.
+        let notice = NSHostingView(rootView: DraftNotice(page: page))
+        notice.sizingOptions = [.intrinsicContentSize]
+        notice.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        let view = FilledView(SoftLook.page)
         addChild(panels)
         addChild(all)
-        for part in [top, panels.view, all.view] {
+        for part in [top, notice, panels.view, all.view] {
             part.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(part)
             part.leadingAnchor.constraint(equalTo: view.leadingAnchor).isActive = true
             part.trailingAnchor.constraint(equalTo: view.trailingAnchor).isActive = true
         }
         for part in [panels.view, all.view] {
-            part.topAnchor.constraint(equalTo: top.bottomAnchor).isActive = true
+            part.topAnchor.constraint(equalTo: notice.bottomAnchor).isActive = true
             part.bottomAnchor.constraint(equalTo: view.bottomAnchor).isActive = true
         }
         NSLayoutConstraint.activate([
             top.topAnchor.constraint(equalTo: view.topAnchor),
             top.heightAnchor.constraint(equalToConstant: BarLook.height),
+            notice.topAnchor.constraint(equalTo: top.bottomAnchor),
         ])
         all.view.isHidden = true
         self.view = view
@@ -388,15 +401,16 @@ final class NotesSplit: NSSplitViewController {
     required init?(coder: NSCoder) { nil }
 }
 
-// The three views of the open pull request. Each stays as it was while another one shows.
+// The four views of the open pull request. Each stays as it was while another one shows.
 @MainActor
 final class ReviewContent: NSViewController {
     let page: ReviewPage
     let files: FilesSplit
     private let overview: NSViewController
+    private let feedback: NSViewController
     private let checks: NSViewController
     // The page of a fix, of a resolved merge or of one commit, over whichever of the
-    // three you came from.
+    // four you came from.
     private let over: NSViewController
     private(set) var section: ReviewSection?
     private(set) var showsPage = false
@@ -405,13 +419,16 @@ final class ReviewContent: NSViewController {
         self.page = page
         files = FilesSplit(page: page, remembers: remembers)
         let overview = NSHostingController(rootView: OverviewView(page: page))
+        let feedback = NSHostingController(rootView: FeedbackView(page: page))
         let checks = NSHostingController(rootView: ChecksView(page: page))
         let over = NSHostingController(
             rootView: PageOver(page: page).environment(page.sheetRoom))
         overview.sizingOptions = []
+        feedback.sizingOptions = []
         checks.sizingOptions = []
         over.sizingOptions = []
         self.overview = overview
+        self.feedback = feedback
         self.checks = checks
         self.over = over
         super.init(nibName: nil, bundle: nil)
@@ -422,7 +439,7 @@ final class ReviewContent: NSViewController {
 
     override func loadView() {
         view = NSView()
-        for child in [overview, files, checks, over] {
+        for child in [overview, feedback, files, checks, over] {
             addChild(child)
             child.view.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child.view)
@@ -439,6 +456,7 @@ final class ReviewContent: NSViewController {
     private func controller(_ section: ReviewSection) -> NSViewController {
         switch section {
         case .overview: overview
+        case .feedback: feedback
         case .files: files
         case .checks: checks
         }

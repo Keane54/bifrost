@@ -1,7 +1,7 @@
-// What the agent is up to on the open pull request, for the button in the bar and the strip in
-// Overview (docs/behaviour/review-window.md, "Huginn's work"). What's on offer comes from the
-// menu of the Reviews panel (ReviewsMenu), so the two never differ, and the words are all in
-// AgentText.
+// What the agent is up to on the open pull request, for its card, its row in Overview and the
+// heading in Feedback (docs/behaviour/review-window.md, "Huginn's work" and "Huginn's card").
+// What's on offer comes from the menu of the Reviews panel (ReviewsMenu), so the two never differ,
+// and the words are all in AgentText.
 import BifrostReviews
 import Foundation
 
@@ -58,7 +58,7 @@ package struct AgentWork: Sendable, Equatable {
     // What Overview doesn't have to say again. That the agent waits for you or couldn't finish is
     // always said here.
     package enum Said: Sendable, Hashable {
-        case findings, fixes, replies, ticketEdits, conflicts, merge
+        case findings, fixes, replies, ticketEdits, conflicts, comments, merge
     }
 
     // What the agent has ready for you to look at.
@@ -92,6 +92,34 @@ package struct AgentWork: Sendable, Equatable {
         package var isWorking = false
         // Your own has comments for the agent.
         package var hasComments = false
+
+        // What shows you what's ready, and what applies it.
+        var view: [AgentAction] { ready.actions.prefix(1) + (applyAll > 0 ? [.applyAll] : []) }
+    }
+
+    // What the card says when the agent needs something from you.
+    package struct Need: Sendable, Equatable {
+        // What opens in the card itself.
+        package enum Inside: Sendable, Hashable { case question(CardID), fix(CardID) }
+
+        package var icon = Icon.agent
+        package var title = AgentText.huginn
+        package var line: String?
+        // Why the last round failed or another can't start, which nothing else on the page says.
+        package var trouble: String?
+        // The first one is what it's about.
+        package var buttons: [AgentAction] = []
+        package var inside: Inside?
+        // Each fix has its own button once there's more than one.
+        package var fixes: [Item] = []
+    }
+
+    // Something that's ready, by its card.
+    package struct Item: Sendable, Equatable {
+        package var id: CardID
+        // "Fix ready", and what it's called or who it's for.
+        package var state: String
+        package var name: String
     }
 
     // What the page knows besides.
@@ -111,6 +139,12 @@ package struct AgentWork: Sendable, Equatable {
         // What the agent asks can be answered here, and the question when it's the only one.
         package var canAnswer = false
         package var question: String?
+        package var asked: CardID?
+        // The fixes, and the reply or the ticket edit when there's only one of those.
+        package var fixes: [Item] = []
+        package var held: Item?
+        // The fix you've opened in the card, or the question you're answering there.
+        package var opened: Need.Inside?
         // Whether there's a main window to open the session and the log in.
         package var canOpenSession = false
         // The same for the trust step.
@@ -118,6 +152,11 @@ package struct AgentWork: Sendable, Equatable {
         package var readsOnly = false
 
         package init(now: Date) { self.now = now }
+
+        // The one you've opened, or the only one there is.
+        var fix: Item? {
+            fixes.first { opened == .fix($0.id) } ?? (fixes.count == 1 ? fixes[0] : nil)
+        }
     }
 
     package var icon: Icon
@@ -126,17 +165,12 @@ package struct AgentWork: Sendable, Equatable {
     // Why the last round failed or why another can't start, when the line already says something
     // else.
     package var trouble: String?
-    // In the bar, and what's left of that when there's no room for the words.
+    // How it stands in a word or two, for its row and beside the heading in Feedback.
     package var label: String
-    package var short: String?
-    // Nothing has happened that you'd have to know about.
-    package var isQuiet = false
-    // The strip's buttons, and the first is what a click on the one in the bar does. With isMenu
-    // that opens the menu, as its label says how it stands and not what the click would do.
+    // What you can do about it.
     package var buttons: [AgentAction] = []
-    package var isMenu = false
     // What the agent can do, and then its session. It's the same list every time, so you know where
-    // to look, and grey is what there's nothing to do for now. What it has ready is in Overview.
+    // to look, and grey is what there's nothing to do for now. What it has ready is on its card.
     package private(set) var menu: [[AgentAction]] = []
     package private(set) var grey: Set<AgentAction> = []
     // The ones that are there and can't act, and why.
@@ -144,23 +178,36 @@ package struct AgentWork: Sendable, Equatable {
     package var whyOff: String?
     package var says: Set<Said> = []
     package var naming = Naming()
+    // nil: there's nothing for you to do, so there's no card and the rows say how it stands.
+    package private(set) var needsYou: Need?
 
     package func acts(_ action: AgentAction) -> Bool {
-        (buttons + menu.joined()).contains(action) && !off.contains(action)
-            && !(grey.contains(action) && !buttons.contains(action))
+        let shown = buttons + (needsYou?.buttons ?? [])
+        return (shown + menu.joined()).contains(action) && !off.contains(action)
+            && !(grey.contains(action) && !shown.contains(action))
     }
 
-    // A list that's all grey helps nobody.
-    package var hasMenu: Bool { menu.joined().contains { !grey.contains($0) } }
+    // How it stands in a word or two, for beside the heading in Feedback. nil: the card says it, or
+    // the findings under the heading do.
+    package var standing: String? {
+        if needsYou != nil { return nil }
+        switch icon {
+        case .running, .waiting: return label
+        case .commit where whyOff == nil: return AgentText.newCommitsShort
+        case .agent where title == AgentText.session: return nil
+        case .agent, .commit:
+            if says.contains(.findings), whyOff == nil { return nil }
+            return whyOff == AgentText.checksFailed
+                ? "Waiting for checks" : whyOff == AgentText.notRequested ? "Not requested" : title
+        default: return title
+        }
+    }
 
-    private init(
-        _ icon: Icon, _ title: String, _ line: String? = nil, label: String, short: String? = nil
-    ) {
+    private init(_ icon: Icon, _ title: String, _ line: String? = nil, label: String) {
         self.icon = icon
         self.title = title
         self.line = line
         self.label = label
-        self.short = short
     }
 
     // The agent's part of the panel's menu.
@@ -192,6 +239,15 @@ package struct AgentWork: Sendable, Equatable {
         if work.icon == .failed, let first = work.buttons.first {
             work.label = AgentText.button(first, work.naming)
         }
+        if known.fixes.count > 1 { work.listFixes(known.fixes) }
+        // It stays while you're at it, whatever else comes in.
+        if let opened = known.opened, work.needsYou?.inside != opened {
+            work.needsYou =
+                switch opened {
+                case .question: Need(line: AgentText.question, inside: opened)
+                case .fix: known.fix.map { fix(is: $0, buttons: [.fixes]) }
+                }
+        }
         if case .mine? = known.facts.row?.state { work.naming.isYours = true }
         work.list(items)
         if known.readsOnly {
@@ -211,6 +267,9 @@ package struct AgentWork: Sendable, Equatable {
         work.trouble = icon == .failed ? line : nil
         work.buttons += buttons.filter { if case .item = $0 { false } else { true } }
         work.naming = naming
+        if work.trouble != nil { work.needsYou?.trouble = work.trouble }
+        work.needsYou?.line = AgentText.asks(1, naming.ready)
+        work.needsYou?.buttons += naming.view
         return work
     }
 
@@ -247,7 +306,9 @@ package struct AgentWork: Sendable, Equatable {
         let session = [.openSession, first(.stopSession, .cancelReview, .cancel)]
         let always = start + session
         // Something that's only on offer now and then still has to be somewhere.
-        let rest = items.filter { !always.contains($0) && !buttons.contains(.item($0)) }
+        let rest = items.filter {
+            !always.contains($0) && needsYou?.buttons.contains(.item($0)) != true
+        }
         menu = [start + rest, session].map { $0.map(AgentAction.item) }
         grey = Set(always.filter { !items.contains($0) }.map(AgentAction.item))
     }
@@ -276,17 +337,23 @@ package struct AgentWork: Sendable, Equatable {
                     reason.isEmpty ? AgentText.noReason : reason, label: AgentText.reviewFailed)
             let needsYou = work.icon == .needsYou
             if needsYou { work.offer([.openSession], of: items) }
-            work.isMenu = needsYou && work.buttons.isEmpty
             work.offer([.tryAgain, .review], of: items)
             if !needsYou { work.offer([.openSession], of: items) }
             work.offerLater(known, items)
+            work.needsYou =
+                needsYou
+                ? Need(
+                    line: AgentText.question, trouble: work.trouble ?? work.line,
+                    buttons: work.buttons)
+                : Need(
+                    icon: .failed, title: work.title, line: work.line, trouble: work.trouble,
+                    buttons: Array(work.buttons.prefix(1)))
             return work
         default: break
         }
         if let result = result(known, items) { return result }
         var work = AgentWork(
             .agent, AgentText.review, AgentText.reviewLine, label: AgentText.reviewWithAgent)
-        work.isQuiet = true
         if !items.contains(.review) {
             // A button that comes and goes with the checks would only puzzle you.
             guard known.facts.row?.isStoppedByChecks == true else { return nil }
@@ -295,6 +362,9 @@ package struct AgentWork: Sendable, Equatable {
             work.line = AgentText.checksFailed
         }
         work.buttons = [.item(.review)]
+        if items.contains(.review) {
+            work.needsYou = Need(line: AgentText.notReviewed, buttons: work.buttons)
+        }
         work.offer([.openSession], of: items)
         return work
     }
@@ -312,9 +382,7 @@ package struct AgentWork: Sendable, Equatable {
         var work = AgentWork(
             .agent, AgentText.suggests(run.verdict),
             AgentReviewText.reason(run).map { "\($0) \(left)" } ?? left,
-            label: known.findings > 0 ? AgentText.findings(known.findings) : AgentText.reviewed,
-            short: known.findings > 0 ? "\(known.findings)" : nil)
-        work.isQuiet = known.findings == 0
+            label: known.findings > 0 ? AgentText.findings(known.findings) : AgentText.reviewed)
         work.says = [.findings]
         work.buttons = [.findings]
         work.offer([.openSession, .review], of: items)
@@ -327,7 +395,12 @@ package struct AgentWork: Sendable, Equatable {
             label: AgentText.reviewAgain)
         work.says = [.findings]
         work.offer([.review], of: items)
-        if work.buttons.isEmpty { work.label = AgentText.newCommitsShort }
+        if work.buttons.isEmpty {
+            work.label = AgentText.newCommitsShort
+        } else {
+            work.needsYou = Need(
+                line: AgentText.commitsNotReviewed(known.newCommits), buttons: work.buttons)
+        }
         if known.run != nil { work.buttons.append(.findings) }
         work.offer([.openSession], of: items)
         work.offerLater(known, items)
@@ -352,7 +425,6 @@ package struct AgentWork: Sendable, Equatable {
         case .trustNeeded: return notTrusted(known, items)
         case .cloning:
             work = AgentWork(.waiting, AgentText.copying, label: AgentText.copyingShort)
-            work.isMenu = true
             work.offer([.cancel], of: items)
         case .proposals(let proposals, let asked, let reason):
             // Something to pick from is a question, as there's nothing to look at yet.
@@ -365,12 +437,11 @@ package struct AgentWork: Sendable, Equatable {
                     .needsYou, AgentText.questions(questions),
                     questions == 1 ? known.question : nil, label: AgentText.question)
                 work.trouble = reason
-                work.isMenu = !known.canAnswer
                 if known.canAnswer { work.buttons = [.item(.answerClaude)] }
             } else {
                 work = AgentWork(
                     ready.icon, AgentText.ready(ready), reason ?? AgentText.review(ready),
-                    label: AgentText.readyShort(ready), short: "\(ready.all)")
+                    label: AgentText.readyShort(ready))
                 work.says = ready.says
             }
             work.buttons += ready.actions
@@ -378,26 +449,31 @@ package struct AgentWork: Sendable, Equatable {
             work.naming.ready = ready
             work.naming.applyAll = known.applyAll
             work.offer([.openSession], of: items)
+            work.needsYou =
+                questions > 0
+                ? asks(questions, reason, known, work) : isReady(reason, known, work.naming)
         case .waitsForYou(let reason):
             work = AgentWork(.needsYou, AgentText.needsYou, reason, label: AgentText.needsYou)
-            work.isMenu = !items.contains(.openSession)
             work.offer([.openSession, .tryAgain, .handleNow], of: items)
+            work.needsYouAsItSays()
         case .unpushedChanges, .unpushedComments, .unpushedCI:
             work = AgentWork(
                 .needsYou, AgentText.unpushed, AgentText.notOnGitHub(row?.unsavedFiles ?? 0),
                 label: AgentText.unpushed)
-            work.isMenu = !items.contains(.openSession)
             work.offer([.openSession, .tryAgain, .handleNow], of: items)
+            work.needsYouAsItSays()
         case .askAgain:
             work = AgentWork(
                 .needsYou, AgentText.notApplied, AgentText.askAgain, label: AgentText.notApplied)
-            work.isMenu = !items.contains(.openSession)
             work.offer([.openSession, .tryAgain, .handleNow], of: items)
+            work.needsYouAsItSays()
         case .error(let reason):
             work = AgentWork(
                 .failed, AgentText.couldNotFinish, reason.isEmpty ? nil : reason,
                 label: AgentText.couldNotFinish)
             work.offer([.tryAgain, .handleNow, .openSession], of: items)
+            work.needsYouAsItSays()
+            work.needsYou?.buttons = Array(work.buttons.prefix(1))
         case .mergeReady(let reason):
             work = AgentWork(
                 .merge, AgentText.resolved,
@@ -406,6 +482,9 @@ package struct AgentWork: Sendable, Equatable {
                 label: AgentText.resolved)
             work.says = [.merge]
             work.buttons = [.merge]
+            work.needsYou = Need(
+                icon: .merge, title: work.title, line: AgentText.files(row?.merge?.files ?? []),
+                trouble: reason, buttons: work.buttons)
             work.offer([.openSession], of: items)
         case .conflicts(let reason) where items.contains(.resolveNow):
             // Which files they're in isn't known before somebody has tried the merge.
@@ -423,6 +502,55 @@ package struct AgentWork: Sendable, Equatable {
         return work
     }
 
+    // The one that can be answered here is in the card with its answers.
+    private static func asks(
+        _ questions: Int, _ reason: String?, _ known: Known, _ work: AgentWork
+    ) -> Need? {
+        let inside = questions == 1 ? known.asked.map(Need.Inside.question) : nil
+        let first: [AgentAction] =
+            inside != nil
+            ? [] : known.canAnswer ? [.item(.answerClaude)]
+            : work.buttons.filter { $0 == .item(.openSession) }
+        let need = Need(
+            line: AgentText.asks(questions, work.naming.ready), trouble: reason,
+            buttons: first + work.naming.view, inside: inside)
+        // Its answer is on its way.
+        return need.buttons.isEmpty && inside == nil ? nil : need
+    }
+
+    private static func isReady(_ reason: String?, _ known: Known, _ naming: Naming) -> Need? {
+        let ready = naming.ready
+        guard ready.all > 0 else { return nil }
+        if ready.all == 1, ready.fixes == 1, let one = known.fix {
+            return fix(is: one, trouble: reason, buttons: naming.view)
+        }
+        let one = ready.all == 1 ? known.held : nil
+        return Need(
+            icon: ready.icon, title: one?.state ?? AgentText.ready(ready), line: one?.name,
+            trouble: reason, buttons: naming.view)
+    }
+
+    private static func fix(
+        is fix: Item, trouble: String? = nil, buttons: [AgentAction]
+    ) -> Need {
+        Need(
+            icon: .fix, title: fix.state, line: fix.name, trouble: trouble, buttons: buttons,
+            inside: .fix(fix.id))
+    }
+
+    // Instead of one button that could only open the first. What's ready besides keeps its own.
+    private mutating func listFixes(_ fixes: [Item]) {
+        guard let at = needsYou?.buttons.firstIndex(of: .fixes) else { return }
+        needsYou?.fixes = fixes
+        let next = naming.ready.actions.first { $0 != .fixes }
+        needsYou?.buttons.replaceSubrange(at...at, with: [next].compactMap(\.self))
+    }
+
+    // The words and the buttons it has already.
+    private mutating func needsYouAsItSays() {
+        needsYou = Need(icon: icon, title: title, line: line, buttons: buttons)
+    }
+
     private static func comments(
         _ row: ReviewRow, _ known: Known, _ items: [ReviewsMenuItem]
     ) -> AgentWork? {
@@ -433,8 +561,8 @@ package struct AgentWork: Sendable, Equatable {
             .agent, AgentText.comments(count),
             isCopilot
                 ? AgentText.fromCopilot : AgentText.from(row.waitingFrom, row.waitingAt, known.now),
-            label: AgentText.address(count), short: "\(count)")
-        work.isQuiet = true
+            label: AgentText.address(count))
+        work.says = [.comments]
         work.offer([isCopilot ? .handleCopilot : .handleNow, .openSession], of: items)
         return work
     }
@@ -454,10 +582,8 @@ package struct AgentWork: Sendable, Equatable {
         let short = minutes.flatMap(AgentText.shortTime)
         var work = AgentWork(
             .running, title, minutes.map(AgentText.elapsed),
-            label: [bar, short].compactMap(\.self).joined(separator: ", "), short: short)
+            label: [bar, short].compactMap(\.self).joined(separator: ", "))
         work.offer([.openSession, .stopSession], of: items)
-        // A click on what's going on must never stop it.
-        work.isMenu = !items.contains(.openSession)
         work.naming.isWorking = true
         return work
     }
@@ -466,7 +592,10 @@ package struct AgentWork: Sendable, Equatable {
         var work = AgentWork(
             .needsYou, AgentText.question, AgentText.waitsForAnswer, label: AgentText.question)
         work.offer([.openSession], of: items)
-        work.isMenu = !items.contains(.openSession)
+        work.needsYou = Need(
+            line: AgentText.question,
+            trouble: items.contains(.openSession) ? nil : AgentText.waitsForAnswer,
+            buttons: work.buttons)
         return work
     }
 
@@ -478,8 +607,6 @@ package struct AgentWork: Sendable, Equatable {
             facts.isHeldUp
                 ? AgentText.somethingElse : AgentText.running(facts.others, isReview: isReview),
             label: facts.isHeldUp ? AgentText.waiting : AgentText.slotShort)
-        work.isQuiet = true
-        work.isMenu = true
         work.offer([.cancelReview, .cancel], of: items)
         return work
     }
@@ -488,8 +615,10 @@ package struct AgentWork: Sendable, Equatable {
         var work = AgentWork(
             .needsYou, AgentText.notTrusted,
             known.canTrust ? AgentText.trust : AgentText.trustInPanel, label: AgentText.notTrusted)
-        work.isMenu = !known.canTrust
         if known.canTrust { work.buttons = [.trust] }
+        work.needsYou = Need(
+            icon: .needsYou, title: work.title, line: known.facts.row?.repo,
+            trouble: known.canTrust ? nil : work.line, buttons: work.buttons)
         work.offer([.cancelReview, .cancel], of: items)
         return work
     }
@@ -498,9 +627,7 @@ package struct AgentWork: Sendable, Equatable {
     private static func session(_ items: [ReviewsMenuItem]) -> AgentWork? {
         guard !items.isEmpty else { return nil }
         var work = AgentWork(.agent, AgentText.session, label: AgentText.session)
-        work.isQuiet = true
         work.offer([.openSession], of: items)
-        work.isMenu = work.buttons.isEmpty
         return work
     }
 }

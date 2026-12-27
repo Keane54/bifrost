@@ -84,7 +84,7 @@ struct SubmitView: View {
             page.section = .files
             page.files.go(to: place, takesFocus: false, card: .note(box))
         } else {
-            page.section = .overview
+            page.section = .feedback
         }
         page.writing.edit(box)
     }
@@ -130,7 +130,8 @@ package struct SubmitSheet: View {
         } foot: {
             VStack(alignment: .leading, spacing: 2) {
                 if let whyNot {
-                    Text(verbatim: whyNot).look(.name, model.step == nil ? Look.text : Look.second)
+                    Text(verbatim: whyNot)
+                        .look(.name, model.step == nil ? SoftLook.text : SoftLook.second)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if model.step == nil, let text = about.foot { Text(text).lineLimit(1) }
@@ -174,13 +175,13 @@ package struct SubmitSheet: View {
             if decides {
                 // What this copy of Bifrost never does comes before what an approval waits for.
                 if let off = model.whyOff {
-                    Text(verbatim: off).look(.note, Look.second)
+                    Text(verbatim: off).look(.note, SoftLook.second)
                 } else if let wait = about.wait {
                     approveWait(wait)
                 }
             }
             if decides, let notRead = model.notRead {
-                Text(verbatim: notRead).look(.note, Look.second)
+                Text(verbatim: notRead).look(.note, SoftLook.second)
             }
             if model.step == nil { trouble }
             if !model.isLocked { summary }
@@ -192,7 +193,7 @@ package struct SubmitSheet: View {
         if !model.isLocked, !model.reviewers.isEmpty { reviewers }
         if about.going.contains(where: { $0.kind == .push && $0.state == nil }) {
             Hairline(colour: Look.rowLine)
-            Text(SheetText.checksAgain).look(.second, Look.second).padding(.top, 9)
+            Text(SheetText.checksAgain).look(.second, SoftLook.second).padding(.top, 9)
         }
     }
 
@@ -220,7 +221,7 @@ package struct SubmitSheet: View {
             switch wait.tone {
             case .failed: ("xmark.circle.fill", Look.failed)
             case .running: ("clock", Look.needsYou)
-            case .waits: ("circle", Look.second)
+            case .waits: ("circle", SoftLook.second)
             }
         return SheetNote(icon: icon, colour: colour, title: wait.title, detail: wait.detail) {
             Button(wait.button) { see(wait.place) }
@@ -253,7 +254,7 @@ package struct SubmitSheet: View {
             .fixedSize(horizontal: false, vertical: true)
             .overlay(alignment: .topLeading) {
                 if model.summary.isEmpty {
-                    Text("Summary").look(.name, Look.faint)
+                    Text("Summary").look(.name, SoftLook.faint)
                         .padding(.horizontal, 10).padding(.vertical, 8)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
@@ -299,12 +300,17 @@ private struct DecisionButton: View {
                 ButtonIcon(icon: icon, size: 14).foregroundStyle(colour.color)
                     .opacity(isEnabled ? 1 : 0.5)
                 Text(title)
-                    .look(.name, isOn ? Look.strong : isEnabled ? Look.text : Look.faint, .medium)
+                    .look(
+                        .name,
+                        isOn ? SoftLook.strong : isEnabled ? SoftLook.text : SoftLook.faint,
+                        .medium)
             }
             .frame(maxWidth: .infinity)
             .frame(height: 36)
             .background(
-                isOn ? Look.selected.color : isPointed && isEnabled ? Look.raised.color : .clear)
+                isOn
+                    ? Look.selected.color
+                    : isPointed && isEnabled ? SoftLook.raised.color : .clear)
             .overlay { Rectangle().strokeBorder((isOn ? Look.accent : Look.controlEdge).color) }
             .contentShape(Rectangle())
         }
@@ -331,7 +337,7 @@ private struct DecisionButton: View {
 
     private var colour: TokenColour {
         switch choice {
-        case .comment: Look.second
+        case .comment: SoftLook.second
         case .approve: Look.passed
         case .requestChanges: Look.failed
         }

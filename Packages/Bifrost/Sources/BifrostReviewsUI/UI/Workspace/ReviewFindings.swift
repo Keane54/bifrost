@@ -87,6 +87,12 @@ package final class ReviewFindings {
         } ?? []
     }
 
+    // Every one of them waits in your draft.
+    var areInDraft: Bool {
+        let drafted = Set(writing.draft.comments.compactMap(\.finding) + inSummary.map(\.id))
+        return run?.findings.allSatisfy { drafted.contains($0.id) } == true
+    }
+
     package var dismissed: [SavedFinding] {
         run?.findings.filter { $0.state == .dismissed } ?? []
     }

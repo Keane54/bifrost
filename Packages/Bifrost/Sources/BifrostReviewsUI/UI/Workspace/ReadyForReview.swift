@@ -1,5 +1,6 @@
-// Your draft pull request in Overview, and the button that makes it ready for review
-// (docs/behaviour/review-window.md, "A draft pull request"). OwnChanges does it.
+// Your draft pull request as Overview and the bar have it: who'd be asked to review it, and how far
+// that is (docs/behaviour/review-window.md, "A draft pull request"). ReadyModel makes it ready, in
+// a sheet of its own.
 import BifrostLook
 import BifrostReviews
 import Foundation
@@ -23,10 +24,13 @@ package final class ReadyForReview {
     // How it is on GitHub. nil: nobody has asked, or it's on its way.
     package private(set) var now: Result<DraftNow, GitHubError>?
     @ObservationIgnored private var asked: Asked?
+    // What you've pressed for is on its way, and the button says so.
+    private var isReadingAgain = false
+    private var isCheckingAgain = false
     @ObservationIgnored private var follow: Task<Void, Never>?
     // A test waits for them.
     @ObservationIgnored package private(set) var reading: Task<Void, Never>?
-    @ObservationIgnored package private(set) var making: Task<Void, Never>?
+    @ObservationIgnored package private(set) var checking: Task<Void, Never>?
 
     init(links: ReviewPageLinks, files: FilesPage, facts: PRFacts) {
         self.links = links
@@ -51,6 +55,7 @@ package final class ReadyForReview {
         reading?.cancel()
         asked = nil
         now = nil
+        (isReadingAgain, isCheckingAgain) = (false, false)
     }
 
     private var changes: OwnChanges? { links.ownChanges?() }
@@ -76,8 +81,14 @@ package final class ReadyForReview {
         return isDraftInList || facts.head?.value?.status == .draft
     }
 
-    // Also Try again. An earlier answer stays up when this one fails.
-    package func read() {
+    package func readAgain() {
+        guard files.pr != nil, changes != nil else { return }
+        isReadingAgain = true
+        read()
+    }
+
+    // An earlier answer stays up when this one fails.
+    private func read() {
         guard let pr = files.pr, let changes else { return }
         reading?.cancel()
         reading = Task {
@@ -88,33 +99,35 @@ package final class ReadyForReview {
                 new = .failure(error)
             }
             guard !Task.isCancelled else { return }
+            isReadingAgain = false
             if case .failure = new, case .success? = now { return }
             now = new
         }
     }
 
-    // nil: there's no button, as it can't be made ready here or nobody has said so yet.
-    package var button: String? {
-        guard isDraft, changes != nil, case .success(let now)? = now, now.canChange
-        else { return nil }
-        return isInDoubt ? "Check again" : "Ready for review"
+    // What there is to press. nil: it can't be made ready here, or nobody has said so yet.
+    var offer: MainAction.Ready? {
+        guard isDraft, let changes, let place, let now else {
+            return now == nil && look != nil ? .loading : nil
+        }
+        guard case .success(let draft) = now else {
+            return .unread(note, isReading: isReadingAgain)
+        }
+        guard draft.canChange else { return nil }
+        let says = [message, note].compactMap(\.self).joined(separator: "\n")
+        // One was sent and may be there.
+        if changes.isInDoubt(place) { return .inDoubt(says, isChecking: isCheckingAgain) }
+        return .offered(says, isRunning: changes.running.contains(place))
     }
 
-    // One was sent and may be there, so the button only looks.
-    package var isInDoubt: Bool { place.flatMap { changes?.isInDoubt($0) } ?? false }
+    // What the page has read, for the sheet to start with.
+    var draft: DraftNow? { try? now?.get() }
 
-    package var isRunning: Bool {
-        place.flatMap { changes?.running.contains($0) } ?? false
-    }
-
-    // Who'll be asked, beside the button. It stays whatever a click came to, as the next one
-    // carries these names.
+    // Who'll be asked. It stays whatever a click came to.
     package var note: String? {
         guard isDraft, changes != nil, let now else { return nil }
-        guard case .success(let now) = now else {
-            return "Couldn\u{2019}t load who\u{2019}s asked to review"
-        }
-        return now.canChange ? Self.asks(now.asked) : nil
+        guard case .success(let now) = now else { return ReadyText.unread }
+        return now.canChange ? ReadyText.asks(now.asked) : nil
     }
 
     // What became of the last click.
@@ -123,71 +136,13 @@ package final class ReadyForReview {
         return changes?.results[place]?.message
     }
 
-    package var couldNotRead: Bool {
-        if isDraft, case .failure? = now { true } else { false }
-    }
-
-    // GitHub asks the code owners by itself at that moment, and doesn't say beforehand who they
-    // are.
-    static func asks(_ people: [String]?) -> String {
-        guard let people else {
-            return "Requests a review from the reviewers and code owners. Names unavailable."
-        }
-        if people.isEmpty {
-            return "No reviewers. GitHub asks any code owners."
-        }
-        let names = people.formatted(
-            .list(type: .and).locale(Locale(identifier: "en_GB")))
-        return "Asks \(names) to review, and any code owners"
-    }
-
-    package func make(click: UserClick) {
-        guard button != nil, !isRunning, let place, let changes, case .success(let shown)? = now
-        else { return }
-        making = Task {
-            await changes.make(.ready(asked: shown.asked), on: place.pr, click: click)
-            guard files.pr == place.pr, case .asksOthers(let people)? = changes.results[place],
-                case .success(var now)? = now
-            else { return }
-            now.asked = people
-            self.now = .success(now)
-        }
-    }
-
     // It has no way to send anything, also when a poll has settled it right before the click.
     package func checkAgain() {
         guard let changes else { return }
-        making = Task { await changes.check() }
-    }
-}
-
-struct ReadyRow: View {
-    let page: ReviewPage
-
-    var body: some View {
-        let ready = page.ready
-        if ready.button != nil || ready.note != nil || ready.message != nil {
-            GridRow {
-                Text("").accessibilityHidden(true)
-                HStack(spacing: 8) {
-                    if let button = ready.button {
-                        // Each has its own button, so one that says it looks can't send.
-                        if ready.isInDoubt {
-                            Button(button) { ready.checkAgain() }.disabled(ready.isRunning)
-                        } else {
-                            Button(button) { ready.make(click: UserClick()) }
-                                .disabled(ready.isRunning)
-                        }
-                    }
-                    if ready.couldNotRead { Button("Try again") { ready.read() } }
-                    VStack(alignment: .leading) {
-                        if let note = ready.note { Text(note) }
-                        if let message = ready.message { Text(message) }
-                    }
-                    .foregroundStyle(ThemeTokens.textDim.color)
-                }
-                .controlSize(.small)
-            }
+        isCheckingAgain = true
+        checking = Task {
+            await changes.check()
+            isCheckingAgain = false
         }
     }
 }

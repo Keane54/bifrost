@@ -303,8 +303,7 @@ struct OverviewTopViewTests {
         p.body.layoutSubtreeIfNeeded()
         let heading = try #require(p.rows.topView.place(of: .recent))
         let button = NSPoint(x: heading.maxX - 40, y: heading.midY)
-        try clicks.send(.leftMouseDown, at: button, in: p.rows.topView)
-        try clicks.send(.leftMouseUp, at: button, in: p.rows.topView)
+        try clicks.click(.left, at: button, in: p.rows.topView)
         await waitUntil { p.model.top.recent == nil }
         #expect(p.model.spot == nil)
         expectEqual(p.selection.selectedId, p.shownIDs[1])

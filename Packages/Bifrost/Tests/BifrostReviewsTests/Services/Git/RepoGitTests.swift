@@ -46,6 +46,23 @@ private func git(_ runner: FakeRunner, layout: ReviewsLayout, environment: [Stri
 
 @Suite("the git runner of Reviews", .testTimeLimit)
 struct RepoGitTests {
+    // What's read ahead of you gives way to everything else on this Mac.
+    @Test func aTaskOfLowPriorityRunsItsGitTheSameWay() async throws {
+        let fake = try FakeLayout()
+        defer { fake.folder.remove() }
+        let runner = FakeRunner(ExecResult(.exited(0)))
+        let (git, place) = (git(runner, layout: fake.layout), GitPlace.clone(try pr().repo))
+        for priority in [TaskPriority.userInitiated, .utility] {
+            let ended = TestSignal()
+            Task.detached(priority: priority) {
+                _ = await git.run(.version, in: place)
+                ended.send()
+            }
+            #expect(await ended.value(within: testWaitLimit))
+        }
+        expectEqual(runner.commands.map(\.priority), [nil, .utility])
+    }
+
     @Test func eachCommandGetsTheSafeConfig() async throws {
         expectEqual(
             RepoGit.config,

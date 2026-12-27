@@ -134,12 +134,14 @@ struct LandingTests {
         var hasSession = false
         // Files was open at this line before.
         var before: Int?
+        // You go there from its row in Feedback, which has read the file already.
+        var isInFeedback = false
         var isSideBySide = false
         var testDescription: String { name }
     }
 
     private func give(_ one: Case, _ place: FindingPlace, _ workspace: Workspace) throws -> (
-        OverviewPoint.Goal, String
+        ReviewGoal, String
     ) {
         let commit = try #require(CommitID(String(repeating: "a", count: 40)))
         let base = try #require(CommitID(String(repeating: "b", count: 40)))
@@ -191,6 +193,9 @@ struct LandingTests {
         Case(name: "finding over many lines", goal: .finding, start: 70, body: medium),
         Case(name: "finding over more lines than fit", goal: .finding, start: 20, body: medium),
         Case(name: "finding at the foot", goal: .finding, start: 88, body: medium, before: 71),
+        Case(name: "finding, from Feedback", goal: .finding, body: medium, isInFeedback: true),
+        Case(name: "finding, from Feedback, with the session", goal: .finding, body: medium,
+            hasSession: true, isInFeedback: true),
         Case(name: "draft", goal: .draft, start: 88, body: medium, before: 71),
     ])
     private func itLandsOnIt(_ one: Case) async throws {
@@ -228,6 +233,12 @@ struct LandingTests {
             page.section = .overview
             try await rest(review)
         }
+        if one.isInFeedback {
+            gate.held = []
+            page.section = .feedback
+            await review.settle { page.files.wholeDiff(Self.path(6)) != nil }
+            try await rest(review)
+        }
         page.follow(goal)
         try await rest(review)
         let section = page.section
@@ -249,7 +260,7 @@ struct LandingTests {
         ((view as? NSTextView).map { [$0] } ?? []) + view.subviews.flatMap(texts)
     }
 
-    // In Overview it's found by its words.
+    // In Feedback it's found by its words.
     private func words(_ text: String, in review: ReviewWindow) throws -> (Range<Double>, Double) {
         let view = try #require(
             texts(in: review.window.contentView!).first {
@@ -264,15 +275,29 @@ struct LandingTests {
         return (Double(top)..<Double(top + frame.height), Double(clip.bounds.height))
     }
 
+    // In your own pull request each open conversation waits for you, so they all start open and
+    // what you go to has a page under it.
+    private static var yours: PRQueue {
+        get throws {
+            PRQueue(
+                try [1, 2].map { number in
+                    var row = try Workspace.row(number)
+                    row.isYours = true
+                    return row
+                })
+        }
+    }
+
     @Test(arguments: [false, true], [900.0, 1280])
-    func overviewLandsOnTheConversation(_ isLong: Bool, _ width: Double) async throws {
+    func feedbackLandsOnTheConversation(_ isLong: Bool, _ width: Double) async throws {
         let threads = try (0..<9).map { at in
             try Self.thread(
                 "T\(at)", at, line: nil,
                 "Number \(at). " + (isLong && at == 5 ? Self.long : Self.short),
-                isResolved: at == 5 || at == 2)
+                isResolved: at == 2)
         }
         let workspace = try workspace(threads)
+        workspace.source.list.queue = try Self.yours
         let page = workspace.page
         let review = workspace.window()
         defer { review.window.close() }
@@ -282,7 +307,7 @@ struct LandingTests {
         try await rest(review)
         await workspace.stay()
         await review.settle { page.files.changes == .shown }
-        page.wanted = .conversation(try #require(NodeID("T5")))
+        page.showInFeedback(.conversation(try #require(NodeID("T5"))))
         try await rest(review)
         let (at, height) = try words("Number 5.", in: review)
         // Its head and its code are above the words.
@@ -293,9 +318,14 @@ struct LandingTests {
         let current = try #require(page.talkFolds.current?.text)
         let step = try words("Number \(current.dropFirst()).", in: review)
         #expect(step.0.lowerBound > 85 && step.0.upperBound < step.1)
+        // One that's resolved is the last on the page, and only there once you go to it.
+        page.showInFeedback(.conversation(try #require(NodeID("T2"))))
+        try await rest(review)
+        let last = try words("Number 2.", in: review)
+        #expect(last.0.lowerBound > 85 && last.0.upperBound < last.1)
     }
 
-    // M, in the code and then in Overview.
+    // M, in the code and then in Feedback.
     @Test(arguments: [900.0, 1280]) func theNextOneIsInSight(_ width: Double) async throws {
         let workspace = try workspace([
             try Self.thread("T1", 6, line: 90, "Number 1. " + Self.medium),
@@ -317,7 +347,7 @@ struct LandingTests {
         try review.press("m")
         try await rest(review)
         let (at, height) = try words("Number 2.", in: review)
-        #expect(page.section == .overview && at.lowerBound > 0 && at.upperBound < height)
+        #expect(page.section == .feedback && at.lowerBound > 0 && at.upperBound < height)
     }
 
     // The caret isn't at the first one yet when you're already on to the next.
@@ -356,6 +386,7 @@ struct LandingTests {
             try Self.thread("T\($0)", $0, line: nil, "Number \($0). " + Self.short)
         }
         let workspace = try workspace([])
+        workspace.source.list.queue = try Self.yours
         workspace.links.talk = { [talk = workspace.talk] pr in
             var talk = talk
             if pr == key { talk.threads = threads }
@@ -384,7 +415,7 @@ struct LandingTests {
 
     // What leads to one of them goes there, however far down it is.
     @Test(arguments: [false, true])
-    func aLongOverviewGoesToTheLastOne(_ isWithKeys: Bool) async throws {
+    func aLongFeedbackGoesToTheLastOne(_ isWithKeys: Bool) async throws {
         let (workspace, review) = try await kept(40)
         defer { review.window.close() }
         let page = workspace.page
@@ -392,10 +423,11 @@ struct LandingTests {
         let id = try #require(page.talkOrder.dropFirst(30).first)
         if isWithKeys {
             review.window.layoutIfNeeded()
+            page.section = .feedback
             for _ in 0...30 { page.stepTalk(1) }
             #expect(page.talkFolds.current == id)
         } else {
-            page.wanted = .conversation(id)
+            page.showInFeedback(.conversation(id))
         }
         try await rest(review)
         let at = try words("Number \(id.text.dropFirst()).", in: review).0
@@ -403,7 +435,7 @@ struct LandingTests {
     }
 
     // One about no line is only there, and you see all of its box.
-    @Test(arguments: [900.0, 1280]) func overviewLandsOnTheFinding(_ width: Double) async throws {
+    @Test(arguments: [900.0, 1280]) func feedbackLandsOnTheFinding(_ width: Double) async throws {
         let workspace = try workspace(
             try (0..<9).map { try Self.thread("T\($0)", $0, line: nil, Self.long) })
         let (key, commit) = (try Workspace.key(1), String(repeating: "a", count: 40))
@@ -418,6 +450,11 @@ struct LandingTests {
                     }),
                 id: "run", commit: try #require(CommitID(commit)), at: Workspace.now, diff: ""))
         workspace.source.agent = AgentFacts()
+        for id in ["a", "b", "c", "d"] {
+            workspace.source.rules.add(
+                ReviewRule(id: id, text: "Late.", finding: "old", title: "Late", number: 7),
+                to: key.repo)
+        }
         let page = workspace.page
         let review = workspace.window()
         defer { review.window.close() }
@@ -428,11 +465,52 @@ struct LandingTests {
         await workspace.stay()
         await review.settle { page.files.changes == .shown }
         let id = try #require(page.findings.open.dropFirst(5).first?.id)
-        page.wanted = .finding(id)
+        page.showInFeedback(.finding(id))
         try await rest(review)
         // Its title and what it's about are above the words, and its buttons under them.
         let (at, height) = try words("Finding 5.", in: review)
-        #expect(at.lowerBound > 60 && at.lowerBound < 125)
+        #expect(at.lowerBound > 60 && at.lowerBound < 125, "\(at)")
         #expect(at.upperBound + 50 < height)
+        // The rules are under all of them, out of sight.
+        page.showInFeedback(.findings)
+        try await rest(review)
+        let before = try words("Finding 5.", in: review).0
+        page.showInFeedback(.rules)
+        try await rest(review)
+        let after = try words("Finding 5.", in: review).0
+        #expect(after.lowerBound < before.lowerBound - 40, "\(before) \(after)")
+    }
+    // Your own is folded until something leads to it.
+    @Test func feedbackLandsOnYourDraftAndYourNotes() async throws {
+        let workspace = try workspace(
+            try (0..<9).map { try Self.thread("T\($0)", $0, line: nil, Self.long) })
+        let commit = try #require(CommitID(String(repeating: "a", count: 40)))
+        let base = try #require(CommitID(String(repeating: "b", count: 40)))
+        let notes = (0..<9).map { at in
+            let place = FindingPlace(path: Self.path(at), line: 4, side: .right)
+            return DraftNote(
+                anchor: Anchor(commit: commit, base: base, place: place, text: "let line"),
+                text: "Comment \(at). Words.", finished: true)
+        }
+        workspace.review.draft.comments = notes
+        let page = workspace.page
+        let review = workspace.window()
+        defer { review.window.close() }
+        review.window.setContentSize(NSSize(width: 1280, height: 700))
+        page.open(try Workspace.key(1))
+        await page.facts.talkRead?.value
+        try await rest(review)
+        page.showInFeedback(.draft(notes[5].id))
+        try await rest(review)
+        let (at, height) = try words("Comment 5.", in: review)
+        #expect(at.lowerBound > 60 && at.lowerBound < 125, "\(at)")
+        #expect(at.upperBound + 50 < height)
+        // Add note goes to the one it opens, under all the conversations, with its buttons.
+        page.notes.writeOnAll(in: .feedback)
+        page.notes.type(try #require(page.notes.all.first?.id), "Ask about it.")
+        page.go(.notes)
+        try await rest(review)
+        let (note, end) = try words("Ask about it.", in: review)
+        #expect(note.lowerBound > 60 && note.upperBound + 30 < end, "\(note)")
     }
 }

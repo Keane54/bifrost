@@ -86,34 +86,45 @@ struct AgentFixButton: View {
 
     var body: some View {
         if page.agentFix.isOffered {
-            Button("Fix with Huginn") { Task { await page.agentFix.press() } }
-                .buttonStyle(SheetButton(main: true, small: true))
-                .disabled(!page.agentFix.canPress)
-                .help(
-                    page.agentFix.note?.message
-                        ?? "Huginn looks into the failed jobs. A fix waits for your review.")
-                .fixedSize()
+            Button {
+                Task { await page.agentFix.press() }
+            } label: {
+                HStack(spacing: AgentLook.gap) {
+                    AgentIcon(icon: .agent, size: AgentLook.icon)
+                    Text("Fix with Huginn")
+                }
+            }
+            .buttonStyle(AgentButtonStyle(isSmall: true))
+            .disabled(!page.agentFix.canPress)
+            .help(
+                page.agentFix.note?.message
+                    ?? "Huginn looks into the failed jobs. A fix waits for your review.")
         }
     }
 }
 
+// How far it is, or why the last press came to nothing. Why the button is off is in its tip.
 struct AgentFixLine: View {
     let page: ReviewPage
 
     var body: some View {
-        if let note = page.agentFix.note {
+        if let note = page.agentFix.note, let icon = Self.icon(note) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                switch note {
-                case .queued, .fixing: StateIcon(state: .running).onTextLine()
-                case .changed, .failed: StateIcon(state: .warning).onTextLine()
-                default: EmptyView()
-                }
+                StateIcon(state: icon).onTextLine()
                 Text("Fix with Huginn").font(OverviewLook.font(.name, .semibold)).fixedSize()
-                Text(note.message).foregroundStyle(Look.second.color)
+                Text(note.message).foregroundStyle(SoftLook.second.color)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.top, 10)
             .accessibilityElement(children: .combine)
+        }
+    }
+
+    private static func icon(_ note: CIAskOff) -> MergeNeed.State? {
+        switch note {
+        case .queued, .fixing: .running
+        case .changed, .failed: .warning
+        default: nil
         }
     }
 }

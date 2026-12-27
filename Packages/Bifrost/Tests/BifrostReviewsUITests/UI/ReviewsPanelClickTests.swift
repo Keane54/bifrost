@@ -37,14 +37,13 @@ struct ReviewsPanelClickTests {
             for y in stride(from: 105.5, to: 700, by: 20) {
                 // A press below the last row brings Reviews to the front.
                 f.model.apply(.focus(cover))
-                try clicks.send(.rightMouseDown, at: CGPoint(x: x, y: y), in: f.canvas)
+                try clicks.click(.right, at: CGPoint(x: x, y: y), in: f.canvas)
                 guard p.menu.isOpen else { continue }
                 // "Open on GitHub" is the second item of every row.
                 let list = try #require(p.menu.panels.first).list
                 let item = list.rowViews[1]
                 let centre = CGPoint(x: item.bounds.midX, y: item.bounds.midY)
-                try clicks.send(.leftMouseDown, at: centre, in: item)
-                try clicks.send(.leftMouseUp, at: centre, in: item)
+                try clicks.click(.left, at: centre, in: item)
                 #expect(!p.menu.isOpen)
                 await waitUntil { p.opened.count == 1 }
                 let number = try #require(p.takeOpened())
@@ -65,15 +64,15 @@ struct ReviewsPanelClickTests {
         f.model.apply(.setRect(cover, rect(900, 60, 280, 300)))
         try await expectEqual(menus(x: 600.5), all)
 
-        // A press outside an open menu only closes it: the terminal behind doesn't hear it.
+        // A click outside an open menu only closes it: the terminal behind doesn't hear it.
         let behind = try #require(f.bodies.views[panel("watchlist")])
         let heard = behind.heard
-        try clicks.send(.rightMouseDown, at: CGPoint(x: 400.5, y: 300.5), in: f.canvas)
+        try clicks.click(.right, at: CGPoint(x: 400.5, y: 300.5), in: f.canvas)
         #expect(p.menu.isOpen)
-        try clicks.send(.leftMouseDown, at: CGPoint(x: 100.5, y: 300.5), in: f.canvas)
+        try clicks.click(.left, at: CGPoint(x: 100.5, y: 300.5), in: f.canvas)
         #expect(!p.menu.isOpen && behind.heard == heard)
-        try clicks.send(.leftMouseDown, at: CGPoint(x: 100.5, y: 300.5), in: f.canvas)
-        expectEqual(behind.heard, heard + 1)
+        try clicks.click(.left, at: CGPoint(x: 100.5, y: 300.5), in: f.canvas)
+        expectEqual(behind.heard, heard + RealClicks.Button.left.events.count)
     }
 }
 

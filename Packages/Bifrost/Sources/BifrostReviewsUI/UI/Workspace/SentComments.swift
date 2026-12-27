@@ -84,6 +84,7 @@ package final class SentComments {
     package var edits: [CommentEdit] { files.pr.map { links.saved($0).edits } ?? [] }
     package func edit(of id: NodeID) -> CommentEdit? { edits.first { $0.comment == id } }
     package func isOpen(_ edit: CommentEdit) -> Bool { open.contains(edit.id) }
+    var hasOpenBox: Bool { !open.isEmpty }
 
     package func canEdit(_ id: NodeID) -> Bool {
         changes != nil && known[id]?.canEdit == true && comment(id) != nil
@@ -148,6 +149,7 @@ package final class SentComments {
     private func change(_ body: (inout [CommentEdit]) -> Void) {
         guard let pr = files.pr else { return }
         links.type(pr) { body(&$0.edits) }
+        writing.changed()
     }
 
     // Asks what you may do about the ones that are new here. One that fails is asked for again

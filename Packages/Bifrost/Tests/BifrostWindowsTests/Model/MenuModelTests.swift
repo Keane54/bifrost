@@ -331,7 +331,7 @@ struct MenuModelTests {
         #expect(!MenuItemModel.Action.review(.codeOnly).isEnabled(in: state))
         // An item that can't act says why, where there's more than one reason.
         let update = MenuItemModel.Action.review(.updateBranch)
-        expectEqual(MenuItemModel.title(of: update, in: state), "Update Branch\u{2026}")
+        expectEqual(MenuItemModel.title(of: update, in: state), "Update Branch")
         let held = ready(
             .review(
                 ReviewMenuState(

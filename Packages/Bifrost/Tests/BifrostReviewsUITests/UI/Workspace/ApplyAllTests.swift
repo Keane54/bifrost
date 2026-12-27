@@ -59,7 +59,7 @@ final class ApplyAllTests: AgentCardsFixture {
 
     // MARK: - The button
 
-    @Test func theStripHasItFromTwoOn() async throws {
+    @Test func theCardHasItFromTwoOn() async throws {
         workspace.links.sendsFixes = true
         try talk(["T1", "T2"])
         try await ask("T1", .reply("One."))
@@ -70,14 +70,15 @@ final class ApplyAllTests: AgentCardsFixture {
         let review = workspace.window()
         defer { review.window.close() }
         await load()
-        #expect(page.agentWork?.buttons.contains(.applyAll) == false)
+        #expect(page.agentWork?.needsYou?.buttons.contains(.applyAll) == false)
         try await ask("T2", .reply("Two."))
         let work = try #require(page.agentWork)
-        #expect(work.buttons.contains(.applyAll) && work.buttons.first != .applyAll)
+        let buttons = try #require(work.needsYou?.buttons)
+        #expect(buttons.contains(.applyAll) && buttons.first != .applyAll)
         expectEqual(AgentText.button(.applyAll, work.naming), "Apply all (2)")
         // Not where nothing can be sent, and never by itself.
         workspace.links.sendsFixes = false
-        #expect(page.agentWork?.buttons.contains(.applyAll) == false)
+        #expect(page.agentWork?.needsYou?.buttons.contains(.applyAll) == false)
         #expect(applied.isEmpty && review.applyAll == nil)
         await end()
     }
@@ -502,7 +503,7 @@ final class ApplyAllTests: AgentCardsFixture {
         #expect(review.applyAll == nil && !model.isApplying)
         page.section = .files
         page.show(card: .item(try node("T2")))
-        #expect(try page.section == .overview && page.marked == .item(node("T2")))
+        #expect(try page.section == .feedback && page.marked == .item(node("T2")))
         await review.settle { self.page.wanted == nil }
         #expect(page.marked != nil && applied.isEmpty)
         page.section = .files

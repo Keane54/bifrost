@@ -12,10 +12,13 @@ import SwiftUI
 package struct PanelStyle {
     package let metrics: CanvasMetrics
     package let transparency: Int
+    // In the PR Workspace, whose buttons have the colours of SoftLook.
+    package let isSoft: Bool
 
-    package init(metrics: CanvasMetrics, transparency: Int) {
+    package init(metrics: CanvasMetrics, transparency: Int, isSoft: Bool = false) {
         self.metrics = metrics
         self.transparency = transparency
+        self.isSoft = isSoft
     }
 
     // A length in layout units as a length in points.

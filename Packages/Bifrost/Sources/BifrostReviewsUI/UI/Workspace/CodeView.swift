@@ -18,8 +18,8 @@ final class CodeView: NSScrollView {
     private(set) var shown: DiffShown?
     // The caret and what's selected (CodeView+Text.swift does everything about them).
     var selection = CodeSelection()
-    // The rows from the first to the last line of each thing the agent found.
-    private var agentRows: [(rows: ClosedRange<CodeRows.Spot>, place: FindingPlace)] = []
+    // The lines something's said about. They only change with the rows or with what's said.
+    private var marks = LineMarks()
     // What's selected, from top to bottom, as it's drawn now.
     var part: CodeSelection.Part?
     var caretSpot: CodeRows.Spot?
@@ -100,6 +100,8 @@ final class CodeView: NSScrollView {
             code.addSubview(view)
         }
         documentView = code
+        // A header that the next one pushes out goes behind the bar, and not over it.
+        clipsToBounds = true
         hasVerticalScroller = true
         backgroundColor = CodeLook.background
         automaticallyAdjustsContentInsets = false
@@ -137,6 +139,7 @@ final class CodeView: NSScrollView {
         if new.matches != shown?.matches {
             found = Dictionary(grouping: new.matches, by: \.at).mapValues { $0.map(\.columns) }
         }
+        let isSaid = new.agents != shown?.agents || new.comments != shown?.comments
         shown = new
         take(new.actions)
         if let content = new.foot { foot.rootView = content }
@@ -151,6 +154,7 @@ final class CodeView: NSScrollView {
         follow()
         land()
         arrive()
+        if isSaid { markLines() }
         refresh()
         look(byHand: 0)
     }
@@ -611,7 +615,7 @@ final class CodeView: NSScrollView {
     private func lay(_ range: Range<Double>, isNew: Bool = false) {
         if isNew {
             findMarks()
-            findAgentRows()
+            markLines()
         }
         var spots = Set(rows.spots(range))
         // macOS has rows drawn ahead of a scroll, and those stay.
@@ -659,7 +663,6 @@ final class CodeView: NSScrollView {
         // In the middle of a change the rows aren't what's drawn, and the change ends with this.
         guard changing == 0 else { return }
         findMarks()
-        findAgentRows()
         for (spot, cell) in lines {
             cell.shows = shows(spot)
         }
@@ -821,14 +824,15 @@ final class CodeView: NSScrollView {
         let own = rows.files[spot.file].rows
         let before = own[spot.row - 1].kind
         let geometry = rows.geometry
+        let isUnderLine = before == .line || before == .card
         let isNewSide =
-            geometry.isSideBySide
+            geometry.isSideBySide && isUnderLine
             && rows.files[spot.file].cards
                 .contains { $0.id == id && $0.under?.side == .right }
         let place = CardSpot(
             column: geometry.look.column,
             stripe: isNewSide ? geometry.side(.right).lowerBound + geometry.look.column : nil,
-            hasTop: before == .line || before == .card,
+            hasTop: isUnderLine,
             hasBottom: spot.row + 1 == own.count || own[spot.row + 1].kind != .card)
         let width = rows.geometry.width
         if let view = cards[id] {
@@ -916,12 +920,10 @@ final class CodeView: NSScrollView {
             shown.isCurrent =
                 isCurrent && (!geometry.isSideBySide || selection.caret?.side == side)
             shown.isPicked = row.line(own).map { isPicked($0, own, in: file.path) } ?? false
-            for (rows, place) in agentRows where rows.contains(spot) {
-                if geometry.isSideBySide, place.side != side { continue }
-                shown.hasAgentStripe = true
-                // Unified has old lines between the new ones, and those aren't what it's about.
-                if row.line(place.side) != nil { shown.isAgents = true }
-            }
+            (shown.marked, shown.stripe) = marks.at(
+                spot, row, on: geometry.isSideBySide ? [side] : [.right, .left])
+            // The lines you're writing about are one block of colour, without a comment's grey.
+            if shown.isPicked, shown.stripe == .comment { shown.stripe = nil }
             return shown
         }
         return CodeCell.Shows(
@@ -929,18 +931,9 @@ final class CodeView: NSScrollView {
             isEnd: spot.row + 1 == file.rows.count)
     }
 
-    private func findAgentRows() {
-        agentRows = (shown?.agents ?? []).compactMap { place in
-            let end = LinePlace(path: place.path, side: place.side, line: place.line)
-            var start = end
-            start.line = place.startLine ?? place.line
-            guard let first = rows.spot(of: start), var last = rows.spot(of: end),
-                rows[last].line(place.side) == place.line, first <= last
-            else { return nil }
-            // A long line has more than one row.
-            while let next = rows.after(last), codeLines.isSameLine(last, next) { last = next }
-            return (first...last, place)
-        }
+    private func markLines() {
+        marks = LineMarks(
+            comments: shown?.comments ?? [], agents: shown?.agents ?? [], in: codeLines)
     }
 
     private func isPicked(_ line: Int, _ side: DiffSide, in path: String) -> Bool {

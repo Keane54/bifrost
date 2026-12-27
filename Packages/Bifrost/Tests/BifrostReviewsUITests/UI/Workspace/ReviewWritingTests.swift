@@ -373,6 +373,8 @@ struct ReviewWritingTests {
         workspace.page.stop()
         workspace.talk.threads.append(
             try thread("T2", line: 6, comments: [try comment("C2", at: 0)]))
+        // Another look at GitHub, or the next page would do with what the first one read.
+        workspace.source.list.lastPoll = Workspace.now.addingTimeInterval(60)
         let next = ReviewPage(
             links: workspace.links, clock: workspace.clock, now: { Workspace.now }, zone: .gmt)
         defer { next.stop() }
@@ -406,6 +408,26 @@ struct ReviewWritingTests {
         await waitUntil { card(.conversation(first)) != nil && writing.cards.count == 2 }
         expectEqual(card(.conversation(first))?.under?.line, 4)
         #expect(card(.conversation(try #require(NodeID("T4"))))?.under == nil)
+    }
+
+    // All the lines of one that's about several, and only for the ones that stand under them.
+    @Test func theLinesOfACommentAreKnown() async throws {
+        var long = try thread("T1", line: 6, comments: [try comment("C1", at: 0)])
+        long.startLine = 4
+        workspace.talk.threads = [
+            long, try thread("T2", line: nil, side: nil, comments: [try comment("C2", at: 0)]),
+        ]
+        try await load()
+        await waitUntil { writing.cards.count == 2 }
+        expectEqual(writing.lines, [place(6, from: 4)])
+        // After a push it's still about the lines you see.
+        workspace.talk.headSHA = try #require(CommitID(String(repeating: "c", count: 40)))
+        workspace.talk.threads[0].startLine = 40
+        workspace.talk.threads[0].thread.line = 42
+        await workspace.poll()
+        await waitUntil { workspace.page.facts.talk?.value?.headSHA == workspace.talk.headSHA }
+        writing.comment(on: place(8, from: 7))
+        await waitUntil { writing.lines == [place(6, from: 4), place(8, from: 7)] }
     }
 
     @Test func aReplyKnowsWhatWasOnTheScreen() async throws {
@@ -459,29 +481,26 @@ struct ReviewWritingTests {
         let page = workspace.page
         page.talkFolds.start(page.pr)
         page.talkFolds.fold(.talk(id), true)
-        page.talkFolds.fold(.talks("R1"), true)
-        func isFolded() throws -> [Bool] {
-            let card = try #require(page.talkCards.first)
-            let agents = page.agentCards
-            let talk = try #require(card.talks.first)
-            return [page.isFolded(card, agents), page.isFolded(talk, agents)]
+        func isFolded() throws -> Bool {
+            let talk = try #require(page.talkCards.first?.talks.first)
+            return page.isFolded(TalkItem(talk), page.agentCards)
         }
-        #expect(try isFolded() == [true, true] && page.talkOrder.isEmpty)
+        #expect(try isFolded() && page.talkOrder == [id])
         writing.resolve(id, true)
         let tick = try #require(workspace.review.draft.resolves.first)
         expectEqual(tick.lastSeen, Workspace.now.addingTimeInterval(50))
-        #expect(try isFolded() == [false, false] && page.talkOrder == [id])
+        #expect(try !isFolded() && page.talkOrder == [id])
         // A later question is there to read, and the tick doesn't claim that you had seen it. Nor
         // does it go away when somebody resolves it.
         try ask(["C1", "C2", "C3"], isResolved: true)
         await workspace.poll()
-        #expect(try isFolded() == [false, false] && page.talkOrder == [id])
+        #expect(try !isFolded() && page.talkOrder == [id])
         expectEqual(page.talkCards.first?.talks.first?.said.count, 3)
         expectEqual(workspace.review.draft.resolves.map(\.lastSeen), [tick.lastSeen])
         writing.resolve(id, false)
-        try expectEqual(isFolded(), [true, true])
+        #expect(try isFolded() && page.talkOrder.isEmpty)
         writing.reply(to: id)
-        try expectEqual(isFolded(), [false, false])
+        #expect(try !isFolded() && page.talkOrder == [id])
     }
 
     // You deleted one, and another is on its way there. The first can't go into that one, so Cmd+Z
@@ -586,7 +605,7 @@ struct ReviewWritingTests {
         await workspace.poll()
         let facts = try #require(writing.submitFacts)
         expectEqual(facts.comments, [try #require(NodeID("C1")): Workspace.now])
-        #expect(facts.isOwn && writing.submitTitle == "Submit comments\u{2026} \u{00b7} 1 not sent")
+        #expect(facts.isOwn && writing.submitTitle == "Submit comments \u{00b7} 1 not sent")
         #expect(facts.shows(place(3).comment("")) && !facts.shows(place(110).comment("")))
     }
 

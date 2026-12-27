@@ -129,12 +129,17 @@ struct DailySpinner: View {
 }
 
 // Views from left to right that go on to a next line when there's no more room.
-struct WrapLayout: Layout {
-    let gap: CGFloat
+package struct WrapLayout: Layout {
+    private let gap: CGFloat
     // Between two lines, or nil for the same gap.
-    var lineGap: CGFloat?
+    private let lineGap: CGFloat?
 
-    func sizeThatFits(
+    package init(gap: CGFloat, lineGap: CGFloat? = nil) {
+        self.gap = gap
+        self.lineGap = lineGap
+    }
+
+    package func sizeThatFits(
         proposal: ProposedViewSize, subviews: Subviews, cache: inout Void
     ) -> CGSize {
         let lines = lines(proposal.width ?? .infinity, subviews)
@@ -144,7 +149,7 @@ struct WrapLayout: Layout {
                 + (lineGap ?? gap) * CGFloat(max(lines.count - 1, 0)))
     }
 
-    func placeSubviews(
+    package func placeSubviews(
         in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void
     ) {
         var y = bounds.minY

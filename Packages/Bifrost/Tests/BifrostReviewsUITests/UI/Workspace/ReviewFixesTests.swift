@@ -213,7 +213,59 @@ final class ReviewFixesTests {
         try await load()
         workspace.page.section = .files
         workspace.page.showProposals()
-        #expect(fixes.openID == .item(item) && workspace.page.section == .overview)
+        #expect(fixes.openID == .item(item) && workspace.page.section == .feedback)
+        await end()
+    }
+
+    // The card has the first lines of it and can push it, and its page opens from there without
+    // reading it again.
+    @Test func theOneFixOpensInHuginnsCard() async throws {
+        workspace.source.agent = AgentFacts(
+            row: try AgentWorkTests.row(.mine(.comments, .proposals(proposals: 1, questions: 0))))
+        try await load()
+        let page = workspace.page
+        expectEqual(page.agentWork?.needsYou?.inside, .fix(.item(item)))
+        let window = hosted(HuginnCard(page: page), NSSize(width: 800, height: 600))
+        defer { window.close() }
+        let view = try #require(window.contentView)
+        #expect(view.element("Apply and push") == nil)
+        try #require(view.element("View fix")?.accessibilityPerformPress?() == true)
+        await waitUntil { self.fixes.canApply && view.element("+ let line1 = 1") != nil }
+        #expect(!page.isPageOpen && view.element("Apply and push") != nil)
+        let shown = try #require(fixes.current)
+        page.open(fix: .item(item))
+        #expect(page.isPageOpen && fixes.current == shown)
+        page.closePage()
+        #expect(!page.isPageOpen && fixes.current == shown)
+        // What you'd like changed has its box in there too.
+        fixes.revise()
+        fixes.type(notes: "Three.")
+        await waitUntil { view.element("Send to Huginn") != nil }
+        page.open(try Workspace.key(2))
+        #expect(fixes.openID == nil)
+        await end()
+    }
+
+    // It counts on the tab, so it's among what isn't sent.
+    @Test func aFixInYourDraftHasARow() async throws {
+        try await openPage()
+        fixes.addToDraft()
+        let page = workspace.page
+        page.closePage()
+        let window = hosted(DraftView(page: page), NSSize(width: 800, height: 600))
+        defer { window.close() }
+        let view = try #require(window.contentView)
+        func press(_ name: String) { _ = view.element(name)?.accessibilityPerformPress?() }
+        await waitUntil { view.element("fix: two, Fix") != nil }
+        #expect(view.element("1 not sent") != nil && !page.hasNoFeedback)
+        press("fix: two, Fix")
+        await waitUntil { view.element("View fix") != nil }
+        press("View fix")
+        #expect(fixes.isOpen && fixes.openID == .item(item))
+        page.closePage()
+        press("Remove")
+        await waitUntil { view.element("1 not sent") == nil }
+        #expect(writing.draft.fixes.isEmpty)
         await end()
     }
 
@@ -717,7 +769,7 @@ final class ReviewFixesTests {
         #expect(workspace.page.showsFiles && workspace.page.section == .files)
         // Its own view as well, when that's where you were.
         fixes.open(.item(item))
-        try review.press("2")
+        try review.press("3")
         #expect(!fixes.isOpen && workspace.page.showsFiles)
         await end()
     }

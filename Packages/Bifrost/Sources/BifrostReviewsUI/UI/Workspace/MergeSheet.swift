@@ -1,5 +1,5 @@
-// The sheet of Merge, the button for it in the bar, and how the window opens it. All it knows is in
-// MergeModel. No key merges: the button has no shortcut, so Return and Cmd+Return do nothing here.
+// The sheet of Merge, and how the window opens it. All it knows is in MergeModel. No key merges:
+// the button has no shortcut, so Return and Cmd+Return do nothing here.
 import AppKit
 import BifrostFoundation
 import BifrostLook
@@ -24,7 +24,7 @@ struct MergeSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if let status = model.status {
-                        Text(status).look(.name, Look.strong)
+                        Text(status).look(.name, SoftLook.strong)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if let facts = model.facts { goes(facts) }
@@ -56,7 +56,7 @@ struct MergeSheet: View {
     private func goes(_ facts: MergeFacts) -> some View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 8) {
             GridRow {
-                Text("Method").look(.name, Look.second)
+                Text("Method").look(.name, SoftLook.second)
                 MethodPicker(model: model)
             }
             row("Branch", "\(clean(facts.branch)) at \(facts.fresh.head.short), \(commits(facts))")
@@ -72,7 +72,7 @@ struct MergeSheet: View {
     // Each method has boxes of its own, so Cmd+Z never brings back the words of the other one.
     @ViewBuilder private var message: some View {
         if model.isLoadingMessage {
-            part("Commit title") { Text("Loading\u{2026}").look(.name, Look.second) }
+            part("Commit title") { Text("Loading\u{2026}").look(.name, SoftLook.second) }
         }
         if let title = model.commitTitle {
             part("Commit title") {
@@ -84,7 +84,8 @@ struct MergeSheet: View {
                 .overlay(alignment: .topLeading) {
                     // Why it can't be merged like that.
                     if title.trimmed().isEmpty {
-                        Text("Required").font(WritingLook.code).foregroundStyle(Look.faint.color)
+                        Text("Required").font(WritingLook.code)
+                            .foregroundStyle(SoftLook.faint.color)
                             .padding(.horizontal, WritingLook.inset.width)
                             .padding(.vertical, WritingLook.inset.height)
                             .allowsHitTesting(false)
@@ -107,17 +108,17 @@ struct MergeSheet: View {
         _ label: String, @ViewBuilder _ content: () -> some View
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(label).look(.name, Look.second)
+            Text(label).look(.name, SoftLook.second)
             content()
         }
         .disabled(model.isRunning)
     }
 
     private func row(
-        _ label: String, _ value: String, _ colour: TokenColour = Look.text
+        _ label: String, _ value: String, _ colour: TokenColour = SoftLook.text
     ) -> some View {
         GridRow {
-            Text(label).look(.name, Look.second).fixedSize()
+            Text(label).look(.name, SoftLook.second).fixedSize()
             Text(verbatim: value).look(.name, colour).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -160,34 +161,6 @@ private struct MethodPicker: View {
             .accessibilityLabel("Method")
         } else {
             Text(model.method.map(MergeWords.method) ?? "").look(.name)
-        }
-    }
-}
-
-// In the bar, at the place of Submit, when merging is what's next. What you've written and not sent
-// comes first.
-struct MergeBarButton: View {
-    let page: ReviewPage
-
-    private static func way(_ page: ReviewPage) -> MergeWay? {
-        SubmitButton.words(page) == nil ? page.mergeWay : nil
-    }
-
-    static func width(_ page: ReviewPage) -> CGFloat {
-        way(page).map { TextWidth.of($0.button, isMedium: true) + 28 } ?? 0
-    }
-
-    var body: some View {
-        if let way = Self.way(page), let pr = page.pr {
-            Button(way.button) {
-                switch way {
-                case .here: page.mergePR(pr)
-                case .onGitHub: page.links.openOnGitHub?(pr)
-                }
-            }
-            // Overview says Merge too, so both look the same. A page over it has its own main one.
-            .buttonStyle(LookButtonStyle(style: QueueLook.style, main: !page.isPageOpen))
-            .help(way.note ?? "")
         }
     }
 }

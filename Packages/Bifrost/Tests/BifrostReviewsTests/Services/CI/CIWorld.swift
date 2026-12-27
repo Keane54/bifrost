@@ -582,12 +582,13 @@ final class CIWorld {
             return switch query.name {
             case HeadQueries.name: .success(now.answer(branch, base: commits.base))
             case RequestQueries.contextName:
-                .success(
-                    WritesData.context(
-                        head: now.head ?? branch, state: now.state, author: now.author,
-                        fork: now.isFork))
-            case RequestQueries.threadsName: .success(WritesData.threads(threads))
-            case RequestQueries.commentsName: .success(WritesData.comments([]))
+                WritesData.together([
+                    .success(
+                        WritesData.context(
+                            head: now.head ?? branch, state: now.state, author: now.author,
+                            fork: now.isFork)),
+                    .success(WritesData.threads(threads)), .success(WritesData.comments([])),
+                ])
             case RequestQueries.stateName: .success(state(of: query.variables["thread"]))
             default: nil
             }

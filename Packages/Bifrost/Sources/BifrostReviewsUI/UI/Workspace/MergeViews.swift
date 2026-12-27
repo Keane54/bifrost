@@ -18,11 +18,11 @@ struct MergeView: View {
                 merge.close()
             } actions: {
                 if let open = merge.open {
-                    Button("Discard merge\u{2026}") { asksToDiscard = true }
+                    Button("Discard merge") { asksToDiscard = true }
                         .disabled(!merge.canDiscard)
                         .help(MergeText.discards)
-                    Button("Push merge\u{2026}") { asked = open.commit }
-                        .buttonStyle(SheetButton(main: true))
+                    Button("Push merge") { asked = open.commit }
+                        .buttonStyle(AgentButtonStyle())
                         .disabled(!merge.canPush)
                         .help(page.links.sendsFixes ? "" : FixText.isTurnedOff)
                 }
@@ -38,7 +38,7 @@ struct MergeView: View {
             }
         }
         .look(.name)
-        .background(Look.page.color)
+        .background(SoftLook.page.color)
         .sheet(isPresented: asks) {
             if let open = merge.open { PushMergeSheet(merge: open, page: page) { asked = nil } }
         }
@@ -63,9 +63,9 @@ struct MergeView: View {
         let problem = merge.problem
         if let open = merge.open {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Resolved merge").look(.heading, Look.strong)
+                Text("Resolved merge").look(.heading, SoftLook.strong)
                     .accessibilityAddTraits(.isHeader)
-                Text(verbatim: MergeText.title(open)).look(.name, Look.second)
+                Text(verbatim: MergeText.title(open)).look(.name, SoftLook.second)
             }
         }
         if let problem {
@@ -85,8 +85,8 @@ struct MergeView: View {
                     }
                 }
                 if problem == nil {
-                    Text(MergeText.waits(open)).look(.name, Look.second)
-                    Text(MergeText.pushes(open)).look(.name, Look.second)
+                    Text(MergeText.waits(open)).look(.name, SoftLook.second)
+                    Text(MergeText.pushes(open)).look(.name, SoftLook.second)
                 }
             }
             .lineSpacing(3)

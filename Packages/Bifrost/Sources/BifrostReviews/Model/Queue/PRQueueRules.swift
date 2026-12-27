@@ -57,7 +57,7 @@ private struct PRQueueRules {
     let reviewed: [PRKey: ReviewedMark]
     let opened: [PRKey: Date]
     let snoozes: [PRKey: String]
-    static let notReady = PRReason("Not ready for review yet")
+    static let notReady = PRReason("Not ready for review yet", icon: .state)
 
     func row(_ row: ReviewRow) -> PRQueueRow {
         switch row.state {
@@ -74,7 +74,7 @@ private struct PRQueueRules {
             row, .closed,
             PRReason(
                 isMerged ? "Merged" : "Closed",
-                at: reviewed[row.id]?.closedAt ?? reviewed[row.id]?.updatedAt),
+                at: reviewed[row.id]?.closedAt ?? reviewed[row.id]?.updatedAt, icon: .state),
             actions: [.clear])
         made.state = isMerged ? .merged : .closed
         return made
@@ -93,10 +93,12 @@ private struct PRQueueRules {
             let time = snoozes[row.id] ?? ""
             return made(
                 row, .snoozed, PRReason("Snoozed until \(time)"), actions: actions + [.endSnooze])
-        case .youApproved: return made(row, .reviewed, PRReason("You approved", at: yours))
-        case .youCommented: return made(row, .reviewed, PRReason("You commented", at: yours))
+        case .youApproved:
+            return made(row, .reviewed, PRReason("You approved", at: yours, icon: .approved))
+        case .youCommented:
+            return made(row, .reviewed, PRReason("You commented", at: yours, icon: .talk))
         case .youRequestedChanges:
-            return waits(row, .changes, PRReason("You requested changes", at: yours))
+            return waits(row, .changes, PRReason("You requested changes", at: yours, icon: .failed))
         case .approvedByOthers, .newRequest, .draftReady, .reviewed, .newCommits, .failed,
             .waitingForYou, .trustNeeded, .reviewing, .queued, .teamRequest:
             break
@@ -116,7 +118,8 @@ private struct PRQueueRules {
             : again ? "Re-review requested" : "Review requested"
         reasons.append(
             PRReason(
-                asked, at: pr?.requestedAt, step: again ? .reReview : .review, isSaid: !isTeam))
+                asked, at: pr?.requestedAt, step: again ? .reReview : .review, isSaid: !isTeam,
+                icon: .person))
         // The first reason gives the step, and this is the first thing to say after it.
         if row.asks { reasons.insert(PRReason(RowText.asks.text, about: .input), at: 1) }
         // What a draft's checks say is for its author.
@@ -125,13 +128,13 @@ private struct PRQueueRules {
         switch state {
         case .draftReady where !row.pendingOnGitHub, .reviewed:
             reasons.append(PRReason(RowText.reviewReady, about: .findings))
-        case .approvedByOthers: reasons.append(PRReason("Approved by others"))
+        case .approvedByOthers: reasons.append(PRReason("Approved by others", icon: .approved))
         case .newCommits:
             var reason = PRReason("New commits since Huginn\u{2019}s review", about: .commits)
             reason.short = "New commits"
             reasons.append(reason)
-        case .failed: reasons.append(PRReason(RowText.reviewFailed))
-        case .trustNeeded: reasons.append(PRReason(RowText.requiresTrust))
+        case .failed: reasons.append(PRReason(RowText.reviewFailed, icon: .agent))
+        case .trustNeeded: reasons.append(PRReason(RowText.requiresTrust, icon: .agent))
         default: break
         }
         // One that waits for your answer doesn't go on by itself.
@@ -159,10 +162,11 @@ private struct PRQueueRules {
             }
         var reasons: [PRReason] = []
         if row.merge != nil {
-            reasons.append(PRReason(RowText.conflictsResolved, step: .push))
+            reasons.append(PRReason(RowText.conflictsResolved, step: .push, icon: .agent))
         } else if pr.mergeable == .conflicting {
             reasons.append(
-                PRReason("Conflicts with \(pr.baseRef)", step: .resolve, isBad: true))
+                PRReason(
+                    "Conflicts with \(pr.baseRef)", step: .resolve, isBad: true, icon: .branch))
         }
         if let changes = pr.changeRequest(besides: viewer) {
             reasons.append(
@@ -176,7 +180,8 @@ private struct PRQueueRules {
             return yourMove(row, .needsAttention, reasons, isWorking: isWorking)
         }
         let approval = newestApproval(pr).map {
-            PRReason("Approved by \($0.author.login)", at: $0.submittedAt, step: .merge)
+            PRReason(
+                "Approved by \($0.author.login)", at: $0.submittedAt, step: .merge, icon: .approved)
         }
         let asked = pr.requestedUsers + pr.requestedTeams
         if canMerge(pr, agent) {
@@ -184,8 +189,8 @@ private struct PRQueueRules {
             // the row says who hasn't yet.
             let reason =
                 approval
-                ?? asked.first.map { PRReason("Waiting for \($0)", step: .merge) }
-                ?? PRReason("Ready to merge", step: .merge, isSaid: true)
+                ?? asked.first.map { PRReason("Waiting for \($0)", step: .merge, icon: .person) }
+                ?? PRReason("Ready to merge", step: .merge, isSaid: true, icon: .approved)
             // One of the older conversations can still be open, and only the window reads those.
             let more = pr.hasMoreThreads ? [PRReason("More conversations", about: .more)] : []
             return yourMove(row, .readyToMerge, [reason] + more, isWorking: false)
@@ -196,7 +201,7 @@ private struct PRQueueRules {
         if pr.mergeStatus == .behind, pr.ci != .running, !pr.isDraft, !isWorking, !isAskedFor,
             isDecided
         {
-            let behind = PRReason("Behind \(pr.baseRef)", step: .update)
+            let behind = PRReason("Behind \(pr.baseRef)", step: .update, icon: .branch)
             return yourMove(
                 row, .needsAttention, [behind] + (approval.map { [$0] } ?? []), isWorking: false)
         }
@@ -204,20 +209,26 @@ private struct PRQueueRules {
         let more = asked.count > 1 ? " and \(asked.count - 1) more" : ""
         let (wait, reason, detail): (PRWait, PRReason, String?) =
             if pr.ci == .running {
-                (.checks, PRReason("Checks running"), running(pr))
+                (.checks, PRReason("Checks running", icon: .running), running(pr))
             } else if let first = asked.first {
-                (.review, PRReason("Waiting for \(first)"), first + more)
+                (.review, PRReason("Waiting for \(first)", icon: .person), first + more)
             } else if isAskedFor {
-                (.review, PRReason(RowText.awaitingReview), nil)
+                (.review, PRReason(RowText.awaitingReview, icon: .person), nil)
             } else if pr.mergeStatus == .blocked {
                 // GitHub doesn't say why.
                 (.blocked, PRReason("Blocked on GitHub"), nil)
             } else if pr.mergeStatus == .unknown {
-                (.conflicts, PRReason("Checking for conflicts"), nil)
+                (.conflicts, PRReason("Checking for conflicts", icon: .running), nil)
             } else if pr.mergeStatus == nil {
-                (.conflicts, PRReason("Waiting for GitHub"), "Merge status unavailable")
+                (
+                    .conflicts, PRReason("Waiting for GitHub", icon: .running),
+                    "Merge status unavailable"
+                )
             } else {
-                (.review, approval ?? PRReason(RowText.awaitingReview), approval?.text)
+                (
+                    .review, approval ?? PRReason(RowText.awaitingReview, icon: .person),
+                    approval?.text
+                )
             }
         return waits(row, wait, reason, for: detail, isWorking: isWorking)
     }
@@ -248,10 +259,11 @@ private struct PRQueueRules {
                 fixes: proposals - row.choices - row.replies - row.ticketEdits, row,
                 questions: questions + row.choices)
         case .waitsForYou: [PRReason(RowText.requiresAttention, step: .reply, about: .input)]
-        case .unpushedChanges, .unpushedComments, .unpushedCI: [PRReason(RowText.unpushed)]
-        case .askAgain: [PRReason(RowText.notApplied)]
-        case .error: [PRReason(RowText.agentError)]
-        case .trustNeeded: [PRReason(RowText.requiresTrust)]
+        case .unpushedChanges, .unpushedComments, .unpushedCI:
+            [PRReason(RowText.unpushed, icon: .agent)]
+        case .askAgain: [PRReason(RowText.notApplied, icon: .agent)]
+        case .error: [PRReason(RowText.agentError, icon: .agent)]
+        case .trustNeeded: [PRReason(RowText.requiresTrust, icon: .agent)]
         case .fixing, .resolvingConflicts, .fixingCI, .queued, .cloning, .waiting, .retryingCI,
             .fork, .conflicts, .mergeReady, .readyToMerge:
             []
@@ -336,7 +348,8 @@ private struct PRQueueRules {
     private func kept(_ row: ReviewRow, _ verdict: ReviewVerdict) -> PRQueueRow {
         let mark = reviewed[row.id]
         if verdict == .requestChanges {
-            let asked = PRReason("You requested changes", at: mark?.reviewedAt, isSaid: true)
+            let asked = PRReason(
+                "You requested changes", at: mark?.reviewedAt, isSaid: true, icon: .failed)
             guard row.since != nil else { return waits(row, .changes, asked, actions: [.clear]) }
             // There's something new to look at, so it's your move again.
             var commits = PRReason(
@@ -350,12 +363,13 @@ private struct PRQueueRules {
         let since = row.since.map { [PRReason($0.text)] } ?? []
         let (group, reason): (PRGroup, PRReason) =
             switch verdict {
-            case .approve: (.reviewed, PRReason("You approved", at: mark?.reviewedAt))
+            case .approve:
+                (.reviewed, PRReason("You approved", at: mark?.reviewedAt, icon: .approved))
             // The time is the review's, as GitHub's answer has none for the dismissal.
             case .comment where mark?.isDismissed == true:
-                (.reviewed, PRReason("Your dismissed review", at: mark?.reviewedAt))
+                (.reviewed, PRReason("Your dismissed review", at: mark?.reviewedAt, icon: .talk))
             case .comment, .requestChanges:
-                (.reviewed, PRReason("You commented", at: mark?.reviewedAt))
+                (.reviewed, PRReason("You commented", at: mark?.reviewedAt, icon: .talk))
             }
         return made(row, group, reason, others: since, actions: [.clear])
     }
@@ -411,7 +425,12 @@ private struct PRQueueRules {
             author: pr?.author ?? reviewed[row.id]?.author ?? "", isYours: row.tab == .mine,
             isDraft: pr?.isDraft ?? false, reason: reason, others: others, mark: mark,
             isWorking: isWorking, actions: actions)
-        made.size = pr.map { PRQueueRow.Size(added: $0.additions, removed: $0.deletions) }
+        made.size = pr.map {
+            PRQueueRow.Size(added: $0.additions, removed: $0.deletions, files: $0.changedFiles)
+        }
+        made.stamp = PRQueueRow.Stamp(
+            updatedAt: pr?.updatedAt ?? reviewed[row.id]?.updatedAt, head: pr?.headSHA,
+            checks: pr?.ci, mergeable: pr?.mergeable)
         return made
     }
 }

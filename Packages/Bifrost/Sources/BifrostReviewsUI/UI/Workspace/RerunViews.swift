@@ -14,6 +14,7 @@ struct RerunButton: View {
             }
             .buttonStyle(SheetButton(small: true))
             .disabled(!page.rerun.canPress)
+            // What a press starts, or why it can't.
             .help(page.rerun.note ?? "")
             .fixedSize()
         }
@@ -25,7 +26,8 @@ struct RerunLines: View {
 
     var body: some View {
         let model = page.rerun
-        if model.isOffered || !model.lines.isEmpty {
+        let lines = model.lines
+        if model.hold != nil || !lines.isEmpty || model.isOffered && model.couldntLoad {
             VStack(alignment: .leading, spacing: 10) {
                 if let hold = model.hold {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -33,20 +35,17 @@ struct RerunLines: View {
                         Text(hold).fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                let lines = model.lines
                 if !lines.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(lines) { RerunLine(line: $0, pr: page.pr) }
                     }
                 }
-                if let note = model.note {
+                if model.couldntLoad, let note = model.note {
                     HStack(spacing: 8) {
-                        Text(note).foregroundStyle(Look.second.color)
+                        Text(note).foregroundStyle(SoftLook.second.color)
                             .fixedSize(horizontal: false, vertical: true)
-                        if model.couldntLoad {
-                            Button("Try again") { Task { await model.look(again: true) } }
-                                .buttonStyle(SheetButton(small: true))
-                        }
+                        Button("Try again") { Task { await model.look(again: true) } }
+                            .buttonStyle(SheetButton(small: true))
                     }
                 }
             }
@@ -64,9 +63,9 @@ private struct RerunLine: View {
             icon.onTextLine()
             Text(line.name).font(OverviewLook.font(.name, .semibold))
                 .lineLimit(1).truncationMode(.middle)
-            Text(state).foregroundStyle(Look.second.color).fixedSize()
+            Text(state).foregroundStyle(SoftLook.second.color).fixedSize()
             if let detail = line.detail {
-                Text(detail).foregroundStyle(Look.second.color)
+                Text(detail).foregroundStyle(SoftLook.second.color)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)

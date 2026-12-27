@@ -30,6 +30,14 @@ package enum HeldText {
         }
     }
 
+    // Who a reply is to, or the ticket and the field that an edit is of.
+    static func about(_ card: ProposalCard) -> String {
+        if case .ticket(let edit)? = card.ask {
+            return ProposalTexts.ticketPlace(key: edit.key, field: edit.field)
+        }
+        return card.author.map { "To \($0)" } ?? card.place
+    }
+
     // The button that sends it. The text of one that only replies names its button
     // (ProposalTexts.doubtful).
     package static func apply(_ card: ProposalCard) -> String {

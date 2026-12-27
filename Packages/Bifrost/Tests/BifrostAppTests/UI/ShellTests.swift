@@ -1995,7 +1995,7 @@ extension ShellTests {
             let review = try #require(shell.reviewWindow)
             expectEqual(review.page.pr, pr)
             services.onReviewsClick(.draftReady(next))
-            #expect(review.page.pr == next && review.page.section == .overview)
+            #expect(review.page.pr == next && review.page.section == .feedback)
             services.onReviewsClick(.newRequests(4))
             #expect(review.page.pr == next && shell.layout.layout == closed)
             services.onReviewsClick(.needsYou(pr, questions: 1))

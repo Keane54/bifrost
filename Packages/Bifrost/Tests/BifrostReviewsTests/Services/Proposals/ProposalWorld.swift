@@ -145,15 +145,15 @@ final class ProposalWorld {
             if down.contains(query.name) { return .failure(.timedOut) }
             switch query.name {
             case RequestQueries.contextName:
-                return .success(
-                    WritesData.context(
-                        head: w.branch, state: w.hub.state, author: w.hub.author,
-                        decisions: decisions, requested: requested, pending: isPending,
-                        fork: w.hub.isFork))
-            case RequestQueries.threadsName:
-                return .success(WritesData.threads(threads, lacking: lacking))
-            case RequestQueries.commentsName:
-                return .success(isCut ? Self.tooMany : WritesData.comments(comments))
+                return WritesData.together([
+                    .success(
+                        WritesData.context(
+                            head: w.branch, state: w.hub.state, author: w.hub.author,
+                            decisions: decisions, requested: requested, pending: isPending,
+                            fork: w.hub.isFork)),
+                    .success(WritesData.threads(threads, lacking: lacking)),
+                    .success(isCut ? Self.tooMany : WritesData.comments(comments)),
+                ])
             case RequestQueries.stateName:
                 guard case .string(let id)? = query.variables["thread"],
                     let thread = threads.first(where: { $0.id == id })

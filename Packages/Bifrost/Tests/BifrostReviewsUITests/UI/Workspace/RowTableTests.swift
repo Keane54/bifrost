@@ -1,4 +1,5 @@
 import AppKit
+import BifrostLook
 import BifrostTestSupport
 import SwiftUI
 import Testing
@@ -10,7 +11,7 @@ import Testing
 @Suite("a list with headings", .serialized, .testTimeLimit, .tags(.window))
 @MainActor
 struct RowTableTests {
-    private let list = RowTable(hasLines: true)
+    private let list = RowTable(look: RowLook(line: Look.rowLine))
     private let window: NSWindow
 
     init() {
@@ -41,6 +42,12 @@ struct RowTableTests {
 
     private var top: CGFloat { list.contentView.bounds.minY }
 
+    // From the end, so the row stops right below its heading.
+    private func scrollUp(to id: String) {
+        list.scroll(to: "b9")
+        list.scroll(to: id)
+    }
+
     // The cell of a row goes from edge to edge, and so does the one of a heading.
     @Test func everyRowIsAsWideAsTheList() throws {
         for index in 0..<3 {
@@ -53,14 +60,11 @@ struct RowTableTests {
     }
 
     @Test func aHeadingNeverCoversTheRowYouGoTo() {
-        list.scroll(to: "a9", atTop: true)
+        scrollUp(to: "a9")
         // Right below its heading, which is 30 high and stays.
         expectEqual(top, 360)
-        list.scroll(to: "a2", atTop: false)
+        list.scroll(to: "a2")
         expectEqual(top, 80)
-        // The heading itself goes right to the top.
-        list.scroll(to: "b", atTop: true)
-        expectEqual(top, 430)
     }
 
     // It says which row the pointer is on, once for each.
@@ -99,17 +103,10 @@ struct RowTableTests {
         }
         expectEqual(try menu(atY: 5), "a")
         expectEqual(try menu(atY: 35), "a0")
-        list.scroll(to: "b2", atTop: true)
+        scrollUp(to: "b2")
         window.layoutIfNeeded()
         expectEqual(try menu(atY: 5), "b")
         expectEqual(try menu(atY: 35), "b2")
-    }
-
-    @Test func whatStartsFurtherDown() {
-        expectEqual(list.below().first?.id, "a5")
-        expectEqual(list.below(slack: 40).first?.id, "a4")
-        list.scroll(to: "b9", atTop: false)
-        #expect(list.below().isEmpty)
     }
 
     @Test func aNewTextOfAHeadingIsDrawn() throws {
@@ -125,7 +122,7 @@ struct RowTableTests {
     // What you were reading stays where it was, also when the row at the top went somewhere else.
     @Test func aRowThatMovesTakesNothingWithIt() {
         list.select(["a3"])
-        list.scroll(to: "a4", atTop: true)
+        scrollUp(to: "a4")
         let before = list.table.rect(ofRow: 6).minY - top
         var new = rows()
         // a3 is the one under the heading then.

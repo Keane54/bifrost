@@ -403,7 +403,7 @@ struct RoundWritesTests {
             [
                 .replyToThread(thread: first, body: "We keep it."), .resolveThread(first),
             ])
-        expectEqual(f.github.calls.count { $0 == .read(RequestQueries.threadsName) }, 2)
+        expectEqual(f.github.calls.count { $0 == .read(RequestQueries.contextName) }, 2)
         #expect(f.state?.held == [second] && f.state?.handled[first] != nil)
         await f.end()
     }

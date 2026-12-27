@@ -27,9 +27,9 @@ package final class FilesPage {
 
     @ObservationIgnored let links: ReviewPageLinks
     @ObservationIgnored private let facts: PRFacts
-    @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored package let copy: RepositoryCopy
     @ObservationIgnored package let finder: FileFind
+    @ObservationIgnored let ahead: FilesAhead
     // Cmd+Z takes back what you've marked.
     @ObservationIgnored package let undo = UndoManager()
     package private(set) var pr: PRKey?
@@ -63,23 +63,6 @@ package final class FilesPage {
     // MARK: The list
 
     private var list: FileList?
-    // The last comparisons, for going back to one: what each was asked for, and what came. Your
-    // newest review and the account are in it, as another one of those makes another comparison.
-    private struct Kept {
-        struct Question: Equatable {
-            var pr: PRKey
-            var scope: ReviewScope
-            var review: LastReview
-            var account: String?
-        }
-        var question: Question
-        var now: PRNow
-        var comparison: Comparison
-    }
-    static let mostKept = 5
-    // The one you've seen last is at the end.
-    @ObservationIgnored private var kept: [Kept] = []
-
     // The files since your review while all changes are up, so both numbers are known then too.
     private var since:
         (bases: FullBases, review: LastReview, list: FileList, commits: NewCommits?)?
@@ -148,9 +131,13 @@ package final class FilesPage {
         self.links = links
         self.facts = facts
         choices = links.choices()
-        self.clock = clock
         copy = RepositoryCopy(links: links, clock: clock)
+        ahead = FilesAhead(links: links, facts: facts)
         finder = FileFind(links: links, clock: clock)
+        ahead.isWaiting = { [weak self] in
+            guard let self else { return false }
+            return isLoading || copy.isCopying
+        }
         finder.files = { [weak self] in self?.toSearch }
         finder.goTo = { [weak self] in self?.go(to: $0, takesFocus: false) }
     }
@@ -225,36 +212,10 @@ package final class FilesPage {
 
     // MARK: - The comparison
 
-    // For a page that shows what's left to view and no code. It waits as the copying does, so the
-    // arrow keys don't compare every pull request on the way.
-    package func loadSoon() {
-        guard changes == .none, let pr else { return }
-        // There's nothing to wait for with one that's kept.
-        if last(question(pr)) != nil { return load() }
-        counting?.cancel()
-        counting = Task { [clock] in
-            try? await clock.sleep(for: RepositoryCopy.delay)
-            guard !Task.isCancelled, changes == .none else { return }
-            load()
-        }
-    }
-
-    private func question(_ pr: PRKey) -> Kept.Question {
-        Kept.Question(
-            pr: pr, scope: asked, review: links.saved(pr).reviewed, account: facts.account)
-    }
-
-    private func last(_ question: Kept.Question) -> Kept? { kept.last { $0.question == question } }
-
-    private func keep(_ new: Kept) {
-        kept.removeAll { $0.question == new.question }
-        // Coming back gives the files Git was too slow for another try, and so it does your review
-        // when that couldn't be compared.
-        guard new.comparison.notShown.isEmpty,
-            new.question.scope == .all || new.comparison.says != .couldntCompare
-        else { return }
-        kept.append(new)
-        if kept.count > Self.mostKept { kept.removeFirst() }
+    // For every page that shows the files or what's left of them. Only a repository that isn't here
+    // makes it wait for a moment (RepositoryCopy).
+    package func loadOnce() {
+        if changes == .none { load() }
     }
 
     // Reads the comparison and puts it up. It's also the Try again when that failed. One that's up
@@ -273,9 +234,10 @@ package final class FilesPage {
         problem = nil
         isCancelled = false
         // The other scope of the same commits, when you were in that one just now.
-        if !latest, comparison != nil, let last = last(question(pr)), last.now == now {
+        if !latest, comparison != nil, let last = links.kept.compared(links.question(pr, asked)),
+            last.now == now
+        {
             isLoading = false
-            keep(last)
             show(last.comparison)
             if toFirstNotViewed, let next = rows.next(after: nil) { go(to: next) }
             return
@@ -284,11 +246,18 @@ package final class FilesPage {
         if comparison == nil { changes = .loading }
         // Taken here, so one that fails in the meantime isn't started again without you asking.
         let copying = copy.task(pr)
-        let question = question(pr)
-        let last = latest || comparison != nil ? nil : last(question)
+        let question = links.question(pr, asked)
+        var last = latest || comparison != nil ? nil : links.kept.compared(question)
+        // The same one may be on its way already, from before you opened it.
+        let making = latest || comparison != nil ? nil : ahead.making(question)
         loading = Task { [asked] in
+            defer { if !Task.isCancelled { ahead.goOn() } }
             do {
                 try await copying.value
+                if last == nil, let making {
+                    await making.value
+                    last = links.kept.compared(question)
+                }
                 guard !Task.isCancelled, self.pr == pr else { return }
                 if let last {
                     self.now = last.now
@@ -297,11 +266,9 @@ package final class FilesPage {
                 }
                 var known = latest ? nil : self.now
                 if let last {
-                    let head = try await facts.recentHead().read
-                    let isSame = head.head == last.now.head && head.baseRef == last.now.target
+                    let head = try await facts.recentHead()
                     guard !Task.isCancelled, self.pr == pr else { return }
-                    if isSame {
-                        keep(last)
+                    if last.now.isStill(head) {
                         isLoading = false
                         return
                     }
@@ -317,7 +284,7 @@ package final class FilesPage {
                 self.now = now
                 wantsLatest = false
                 isLoading = false
-                keep(Kept(question: question, now: now, comparison: comparison))
+                links.kept.keep(.init(question: question, now: now, comparison: comparison))
                 show(comparison)
                 if toFirstNotViewed, last == nil, let next = rows.next(after: nil) { go(to: next) }
             } catch {
@@ -432,12 +399,14 @@ package final class FilesPage {
     }
     // What was pushed after your review. nil: nothing, or it isn't known yet.
     package var newCommits: NewCommits? {
-        guard changes == .shown, let pr, let comparison else { return nil }
-        if comparison.says == .versionGone { return comparison.commits }
-        guard let since, since.bases == comparison.bases,
-            since.review == links.saved(pr).reviewed
-        else { return nil }
-        return since.commits
+        guard hasComparedNew else { return nil }
+        return comparison?.says == .versionGone ? comparison?.commits : since?.commits
+    }
+    // So with no new commits there are none.
+    var hasComparedNew: Bool {
+        guard changes == .shown, let pr, let comparison else { return false }
+        if comparison.says == .versionGone { return true }
+        return since?.bases == comparison.bases && since?.review == links.saved(pr).reviewed
     }
     // How much they change together, without what came in from the target.
     package var newSize: DiffStat? {
@@ -452,12 +421,6 @@ package final class FilesPage {
     package var leftNow: FilesText.Left? {
         let lines = leftLines
         return lines.first { $0.scope == (isSince ? .sinceReview : .all) } ?? lines.first
-    }
-    // How much of that comparison you've viewed, from 0 to 1.
-    package var shareViewed: Double {
-        guard let left, left.all.total > 0 else { return 0 }
-        let count = isSince ? left.sinceReview ?? left.all : left.all
-        return count.total == 0 ? 1 : 1 - Double(count.remaining) / Double(count.total)
     }
     // Both numbers, for the tip on it.
     package var leftTip: String { leftLines.map(\.whole).joined(separator: "\n") }

@@ -30,25 +30,25 @@ struct WritingTextTests {
     // Nobody may think that something's on its way when it isn't.
     @Test func theButtonSaysWhatIsNotSent() throws {
         var saved = SavedReview()
-        expectEqual(WritingText.submit(saved, isOwn: false), "Submit review\u{2026}")
-        expectEqual(WritingText.submit(saved, isOwn: true), "Submit comments\u{2026}")
+        expectEqual(WritingText.submit(saved, isOwn: false), "Submit review")
+        expectEqual(WritingText.submit(saved, isOwn: true), "Submit comments")
         let conversation = try #require(NodeID("T1"))
         saved.draft.replies = [
             DraftReply(conversation: conversation, lastSeen: .now, text: "Yes", finished: false)
         ]
         expectEqual(
             WritingText.submit(saved, isOwn: false),
-            "Submit review\u{2026} \u{00b7} 1 unfinished")
+            "Submit review \u{00b7} 1 unfinished")
         saved.draft.replies[0].finished = true
         saved.draft.resolves = [ResolveTick(conversation: conversation, lastSeen: .now)]
         expectEqual(
-            WritingText.submit(saved, isOwn: false), "Submit review\u{2026} \u{00b7} 2 not sent")
+            WritingText.submit(saved, isOwn: false), "Submit review \u{00b7} 2 not sent")
         // A tick waits for a reply that isn't finished, so only the other one goes.
         saved.draft.replies[0].finished = false
         saved.draft.resolves.append(
             ResolveTick(conversation: try #require(NodeID("T2")), lastSeen: .now))
         expectEqual(
-            WritingText.submit(saved, isOwn: false), "Submit review\u{2026} \u{00b7} 1 not sent")
+            WritingText.submit(saved, isOwn: false), "Submit review \u{00b7} 1 not sent")
         let unsent = try #require(QueueRow.Unsent(saved))
         #expect(unsent.ready == 1 && unsent.unfinished == 1)
     }

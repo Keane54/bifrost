@@ -12,9 +12,9 @@ import Observation
 @MainActor
 @Observable
 package final class ReviewNotes {
-    // Where a note's box is. The panel and the code show the same notes beside each other, and only
-    // one of them can have the box.
-    package enum Side: Sendable { case code, panel }
+    // Where a note's box is. The panel and the code show the same notes beside each other, Feedback
+    // has the ones about the whole, and only one of them can have the box.
+    package enum Side: Sendable { case code, panel, feedback }
 
     @ObservationIgnored private let links: ReviewPageLinks
     @ObservationIgnored private let files: FilesPage
@@ -150,13 +150,13 @@ package final class ReviewNotes {
         files.bringUp(place)
     }
 
-    // One about the whole pull request, from the panel.
-    package func writeOnAll() {
+    // One about the whole pull request, from the panel or on Feedback.
+    package func writeOnAll(in side: Side = .panel) {
         guard files.pr != nil, trouble == nil else { return }
         if let note = all.first(where: { $0.anchor == nil && $0.isNothing }) {
-            return edit(note.id, in: .panel)
+            return edit(note.id, in: side)
         }
-        begin(PrivateNote(anchor: nil, text: ""), in: .panel)
+        begin(PrivateNote(anchor: nil, text: ""), in: side)
     }
 
     // Any line that's in the pull request can have one, also where GitHub takes no comment and when

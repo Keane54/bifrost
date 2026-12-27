@@ -291,11 +291,16 @@ package struct PRHead: Sendable, Equatable {
     package var isPart: Bool
     // GitHub's number for the repository, which stays when it gets another name.
     package var repository: Int?
+    // How many files it changes.
+    package var files: Int?
+    // The newest commit of the branch it goes into, unlike the one that's kept with the pull
+    // request (HeadRead.base). nil: the branch is gone, or GitHub didn't say.
+    package var tip: CommitID?
 
     package init(
         read: HeadRead, merged: PRNow.Merged = .no, status: MergeStatus? = nil,
         decision: ReviewDecision? = nil, canUpdate: Bool? = nil, hasQueue: Bool? = nil,
-        isPart: Bool = false, repository: Int? = nil
+        isPart: Bool = false, repository: Int? = nil, files: Int? = nil, tip: CommitID? = nil
     ) {
         self.read = read
         self.merged = merged
@@ -305,6 +310,8 @@ package struct PRHead: Sendable, Equatable {
         self.hasQueue = hasQueue
         self.isPart = isPart
         self.repository = repository
+        self.files = files
+        self.tip = tip
     }
 }
 

@@ -13,37 +13,24 @@ struct FailedCheckView: View {
     // So much of a long line is drawn. Copy has all of it.
     private static let width = 240
 
-    private var isOptional: Bool { check.need == .notRequired }
     private var log: CheckLog? {
         if case .read(let log)? = page.logs.logs[job] { log } else { nil }
     }
 
     var body: some View {
         let isOpen = page.logs.isOpen(job)
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                page.logs.fold(job)
-            } label: {
-                HStack(spacing: 10) {
-                    StateIcon(state: isOptional ? .warning : .failed)
-                    Text(check.name).font(OverviewLook.font(.name, .semibold))
-                        .lineLimit(1).truncationMode(.middle).help(check.name)
-                    Text(CheckText.facts(check, log)).foregroundStyle(Look.second.color)
-                        .lineLimit(1).truncationMode(.middle).layoutPriority(-1)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(Look.second.color)
-                        .rotationEffect(.degrees(isOpen ? 90 : 0))
-                }
-                .frame(height: 40)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue(isOpen ? "Shown" : "Hidden")
-            if isOpen {
-                VStack(alignment: .leading, spacing: 12) { content }
-                    .padding(EdgeInsets(top: 2, leading: 24, bottom: 16, trailing: 0))
-            }
+        PageRow(name: check.name, summary: CheckText.summary(check, log), isOpen: isOpen) {
+            page.logs.fold(job)
+        } icon: {
+            StateIcon(state: CheckText.icon(check))
+        }
+        .checkName(check, CheckText.facts(check, log), page)
+        if isOpen {
+            VStack(alignment: .leading, spacing: 12) { content }
+                .padding(EdgeInsets(top: 12, leading: PageRowLook.inside, bottom: 14, trailing: 12))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(SoftLook.sideBar.color)
+            HairLine()
         }
     }
 
@@ -69,7 +56,7 @@ struct FailedCheckView: View {
                     note("The log is empty")
                 } else {
                     reason(text)
-                    lines(text)
+                    lines(text, of: log.step)
                 }
             }
             foot(log.text?.reason)
@@ -77,7 +64,8 @@ struct FailedCheckView: View {
     }
 
     private func note(_ text: String) -> some View {
-        Text(text).foregroundStyle(Look.second.color).fixedSize(horizontal: false, vertical: true)
+        Text(text).foregroundStyle(SoftLook.second.color)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     // MARK: - The reason
@@ -88,7 +76,7 @@ struct FailedCheckView: View {
             VStack(alignment: .leading, spacing: 3) {
                 if let test = reason.test {
                     Text(test).font(OverviewLook.font(.name, .semibold))
-                        .foregroundStyle(Look.strong.color)
+                        .foregroundStyle(SoftLook.strong.color)
                 }
                 Text(reason.message)
                 if let file = reason.file {
@@ -99,7 +87,7 @@ struct FailedCheckView: View {
                             Text("Not changed in this pull request").fixedSize()
                         }
                     }
-                    .foregroundStyle(Look.second.color)
+                    .foregroundStyle(SoftLook.second.color)
                 }
             }
             .textSelection(.enabled)
@@ -111,11 +99,13 @@ struct FailedCheckView: View {
 
     // MARK: - The log
 
-    private func lines(_ text: LogText) -> some View {
+    private func lines(_ text: LogText, of step: String?) -> some View {
         let shown = page.logs.shown(job, text)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 14) {
-                Text(CheckText.lines(shown, text)).foregroundStyle(Look.second.color)
+                if let step { Text(step).lineLimit(1).help(step) }
+                Text(CheckText.lines(shown, text)).foregroundStyle(SoftLook.second.color)
+                    .fixedSize()
                 Spacer(minLength: 0)
                 if shown.count < text.lines.count {
                     Button("Show more") { page.logs.showMore(job) }.buttonStyle(QuietLink())
@@ -129,7 +119,7 @@ struct FailedCheckView: View {
                 ForEach(shown, id: \.self) { at in line(at, text) }
             }
             .padding(.vertical, 6)
-            .background(Look.field.color)
+            .background(SoftLook.field.color)
             .overlay { Rectangle().strokeBorder(Look.hairline.color) }
         }
     }
@@ -140,11 +130,11 @@ struct FailedCheckView: View {
         // Counting all of a line of some megabytes would take a while at each drawing.
         let start = line.prefix(Self.width + 1)
         return HStack(alignment: .top, spacing: 12) {
-            Text(verbatim: "\(at + 1)").foregroundStyle(Look.faint.color)
+            Text(verbatim: "\(at + 1)").foregroundStyle(SoftLook.faint.color)
                 .frame(width: 44, alignment: .trailing)
                 .accessibilityHidden(true)
             Text(start.count > Self.width ? start.prefix(Self.width) + "\u{2026}" : start)
-                .foregroundStyle(isReason ? Look.strong.color : Look.text.color)
+                .foregroundStyle(isReason ? SoftLook.strong.color : SoftLook.text.color)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
             Spacer(minLength: 0)
@@ -159,51 +149,13 @@ struct FailedCheckView: View {
     private func foot(_ reason: FailureReason?) -> some View {
         HStack(spacing: 8) {
             if let reason, case .here = page.logs.place(reason) {
-                Button("Show in Files") { page.showInFiles(reason) }
+                Button("Open file") { page.showInFiles(reason) }
                     .buttonStyle(SheetButton(small: true))
             }
             if let url = check.url {
                 Link("Open on GitHub", destination: url).buttonStyle(SheetButton(small: true))
                     .accessibilityLabel("Open \(check.name) on GitHub")
             }
-        }
-    }
-}
-
-enum CheckText {
-    // "unit tests · optional · 1m 12s". With a step, that it failed goes without saying.
-    static func facts(_ check: HeadCheck, _ log: CheckLog?) -> String {
-        let outcome = PRText.outcome(check)
-        let need: String? =
-            switch check.need {
-            case .required: "required"
-            case .notRequired: "optional"
-            case .notKnown: nil
-            }
-        let step = log?.step
-        return [
-            step, step == nil || outcome != "Failed" ? outcome : nil, need,
-            log?.job.time.map(time),
-        ].compactMap(\.self).joined(separator: " \u{00B7} ")
-    }
-
-    static func time(_ time: TimeInterval) -> String {
-        let seconds = Int(time)
-        if seconds < 60 { return "\(seconds)s" }
-        if seconds < 3600 { return "\(seconds / 60)m \(seconds % 60)s" }
-        return "\(seconds / 3600)h \(seconds / 60 % 60)m"
-    }
-
-    // "Lines 21-32 of 37" or "Line 1 of 1", and how many secrets Bifrost took out.
-    static func lines(_ shown: Range<Int>, _ text: LogText) -> String {
-        let which =
-            shown.count == 1
-            ? "Line \(shown.upperBound)" : "Lines \(shown.lowerBound + 1)-\(shown.upperBound)"
-        let all = "\(which) of \(text.lines.count)"
-        switch text.hidden {
-        case 0: return all
-        case 1: return all + ", 1 secret hidden"
-        default: return all + ", \(text.hidden) secrets hidden"
         }
     }
 }

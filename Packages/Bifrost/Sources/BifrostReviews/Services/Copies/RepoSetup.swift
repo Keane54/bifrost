@@ -2,9 +2,9 @@
 // and trust"). It runs after each good poll, and the Requires trust strip of the Reviews panel
 // shows what it found.
 //
-// - A clone is made when somebody opens a PR or a round starts, and not for every repository of a
-//   poll. Only where a round can start by itself, on one of your own PRs, does a run clone ahead,
-//   so that you can give the trust before the round needs it.
+// - A clone is made when somebody opens a PR or has the review window open, or when a round starts,
+//   and not for every repository of a poll. Only where a round can start by itself, on one of your
+//   own PRs, does a run clone ahead, so that you can give the trust before the round needs it.
 // - The set-up is the first run that does that. It clones one repository at a time, lists each one
 //   that needs trust as soon as its clone is there, and sends no notification. Then the state
 //   records the end of the set-up.

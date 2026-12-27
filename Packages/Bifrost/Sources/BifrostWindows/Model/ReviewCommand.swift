@@ -4,7 +4,7 @@
 import BifrostKeyboard
 
 public enum ReviewCommand: Sendable, Hashable, CaseIterable {
-    case overview, files, checks
+    case overview, feedback, files, checks
     case pullRequests, allPullRequests, fileList, notes, codeOnly
     case previousPullRequest, nextPullRequest, search, refresh
     case previousFile, nextFile, previousStop, nextStop, previousChange, nextChange
@@ -17,6 +17,7 @@ public enum ReviewCommand: Sendable, Hashable, CaseIterable {
     package var title: String {
         switch self {
         case .overview: "Overview"
+        case .feedback: "Feedback"
         case .files: "Files"
         case .checks: "Checks"
         case .pullRequests: "Pull Request List"
@@ -48,9 +49,9 @@ public enum ReviewCommand: Sendable, Hashable, CaseIterable {
         case .note: "Add Note"
         case .explain: "Explain"
         case .reply: "Reply"
-        case .submit: "Submit\u{2026}"
-        case .requestReview: "Request Review\u{2026}"
-        case .updateBranch: "Update Branch\u{2026}"
+        case .submit: "Submit"
+        case .requestReview: "Request Review"
+        case .updateBranch: "Update Branch"
         case .openOnGitHub: "Open on GitHub"
         case .shortcuts: "Keyboard Shortcuts"
         }
@@ -61,8 +62,9 @@ public enum ReviewCommand: Sendable, Hashable, CaseIterable {
     package var key: Character? {
         switch self {
         case .overview: "1"
-        case .files: "2"
-        case .checks: "3"
+        case .feedback: "2"
+        case .files: "3"
+        case .checks: "4"
         case .pullRequests: "q"
         case .allPullRequests: "0"
         case .fileList: "f"
@@ -120,7 +122,7 @@ public enum ReviewCommand: Sendable, Hashable, CaseIterable {
     }
 
     // It's about the files, so it only acts while they show. The keys that go from one file to the
-    // next also go through the conversations of Overview.
+    // next also go through the conversations of Feedback.
     package var isOfFiles: Bool {
         switch self {
         case .previousFile, .nextFile, .previousChange, .nextChange, .viewed, .toggleViewed,
@@ -184,7 +186,7 @@ public struct ReviewMenuState: Sendable, Equatable {
     package var why: [ReviewCommand: String]
     package var isFullScreen: Bool
     package var hasSheet: Bool
-    // In Overview the keys of the files go through the conversations.
+    // In Feedback the keys of the files go through the conversations.
     package var stepsTalks: Bool
 
     package init(
@@ -207,6 +209,6 @@ public struct ReviewMenuState: Sendable, Equatable {
         if stepsTalks, command == .nextFile { return "Next Conversation" }
         if stepsTalks, command == .previousFile { return "Previous Conversation" }
         guard off.contains(command), let why = why[command] else { return command.title }
-        return command.title.replacing("\u{2026}", with: "") + " (\(why))"
+        return "\(command.title) (\(why))"
     }
 }

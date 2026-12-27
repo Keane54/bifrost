@@ -20,7 +20,7 @@ struct KeptTextView: View {
                 // Nobody knows that before GitHub has answered.
                 if page.list.lastPoll != nil {
                     Text(texts.isEmpty ? Self.isGone : "\(Self.isGone) Your text is kept.")
-                        .foregroundStyle(Look.second.color)
+                        .foregroundStyle(SoftLook.second.color)
                 }
                 HStack(spacing: WritingLook.space) {
                     if !texts.isEmpty {
@@ -29,7 +29,7 @@ struct KeptTextView: View {
                     if let open = page.links.openOnGitHub {
                         Button("Open on GitHub") { open(pr) }
                     }
-                    if !texts.isEmpty { Button("Delete\u{2026}") { asks = true } }
+                    if !texts.isEmpty { Button("Delete") { asks = true } }
                 }
                 .buttonStyle(LookButtonStyle(style: QueueLook.style, small: true))
                 ForEach(Array(texts.enumerated()), id: \.offset) { _, text in
@@ -44,7 +44,7 @@ struct KeptTextView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .font(QueueLook.font(.name))
-        .foregroundStyle(Look.text.color)
+        .foregroundStyle(SoftLook.text.color)
         .confirmationDialog("Delete what you wrote about \(pr.text)?", isPresented: $asks) {
             Button("Delete", role: .destructive) { page.links.type(pr) { $0.deleteOwnTexts() } }
         } message: {

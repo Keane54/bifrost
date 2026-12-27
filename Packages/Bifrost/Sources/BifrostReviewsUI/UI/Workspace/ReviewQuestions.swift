@@ -19,8 +19,18 @@ package final class ReviewQuestions {
     @ObservationIgnored private var diffs: [String: [String: [TextPiece]?]] = [:]
     // The question whose first choice, or whose box, takes the keyboard as soon as it's there.
     package private(set) var focus: CardID?
+    // It's the one in Huginn's card that does, and not the one in its conversation.
+    private var isFocusInCard = false
+    // The one you're typing an answer to, and the tab when that's in Huginn's card. It's only set
+    // when it's another one, as whatever reads it would be drawn again with every letter.
+    private(set) var typed: Typed?
     // A test waits for it.
     @ObservationIgnored package private(set) var sending: Task<Void, Never>?
+
+    struct Typed: Equatable {
+        var id: CardID
+        var cardIn: ReviewSection?
+    }
 
     // One proposal of an item, as a later round can bring another.
     private struct Past: Hashable {
@@ -38,7 +48,7 @@ package final class ReviewQuestions {
 
     package var cards: [ProposalCard] { boxes(proposals.cards) }
 
-    // The ones of these that have their box in Overview.
+    // The ones of these that have their box in Feedback.
     func boxes(_ cards: [ProposalCard]) -> [ProposalCard] {
         cards.filter { card in
             !card.isQuiet && !card.isFix && !(card.phase.isOver && old.contains(Past(card)))
@@ -71,20 +81,28 @@ package final class ReviewQuestions {
     }
 
     package func text(_ card: ProposalCard) -> String { proposals.flow?.draft(card.id) ?? "" }
-    package func type(_ card: ProposalCard, _ text: String) {
+    package func type(_ card: ProposalCard, _ text: String) { type(card, text, cardIn: nil) }
+    func type(_ card: ProposalCard, _ text: String, cardIn: ReviewSection?) {
         proposals.flow?.setDraft(card.id, text)
+        let new = Typed(id: card.id, cardIn: cardIn)
+        if typed != new { typed = new }
     }
+    // It keeps its box in Huginn's card while something else comes in.
+    var typedInCard: CardID? { typed.flatMap { $0.cardIn == nil ? nil : $0.id } }
 
     package func canSend(_ card: ProposalCard) -> Bool {
         [.send, .somethingElse, .askForChanges].contains { can($0, card) }
             && !text(card).trimmed().isEmpty
     }
 
-    package func ask(_ id: CardID) { focus = id }
+    package func ask(_ id: CardID) { ask(id, inCard: false) }
+    func ask(_ id: CardID, inCard: Bool) { (focus, isFocusInCard) = (id, inCard) }
+    func wantsFocus(_ id: CardID, inCard: Bool) -> Bool { focus == id && isFocusInCard == inCard }
     package func tookFocus(_ id: CardID) { if focus == id { focus = nil } }
     // Another pull request is open. What was done with before then doesn't have to be said again.
     func opened() {
         focus = nil
+        typed = nil
         diffs = [:]
         old = Set(proposals.cards.filter(\.phase.isOver).map(Past.init))
     }
@@ -95,13 +113,17 @@ package final class ReviewQuestions {
         if can(.pick, card) { run { await $0.pick(card.id, index: index) } }
     }
 
-    package func somethingElse(_ card: ProposalCard) {
+    package func somethingElse(_ card: ProposalCard) { somethingElse(card, inCard: false) }
+    func somethingElse(_ card: ProposalCard, inCard: Bool) {
         guard can(.somethingElse, card) else { return }
         proposals.flow?.somethingElse(card.id)
-        focus = card.id
+        ask(card.id, inCard: inCard)
     }
 
-    package func cancel(_ card: ProposalCard) { proposals.flow?.cancel(card.id) }
+    package func cancel(_ card: ProposalCard) {
+        typed = nil
+        proposals.flow?.cancel(card.id)
+    }
 
     package func send(_ card: ProposalCard) {
         if canSend(card) { run { await $0.send(card.id) } }
@@ -168,7 +190,7 @@ package final class ReviewQuestions {
     package func revise(_ card: ProposalCard) {
         guard can(.askForChanges, card) else { return }
         proposals.flow?.askForChanges(card.id)
-        focus = card.id
+        ask(card.id)
     }
 
     package func redo(_ card: ProposalCard) {
@@ -184,7 +206,7 @@ package final class ReviewQuestions {
 extension ProposalCard {
     // It wants an answer from you.
     var asks: Bool { [.choice, .question, .ci].contains(tag) }
-    // It has a page of its own (ReviewFixes), and everything else has a box in Overview.
+    // It has a page of its own (ReviewFixes), and everything else has a box in Feedback.
     var isFix: Bool { !asks && tag != .reply && tag != .ticket }
 }
 
@@ -196,7 +218,7 @@ extension CardPhase {
 }
 
 extension CardID {
-    // What Overview scrolls to: the conversation or the comment it's about.
+    // What Feedback scrolls to: the conversation or the comment it's about.
     var place: String { item?.text ?? "question:checks" }
     // Its own box in there.
     var box: String { "box:\(place)" }
@@ -226,7 +248,8 @@ extension ReviewPage {
 
     private func first(_ open: [ProposalCard]) -> CardID? {
         guard open.count > 1 else { return open.first?.id }
-        let (strays, places) = (Set(strays.map(\.id)), talkPlaces)
+        let strays = Set(strays.map(\.id))
+        let places = talkItems(talkCards, agentCards).map(\.id)
         return open.min { place($0.id, strays, places) < place($1.id, strays, places) }?.id
     }
 
@@ -234,52 +257,80 @@ extension ReviewPage {
         strays.contains(id) ? -1 : places.firstIndex(of: id.place) ?? places.count
     }
 
-    // Overview unfolds the card it's in and gives it the keyboard.
+    // Feedback unfolds the card it's in and gives it the keyboard.
     package func answer() {
-        if nextQuestion != nil { showInOverview(.questions) }
+        if nextQuestion != nil { showInFeedback(.questions) }
+    }
+
+    // The same for the one Huginn's card is about, from the card.
+    func answer(_ id: CardID) {
+        questions.ask(id)
+        showInFeedback(.held(id))
     }
 
     // What the agent has for you, from a row or an alert in the main window: the first question or
     // reply, or else the first fix, or else what nobody needs any more.
     func showProposals() {
         if !questions.open.isEmpty || !questions.held.isEmpty {
-            showInOverview(.proposals)
-        } else if let fix = fixes.waiting.first {
-            section = .overview
+            showInFeedback(.proposals)
+        } else if let fix = fixes.next {
+            section = .feedback
             open(fix: fix.id)
         } else if !questions.unused.isEmpty || !fixes.unused.isEmpty {
-            showInOverview(.unused)
+            showInFeedback(.unused)
         }
     }
 
-    // Where Overview goes now. Which question or reply comes first depends on the conversations, so
-    // that waits until they've been read. It never takes the keyboard, as a Return you typed for
-    // something else could send an answer.
-    var goal: OverviewPoint.Goal? {
-        guard wanted == .proposals else { return wanted }
-        guard let next = nextQuestion ?? first(questions.held) else { return nil }
-        return next.item != nil && facts.talk == nil ? nil : .held(next)
+    // Where Feedback goes now, once it has anything to go to. Going to what the agent has never
+    // takes the keyboard, as a Return you typed for something else could send an answer.
+    var goal: ReviewGoal? {
+        guard facts.isRead else { return nil }
+        let next: CardID?
+        switch wanted {
+        case .proposals:
+            next = nextQuestion ?? first(questions.held)
+            if next == nil { return nil }
+        case .questions: next = nextQuestion
+        case .held(let id): next = id
+        default: return wanted
+        }
+        return wanted == .proposals ? next.map(ReviewGoal.held) : wanted
     }
 
-    func showInOverview(_ goal: OverviewPoint.Goal) {
+    func showInFeedback(_ goal: ReviewGoal) {
         wantsTable = false
         closePage()
-        section = .overview
+        section = .feedback
         wanted = goal
     }
 
     // Goes to an item of the sheet of Apply all, with a line around it so you see which it is.
     func show(card id: CardID) {
-        showInOverview(.held(id))
+        showInFeedback(.held(id))
         marked = id
     }
 
-    // Where Overview has it: in a box of its own, or in a point when it's a fix and what it's for
-    // isn't among the conversations.
-    func place(of id: CardID) -> String {
-        guard fixes.all.contains(where: { $0.id == id }), !talkPlaces.contains(id.place) else {
-            return id.box
+    // The question that's answered in Huginn's card on that tab. On Feedback one about a
+    // conversation is answered there, so there's one box for it. Until that has been read nobody
+    // knows where it is, and one you've begun to type in stays.
+    func question(_ need: AgentWork.Need?, in section: ReviewSection) -> ProposalCard? {
+        guard case .question(let id)? = need?.inside,
+            let card = questions.open.first(where: { $0.id == id })
+        else { return nil }
+        if section != .feedback || questions.typed == .init(id: id, cardIn: .feedback) {
+            return card
         }
-        return points.first { $0.has(fix: id) }?.id ?? id.box
+        guard let item = id.item else { return card }
+        return facts.talk == nil || talkPlaces.contains(item.text) ? nil : card
+    }
+
+    // The one that's in the card on Feedback.
+    var cardQuestion: CardID? { question(agentWork?.needsYou, in: .feedback)?.id }
+
+    // Where Feedback has it: with its conversation, or in Huginn's card when it's a fix or the one
+    // question and has none, or in a box under that.
+    func place(of id: CardID) -> String {
+        guard !talkPlaces.contains(id.place) else { return id.box }
+        return id == cardQuestion || fixes.all.contains { $0.id == id } ? HuginnCard.place : id.box
     }
 }

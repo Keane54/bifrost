@@ -79,7 +79,7 @@ package enum FilesText {
         package var scope: ReviewScope?
         // "9 of 11 files remaining, 2 generated", beside the name of the comparison.
         package var text: String
-        // "9 of 11 files", for when that's too long for the bar.
+        // "9 of 11 left", for the bar.
         package var brief: String
         // "9 of 11 files remaining since your review", for where that name isn't.
         package var whole: String
@@ -109,7 +109,7 @@ package enum FilesText {
             let short = count.isDone ? viewedAll : files(count.remaining) + " remaining"
             return Left(
                 scope: scope, text: remaining(count) ?? "",
-                brief: count.isDone ? "All viewed" : part(count), whole: some(count) + place,
+                brief: count.isDone ? "All viewed" : brief(count), whole: some(count) + place,
                 full: short + place, isDone: count.isDone)
         }
         let since = left.sinceReview.flatMap { line(.sinceReview, $0) }
@@ -133,6 +133,11 @@ package enum FilesText {
     private static func part(_ left: FilesLeft.Count) -> String {
         left.remaining < left.total
             ? "\(left.remaining) of \(files(left.total))" : files(left.total)
+    }
+
+    private static func brief(_ left: FilesLeft.Count) -> String {
+        left.remaining < left.total
+            ? "\(left.remaining) of \(left.total) left" : "\(left.remaining) left"
     }
 
     private static func files(_ number: Int) -> String { count(number, "file") }

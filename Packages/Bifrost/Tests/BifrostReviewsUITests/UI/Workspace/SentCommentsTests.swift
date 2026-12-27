@@ -102,7 +102,7 @@ struct SentCommentsTests {
         workspace.page.open(pr)
         await workspace.poll()
         #expect(!sent.canEdit(mine) && !sent.canDelete(mine))
-        #expect(ready.isDraft && ready.button == nil && ready.note == nil)
+        #expect(ready.isDraft && ready.offer == nil && ready.note == nil)
         #expect(github.calls.isEmpty)
     }
 
@@ -265,92 +265,6 @@ struct SentCommentsTests {
             isDraft: true, reason: PRReason("Checks failed"))
     }
 
-    private func draft(_ isDraft: Bool, asked: [String] = ["user-b", "user-c"]) throws {
-        let nodes = asked.map { ["requestedReviewer": ["__typename": "User", "login": $0]] }
-        github.answers[OwnQueries.draftName] = .success(
-            try JSONSerialization.data(withJSONObject: [
-                "data": [
-                    "repository": [
-                        "pullRequest": [
-                            "id": "PR_1", "state": "OPEN", "isDraft": isDraft,
-                            "viewerCanUpdate": true,
-                            "reviewRequests": ["totalCount": asked.count, "nodes": nodes],
-                        ]
-                    ]
-                ]
-            ]))
-    }
-
-    @Test func aDraftSaysWhoIsAskedBeforeTheClick() async throws {
-        workspace.source.list.queue = PRQueue([try draftRow()])
-        try draft(true)
-        workspace.page.open(pr)
-        await waitUntil { ready.button == "Ready for review" }
-        expectEqual(ready.note, "Asks user-b and user-c to review, and any code owners")
-        github.answers["markPullRequestReadyForReview"] = .success(
-            Data(
-                """
-                {"data":{"markPullRequestReadyForReview":{"pullRequest":
-                {"id":"PR_1","isDraft":false}}}}
-                """.utf8))
-        github.onWrite = { _ in try? draft(false) }
-        ready.make(click: UserClick())
-        ready.make(click: UserClick())
-        await waitUntil { !ready.isDraft }
-        // The list only knows with the next look at GitHub.
-        #expect(writes == 1 && ready.button == nil && ready.note == nil)
-    }
-
-    // The names that are up are the ones the next click is for, also after one that failed.
-    @Test func theClickIsForTheNamesOnTheScreen() async throws {
-        workspace.source.list.queue = PRQueue([try draftRow()])
-        try draft(true, asked: ["user-b"])
-        workspace.page.open(pr)
-        await waitUntil { ready.button != nil }
-        try draft(true)
-        ready.make(click: UserClick())
-        await ready.making?.value
-        #expect(writes == 0 && ready.message == OwnChangeResult.asksOthers(nil).message)
-        expectEqual(ready.note, "Asks user-b and user-c to review, and any code owners")
-        github.answers["markPullRequestReadyForReview"] = .failure(.refused("No"))
-        ready.make(click: UserClick())
-        await ready.making?.value
-        #expect(writes == 1 && ready.message == GitHubError.refused("No").message)
-        expectEqual(ready.note, "Asks user-b and user-c to review, and any code owners")
-    }
-
-    // A poll can end the doubt right before the click on Check again. That click still only looks.
-    @Test func checkAgainOnADraftNeverSends() async throws {
-        workspace.source.list.queue = PRQueue([try draftRow()])
-        try draft(true)
-        workspace.page.open(pr)
-        await waitUntil { ready.button != nil }
-        github.answers["markPullRequestReadyForReview"] = .failure(.timedOut)
-        ready.make(click: UserClick())
-        await ready.making?.value
-        #expect(ready.isInDoubt && ready.button == "Check again")
-        ready.checkAgain()
-        await ready.making?.value
-        #expect(ready.isInDoubt)
-        time.now += Submission.settleTime
-        await own.check()
-        #expect(!ready.isInDoubt && ready.button == "Ready for review")
-        ready.checkAgain()
-        await ready.making?.value
-        #expect(writes == 1 && ready.message == OwnChangeResult.notThere.message)
-    }
-
-    @Test func aDraftThatDoesNotLoadHasNoButton() async throws {
-        workspace.source.list.queue = PRQueue([try draftRow()])
-        workspace.page.open(pr)
-        await waitUntil { ready.couldNotRead }
-        #expect(ready.isDraft && ready.button == nil)
-        try draft(true, asked: [])
-        ready.read()
-        await waitUntil { ready.button != nil }
-        expectEqual(ready.note, "No reviewers. GitHub asks any code owners.")
-    }
-
     // Somebody else's says it's a draft, and that's all.
     @Test func onlyYourOwnDraftIsAskedAbout() async throws {
         var row = try draftRow()
@@ -358,7 +272,7 @@ struct SentCommentsTests {
         workspace.source.list.queue = PRQueue([row])
         workspace.page.open(pr)
         await workspace.poll()
-        #expect(ready.isDraft && ready.button == nil && ready.note == nil)
+        #expect(ready.isDraft && ready.offer == nil && ready.note == nil)
         #expect(!github.calls.contains(.read(OwnQueries.draftName)))
     }
 

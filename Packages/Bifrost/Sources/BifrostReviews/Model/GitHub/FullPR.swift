@@ -17,18 +17,27 @@ package struct FullThread: Sendable, Equatable {
     package var viewerCanReply: Bool
     // The side its line is on, or nil when GitHub didn't say. Only the review window uses these.
     package var side: DiffSide?
+    // The first of its lines, when it's about more than one of that side.
+    package var startLine: Int?
     package var viewerCanResolve: Bool
 
     package init(
         thread: PRThread, isOutdated: Bool, diffHunk: String, viewerCanReply: Bool,
-        side: DiffSide? = nil, viewerCanResolve: Bool = false
+        side: DiffSide? = nil, startLine: Int? = nil, viewerCanResolve: Bool = false
     ) {
         self.thread = thread
         self.isOutdated = isOutdated
         self.diffHunk = diffHunk
         self.viewerCanReply = viewerCanReply
         self.side = side
+        self.startLine = startLine
         self.viewerCanResolve = viewerCanResolve
+    }
+
+    // The lines it's about, or nil when it's about the whole file or GitHub didn't say.
+    package var place: FindingPlace? {
+        guard let line = thread.line, let side else { return nil }
+        return FindingPlace(path: thread.path, line: line, side: side, startLine: startLine)
     }
 }
 
@@ -406,6 +415,8 @@ private struct FullThreadWire: Decodable {
     var line: Int?
     var viewerCanReply: Bool?
     var diffSide: String?
+    var startLine: Int?
+    var startDiffSide: String?
     var viewerCanResolve: Bool?
     var comments: CursorPage<ThreadCommentWire>?
 
@@ -418,8 +429,18 @@ private struct FullThreadWire: Decodable {
         line = fields.lenient("line")
         viewerCanReply = fields.lenient("viewerCanReply")
         diffSide = fields.lenient("diffSide")
+        startLine = fields.lenient("startLine")
+        startDiffSide = fields.lenient("startDiffSide")
         viewerCanResolve = fields.lenient("viewerCanResolve")
         comments = fields.lenient("comments")
+    }
+
+    // One that starts on the other side has no lines in between to count.
+    private var firstLine: Int? {
+        guard let line, let startLine, startLine < line, startDiffSide == diffSide else {
+            return nil
+        }
+        return startLine
     }
 
     // nil when the thread has no valid ID. A bad comment of the thread is left out.
@@ -433,7 +454,7 @@ private struct FullThreadWire: Decodable {
         return FullThread(
             thread: thread, isOutdated: isOutdated ?? false, diffHunk: first?.diffHunk ?? "",
             viewerCanReply: viewerCanReply ?? false,
-            side: diffSide.flatMap(DiffSide.init(rawValue:)),
+            side: diffSide.flatMap(DiffSide.init(rawValue:)), startLine: firstLine,
             viewerCanResolve: viewerCanResolve ?? false)
     }
 }

@@ -123,6 +123,48 @@ struct TalkCardTests {
         expectEqual(HunkLine.of(full).count, 1)
     }
 
+    @Test func theLinesAConversationIsAboutAreMarked() throws {
+        var full = try thread("T1", of: nil, at: 1)
+        full.diffHunk = "@@ -10,4 +12,5 @@\n one\n+two\n-three\n+four\n five"
+        let lines = HunkLine.of(full)
+        expectEqual(HunkLine.marked(by: full, in: lines), 1)
+        // The one that's gone is in between. A push has moved the lines since.
+        (full.side, full.thread.line, full.startLine) = (.right, 40, 38)
+        expectEqual(HunkLine.marked(by: full, in: lines), 4)
+        full.startLine = 39
+        expectEqual(HunkLine.marked(by: full, in: lines), 2)
+        full.startLine = 2
+        expectEqual(HunkLine.marked(by: full, in: lines), 4)
+        full.isOutdated = true
+        expectEqual(HunkLine.marked(by: full, in: lines), 1)
+    }
+
+    // Of a fix the first change is there, and of a finding its own lines, with the new ones marked
+    // once the file has been read.
+    @Test func aFixAndAFindingHaveTheirLines() throws {
+        let diff = try #require(
+            FileDiff(
+                old: ["one", "two", "five"], new: ["one", "three", "four", "five"],
+                changes: [LineChange(old: 2..<3, new: 2..<4)]))
+        expectEqual(
+            HunkLine.first(of: diff),
+            [
+                HunkLine(kind: .both, number: 1, text: "one"),
+                HunkLine(kind: .removed, number: 2, text: "two"),
+                HunkLine(kind: .added, number: 2, text: "three"),
+                HunkLine(kind: .added, number: 3, text: "four"),
+            ])
+        expectEqual(HunkLine.first(of: diff, 2).map(\.text), ["one", "two"])
+        let place = FindingPlace(path: "a.txt", line: 4, side: .right, startLine: 3)
+        expectEqual(HunkLine.of(place, "four\nfive", in: nil).map(\.kind), [.both, .both])
+        expectEqual(
+            HunkLine.of(place, "four\nfive", in: diff),
+            [
+                HunkLine(kind: .added, number: 3, text: "four"),
+                HunkLine(kind: .both, number: 4, text: "five"),
+            ])
+    }
+
     @Test func theInitialsOfAName() {
         #expect(PRText.initials("payments-dev") == "PD" && PRText.initials("joanne") == "JO")
         #expect(PRText.initials("a") == "A" && PRText.initials("-") == "-")

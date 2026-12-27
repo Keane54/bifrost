@@ -1,5 +1,5 @@
 // The line that's left of a finding you've just dismissed in the code, and the rules of the
-// repository in Overview (docs/behaviour/review-window.md, "Huginn's findings").
+// repository in Feedback (docs/behaviour/review-window.md, "Huginn's findings").
 import BifrostFoundation
 import BifrostLook
 import BifrostReviews
@@ -19,7 +19,7 @@ struct DismissedLine: View {
                 Spacer(minLength: 0)
                 Button("View rules") {
                     findings.ruling.showsRules = true
-                    page.showInOverview(.rules)
+                    page.showInFeedback(.rules)
                 }
             } else {
                 Text("Dismissed").foregroundStyle(WritingLook.dim).fixedSize()
@@ -36,7 +36,8 @@ struct DismissedLine: View {
             }
             Button("Bring back") { findings.bringBack(id) }
         }
-        .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+        // As high as the first line of the card it was.
+        .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
         .padding(.leading, WritingLook.side).padding(.trailing, WritingLook.end)
     }
 
@@ -60,7 +61,7 @@ private struct RuleField: View {
         TextField(
             name,
             text: Binding(get: { text }, set: { text = $0.cut(utf16: ReviewRule.maxText) }),
-            prompt: Text(name).foregroundStyle(Look.faint.color)
+            prompt: Text(name).foregroundStyle(SoftLook.faint.color)
         )
         .textFieldStyle(.plain)
         .focused($isTyping)
@@ -86,7 +87,7 @@ struct RuleWords: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 9) {
             Text(name).foregroundStyle(WritingLook.dim).fixedSize()
-            Text(verbatim: rule.text).foregroundStyle(Look.text.color)
+            Text(verbatim: rule.text).foregroundStyle(SoftLook.text.color)
         }
     }
 }
@@ -98,7 +99,7 @@ struct RulesView: View {
         VStack(alignment: .leading, spacing: WritingLook.space) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(verbatim: "Rules for \(page.pr?.repo.name ?? "")")
-                    .font(WritingLook.text(.name, .semibold)).foregroundStyle(Look.strong.color)
+                    .font(WritingLook.text(.name, .semibold)).foregroundStyle(SoftLook.strong.color)
                 Text("Bugs always show.").font(WritingLook.text(.note))
                     .foregroundStyle(WritingLook.dim)
             }
@@ -124,8 +125,7 @@ private struct RuleRow: View {
                 RuleField(
                     name: "Rule", text: Bindable(findings).ruling.text, takesFocus: true,
                     submit: save, leave: cancel)
-                Button("Save", action: save).buttonStyle(WritingLook.mainButton)
-                    .disabled(!findings.canSaveRule)
+                Button("Save", action: save).disabled(!findings.canSaveRule)
                 Button("Cancel", action: cancel)
             }
             .padding(.vertical, 10)

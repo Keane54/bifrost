@@ -22,18 +22,18 @@ final class CodeCell: NSView {
         var isCurrent = false
         // You're writing about it.
         var isPicked = false
-        // The agent found something in it.
-        var isAgents = false
-        // The line that goes on into the box of what it found, also beside a line in between.
-        var hasAgentStripe = false
+        // Something's said about it.
+        var marked: LineMark?
+        // The line that goes down to the card of that, also beside a line in between.
+        var stripe: LineMark?
 
         static func == (one: Side, other: Side) -> Bool {
             one.side == other.side && one.range == other.range && one.text === other.text
                 && one.changed == other.changed && one.found == other.found
                 && one.foundNow == other.foundNow && one.selected == other.selected
                 && one.goesOn == other.goesOn && one.isCurrent == other.isCurrent
-                && one.isPicked == other.isPicked && one.isAgents == other.isAgents
-                && one.hasAgentStripe == other.hasAgentStripe
+                && one.isPicked == other.isPicked && one.marked == other.marked
+                && one.stripe == other.stripe
         }
     }
 
@@ -111,11 +111,11 @@ final class CodeCell: NSView {
         let whole = NSRect(
             x: left, y: 0, width: side.range.upperBound - left, height: bounds.height)
         defer {
-            if side.hasAgentStripe {
+            if let stripe = side.stripe {
                 fill(
                     NSRect(
                         x: left + look.column, y: 0, width: Look.stripe, height: bounds.height),
-                    CodeLook.agentStripe)
+                    CodeLook.stripe(stripe))
             }
         }
         // Unified shows an old line in the column of both.
@@ -128,10 +128,10 @@ final class CodeCell: NSView {
         // The lines you're writing about are one block of colour.
         if !side.isPicked {
             let numbers = whole.divided(atDistance: look.column, from: .minXEdge).slice
-            if side.isAgents {
+            if let mark = side.marked {
                 // In place of the green or the red, and not over it.
                 fill(numbers, CodeLook.background)
-                fill(numbers, CodeLook.agentNumber)
+                fill(numbers, CodeLook.behindNumber(mark))
             } else if row.isChanged {
                 fill(numbers, own == .left ? CodeLook.removedNumber : CodeLook.addedNumber)
             }
@@ -151,11 +151,12 @@ final class CodeCell: NSView {
             for (number, right) in zip(numbers, look.numbers) {
                 guard let number else { continue }
                 let text = String(number)
+                let quiet =
+                    row.isChanged || side.isPicked ? CodeLook.changedNumber : CodeLook.number
                 let width = Double(text.count) * look.character * (look.size - 1) / look.size
                 write(
                     text, at: left + right - width, look, look.numberFont,
-                    row.isChanged || side.isPicked || side.isAgents
-                        ? CodeLook.changedNumber : CodeLook.number)
+                    side.isPicked ? quiet : side.marked.map(CodeLook.number) ?? quiet)
             }
             if row.isChanged {
                 let isOld = own == .left
@@ -385,12 +386,12 @@ struct DiffNote: View {
     var body: some View {
         Text(text)
             .font(WritingLook.name)
-            .foregroundStyle(Look.second.color)
+            .foregroundStyle(SoftLook.second.color)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
-// Where a card stands among the lines. It goes from edge to edge, and what's in it starts at the
+// Where a card stands among the lines. Its row goes from edge to edge, and the card starts at the
 // column of the code. Cards under the same line are one strip. Everything but the code has a line
 // below it, so there's one above only where the code or another card is.
 struct CardSpot: Equatable {

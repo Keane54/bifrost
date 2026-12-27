@@ -2,8 +2,8 @@ import BifrostTestSupport
 import Foundation
 import Testing
 
-// What the bar and Overview say about the agent, and what they offer
-// (docs/behaviour/review-window.md, "The agent's work").
+// What the bar, Feedback and Huginn's card say about the agent, and what they offer
+// (docs/behaviour/review-window.md, "Huginn's work" and "Huginn's card").
 @testable import BifrostReviews
 @testable import BifrostReviewsUI
 
@@ -76,9 +76,9 @@ struct AgentWorkTests {
     @Test func nobodyHasAskedForAReview() throws {
         var known = known(try Self.row(.toReview(.waitingForYou)))
         var work = try #require(AgentWork.make(known))
-        #expect(work.title == "Huginn review" && work.label == "Review with Huginn" && work.isQuiet)
+        #expect(work.title == "Huginn review" && work.label == "Review with Huginn")
         expectEqual(work.line, "Carries out the review in a separate worktree.")
-        #expect(names(work) == ["Start review"] && active(work) == ["Review with Huginn"])
+        #expect(names(work) == ["Start review"] && active(work) == ["Start review"])
         // The panel's menu has no Review while the checks fail, and the button says why.
         known.facts.row?.reviewable = false
         known.facts.row?.isStoppedByChecks = true
@@ -95,7 +95,7 @@ struct AgentWorkTests {
         known.facts.others = 3
         var work = try #require(AgentWork.make(known))
         expectEqual(work.title, "Waiting for a review slot")
-        #expect(work.line == "3 reviews are already running." && work.isMenu)
+        expectEqual(work.line, "3 reviews are already running.")
         expectEqual(names(work), ["Cancel"])
         known.facts.others = 0
         #expect(AgentWork.make(known)?.line == nil)
@@ -104,13 +104,13 @@ struct AgentWorkTests {
         work = try #require(AgentWork.make(known))
         #expect(work.title == "Waiting" && work.label == "Waiting")
         work = try #require(AgentWork.make(self.known(try Self.row(.toReview(.trustNeeded)))))
-        #expect(work.title == "Requires trust" && names(work) == ["Cancel"] && work.isMenu)
+        #expect(work.title == "Requires trust" && names(work) == ["Cancel"])
         // With a main window to do it in, that's what a click is for.
         for state in [RowState.toReview(.trustNeeded), .mine(.comments, .trustNeeded)] {
             var known = self.known(try Self.row(state))
             known.canTrust = true
             work = try #require(AgentWork.make(known))
-            #expect(names(work) == ["Trust", "Cancel"] && !work.isMenu && work.acts(.trust))
+            #expect(names(work) == ["Trust", "Cancel"] && work.acts(.trust))
             expectEqual(work.line, "Trust this repository to start.")
         }
     }
@@ -119,11 +119,11 @@ struct AgentWorkTests {
         let row = try Self.row(.toReview(.reviewing))
         var work = try #require(AgentWork.make(known(row, session: .open, minutes: 3.4)))
         #expect(work.line == "3 minutes elapsed" && work.label == "Reviewing, 3m")
-        #expect(names(work) == ["Open session", "Stop"] && !work.isMenu)
-        // Nothing to stop or to open yet, and never a Stop as the only thing a click could do.
+        expectEqual(names(work), ["Open session", "Stop"])
+        // Nothing to stop or to open yet.
         work = try #require(AgentWork.make(known(row, minutes: 0)))
         #expect(work.line == "Just started" && work.label == "Reviewing")
-        #expect(work.buttons.isEmpty && !work.hasMenu)
+        #expect(work.buttons.isEmpty && active(work).isEmpty)
         work = try #require(AgentWork.make(known(row, session: .needsYou, minutes: 3)))
         #expect(work.title == "Question" && work.label == "Question")
         var updating = known(row, session: .open, minutes: 1)
@@ -133,7 +133,7 @@ struct AgentWorkTests {
         var closed = known(row, session: .open, minutes: 3)
         closed.canOpenSession = false
         work = try #require(AgentWork.make(closed))
-        #expect(names(work) == ["Stop"] && work.isMenu)
+        expectEqual(names(work), ["Stop"])
     }
 
     @Test func aReviewThatIsDone() throws {
@@ -144,7 +144,7 @@ struct AgentWorkTests {
         var work = try #require(AgentWork.make(known))
         expectEqual(work.title, "Suggests: Request changes")
         expectEqual(work.line, "It loses a row. 3 findings to check.")
-        #expect(work.label == "3 findings" && work.short == "3")
+        expectEqual(work.label, "3 findings")
         expectEqual(names(work), ["View findings", "Open session", "Review again"])
         // The same list as ever, without the findings the button is about.
         expectEqual(menu(work), ["Review again", "Open session", "Stop session"])
@@ -152,7 +152,7 @@ struct AgentWorkTests {
         known.findings = 0
         work = try #require(AgentWork.make(known))
         expectEqual(work.line, "It loses a row. All findings checked.")
-        #expect(work.label == "Reviewed" && work.isQuiet)
+        expectEqual(work.label, "Reviewed")
         known.run = try Self.run("a", findings: 0)
         expectEqual(AgentWork.make(known)?.line, "It loses a row. No findings.")
 
@@ -202,7 +202,7 @@ struct AgentWorkTests {
         known.findings = 3
         known.head = try Self.commit("a")
         var work = try #require(AgentWork.make(known))
-        #expect(work.title == "Question" && work.icon == .needsYou && !work.isQuiet)
+        #expect(work.title == "Question" && work.icon == .needsYou)
         #expect(names(work) == ["Open session", "View findings"] && work.says.isEmpty)
         #expect(active(work).contains("Review again") && !work.naming.isWorking)
         known.facts.row = try Self.row(.reviewed(.comment))
@@ -210,9 +210,9 @@ struct AgentWorkTests {
         let failed = try Self.row(.mine(.comments, .error("No")))
         work = try #require(AgentWork.make(self.known(failed, session: .needsYou)))
         #expect(work.title == "Question" && work.trouble == "No")
-        // With nowhere to open it, the button has the menu.
+        // With nowhere to open it, there's no button for that.
         known.canOpenSession = false
-        #expect(AgentWork.make(known)?.isMenu == true)
+        expectEqual(AgentWork.make(known)?.buttons.contains(.item(.openSession)), false)
     }
 
     @Test func aReviewThatFailed() throws {
@@ -230,7 +230,7 @@ struct AgentWorkTests {
         // It stopped to ask. A click on "Question" must not start another one.
         let asked = RoundFailure.blocked.message(for: .review)
         work = try #require(AgentWork.make(known(try Self.row(.toReview(.failed(asked))))))
-        #expect(work.title == AgentText.question && work.line == AgentText.asked && work.isMenu)
+        #expect(work.title == AgentText.question && work.line == AgentText.asked)
         expectEqual(names(work), ["Try again"])
     }
 
@@ -274,10 +274,10 @@ struct AgentWorkTests {
         #expect(work.line == "Should the basket stay?" && work.trouble == "Stopped.")
         known.facts.row?.state = .mine(.comments, .proposals(proposals: 1, questions: 3))
         work = try #require(AgentWork.make(known))
-        #expect(names(work) == ["Answer", "Review fix"] && !work.says.contains(.fixes))
+        #expect(names(work) == ["Answer", "View fix"] && !work.says.contains(.fixes))
         known.facts.row?.state = .mine(.comments, .proposals(proposals: 2, questions: 0))
         work = try #require(AgentWork.make(known))
-        #expect(work.title == "2 fixes ready" && names(work) == ["Review fixes"])
+        #expect(work.title == "2 fixes ready" && names(work) == ["View fixes"])
         expectEqual(work.line, "Review the fixes before pushing them.")
         expectEqual(work.says, [.fixes])
         // A reply and a ticket edit aren't fixes, and each has its own button.
@@ -285,17 +285,17 @@ struct AgentWorkTests {
         work = try #require(AgentWork.make(known))
         #expect(work.title == "1 fix and 1 reply ready" && work.label == "2 to review")
         expectEqual(work.line, "Review each one before you apply it.")
-        expectEqual(names(work), ["Review fix", "Review reply"])
+        expectEqual(names(work), ["View fix", "View reply"])
         #expect(work.says == [.fixes, .replies] && work.icon == .fix)
         known.facts.row?.replies = 2
         work = try #require(AgentWork.make(known))
         #expect(work.title == "2 replies ready" && work.label == work.title)
         expectEqual(work.line, "Review the replies before posting them.")
-        #expect(names(work) == ["Review replies"] && work.says == [.replies])
+        #expect(names(work) == ["View replies"] && work.says == [.replies])
         known.facts.row?.replies = 0
         known.facts.row?.ticketEdits = 2
         work = try #require(AgentWork.make(known))
-        #expect(work.title == "2 ticket edits ready" && names(work) == ["Review ticket edits"])
+        #expect(work.title == "2 ticket edits ready" && names(work) == ["View ticket edits"])
         known.facts.row?.replies = 1
         known.facts.row?.ticketEdits = 1
         expectEqual(AgentWork.make(known)?.icon, .reply)
@@ -305,19 +305,19 @@ struct AgentWorkTests {
         known.facts.row?.ticketEdits = 0
         known.facts.row?.replies = 1
         work = try #require(AgentWork.make(known))
-        #expect(work.title == "Reply ready" && names(work) == ["Review reply"])
+        #expect(work.title == "Reply ready" && names(work) == ["View reply"])
         known.facts.row?.replies = 0
         known.facts.row?.state = .mine(.comments, .proposals(proposals: 2, questions: 0))
         // One of the two is something to pick from, which is a question.
         known.facts.row?.choices = 1
         work = try #require(AgentWork.make(known))
         expectEqual(work.title, "1 question")
-        expectEqual(names(work), ["Answer", "Review fix"])
+        expectEqual(names(work), ["Answer", "View fix"])
         known.facts.row?.choices = 2
         expectEqual(AgentWork.make(known).map(names), ["Answer"])
         // Once it's answered there's nothing left to press.
         known.canAnswer = false
-        expectEqual(AgentWork.make(known)?.isMenu, true)
+        expectEqual(AgentWork.make(known).map(names), [])
     }
 
     @Test func conflicts() throws {
@@ -351,9 +351,7 @@ struct AgentWorkTests {
         try expectEqual(work(.cloning).title, "Copying the repository")
         try expectEqual(names(work(.error("No"))), ["Try again"])
         try expectEqual(work(.unpushedCI).line, "Changes in 3 files aren\u{2019}t on GitHub yet.")
-        // A click on the button opens the session, or else the menu.
         try expectEqual(work(.waitsForYou("Look."), .open).buttons.first, .item(.openSession))
-        #expect(try work(.waitsForYou("Look.")).isMenu)
         try expectEqual(names(work(.waitsForYou("Look."))), ["Check again"])
     }
 
@@ -371,7 +369,7 @@ struct AgentWorkTests {
         known.facts.row = try Self.row(.mine(.comments, .fixing(2)))
         work = try #require(AgentWork.make(known))
         #expect(menu(work) == list && active(work) == ["Open session", "Stop session"])
-        #expect(!work.acts(.item(.handleNow)) && work.hasMenu)
+        #expect(!work.acts(.item(.handleNow)) && !active(work).isEmpty)
         // Cancel is in the place of Stop while there's nothing to stop yet.
         known = self.known(try Self.row(.mine(.comments, .queued)))
         work = try #require(AgentWork.make(known))
@@ -380,15 +378,168 @@ struct AgentWorkTests {
         work = try #require(
             AgentWork.make(self.known(try Self.row(.mine(.comments, .waitsForYou("Look."))))))
         expectEqual(active(work), ["Check again"])
-        // Try again has no place of its own in the list, and the strip doesn't have it here.
+        // Try again has no place of its own in the list, and the card doesn't have it here.
         known.facts.row = try Self.row(
             .mine(.comments, .proposals(proposals: 1, questions: 0, reason: "Stopped."))
         ) { $0.unsentUpdates = true }
         work = try #require(AgentWork.make(known))
-        #expect(names(work) == ["Review fix"] && active(work).contains("Try again"))
+        #expect(names(work) == ["View fix"] && active(work).contains("Try again"))
         let failed = try #require(
             AgentWork.make(self.known(try Self.row(.toReview(.failed("No"))))))
-        expectEqual(menu(failed), ["Review again", "Open session", "Stop session"])
+        expectEqual(menu(failed), ["Try again", "Open session", "Stop session"])
+    }
+
+    // MARK: - The card
+
+    // The card, and the names of its buttons.
+    private func card(_ known: AgentWork.Known) throws -> (need: AgentWork.Need, names: [String]) {
+        let work = try #require(AgentWork.make(known))
+        let need = try #require(work.needsYou)
+        #expect(need.buttons.allSatisfy(work.acts))
+        return (need, need.buttons.map { AgentText.card($0, work.naming) })
+    }
+
+    @Test func theCardOffersAReview() throws {
+        var known = known(try Self.row(.toReview(.waitingForYou)))
+        var (need, names) = try card(known)
+        #expect(need.title == "Huginn" && need.line == "Not reviewed" && names == ["Start review"])
+        known.facts.row = try Self.row(.toReview(.newCommits))
+        known.newCommits = 3
+        (need, names) = try card(known)
+        #expect(need.line == "3 commits not reviewed" && names == ["Review again"])
+        known.newCommits = nil
+        try expectEqual(card(known).need.line, "New commits not reviewed")
+        // Nobody can start one, so there's nothing for you to do.
+        known.facts.row?.reviewable = false
+        known.facts.row?.isStoppedByChecks = true
+        expectEqual(AgentWork.make(known)?.needsYou, nil)
+        known.facts.row?.state = .toReview(.waitingForYou)
+        expectEqual(AgentWork.make(known)?.needsYou, nil)
+    }
+
+    @Test func theCardHasTheOneQuestion() throws {
+        let id = CardID.item(try #require(NodeID("T1")))
+        var known = known(
+            try Self.row(.mine(.comments, .proposals(proposals: 0, questions: 1))))
+        known.asked = id
+        var (need, names) = try card(known)
+        #expect(need.line == "Question" && need.inside == .question(id) && names.isEmpty)
+        // With something to look at besides, that has its button.
+        known.facts.row?.state = .mine(.comments, .proposals(proposals: 1, questions: 1))
+        (need, names) = try card(known)
+        #expect(need.line == "Question, 1 fix ready" && names == ["View fix"])
+        known.facts.row?.state = .mine(.comments, .proposals(proposals: 0, questions: 2))
+        known.asked = nil
+        (need, names) = try card(known)
+        #expect(need.line == "2 questions" && need.inside == nil && names == ["Answer"])
+        // The one you're answering keeps its box while another comes in.
+        known.opened = .question(id)
+        try expectEqual(card(known).need.inside, .question(id))
+        // Once it's answered there's nothing left to do.
+        (known.opened, known.canAnswer) = (nil, false)
+        expectEqual(AgentWork.make(known)?.needsYou, nil)
+        let inSession = self.known(try Self.row(.toReview(.reviewing)), session: .needsYou)
+        (need, names) = try card(inSession)
+        #expect(need.line == "Question" && names == ["Open session"])
+    }
+
+    @Test func theCardHasWhatIsReady() throws {
+        let id = CardID.item(try #require(NodeID("T1")))
+        var known = known(
+            try Self.row(.mine(.comments, .proposals(proposals: 1, questions: 0))))
+        known.fixes = [AgentWork.Item(id: id, state: "Fix ready", name: "fix: two")]
+        var (need, names) = try card(known)
+        #expect(need.title == "Fix ready" && need.line == "fix: two" && need.inside == .fix(id))
+        expectEqual(names, ["View fix"])
+        known.facts.row?.replies = 1
+        known.held = AgentWork.Item(id: id, state: "Reply ready", name: "To user-b")
+        (need, names) = try card(known)
+        #expect(need.title == "Reply ready" && need.line == "To user-b" && need.inside == nil)
+        expectEqual(names, ["View"])
+        known.facts.row?.state = .mine(
+            .comments, .proposals(proposals: 3, questions: 0, reason: "Stopped."))
+        known.facts.row?.replies = 2
+        known.applyAll = 3
+        (need, names) = try card(known)
+        #expect(need.title == "1 fix and 2 replies ready" && need.trouble == "Stopped.")
+        expectEqual(names, ["View", "Apply all (3)"])
+        // The fix you've opened in it stays open, also when a round starts.
+        known.opened = .fix(id)
+        try expectEqual(card(known).need.inside, .fix(id))
+        known.facts.row?.state = .mine(.comments, .fixing(1))
+        try expectEqual(card(known).need.inside, .fix(id))
+    }
+
+    // One button for all of them could only open the first.
+    @Test func eachOfSeveralFixesIsInTheCard() throws {
+        let ids = try ["T1", "T2"].map { CardID.item(try #require(NodeID($0))) }
+        var known = known(
+            try Self.row(.mine(.comments, .proposals(proposals: 2, questions: 0))))
+        known.fixes = ids.map { AgentWork.Item(id: $0, state: "Fix ready", name: "fix: two") }
+        known.applyAll = 2
+        var (need, names) = try card(known)
+        #expect(need.title == "2 fixes ready" && need.fixes == known.fixes && need.inside == nil)
+        expectEqual(names, ["Apply all (2)"])
+        // What's ready besides says what it is, as those have a View as well.
+        known.facts.row?.state = .mine(.comments, .proposals(proposals: 3, questions: 0))
+        known.facts.row?.replies = 1
+        (need, names) = try card(known)
+        #expect(need.title == "2 fixes and 1 reply ready")
+        expectEqual(names, ["View reply", "Apply all (2)"])
+        // The one you've opened is there by itself.
+        known.opened = .fix(ids[1])
+        (need, names) = try card(known)
+        #expect(need.inside == .fix(ids[1]) && need.fixes.isEmpty)
+    }
+
+    @Test func theCardSaysWhatStoppedTheAgent() throws {
+        func card(
+            _ state: RowState, _ change: (inout ReviewRow) -> Void = { _ in }
+        ) throws -> (need: AgentWork.Need, names: [String]) {
+            var known = known(try Self.row(state, change))
+            known.canTrust = true
+            return try self.card(known)
+        }
+        var (need, names) = try card(.toReview(.failed("It ran out of time.")))
+        #expect(need.title == "Review failed" && need.line == "It ran out of time.")
+        expectEqual(names, ["Try again"])
+        (need, names) = try card(.mine(.comments, .error("No")))
+        #expect(need.title == "Huginn error" && need.line == "No" && names == ["Try again"])
+        (need, names) = try card(.toReview(.trustNeeded))
+        #expect(need.title == "Requires trust" && need.line == "repo" && names == ["Trust"])
+        (need, names) = try card(.mine(.comments, .unpushedChanges)) { $0.unsavedFiles = 3 }
+        #expect(need.title == "Unpushed changes" && names == ["Check again"])
+        expectEqual(need.line, "Changes in 3 files aren\u{2019}t on GitHub yet.")
+        (need, names) = try card(.mine(.comments, .askAgain))
+        #expect(need.title == "Change not applied" && names == ["Check again"])
+        let commit = try Self.commit("a")
+        (need, names) = try card(.mine(.comments, .mergeReady(nil))) {
+            $0.merge = WaitingMerge(
+                commit: commit, head: commit, base: commit, branch: "a", target: "main",
+                files: ["src/a.ts"])
+        }
+        #expect(need.title == "Conflicts resolved" && need.line == "a.ts")
+        expectEqual(names, ["View merge"])
+    }
+
+    // The rows say how it stands then.
+    @Test func withNothingForYouToDoThereIsNoCard() throws {
+        for state in [RowState.toReview(.queued), .toReview(.reviewing), .mine(.comments, .cloning),
+            .mine(.comments, .queued), .mine(.comments, .fixing(2)), .mine(.comments, .waiting),
+        ] {
+            let work = AgentWork.make(known(try Self.row(state, waiting: 2), minutes: 1))
+            // Then the heading in Feedback says how it stands.
+            #expect(work != nil && work?.needsYou == nil && work?.standing != nil, "\(state)")
+        }
+        var done = known(try Self.row(.toReview(.draftReady)), session: .open)
+        done.run = try Self.run("a", findings: 3)
+        done.head = try Self.commit("a")
+        #expect(AgentWork.make(done).map { $0.needsYou == nil && $0.standing == nil } == true)
+        var row = try Self.row(.toReview(.waitingForYou))
+        (row.reviewable, row.isStoppedByChecks) = (false, true)
+        expectEqual(AgentWork.make(known(row))?.standing, "Waiting for checks")
+        row.state = .toReview(.reviewing)
+        expectEqual(AgentWork.make(known(row, minutes: 3))?.standing, "Reviewing, 3m")
     }
 
     // MARK: - A build without an agent
@@ -398,64 +549,12 @@ struct AgentWorkTests {
         known.readsOnly = true
         var work = try #require(AgentWork.make(known))
         #expect(!work.acts(.item(.review)) && work.line == "Huginn is off in this version.")
+        #expect(work.needsYou?.buttons == [.item(.review)] && work.whyOff == work.line)
         // What there is to read is still there.
         known.run = try Self.run("a", findings: 1)
         known.findings = 1
         work = try #require(AgentWork.make(known))
         #expect(work.acts(.findings) && !work.acts(.item(.review)))
         expectEqual(work.line, "It loses a row. 1 finding to check.")
-    }
-
-    // MARK: - Said once
-
-    // The strip knows them by their words, so these have to be the ones of the queue.
-    @Test(arguments: [
-        ToReviewState.failed("No"), .trustNeeded, .newCommits, .reviewed, .draftReady,
-    ])
-    func whatTheStripSaysIsNoPoint(_ state: ToReviewState) throws {
-        try expectNoPoint(toReview: [try Self.row(.toReview(state))], mine: [])
-    }
-
-    @Test(arguments: [
-        ClaudeState.proposals(proposals: 2, questions: 0), .proposals(proposals: 0, questions: 1),
-        .waitsForYou("Look."), .unpushedChanges, .askAgain, .error("No"), .trustNeeded,
-    ])
-    func whatTheStripSaysOfYoursIsNoPoint(_ state: ClaudeState) throws {
-        try expectNoPoint(toReview: [], mine: [try Self.row(.mine(.comments, state))])
-    }
-
-    private func expectNoPoint(toReview: [ReviewRow], mine: [ReviewRow]) throws {
-        let row = try #require((toReview + mine).first)
-        let pull = PullRequest(
-            key: row.id, title: "A", author: "user-b", isDraft: false, additions: 1,
-            deletions: 1, createdAt: Self.now, updatedAt: Self.now, reviewDecision: nil,
-            requestedUsers: ["user-a"], requestedTeams: [], isDirectRequest: true,
-            requestedAt: Self.now, reviews: [], decisions: [], threads: [], comments: [],
-            failedChecks: 0, ci: .passed, checks: HeadChecks(rollup: .passed, checks: []),
-            headRef: "feature", headSHA: String(repeating: "a", count: 40), baseRef: "main",
-            baseSHA: "", mergeable: .mergeable, isCrossRepository: false,
-            viewerPendingReviewID: nil, viewerReviews: [], approvals: 0, truncatedThreads: false,
-            truncatedReviews: false, truncatedComments: false, truncatedChecks: false,
-            mergeStatus: nil, mergeSettings: nil)
-        let answer = PollAnswer(
-            viewer: "user-a", toReview: toReview.isEmpty ? [] : [pull],
-            mine: mine.isEmpty ? [] : [pull])
-        let queue = PRQueue.make(
-            PRQueueFacts(
-                toReview: toReview, mine: mine, reviewed: [], closed: [], answer: answer,
-                state: ReviewsState()))
-        let listed = try #require(queue[row.id])
-        var facts = OverviewFacts(row: listed)
-        let before = OverviewPoints.all(facts)
-        var known = known(row)
-        if row.state == .toReview(.reviewed) || row.state == .toReview(.draftReady) {
-            known.run = try Self.run("a", findings: 1)
-        }
-        facts.agent = try #require(AgentWork.make(known)).says
-        let after = OverviewPoints.all(facts)
-        let words = after.flatMap { [$0.name, $0.text ?? ""] }.joined(separator: " ").lowercased()
-        #expect(before != after)
-        #expect(!words.contains("huginn") && !words.contains("fix") && !words.contains("question"))
-        #expect(after.allSatisfy { $0.goal == .review })
     }
 }

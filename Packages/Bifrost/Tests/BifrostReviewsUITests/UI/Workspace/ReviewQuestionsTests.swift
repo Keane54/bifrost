@@ -178,7 +178,7 @@ final class ReviewQuestionsTests: AgentCardsFixture {
     }
 
     // Until the conversations are there nobody knows which card it belongs in.
-    @Test func oneWithoutACardIsUnderTheStrip() async throws {
+    @Test func oneWithoutACardIsUnderHuginns() async throws {
         try talk(["T1", "T2"])
         for id in ["T9", "T2", "T1"] { try await ask(id) }
         checks = OpenCIQuestion(
@@ -204,7 +204,10 @@ final class ReviewQuestionsTests: AgentCardsFixture {
         await end()
     }
 
-    private func folded(_ card: TalkCard) -> Bool { page.isFolded(card, page.agentCards) }
+    private func folded(_ card: TalkCard) -> [Bool] {
+        let agents = page.agentCards
+        return card.talks.map { page.isFolded(TalkItem($0), agents) }
+    }
     private func shown(_ card: TalkCard) -> [Bool] {
         let agents = page.agentCards
         return card.talks.map { page.shows($0, agents) }
@@ -215,17 +218,15 @@ final class ReviewQuestionsTests: AgentCardsFixture {
         try talk(["T1", "T2"], resolved: true)
         await load()
         let ids = try [node("T1"), node("T2")]
-        page.talkFolds.fold(.talks("R1"), true)
         page.talkFolds.fold(.talk(ids[1]), true)
         let card = try #require(page.talkCards.first)
-        #expect(folded(card) && shown(card) == [false, false])
+        #expect(folded(card) == [true, true] && shown(card) == [false, false])
         try await ask("T2")
-        #expect(!folded(card) && shown(card) == [false, true])
-        #expect(!page.isFolded(card.talks[1], page.agentCards) && page.talkOrder == [ids[1]])
+        #expect(folded(card) == [true, false] && shown(card) == [false, true])
+        expectEqual(page.talkOrder, [ids[1]])
         questions.handleMyself(try self.card("T2"))
         await questions.sending?.value
-        #expect(folded(card) && shown(card) == [false, false])
-        #expect(page.isFolded(card.talks[1], page.agentCards))
+        #expect(folded(card) == [true, true] && shown(card) == [false, false])
         await end()
     }
 
@@ -239,7 +240,7 @@ final class ReviewQuestionsTests: AgentCardsFixture {
         try await ask("T2")
         page.open(pr)
         page.showProposals()
-        #expect(page.section == .overview && page.goal == nil)
+        #expect(page.section == .feedback && page.goal == nil)
         await page.facts.talkRead?.value
         try expectEqual(page.goal, .held(.item(node("T2"))))
         page.section = .files
@@ -279,25 +280,65 @@ final class ReviewQuestionsTests: AgentCardsFixture {
         let target = { review.window.firstResponder as? KeyTargetView }
         page.run(.item(.answerClaude))
         await review.settle { target() != nil && self.questions.focus == nil }
-        expectEqual(page.section, .overview)
+        expectEqual(page.section, .feedback)
         let first = try #require(target())
         try review.press("Tab")
         let second = try #require(target())
         #expect(second !== first)
         try review.press("Tab", [.shift])
         #expect(target() === first)
-        // It goes round, over Something else and Dismiss.
-        for _ in 0..<5 { try review.press("Tab") }
+        // It goes round, over Something else and Dismiss. Huginn's card has none of them here.
+        let all = try #require(review.window.contentView.map(KeyTargetView.all))
+        expectEqual(all.count, 5)
+        for _ in all { try review.press("Tab") }
         #expect(target() === first)
         try review.press("Escape")
         #expect(target() == nil)
         for _ in 0..<2 { try review.press("Tab") }
-        #expect(target() === second)
+        #expect(target() === all[1])
         try review.press("Enter", isRepeat: true)
         #expect(questions.sending == nil)
         try review.press("Enter")
         await questions.sending?.value
         expectEqual(answers, [[try node("T1"): .text("Every name, over several lines")]])
+        await end()
+    }
+
+    // The one question there is, and nothing in the conversations is about it, so Answer goes to
+    // the card. Its box stays while you type, whatever comes in.
+    @Test func theOnlyQuestionIsAnsweredInTheCard() async throws {
+        try talk(["T1"])
+        try await ask("T9", .choices(Self.choices))
+        let agent = AgentFacts(
+            row: try AgentWorkTests.row(
+                .mine(.comments, .proposals(proposals: 1, questions: 0))
+            ) { $0.choices = 1 })
+        workspace.source.agent = agent
+        let review = workspace.window()
+        defer { review.window.close() }
+        await load()
+        let id = CardID.item(try node("T9"))
+        #expect(page.cardQuestion == id && page.place(of: id) == HuginnCard.place)
+        page.run(.item(.answerClaude))
+        await review.settle {
+            review.window.firstResponder is KeyTargetView && self.questions.focus == nil
+        }
+        // Three choices and Something else, and only there.
+        let targets = { review.window.contentView.map(KeyTargetView.all) ?? [] }
+        #expect(page.section == .feedback && targets().count == 4)
+        try review.press("Tab", [.shift])
+        try review.press("Enter")
+        let box = { review.window.firstResponder as? WritingTextView }
+        await review.settle { box() != nil && self.questions.focus == nil }
+        let text = try #require(box())
+        text.insertText("Three", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await ask("T1")
+        workspace.source.agent?.row?.choices = 2
+        try await Task.sleep(for: .milliseconds(20))
+        await review.settle { self.page.strayQuestions.count == 1 }
+        #expect(box() === text && text.string == "Three" && page.cardQuestion == id)
+        questions.cancel(try card("T9"))
+        #expect(page.cardQuestion == nil)
         await end()
     }
 

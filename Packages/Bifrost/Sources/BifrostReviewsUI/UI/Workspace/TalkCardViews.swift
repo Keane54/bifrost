@@ -1,5 +1,5 @@
-// The conversations of Overview (docs/behaviour/review-window.md, "Conversations"): each review is
-// a card, and what it started hangs from it.
+// The conversations of Feedback (docs/behaviour/review-window.md, "Conversations"): each is a card,
+// and so are the text of a review and a comment on the whole pull request.
 import BifrostLook
 import BifrostReviews
 import SwiftUI
@@ -9,71 +9,82 @@ struct TalksView: View {
 
     var body: some View {
         switch page.facts.talk {
-        case nil: Text("Loading conversations\u{2026}").foregroundStyle(Look.second.color)
+        // Feedback has nothing until they're here.
+        case nil: EmptyView()
         case .unread(let why):
             ReadProblem(page: page, text: "Couldn\u{2019}t load conversations", detail: why)
-        case .whole(_, let at): talks(at, isPart: false)
-        case .part(_, let at): talks(at, isPart: true)
+        case .whole(_, let at): Talks(at: at, isPart: false, agents: page.agentCards, page: page)
+        case .part(_, let at): Talks(at: at, isPart: true, agents: page.agentCards, page: page)
         }
     }
+}
 
-    @ViewBuilder
-    private func talks(_ at: Date, isPart: Bool) -> some View {
-        let (cards, agents) = (page.talkCards, page.agentCards)
-        // The resolved ones that hang from nothing.
-        let hidden = cards.count {
-            $0.kind == .conversation && !$0.talks.contains { page.shows($0, agents) }
-        }
-        // What the page goes to has to be there by then.
-        let most = page.goal == nil ? page.talkFolds.drawn : .max
-        let drawn = DrawnCards(cards, most: most) { page.shows($0, agents) }
-        // Not a lazy one, as that could take a box away with the keyboard in it.
-        VStack(alignment: .leading, spacing: 12) {
-            TalksHead(talks: cards.flatMap(\.talks), page: page)
-            if page.facts.isTalkOld {
-                ReadProblem(page: page, text: "Couldn\u{2019}t refresh", from: at)
-            }
-            if isPart {
-                Text("There are more on GitHub")
-            } else if cards.isEmpty {
-                Text("No conversations yet").foregroundStyle(Look.second.color)
-            }
-            ForEach(drawn.cards) { one in
-                if one.card.kind == .conversation {
-                    ForEach(one.card.talks.filter { page.shows($0, agents) }) {
-                        ConversationCard(talk: $0, agents: agents, page: page)
+// What the agent has comes from the file your draft is in, so it's read again with every letter you
+// type. This one and the cards in it are only drawn again when something of it has changed, and
+// they go by ReviewWriting.answers for your draft.
+private struct Talks: View {
+    let at: Date
+    let isPart: Bool
+    let agents: AgentCards
+    let page: ReviewPage
+
+    var body: some View {
+        let cards = page.talkCards
+        let all = page.talkItems(cards, agents)
+        let talks = cards.flatMap(\.talks)
+        if !all.isEmpty || !talks.isEmpty || isPart || page.facts.isTalkOld {
+            // What the page goes to has to be there by then.
+            let most = page.goal == nil ? page.talkFolds.drawn : .max
+            let drawn = DrawnItems(all, most: most) { page.isFolded($0, agents) }
+            // Not a lazy one, as that could take a box away with the keyboard in it.
+            VStack(alignment: .leading, spacing: 10) {
+                TalksHead(talks: talks, items: all, agents: agents, page: page)
+                if page.facts.isTalkOld {
+                    ReadProblem(page: page, text: "Couldn\u{2019}t refresh", from: at)
+                }
+                if isPart { Text("There are more on GitHub") }
+                ForEach(drawn.items) { item in
+                    switch item.what {
+                    case .said(let card, let said):
+                        SaidCard(item: item, card: card, said: said, agents: agents, page: page)
+                    case .talk(let talk):
+                        ConversationCard(item: item, talk: talk, agents: agents, page: page)
                     }
-                } else {
-                    ReviewCard(card: one.card, most: one.talks, agents: agents, page: page)
                 }
             }
-            if hidden > 0, drawn.isAll { ShowResolved(count: hidden, page: page) }
-        }
-        // It starts again for each few. SwiftUI starts it in the middle of the drawing, and the
-        // yield lets that end first, so what's there shows and a click gets its turn.
-        .task(id: most) {
-            await Task.yield()
-            if !Task.isCancelled { page.talkFolds.drawMore(isAll: drawn.isAll) }
+            // It starts again for each few. SwiftUI starts it in the middle of the drawing, and
+            // the yield lets that end first, so what's there shows and a click gets its turn.
+            .task(id: most) {
+                await Task.yield()
+                if !Task.isCancelled { page.talkFolds.drawMore(isAll: drawn.isAll) }
+            }
+            .task(id: page.talkFolds.opening) {
+                await Task.yield()
+                if !Task.isCancelled { page.talkFolds.openMore() }
+            }
         }
     }
 }
 
 private struct TalksHead: View {
     let talks: [PRText.Talk]
+    let items: [TalkItem]
+    let agents: AgentCards
     let page: ReviewPage
 
     var body: some View {
-        let resolved = talks.count(where: \.isResolved)
+        let hasResolved = talks.contains(where: \.isResolved)
         HStack(spacing: 10) {
-            PartTitle("Conversations")
-            if !talks.isEmpty {
-                Text(
-                    "\(talks.count - resolved) open" + (resolved > 0 ? ", \(resolved) done" : "")
-                )
-                .foregroundStyle(Look.second.color)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                PartTitle("Conversations")
+                if !items.isEmpty || hasResolved {
+                    Text("\(items.count { !$0.isResolved }) open")
+                        .foregroundStyle(SoftLook.second.color)
+                }
             }
             Spacer(minLength: 0)
-            if resolved > 0 {
+            AddressButton(page: page)
+            if hasResolved {
                 HStack(spacing: 0) {
                     choice("Open", isAll: false)
                     Look.controlEdge.color.frame(width: 1)
@@ -82,84 +93,57 @@ private struct TalksHead: View {
                 .fixedSize()
                 .border(Look.controlEdge.color)
             }
-            if talks.count > 1 {
-                HStack(spacing: 4) {
-                    KeyCap("J")
-                    KeyCap("K")
+            let folds = items.filter { !page.staysOpen($0, agents) }
+            if folds.count > 1 {
+                let isAnyFolded = folds.contains { page.isFolded($0, agents) }
+                Button(isAnyFolded ? "Unfold all" : "Fold all") {
+                    page.talkFolds.foldAll(folds.map(\.fold), !isAnyFolded)
                 }
-                .help("Next and previous conversation")
+                .buttonStyle(QuietLink())
             }
         }
         .lineLimit(1)
-        .padding(.bottom, 2)
+        .frame(minHeight: 24)
     }
 
     private func choice(_ title: String, isAll: Bool) -> some View {
         let isOn = page.talkFolds.showsAll == isAll
         return Button(title) { page.talkFolds.showsAll = isAll }
-            .buttonStyle(WordButtonStyle(colour: isOn ? Look.strong : Look.second))
+            .buttonStyle(WordButtonStyle(colour: isOn ? SoftLook.strong : SoftLook.second))
             .padding(.horizontal, 10).frame(height: 22)
             .background(isOn ? Look.selected.color : .clear)
             .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 
-private struct KeyCap: View {
-    let key: String
-
-    init(_ key: String) { self.key = key }
-
-    var body: some View {
-        Text(key).font(OverviewLook.font(.second)).foregroundStyle(Look.second.color)
-            .frame(width: 18, height: 16)
-            .border(Look.controlEdge.color)
-    }
-}
-
-private struct ShowResolved: View {
-    let count: Int
+// On your own pull request, while there's something the agent can take on.
+private struct AddressButton: View {
     let page: ReviewPage
 
     var body: some View {
-        Button("\(count) done") { page.talkFolds.showsAll = true }
-            .buttonStyle(QuietLink())
-            .frame(height: CardLook.head)
-            .help("Show the resolved conversations")
+        if let work = page.agentWork, let action = action(work) {
+            Button {
+                page.run(action)
+            } label: {
+                HStack(spacing: AgentLook.gap) {
+                    AgentIcon(icon: .agent, size: AgentLook.icon)
+                    Text(AgentText.button(action, work.naming))
+                }
+            }
+            .buttonStyle(AgentButtonStyle(isSmall: true))
+        }
+    }
+
+    private func action(_ work: AgentWork) -> AgentAction? {
+        if work.naming.hasComments, work.acts(.item(.handleNow)) { return .item(.handleNow) }
+        return work.acts(.item(.handleCopilot)) ? .item(.handleCopilot) : nil
     }
 }
 
 @MainActor
 private enum CardLook {
     static let head: CGFloat = 34
-    static let side: CGFloat = 13
-    // From the line to what hangs from it.
-    static let branch: CGFloat = 21
-    static let line = Look.controlEdge.color
-}
-
-extension View {
-    fileprivate func cardEdge() -> some View {
-        frame(maxWidth: .infinity, alignment: .leading).border(Look.hairline.color)
-    }
-
-    // The head of a card. A click on it folds the card, when it can.
-    fileprivate func cardHead(_ fold: (() -> Void)? = nil) -> some View {
-        lineLimit(1)
-            .padding(.horizontal, CardLook.side)
-            .frame(maxWidth: .infinity, minHeight: CardLook.head, alignment: .leading)
-            .background(Look.band.color)
-            .contentShape(.rect)
-            .onTapGesture { fold?() }
-    }
-
-    // The piece of line that goes from the one at the left to this.
-    fileprivate func onBranch(at y: CGFloat = CardLook.head / 2) -> some View {
-        overlay(alignment: .topLeading) {
-            CardLook.line.frame(width: CardLook.branch, height: 1)
-                .offset(x: -CardLook.branch, y: y)
-                .accessibilityHidden(true)
-        }
-    }
+    static let side: CGFloat = 12
 }
 
 struct FoldArrow: View {
@@ -170,7 +154,7 @@ struct FoldArrow: View {
     var body: some View {
         Button(action: fold) {
             Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(Look.second.color)
+                .foregroundStyle(SoftLook.second.color)
                 .rotationEffect(.degrees(isFolded ? 0 : 90))
                 .frame(width: 12, height: 20)
                 .contentShape(.rect)
@@ -181,50 +165,80 @@ struct FoldArrow: View {
     }
 }
 
-// What hangs from a card or a comment, with the line at the left. A click on the line folds it.
-private struct Branches<Content: View>: View {
-    let what: String
-    var inset: CGFloat = 10
+// A card with its first line, which folds it, and what's in it once it's open.
+private struct TalkBox<State: View, Content: View>: View {
+    let place: String
+    var path = ""
+    var isOutdated = false
+    let last: PRText.Talk.Said?
+    let count: String
+    let isNew: Bool
+    let isFolded: Bool
+    // What waits for you, or what you're answering, stays open.
+    let canFold: Bool
     let fold: () -> Void
+    @ViewBuilder let state: State
     @ViewBuilder let content: Content
-    @State private var isPointedAt = false
+    @SwiftUI.State private var isPointedAt = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) { content }
-            .padding(.leading, inset + CardLook.branch)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .leading) {
-                Button(action: fold) {
-                    (isPointedAt ? Look.accent.color : CardLook.line)
-                        .frame(width: isPointedAt ? 2 : 1)
-                        .frame(width: 17)
-                        .frame(maxHeight: .infinity)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .onHover { isPointedAt = $0 }
-                .offset(x: inset - 8)
-                .help(what)
-                .accessibilityLabel(what)
+        VStack(alignment: .leading, spacing: 0) {
+            head
+            if !isFolded {
+                HairLine()
+                content
             }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(SoftLook.sideBar.color)
+        .overlay {
+            Rectangle().strokeBorder(Look.hairline.color).allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var head: some View {
+        HStack(spacing: 10) {
+            if canFold { FoldArrow(isFolded: isFolded, what: name, fold: fold) }
+            Text(verbatim: place).font(OverviewLook.font(.name, .semibold))
+                .foregroundStyle(SoftLook.strong.color)
+                .truncationMode(.middle).layoutPriority(1).help(path)
+            if isOutdated {
+                Text("Outdated").font(OverviewLook.font(.second))
+                    .foregroundStyle(SoftLook.second.color).fixedSize()
+            }
+            if isFolded, let last {
+                Text(verbatim: PRText.line(last.text))
+                    .foregroundStyle(SoftLook.second.color)
+            }
+            Spacer(minLength: 0)
+            Group {
+                state
+                if isFolded, isNew { NewMark() }
+                Text(count).foregroundStyle(SoftLook.second.color)
+                    .accessibilityLabel(count == "1" ? "1 comment" : "\(count) comments")
+            }
+            .font(OverviewLook.font(.second, .semibold))
+            .fixedSize()
+        }
+        .lineLimit(1)
+        .padding(.horizontal, CardLook.side)
+        .frame(maxWidth: .infinity, minHeight: CardLook.head, alignment: .leading)
+        .background((canFold && isPointedAt ? SoftLook.raised : SoftLook.band).color)
+        .contentShape(.rect)
+        .onHover { isPointedAt = $0 }
+        .onTapGesture { if canFold { fold() } }
+    }
+
+    private var name: String {
+        let words: [String?] = [place, isOutdated ? "outdated" : nil, isNew ? "new" : nil]
+        return words.compactMap(\.self).joined(separator: ", ")
     }
 }
 
-// The same once it's folded.
-private struct Folded: View {
-    let title: String
-    let open: () -> Void
-
+private struct NewMark: View {
     var body: some View {
-        Button(action: open) {
-            HStack(spacing: 7) {
-                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
-                Text(title)
-            }
-            .frame(height: 24)
-            .contentShape(.rect)
-        }
-        .buttonStyle(QuietLink())
+        Text("New").font(OverviewLook.font(.second, .semibold)).foregroundStyle(Look.accent.color)
     }
 }
 
@@ -232,13 +246,14 @@ private struct Folded: View {
 private struct Initials: View {
     let said: PRText.Talk.Said
     let isYou: Bool
+    var size: CGFloat = 18
 
     var body: some View {
         let colour = isYou ? Look.needsYou : said.isBot ? Look.agent : Look.accent
         Text(verbatim: isYou ? "ME" : PRText.initials(said.author))
             .font(.system(size: 9, weight: .semibold, design: .monospaced))
             .foregroundStyle(colour.color)
-            .frame(width: 18, height: 18)
+            .frame(width: size, height: size)
             .background(colour.opacity(0.2).color)
             .accessibilityHidden(true)
     }
@@ -249,10 +264,10 @@ struct Who: View {
     let page: ReviewPage
 
     var body: some View {
-        let isYou = said.author.lowercased() == page.viewer.lowercased()
+        let isYou = page.isYou(said.author)
         Initials(said: said, isYou: isYou)
         Text(isYou ? "You" : said.author).font(OverviewLook.font(.name, .semibold))
-            .foregroundStyle(Look.strong.color)
+            .foregroundStyle(SoftLook.strong.color)
             .truncationMode(.middle)
     }
 }
@@ -263,110 +278,84 @@ struct Age: View {
 
     var body: some View {
         Text(ShortTime.age(at, now: page.now, zone: page.zone))
-            .foregroundStyle(Look.second.color).monospacedDigit().fixedSize()
+            .foregroundStyle(SoftLook.second.color).monospacedDigit().fixedSize()
             .help(ShortTime.text(at, now: page.now, zone: page.zone))
+    }
+}
+
+// One comment, with what you can change about your own.
+private struct SaidInCard: View {
+    let said: PRText.Talk.Said
+    var isNew = false
+    let page: ReviewPage
+    // Only one in a conversation can be changed from here.
+    var isInTalk = true
+
+    var body: some View {
+        let isYou = page.isYou(said.author)
+        HStack(alignment: .top, spacing: 10) {
+            Initials(said: said, isYou: isYou, size: 20)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(isYou ? "You" : said.author).font(OverviewLook.font(.name, .semibold))
+                        .foregroundStyle(SoftLook.strong.color)
+                        .truncationMode(.middle)
+                    Age(at: said.at, page: page)
+                    if isNew { NewMark() }
+                }
+                .lineLimit(1)
+                if !said.text.isEmpty { Prose(said.typed, hidesHints: true) }
+                if isInTalk, let comment = NodeID(said.id) {
+                    SentCommentView(id: comment, page: page, section: .feedback)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 
 // MARK: - A review, or a comment on the whole
 
-private struct ReviewCard: View {
+private struct SaidCard: View {
+    let item: TalkItem
     let card: TalkCard
-    // How many of its conversations are drawn by now.
-    let most: Int
+    let said: PRText.Talk.Said
     let agents: AgentCards
     let page: ReviewPage
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let said = card.said { words(said).id(card.id) }
-            if !card.talks.isEmpty { talks.padding(.top, 12) }
-        }
-    }
-
-    private var folds: TalkFolds { page.talkFolds }
-
-    @ViewBuilder private func words(_ said: PRText.Talk.Said) -> some View {
-        // A bot can go on for pages, and what it found is in its conversations.
-        let item = NodeID(card.id)
-        let about = item.flatMap { agents.about[$0] }
-        let canFold =
-            about == nil && said.isBot && Prose.isLong(said.typed, lines: 4, hidesHints: true)
-        let isFolded = canFold && folds.isFolded(.words(card.id), usually: true)
-        let fold = { folds.fold(.words(card.id), !isFolded) }
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                if canFold { FoldArrow(isFolded: isFolded, what: "Comment", fold: fold) }
-                Who(said: said, page: page)
-                verdict.layoutPriority(1)
-                if isFolded {
-                    Text(verbatim: OverviewPoints.line(said.text))
-                        .foregroundStyle(Look.second.color)
-                }
-                Spacer(minLength: 0)
-                Age(at: said.at, page: page)
-            }
-            .cardHead(canFold ? fold : nil)
-            if !isFolded, !said.text.isEmpty {
-                HairLine()
-                Prose(said.typed, hidesHints: true)
-                    .padding(.horizontal, CardLook.side).padding(.vertical, 11)
-            }
-            if let about {
+        let isFolded = page.isFolded(item, agents)
+        let id = NodeID(card.id)
+        TalkBox(
+            place: AgentReviewText.isAboutAll, last: said, count: "1", isNew: item.isNew,
+            isFolded: isFolded, canFold: !page.staysOpen(item, agents)
+        ) {
+            page.talkFolds.fold(item.fold, !isFolded)
+        } state: {
+            verdict
+        } content: {
+            SaidInCard(said: said, isNew: item.isNew, page: page, isInTalk: false)
+                .padding(EdgeInsets(top: 10, leading: 14, bottom: 12, trailing: CardLook.side))
+            if let about = id.flatMap({ agents.about[$0] }) {
                 HairLine()
                 AgentPart(card: about, page: page)
             }
-            if let fix = item.flatMap({ agents.fixes[$0] }) {
+            if let fix = id.flatMap({ agents.fixes[$0] }) {
                 HairLine()
-                FixLine(fix: fix, page: page)
-                    .padding(.horizontal, CardLook.side).padding(.vertical, 8)
+                FixLine(fix: fix, page: page).padding(.horizontal, CardLook.side)
+                    .padding(.vertical, 10)
             }
         }
-        .cardEdge()
+        .id(card.id)
     }
 
     @ViewBuilder private var verdict: some View {
         switch card.kind {
         case .review(.changesRequested):
-            StateIcon(state: .failed)
-            Text("requested changes").foregroundStyle(Look.failed.color)
-        case .review(.approved):
-            StateIcon(state: .passed)
-            Text("approved").foregroundStyle(Look.passed.color)
-        case .review(let state):
-            PointIcon(icon: .talk, size: 14)
-            Text(state == .dismissed ? "reviewed, dismissed since" : "commented")
-                .foregroundStyle(Look.second.color)
-        case .comment: Text("on the whole").foregroundStyle(Look.second.color)
-        case .conversation: EmptyView()
-        }
-    }
-
-    @ViewBuilder private var talks: some View {
-        let shown = card.talks.filter { page.shows($0, agents) }
-        let hidden = card.talks.count - shown.count
-        if page.isFolded(card, agents) {
-            Folded(
-                title: card.talks.count == 1
-                    ? "1 conversation" : "\(card.talks.count) conversations"
-            ) {
-                folds.fold(.talks(card.id), false)
-            }
-            .padding(.leading, 6)
-        } else {
-            Branches(what: "Fold these conversations") {
-                folds.fold(.talks(card.id), true)
-            } content: {
-                ForEach(shown.prefix(most)) {
-                    ConversationCard(talk: $0, agents: agents, page: page).onBranch()
-                }
-                if hidden > 0, shown.count <= most {
-                    // In line with what's in the cards, clear of the line that leads to it.
-                    ShowResolved(count: hidden, page: page)
-                        .padding(.leading, CardLook.side)
-                        .onBranch()
-                }
-            }
+            Text("Requested changes").foregroundStyle(Look.failed.color)
+        case .review(.approved): Text("Approved").foregroundStyle(Look.passed.color)
+        case .review(.dismissed): Text("Dismissed").foregroundStyle(SoftLook.second.color)
+        case .review, .comment, .conversation: EmptyView()
         }
     }
 }
@@ -374,34 +363,33 @@ private struct ReviewCard: View {
 // MARK: - A conversation
 
 private struct ConversationCard: View {
+    let item: TalkItem
     let talk: PRText.Talk
     let agents: AgentCards
     let page: ReviewPage
 
     var body: some View {
         if let id = talk.conversation, let full = page.writing.thread(id) {
-            let isFolded = page.isFolded(talk, agents)
-            VStack(alignment: .leading, spacing: 0) {
-                head(id, full, isFolded: isFolded)
-                if !isFolded {
+            let isFolded = page.isFolded(item, agents)
+            TalkBox(
+                place: place(full), path: talk.path ?? "", isOutdated: talk.isOutdated,
+                last: talk.said.last, count: "\(talk.said.count)\(talk.isPart ? "+" : "")",
+                isNew: item.isNew, isFolded: isFolded, canFold: !page.staysOpen(item, agents)
+            ) {
+                page.talkFolds.fold(item.fold, !isFolded)
+            } state: {
+                state(id)
+            } content: {
+                let code = HunkLine.of(full)
+                if !code.isEmpty {
+                    let marked = HunkLine.marked(by: full, in: code)
+                    HunkView(lines: code, marks: .comment(lines: marked))
+                        .background(SoftLook.field.color)
                     HairLine()
-                    HunkView(lines: HunkLine.of(full))
-                    said(id).padding(.horizontal, CardLook.side).padding(.vertical, 12)
-                    if let about = agents.about[id] {
-                        HairLine()
-                        AgentPart(card: about, page: page)
-                    }
-                    if page.writing.hasAnswer(id) || agents.fixes[id] != nil {
-                        HairLine()
-                        AnswerView(
-                            conversation: id, fix: agents.fixes[id], page: page,
-                            section: .overview, isFoot: true
-                        )
-                        .padding(.horizontal, 12).padding(.vertical, 9)
-                    }
                 }
+                said
+                foot(id, full)
             }
-            .cardEdge()
             .overlay {
                 if page.talkFolds.current == id {
                     Rectangle().strokeBorder(Look.accent.color).allowsHitTesting(false)
@@ -412,133 +400,96 @@ private struct ConversationCard: View {
         }
     }
 
-    private func head(_ id: NodeID, _ full: FullThread, isFolded: Bool) -> some View {
-        let canFold = !page.staysOpen(id, agents)
-        let fold = { page.talkFolds.fold(.talk(id), !isFolded) }
-        return HStack(spacing: 8) {
-            if canFold { FoldArrow(isFolded: isFolded, what: "Conversation", fold: fold) }
-            if talk.isResolved {
-                StateIcon(state: .passed)
-            } else {
-                PointIcon(icon: .talk, size: 14)
-            }
-            place(id, full).layoutPriority(isFolded ? 1 : 0)
-            if isFolded, let first = talk.said.first {
-                Text(verbatim: "\(first.author): \(OverviewPoints.line(first.text))")
-                    .foregroundStyle(Look.second.color)
-            }
-            Spacer(minLength: 0)
-            state(id).fixedSize()
-            if talk.said.count > 1 {
-                Text(replies).foregroundStyle(Look.second.color).fixedSize()
-            }
-        }
-        .cardHead(canFold ? fold : nil)
-    }
-
-    @ViewBuilder private func place(_ id: NodeID, _ full: FullThread) -> some View {
-        let text = Text(verbatim: talk.place ?? "").foregroundStyle(Look.strong.color)
-            .truncationMode(.middle)
-        if let place = ReviewPage.place(full), page.isInCode(place) {
-            Button {
-                _ = page.showInCode(id)
-            } label: {
-                text
-            }
-            .buttonStyle(QuietLink()).help("Show \(talk.path ?? "") in Files")
-        } else {
-            text.help(talk.path ?? "")
-        }
+    // "Outdated" stands beside it.
+    private func place(_ full: FullThread) -> String {
+        guard talk.isOutdated else { return talk.place ?? "" }
+        return full.thread.path.split(separator: "/").last.map(String.init) ?? full.thread.path
     }
 
     @ViewBuilder private func state(_ id: NodeID) -> some View {
-        if page.writing.isTicked(id) {
+        if page.writing.answers.ticked.contains(id) {
             Text("Resolves when you submit").foregroundStyle(Look.passed.color)
         } else if talk.isResolved {
-            Text("Resolved").foregroundStyle(Look.second.color)
-        } else {
-            Text("Open").foregroundStyle(Look.needsYou.color)
+            Text("Resolved").foregroundStyle(Look.passed.color)
         }
     }
 
-    private var replies: String {
-        let count = talk.said.count - 1
-        return talk.isPart ? "\(count)+ replies" : count == 1 ? "1 reply" : "\(count) replies"
-    }
-
-    @ViewBuilder private func said(_ id: NodeID) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let first = talk.said.first { SaidInCard(said: first, page: page) }
-            if talk.said.count > 1 {
-                let part = TalkFold.replies(id)
-                // Something you're writing in there stays on the screen.
-                if page.talkFolds.isFolded(part), !page.writing.isAnswering(id) {
-                    Folded(title: replies) { page.talkFolds.fold(part, false) }.padding(.top, 8)
-                } else {
-                    Branches(what: "Fold the replies") {
-                        page.talkFolds.fold(part, true)
-                    } content: {
-                        ForEach(talk.said.dropFirst()) {
-                            SaidInCard(said: $0, page: page).onBranch(at: 9)
-                        }
-                    }
-                    .padding(.top, 12)
-                }
+    // The ones after yours are what you haven't answered.
+    private var said: some View {
+        let yours = talk.said.lastIndex { page.isYou($0.author) } ?? -1
+        return VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(talk.said.enumerated()), id: \.element.id) { at, said in
+                SaidInCard(said: said, isNew: item.isNew && at > yours, page: page)
             }
             if talk.isPart {
-                Text("There\u{2019}s more on GitHub").foregroundStyle(Look.second.color)
-                    .padding(.top, 10)
+                Text("There\u{2019}s more on GitHub").foregroundStyle(SoftLook.second.color)
+                    .padding(.leading, 30)
             }
+        }
+        .padding(EdgeInsets(top: 10, leading: 14, bottom: 12, trailing: CardLook.side))
+    }
+
+    @ViewBuilder private func foot(_ id: NodeID, _ full: FullThread) -> some View {
+        if let about = agents.about[id] {
+            HairLine()
+            AgentPart(card: about, page: page)
+        }
+        let isInCode = ReviewPage.place(full).map(page.isInCode) == true
+        if page.writing.hasAnswer(id) || agents.fixes[id] != nil || isInCode {
+            HairLine()
+            AnswerView(
+                conversation: id, fix: agents.fixes[id], page: page, section: .feedback,
+                openFile: isInCode ? { _ = page.showInCode(id) } : nil
+            )
+            .padding(.horizontal, CardLook.side).padding(.vertical, 10)
         }
     }
 }
 
-private struct SaidInCard: View {
-    let said: PRText.Talk.Said
-    let page: ReviewPage
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Who(said: said, page: page)
-                Age(at: said.at, page: page)
-            }
-            .lineLimit(1)
-            Prose(said.typed, hidesHints: true)
-            if let comment = NodeID(said.id) {
-                SentCommentView(id: comment, page: page, section: .overview)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-// The last lines of the code it's about, as GitHub gave them with the conversation.
+// A few lines of code: the last ones a conversation is about, as GitHub gave them with it, or the
+// ones of a finding or a fix.
 struct HunkView: View {
+    // Beside the ones it's about: all of a finding's, and the last of a conversation's.
+    enum Marks: Equatable {
+        case agent, comment(lines: Int)
+    }
+
     let lines: [HunkLine]
+    var marks: Marks?
 
     var body: some View {
         if !lines.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(lines.indices, id: \.self) { line(lines[$0]) }
+                ForEach(lines.indices, id: \.self) { at in
+                    line(lines[at]).overlay(alignment: .leading) {
+                        if case .comment(let count) = marks, at >= lines.count - count {
+                            Look.accent.color.frame(width: 2).accessibilityHidden(true)
+                        }
+                    }
+                }
             }
             .font(WritingLook.code)
             .padding(.vertical, 3)
             .textSelection(.enabled)
-            HairLine()
         }
     }
 
     private func line(_ line: HunkLine) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: marks == .agent ? 6 : 12) {
             Text(verbatim: "\(line.number)").monospacedDigit()
-                .foregroundStyle(Look.faint.color)
-                .frame(width: 40, alignment: .trailing)
+                .foregroundStyle((marks == .agent ? SoftLook.agentText : SoftLook.faint).color)
+                .frame(width: 32, alignment: .trailing)
+                .padding(.trailing, marks == .agent ? 12 : 0)
+                .frame(minHeight: 20)
+                .background(marks == .agent ? Look.agent.opacity(0.25).color : .clear)
+                .overlay(alignment: .trailing) {
+                    if marks == .agent { Look.agent.color.frame(width: 2) }
+                }
             Text(verbatim: CodeText.visible("\(sign(line.kind)) \(line.text)"))
-                .foregroundStyle(Look.text.color)
+                .foregroundStyle(SoftLook.text.color)
                 .lineLimit(1)
         }
-        .frame(maxWidth: .infinity, minHeight: 19, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
         .background(background(line.kind))
     }
 

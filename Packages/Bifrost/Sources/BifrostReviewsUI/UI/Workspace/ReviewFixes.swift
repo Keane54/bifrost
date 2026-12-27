@@ -45,8 +45,11 @@ package final class ReviewFixes {
     @ObservationIgnored private let proposals: PageProposals
     private var flow: ProposalsFlow? { proposals.flow }
 
-    // The fix whose page is up, or nil.
-    package private(set) var openID: CardID?
+    // The fix whose page is up, and the one that's open in Huginn's card. The page is over the
+    // card, so everything here is about that one while it's there.
+    private var pageID: CardID?
+    private(set) var cardID: CardID?
+    package var openID: CardID? { pageID ?? cardID }
 
     private var made: (look: Version, fix: FixShown)?
     private var trouble: (look: Version, problem: ReadyFix.Problem)?
@@ -105,6 +108,8 @@ package final class ReviewFixes {
     // The ones that wait for you, and the ones nobody needs any more.
     package var waiting: [ReadyFix] { all.filter { !$0.isUnused && !$0.card.phase.isSettled } }
     package var unused: [ReadyFix] { all.filter(\.isUnused) }
+    // The first one you still have to decide about. One in your draft only waits for you to submit.
+    var next: ReadyFix? { waiting.first { !isInDraft($0) } ?? waiting.first }
 
     // The fix for a conversation or a comment, by its ID.
     package func fix(for item: NodeID) -> ReadyFix? { all.first { $0.id == .item(item) } }
@@ -115,23 +120,30 @@ package final class ReviewFixes {
 
     // MARK: - The page
 
-    package var isOpen: Bool { openID != nil }
+    package var isOpen: Bool { pageID != nil }
     // nil when it has gone while you had it open.
     package var open: ReadyFix? { openID.flatMap { id in all.first { $0.id == id } } }
 
     package func open(_ id: CardID) {
-        guard openID != id else { return }
-        close()
-        openID = id
-        load(seen.look)
-        if !facts.isTalkNew { facts.read() }
+        if pageID != id { change { pageID = id } }
     }
 
     package func close() {
-        guard isOpen else { return }
+        if isOpen { change { pageID = nil } }
+    }
+
+    // nil folds it again.
+    func showInCard(_ id: CardID?) {
+        if cardID != id { change { cardID = id } }
+    }
+
+    // What's been read is about the one fix, so it stays when its page opens from the card.
+    private func change(_ change: () -> Void) {
+        let before = openID
         leaveMessage()
-        openID = nil
+        change()
         focus = nil
+        guard openID != before else { return }
         messageProblem = nil
         loading?.cancel()
         patchTimer.stop()
@@ -139,6 +151,9 @@ package final class ReviewFixes {
         made = nil
         trouble = nil
         code.clear()
+        guard openID != nil else { return }
+        load(seen.look)
+        if !facts.isTalkNew { facts.read() }
     }
 
     private var seen: Seen { Seen(look: look, stale: stale, unread: unread) }
@@ -167,7 +182,7 @@ package final class ReviewFixes {
     package var drawn: FixShown? { made?.fix }
 
     package var problem: ReadyFix.Problem? {
-        if isOpen, open == nil { return .gone }
+        if openID != nil, open == nil { return .gone }
         if case .unread(let why)? = facts.head { return .notRead(why) }
         return trouble.flatMap { $0.look == look ? $0.problem : nil }
     }
@@ -395,6 +410,13 @@ package final class ReviewFixes {
         return replies.isEmpty ? [] : replies + asking(with: fix)
     }
 
+    // Whose comments an Apply answers.
+    func answered(by fix: ReadyFix) -> [String] {
+        var seen: Set<String> = []
+        return all.filter { $0.change.commit == fix.change.commit && !$0.isUnused }
+            .compactMap(\.card.author).filter { seen.insert($0).inserted }
+    }
+
     // The people it asks for another review, who each get a notification. A row for each, so no
     // name is ever cut off.
     private func asking(with fix: ReadyFix) -> [SheetText.Going] {
@@ -433,15 +455,17 @@ package final class ReviewFixes {
             answering: conversations(of: fix))
     }
 
+    package var canTakeOut: Bool { open.map { canTakeOut($0.change.owner) } ?? false }
+    package func takeOut() { if let fix = open { takeOut(fix.change.owner) } }
+
     // While a submission has it, it stays.
-    package var canTakeOut: Bool {
-        guard let fix = open, isInDraft(fix), let pr = files.pr else { return false }
-        return !links.saved(pr).held.fixes.contains(fix.change.owner)
+    func canTakeOut(_ fix: NodeID) -> Bool {
+        guard let pr = files.pr else { return false }
+        let saved = links.saved(pr)
+        return saved.draft.fixes.contains { $0.id == fix } && !saved.held.fixes.contains(fix)
     }
 
-    package func takeOut() {
-        if canTakeOut, let fix = open { writing.takeOut([fix.change.owner]) }
-    }
+    func takeOut(_ fix: NodeID) { if canTakeOut(fix) { writing.takeOut([fix]) } }
 
     // The fixes of the draft that can't be pushed any more: somebody resolved the conversation, or
     // it was applied, discarded or sent back. A submission that isn't finished settles its own.
@@ -491,7 +515,9 @@ package final class ReviewFixes {
         // It didn't work, so everything stays, and what you typed too.
         if left.contains(where: { $0.id == fix.id }) { return }
         if !left.contains(where: { $0.change.owner == key.fix }) { keep(nil, key) }
-        if files.pr == key.pr, openID == fix.id { close() }
+        guard files.pr == key.pr else { return }
+        if pageID == fix.id { close() }
+        if cardID == fix.id { showInCard(nil) }
     }
 
     package func bringBack() async {

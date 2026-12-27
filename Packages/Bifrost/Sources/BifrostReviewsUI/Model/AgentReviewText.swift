@@ -13,7 +13,7 @@ package enum DraftAuthor: String, Sendable {
 
 package enum AgentReviewText {
     package static let isPrivate = "Private"
-    package static let isAboutAll = "About the whole pull request"
+    package static let isAboutAll = "Whole pull request"
     package static let isSubmitting =
         "Your last review isn\u{2019}t fully sent, so its summary can\u{2019}t change."
 
@@ -24,6 +24,20 @@ package enum AgentReviewText {
         case 1: "1 unedited comment from Huginn"
         default: "\(comments) unedited comments from Huginn"
         }
+    }
+
+    // Over what it found, with what it suggests once it has reviewed it.
+    static func heading(_ run: ReviewRun?) -> String {
+        run.map { "\(AgentText.huginn): \(RowText.recommendation($0.verdict))" } ?? AgentText.huginn
+    }
+
+    // In the place of the findings once none is left to look at.
+    static func done(areInDraft: Bool) -> String {
+        areInDraft ? "All in your draft" : "All findings checked"
+    }
+
+    static func firstLine(_ text: String) -> String {
+        text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
     }
 
     package static func verdict(_ run: ReviewRun) -> String {

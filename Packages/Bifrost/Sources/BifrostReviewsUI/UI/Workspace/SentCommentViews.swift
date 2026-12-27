@@ -29,7 +29,9 @@ struct SentCommentView: View {
     private var sent: SentComments { page.sent }
 
     var body: some View {
-        let (edit, message, isBusy) = (sent.edit(of: id), sent.message(id), sent.isBusy(id))
+        // Only the one you're changing reads what you type.
+        let edit = page.writing.answers.edited.contains(id) ? sent.edit(of: id) : nil
+        let (message, isBusy) = (sent.message(id), sent.isBusy(id))
         if edit != nil || message != nil || sent.canEdit(id) || sent.canDelete(id) {
             VStack(alignment: .leading, spacing: WritingLook.space) {
                 if let edit { self.edit(edit) }
@@ -41,7 +43,7 @@ struct SentCommentView: View {
                             Button("Edit") { sent.edit(id) }
                         }
                         if edit == nil, sent.canDelete(id) {
-                            Button("Delete\u{2026}") { asking = sent.text(id) }
+                            Button("Delete") { asking = sent.text(id) }
                         }
                     }
                 }
@@ -95,7 +97,6 @@ struct SentCommentView: View {
                 Button(theirs == nil ? "Update comment" : "Replace with yours") {
                     sent.save(edit, over: theirs, click: UserClick())
                 }
-                .buttonStyle(WritingLook.mainButton)
                 .disabled(edit.isNothing || sent.isBusy(id))
             }
             if isOpen {
@@ -109,7 +110,7 @@ struct SentCommentView: View {
     }
 }
 
-// In Overview: new words for a comment that isn't there any more.
+// In Feedback: new words for a comment that isn't there any more.
 struct LostEditView: View {
     let edit: CommentEdit
     let page: ReviewPage

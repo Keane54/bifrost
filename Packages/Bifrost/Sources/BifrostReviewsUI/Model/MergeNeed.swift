@@ -1,5 +1,5 @@
-// What stands in the way of a merge and what doesn't any more, for the side of Overview
-// (docs/behaviour/review-window.md, "Overview"). Each one says how it is now, never what's asked
+// What stands in the way of a merge and what doesn't any more, for the first row of Overview
+// (docs/behaviour/review-window.md, "The rows"). Each one says how it is now, never what's asked
 // for, and what GitHub hasn't answered is unknown and never looks met. GitHub doesn't tell Bifrost
 // the rules of the target branch, so a rule only shows once it's in the way.
 import BifrostReviews
@@ -12,23 +12,29 @@ package struct MergeNeed: Sendable, Equatable, Identifiable {
         case failed, warning, approval, running, unknown, passed, skipped
     }
 
+    // What it's about, where that leads somewhere or has a place of its own.
+    package enum About: Sendable {
+        case checks, changes, approval, conversations, draft, behind
+    }
+
     package var state: State
     package var text: String
     package var detail: String?
-    // It takes you to Checks.
-    package var opensChecks = false
+    package var about: About?
     // It hasn't passed and doesn't have to, so it isn't what blocks the merge.
     package var isOptional = false
+    // It starts with the name of a check, which is written as it is.
+    package var isNamed = false
     package var id: String { text }
 
     package init(
-        _ state: State, _ text: String, _ detail: String? = nil, opensChecks: Bool = false,
+        _ state: State, _ text: String, _ detail: String? = nil, about: About? = nil,
         isOptional: Bool = false
     ) {
         self.state = state
         self.text = text
         self.detail = detail
-        self.opensChecks = opensChecks
+        self.about = about
         self.isOptional = isOptional
     }
 
@@ -41,9 +47,11 @@ package struct MergeNeed: Sendable, Equatable, Identifiable {
         var needs = [conflicts(head, listedConflict)] + checks(head, listed)
         needs += [changes(head, talk, viewer), approvals(head, talk, viewer), open(talk)]
             .compactMap(\.self)
-        if head.status == .draft { needs.append(MergeNeed(.warning, "Still a draft")) }
+        if head.status == .draft {
+            needs.append(MergeNeed(.warning, "Still a draft", about: .draft))
+        }
         if head.status == .behind {
-            needs.append(MergeNeed(.warning, "Behind \(head.read.baseRef)"))
+            needs.append(MergeNeed(.warning, "Behind \(head.read.baseRef)", about: .behind))
         }
         // GitHub doesn't say why, so this is only there when nothing above can be the reason.
         if head.status == .blocked,
@@ -111,14 +119,16 @@ package struct MergeNeed: Sendable, Equatable, Identifiable {
         func line(
             _ state: State, _ text: String, _ detail: String? = nil, isOptional: Bool = false
         ) -> MergeNeed {
-            MergeNeed(state, text, detail, opensChecks: true, isOptional: isOptional)
+            MergeNeed(state, text, detail, about: .checks, isOptional: isOptional)
         }
         var lines: [MergeNeed] = []
         if optional.failed > 0 {
-            lines.append(
-                line(
-                    .warning, "\(count(optional.failed, "optional check")) failed",
-                    "Not required to merge", isOptional: true))
+            let names = failed(checks, .notRequired)
+            var need = line(
+                .warning, names ?? "\(count(optional.failed, "optional check")) failed",
+                "Not required to merge", isOptional: true)
+            need.isNamed = names != nil
+            lines.append(need)
         }
         if skipped > 0 {
             // It's as good as passed.
@@ -126,15 +136,13 @@ package struct MergeNeed: Sendable, Equatable, Identifiable {
                 line(.skipped, "\(count(skipped, "check")) skipped", isOptional: true))
         }
         if required.running > 0 {
-            lines.append(line(.running, "\(count(required.running, "required check")) running"))
+            lines.append(line(.running, "\(count(required.running, "check")) running"))
         }
         if required.failed > 0 {
-            let names = checks.checks.filter { $0.need == .required && $0.isFailed }.map(\.name)
-            lines.append(
-                line(
-                    .failed, "\(count(required.failed, "required check")) failed",
-                    names.count > 2 ? nil : joined(names)))
-            return lines
+            let names = failed(checks, .required)
+            var need = line(.failed, names ?? "\(count(required.failed, "check")) failed")
+            need.isNamed = names != nil
+            return lines + [need]
         }
         switch head.status {
         case .clean, .hasHooks, .unstable:
@@ -177,6 +185,16 @@ package struct MergeNeed: Sendable, Equatable, Identifiable {
             ? lines : lines + [last]
     }
 
+    // "lint failed", or "lint and unit-tests failed". With more of them their number says more.
+    private static func failed(_ checks: HeadChecks, _ need: CheckNeed) -> String? {
+        let failed = checks.checks.filter { $0.need == need && $0.isFailed }
+        var names: [String] = []
+        for name in failed.map({ $0.name(among: failed) }) where !names.contains(name) {
+            names.append(name)
+        }
+        return names.isEmpty || names.count > 2 ? nil : "\(joined(names)) failed"
+    }
+
     private static func running(_ optional: Count) -> String? {
         optional.running == 0 ? nil : "\(count(optional.running, "optional check")) running"
     }
@@ -196,13 +214,15 @@ package struct MergeNeed: Sendable, Equatable, Identifiable {
         if head.decision == .approved { return none }
         let isAsked = head.decision == .changesRequested
         // A bot's, or one of somebody who's been asked to look again, only counts once GitHub says
-        // it does. The points go by the same (ReviewPage.changes).
+        // it does. Where the line leads goes by the same (ReviewPage.changes).
         let again = Set((talk?.value?.requested ?? []).map { $0.lowercased() })
         let who = people(talk, .changesRequested, viewer) {
             isAsked || !$0.isBot && !again.contains($0.login.lowercased())
         }
         if isAsked || !who.isEmpty {
-            return MergeNeed(.failed, "Changes requested", who.isEmpty ? nil : "By \(joined(who))")
+            return MergeNeed(
+                .failed, "Changes requested", who.isEmpty ? nil : "By \(joined(who))",
+                about: .changes)
         }
         return switch talk {
         case nil: nil
@@ -220,17 +240,20 @@ package struct MergeNeed: Sendable, Equatable, Identifiable {
         let who = people(talk, .approved, viewer)
         switch head.decision {
         case .approved:
-            return MergeNeed(.passed, "Approved", who.isEmpty ? nil : "By \(joined(who))")
+            return MergeNeed(
+                .passed, "Approved", who.isEmpty ? nil : "By \(joined(who))", about: .approval)
         case .reviewRequired:
             let detail = [
                 who.isEmpty ? nil : "\(joined(who)) approved", asked(talk, viewer),
             ].compactMap(\.self).joined(separator: ", ")
             // Only you get a capital, as a name is as GitHub has it.
             let said = detail.hasPrefix("you ") ? "Y" + detail.dropFirst() : detail
-            return MergeNeed(.approval, "Needs approval", said.isEmpty ? nil : said)
+            return MergeNeed(
+                .approval, "Needs approval", said.isEmpty ? nil : said, about: .approval)
         case .changesRequested: return nil
         case nil:
-            return head.isPart ? MergeNeed(.unknown, "Approval status unavailable") : nil
+            return head.isPart
+                ? MergeNeed(.unknown, "Approval status unavailable", about: .approval) : nil
         }
     }
 
@@ -254,9 +277,12 @@ package struct MergeNeed: Sendable, Equatable, Identifiable {
         let open = pr.threads.count { !$0.thread.isResolved && !$0.thread.comments.isEmpty }
         guard open > 0 else { return nil }
         if case .whole = talk {
-            return MergeNeed(.warning, count(open, "open conversation"), isOptional: true)
+            return MergeNeed(
+                .warning, count(open, "open conversation"), about: .conversations,
+                isOptional: true)
         }
-        return MergeNeed(.warning, "Open conversations", isOptional: true)
+        return MergeNeed(
+            .warning, "Open conversations", about: .conversations, isOptional: true)
     }
 
     private static func people(
@@ -277,6 +303,7 @@ package struct MergeNeed: Sendable, Equatable, Identifiable {
 package struct Reviewer: Sendable, Equatable, Identifiable {
     package var name: String
     package var says: String
+    package var wantsChanges = false
     // The commit it was about, when there have been others since.
     package var commit: String?
     package var id: String { name }
@@ -294,7 +321,9 @@ package struct Reviewer: Sendable, Equatable, Identifiable {
                 let commit = review?.commit.flatMap {
                     $0 == pr.headSHA.description ? nil : String($0.prefix(7))
                 }
-                return Reviewer(name: name(one.login), says: word, commit: commit)
+                return Reviewer(
+                    name: name(one.login), says: word,
+                    wantsChanges: one.state == .changesRequested, commit: commit)
             }
         }
         return decided + pr.requested.map { Reviewer(name: name($0), says: "Requested") }

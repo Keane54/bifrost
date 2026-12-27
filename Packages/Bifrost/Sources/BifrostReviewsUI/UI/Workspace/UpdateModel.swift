@@ -280,11 +280,13 @@ extension ReviewPage {
         return facts.head?.value?.read.head == old
     }
 
-    // What Overview says beside the branch: how the last update went, or why there's no button
+    // What there is to know about updating it: how the last update went, or why it can't be done
     // although the branch is behind.
-    package var branchNote: String? {
+    package var branchNote: String? { branchUpdate?.text ?? branchHold }
+
+    var branchUpdate: OverviewRow.Merge.Update? {
         guard let pr, let flow = links.updater?() else { return nil }
-        if flow.running.contains(pr) { return "Updating\u{2026}" }
+        if flow.running.contains(pr) { return .init(.running, "Updating\u{2026}") }
         let head = facts.head?.value
         switch flow.results[pr] {
         // Only for as long as it's true: not with other commits on the branch or on its target.
@@ -292,11 +294,16 @@ extension ReviewPage {
             let isStillSo =
                 head == nil || head?.read.head == new && head?.status != .behind
                 && branchOffer != .offered
-            if isFromBeforeUpdate || isStillSo { return flow.results[pr]?.message }
-        case let result?: return result.message
-        case nil: break
+            guard isFromBeforeUpdate || isStillSo else { return nil }
+            return flow.results[pr].map { .init(.passed, $0.message) }
+        case let result?: return .init(.warning, result.message)
+        case nil: return nil
         }
-        guard case .held(let hold) = branchOffer, hold != .closed, head?.status == .behind
+    }
+
+    var branchHold: String? {
+        guard case .held(let hold) = branchOffer, hold != .closed,
+            facts.head?.value?.status == .behind
         else { return nil }
         return hold.message
     }

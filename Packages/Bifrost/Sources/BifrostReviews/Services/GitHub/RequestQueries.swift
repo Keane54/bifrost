@@ -1,16 +1,17 @@
 // The full read of a PR of the user before a request round (docs/behaviour/reviews.md, "Request
 // rounds"): every thread, comment and review, with pages. Each read is a GitHubQuery: a GraphQL
-// query with its values in variables, never in the text. Each list reads at most maxPages pages,
-// and one read makes at most maxCalls calls: the three main lists come first, so the long threads
-// can't use their part of the calls. A list that stops at a limit makes the read cut
-// (FullPR.truncated). FullPRAnswer reads the answers.
+// query with its values in variables, never in the text. The first call has the first page of all
+// three main lists, which for most PRs is all there is. Each list reads at most maxPages pages, and
+// one read makes at most maxCalls calls: the three main lists come first, so the long threads can't
+// use their part of the calls. A list that stops at a limit makes the read cut (FullPR.truncated).
+// FullPRAnswer reads the answers.
 import BifrostFoundation
 import Foundation
 
 @MainActor
 package enum RequestQueries {
     package static let maxPages = 10
-    // The three main lists need at most 30 calls, so 170 calls stay for the long threads. Without
+    // The three main lists need at most 28 calls, so 172 calls stay for the long threads. Without
     // this limit, a busy PR could need thousands of calls of the hourly GitHub budget.
     package static let maxCalls = 200
     package static let contextName = "requestContext"
@@ -21,8 +22,20 @@ package enum RequestQueries {
 
     private static let author = "author { login __typename } authorAssociation"
     private static let comment = "id databaseId \(author) body createdAt lastEditedAt url"
+    private static let threads = """
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id isResolved isOutdated path line diffSide startLine startDiffSide
+          viewerCanReply viewerCanResolve
+          comments(first: 50) {
+            pageInfo { hasNextPage endCursor }
+            nodes { \(comment) pullRequestReview { id } diffHunk }
+          }
+        }
+        """
 
-    // The PR fields come with the first page of the reviews.
+    // The PR fields and the first page of the other two lists come with the first page of the
+    // reviews.
     static let contextText = """
         query RequestContext(
           $owner: String!, $repo: String!, $number: Int!, $after: String, $head: Boolean!
@@ -59,6 +72,11 @@ package enum RequestQueries {
                   id databaseId \(author) state body submittedAt lastEditedAt commit { oid } url
                 }
               }
+              reviewThreads(first: 50) @include(if: $head) { \(threads) }
+              comments(first: 100) @include(if: $head) {
+                pageInfo { hasNextPage endCursor }
+                nodes { \(comment) }
+              }
             }
           }
         }
@@ -68,17 +86,7 @@ package enum RequestQueries {
         query RequestThreads($owner: String!, $repo: String!, $number: Int!, $after: String) {
           repository(owner: $owner, name: $repo) {
             pullRequest(number: $number) {
-              reviewThreads(first: 50, after: $after) {
-                pageInfo { hasNextPage endCursor }
-                nodes {
-                  id isResolved isOutdated path line diffSide
-                  viewerCanReply viewerCanResolve
-                  comments(first: 50) {
-                    pageInfo { hasNextPage endCursor }
-                    nodes { \(comment) pullRequestReview { id } diffHunk }
-                  }
-                }
-              }
+              reviewThreads(first: 50, after: $after) { \(threads) }
             }
           }
         }
@@ -198,99 +206,86 @@ package enum RequestQueries {
     package static func full(_ pr: PRKey, client: GitHubClient) async throws(GitHubError)
         -> FullPR
     {
-        var budget = maxCalls
-        let base: [String: GraphQLValue] = [
-            "owner": .string(pr.repo.owner), "repo": .string(pr.repo.name),
-            "number": .int(pr.number),
-        ]
-        func after(_ cursor: String?) -> GraphQLValue { cursor.map(GraphQLValue.string) ?? .null }
+        func query(_ name: String, _ text: String, after cursor: String?) -> GitHubQuery {
+            var variables: [String: GraphQLValue] = [
+                "owner": .string(pr.repo.owner), "repo": .string(pr.repo.name),
+                "number": .int(pr.number), "after": cursor.map(GraphQLValue.string) ?? .null,
+            ]
+            if name == contextName { variables["head"] = .bool(cursor == nil) }
+            return GitHubQuery(name: name, text: text, variables: variables)
+        }
 
-        var head: FullPR?
-        var reviews: [PRReview] = []
-        let contextCut = try await pages(&budget) { cursor, page throws(GitHubError) in
-            let query = GitHubQuery(
-                name: contextName, text: contextText,
-                variables: base.merging(["after": after(cursor), "head": .bool(page == 1)]) {
-                    first, _ in first
-                })
-            let answer = try FullPRAnswer.contextPage(
-                await client.read(query), pr: pr, withHead: page == 1
-            ).get()
-            if page == 1 { head = answer.head }
-            reviews += answer.reviews
+        let first = try await client.read(query(contextName, contextText, after: nil))
+        var budget = maxCalls - 1
+        let context = try FullPRAnswer.contextPage(first, pr: pr, withHead: true).get()
+        guard var full = context.head else { throw .badAnswer }
+        full.reviews = context.reviews
+        let firstThreads = try FullPRAnswer.threadsPage(first).get()
+        var entries = firstThreads.threads
+        let firstComments = try FullPRAnswer.commentsPage(first).get()
+        full.comments = firstComments.comments
+
+        let reviewsCut = try await rest(&budget, after: (context.next, context.cut)) {
+            cursor throws(GitHubError) in
+            let data = try await client.read(query(contextName, contextText, after: cursor))
+            let answer = try FullPRAnswer.contextPage(data, pr: pr, withHead: false).get()
+            full.reviews += answer.reviews
             return (answer.next, answer.cut)
         }
-        guard var full = head else { throw .badAnswer }
-
-        var entries: [FullPRAnswer.ThreadEntry] = []
-        let threadsCut = try await pages(&budget) { cursor, _ throws(GitHubError) in
-            let query = GitHubQuery(
-                name: threadsName, text: threadsText,
-                variables: base.merging(["after": after(cursor)]) { first, _ in first })
-            let answer = try FullPRAnswer.threadsPage(await client.read(query)).get()
+        let threadsCut = try await rest(&budget, after: (firstThreads.next, firstThreads.cut)) {
+            cursor throws(GitHubError) in
+            let data = try await client.read(query(threadsName, threadsText, after: cursor))
+            let answer = try FullPRAnswer.threadsPage(data).get()
             entries += answer.threads
             return (answer.next, answer.cut)
         }
-
-        var comments: [PRComment] = []
-        let commentsCut = try await pages(&budget) { cursor, _ throws(GitHubError) in
-            let query = GitHubQuery(
-                name: commentsName, text: commentsText,
-                variables: base.merging(["after": after(cursor)]) { first, _ in first })
-            let answer = try FullPRAnswer.commentsPage(await client.read(query)).get()
-            comments += answer.comments
+        let commentsCut = try await rest(&budget, after: (firstComments.next, firstComments.cut)) {
+            cursor throws(GitHubError) in
+            let data = try await client.read(query(commentsName, commentsText, after: cursor))
+            let answer = try FullPRAnswer.commentsPage(data).get()
+            full.comments += answer.comments
             return (answer.next, answer.cut)
         }
 
-        var cut = contextCut || threadsCut || commentsCut
-        var threads: [FullThread] = []
+        full.truncated = reviewsCut || threadsCut || commentsCut
         for entry in entries {
             var thread = entry.thread
-            thread.thread.commentsCut = entry.cut
-            cut = cut || entry.cut
-            if let more = entry.moreComments {
-                // The first page of the comments came with the thread.
-                let id = thread.thread.id
-                let longCut = try await pages(&budget, from: (more, 2)) {
-                    cursor, _ throws(GitHubError) in
-                    let query = GitHubQuery(
-                        name: threadCommentsName, text: threadCommentsText,
-                        variables: ["id": .string(id.text), "after": after(cursor)])
-                    let answer = try FullPRAnswer.threadCommentsPage(await client.read(query))
-                        .get()
-                    thread.thread.comments += answer.comments
-                    return (answer.next, answer.cut)
-                }
-                thread.thread.commentsCut = longCut
-                cut = cut || longCut
+            let id = thread.thread.id
+            // The first page of the comments came with the thread.
+            let cut = try await rest(&budget, after: (entry.moreComments, entry.cut)) {
+                cursor throws(GitHubError) in
+                let query = GitHubQuery(
+                    name: threadCommentsName, text: threadCommentsText,
+                    variables: ["id": .string(id.text), "after": .string(cursor)])
+                let answer = try FullPRAnswer.threadCommentsPage(await client.read(query)).get()
+                thread.thread.comments += answer.comments
+                return (answer.next, answer.cut)
             }
-            threads.append(thread)
+            thread.thread.commentsCut = cut
+            full.truncated = full.truncated || cut
+            full.threads.append(thread)
         }
-        full.reviews = reviews
-        full.threads = threads
-        full.comments = comments
-        full.truncated = cut
         return full
     }
 
-    // Read the pages of one list, from the page of start, at most maxPages pages in all. Each
-    // call uses one call of the budget; with no call left, the list stops. read gives the cursor
-    // of the next page (nil at the end) and whether the list is cut there. The result is true
-    // when the list stopped before its end.
-    private static func pages(
-        _ budget: inout Int, from start: (cursor: String?, page: Int) = (nil, 1),
-        _ read: (String?, Int) async throws(GitHubError) -> (next: String?, cut: Bool)
+    // Reads the pages of one list after its first one, at most maxPages pages in all. Each call
+    // uses one call of the budget; with no call left, the list stops. read gives the cursor of the
+    // next page (nil at the end) and whether the list is cut there. The result is true when the
+    // list stopped before its end.
+    private static func rest(
+        _ budget: inout Int, after first: (next: String?, cut: Bool),
+        _ read: (String) async throws(GitHubError) -> (next: String?, cut: Bool)
     ) async throws(GitHubError) -> Bool {
-        var cursor = start.cursor
-        var page = start.page
-        while true {
-            guard budget > 0 else { return true }
+        var (next, cut) = first
+        var pages = 1
+        while let cursor = next {
+            guard budget > 0, pages < maxPages else { return true }
             budget -= 1
-            let (next, cut) = try await read(cursor, page)
-            guard let next else { return cut }
-            if page >= maxPages { return true }
-            cursor = next
-            page += 1
+            pages += 1
+            let page = try await read(cursor)
+            next = page.next
+            cut = cut || page.cut
         }
+        return cut
     }
 }

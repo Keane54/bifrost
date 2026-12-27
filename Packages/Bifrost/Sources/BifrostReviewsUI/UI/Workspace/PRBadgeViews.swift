@@ -7,7 +7,7 @@ extension PRBadge {
     var colour: TokenColour {
         switch self {
         case .open: Look.passed
-        case .draft: Look.second
+        case .draft: SoftLook.second
         case .merged: Look.merged
         case .closed: Look.failed
         }

@@ -1,5 +1,5 @@
-// What Overview asks of the page: what's behind each reason of the row, and where a point takes
-// you (docs/behaviour/review-window.md, "Overview").
+// What Overview asks of the page: the facts behind its rows, and where each of them takes you
+// (docs/behaviour/review-window.md, "Overview" and "The rows").
 import BifrostReviews
 import BifrostSessions
 import Foundation
@@ -33,10 +33,16 @@ extension ReviewPage {
         let from = listedAt
         let said = ([row.reason] + row.others).first { $0.about == .checks }?.text
         return switch row.mark {
-        case .failed: MergeNeed(.failed, said ?? "Checks failed", from, opensChecks: true)
-        case .running: MergeNeed(.running, "Checks running", from, opensChecks: true)
+        case .failed: failedInList(said, from)
+        case .running: MergeNeed(.running, "Checks running", from, about: .checks)
         case .passed, nil: nil
         }
+    }
+
+    private func failedInList(_ said: String?, _ from: String?) -> MergeNeed {
+        var need = MergeNeed(.failed, said ?? "Checks failed", from, about: .checks)
+        need.isNamed = said?.hasPrefix("Checks ") == false
+        return need
     }
 
     // The same for a conflict.
@@ -53,125 +59,144 @@ extension ReviewPage {
             date.millisecondsSince1970, now: now.millisecondsSince1970, zone: zone)
     }
 
-    package var points: [OverviewPoint] {
-        if let base = mergedInto { return [mergedPoint(base)] }
-        guard let row, let pr, links.list().queue[pr] != nil else { return [] }
-        var known = OverviewFacts(row: row)
-        known.viewer = viewer
-        if let talk = facts.talk?.value {
-            known.talks = waitingTalks(talk)
-            known.changes = changes(talk)
-            known.comments = waitingComments(talk)
-            known.hasAllTalk = facts.hasAllTalk
+    // MARK: - The rows
+
+    // This runs each time Overview is drawn, so it only looks at what's there already.
+    func overviewRows(_ work: AgentWork?) -> [OverviewRow] {
+        var huginn = OverviewRow.Huginn(work: work)
+        huginn.verdict = findings.run?.verdict
+        huginn.findings = findings.open.count
+        huginn.hadFindings = findings.run?.findings.isEmpty == false
+        return OverviewRow.all(
+            standing, OverviewRow.Commits(pushed, now: now, zone: zone), replies, huginn: huginn)
+    }
+
+    // How the merge stands.
+    private var standing: OverviewRow.Merge {
+        var known = OverviewRow.Merge()
+        switch facts.head {
+        case nil: known.read = .loading
+        case .unread?: known.read = .failed
+        case .whole(_, let at)?, .part(_, let at)?:
+            known.read = .done
+            if facts.isHeadOld { known.from = "From \(clock(at))" }
         }
-        if let checks = facts.head?.value?.read.checks {
-            known.failed = checks.onHead && !checks.cut ? names(checks) : nil
-            let failed = checks.checks.filter(\.isFailed)
-            func shown(_ checks: [HeadCheck]) -> Set<String> {
-                Set(checks.map { $0.name(among: failed) })
-            }
-            known.optional = shown(failed.filter { $0.need == .notRequired })
-                .subtracting(shown(failed.filter { $0.need != .notRequired }))
+        let head = facts.head?.value?.read
+        known.state = head?.state ?? row?.state ?? .open
+        known.base = head?.baseRef ?? ""
+        known.needs = needs
+        known.outcome = mergeOutcome
+        known.hasNext = mergedInto != nil && neighbour(1) != nil
+        if ready.isDraft {
+            known.isDraft = true
+            known.draftMessage = ready.message
+            known.draftNote = ready.note
         }
-        known.fixes = fixes.waiting.map { fix in
-            OverviewFacts.Fix(
-                id: fix.id, item: fix.id.item ?? CIHold.item, commit: fix.change.commit,
-                state: FixText.state(fix, isInDraft: fixes.isInDraft(fix)),
-                title: FixText.name(fix.change.message))
-        }
-        known.held = questions.held.compactMap { card in
-            guard let item = card.id.item, let ask = card.ask else { return nil }
-            var held = OverviewFacts.Held(
-                id: card.id, item: item, isReply: true, state: HeldText.state(card), text: "")
-            switch ask {
-            case .reply(let reply):
-                held.text = "\u{201c}\(OverviewPoints.line(reply))\u{201d}"
-            case .ticket(let edit):
-                held.isReply = false
-                held.text = ProposalTexts.ticketPlace(key: edit.key, field: edit.field)
-            case .change, .choices, .question: return nil
-            }
-            return held
-        }
-        known.findings = findings.open.map { saved in
-            let place: FindingPlace? =
-                if case .placed(let place) = findings.spot(saved) { place } else { nil }
-            return OverviewFacts.Finding(
-                id: saved.id, text: saved.current.body, place: place,
-                commit: files.comparison?.bases.head)
-        }
-        known.hasMerge = merge.waiting != nil
-        known.filesLeft = files.leftNow?.whole
-        known.commits = files.newCommits
-        known.hasStarted = QueueRow.Unsent(links.saved(pr)) != nil
+        known.update = branchUpdate
+        known.hold = branchHold
         known.canUpdate = branchOffer == .offered
-        if let way = mergeWay { known.merge = way }
-        known.canAnswer = !questions.open.isEmpty
-        known.hasSession = links.openSession(pr) != nil
-        known.agent = agentWork?.says
-        return [mergeRefused].compactMap(\.self) + OverviewPoints.all(known)
+        if let way = mergeWay {
+            known.isNext = true
+            let next = row.flatMap { ([$0.reason] + $0.others).first { $0.step == .merge } }
+            known.listed = next.flatMap { $0.isSaid ? nil : $0.text }
+            if case .onGitHub(let note) = way { known.note = note }
+        }
+        if let talk = facts.talk?.value {
+            known.changes = changes(talk)
+            known.talk = talk.threads.first {
+                !$0.thread.isResolved && !$0.thread.comments.isEmpty
+            }.map { .conversation($0.thread.id) }
+        }
+        return known
     }
 
-    // Each check once, also when it ran for two reasons.
-    private func names(_ checks: HeadChecks) -> [String] {
-        let failed = PRText.sorted(checks.checks).filter(\.isFailed)
-        var seen: Set<String> = []
-        return failed.map { $0.name(among: failed) }.filter { seen.insert($0).inserted }
+    // The newest commit says whether something was pushed after your review, and without it the
+    // list does. The comparison comes later and only says what that is, so the row never comes or
+    // goes with it.
+    private var pushed: OverviewRow.Commits.Known {
+        guard let pr, files.canChoose else { return .none }
+        let isPushed =
+            if case .known(let review) = links.saved(pr).reviewed, let head = facts.head?.value {
+                head.read.head != review.commit
+            } else {
+                row.map { ([$0.reason] + $0.others).contains { $0.about == .commits } } ?? false
+            }
+        guard isPushed else { return .none }
+        if let new = files.newCommits { return .all(new) }
+        if files.changes == .failed || files.whyAll != nil { return .failed }
+        return files.hasComparedNew ? .gone : .loading
     }
 
-    // In your own the ones somebody else spoke last in, and in another's only the ones you're in. A
-    // bot that says something after them hasn't answered for you.
-    private func waitingTalks(_ pr: FullPR) -> [OverviewFacts.Talk] {
+    private var replies: OverviewRow.Replies {
+        var known = OverviewRow.Replies()
+        if facts.isTalkOld, let at = facts.talk?.at { known.from = "From \(clock(at))" }
+        let listed = row.flatMap { row in
+            ([row.reason] + row.others).first { $0.about == .words }
+        }
+        if facts.talk?.value != nil {
+            let all = waitingReplies
+            known.all = all
+            // Once all of it is there, one that isn't among them has been answered.
+            guard !facts.hasAllTalk, let at = listed?.at, !all.contains(where: { $0.at >= at })
+            else { return known }
+        }
+        known.listed = listed?.text
+        return known
+    }
+
+    // What waits for an answer from you, the newest first. In your own that's each conversation
+    // somebody else spoke last in, and in another's only the ones you're in. A bot that says
+    // something after them hasn't answered for you.
+    var waitingReplies: [OverviewRow.Reply] {
+        guard let pr = facts.talk?.value else { return [] }
         let isOwn = row?.isYours == true
-        return pr.threads.compactMap { full in
+        let talks = pr.threads.compactMap { full -> OverviewRow.Reply? in
             let said = full.thread.comments
             guard !full.thread.isResolved,
                 let last = said.last(where: { !$0.author.isBot }), !isViewer(last.author.login)
             else { return nil }
             let isAnswer = said.contains { isViewer($0.author.login) }
             guard isOwn || isAnswer else { return nil }
-            let reply = writing.reply(in: full.thread.id)
-            return OverviewFacts.Talk(
-                id: full.thread.id, talk: PRText.talk(full), place: Self.place(full),
-                commit: pr.headSHA, isDrafted: reply != nil,
-                isFinished: reply?.finished == true, isAnswer: isAnswer)
-        }.sorted {
-            ($0.talk.lastByPerson?.at ?? .distantPast)
-                > ($1.talk.lastByPerson?.at ?? .distantPast)
+            let id = full.thread.id
+            let started = writing.reply(in: id)
+            return OverviewRow.Reply(
+                id: id.text, author: last.author.login, isAnswer: isAnswer, at: last.createdAt,
+                typed: last.body, thread: full, isStarted: started != nil,
+                goal: started?.finished == false ? .answer(id) : .conversation(id))
         }
-    }
-
-    // Not the ones you've asked to look again since.
-    private func changes(_ pr: FullPR) -> [OverviewFacts.Change] {
-        let asked = Set(pr.requested.map { $0.lowercased() })
-        let canAsk = Set(askOffer.people.map(\.login))
-        return pr.decisions.filter {
-            $0.state == .changesRequested && !$0.isBot && !isViewer($0.login)
-                && !asked.contains($0.login.lowercased())
-        }.map { one in
-            let review = pr.reviews.filter {
-                $0.author.login == one.login && $0.state == .changesRequested
-            }.max { ($0.submittedAt ?? .distantPast) < ($1.submittedAt ?? .distantPast) }
-            let talk = pr.threads.first {
-                !$0.thread.isResolved && $0.thread.comments.first?.author.login == one.login
-            }
-            return OverviewFacts.Change(
-                id: review?.id.text ?? one.login, author: one.login, at: review?.submittedAt,
-                text: PRText.body(review?.body ?? ""), conversation: talk?.thread.id,
-                canAsk: canAsk.contains(one.login)
-                    && review?.commit.map { $0 != pr.headSHA.description } == true)
-        }
+        return (talks + (isOwn ? comments(pr) : [])).sorted { $0.at > $1.at }
     }
 
     // GitHub doesn't say which one a comment on the whole answers, so yours answers all before it.
-    private func waitingComments(_ pr: FullPR) -> [PRText.Talk.Said] {
-        guard row?.isYours == true else { return [] }
+    private func comments(_ pr: FullPR) -> [OverviewRow.Reply] {
         let yours = pr.comments.filter { isViewer($0.author.login) }.map(\.createdAt).max()
         let said =
             pr.comments.map(PRText.said) + pr.reviews.filter(\.isComment).compactMap(PRText.said)
         return said.filter {
             !$0.isBot && !isViewer($0.author) && $0.at > yours ?? .distantPast
-        }.sorted { $0.at > $1.at }
+        }.map {
+            OverviewRow.Reply(
+                id: $0.id, author: $0.author, isAnswer: false, at: $0.at, typed: $0.typed,
+                goal: .comment($0.id))
+        }
+    }
+
+    // What somebody said when they asked for changes, or else the first thing they said about the
+    // code. It isn't about the ones you've asked to look again since.
+    private func changes(_ pr: FullPR) -> ReviewGoal? {
+        let asked = Set(pr.requested.map { $0.lowercased() })
+        return pr.decisions.lazy.filter {
+            $0.state == .changesRequested && !$0.isBot && !self.isViewer($0.login)
+                && !asked.contains($0.login.lowercased())
+        }.compactMap { one -> ReviewGoal? in
+            let review = pr.reviews.filter {
+                $0.author.login == one.login && $0.state == .changesRequested
+            }.max { ($0.submittedAt ?? .distantPast) < ($1.submittedAt ?? .distantPast) }
+            if let review, !PRText.body(review.body).isEmpty { return .comment(review.id.text) }
+            return pr.threads.first {
+                !$0.thread.isResolved && $0.thread.comments.first?.author.login == one.login
+            }.map { .conversation($0.thread.id) }
+        }.first
     }
 
     private func isViewer(_ login: String) -> Bool { login.lowercased() == viewer.lowercased() }
@@ -179,14 +204,46 @@ extension ReviewPage {
     // Where a conversation is in the code as it is now.
     static func place(_ full: FullThread) -> FindingPlace? {
         guard !full.isOutdated, let line = full.thread.line else { return nil }
-        return FindingPlace(path: full.thread.path, line: line, side: full.side ?? .right)
+        return full.place ?? FindingPlace(path: full.thread.path, line: line, side: .right)
     }
 
-    // Goes to a conversation in the code. false: it isn't there to see, so Overview shows it.
+    // Where a row or a line takes you. What's been said, what you've written and what the
+    // agent has are all in Feedback.
+    package func go(_ goal: ReviewGoal) {
+        switch goal {
+        case .review: section = .files
+        case .sinceReview:
+            files.showSinceReview()
+            section = .files
+        case .commit(let id):
+            if let commit = steps.list.first(where: { $0.id == id }) { show(commit: commit) }
+        case .commitFile(let id, let path):
+            if let commit = steps.list.first(where: { $0.id == id }) {
+                show(commit: commit, at: path)
+            }
+        case .conversation, .answer, .comment, .held, .proposals, .unused, .finding, .findings,
+            .rules, .draft, .questions, .notes:
+            showInFeedback(goal)
+        case .fix(let id): open(fix: id)
+        case .checks: section = .checks
+        case .merge: openMerge()
+        case .updateBranch: updateBranch()
+        case .mergePR: pr.map(mergePR)
+        case .next: neighbour(1).map(open)
+        case .github: pr.map { links.openOnGitHub?($0) }
+        case .session: openSession()
+        case .submit: submitReview()
+        case .requestReview: requestReview()
+        case .makeReady: makeReady()
+        }
+    }
+
+    // Goes to a conversation in the code. false: it isn't there to see, so Feedback shows it.
     package func showInCode(_ conversation: NodeID) -> Bool {
         guard let full = writing.thread(conversation), let place = Self.place(full) else {
             return false
         }
+        talkFolds.fold(.inCode(conversation), false)
         return showInCode(place, .conversation(conversation))
     }
 

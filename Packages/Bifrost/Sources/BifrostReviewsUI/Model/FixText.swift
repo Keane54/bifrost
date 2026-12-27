@@ -14,6 +14,7 @@ package enum FixText {
     package static let asksAgain = "Re-requests a review once the conversations are resolved"
     // Nobody knows who that is before the conversations are loaded.
     package static let asksSomebody = "Re-requests a review once the conversations are resolved"
+    static let ready = "Fix ready"
     package static let notIncluded = "Fix no longer included"
     package static let isUnused =
         "The conversation was resolved, so this fix isn\u{2019}t needed any more."
@@ -35,7 +36,7 @@ package enum FixText {
         case .reworking, .working: "Revising fix\u{2026}"
         case .done: "Fix pushed"
         case .outOfDate, .gone, .lost: "Fix no longer applies"
-        case .ready: "Fix ready"
+        case .ready: ready
         case .blocked, .noWorkflowScope: "Fix needs a look"
         }
     }
@@ -48,6 +49,23 @@ package enum FixText {
         guard line.hasPrefix(size) else { return line }
         let reason = String(line.dropFirst(size.count)).trimmed()
         return reason.isEmpty ? nil : reason
+    }
+
+    // "a.ts:24 and 2 other files", for the lines that show.
+    static func place(_ path: String, _ lines: [HunkLine], files: Int) -> String {
+        let name = path.split(separator: "/").last.map(String.init) ?? path
+        let line = (lines.first { $0.kind != .both } ?? lines.first).map { ":\($0.number)" } ?? ""
+        let rest =
+            switch files {
+            case ...1: ""
+            case 2: " and 1 other file"
+            default: " and \(files - 1) other files"
+            }
+        return name + line + rest
+    }
+
+    static func replies(to people: [String]) -> String {
+        people.isEmpty ? "Reply" : "Reply to \(MergeNeed.joined(people))"
     }
 
     package static func files(_ count: Int) -> String { count == 1 ? "1 file" : "\(count) files" }

@@ -337,7 +337,7 @@ private struct MergeButton: View {
     let style: PanelStyle
 
     var body: some View {
-        Button(MergeWay.open) { model.merge(pr) }
+        Button("Merge\u{2026}") { model.merge(pr) }
             .buttonStyle(RowButtonStyle(tone: .tinted(RowTone.green.colour), style: style))
             .focusable(false)
             .disabled(!model.canMerge(pr))

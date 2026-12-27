@@ -485,7 +485,8 @@ struct CodeViewTests {
         func marked() -> [Int] {
             view.code.subviews.compactMap { $0 as? CodeCell }.filter { !$0.isHidden }.compactMap {
                 cell in
-                guard let shows = cell.shows, shows.sides.contains(where: \.isAgents) else {
+                guard let shows = cell.shows, shows.sides.contains(where: { $0.marked == .agent })
+                else {
                     return nil
                 }
                 return shows.row.line(.right)
@@ -497,17 +498,62 @@ struct CodeViewTests {
         show(shown)
         expectEqual(marked(), [18, 19, 20])
         // Line 20 has changed, so unified has the old one in between.
-        expectEqual(sides().count { $0.hasAgentStripe }, (layout == .unified ? 4 : 3))
-        #expect(sides().allSatisfy { !$0.hasAgentStripe || $0.side == .right })
+        expectEqual(sides().count { $0.stripe == .agent }, (layout == .unified ? 4 : 3))
+        #expect(sides().allSatisfy { $0.stripe == nil || $0.side == .right })
         expectEqual(sides().map(\.changed), changed)
         // An old line is only marked on its own side.
         shown.agents = [FindingPlace(path: "0", line: 20, side: .left)]
         show(shown)
-        #expect(sides().count { $0.isAgents } == 1 && sides().count { $0.hasAgentStripe } == 1)
-        expectEqual(sides().first { $0.isAgents }?.side, (layout == .unified ? .right : .left))
+        #expect(sides().count { $0.marked != nil } == 1 && sides().count { $0.stripe != nil } == 1)
+        expectEqual(sides().first { $0.marked != nil }?.side, (layout == .unified ? .right : .left))
         shown.agents = []
         show(shown)
-        #expect(!sides().contains { $0.isAgents || $0.hasAgentStripe })
+        #expect(!sides().contains { $0.marked != nil || $0.stripe != nil })
+    }
+
+    // A comment has the same in grey, over all of its lines. Two about the same lines are one
+    // stripe, what the agent found goes before both, and the lines you're writing about keep the
+    // look they have for that.
+    @Test(arguments: [DiffLayout.unified, .sideBySide])
+    func theLinesOfACommentAreMarked(_ layout: DiffLayout) throws {
+        let files = [FileShown(path: "0", opened: [10..<30], diff: try edited())]
+        func place(_ start: Int, _ line: Int, _ side: DiffSide = .right) -> FindingPlace {
+            FindingPlace(path: "0", line: line, side: side, startLine: start)
+        }
+        var shown = shown(UUID(), files, layout: layout)
+        // By their new line, or their old one when they're gone.
+        func lines(_ part: (CodeCell.Side) -> LineMark?) -> [LineMark: [Int]] {
+            let cells = view.code.subviews.compactMap { $0 as? CodeCell }.filter { !$0.isHidden }
+                .sorted { $0.frame.minY < $1.frame.minY }
+            var found: [LineMark: [Int]] = [:]
+            for shows in cells.compactMap(\.shows) {
+                guard let line = shows.row.line(.right) ?? shows.row.line(.left) else { continue }
+                for mark in Set(shows.sides.compactMap(part)) {
+                    // The rows of a long line are one line.
+                    if found[mark]?.last != line { found[mark, default: []].append(line) }
+                }
+            }
+            return found
+        }
+        shown.comments = [place(13, 15), place(11, 14), place(17, 17)]
+        show(shown)
+        expectEqual(lines(\.marked), [.comment: [11, 12, 13, 14, 15, 17]])
+        expectEqual(lines(\.stripe), lines(\.marked))
+        shown.agents = [place(12, 13)]
+        show(shown)
+        expectEqual(lines(\.marked), [.agent: [12, 13], .comment: [11, 14, 15, 17]])
+        expectEqual(lines(\.stripe), lines(\.marked))
+        shown.picked = [place(11, 14)]
+        show(shown)
+        expectEqual(lines(\.stripe), [.agent: [12, 13], .comment: [15, 17]])
+        // Nothing but the caret moves, and they stay.
+        view.refresh()
+        expectEqual(lines(\.stripe), [.agent: [12, 13], .comment: [15, 17]])
+        // Other rows have them in the same lines.
+        (shown.agents, shown.comments, shown.picked) = ([], [place(17, 18)], [])
+        shown.files[0].opened = []
+        show(shown)
+        expectEqual(lines(\.stripe), [.comment: [17, 18]])
     }
 
     // MARK: - One header for a file
@@ -541,6 +587,8 @@ struct CodeViewTests {
                 #expect(next.frame.minY - one.frame.minY >= height - 0.01, "on each other at \(y)")
             }
         }
+        // What's pushed out doesn't lie over the bar.
+        #expect(view.clipsToBounds)
         // A click reaches the file you see.
         for y in [0, 30, view.rows.tops[2] - 20, view.rows.tops[2] + 3] {
             scroll(to: y)

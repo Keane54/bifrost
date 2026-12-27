@@ -165,7 +165,7 @@ enum WritesData {
             var resolved = node["isResolved"] == .bool(true)
             let comments = node["comments"]?.object?["nodes"]?.array ?? []
             var ids = comments.compactMap { $0.object?["id"]?.string }
-            let read = github.calls.lastIndex(of: .read(RequestQueries.threadsName)) ?? 0
+            let read = github.calls.lastIndex(of: .read(RequestQueries.contextName)) ?? 0
             for (index, answer) in github.took.sorted(by: { $0.key < $1.key }) where index > read {
                 guard case .write(let write) = github.calls[index] else { continue }
                 switch write {
@@ -178,6 +178,20 @@ enum WritesData {
             }
             return lifecycle(state, resolved: resolved, newest: ids.suffix(2))
         }
+    }
+
+    // The first answer of the full read: the PR with the first page of each of its lists. Of two
+    // with the same list the last one counts, and one that failed fails them all.
+    static func together(_ pages: [Result<Data, GitHubError>]) -> Result<Data, GitHubError> {
+        var pull: [String: JSONValue] = [:]
+        for page in pages {
+            guard case .success(let data) = page else { return page }
+            let json = try? JSONDecoder().decode(JSONValue.self, from: data)
+            let part = json?.object?["data"]?.object?["repository"]?.object?["pullRequest"]
+            pull.merge(part?.object ?? [:]) { $1 }
+        }
+        return .success(
+            ReviewData.json(["data": ["repository": ["pullRequest": .object(pull)]]]))
     }
 
     private static func page(_ list: String, _ nodes: [JSONValue]) -> Data {
@@ -262,6 +276,13 @@ enum WritesData {
             "addComment": .success(commented("IC_C1")),
             "requestReviews": .success(requestedAgain),
         ])
+        github.onQuery = { [weak github] query in
+            guard let github, query.name == RequestQueries.contextName else { return nil }
+            let names = [
+                RequestQueries.contextName, RequestQueries.threadsName, RequestQueries.commentsName,
+            ]
+            return together(names.compactMap { github.answers[$0] })
+        }
         follow(github, state: state)
         return github
     }

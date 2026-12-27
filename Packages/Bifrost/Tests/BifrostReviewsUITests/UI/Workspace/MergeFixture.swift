@@ -119,5 +119,6 @@ final class MergeFixture {
         return message
     }
 
-    var point: OverviewPoint? { page.points.first }
+    // How the merge stands, as Overview says it.
+    var row: OverviewRow? { page.overviewRows(page.agentWork).first }
 }

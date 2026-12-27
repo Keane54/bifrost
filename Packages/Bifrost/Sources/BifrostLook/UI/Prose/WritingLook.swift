@@ -29,8 +29,8 @@ package enum WritingLook {
     package static let side = 14.0
     // Where everything in Files ends at the right.
     package static let end = 12.0
-    package static let card = Look.sideBar.color
-    package static let box = Look.field.color
+    package static let card = SoftLook.sideBar.color
+    package static let box = SoftLook.field.color
     package static let dim = Look.second.color
 
     package static func text(_ role: Look.Role, _ weight: NSFont.Weight? = nil) -> Font {

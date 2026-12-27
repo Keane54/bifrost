@@ -71,6 +71,30 @@ package enum Look {
     package static let removedLine = ThemeTokens.diffRemoveTint
 }
 
+// MARK: - The PR Workspace
+
+// The surfaces and the text of the PR Workspace. You read in it for a long time, so its dark is
+// softer than Bifrost's own, and everything else about it is in Look (the user decided this on
+// 27 December 2026). Each has the use of the one in Look with its name.
+package enum SoftLook {
+    package static let page = TokenColour.rgb(0x14, 0x14, 0x14)
+    package static let sideBar = TokenColour.rgb(0x1a, 0x1a, 0x1a)
+    package static let band = TokenColour.rgb(0x1e, 0x1e, 0x1e)
+    package static let raised = TokenColour.rgb(0x27, 0x27, 0x27)
+    package static let raisedMore = TokenColour.rgb(0x32, 0x32, 0x32)
+    package static let field = TokenColour.rgb(0x0f, 0x0f, 0x0f)
+    // Between two pull requests in the list, which have to be told apart at a glance.
+    package static let listLine = TokenColour.rgb(0x38, 0x38, 0x38)
+    // Between two groups of it.
+    package static let listGap = TokenColour.rgb(0x0f, 0x0f, 0x0f)
+    package static let strong = TokenColour.rgb(0xf2, 0xf2, 0xf2)
+    package static let text = TokenColour.rgb(0xd6, 0xd6, 0xd6)
+    package static let second = TokenColour.rgb(0xa0, 0xa0, 0xa0)
+    package static let faint = TokenColour.rgb(0x8c, 0x8c, 0x8c)
+    // The second line on the agent's card.
+    package static let agentText = TokenColour.rgb(0xc3, 0xb9, 0xe2)
+}
+
 // MARK: - Type
 
 extension Look {

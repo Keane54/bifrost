@@ -135,10 +135,11 @@ package struct RepoGit: Sendable {
     // files, and SIGKILL when it still runs at the end of stopGrace, and so does everything it
     // started, such as the download of a checkout. After a cancel, the run ends only when git
     // ended, so no git outlives its caller, and the caller can remove the folder of a stopped
-    // clone. within: a lower limit.
+    // clone. within: a lower limit. priority: how much it matters. When nobody says, that goes by
+    // the task, so what's read ahead of you gives way.
     @concurrent package func run(
         _ command: GitCommand, in place: GitPlace, proof: CommitProof? = nil,
-        within most: Duration? = nil,
+        within most: Duration? = nil, priority: QualityOfService? = nil,
         onStderr: (@Sendable (Data) -> Void)? = nil
     ) async -> ExecResult {
         guard !command.isRefused else { return Self.notRun("Bifrost won't run this git command.") }
@@ -191,7 +192,9 @@ package struct RepoGit: Sendable {
             path, arguments(for: command, in: place), directory: place.folder(layout),
             environment: environment, timeout: min(limit, most ?? limit), killSignal: .terminate,
             terminateGrace: Self.stopGrace, outputLimit: output, waitsForEnd: true,
-            keepsStdoutBytes: keepsBytes, ownsGroup: true)
+            keepsStdoutBytes: keepsBytes,
+            priority: priority ?? (Task.currentPriority <= .utility ? .utility : nil),
+            ownsGroup: true)
         if let onStderr { return await runner.run(run, onStderr: onStderr) }
         return await runner.run(run)
     }

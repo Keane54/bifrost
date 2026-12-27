@@ -84,7 +84,7 @@ struct CheckPictures {
     ) async throws {
         let view = NSHostingView(
             rootView: ChecksView(page: page).frame(width: width, height: height)
-                .background(Look.page.color).preferredColorScheme(.dark))
+                .background(SoftLook.page.color).preferredColorScheme(.dark))
         view.frame = NSRect(x: 0, y: 0, width: width, height: height)
         // It's never ordered in, so nothing comes up on the screen.
         let window = NSWindow(
@@ -96,7 +96,8 @@ struct CheckPictures {
         await waitUntil {
             window.layoutIfNeeded()
             return page.logs.reads.isEmpty
-                && page.logs.jobs.allSatisfy { !page.logs.isOpen($0) || page.logs.logs[$0] != nil }
+                && page.logs.jobs.prefix(CheckLogs.mostAtOnce)
+                    .allSatisfy(page.logs.logs.keys.contains)
         }
         window.layoutIfNeeded()
         let folder = try Repo.root().appending(path: ".build/pictures/checks")
@@ -143,5 +144,43 @@ struct CheckPictures {
                 11: CheckLog(job: JobRead(time: 72), step: "unit tests", body: .gone),
                 12: CheckLog(body: .none),
             ])
+    }
+    // As wide as the page is in a window of 1280 and of 900 with the list, in the soft dark.
+    @Test func theRows() async throws {
+        let some = [
+            try CheckLogsTests.check(11, "integration-tests"),
+            try CheckLogsTests.check(12, "lint", need: .notRequired),
+            HeadCheck(
+                name: "build", outcome: .running, source: .app("ci"),
+                url: URL(string: "https://github.com/Owner/repo/runs/1")),
+        ]
+        let passed = (1...9).map {
+            HeadCheck(name: "suite \($0)", outcome: .passed, source: .status)
+        }
+        let skipped = [
+            HeadCheck(
+                name: "nightly", outcome: .passed, source: .app("ci"),
+                url: URL(string: "https://github.com/Owner/repo/runs/2"), passedAs: .skipped)
+        ]
+        let logs = [
+            11: Self.log("integration tests"),
+            12: Self.log(
+                "lint", "src/other.ts(3,14): error TS2304: Cannot find name 'rate'.",
+                files: ["src/other.ts"], time: 9),
+        ]
+        for width in [924.0, 544] {
+            try await Self.save(
+                "rows-\(Int(width))", width: width, some + passed + skipped, logs
+            ) { $0.page.logs.fold(try #require(JobID(12))) }
+        }
+        let required = passed.map {
+            var check = $0
+            check.need = .required
+            return check
+        }
+        try await Self.save("rows-all-passed", width: 924, height: 420, required) {
+            $0.head.read.checks.rollup = .passed
+            await $0.poll()
+        }
     }
 }

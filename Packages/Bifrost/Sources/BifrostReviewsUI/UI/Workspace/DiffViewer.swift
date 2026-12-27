@@ -17,8 +17,10 @@ package struct DiffShown {
     package var card: (String) -> AnyView
     // The lines you're writing about.
     package var picked: [FindingPlace]
-    // The lines the agent's findings are about, each with its box under it.
+    // The lines the agent's findings are about, and those of the conversations and your comments,
+    // each with its card under it.
     package var agents: [FindingPlace]
+    package var comments: [FindingPlace]
     // For the menus of the selection.
     package var actions: CodeActions
     // Under the last file.
@@ -30,7 +32,7 @@ package struct DiffShown {
         layout: DiffLayout = .unified, comparison: UUID, files: [FileShown],
         cards: [CardPlace] = [], matches: [LineMatch] = [], match: LineMatch? = nil,
         header: @escaping (String) -> AnyView, card: @escaping (String) -> AnyView,
-        picked: [FindingPlace] = [], agents: [FindingPlace] = [],
+        picked: [FindingPlace] = [], agents: [FindingPlace] = [], comments: [FindingPlace] = [],
         actions: CodeActions = CodeActions(), foot: AnyView? = nil,
         takesComments: Bool = true
     ) {
@@ -44,6 +46,7 @@ package struct DiffShown {
         self.card = card
         self.picked = picked
         self.agents = agents
+        self.comments = comments
         self.actions = actions
         self.foot = foot
         self.takesComments = takesComments
