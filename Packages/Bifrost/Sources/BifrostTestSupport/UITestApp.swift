@@ -11,6 +11,7 @@ package enum UITestApp {
         // AppKit posts, so a panel that opens can end the whole run part way with exit 0. This
         // default is only for this process, nothing is saved.
         UserDefaults.standard.register(defaults: ["NSAutoFillHeuristicsEnabled": false])
+        _ = looksTheSameOnEveryMac
         let app = NSApplication.shared
         if app.activationPolicy() != .prohibited { app.setActivationPolicy(.prohibited) }
         if app.appearance?.name != .darkAqua { app.appearance = NSAppearance(named: .darkAqua) }
@@ -33,6 +34,25 @@ package enum UITestApp {
         return work()
     }
 
+    // The settings of the Mac that change what a window looks like. macOS shows wide scroll bars
+    // once it finds a mouse, which some of GitHub's Macs have and others don't, and all of those
+    // have Reduce motion on. So here the scroll bars are the thin ones and motion isn't reduced,
+    // and a test of the other kind asks for it. Only this process is changed, nothing is saved.
+    private static let looksTheSameOnEveryMac: Void = {
+        let defaults = UserDefaults.standard
+        var settings = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        settings["AppleShowScrollBars"] = "WhenScrolling"
+        defaults.setVolatileDomain(settings, forName: UserDefaults.argumentDomain)
+        let workspace = NSWorkspace.self
+        guard
+            let real = class_getInstanceMethod(
+                workspace, #selector(getter: NSWorkspace.accessibilityDisplayShouldReduceMotion)),
+            let ours = class_getInstanceMethod(
+                workspace, #selector(NSWorkspace.reducesMotionInTests))
+        else { preconditionFailure("NSWorkspace has no Reduce motion") }
+        method_exchangeImplementations(real, ours)
+    }()
+
     fileprivate static weak var windowOfEvent: NSWindow?
 
     // NSApplication itself gives the window of the event as its key window. An app class of our
@@ -53,4 +73,8 @@ extension NSApplication {
     @objc fileprivate dynamic func keyWindowInTests() -> NSWindow? {
         UITestApp.windowOfEvent ?? keyWindowInTests()
     }
+}
+
+extension NSWorkspace {
+    @objc fileprivate dynamic func reducesMotionInTests() -> Bool { false }
 }

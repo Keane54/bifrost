@@ -128,7 +128,8 @@ struct LiveDoingLineTests {
         #expect(!String(describing: asked).contains("hunter2"))
     }
 
-    // The largest line the mod sends, with a hundred agents, is read in a moment.
+    // The largest line the mod sends, with a hundred agents, is read in a moment, about
+    // 60 ms on the Mac it was made on.
     @Test func aLargeLineIsQuick() throws {
         let agents = (0..<100).map { index in
             """
@@ -138,7 +139,7 @@ struct LiveDoingLineTests {
             """
         }
         var found: LiveDoing?
-        let time = ContinuousClock().measure {
+        let time = threadTime {
             found = doing(#"{"agents": [\#(agents.joined(separator: ","))]}"#)
         }
         expectEqual(found?.agents.count, 100)

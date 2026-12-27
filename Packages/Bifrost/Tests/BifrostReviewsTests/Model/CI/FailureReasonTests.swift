@@ -286,7 +286,7 @@ struct FailureReasonTests {
 
     // Looking up through the log again for each failed test took longer the more of them there
     // were, over a minute for these. One pass takes well under a second, and the limit is far above
-    // that, so a busy Mac doesn't fail it.
+    // that, as a slow core takes longer.
     @Test func thousandsOfFailedTestsAreReadInOnePass() {
         let count = 3000
         var lines: [String] = []
@@ -298,7 +298,7 @@ struct FailureReasonTests {
         lines += (0..<count).map { "FAILED tests/test_\($0).py::test_total - assert 0 == 1" }
         let files = LogFiles((0..<count).map { "tests/test_\($0).py" })
         var line: Int?
-        let time = ContinuousClock().measure {
+        let time = threadTime {
             line = FailureReason.find(in: lines, files: files).reason?.line
         }
         expectEqual(line, 1)

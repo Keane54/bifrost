@@ -512,8 +512,8 @@ struct RegistryActivityTests {
         for id in ids { r.applyDoing(id, doing, at: 2000, now: 2000) }
         expectEqual(r.rows().map(\.activity), before.map(\.activity))
         // A full round of the forty, each followed by the rows. It's a few milliseconds a line at
-        // most, and the limit is far above that so a busy Mac doesn't fail it.
-        let time = ContinuousClock().measure {
+        // most, and the limit is far above that, as a slow core takes longer.
+        let time = threadTime {
             for (index, id) in ids.enumerated() {
                 r.applyDoing(id, doing, at: 3000 + index, now: 3000 + index)
                 _ = r.rows()

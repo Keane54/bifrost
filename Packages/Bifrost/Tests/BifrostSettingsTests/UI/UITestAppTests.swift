@@ -1,3 +1,4 @@
+import AppKit
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -12,5 +13,11 @@ struct UITestAppTests {
         UITestApp.prepare()
         let offers = UserDefaults.standard.object(forKey: "NSAutoFillHeuristicsEnabled") as? Bool
         expectEqual(offers, false)
+    }
+
+    @Test func theMacsOwnSettingsChangeNoPicture() {
+        UITestApp.prepare()
+        expectEqual(NSScroller.preferredScrollerStyle, .overlay)
+        #expect(!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
 }

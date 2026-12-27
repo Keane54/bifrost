@@ -244,7 +244,7 @@ struct CodeColoursTests {
     ])
     func aHostileTextEnds(_ path: String, _ part: String) {
         let text = String(repeating: part, count: 100_000 / part.utf8.count)
-        #expect(ContinuousClock().measure { _ = shown(text, path) } < .seconds(10))
+        #expect(threadTime { _ = shown(text, path) } < .seconds(10))
     }
 
     @Test func eachSideOfADiffHasItsOwn() async throws {
