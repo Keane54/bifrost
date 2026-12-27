@@ -484,10 +484,11 @@ test('aNewModulesFirstInstallNeedsTheRegistrysMetadataAndEveryPackage', {
 })
 
 // The pnpm a module pins waits a day before it takes a newly published version of anything, as
-// the module's own pnpm-workspace.yaml says rather than pnpm's default, and nothing is exempt from
-// the wait. It's read from a module made from the scaffold's source, with no install, so it needs
-// neither the network nor the seeded cache, which the offline installs above and below rely on.
-test('aScaffoldedModulesPinnedPnpmWaitsADayForEveryPackage', async t => {
+// the module's own pnpm-workspace.yaml says rather than pnpm's default. Only Bifrost's own packages
+// are exempt, so a new module installs on the day of a release. It's read from a module made from
+// the scaffold's source, with no install, so it needs neither the network nor the seeded cache,
+// which the offline installs above and below rely on.
+test('aScaffoldedModulesPinnedPnpmWaitsADayForEveryPackageButBifrosts', async t => {
   const root = tempRoot(t)
   const env = environment(root)
   const { folder } = await scaffold({ folder: join(root, 'hello-module'), framework: '1.0.0' })
@@ -495,7 +496,8 @@ test('aScaffoldedModulesPinnedPnpmWaitsADayForEveryPackage', async t => {
   const setting = async (name: string) =>
     (await run('pnpm', ['config', 'get', name], folder, env)).trim()
   assert.equal(await setting('minimumReleaseAge'), '1440')
-  assert.equal(await setting('minimumReleaseAgeExclude'), 'undefined')
+  const exempt = await setting('minimumReleaseAgeExclude')
+  assert.deepEqual(exempt.match(/@?[\w-]+\/[\w*-]+/g), ['@bifrost-modules/*'], exempt)
 })
 
 // A module made inside another pnpm workspace, as in a monorepo, is still a workspace of its own,
