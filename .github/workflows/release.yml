@@ -20,9 +20,9 @@ run-name: >-
 # framework and the scaffold with no secrets either, and npm-publish holds only the short-lived
 # token npm's trusted publishing swaps for GitHub's OIDC token, and runs just GitHub's own actions
 # and npm on the packed files. So no third-party code runs next to the signing keys or the npm
-# token. npm-publish only runs for a release with publish_npm ticked, and then waits for the npm
-# environment's approval (user decisions, 2026-12-21), so a release leaves npm alone unless both
-# say otherwise. The summary job only writes what became of the others on the run's page.
+# token. npm-publish runs for a release unless publish_npm was cleared, and then waits for the npm
+# environment's approval (user decisions, 2026-12-21 and 2026-12-27), so nothing goes to npm
+# without a yes. The summary job only writes what became of the others on the run's page.
 #
 # Each action is pinned by the SHA of its commit, because a tag can move. The comment gives the
 # tag of that commit.
@@ -40,13 +40,13 @@ on:
           - release
           - dry-run
         default: release
-      # The module packages only go to npm when this is ticked for a release, and the npm
-      # environment's approval comes after it (user decisions, 2026-12-21). Both packages are
-      # built and packed either way.
+      # The module packages go to npm with every release, so they always have the app's version
+      # (user decision, 2026-12-27). Clear it to leave npm alone. The npm environment's approval
+      # still comes after it, and both packages are built and packed either way.
       publish_npm:
         description: Publish module packages to npm
         type: boolean
-        default: false
+        default: true
 
 concurrency:
   group: release
@@ -810,9 +810,9 @@ jobs:
   npm-publish:
     name: Publish SDK to npm
     needs: [check, publish, npm-pack]
-    # Only a release with publish_npm ticked, so a release leaves npm alone unless it's asked to
-    # and a dry run never publishes, whatever the box says. The npm environment then waits for the
-    # maintainer's approval, which its required reviewer setting enforces (docs/release.md).
+    # Every release, unless publish_npm was cleared. A dry run never publishes, whatever the box
+    # says. The npm environment then waits for the maintainer's approval, which its required
+    # reviewer setting enforces (docs/release.md).
     if: inputs.mode == 'release' && inputs.publish_npm == true
     runs-on: ubuntu-latest
     # The wait for the approval doesn't count.

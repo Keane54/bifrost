@@ -1,8 +1,8 @@
 # Releasing Bifrost
 
 A release of Bifrost is a signed, notarised build of the app, published on the Releases page of the
-Bifrost repo on GitHub together with the files that let installed copies update themselves, and,
-when you ask for them, the two npm packages module authors build with. The Release workflow
+Bifrost repo on GitHub together with the files that let installed copies update themselves, and the
+two npm packages module authors build with. The Release workflow
 (`.github/workflows/release.yml`) builds it on GitHub runners, and a person starts it by hand. This
 page explains when a feature is ready for one, how a release runs, how the npm packages go out, how
 to pull a release back, how the Electron copies that are still out there move to the native app (the
@@ -22,10 +22,10 @@ Each release publishes four files:
 An Electron copy looks at whichever release is newest when it next checks, however long ago it last
 ran, so every release has to carry the Electron feed for as long as one might still be out there.
 
-A release can also publish the module framework, `@bifrost-modules/module-framework`, and the
-scaffold, `@bifrost-modules/create-module`, to npm at the app's version, but only when you tick
-"Publish module packages to npm" and then approve the `npm` environment's deployment (see "The npm
-packages").
+It also publishes the module framework, `@bifrost-modules/module-framework`, and the scaffold,
+`@bifrost-modules/create-module`, to npm at the app's version, once you've approved the `npm`
+environment's deployment (see "The npm packages"). Clear "Publish module packages to npm" when a
+release should leave npm alone.
 
 ## Versions
 
@@ -71,9 +71,9 @@ Start a release from Actions > Release > Run workflow on `main`, or with the Git
 gh workflow run release.yml -R Keane54/bifrost -f mode=dry-run
 ```
 
-Use `-f mode=release` for a real release, and add `-f publish_npm=true` to publish the module
-packages to npm as well, which is the form's "Publish module packages to npm" box and is off unless
-you tick it. There's nothing to type.
+Use `-f mode=release` for a real release. It publishes the module packages to npm as well, unless
+you clear the form's "Publish module packages to npm" box, or add `-f publish_npm=false` here.
+There's nothing to type.
 
 ### Release notes
 
@@ -353,9 +353,9 @@ package names this workflow and the `npm` environment, so no other workflow or b
 Nothing goes to npm unless two separate things say yes:
 
 1. **The `publish_npm` input.** The Run workflow form's "Publish module packages to npm" box (or
-   `-f publish_npm=true`) is off by default, and npm-publish only runs for a release with it
-   ticked. A dry run never publishes, whatever the box says. It's part of the workflow, so a change
-   to it goes through review like any other change to the repo.
+   `-f publish_npm`) is ticked by default, so the packages keep the app's version, and npm-publish
+   only runs for a release with it ticked. A dry run never publishes, whatever the box says. It's
+   part of the workflow, so a change to it goes through review like any other change to the repo.
 2. **Your approval of the `npm` environment.** The environment has you as its required reviewer,
    so once npm-publish is due the run stops at it with "Waiting for review", and nothing of the job
    runs, the OIDC token included, until you press Review deployments and approve it. Self-approval

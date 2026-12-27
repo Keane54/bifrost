@@ -935,9 +935,8 @@ test('theScaffoldWaitsUntilNpmListsItsFramework', t => {
   )
 })
 
-// The npm-publish job only runs for a release with publish_npm ticked, so a release leaves npm
-// alone unless it's asked, and a dry run never publishes whatever the box says. npm-pack still
-// builds and packs both packages either way.
+// The npm-publish job runs for a release unless somebody clears publish_npm, and a dry run never
+// publishes whatever the box says. npm-pack still builds and packs both packages either way.
 function runsFor(condition: string, inputs: Readonly<Record<string, string | boolean>>): boolean {
   return condition.split(' || ').some(either =>
     either.split(' && ').every(term => {
@@ -952,12 +951,12 @@ function runsFor(condition: string, inputs: Readonly<Record<string, string | boo
   )
 }
 
-test('thePublishNpmBoxIsOffUnlessTicked', () => {
+test('thePublishNpmBoxIsTickedUnlessYouClearIt', () => {
   const dispatch = under(under(workflow.split('\n'), 'on', 0), 'workflow_dispatch', 0)
   assert.deepEqual(under(under(dispatch, 'inputs', 0), 'publish_npm', 0), [
     'description: Publish module packages to npm',
     'type: boolean',
-    'default: false',
+    'default: true',
   ])
   const pack = jobKeys(job('npm-pack')).get('if') ?? ''
   assert.equal(pack, "needs.check.outputs.version != '' || inputs.mode == 'dry-run'")
