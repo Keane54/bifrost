@@ -377,6 +377,20 @@ export const catalogue = {
         ui: 1,
       },
     },
+    {
+      bifrost: '2.1.0',
+      core: 3,
+      capabilities: {
+        storage: 1,
+        notify: 1,
+        'bifrost-data': 2,
+        jobs: 3,
+        discuss: 1,
+        slack: 4,
+        links: 1,
+        ui: 1,
+      },
+    },
   ],
 } as const satisfies Catalogue
 
