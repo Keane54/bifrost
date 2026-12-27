@@ -154,6 +154,22 @@ test('aBuildThatIsNotCompleteGoesAndTheOtherStays', t => {
   assert.equal(mac.has('.build/pkg'), false)
 })
 
+// A plan holds the path of the Metal compiler, and that's another one on every machine.
+test('aRestoredBuildLosesItsPlansAndKeepsTheRest', t => {
+  const mac = runner(t)
+  const data = '.build/pkg/out/Intermediates.noindex/XCBuildData'
+  mac.checkout(1000, { same: 'a' })
+  mkdirSync(join(mac.repo, data, 'a.xcbuilddata'), { recursive: true })
+  writeFileSync(join(mac.repo, data, 'a.xcbuilddata', 'manifest.json'), '{}')
+  writeFileSync(join(mac.repo, data, 'build.db'), 'what was built')
+  mac.save('tests', 1100, 'one')
+  assert.ok(mac.has(`${data}/a.xcbuilddata`), 'the rest of this run can still use it')
+
+  mac.times('restore')
+  assert.equal(mac.has(`${data}/a.xcbuilddata`), false)
+  assert.ok(mac.has(`${data}/build.db`) && mac.has('.build/pkg/object'))
+})
+
 test('aBuildFromAChangedTreeIsNotDescribed', t => {
   const mac = runner(t)
   mac.checkout(1000, { same: 'a' })

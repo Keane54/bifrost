@@ -20,6 +20,7 @@ time, or be older than it, so it sees a file newer than itself and rebuilds that
 a file that went back to what it was could look older than a build that never saw it. If a build's
 folders don't match the saved count and size, for example after a cache miss, an entry with no
 times or a restore that stopped part way, it deletes that build and the run makes it from scratch.
+It also deletes the saved build plans, which only work on the machine that made them.
 Neither command ever fails the run: anything unexpected deletes the build or the times and carries
 on, so the worst case is a slow build, never a stale one.
 
@@ -41,6 +42,10 @@ INDEXES = {
     "tests": (".build/pkg/*/*/index",),
     "apps": (".build/xcode/Index.noindex", ".build/xcode-release/Index.noindex"),
 }
+# SwiftPM's saved build plans. They hold the full path of the Metal compiler, which macOS mounts in
+# a folder with a random name on each machine, and SwiftPM uses a saved plan again as long as no
+# file was added or removed. Without them it makes a new plan and still only builds what changed.
+PLANS = ".build/pkg/out/Intermediates.noindex/XCBuildData/*.xcbuilddata"
 
 
 def times_file(build):
@@ -151,6 +156,8 @@ def restore():
         saved = restored_build(build)
         if saved:
             builds[build] = saved
+    for path in glob.glob(PLANS):
+        remove(path)
     files = tracked_files()
     given = {}
     for path, key in files.items():
