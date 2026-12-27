@@ -1893,7 +1893,8 @@ For a copy with nothing in it there's a second look, as a file can turn up at an
    again after a later poll. Settings shows the copy until then. A program of yours that macOS won't
    describe counts as one of those (`OpenFiles`). Only the services of macOS itself, in
    `/System/Library` and `/usr/libexec`, may have files open that nobody can see, as some of them
-   always do.
+   always do. A terminal that was closed while a program in it goes on doesn't count, as it's no
+   file any more.
 2. Make its files read-only and check for open files once more. An edit in place that starts after
    this fails in the program that makes it.
 3. Look again, and list each file with its inode, size and times. With anything in the copy by now,

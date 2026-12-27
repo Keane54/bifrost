@@ -36,7 +36,10 @@ struct OpenFiles: Sendable {
     }
 
     // Anything about a program of this user that can't be read counts as one that uses the folder,
-    // unless the program has just ended (ESRCH) or closed the file (EBADF).
+    // unless the program has just ended (ESRCH) or closed the file (EBADF), or what it had open
+    // isn't there any more (ENOENT). That last one is a terminal that was closed: macOS takes it
+    // away from every program that goes on, such as a server you forgot. A file in a copy that's
+    // here can't be that.
     private func uses(_ pid: pid_t, _ isInside: (String) -> Bool) -> Bool {
         var who = proc_bsdshortinfo()
         let size = Int32(MemoryLayout<proc_bsdshortinfo>.size)
@@ -52,7 +55,7 @@ struct OpenFiles: Sendable {
         return files.contains { number in
             switch file(pid, number) {
             case .path(let path): isInside(path)
-            case .failed(ESRCH), .failed(EBADF): false
+            case .failed(ESRCH), .failed(EBADF), .failed(ENOENT): false
             case .failed(EPERM): !Self.isSystemService(pid)
             case .failed: true
             }

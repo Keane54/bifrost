@@ -724,8 +724,8 @@ extension SavedCopiesTests.Clearing {
     }
 
     // macOS doesn't say where a program stands, or what one of its files is: nobody knows whether
-    // that's the copy, so it holds the delete until somebody can tell. Only a program that ended
-    // and a file that was closed are out of the way.
+    // that's the copy, so it holds the delete until somebody can tell. Only a program that ended is
+    // out of the way, and a file that was closed or isn't there any more.
     @Test(arguments: [EPERM, EIO, ENOENT, ESRCH, EBADF], [true, false])
     func aProgramThatCannotBeReadHoldsTheDelete(_ code: Int32, _ isFolder: Bool) async throws {
         let c = try await Copy()
@@ -742,10 +742,47 @@ extension SavedCopiesTests.Clearing {
         c.saved.openFiles = OpenFiles(
             folder: { $0 == pid && isFolder ? .failed(code) : .path("/") },
             file: { id, _ in id == pid && !isFolder ? .failed(code) : .path("/") })
-        let isOut = code == ESRCH || code == EBADF && !isFolder
+        let isOut = code == ESRCH || [EBADF, ENOENT].contains(code) && !isFolder
         await expectEqual(c.finish().map(\.isWaiting), (isOut ? [] : [true]))
         #expect(!OpenFiles.isSystemService(pid))
         c.saved.openFiles = .inTests
+        c.saved.lookAgain()
+        await c.saved.idle()
+        #expect(await c.isGone())
+    }
+
+    // A server you forgot goes on after its terminal has closed. macOS has taken the terminal away
+    // from it by then and says nothing about it any more, but that's no file of the copy. One that
+    // it has open as well still counts.
+    @Test(arguments: [false, true])
+    func aProgramFromAClosedTerminalKeepsOnlyWhatItUses(_ usesTheCopy: Bool) async throws {
+        let c = try await Copy()
+        defer { c.f.folder.remove() }
+        let note = c.f.folder.realPath + "/pid"
+        // The shell of the terminal starts it and ends.
+        let terminal = Process()
+        terminal.executableURL = URL(filePath: "/usr/bin/script")
+        terminal.arguments = [
+            "-q", "/dev/null", "/bin/sh", "-c",
+            "trap '' HUP; exec 3<\"$1\"; /bin/sleep 600 & echo $! >\"$2\"", "sh",
+            usesTheCopy ? c.path + "/a.txt" : "/dev/null", note,
+        ]
+        terminal.currentDirectoryURL = URL(filePath: "/")
+        terminal.standardInput = FileHandle.nullDevice
+        terminal.standardOutput = FileHandle.nullDevice
+        try terminal.run()
+        terminal.waitUntilExit()
+        let text = try String(contentsOfFile: note, encoding: .utf8)
+        let pid = try #require(pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+        defer { kill(pid, SIGKILL) }
+        let isLost = (Int32(0)...2).contains { number in
+            if case .failed(ENOENT) = OpenFiles.readFile(pid, number) { true } else { false }
+        }
+        #expect(isLost)
+        await expectEqual(c.finish().map(\.isWaiting), usesTheCopy ? [true] : [])
+        expectEqual(kill(pid, 0), 0)
+        kill(pid, SIGKILL)
+        await waitUntil { kill(pid, 0) != 0 }
         c.saved.lookAgain()
         await c.saved.idle()
         #expect(await c.isGone())
