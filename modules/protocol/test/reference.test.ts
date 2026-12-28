@@ -16,8 +16,8 @@ import { readLock } from '../src/lock.ts'
 import { outputs } from '../src/outputs.ts'
 import { planLock } from '../src/plan.ts'
 import { nothingReleased } from '../src/released.ts'
-import type { Releases } from '../src/releases.ts'
-import { loadReleases } from '../src/releases.ts'
+import type { Baselines } from '../src/releases.ts'
+import { loadBaselines } from '../src/releases.ts'
 import type { Json, Specs } from '../src/spec.ts'
 import { laterFixture } from './later.ts'
 
@@ -27,14 +27,14 @@ const path = 'modules/framework/src/reference/generated/protocol.json'
 
 const lockIn = (folder: string) => readLock(readFileSync(join(folder, 'wire.lock.json'), 'utf8'))
 
-function reference(specs: Specs, lock: Lock, releases: Releases) {
-  const text = outputs(specs, lock, releases, nothingReleased).get(path)
+function reference(specs: Specs, lock: Lock, baselines: Baselines) {
+  const text = outputs(specs, lock, baselines, nothingReleased).get(path)
   assert.ok(text !== undefined, `nothing writes ${path}`)
   return JSON.parse(text)
 }
 
-const fixture = () => reference(loadSpecs(good), lockIn(good), loadReleases(good))
-const whole = () => reference(loadSpecs(real), lockIn(real), loadReleases(real))
+const fixture = () => reference(loadSpecs(good), lockIn(good), loadBaselines(good))
+const whole = () => reference(loadSpecs(real), lockIn(real), loadBaselines(real))
 
 // What an author has to know to write the call's sample: where it goes, its shape, with what a map
 // is keyed by, and a short value that passes. A list in the example has one item.
@@ -143,7 +143,7 @@ test('aCallsRefusalsAreOnlyTheOnesItsSpecTiesToIt', () => {
 
 test('whatCameLaterSaysSo', () => {
   const { specs, lock } = laterFixture()
-  const { operations, types } = reference(specs, lock, loadReleases(good))
+  const { operations, types } = reference(specs, lock, loadBaselines(good))
   const args = Object.fromEntries(
     operations['bifrost.slack.history'].args.map(
       (arg: { name: string; since: number; later: boolean }) => [arg.name, [arg.since, arg.later]],
@@ -193,10 +193,7 @@ test('aSignalsLaterKeySaysWhenItCame', () => {
   }
   const { lock } = planLock(before, later, nothingReleased)
   const { revision } = before.capabilities.slack
-  const { signals } = reference(later, lock, {
-    baselines: { 1: { slack: revision } },
-    releases: [],
-  })
+  const { signals } = reference(later, lock, { 1: { slack: revision } })
   const since = revision + 1
   assert.equal(
     signals.update.doc.join(' '),

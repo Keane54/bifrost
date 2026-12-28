@@ -20,7 +20,6 @@
 # - SPARKLE_PRIVATE_KEY: the private key of the Sparkle key pair (sparkle-sign.sh).
 # - SPARKLE_BIN: the folder of the Sparkle tools (sparkle-tools.sh). The script needs it, so it
 #   never uses the tools in .build/spm, which a build can change.
-# - BRIDGE_APP: the app of the last Electron release (electron-app.sh).
 # - GITHUB_REPOSITORY: the owner and the name of the repo, for the address of the update ZIP.
 # - BIFROST_PROFILE_PATH and BIFROST_PROFILE_PLIST: the Developer ID provisioning profile from the
 #   BIFROST_PROFILE secret, and what "security cms -D" decoded from it. The app embeds the profile
@@ -31,11 +30,11 @@
 # file before these checks pass, so scripts/test-release.sh can test them with no secret.
 # Then the steps, in this order: check the Sparkle settings of the app, embed the profile at
 # Contents/embedded.provisionprofile, write the entitlements, sign the app with them, notarise and
-# staple it, check it, make the update ZIP, do the bridge check on the ZIP, make, sign, notarise
-# and staple the DMG, write latest-mac.yml, sign the ZIP for Sparkle, and write appcast.xml.
-# The files in dist/: Bifrost-arm64.dmg, Bifrost-<version>-arm64-mac.zip, latest-mac.yml,
-# appcast.xml and notes.md. semantic-release checks the first four (check-dist.sh), and its github
-# plugin publishes them (.releaserc.json).
+# staple it, check it, make the update ZIP, make, sign, notarise and staple the DMG, sign the ZIP
+# for Sparkle, and write appcast.xml.
+# The files in dist/: Bifrost-arm64.dmg, Bifrost-<version>-arm64-mac.zip, appcast.xml and notes.md.
+# semantic-release checks them (check-dist.sh), and its github plugin publishes the first three
+# (.releaserc.json).
 #
 # Exit 0: all files are in dist/. Exit 1: a step failed, and the script prints the reason.
 set -u
@@ -77,7 +76,7 @@ for key in CFBundleShortVersionString CFBundleVersion; do
             "this version."
     fi
 done
-for name in SIGNING_IDENTITY SIGNING_KEYCHAIN TEAM_ID SPARKLE_BIN BRIDGE_APP GITHUB_REPOSITORY \
+for name in SIGNING_IDENTITY SIGNING_KEYCHAIN TEAM_ID SPARKLE_BIN GITHUB_REPOSITORY \
     BIFROST_PROFILE_PATH BIFROST_PROFILE_PLIST; do
     eval "value=\${$name-}"
     [ -n "$value" ] || fail "$name is not set."
@@ -130,14 +129,10 @@ step "Check the app"
 "$here/verify-app.sh" "$app" "$TEAM_ID" "$version" || exit 1
 step "Make the update ZIP"
 ditto -c -k --sequesterRsrc --keepParent "$app" "$zip" || fail "ditto cannot make $zip."
-step "Bridge check: the Electron app must accept the update"
-"$here/bridge-check.sh" "$BRIDGE_APP" "$zip" || exit 1
 step "Make the DMG"
 "$here/make-dmg.sh" "$app" "$dmg" "$SIGNING_IDENTITY" "$SIGNING_KEYCHAIN" || exit 1
 step "Notarise the DMG"
 "$here/notarise.sh" "$dmg" || exit 1
-step "Write latest-mac.yml"
-"$here/latest-mac.sh" "$version" "$zip" >"$dist/latest-mac.yml" || exit 1
 step "Sign the update ZIP for Sparkle"
 signature=$("$here/sparkle-sign.sh" "$zip" "$app") || exit 1
 step "Write appcast.xml"

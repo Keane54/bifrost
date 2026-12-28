@@ -6,7 +6,7 @@
 // args with the revision that brought that, and the permission it needs, then each
 // capability's title, revision, permissions, signals and limits, one with no calls
 // included, the host inventory a build made from these specs hands every module, and the
-// release table.
+// framework baseline.
 // catalogue.json beside it holds the same for tools that don't read TypeScript.
 export interface CatalogueArg {
   readonly name: string
@@ -59,14 +59,6 @@ export interface CatalogueInventory {
   }
 }
 
-// A Bifrost release that bundles the module host, with the revision of the core and of each
-// capability it ships, as its wire.lock.json has them.
-export interface CatalogueRelease {
-  readonly bifrost: string
-  readonly core: number
-  readonly capabilities: { readonly [name: string]: number }
-}
-
 export interface Catalogue {
   readonly catalogueVersion: 1
   readonly capabilities: { readonly [name: string]: CatalogueCapability }
@@ -77,8 +69,6 @@ export interface Catalogue {
   readonly inventory: CatalogueInventory
   // The capability revisions every supported host of each framework has, by framework.
   readonly baselines: { readonly [framework: string]: { readonly [name: string]: number } }
-  // Each release with the module host, oldest first.
-  readonly releases: readonly CatalogueRelease[]
 }
 
 export const catalogue = {
@@ -348,50 +338,6 @@ export const catalogue = {
       ui: 1,
     },
   },
-  releases: [
-    {
-      bifrost: '2.0.0',
-      core: 3,
-      capabilities: {
-        storage: 1,
-        notify: 1,
-        'bifrost-data': 2,
-        jobs: 3,
-        discuss: 1,
-        slack: 4,
-        links: 1,
-        ui: 1,
-      },
-    },
-    {
-      bifrost: '2.0.1',
-      core: 3,
-      capabilities: {
-        storage: 1,
-        notify: 1,
-        'bifrost-data': 2,
-        jobs: 3,
-        discuss: 1,
-        slack: 4,
-        links: 1,
-        ui: 1,
-      },
-    },
-    {
-      bifrost: '2.1.0',
-      core: 3,
-      capabilities: {
-        storage: 1,
-        notify: 1,
-        'bifrost-data': 2,
-        jobs: 3,
-        discuss: 1,
-        slack: 4,
-        links: 1,
-        ui: 1,
-      },
-    },
-  ],
 } as const satisfies Catalogue
 
 // Every path the catalogue has, such as 'bifrost.slack.history'.

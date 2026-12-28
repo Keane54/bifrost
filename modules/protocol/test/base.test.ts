@@ -16,7 +16,7 @@ import type { Lock } from '../src/lock.ts'
 import { lockText, readLock } from '../src/lock.ts'
 import { planLock } from '../src/plan.ts'
 import { nothingReleased } from '../src/released.ts'
-import { releasesText } from '../src/releases.ts'
+import { noTags } from '../src/releases.ts'
 import type { RunResult } from '../src/run.ts'
 import { run } from '../src/run.ts'
 import type { Spec } from '../src/spec.ts'
@@ -53,21 +53,22 @@ function rewriteLockToMatch(protocol: string, name: string) {
   )
 }
 
-// Puts the good fixture in the repo as its protocol package, generated, and commits it. Its table
-// has two releases, whose snapshots hold a change without any base, so a case about the base itself
-// takes them out, leaving only v1.7.0, a release from before the module host.
+// Puts the good fixture in the repo as its protocol package, generated, and commits it. It's been
+// released as 1.9.0, which holds a change without any base, so a case about the base itself has
+// only v1.7.0, a release from before the module host, and a change to a contract waits for the
+// tags.
 function addProtocol(root: string, shipped = true): { protocol: string; base: string } {
   const protocol = join(root, 'modules', 'protocol')
   cpSync(good, protocol, { recursive: true })
   if (!shipped) {
     rmSync(join(protocol, 'released'), { recursive: true })
-    const table = JSON.parse(readFileSync(join(protocol, 'releases.json'), 'utf8'))
-    writeFileSync(join(protocol, 'releases.json'), releasesText({ ...table, releases: [] }))
     const empty = git(root, 'hash-object', '-t', 'tree', '-w', '/dev/null')
     git(root, 'tag', 'v1.7.0', git(root, 'commit-tree', empty, '-m', 'before the lock'))
   }
   assert.deepEqual(run(protocol, root, false, noDocs).breaches, [])
-  return { protocol, base: commit(root, 'the protocol with its lock') }
+  const base = commit(root, 'the protocol with its lock')
+  if (shipped) git(root, 'tag', 'v1.9.0')
+  return { protocol, base }
 }
 
 const repoOf = (shipped: boolean) => {
@@ -109,7 +110,7 @@ test('aNarrowingCommittedWithARewrittenLockFailsAgainstTheBase', () => {
   const result = run(protocol, root, true, withBase(base))
   assert.deepEqual(result.base, { ref: base, commit: base, hadLock: true })
   assert.deepEqual(reviewed(result), [userGone])
-  assert.ok(result.stale.includes('modules/protocol/wire.lock.json'))
+  assert.deepEqual(result.releaseRefusals, [noTags])
 })
 
 // What shipped needs no base to be held, so there a rewritten lock doesn't help even on its own.
@@ -136,7 +137,7 @@ test('aDeletedLockEntryFailsAgainstTheBase', () => {
   assert.deepEqual(reviewed(run(protocol, root, true, noDocs)), [])
   const result = run(protocol, root, true, withBase('HEAD~1'))
   assert.deepEqual(reviewed(result), [userGone])
-  assert.ok(result.stale.includes('modules/protocol/wire.lock.json'))
+  assert.deepEqual(result.releaseRefusals, [noTags])
   assert.equal(result.base?.commit, base)
 })
 
@@ -372,7 +373,7 @@ test('aMovedProtocolFolderIsCheckedAgainstTheLockWhereTheBaseHadIt', () => {
   rewriteLockToMatch(moved, 'slack')
   const narrowed = run(moved, root, true, from)
   assert.deepEqual(reviewed(narrowed), [userGone])
-  assert.ok(narrowed.stale.includes('tools/protocol/wire.lock.json'))
+  assert.deepEqual(narrowed.releaseRefusals, [noTags])
   assert.throws(
     () => run(moved, root, true, withBase(base)),
     hasLock('modules/protocol/wire.lock.json', base),

@@ -1,19 +1,16 @@
 // What node modules/protocol/generate.ts does, as a function a test can point at a folder of its
-// own. The plan goes first: plan.ts works out the next lock from the base's lock and the specs,
-// and a change that narrows what installed modules rely on writes nothing at all, with --check or
-// without, so a red check can't be turned green by running the generator. Otherwise every output
-// is made and checked as a set before anything is written, the lock included, which has to read
-// back. Then --check writes nothing and lists each file that's stale, while the plain run writes
-// each stale file through a temporary file beside it that's renamed into place once they're all
-// written, and removes any file in a generated folder the outputs no longer list. The docs'
-// tables are read from and written back into docs/behaviour/modules.md, whose other text stays.
-// The release table, releases.json, and the contracts that shipped, released/ beside it, are read
-// and checked with them: a table or a snapshot that breaks its rules writes nothing either, and
-// --record-release adds a tag's row, and a snapshot of whatever that release is the first to ship,
-// before anything is made, so they land with everything made from them. A change is refused for
-// taking away what a snapshot has, opening an enum it has closed or growing the ui it has, and one
-// that does any of that to the base, or touches the record, first has to show that no release tag
-// is missing from it.
+// own. The plan goes first: plan.ts works out the next lock from the base's lock and the specs, and
+// a change that narrows what installed modules rely on writes nothing at all, with --check or
+// without, so a red check can't be turned green by running the generator. Otherwise every output is
+// made and checked as a set before anything is written, the lock included, which has to read back.
+// Then --check writes nothing and lists each file that's stale, while the plain run writes each
+// stale file through a temporary file beside it that's renamed into place once they're all written,
+// and removes any file in a generated folder the outputs no longer list. The docs' tables are read
+// from and written back into docs/behaviour/modules.md, whose other text stays. What shipped comes
+// from the release tags here and from released/, which has the contracts the lock has moved past. A
+// change is refused for taking away what either has, opening an enum it has closed or growing its
+// ui where a build can't see it. One that moves the lock past what a tag has files that contract in
+// released/ with everything else it writes, so it needs the tags here, and CI always does.
 //
 // The base is wire.lock.json at a base commit, which the change can't rewrite, and the checkout's
 // lock is then just another output. Only the commit that brings the lock in has a base without
@@ -35,6 +32,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 import { BaseError, fileAt, filesAt, protocolIn, readBase } from './base.ts'
 import { loadSpecs, SpecError } from './check.ts'
@@ -50,23 +48,22 @@ import { planLock, specFile } from './plan.ts'
 import {
   hasBlobId,
   loadSnapshots,
+  nothingReleased,
   readReleased,
+  releasedByTags,
   releasedFolder,
   shippedBy,
   snapshotsUnlikeBase,
+  unfiled,
 } from './released.ts'
-import type { ReleaseRow, Releases } from './releases.ts'
+import type { Baselines } from './releases.ts'
 import {
-  baselineBelowUI,
-  loadReleases,
-  readReleases,
-  recordRelease,
-  releasesName,
-  releasesText,
-  snapshotProblems,
-  tableProblems,
-  tagReader,
-  unrecorded,
+  baselinesName,
+  baselineUnlikeFirst,
+  hostedReleases,
+  loadBaselines,
+  noTags,
+  readBaselines,
 } from './releases.ts'
 
 export interface RunOptions {
@@ -81,9 +78,9 @@ export interface RunOptions {
   // The SHA-256 the checkout's lock has to have for a base without a lock to count as the lock's
   // first commit. A test's own fixture has a seed of its own; the real one is seedSha256.
   seed?: string
-  // A release tag, such as v1.8.0, whose row the run adds to the release table from that tag's
-  // lock, as --record-release does.
-  record?: string
+  // CI's rule for release tags: there have to be some, and each one here counts. Without it only a
+  // change to a contract needs them, and only the ones in this branch's history count.
+  everyTag?: boolean
 }
 
 // The SHA-256 of wire.lock.json as the commit that brings it in has it, the reviewed lock whose
@@ -102,14 +99,12 @@ export interface RunResult {
   // Each way the specs narrow what installed modules rely on. When there's any, nothing was
   // written.
   breaches: string[]
-  // Each way the release table or a snapshot breaks its rules, by its file, and each release that
-  // needs its record before this change. When there's any, nothing was written either.
+  // Each way the baseline, a snapshot or a tag breaks its rules, or the tags a change needs aren't
+  // here. When there's any, nothing was written either.
   releaseRefusals: string[]
   // The files a new call or capability still needs changed by hand, as lines to end the run with
   // (handEdits).
   byHand: string[]
-  // The row record added.
-  recorded?: ReleaseRow
   // The outputs that aren't on disk as the specs make them, and the generated files nothing
   // makes any more, by path from the repo's root.
   stale: string[]
@@ -119,10 +114,9 @@ export interface RunResult {
 }
 
 // Runs the generator for the protocol folder, whose outputs land under repo. Throws SpecError for
-// a spec that doesn't pass, a base lock that's missing or broken or a release table that is,
-// BaseError for a base git can't read or one without a lock that the seed can't stand in for,
-// ReleaseError for a tag record can't take a row from, and OutputError for an output that doesn't
-// fit or a modules.md that isn't there.
+// a spec that doesn't pass, or a base lock or a baseline that's missing or broken, BaseError for a
+// base git can't read or one without a lock that the seed can't stand in for, and OutputError for
+// an output that doesn't fit or a modules.md that isn't there.
 export function run(
   protocol: string,
   repo: string,
@@ -132,11 +126,10 @@ export function run(
   const specs = loadSpecs(protocol)
   const lockPath = join(protocol, 'wire.lock.json')
   const lockFile = relative(repo, lockPath)
-  const releasesPath = join(protocol, releasesName)
-  const releasesFile = relative(repo, releasesPath)
+  const folder = relative(repo, protocol)
   let base: RunResult['base']
   let baseLock: Lock | undefined
-  let baseTable: Releases | undefined
+  let baseBaselines: Baselines | undefined
   let baseSnapshots: Map<string, string> | undefined
   // A capability's spec as the base has it, or undefined where it has none or has this very text,
   // which leaves nothing to compare.
@@ -154,20 +147,18 @@ export function run(
     }
     if (found.lock !== undefined) {
       baseLock = readLock(found.lock, `${moved ?? lockFile} at ${short}`)
-      // The base's table sits beside its lock. A base from before the table has none, and then
-      // there's nothing on the base for a row or a baseline to differ from.
-      const at = moved === undefined ? releasesFile : join(dirname(moved), releasesName)
-      const table = fileAt(repo, found.commit, at, '--base')
-      if (table !== undefined) baseTable = readReleases(table, `${at} at ${short}`)
-      const folder = join(dirname(at), releasedFolder)
-      baseSnapshots = filesAt(repo, found.commit, folder, '--base')
+      const at = moved === undefined ? folder : dirname(moved)
+      const baselinesFile = join(at, baselinesName)
+      const text = fileAt(repo, found.commit, baselinesFile, '--base')
+      if (text !== undefined) baseBaselines = readBaselines(text, `${baselinesFile} at ${short}`)
+      baseSnapshots = filesAt(repo, found.commit, join(at, releasedFolder), '--base')
       const specsFolder = dirname(specFile('any'))
-      const baseSpecs = filesAt(repo, found.commit, join(dirname(at), specsFolder), '--base')
+      const baseSpecs = filesAt(repo, found.commit, join(at, specsFolder), '--base')
       baseSpec = name => {
         const id = baseSpecs.get(`${name}.json`)
         const now = readFileSync(join(protocol, specFile(name)), 'utf8')
         if (id === undefined || hasBlobId(now, id)) return undefined
-        const file = join(dirname(at), specFile(name))
+        const file = join(at, specFile(name))
         const text = fileAt(repo, found.commit, file, '--base')
         return text === undefined ? undefined : readOldClient(text, `${file} at ${short}`)
       }
@@ -216,16 +207,11 @@ export function run(
     }
     baseLock = readLock(text)
   }
-  let table = loadReleases(protocol)
+  const baselines = loadBaselines(protocol)
   const snapshots = loadSnapshots(protocol)
-  let recorded: ReleaseRow | undefined
-  let added = new Map<string, string>()
-  if (options.record !== undefined) {
-    const made = recordRelease(repo, table, options.record, lockFile, snapshots)
-    ;({ table, row: recorded, added } = made)
-    for (const [path, text] of added) snapshots.set(path, text)
-  }
-  const shipped = readReleased(snapshots, table)
+  const { hosted, problems } = hostedReleases(repo, lockFile, options.everyTag === true)
+  const tagged = releasedByTags(hosted.map(each => [each.version, each.lock]))
+  const shipped = readReleased(snapshots, tagged)
   const plan = planLock(baseLock, specs, shipped.released)
   const result: RunResult = {
     specs: specs.specs.length,
@@ -234,7 +220,6 @@ export function run(
     breaches: plan.breaches,
     releaseRefusals: [],
     byHand: [],
-    ...(recorded === undefined ? {} : { recorded }),
     stale: [],
     written: [],
     removed: [],
@@ -247,40 +232,24 @@ export function run(
     if (old !== undefined) entry?.review.push(...clientChanges(old, spec, list))
   }
   result.byHand = handEdits(specs, plan.lock, plan.entries)
-  const atTag = tagReader(repo, lockFile, releasesName)
-  // A row or a snapshot the base doesn't have needs its tag here to show it's what shipped.
-  // Recording a row needs the tags here anyway, so then every row has to have its tag, which
-  // keeps a row no tag backs from riding in with it.
-  const isNew = (row: ReleaseRow) =>
-    base !== undefined && baseTable?.releases.some(each => each.bifrost === row.bifrost) !== true
+  // Only the tags say whether what the base's lock has was shipped, so a change to the lock needs
+  // them. CI needs them for anything, as its checkout has none until it fetches them.
+  const moves = base !== undefined && lockText(plan.lock) !== lockText(baseLock)
+  const needsTags = options.everyTag === true || moves
   result.releaseRefusals = [
-    ...tableProblems(
-      table,
-      plan.lock,
-      baseTable,
-      atTag,
-      row => options.record !== undefined || isNew(row),
-    ),
+    ...problems,
+    ...(needsTags && hosted.length === 0 ? [noTags] : []),
+    // A clone may only have some of the tags, so the first one here only counts in CI.
+    ...(options.everyTag === true ? baselineUnlikeFirst(baselines, hosted) : []),
+    ...(baseBaselines === undefined || isDeepStrictEqual(baselines, baseBaselines)
+      ? []
+      : [`${baselinesName}: the baseline never changes, so put it back as the base has it`]),
     ...shipped.problems,
-    ...(baseSnapshots === undefined ? [] : snapshotsUnlikeBase(snapshots, baseSnapshots)),
-    ...snapshotProblems(table, snapshots, atTag),
+    ...(baseSnapshots === undefined ? [] : snapshotsUnlikeBase(snapshots, baseSnapshots, hosted)),
   ]
-  // Releases that were missed are recorded one at a time, so recording one doesn't wait for the
-  // rest, but the change they go in does.
-  const narrows = plan.entries.some(entry => entry.narrows)
-  const touches =
-    options.record === undefined &&
-    baseTable !== undefined &&
-    releasesText(table) !== releasesText(baseTable)
-  // A release that's out and has no row is the first thing to put right, as what's new in ui would
-  // be later than that.
-  const below = baselineBelowUI(table, plan.lock)
-  const goesAgainst = narrows || below.length > 0
-  if (result.releaseRefusals.length === 0 && (goesAgainst || touches)) {
-    const missing = unrecorded(protocol, repo, table, atTag, goesAgainst)
-    result.releaseRefusals = missing.length > 0 ? missing : below
-  }
   if (result.releaseRefusals.length > 0) return result
+  const added = unfiled(snapshots, hosted, plan.lock)
+  for (const [path, text] of added) snapshots.set(path, text)
 
   const docsFile = join(repo, docsPath)
   if (options.noDocs !== true && !existsSync(docsFile)) {
@@ -289,16 +258,15 @@ export function run(
     )
   }
   const docs = options.noDocs === true ? undefined : readFileSync(docsFile, 'utf8')
-  const files = outputs(specs, plan.lock, table, shipped.released, docs)
+  // Made from the snapshots alone, so a checkout makes the same files with the tags or without.
+  const { released } = readReleased(snapshots, nothingReleased)
+  const files = outputs(specs, plan.lock, baselines, released, docs)
   const text = lockText(plan.lock)
   checkOutput(lockFile, text)
   readLock(text, lockFile)
   files.set(lockFile, text)
-  const tableText = releasesText(table)
-  checkOutput(releasesFile, tableText)
-  files.set(releasesFile, tableText)
   for (const [path, snapshot] of added) {
-    const file = join(dirname(releasesFile), releasedFolder, path)
+    const file = join(folder, releasedFolder, path)
     checkOutput(file, snapshot)
     files.set(file, snapshot)
   }

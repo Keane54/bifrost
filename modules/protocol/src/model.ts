@@ -208,8 +208,8 @@ export function inventory(specs: Specs, lock: Lock): InventoryModel {
 // host's inventory lists it. A capability it leaves out has nothing in it yet.
 export type Baseline = { readonly [capability: string]: number }
 
-// The baseline until the release table records one: each capability at the lock's revision, as
-// no release with the module host has shipped yet, so nothing is above it.
+// The baseline of a framework that has none, as a test's can: each capability at the lock's
+// revision, so nothing is above it.
 export function lockBaseline(lock: Lock): Baseline {
   return Object.fromEntries(
     Object.entries(lock.capabilities).map(([name, entry]) => [name, entry.revision]),

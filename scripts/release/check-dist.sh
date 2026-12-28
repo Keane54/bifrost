@@ -9,9 +9,10 @@
 # sign job made the files before, with prepare.sh, for the version that the dry run of the check
 # job found. So when semantic-release finds another version now, the release stops before the
 # tag. The folder is dist/ of the repo when the argument is not there.
-# The checks: the DMG Bifrost-arm64.dmg is there; the only update ZIP is
-# Bifrost-<version>-arm64-mac.zip; latest-mac.yml has the version and names that ZIP; appcast.xml
-# has the version and the address of that ZIP in the release of the tag v<version>.
+# The checks: the folder holds the DMG Bifrost-arm64.dmg, the update ZIP
+# Bifrost-<version>-arm64-mac.zip, appcast.xml and notes.md, and nothing else; the DMG and the ZIP
+# aren't empty; appcast.xml has the version and the address of that ZIP in the release of the tag
+# v<version>.
 # The script is POSIX sh, and it needs no macOS tool.
 #
 # Exit 0: the files are correct. Exit 1: the script prints the reason.
@@ -29,24 +30,15 @@ is_version "$version" || fail "\"$version\" is not a version of the form 1.2.3."
 [ -d "$dist" ] || fail "There is no folder $dist. The sign job makes the files (prepare.sh)."
 
 zip_name="Bifrost-$version-arm64-mac.zip"
-[ -s "$dist/Bifrost-arm64.dmg" ] || fail "$dist has no Bifrost-arm64.dmg."
-set -- "$dist"/Bifrost-*-arm64-mac.zip
-if [ $# -ne 1 ] || [ ! -s "$dist/$zip_name" ]; then
-    fail "$dist must have exactly one update ZIP, $zip_name. It has: $(cd "$dist" && echo *.zip)."
-fi
-
-# Returns 0 when the file $1 has a line that is exactly $2.
-has_line() {
-    grep -F -x -q -- "$2" "$1"
-}
-latest="$dist/latest-mac.yml"
-[ -f "$latest" ] || fail "$dist has no latest-mac.yml."
-for line in "version: $version" "  - url: $zip_name" "path: $zip_name"; do
-    has_line "$latest" "$line" || fail "latest-mac.yml has no line \"$line\"."
+wanted=$(printf '%s\n' Bifrost-arm64.dmg "$zip_name" appcast.xml notes.md | LC_ALL=C sort)
+found=$(ls -A "$dist" | LC_ALL=C sort) || fail "Cannot list $dist."
+[ "$found" = "$wanted" ] || fail "$dist must hold exactly the files" \
+    "$(printf '%s' "$wanted" | tr '\n' ' '), but it holds: $(printf '%s' "$found" | tr '\n' ' ')"
+for name in Bifrost-arm64.dmg "$zip_name"; do
+    [ -s "$dist/$name" ] || fail "$name in $dist is empty."
 done
 
 appcast="$dist/appcast.xml"
-[ -f "$appcast" ] || fail "$dist has no appcast.xml."
 for text in "<sparkle:version>$version</sparkle:version>" \
     "/releases/download/v$version/$zip_name\""; do
     grep -F -q -- "$text" "$appcast" || fail "appcast.xml has no \"$text\"."

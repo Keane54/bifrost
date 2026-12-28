@@ -18,10 +18,8 @@ import {
   coreNarrowing,
   entryNarrowing,
   manifestCapsMoved,
-  openedEnums,
   policyChanges,
   skippedTargets,
-  uiRefused,
   widerCalls,
 } from './compare.ts'
 import type { CoreIntroduced, Introduced, Item, Lock, LockEntry } from './lock.ts'
@@ -67,10 +65,6 @@ export interface EntryPlan {
   // that skips its target, and each released call an author has to write another way (client.ts),
   // which a person reviews.
   review: string[]
-  // Whether it does anything to the base that a release would refuse once it had shipped it, so
-  // it's only all right while nothing that shipped is missing from the release table: it takes
-  // something away, opens an enum, or gives ui something a build could never tell a module about.
-  narrows: boolean
 }
 
 export interface Plan {
@@ -171,7 +165,6 @@ export function planLock(base: Lock, specs: Specs, released: Released): Plan {
     changes: coreChanges(base.core.surface, coreNow),
     refused: [],
     review: manifestCapsMoved('core', base.core.surface, specs.core),
-    narrows: false,
   })
 
   const capabilities: Record<string, LockEntry> = {}
@@ -218,7 +211,6 @@ export function planLock(base: Lock, specs: Specs, released: Released): Plan {
             ]),
         ...skippedTargets(old?.policy, spec, now.policy, capabilityModel(spec, specs.core)),
       ],
-      narrows: old !== undefined && openedEnums(old.surface, now.surface).length > 0,
     })
   }
 
@@ -226,8 +218,6 @@ export function planLock(base: Lock, specs: Specs, released: Released): Plan {
   const found = releasedBreaches(released, lock)
   for (const entry of entries) {
     const taken = cuts.get(entry.name) ?? []
-    entry.narrows ||= taken.length > 0
-    if (entry.name === 'ui') entry.narrows ||= uiRefused(base.capabilities, capabilities).length > 0
     entry.refused = found.filter(each => each.name === entry.name).map(each => each.line)
     const refused = new Set(entry.refused.map(breachKey))
     entry.review.unshift(
@@ -269,7 +259,7 @@ export function summaryLines(entries: EntryPlan[]): string[] {
 }
 
 // What CI's step summary shows of a run, as Markdown, so it sits with the PR's evidence: a heading
-// for anything refused, the release table's refusals under one of their own, one for anything
+// for anything refused, one for what the tags and snapshots refuse, one for anything
 // that needs review and one when the base had no lock, which only the commit that brings the lock
 // in should see. A run with none of them shows nothing.
 export function stepSummary(
@@ -299,7 +289,7 @@ export function stepSummary(
   if (releaseRefusals.length > 0) {
     sections.push(
       [
-        '## Release table: refused',
+        '## What shipped: refused',
         '',
         'Nothing was written.',
         '',

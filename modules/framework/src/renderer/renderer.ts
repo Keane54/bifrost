@@ -2,6 +2,9 @@
 // (tree.ts), and each commit goes to the host as one batch of ops through __bifrostSend. The host
 // calls __bifrostOnEvent with a handler number and a value when something happens on its side,
 // plus a sequence number when it's an edit in a text field.
+//
+// Before you change how any of that works, keep a module from the last release
+// (docs/module-framework.md, "Keep a module from the last release").
 import type { ReactNode } from 'react'
 import React from 'react'
 import Reconciler from 'react-reconciler'

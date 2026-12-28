@@ -4,9 +4,12 @@
 // call out when it doesn't, so a module can test for one and fall back without making it. With no
 // inventory, or one of a form this SDK doesn't read, it assumes the baseline, which every Bifrost
 // a module can run on has. The limits a module sizes what it sends by come the same way. It's
-// advice for the module's own client and nothing more: Heimdall
-// checks every call again, so a wrong answer here can only cost a module a call, never get it
-// one, and nothing here knows what the user allowed or connected.
+// advice for the module's own client and nothing more: Heimdall checks every call again, so a wrong
+// answer here can only cost a module a call, never get it one, and nothing here knows what the user
+// allowed or connected.
+//
+// Before you change how the inventory is read, keep a module from the last release
+// (docs/module-framework.md, "Keep a module from the last release").
 
 import type { CapabilityName, ClientLimits } from './generated/baseline.ts'
 import {

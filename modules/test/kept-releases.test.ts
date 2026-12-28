@@ -1,9 +1,8 @@
 // The module kept from each release that has one (scripts/keep-release.ts), held to today's SDK
-// and Bifrost. The first release that let people install modules has to have one, so a release
-// table with a row and no kept module fails here, which is how the step in docs/release.md can't be
-// forgotten. HeimdallTests runs the same builds in the real module host. The same module built with
-// today's SDK is checked too, so the next one to keep is known to work. It reads the built
-// framework, so pnpm build comes first. Vitest runs this file as it is: pnpm exec vitest run
+// and Bifrost. docs/module-framework.md says under "Keep a module from the last release" when a
+// change needs another. HeimdallTests runs the same builds in the real module host. The same module
+// built with today's SDK is checked too, so the next one to keep is known to work. It reads the
+// built framework, so pnpm build comes first. Vitest runs this file as it is: pnpm exec vitest run
 // test/kept-releases.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import {
@@ -40,28 +39,12 @@ import {
 import { moduleFrom } from '../scripts/recipes.ts'
 
 const readJSON = (...path: string[]) => JSON.parse(readFileSync(join(...path), 'utf8'))
-const releases: readonly { readonly bifrost: string }[] = readJSON(
-  import.meta.dirname,
-  '../protocol/releases.json',
-).releases
 const kept = readdirSync(oldClients).filter(name => existsSync(join(oldClients, name, 'kept.json')))
 
-// What's still to do after the first release with a row, or null when it's done.
-function toDo(rows: typeof releases, folders: readonly string[]): string | null {
-  const [first] = rows
-  if (first === undefined || folders.includes(`v${first.bifrost}`)) return null
-  return `Run node modules/scripts/keep-release.ts v${first.bifrost} and commit what it makes.`
-}
-
+// 2.0.0 was the first release with the module host. Everything below goes by what's in the folder,
+// so without this it would pass on an empty one.
 test('theFirstReleaseHasAModuleKept', () => {
-  assert.equal(toDo(releases, kept), null)
-})
-
-test('aFirstReleaseWithNothingKeptSaysWhatToRun', () => {
-  const rows = [{ bifrost: '2.0.0' }, { bifrost: '2.1.0' }]
-  assert.match(toDo(rows, ['v2.1.0']) ?? '', /keep-release\.ts v2\.0\.0 /)
-  assert.equal(toDo(rows, ['v2.0.0']), null)
-  assert.equal(toDo([], []), null)
+  assert.ok(kept.includes('v2.0.0'))
 })
 
 // Half a release in place would count as one that's kept, and the next run would leave it be.

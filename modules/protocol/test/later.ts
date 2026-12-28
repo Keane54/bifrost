@@ -1,6 +1,6 @@
 // The good fixture one step on, for withOptions: its slack.history takes cursor from slack 2 and
 // since from slack 3, and its board.cards takes limit from board 2, each in the call's { } group,
-// as a later Bifrost might add them, while the release table's frozen baseline still has slack and
+// as a later Bifrost might add them, while the frozen framework baseline still has slack and
 // board at 1. notes.list, which came in with notes 2, above the baseline's notes 1, takes after
 // from notes 3, so a call a module can't count on gains an option of its own. board.cards is a
 // call the framework itself doesn't know, so a test harness that plays an older Bifrost reads its

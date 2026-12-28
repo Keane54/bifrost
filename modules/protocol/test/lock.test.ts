@@ -112,7 +112,6 @@ test('aChangeGoesUpByOneFromTheBaseHoweverManyEditsMakeIt', () => {
       to: 2,
       added: [],
       changes: [],
-      narrows: false,
       refused: [],
       review: ['the limit storageWriteEvery went from 1s to 2s'],
     },
@@ -853,9 +852,9 @@ test('aRateThatAllowsMoreCallsTakesTheNextRevision', () => {
   })
 })
 
-// CI's step summary gets a heading for each thing a person should see: what's refused, the
-// release table's refusals, what needs review, and a base with no lock. A run with none of them
-// adds nothing.
+// CI's step summary gets a heading for each thing a person should see: what's refused, what the
+// tags and the snapshots refuse, what needs review, and a base with no lock. A run with none of
+// them adds nothing.
 test('theStepSummaryShowsWhatNeedsAPerson', () => {
   const review = planShipped(
     locked,
@@ -900,13 +899,13 @@ test('theStepSummaryShowsWhatNeedsAPerson', () => {
   const quiet = planShipped(locked, fresh())
   assert.equal(stepSummary(quiet.entries, quiet.breaches, false), '')
   assert.equal(
-    stepSummary(quiet.entries, quiet.breaches, false, ['releases.json: the row for 1.8.0 is gone']),
+    stepSummary(quiet.entries, quiet.breaches, false, ['released/slack/1.json: is gone']),
     [
-      '## Release table: refused',
+      '## What shipped: refused',
       '',
       'Nothing was written.',
       '',
-      '- releases.json: the row for 1.8.0 is gone',
+      '- released/slack/1.json: is gone',
       '',
     ].join('\n'),
   )
@@ -2344,10 +2343,11 @@ test('checkListsEachBreach', () => {
   const before = snapshot(root)
   const result = run(protocol, root, true, noDocs)
   assert.deepEqual(result.breaches, [
-    "capabilities/notes.json: notes.write's arg title takes less than it did (1.9.0 shipped " +
+    "capabilities/notes.json: notes.write's arg title takes less than it did (a release shipped " +
       'notes 2)',
-    'capabilities/notes.json: the limit noteTitle went down from 80 to 60 (1.9.0 shipped notes 2)',
-    'capabilities/slack.json: the call slack.user is gone (1.9.0 shipped slack 1)',
+    'capabilities/notes.json: the limit noteTitle went down from 80 to 60 (a release shipped ' +
+      'notes 2)',
+    'capabilities/slack.json: the call slack.user is gone (a release shipped slack 1)',
   ])
   assert.deepEqual(result.stale, [])
   assert.deepEqual(snapshot(root), before)
@@ -2359,7 +2359,7 @@ test('plainGenerateWritesNothingOnABreach', () => {
   const before = snapshot(root)
   const result = run(protocol, root, false, noDocs)
   assert.deepEqual(result.breaches, [
-    'capabilities/slack.json: the call slack.user is gone (1.9.0 shipped slack 1)',
+    'capabilities/slack.json: the call slack.user is gone (a release shipped slack 1)',
   ])
   assert.deepEqual(result.written, [])
   assert.deepEqual(snapshot(root), before)

@@ -144,11 +144,11 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 240_000
   // and the real SDK binding: the framework's generated catalogue, and its client's
   // module-client.d.ts, which the compiler replaces in memory. So the framework's own globals are
   // its SDK's rather than extra declarations, and each API macOS 26.0 lacks is still BF-CAP-006
-  // under the directive that hides TypeScript's error, with no unused directive. At the release
-  // table's baseline the Slack call is direct. Against the same catalogue with Slack left out of
-  // the baseline, as v1.7.0's host had no Slack, it's BF-CAP-001, and both requiring Slack 1 in a
-  // preview and asking for slack-read in the manifest clear it, each named as the minimum's
-  // source. Previews and permissions against the current catalogue are the SDK tests' to cover
+  // under the directive that hides TypeScript's error, with no unused directive. At the framework's
+  // baseline the Slack call is direct. Against the same catalogue with Slack left out of the
+  // baseline, as v1.7.0's host had no Slack, it's BF-CAP-001, and both requiring Slack 1 in a
+  // preview and asking for slack-read in the manifest clear it, each named as the minimum's source.
+  // Previews and permissions against the current catalogue are the SDK tests' to cover
   // (module-compiler-sdk.test.ts), so the probe runs them against the older one only.
   const saved = JSON.parse(readFileSync(join(folder, 'bifrost-module.json'), 'utf8'))
   const reason = 'Reads the channels you choose.'

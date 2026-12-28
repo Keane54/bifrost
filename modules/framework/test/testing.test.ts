@@ -1618,17 +1618,15 @@ test('inventoryAtIsWhatABifrostWithThoseRevisionsSends', () => {
     },
   })
 
-  // A release row's revisions go straight in, and the fixture's first release, on notes 1, has
-  // neither notes.list nor its limit.
-  const [first, second] = fixtureCatalogue.releases
-  assert.ok(first !== undefined && second !== undefined)
-  const notesAt = (row: typeof first) => inventoryFrom(fixtureCatalogue, row.capabilities)
-  assert.deepEqual(Object.keys(notesAt(first).capabilities.notes?.calls ?? {}).sort(), [
-    'notes.tidy',
-    'notes.write',
-  ])
-  assert.ok(!('noteList' in (notesAt(first).capabilities.notes?.limits ?? {})))
-  assert.deepEqual(notesAt(second), fixtureCatalogue.inventory)
+  // An older Bifrost on the fixture's notes 1 has neither notes.list nor its limit.
+  const all = { storage: 1, slack: 1, board: 1 }
+  const older = inventoryFrom(fixtureCatalogue, { ...all, notes: 1 }).capabilities.notes
+  assert.deepEqual(Object.keys(older?.calls ?? {}).sort(), ['notes.tidy', 'notes.write'])
+  assert.ok(!('noteList' in (older?.limits ?? {})))
+  assert.deepEqual(
+    inventoryFrom(fixtureCatalogue, { ...all, notes: 2 }),
+    fixtureCatalogue.inventory,
+  )
 
   // The catalogue can't say what a capability it doesn't know, or a later revision, would have.
   const unknownName = { message: 'Unknown capability "github".' }

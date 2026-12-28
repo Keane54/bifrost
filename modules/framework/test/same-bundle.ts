@@ -1,6 +1,6 @@
 // Builds the same-bundle fixture: the small module in fixtures/same-bundle, bundled with this
 // framework's client as it stands, apart from the client's generated files, which come from the
-// generator made against a test baseline of v1.7.0's surface rather than the release table's. So
+// generator made against a test baseline of v1.7.0's surface rather than the framework's. So
 // Slack sits above the baseline, and each Slack call is only on bifrost when the Bifrost the
 // module runs on lists it. The Swift tests run that one bundle in the real module host on a
 // Bifrost with Slack and on one without (SameBundleTests.swift), and they can't run Node, so the
@@ -12,7 +12,7 @@
 //   node modules/framework/test/same-bundle.ts
 //
 // The bundle goes through the framework's own build path, with its input rule and syntax guard,
-// and same-bundle.test.ts holds it to that build for the release table's baseline, so the only
+// and same-bundle.test.ts holds it to that build for the framework's baseline, so the only
 // difference is the generated files. The fixture has no package.json and reaches the framework by
 // a relative path, so it says what it would declare and where its declared framework is, as
 // pnpm's link would, through options the command never passes; the rule itself is the same.
@@ -26,7 +26,7 @@ import { readLock } from '../../protocol/src/lock.ts'
 import type { Baseline } from '../../protocol/src/model.ts'
 import { generatedFolders, outputs } from '../../protocol/src/outputs.ts'
 import { loadReleased } from '../../protocol/src/released.ts'
-import { loadReleases } from '../../protocol/src/releases.ts'
+import { loadBaselines } from '../../protocol/src/releases.ts'
 import { checkSampleData, readManifest, sha256 } from '../src/build/index.ts'
 import { bundleFixture } from '../src/build/module-build.ts'
 import { bundle, fixtureOnly } from './bundle.ts'
@@ -50,7 +50,7 @@ export const fixture = join(
 
 // What v1.7.0's module host answered: storage, notify, the Bifrost data reads, jobs before its
 // second revision and Discuss, with no Slack and no links (the design's "What each release
-// shipped"). It's only for this fixture; the real baseline stays the release table's.
+// shipped"). It's only for this fixture; the real baseline stays the framework's.
 export const testBaseline: Baseline = {
   storage: 1,
   notify: 1,
@@ -64,14 +64,14 @@ export const builtFiles = ['module.js', 'bifrost-module.json', 'sample-data.json
 export type BuiltFiles = Record<(typeof builtFiles)[number], string>
 
 // The client's generated files as the generator makes them against the baseline given, by their
-// full path, or against the release table's own baseline when it's left out, which is what's
+// full path, or against the framework's own baseline when it's left out, which is what's
 // committed. root is the protocol folder they're made from, the repo's own unless a test has one.
 export function clientFiles(baseline?: Baseline, root = protocol): Map<string, string> {
   const specs = loadSpecs(root)
   const lock = readLock(readFileSync(join(root, 'wire.lock.json'), 'utf8'))
-  const releases = loadReleases(root)
-  const released = loadReleased(root, releases)
-  const made = outputs(specs, lock, releases, released, undefined, baseline)
+  const baselines = loadBaselines(root)
+  const released = loadReleased(root)
+  const made = outputs(specs, lock, baselines, released, undefined, baseline)
   const client = generatedFolders.find(each => each.folder === clientFolder)
   if (client === undefined) throw new Error(`The generator no longer writes ${clientFolder}`)
   return new Map(
@@ -82,7 +82,7 @@ export function clientFiles(baseline?: Baseline, root = protocol): Map<string, s
 }
 
 // Loads each of the client's generated files from the generator's own, made against the baseline
-// given, or against the release table's when it's left out, and records which it served. A
+// given, or against the framework's when it's left out, and records which it served. A
 // generated file the generator didn't make fails the build.
 function generatedClient(baseline: Baseline | undefined, served: Set<string>): Plugin {
   const files = clientFiles(baseline)
@@ -111,7 +111,7 @@ function checkServed(served: ReadonlySet<string>): void {
 }
 
 // The fixture's module through the framework's own build path, with its client made against the
-// baseline given, or against the release table's when it's left out.
+// baseline given, or against the framework's when it's left out.
 export async function bundleAgainst(baseline: Baseline | undefined): Promise<string> {
   const served = new Set<string>()
   const plugins = [generatedClient(baseline, served)]
@@ -135,7 +135,7 @@ export async function bundleTextAgainst(
 }
 
 // The module's three built files, with its client made against the baseline given, or against
-// the release table's when it's left out. The manifest and sample data go through the same checks
+// the framework's when it's left out. The manifest and sample data go through the same checks
 // buildModule gives them.
 export async function sameBundle(baseline?: Baseline): Promise<BuiltFiles> {
   const code = await bundleAgainst(baseline)

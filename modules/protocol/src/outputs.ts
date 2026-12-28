@@ -26,7 +26,7 @@ import {
   models,
 } from './model.ts'
 import type { Released } from './released.ts'
-import type { Releases } from './releases.ts'
+import type { Baselines } from './releases.ts'
 import { framework } from './releases.ts'
 import type { Specs } from './spec.ts'
 
@@ -61,21 +61,20 @@ export const generatedFolders: readonly GeneratedFolder[] = [
 export class OutputError extends Error {}
 
 // lock is the one the generator writes for the specs, which says when each thing came, and
-// releases the release table, whose baseline and rows go into the catalogue and the docs. released
-// is what each release shipped, which gives the values its limits had. It has no default, as a
-// caller that left it out would get the right files only until the first limit went up after a
-// release, so one with nothing released says nothingReleased. docs is the text of
-// docs/behaviour/modules.md as it is now, whose tables are filled in from the specs, and a repo
-// without the file, such as a test's own, gets no docs. baseline is the framework baseline the
-// client is made against: the release table's frozen one, or the lock's own revisions while the
-// table has none.
+// baselines goes into the catalogue. released is what the snapshots say shipped, which gives the
+// values a limit had. It has no default, as a caller that left it out would get the right files
+// only until the first limit went up after a release, so one with nothing released says
+// nothingReleased. docs is the text of docs/behaviour/modules.md as it is now, whose tables are
+// filled in from the specs, and a repo without the file, such as a test's own, gets no docs.
+// baseline is the framework baseline the client is made against: the frozen one, or the lock's own
+// revisions where there's none.
 export function outputs(
   specs: Specs,
   lock: Lock,
-  releases: Releases,
+  baselines: Baselines,
   released: Released,
   docs?: string,
-  baseline: Baseline = releases.baselines[framework] ?? lockBaseline(lock),
+  baseline: Baseline = baselines[framework] ?? lockBaseline(lock),
 ): Map<string, string> {
   const files = new Map<string, string>()
   if (specs.specs.length === 0) return files
@@ -102,7 +101,7 @@ export function outputs(
     if (Object.keys(capability.spec.blocks).length > 0) {
       files.set(`${model}/Blocks.generated.swift`, swiftBlocks(capability.spec))
       const own = baseline.ui ?? 1
-      const since = laterUI(lock, Math.min(own, firstUI(releases.baselines)))
+      const since = laterUI(lock, Math.min(own, firstUI(baselines)))
       const later = { since, baseline: own }
       files.set(`${blocks}/rules.ts`, tsBlockRules(capability.spec, later))
       files.set(`${blocks}/blocks.ts`, tsBlocks(capability.spec, later))
@@ -125,9 +124,9 @@ export function outputs(
   }
   files.set(`${model}/Capabilities.generated.swift`, swiftCapabilities(specs, lock))
   files.set(`${client}/index.ts`, tsClientIndex(specs))
-  // The release table's baseline whatever baseline the client is made against, as it's about which
+  // The framework's baseline whatever baseline the client is made against, as it's about which
   // Bifrosts there are.
-  const supported = releases.baselines[framework] ?? lockBaseline(lock)
+  const supported = baselines[framework] ?? lockBaseline(lock)
   for (const spec of specs.specs) {
     for (const name of laterSignals(spec, lock, supported).keys()) {
       if (Object.hasOwn(spec.signalsWithout, name)) continue
@@ -139,14 +138,14 @@ export function outputs(
   }
   files.set(`${client}/signals.ts`, tsSignals(specs, lock, supported))
   files.set(`${client}/baseline.ts`, tsBaseline(specs, lock, baseline, released))
-  files.set(`${client}/catalogue.ts`, tsCatalogue(specs, lock, releases, released))
-  files.set(`${client}/catalogue.json`, catalogueText(specs, lock, releases, released))
+  files.set(`${client}/catalogue.ts`, tsCatalogue(specs, lock, baselines, released))
+  files.set(`${client}/catalogue.json`, catalogueText(specs, lock, baselines, released))
   files.set(`${reference}/protocol.json`, protocolReferenceText(specs, lock, supported))
   files.set(`${testing}/index.ts`, tsTestingIndex(specs))
   files.set(`${tests}/CapabilityExamples.generated.swift`, swiftExamples(specs))
   for (const [path, text] of files) checkOutput(path, text)
   if (docs !== undefined) {
-    const filled = filledDocs(docs, specs, lock, releases)
+    const filled = filledDocs(docs, specs, lock)
     if ('problem' in filled) {
       const at = filled.line === undefined ? '' : `:${filled.line}`
       throw new OutputError(`${docsPath}${at}: ${filled.problem}`)

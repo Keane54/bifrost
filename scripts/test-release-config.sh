@@ -9,7 +9,7 @@
 # network. The temp repo has the real summary.sh, save-notes.sh, check-dist.sh and lib.sh, and
 # stand-in release files in dist/. So the cases test the real release rules, the real notes steps
 # and the real prepareCmd of the exec plugin, and nothing builds or signs an app.
-# The cases: the cutover commit ("feat!:" with a BREAKING CHANGE footer) after v0.9.0 gives 1.0.0;
+# The cases: a breaking change ("feat!:" with a BREAKING CHANGE footer) after v0.9.0 gives 1.0.0;
 # after that, fix gives a patch, feat a minor, a breaking change a major, and chore a patch; a
 # commit of another type gives no release, nor does docs(release-notes), which changes only the
 # written notes; a dry run saves the notes of the commits to .release-notes.md, under
@@ -38,7 +38,7 @@ fail() {
     exit 1
 }
 
-# The github plugin of the config must publish the four files that prepare.sh makes.
+# The github plugin of the config must publish the three files that prepare.sh makes for it.
 python3 -I - "$root/.releaserc.json" <<'EOF' || fail "the assets of the github plugin"
 import json, sys
 config = json.load(open(sys.argv[1]))
@@ -46,8 +46,7 @@ name = "@semantic-release/github"
 github = [p for p in config["plugins"] if isinstance(p, list) and p[0] == name]
 assert len(github) == 1, "one github plugin"
 paths = [asset["path"] for asset in github[0][1]["assets"]]
-expected = ["dist/Bifrost-arm64.dmg", "dist/Bifrost-*-arm64-mac.zip", "dist/latest-mac.yml",
-            "dist/appcast.xml"]
+expected = ["dist/Bifrost-arm64.dmg", "dist/Bifrost-*-arm64-mac.zip", "dist/appcast.xml"]
 assert paths == expected, paths
 EOF
 
@@ -56,8 +55,7 @@ g() {
     HOME="$tmp/home" GIT_CONFIG_NOSYSTEM=1 git -C "$repo" "$@"
 }
 
-# Makes a new temp repo with one commit and the tag v0.9.0 (the last Electron release) on its
-# remote.
+# Makes a new temp repo with one commit and the tag v0.9.0 on its remote.
 new_repo() {
     repo="$tmp/repo"
     remote="$tmp/remote.git"
@@ -84,7 +82,7 @@ EOF
     ln -s "$root/node_modules" "$repo/node_modules" || fail "cannot link node_modules"
     printf 'node_modules\n.release-version\n.release-notes.md\ndist/\n' >"$repo/.gitignore"
     g add -A
-    g commit -q -m "chore: the Electron app" || fail "the first commit failed"
+    g commit -q -m "chore: start" || fail "the first commit failed"
     g tag v0.9.0
     g push -q origin main --tags || fail "the first push failed"
 }
@@ -122,8 +120,7 @@ fake_dist() {
     mkdir -p "$dist" || fail "cannot make $dist"
     printf 'dmg\n' >"$dist/Bifrost-arm64.dmg"
     printf 'zip\n' >"$dist/$zip_name"
-    printf 'version: %s\nfiles:\n  - url: %s\npath: %s\n' "$1" "$zip_name" "$zip_name" \
-        >"$dist/latest-mac.yml"
+    printf 'notes\n' >"$dist/notes.md"
     printf '<sparkle:version>%s</sparkle:version>\nurl="%s"\n' "$1" \
         "https://github.com/example/bifrost/releases/download/v$1/$zip_name" >"$dist/appcast.xml"
 }
@@ -135,10 +132,10 @@ tag() {
 }
 
 new_repo
-commit "feat!: replace the Electron app with the native app
+commit "feat!: move every setting
 
-BREAKING CHANGE: Bifrost is a native macOS app now."
-expect_version "the cutover commit" 1.0.0
+BREAKING CHANGE: the settings of 0.9.0 are gone."
+expect_version "feat! after 0.9.0" 1.0.0
 tag 1.0.0
 commit "fix(updates): keep the last check"
 expect_version "fix after 1.0.0" 1.0.1
@@ -192,9 +189,9 @@ has_tag() {
 }
 
 new_repo
-commit "feat!: replace the Electron app with the native app
+commit "feat!: move every setting
 
-BREAKING CHANGE: Bifrost is a native macOS app now."
+BREAKING CHANGE: the settings of 0.9.0 are gone."
 commit "fix(updates): a fix with \"quotes\", \$(no command) and a \`tick\`"
 
 # The dry run of the check job saves the notes and makes no tag.
@@ -207,7 +204,7 @@ expect_notes "the notes of a dry run"
 fake_dist 0.9.1
 release
 [ "$code" -ne 0 ] || fail "files of another version: semantic-release did not stop: $out"
-printf '%s\n' "$out" | grep -q -F "exactly one update ZIP, Bifrost-1.0.0-arm64-mac.zip" ||
+printf '%s\n' "$out" | grep -q -F "must hold exactly the files Bifrost-1.0.0-arm64-mac.zip" ||
     fail "files of another version: no reason in the output: $out"
 ! has_tag v1.0.0 || fail "files of another version: the run made the tag v1.0.0"
 

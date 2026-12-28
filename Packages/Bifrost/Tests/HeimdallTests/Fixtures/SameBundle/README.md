@@ -4,7 +4,7 @@ built/ is the small module in modules/framework/test/fixtures/same-bundle, built
 framework's client from this tree, apart from the client's generated files. Those come from the
 protocol generator made against a test baseline of v1.7.0's surface (storage, notify,
 bifrost-data, jobs and discuss, each at revision 1, with no Slack and no links) rather than the
-release table's frozen baseline, which stays as it is. So Slack sits above the baseline in this
+framework's own baseline, which stays as it is. So Slack sits above the baseline in this
 bundle, and `bifrost.slack.history` is only there when the Bifrost it runs on lists it in its host
 inventory.
 
@@ -45,5 +45,5 @@ and built/sample-data.json, through the framework's own build path, Vite with th
 the syntax guard, and with its checks of the manifest and the sample data. The fixture has no
 package.json and reaches the framework by a relative path, so it says what it would declare and
 where its declared framework is, through options only the workspace's fixtures pass. The same test
-holds the bundle to the framework's own build when it's made against the release table's baseline,
+holds the bundle to the framework's own build when it's made against the framework's baseline,
 so the generated files are the only difference. Commit what it writes.

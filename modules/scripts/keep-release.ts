@@ -1,6 +1,6 @@
 // Keeps the module in test/fixtures/released-client as the SDK a release published builds it, so
-// every later Bifrost and SDK can be held to it. docs/release.md, "Keep a module from the first
-// release", says when to run it and what to do with what it makes.
+// every later Bifrost and SDK can be held to it. docs/module-framework.md, "Keep a module from the
+// last release", says when to run it and what to do with what it makes.
 //
 // Usage: node modules/scripts/keep-release.ts <tag> [--from <folder> [--rebuilt]] [--check]
 //

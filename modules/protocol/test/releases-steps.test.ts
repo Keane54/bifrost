@@ -1,31 +1,25 @@
-// Tests the generator's command line for the release table, releases.json, and the CI and Release
-// steps that run it. The cases make their repos with releases-repo.ts. Vitest runs this file as it
+// Tests the CI and Release steps that hold a commit to the releases' tags, and that pack what they
+// say into the SDK. The cases make their repos with releases-repo.ts. Vitest runs this file as it
 // is: pnpm exec vitest run protocol/test/releases-steps.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { describe, test } from 'vitest'
+import { test } from 'vitest'
 
 import { job, runStep, step } from '../../test/workflow.ts'
 import { run } from '../src/run.ts'
 import {
-  commit,
   edit,
   git,
   gitEnv,
-  missingRow,
   ownFolder,
-  refusals,
   repo,
-  row180,
+  save,
   scratch,
-  shipped,
   shippedRepo,
-  tableOf,
   withBase,
-  writeTable,
 } from './releases-repo.ts'
 
 // The generator as the Release step and a person run it, from a copy of it in root's protocol
@@ -34,7 +28,7 @@ import {
 const generator = join(import.meta.dirname, '..', 'generate.ts')
 const usage =
   'usage: node modules/protocol/generate.ts [--check] [--base <git ref>] ' +
-  '[--base-lock <path>] [--record-release <tag>] | --check-release [--dry-run]'
+  '[--base-lock <path>] | --releases-up-to <version>'
 const cliEnv = {
   ...gitEnv,
   PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}`,
@@ -66,57 +60,96 @@ function stepScript(workflow: string, jobName: string, id: string): string {
 const runScript = (script: string, cwd: string, env: Record<string, string>) =>
   runStep(script, { cwd, env: { ...cliEnv, ...env } })
 
-// The Release step fails a release while a row is missing, with each refusal as an error
-// annotation on GitHub and the command that adds the row, while a dry run of the same workflow
-// shows them as warnings and carries on, as it rehearses the build rather than releasing.
-test('theReleaseStepStopsAReleaseButADryRunOnlyWarns', () => {
-  const { root } = repo()
-  withGenerator(root)
-  git(root, 'tag', 'v1.8.0')
-  const script = stepScript('release.yml', 'check', 'release-table')
-  const onGitHub = (mode: string) =>
-    ran(runScript(script, root, { MODE: mode, GITHUB_ACTIONS: 'true' }))
-  assert.deepEqual(onGitHub('release'), [1, '', `::error::${missingRow('v1.8.0')}\n`])
-  assert.deepEqual(onGitHub('dry-run'), [
-    0,
-    '',
-    `::warning::${missingRow('v1.8.0')}\nThis is a ` +
-      'dry run, so it carries on, but a release would stop here.\n',
-  ])
-  // Off GitHub the lines go out as they are.
-  const plain = spawnSync(
-    process.execPath,
-    [join(root, 'modules', 'protocol', 'generate.ts'), '--check-release'],
-    { cwd: root, env: cliEnv, encoding: 'utf8' },
-  )
-  assert.deepEqual(ran(plain), [1, '', `${missingRow('v1.8.0')}\n`])
+const slackLimit = (most: number) => (spec: { limits: Record<string, { range: number[] }> }) => {
+  spec.limits.slackHistory.range[1] = most
+}
+
+// A repo a person could run the generator in, with 1.8.0 out.
+function wholeRepo() {
+  const at = shippedRepo()
+  withGenerator(at.root)
+  const docs = join('docs', 'behaviour', 'modules.md')
+  mkdirSync(dirname(join(at.root, docs)), { recursive: true })
+  cpSync(join(import.meta.dirname, '..', '..', '..', docs), join(at.root, docs))
+  run(at.protocol, at.root, false, {})
+  save(at.root, 'the docs too')
+  return at
+}
+
+// What the release's check job says of the commit that's checked out.
+const releaseStep = (root: string) =>
+  ran(runScript(stepScript('release.yml', 'check', 'contracts'), root, { CI: 'true' }))
+
+// The step before a release, with every tag there, passes a commit that keeps what each release
+// shipped and stops one that takes any of it away.
+test('theReleaseStepHoldsTheCommitToEveryTag', () => {
+  const at = wholeRepo()
+  const passed = releaseStep(at.root)
+  assert.equal(passed[0], 0, passed.join('\n'))
+  edit(at.protocol, 'slack', slackLimit(40))
+  const taken = releaseStep(at.root)
+  assert.equal(taken[0], 1)
+  assert.match(String(taken[2]), /\(1\.8\.0 shipped slack 1\)/)
+  // And with no tags, as a checkout that isn't given its history has, it stops.
+  git(at.root, 'checkout', '-q', '--', '.')
+  git(at.root, 'tag', '-d', 'v1.8.0')
+  const untagged = releaseStep(at.root)
+  assert.equal(untagged[0], 1)
+  assert.match(String(untagged[2]), /There's no release tag here/)
 })
 
-// Options that don't go together stop the generator before it reads anything, each with its own
-// reason and the usage.
-describe('theGeneratorRefusesOptionsThatDontGoTogether', () => {
-  test.each(
-    [
-      {
-        args: ['--check', '--record-release', 'v1.8.0'],
-        message: "--record-release writes a row, so it can't go with --check",
-      },
-      { args: ['--check-release', '--check'], message: '--check-release only takes --dry-run' },
-      {
-        args: ['--check-release', '--base', 'main'],
-        message: '--check-release only takes --dry-run',
-      },
-      { args: ['--dry-run'], message: '--dry-run only goes with --check-release' },
-      { args: ['--check', '--dry-run'], message: '--dry-run only goes with --check-release' },
-    ].map(each => ({ ...each, given: each.args.join(' ') })),
-  )('$given', ({ args, message }) => {
-    const result = spawnSync(process.execPath, [generator, ...args], {
-      cwd: scratch,
-      env: cliEnv,
-      encoding: 'utf8',
-    })
-    assert.deepEqual(ran(result), [2, '', `${message}\n${usage}\n`])
+// A change to a contract that went green before a release and is merged after it. Its CI never saw
+// the tag, so the snapshot of what the release shipped is missing, and the limit's old value that's
+// read from it. The next release stops on that and says what to run, and running it puts it right.
+// main's CI says the same, as it runs the same check.
+test('aContractMergedAfterAReleaseCameInBetweenSaysWhatToRun', () => {
+  const at = wholeRepo()
+  const landed = (most: number) => {
+    edit(at.protocol, 'slack', slackLimit(most))
+    const made = run(at.protocol, at.root, false, { base: 'HEAD' })
+    assert.deepEqual([made.breaches, made.releaseRefusals], [[], []])
+    save(at.root, `a limit of ${most}`)
+  }
+  landed(100)
+  const released = git(at.root, 'rev-parse', 'HEAD')
+  landed(120)
+  git(at.root, 'tag', 'v1.9.0', released)
+
+  const stopped = releaseStep(at.root)
+  assert.equal(stopped[0], 1)
+  const missing = [
+    'modules/framework/src/client/generated/catalogue.json',
+    'modules/framework/src/client/generated/catalogue.ts',
+    'modules/protocol/released/slack/2.json',
+  ]
+  assert.equal(
+    stopped[2],
+    missing.map(path => `stale: ${path}\n`).join('') +
+      "A release shipped what this moves past, and released/ hasn't got it yet. On a branch, " +
+      'merge main in first.\n' +
+      'Run git fetch --tags origin, then node modules/protocol/generate.ts and commit what it ' +
+      'writes.\n',
+  )
+  const fixed = spawnSync(process.execPath, [join(at.protocol, 'generate.ts')], {
+    cwd: at.root,
+    env: { ...cliEnv, CI: '' },
+    encoding: 'utf8',
   })
+  assert.equal(fixed.status, 0, fixed.stderr)
+  git(at.root, 'add', '-A')
+  assert.deepEqual(git(at.root, 'diff', '--cached', '--name-only').split('\n'), missing)
+  save(at.root, 'what 1.9.0 shipped')
+  const passed = releaseStep(at.root)
+  assert.equal(passed[0], 0, passed.join('\n'))
+})
+
+test('theListOfReleasesGoesAlone', () => {
+  const result = spawnSync(process.execPath, [generator, '--releases-up-to', '2.0.0', '--check'], {
+    cwd: scratch,
+    env: cliEnv,
+    encoding: 'utf8',
+  })
+  assert.deepEqual(ran(result), [2, '', `--releases-up-to goes alone\n${usage}\n`])
 })
 
 // A shallow clone of root with no tags, as CI's checkout is, and an empty GITHUB_ENV file for it.
@@ -129,147 +162,33 @@ function ciClone(root: string): { at: string; env: string } {
   return { at, env }
 }
 
-// CI's base step also fetches, shallowly, the tag of each row releases.json names, so --check
-// holds a row typed by hand, or recorded from a stale local tag, to its tag before it can reach
-// main, and a row whose tag isn't there stops the step.
-test('ciHoldsEachRowToItsTagBeforeItReachesMain', () => {
-  const { root } = repo()
-  const protocol = join(root, 'modules', 'protocol')
-  git(root, 'tag', 'v1.8.0')
-  const lower = { ...shipped, notes: 1 }
-  writeTable(protocol, tableOf(lower, [{ ...row180, capabilities: lower }]))
-  commit(root, 'a row typed by hand')
-  const script = stepScript('ci.yml', 'typescript', 'baseline')
-  const clone = () => ciClone(root)
-  const ci = clone()
-  const fetched = runScript(script, ci.at, { PR_BASE: '', BEFORE: '', GITHUB_ENV: ci.env })
-  assert.equal(fetched.status, 0, String(fetched.stderr))
-  const base = /^BIFROST_PROTOCOL_BASE=(\w+)$/m.exec(readFileSync(ci.env, 'utf8'))?.[1]
-  assert.ok(base !== undefined)
-  assert.equal(git(ci.at, 'tag', '--list'), 'v1.8.0')
-  assert.deepEqual(refusals(join(ci.at, 'modules', 'protocol'), ci.at, withBase(base)), [
-    'releases.json: 1.8.0 has notes at 1, but the lock at v1.8.0 has 2, so take out its row and ' +
-      'run --record-release v1.8.0',
-    "released/notes/1.json: isn't there, though 1.8.0 shipped notes 1, so put it back, or take " +
-      "out 1.8.0's row and run --record-release v1.8.0",
-  ])
-
-  writeTable(protocol, tableOf(shipped, [row180, { ...row180, bifrost: '1.9.0' }]))
-  commit(root, 'a row with no tag')
-  const untagged = clone()
-  const stopped = runScript(script, untagged.at, {
-    PR_BASE: '',
-    BEFORE: '',
-    GITHUB_ENV: untagged.env,
-  })
-  assert.equal(stopped.status, 1)
-  assert.ok(
-    String(stopped.stdout)
-      .split('\n')
-      .includes(
-        '::error::releases.json has a row for ' +
-          "1.9.0, but there's no tag v1.9.0 to check it against.",
-      ),
-    String(stopped.stdout),
-  )
-})
-
-// A checkout with one commit can't tell that a release came out with no row, so the step asks the
-// remote and fetches the tag of each release since the first row, a patch to an older one included,
-// or the newest release's while there's no row. That's what lets --check refuse a change that takes
-// something away before the release has its record. A tag that isn't a release's, or that came
-// before the first row, isn't fetched. It's a test for each of the three, as each starts dozens of
-// git processes.
-const afterCIFetches = (root: string) => {
-  const script = stepScript('ci.yml', 'typescript', 'baseline')
-  const ci = ciClone(root)
-  const step = runScript(script, ci.at, { PR_BASE: '', BEFORE: '', GITHUB_ENV: ci.env })
-  assert.equal(step.status, 0, String(step.stderr))
-  return { ci, tags: git(ci.at, 'tag', '--list').split('\n').sort() }
-}
-
-// The shipped repo, with two releases and three other tags the table hasn't got.
-const repoMissingRows = () => {
+// CI's base step also fetches, shallowly, the tag of each release from 2.0.0 on, in one go, and no
+// other tag, which is all --check needs to hold the commit to them.
+test('ciFetchesEveryReleaseWithTheModuleHost', () => {
   const at = shippedRepo()
-  for (const tag of ['v1.9.0', 'v1.10.0', 'v2.0.0-beta.1', 'nightly', 'v1.6.0']) {
+  for (const tag of ['v2.0.0', 'v2.10.0', 'v10.0.0', 'v2.1.0-beta.1', 'nightly']) {
     git(at.root, 'tag', tag)
   }
-  return at
-}
-
-// A patch to an older release comes before the newest row, and can be missed all the same. This one
-// goes first, as the first to use the shipped repo makes it, and the next is the longest.
-test('ciFetchesAReleaseMissedBeforeTheNewestRow', () => {
-  const at = repoMissingRows()
-  writeTable(at.protocol, tableOf(shipped, [row180, { ...row180, bifrost: '1.10.0' }]))
-  commit(at.root, 'a record that misses 1.9.0')
-  assert.deepEqual(afterCIFetches(at.root).tags, ['v1.10.0', 'v1.8.0', 'v1.9.0'])
-})
-
-test('ciFetchesEachReleaseSinceTheFirstRow', () => {
-  const { ci, tags } = afterCIFetches(repoMissingRows().root)
-  assert.deepEqual(tags, ['v1.10.0', 'v1.8.0', 'v1.9.0'])
-  // Main has a limit of 60 that no row has, where 1.8.0 shipped 50, and either release could have
-  // it.
-  const protocol = join(ci.at, 'modules', 'protocol')
-  edit(protocol, 'slack', spec => {
-    spec.limits.slackHistory.range[1] = 60
-  })
-  run(protocol, ci.at, false, withBase('HEAD'))
-  const wider = commit(ci.at, 'a wider limit nobody has recorded')
-  edit(protocol, 'slack', spec => {
-    spec.limits.slackHistory.range[1] = 55
-  })
-  const unrecorded = refusals(protocol, ci.at, withBase(wider))
-  assert.deepEqual(
-    unrecorded.map(line => line.split(' ')[0]),
-    ['v1.9.0', 'v1.10.0'],
-  )
-})
-
-// With no row, the newest release says whether any has the module host.
-test('ciFetchesTheNewestReleaseWhileThereIsNoRow', () => {
-  const { root } = repo()
-  assert.deepEqual(afterCIFetches(root).tags, ['v1.7.0'])
-  git(root, 'tag', 'v1.8.0')
-  assert.deepEqual(afterCIFetches(root).tags, ['v1.8.0'])
-})
-
-// The step reads releases.json where the protocol folder keeps it, so a change that takes the
-// table from there, such as moving the folder, stops the step rather than letting it fetch no tag
-// and leave --check easy on every row. A table that's there but doesn't read still goes on to
-// check.sh, which says what's wrong with it.
-test('ciStopsWhenTheReleaseTableIsntWhereItLooks', () => {
-  const { root, protocol } = repo()
-  git(root, 'tag', 'v1.8.0')
-  writeTable(protocol, tableOf(shipped, [row180]))
-  commit(root, 'record 1.8.0')
+  const ci = ciClone(at.root)
   const script = stepScript('ci.yml', 'typescript', 'baseline')
-  const ciRun = () => {
-    const ci = ciClone(root)
-    return runScript(script, ci.at, { PR_BASE: '', BEFORE: '', GITHUB_ENV: ci.env })
-  }
-  const fetched = ciRun()
-  assert.equal(fetched.status, 0, String(fetched.stderr))
-
-  writeFileSync(join(protocol, 'releases.json'), '{')
-  commit(root, 'a table that does not read')
-  const unread = ciRun()
-  assert.equal(unread.status, 0, String(unread.stderr))
-
-  mkdirSync(join(root, 'tools'))
-  git(root, 'mv', 'modules/protocol', 'tools')
-  commit(root, 'move the protocol')
-  const moved = ciRun()
-  assert.equal(moved.status, 1)
-  assert.ok(
-    String(moved.stdout)
-      .split('\n')
-      .includes(
-        "::error::There's no " +
-          "modules/protocol/releases.json, so this step can't fetch the tags of its rows. If the " +
-          'protocol folder moved, move this path with it.',
-      ),
-    String(moved.stdout),
+  const step = runScript(script, ci.at, { PR_BASE: '', BEFORE: '', GITHUB_ENV: ci.env })
+  assert.equal(step.status, 0, String(step.stderr))
+  assert.deepEqual(git(ci.at, 'tag', '--list').split('\n').sort(), ['v10.0.0', 'v2.0.0', 'v2.10.0'])
+  const protocol = join(ci.at, 'modules', 'protocol')
+  const every = { ...withBase('HEAD'), everyTag: true }
+  assert.deepEqual(run(protocol, ci.at, true, every).releaseRefusals, [])
+  edit(protocol, 'slack', slackLimit(40))
+  assert.match(
+    run(protocol, ci.at, true, every).breaches.join('\n'),
+    /\(10\.0\.0 shipped slack 1\)/,
   )
+})
+
+// A remote with no release tags isn't one where nothing has shipped, so the step stops.
+test('ciStopsWithNoReleaseTags', () => {
+  const { root } = repo()
+  const ci = ciClone(root)
+  const script = stepScript('ci.yml', 'typescript', 'baseline')
+  const step = runScript(script, ci.at, { PR_BASE: '', BEFORE: '', GITHUB_ENV: ci.env })
+  assert.notEqual(step.status, 0)
 })

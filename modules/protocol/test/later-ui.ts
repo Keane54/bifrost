@@ -17,8 +17,8 @@ import type { Baseline } from '../src/model.ts'
 import { outputs } from '../src/outputs.ts'
 import { planLock } from '../src/plan.ts'
 import { nothingReleased } from '../src/released.ts'
-import type { Releases } from '../src/releases.ts'
-import { framework, loadReleases } from '../src/releases.ts'
+import type { Baselines } from '../src/releases.ts'
+import { framework, loadBaselines } from '../src/releases.ts'
 import type { Specs } from '../src/spec.ts'
 
 const protocol = join(import.meta.dirname, '..')
@@ -81,18 +81,17 @@ export function laterUI(changes: readonly UIChange[] = steps): LaterUI {
   }
 }
 
-// The release table with every framework's baseline at the revision of ui given.
-export function uiBaselines(...revisions: number[]): Releases {
-  const real = loadReleases(protocol).baselines[framework] ?? {}
-  const baselines = Object.fromEntries(revisions.map((ui, at) => [at + 1, { ...real, ui }]))
-  return { baselines, releases: [] }
+// Every framework's baseline at the revision of ui given.
+export function uiBaselines(...revisions: number[]): Baselines {
+  const real = loadBaselines(protocol)[framework] ?? {}
+  return Object.fromEntries(revisions.map((ui, at) => [at + 1, { ...real, ui }]))
 }
 
 // Every file the generator makes of it for a framework whose baseline has ui 1, or the one given.
 export function laterUIFiles(
   { specs, lock }: LaterUI = laterUI(),
-  releases: Releases = uiBaselines(1),
+  baselines: Baselines = uiBaselines(1),
   baseline?: Baseline,
 ): Map<string, string> {
-  return outputs(specs, lock, releases, nothingReleased, undefined, baseline)
+  return outputs(specs, lock, baselines, nothingReleased, undefined, baseline)
 }

@@ -18,10 +18,10 @@ there covers how Heimdall's side fits around the generated code.
 | `core.json` | What the router owns: the capabilities in order, which orders the calls and the permissions an approval lists, the order of the refusal codes, the core's own codes and messages, the host's four codes, and the cap on every call |
 | `capabilities/<name>.json` | One capability's spec. `core.json` has to list it, and a spec it doesn't list is refused |
 | `wire.lock.json` | The core's and each capability's revision, a fingerprint of everything a module could notice about it, the surface and policy a change is compared on and the revision that brought each item |
-| `releases.json` | The release table: the framework 1 baseline and a row for each Bifrost release that bundles the module host, with the revisions it ships (see "The release table") |
-| `released/<name>/<revision>.json` | What each of those revisions was: the core's or a capability's entry, value for value as the lock at the release's tag has it, which is what a change is refused against (see "What a release promised") |
+| `baselines.json` | The framework 1 baseline: the revisions every Bifrost a module can run on has (see "The baseline and the client") |
+| `released/<name>/<revision>.json` | Each contract a release shipped that the lock has moved past: the core's or a capability's entry, value for value as the lock at the release's tag has it (see "What a release promised") |
 | `generate.ts` and `src/` | The generator: the checker, the emitters, the lock and the plan that works out each revision |
-| `test/` | The checker's, the emitters', the lock's and the release table's tests, over the fixture specs in `test/fixtures` and the copies of what they generate in `test/golden` |
+| `test/` | The checker's, the emitters', the lock's and the releases' tests, over the fixture specs in `test/fixtures` and the copies of what they generate in `test/golden` |
 
 ## The two commands
 
@@ -67,8 +67,8 @@ its own, anything refused, anything that needs review and a base without a lock,
 the PR's evidence rather than only in a log. `check.sh` prints the "Needs review" lines after the
 capabilities step too, which otherwise only lands in the step's log, and on GitHub as warnings.
 
-Two more commands look after the release table, `--record-release <tag>` and `--check-release`,
-which "The release table" covers.
+The generator has one more option, `--releases-up-to <version>`, which only prints and is there for
+the Release workflow (see "The releases an SDK knows").
 
 The package's own tests run with the rest of the workspace in `pnpm --dir modules test`.
 
@@ -82,7 +82,7 @@ The package's own tests run with the rest of the workspace in `pnpm --dir module
 | `Packages/Bifrost/Tests/HeimdallTests/Model/CapabilityExamples.generated.swift` | Every spec's examples, as data for `CapabilityExamplesTests` |
 | `modules/framework/src/client/generated/<name>.ts` | The answer types and enums under the names authors import, the caps a module can read, and the call functions `bifrost` is built from. A call that came after the framework baseline is only there when the host's inventory lists it, and an option that came after its call and the baseline only through `withOptions` (see "The baseline and the client") |
 | `modules/framework/src/client/generated/signals.ts` | `Signals`, what each signal hands a module by its name, from every spec that has any |
-| `modules/framework/src/client/generated/catalogue.ts` and `catalogue.json` | The SDK's catalogue: each call by its path on `bifrost`, with its wire name, capability, the revision that brought it and each of its args, and its permission, each capability's title, revision, permissions and `client` limits, each with the values it has had, the host inventory, and the release table's baseline and rows (see "The SDK's catalogue") |
+| `modules/framework/src/client/generated/catalogue.ts` and `catalogue.json` | The SDK's catalogue: each call by its path on `bifrost`, with its wire name, capability, the revision that brought it and each of its args, and its permission, each capability's title, revision, permissions and `client` limits, each with the values it has had, the host inventory, and the framework baseline (see "The SDK's catalogue") |
 | `modules/framework/src/blocks/generated/rules.ts` and `blocks.ts` | `ui.json`'s icons and each block's rules, which the renderer's clean and the harness go by, and the props and the component an author draws each block with, with the spec's docs on them |
 | `modules/framework/src/reference/generated/protocol.json` | The specs' half of the reference `bifrost-module inspect` reads, which `modules/framework/tools/reference.ts` joins with the SDK's own declarations: each call with its doc, args, answer and limits, and each permission, refusal, limit, type and signal, all with the revision that brought them. A call's `refusals` are the ones its spec ties to it, and `capabilityRefusals` the ones that could belong to any of its capability's calls |
 | `modules/framework/src/client/generated/index.ts` | What every spec adds to on the module's side: `refusalCodes`, the host's codes then Heimdall's in `refusalOrder`, and `limits`, every spec's caps together, which `client/calls.ts` hands authors |
@@ -90,8 +90,8 @@ The package's own tests run with the rest of the workspace in `pnpm --dir module
 | `modules/framework/src/testing/generated/<name>.ts` | The harness's parse of each call, the permissions, the refusal texts and a check of each sample answer with a `shape`, plus the sample answers of a spec whose answers are the file's values, and the target of a permission the manifest names, which the build checks |
 | `modules/framework/src/testing/generated/index.ts` | What every spec adds to on the harness's and the build's side: `parseCall`, `callPermissions`, `refusalTexts`, `permissionIds`, `callLimits` with every cap, the keys sample-data.json takes, and `hostInventory`, which is the catalogue's |
 | `modules/protocol/wire.lock.json` | The core's and each spec's revision, fingerprint, surface, policy and the revision that brought each item |
-| `modules/protocol/releases.json` | The release table as the generator lays it out, with a row only `--record-release` adds, along with its files in `modules/protocol/released` |
-| `docs/behaviour/modules.md`, between its markers | The Calls table, the codes Heimdall can refuse a call with and the caps calls have, made from each call's `table`, each refusal's message or `table` and the `caps` rows, and the releases table, made from releases.json. The rest of the doc is its own and comes back exactly as it was |
+| `modules/protocol/released/<name>/<revision>.json` | A contract some release tag has, when the change moves the lock past it. One that's there already is never written again |
+| `docs/behaviour/modules.md`, between its markers | The Calls table, the codes Heimdall can refuse a call with and the caps calls have, made from each call's `table`, each refusal's message or `table` and the `caps` rows. The rest of the doc is its own and comes back exactly as it was |
 
 Each generated file starts with a line naming the spec and the command that made it, apart from
 modules.md, where only the tables between the markers are the generator's. Never edit a generated
@@ -442,7 +442,7 @@ What Bifrost draws for it is still yours to write, and the run ends with the fil
 - The guide to older Bifrosts says in two lines that nothing is later yet. Once something is,
   `tables.ts` puts in how to ask for it, from `modules/framework/tools/later-blocks.md`.
 
-The baseline in `releases.json` is what 2.0.0 shipped and it's frozen, so whatever you add now is
+The baseline in `baselines.json` is what 2.0.0 shipped and it's frozen, so whatever you add now is
 later than the baseline. Every release with the host has the notice for a paused module, so a user
 whose Bifrost doesn't have what a module draws always hears why.
 
@@ -501,20 +501,10 @@ The base says which revision a change gets. What can't be taken away comes from 
 shipped, whatever the base has, so a contract that has only ever been on main can still be put
 right, and one that shipped stays safe even when main's own lock was changed by mistake.
 
-`released/<name>/<revision>.json` holds each revision a release shipped, one file for `core` or a
-capability at each revision, with the entry exactly as that release's lock has it:
-
-```json
-{
-  "generatedBy": "...",
-  "lockVersion": 3,
-  "name": "slack",
-  "entry": { "revision": 1, "...": "..." }
-}
-```
-
-Every run compares the specs with all of them, not only the newest, and names the release that
-shipped what's gone:
+The record of that is the release's own tag, which has the `wire.lock.json` the release was made
+from. A ruleset on GitHub stops everybody from moving or deleting a `v*` tag, so there's nothing to
+write down after a release. Every run compares the specs with the lock at each tag, not only the
+newest, and names the release that shipped what's gone:
 
 ```text
 capabilities/slack.json: the call slack.user is gone (2.0.0 shipped slack 1)
@@ -526,28 +516,63 @@ shipped 50. The revision still only goes up from the base, and it skips any numb
 used for something else. An item's "since" is the revision a release first shipped it at, once one
 has.
 
-`--record-release` writes the files with the row, and nothing else ever does. These are the checks,
-and where each runs:
+Some of what's generated needs an old contract too, such as the limits an SDK falls back to, and a
+generated file can't depend on which tags a clone has. So a contract the lock has moved past is kept
+in `released/<name>/<revision>.json`, one file for `core` or a capability at each revision, with the
+entry exactly as the tag's lock has it:
 
-| What has to hold | Where it's checked |
+```json
+{
+  "generatedBy": "...",
+  "lockVersion": 3,
+  "name": "slack",
+  "entry": { "revision": 1, "...": "..." }
+}
+```
+
+The generator writes that file by itself, along with everything else it writes for the change that
+moves the lock. Until then the lock still says it, so a release that changes nothing adds nothing.
+Nobody edits these files or adds one by hand. `generatedBy` only says what wrote a file, and the
+first nine name an option the generator hasn't got any more. This is what each run checks:
+
+| What has to hold | What it's checked with |
 | --- | --- |
-| Each revision a row names has its file, no file is there without a row, and each one's fingerprint is what its contents give | Every run, with nothing but the checkout |
-| Every row and file the base has is still there, byte for byte | Every run with a base, so CI's and a local `--check` |
-| Each row and file says what the lock at its release's tag says | Every run, for the tags that are here. A new row needs its tag here |
-| No release is missing its row | Every run that takes something away from the base, opens an enum, loosens `ui` where a build can't see it, or changes the table, for the tags that are here, and `--check-release` for all of them |
-| The specs keep everything any release tag's lock has, with or without a row | `--check-release` |
+| The specs keep everything a release shipped | The tags and `released/` |
+| Whatever the lock has moved past is in `released/`, or `--check` calls the missing file stale | The tags |
+| Every file in `released/` says what its name says, with the fingerprint its contents give | The files alone |
+| A file is what a tag has under that revision, and no two tags have something else under one | The tags |
+| Every file the base has is still there, byte for byte, and a new one is what a tag gives | The base and the tags |
+| Every tag from the first release with the module host on has one lock that reads | The tags |
+| The baseline is the base's, and in CI also what that first release shipped | The base and the tags |
 
-A record that's missing or altered stops the run rather than leaving a promise out. In a shallow
-clone, any of those changes needs the newest row's tag, or any release's while there's no row, and
-stops when it isn't there, saying to fetch the tags.
+CI counts every release tag there is. Its checkout has none, so its base step fetches them, and
+with none here the run fails rather than pass for a repo that never released anything. The Release
+workflow's check job does the same for the commit it's about to release. On your Mac only the tags
+in your branch's history count, as a branch that's behind main isn't held to a release it hasn't got
+yet, though a shallow clone can't tell and counts all it has. A clone with no tags still checks
+against `released/`, offline too, and only a change to the lock stops there and says to fetch them.
 
-There's a gap between a release's tag and the PR that records it. CI closes it: its base step asks
-GitHub which release tags there are and fetches any the table hasn't got. A PR that takes something
-away meanwhile, opens an enum or loosens `ui` where a build can't see it waits for the record, the
-push to main is checked the same way, and `--check-release` checks every tag before the next release
-starts. Those are all the changes a release refuses, so nothing else has to wait. The one thing a
-local run can't see is a tag nobody has fetched, so there it can say a change is unreleased when it
-isn't, and CI, the push run and `--check-release` are what catch that.
+A tag with no `wire.lock.json` in its tree came before the lock, when no Release build bundled the
+host, so v1.7.0 and everything before it promised nothing. When the protocol folder has moved since
+a release, its tag still has the lock where the folder was then, and it's read there: in the one
+folder of the tag's tree with a `wire.lock.json` beside a `core.json` and a `capabilities` folder,
+leaving out the test fixtures inside it.
+
+#### When a release comes out before your change is merged
+
+A pull request that changes a contract can pass CI, and then a release can come out before it's
+merged. Its CI never saw that release's tag, so what the release shipped isn't in `released/`. The
+next CI run on main fails and lists the missing file as stale, and so does the check before the next
+release. This is the one time a release leaves a commit to make. On a branch from the newest main,
+run
+
+```sh
+git fetch --tags origin
+node modules/protocol/generate.ts
+```
+
+and commit what it writes, which is only the missing files and what's made from them. When the
+change also took away something that release shipped, the run refuses it and names what to put back.
 
 ### The seed and the one bootstrap
 
@@ -621,7 +646,7 @@ lock too, but CI can't, as it has to name its base.
 
 A change that moves this folder runs the generator with `--base-lock <path>`, the lock's path from
 the repo's root as the base has it, in check.sh's capabilities step for that change, so the specs
-are still checked against the history the base holds. The rows and the files in `released/` move
+are still checked against the history the base holds. The baseline and the files in `released/` move
 with it and are compared with the base's where the base had them, and the flag comes out again once
 the move is on main.
 
@@ -639,9 +664,10 @@ slack 1 -> 2
 Unchanged: core at 1, storage at 1, notify at 1, bifrost-data at 1, jobs at 2, discuss at 1, ...
 ```
 
-and writes the lock with slack at 2, the catalogue with `bifrost.slack.search` at 2 and the docs'
-Calls row ending "(since slack 2)". Running it again, or giving search an optional arg on the same
-branch, still makes slack 2, and taking it all out again gives 1 back.
+and writes the lock with slack at 2, the catalogue with `bifrost.slack.search` at 2, the docs' Calls
+row ending "(since slack 2)" and, as 2.0.0 shipped slack 1, that contract in
+`released/slack/1.json`. Running it again, or giving search an optional arg on the same branch,
+still makes slack 2, and taking it all out again gives 1 back.
 
 Had you also cut `slack.history`'s limit from 50 to 30, which 2.0.0 shipped, the run would write
 nothing and say:
@@ -681,130 +707,70 @@ and refusals. Don't clamp a value quietly to fit a new limit, don't reuse the na
 that's gone, and don't raise the framework number for one call, as that would turn away every
 installed module, not just the ones that use it.
 
-## The release table
+## The releases an SDK knows
 
-`releases.json` records what each Bifrost release with the module host ships, so the CLI and the
-docs can name a real release rather than guess one. It holds the framework 1 baseline, the
-revisions every supported host has, and a row for each release, oldest first:
-
-```json
-{
-  "baselines": { "1": { "storage": 1, "notify": 1, "jobs": 2, "...": 1 } },
-  "releases": [
-    { "bifrost": "1.8.0", "core": 1, "capabilities": { "storage": 1, "notify": 1, "...": 1 } }
-  ]
-}
-```
-
-Nobody types a row. Once a release is out, a small PR runs
+`bifrost-module fix --json` lists the Bifrost releases that a raised minimum would leave out, as its
+`excludes`, and an author has neither this repo nor its tags. So a packed framework carries the list
+itself. It isn't in the repo, as no commit can know the releases that come after it. The Release
+workflow's npm-pack job asks for it as it packs:
 
 ```sh
-node modules/protocol/generate.ts --record-release v1.8.0
+node modules/protocol/generate.ts --releases-up-to 2.3.0
 ```
 
-which reads that tag's `wire.lock.json` with git, puts its core's and capabilities' revisions in the
-table in release order, writes a file in `released/` for each revision no release had shipped yet,
-and then everything made from them, so fetch the tags first. A release that was missed gets its row
-the same way later, before or between the others, and no other row or the baseline changes with it.
-The command refuses a tag that already has its row, a table with a row no tag here backs or one its
-tag's lock disagrees with, and a tag with no lock it can read. A tag whose tree has no
-`wire.lock.json` came before the lock, when no Release build bundled the host, so v1.7.0 and every
-tag before it needs no row. When the protocol folder has moved since a release, its tag still has
-the lock where the folder was then, and the command reads it there: in the one folder of the tag's
-tree with a `wire.lock.json` beside a `core.json` and a `capabilities` folder, leaving out the test
-fixtures inside it.
-
-The baseline is what the first release with the module host shipped (user decision, 2026-12-17). It
-was set by hand and reviewed, like the lock's seed, and it could move until that release had its
-row. 2.0.0 has one now, so the baseline has to match it and never changes again, which is why the
-npm SDK that shipped with that release already carries the right one. A missed release that comes
-before that row has to match it too, as the baseline can't move, so a mismatch there is refused for
-someone to look into.
-
-Both commands check the table with the specs, and refuse it, writing nothing and saying what to do
-about each problem, when
-
-- a row the base has is gone or changed, using the same base as the lock, so a branch can't rewrite
-  what main recorded;
-- the rows aren't in release order, comparing versions by number, so 1.10.0 comes after 1.9.0;
-- a row or the baseline has a capability above the lock's revision, or one the lock doesn't have,
-  or a core above the lock's;
-- the baseline doesn't match the first row, or it changed after the base had a row;
-- no release is out and the baseline is below something `ui` has to draw with;
-- a row's tag is here and its lock says something else, or has no lock at all. CI's checkout is
-  shallow, so its base step also fetches the tag of each row the table names, which holds every
-  row to its tag before it can reach main, and stops on a row whose tag isn't there. It fetches the
-  tag of each release since the first row that has none too, or the newest while there's no row.
-
-What the files in `released/` have to be is in "What a release promised".
-
-The Release workflow's check job runs `node modules/protocol/generate.ts --check-release` with the
-full history. It holds every row to its tag, and every release tag whose tree has the protocol's
-`wire.lock.json`, wherever the folder was then, has to have its row, so the first, a middle or the
-newest release with the module host can't go unrecorded, and it gives the command that adds each
-one. It holds every file in `released/` to its tag as well, and the checkout's own contract to every
-tag's lock, so a release can't take away what an earlier one shipped. Releases with the host start
-at the first such tag, so a later tag with no lock, or with a lock it can't place, fails it too, for
-someone to look into rather than passing as a release from before the host. While no tag has the
-lock, the release about to start is the first with the module host, which can start before it has a
-tag, so it also checks the baseline is what that release ships. A shallow clone fails it, as it
-can't see every tag. A dry run of the workflow passes `--dry-run`, which shows the same refusals as
-warnings and carries on, as it rehearses the build rather than releasing.
+That prints each release with the module host before that version, with the revisions its tag's lock
+has, and last the version itself with this checkout's, as it has no tag yet. The job puts the list
+in the framework's `package.json` as `bifrostReleases`, where `build/compiler/sdk.ts` reads it.
+Packing the same version again gives the same list, and a release that fails leaves nothing behind.
+A framework built from the repo or from an archive has no list, and then `excludes` is `null`.
 
 The app never names a release (user decision, 2026-12-17). A build only knows the releases before
-it, which never have more than it does, so a refusal there could never name one that helps:
-`HostInventory.current` carries no rows, and every refusal keeps the general text, with the detail
-in the Event log. The table goes into the catalogue and the docs instead, for the module CLI and
-for people. Wherever they name a minimum release, it's the first row that meets every requirement
-together, which the release check's complete history proves, and where no row does, as for
-anything newer than the last release the SDK knows, they keep the general text rather than guess
-one.
+it, which never have more than it does, so a refusal there could never name one that helps, and
+every refusal keeps the general text, with the detail in the Event log.
 
 ## The SDK's catalogue
 
 `modules/framework/src/client/generated/catalogue.ts` lists each call `bifrost` hands a module by
 its path, such as `bifrost.slack.history`, which is its spec's `sdk` and its client name, with its
 wire name, its capability, the revision that brought it, each of its args in the order the client
-takes them, with the revision that brought it, whether it can be left out and whether it goes in
-the `{ }` group, and the permission it needs. Then it lists each capability's title, its spec's
-or its name when the spec has none, and its revision and permissions, each with the revision that
-brought it, so one with no calls, such as links, still says what it lets a module ask for. Last
-comes the inventory, what a build made from these specs hands every module on its code line: each
-capability's revision with each call's wire name and the arg keys Bifrost takes for it, sorted,
-and then the release table's baseline and rows. The revisions come from the lock, so the
-catalogue is the history a module author's tools read: the SDK, the host's inventory and the
-CLI's diagnostics.
-`catalogue.json` beside it holds the same for tools that don't read TypeScript, and the
-framework's `catalogue.test.ts` checks every path against the `bifrost` that `client/calls.ts`
-puts together by hand, so `bifrost.sessions` sends `sessions.list` and `bifrost.job` sends
-`llm.job` with the args the catalogue lists. It also holds the catalogue, its JSON copy and the
-harness's `hostInventory` to `wire.lock.json`, each call and arg at the revision the lock says
-brought it, and Heimdall's `HostInventoryTests` holds `HostInventory.current` to the catalogue's
-inventory, the lock and the router's generated calls.
+takes them, with the revision that brought it, whether it can be left out and whether it goes in the
+`{ }` group, and the permission it needs. Then it lists each capability's title, its spec's or its
+name when the spec has none, and its revision and permissions, each with the revision that brought
+it, so one with no calls, such as links, still says what it lets a module ask for. Last comes the
+inventory, what a build made from these specs hands every module on its code line: each capability's
+revision with each call's wire name and the arg keys Bifrost takes for it, sorted, and then the
+framework baseline. The revisions come from the lock, so the catalogue is the history a module
+author's tools read: the SDK, the host's inventory and the CLI's diagnostics. `catalogue.json`
+beside it holds the same for tools that don't read TypeScript, and the framework's
+`catalogue.test.ts` checks every path against the `bifrost` that `client/calls.ts` puts together by
+hand, so `bifrost.sessions` sends `sessions.list` and `bifrost.job` sends `llm.job` with the args
+the catalogue lists. It also holds the catalogue, its JSON copy and the harness's `hostInventory` to
+`wire.lock.json`, each call and arg at the revision the lock says brought it, and Heimdall's
+`HostInventoryTests` holds `HostInventory.current` to the catalogue's inventory, the lock and the
+router's generated calls.
 
-The module compiler reads the catalogue through the framework's `build/compiler/sdk.ts`, which
-puts each path's call on `bifrost` or the object the path names and takes the framework baseline,
-each permission with the revision that brought it, and the release rows as they are, so a call
-the specs add needs nothing changed there. It checks a module against `ModuleClient`, the type
-`client/module-client.ts` gives `bifrost`, whose built declarations it replaces in memory with
-ones made for the module's minimums.
+The module compiler reads the catalogue through the framework's `build/compiler/sdk.ts`, which puts
+each path's call on `bifrost` or the object the path names and takes the framework baseline and each
+permission with the revision that brought it as they are, so a call the specs add needs nothing
+changed there. It checks a module against `ModuleClient`, the type `client/module-client.ts` gives
+`bifrost`, whose built declarations it replaces in memory with ones made for the module's minimums.
 
 ## The baseline and the client
 
-The framework baseline is what every Bifrost a module can run on has, by each capability's
-revision. The generator makes the client against releases.json's frozen framework 1 baseline, so
-a revision that rises in the lock after the first release with the module host doesn't move the
-SDK's baseline above what that release's hosts have. Only a table with no baseline at all, as a
-test's own can be, falls back to the lock's revisions. Today the baseline equals the lock, so
-nothing is above it and every call on `bifrost` is direct. A call whose capability brought it
-after the baseline is emitted behind a presence check: each `<name>Calls(call, support)` spreads
-it in only when `support.has(wire)` says the host lists
+The framework baseline is what every Bifrost a module can run on has, by each capability's revision.
+The generator makes the client against the framework 1 baseline in `baselines.json`, which is what
+2.0.0, the first release with the module host, shipped (user decision, 2026-12-17). It never
+changes, so a revision that rises in the lock doesn't move the SDK's baseline above what 2.0.0 has.
+Only a framework with no baseline at all, as a test's own can be, falls back to the lock's
+revisions. Today the baseline equals the lock, so nothing is above it and every call on `bifrost` is
+direct. A call whose capability brought it after the baseline is emitted behind a presence check:
+each `<name>Calls(call, support)` spreads it in only when `support.has(wire)` says the host lists
 it, so the key isn't there at all otherwise and TypeScript types the member as optional. The
 framework's `client/support.ts` reads the inventory from `__bifrostEnvironment` once, assumes
-`baseline.ts` when there's none or its schema is one it doesn't know, and gives `bifrost.host`
-its `revision()`. The client reads `baseline.ts` and never the catalogue, so a module's bundle
-carries nothing meant for tooling. The emitter tests make the goldens against a baseline with the
-fixture's notes at 1, so `client-notes.ts.golden` shows a call above it, and the framework's
+`baseline.ts` when there's none or its schema is one it doesn't know, and gives `bifrost.host` its
+`revision()`. The client reads `baseline.ts` and never the catalogue, so a module's bundle carries
+nothing meant for tooling. The emitter tests make the goldens against a baseline with the fixture's
+notes at 1, so `client-notes.ts.golden` shows a call above it, and the framework's
 `test/fixtures/generated` holds copies of that file and `client-baseline.ts.golden`, which its
 client tests and types check run.
 

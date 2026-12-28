@@ -6,7 +6,7 @@
 # Only the build job of the Release workflow runs this script. That job holds no secret, because
 # the build runs the code of the Swift packages, also their build plug-ins. The sign job then signs
 # the app with prepare.sh (docs/release.md). Do not run this script on a Mac: the app has the
-# bundle ID of the Electron app.
+# bundle ID of the Bifrost people have installed.
 #
 # The version is the version of semantic-release. The build sets it as MARKETING_VERSION and as
 # CURRENT_PROJECT_VERSION, so the app has it as CFBundleShortVersionString and as CFBundleVersion.

@@ -336,11 +336,8 @@ jobs:
       # a lock rewritten in the same change can't vouch for itself. The base is the PR's base
       # commit, or the commit before the push, or main when a push has none. The checkout holds
       # only this commit, so this fetches the base too and hands check.sh its SHA. It also fetches
-      # the tag of each row in modules/protocol/releases.json, shallowly, so the same check holds
-      # each row to its tag's lock before it can reach main, and the tag of each release after the
-      # first row, or the newest release's while there's no row. Those show the check a release
-      # whose record hasn't landed yet, which only the remote knows about, so nothing it shipped
-      # can be taken away before it does.
+      # the tag of each release since 2.0.0, the first with the module host, as the locks they have
+      # say what shipped. A change can't take any of that away.
       - name: Fetch protocol compatibility baseline
         id: baseline
         env:
@@ -356,36 +353,10 @@ jobs:
           git fetch --no-tags --depth=1 origin "$base"
           commit=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
           echo "BIFROST_PROTOCOL_BASE=$commit" >> "$GITHUB_ENV"
-          # The table is read where the protocol folder keeps it, so a change that moves the folder
-          # has to move this path too, rather than quietly fetch no tag at all.
-          [ -f modules/protocol/releases.json ] || {
-            echo "::error::There's no modules/protocol/releases.json, so this step can't fetch" \
-              "the tags of its rows. If the protocol folder moved, move this path with it."
-            exit 1
-          }
-          # A table that doesn't read, or a version that isn't one, is left for check.sh to refuse.
-          tags=$(git ls-remote --tags --refs origin 'v*')
-          versions=$(TAGS="$tags" node -p '
-            const release = /^\d+\.\d+\.\d+$/
-            const order = (a, b) => a.localeCompare(b, "en", { numeric: true })
-            const only = list => list.filter(each => release.test(each)).sort(order)
-            let rows = []
-            try {
-              const table = process.getBuiltinModule("node:fs").readFileSync(
-                "modules/protocol/releases.json", "utf8")
-              rows = only(JSON.parse(table).releases.map(row => row.bifrost))
-            } catch {}
-            const out = only(process.env.TAGS.split("\n").map(line => line.split("refs/tags/v")[1]))
-            const since = rows.length === 0 ? out.slice(-1) : out.filter(v => order(v, rows[0]) > 0)
-            const all = new Set([...rows, ...since])
-            Array.from(all).join(" ")')
-          for version in $versions; do
-            git fetch --no-tags --depth=1 origin "refs/tags/v$version:refs/tags/v$version" || {
-              echo "::error::releases.json has a row for $version, but there's no tag" \
-                "v$version to check it against."
-              exit 1
-            }
-          done
+          tags=$(git ls-remote --tags --refs origin 'v*' | cut -f 2 |
+            grep -E '^refs/tags/v([2-9]|[1-9][0-9]+)\.[0-9]+\.[0-9]+$')
+          # shellcheck disable=SC2046
+          git fetch --no-tags --depth=1 origin $(echo "$tags" | sed 's/.*/&:&/')
 
       # The checks of the repo's own rules are Python, shell and Node, so they need no Mac either.
       - name: Validate repository

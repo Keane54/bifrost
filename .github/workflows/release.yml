@@ -31,10 +31,10 @@ on:
     inputs:
       mode:
         description: >-
-          release: publish the next version with a signed DMG, the update ZIP, latest-mac.yml and
-          appcast.xml, and the module packages on npm when publish_npm is ticked. dry-run: build,
-          sign and notarise the same files and pack the module packages, and keep them as
-          downloads, with no tag, no release and nothing on npm, whatever publish_npm says.
+          release: publish the next version with a signed DMG, the update ZIP and appcast.xml, and
+          the module packages on npm when publish_npm is ticked. dry-run: build, sign and notarise
+          the same files and pack the module packages, and keep them as downloads, with no tag, no
+          release and nothing on npm, whatever publish_npm says.
         type: choice
         options:
           - release
@@ -135,23 +135,13 @@ jobs:
           check-latest: true
           package-manager-cache: false
 
-      # Each release that bundles the module host needs its row in modules/protocol/releases.json
-      # before the next release starts, and the first such release has to ship exactly the
-      # framework 1 baseline (modules/protocol/README.md, "The release table"). The check reads
-      # every tag, so it needs the full history the checkout fetched, and only Node, as the
-      # generator installs nothing. On a failure it gives the command that adds each missing row.
-      # A dry run only warns and carries on, as it rehearses the build rather than releasing, and
-      # a release stops on the same lines.
-      - name: Verify module release table
-        id: release-table
-        env:
-          MODE: ${{ inputs.mode }}
-        run: |
-          if [ "$MODE" = dry-run ]; then
-            node modules/protocol/generate.ts --check-release --dry-run
-          else
-            node modules/protocol/generate.ts --check-release
-          fi
+      # Every release's tag has the contract its Bifrost gives a module, and this holds the commit
+      # to all of them, so a release can't take away what another shipped. CI did the same, but a
+      # release can have come out since. It needs every tag, which the checkout fetched, and only
+      # Node, as the generator installs nothing.
+      - name: Verify module contracts
+        id: contracts
+        run: node modules/protocol/generate.ts --check --base HEAD
 
       # The release tooling has no install scripts that this job needs.
       - name: Install dependencies
@@ -322,9 +312,6 @@ jobs:
     env:
       # The pinned Xcode, as in ci.yml.
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
-      # The last Electron release. The bridge check reads the designated requirement of its app
-      # (docs/release.md). Change it only if a new Electron release comes before the cutover.
-      BRIDGE_FROM_TAG: v0.9.0
       # The version of the release files, from the check job.
       APP_VERSION: ${{ needs.check.outputs.app_version }}
 
@@ -396,15 +383,6 @@ jobs:
         run: |
           bin=$(scripts/release/sparkle-tools.sh "$RUNNER_TEMP/sparkle")
           echo "SPARKLE_BIN=$bin" >> "$GITHUB_ENV"
-
-      # The bridge check needs the app of the last Electron release. The download needs no
-      # secret, so it runs before the steps that use the secrets.
-      - name: Download last Electron app
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          app=$(scripts/release/electron-app.sh "$BRIDGE_FROM_TAG" "$RUNNER_TEMP/electron")
-          echo "BRIDGE_APP=$app" >> "$GITHUB_ENV"
 
       # notarytool reads the App Store Connect key from a file. A later step deletes it.
       - name: Write notarisation key
@@ -482,8 +460,8 @@ jobs:
 
       # prepare.sh checks the profile and embeds it, then signs the app, the nested Sparkle code
       # and the module host first, with the keychain group's entitlements, and notarises and
-      # staples it. It runs the bridge check on the update ZIP, makes the DMG, latest-mac.yml and
-      # appcast.xml, and signs the ZIP for Sparkle. Each mode runs this step.
+      # staples it. It makes the update ZIP, the DMG and appcast.xml, and signs the ZIP for Sparkle.
+      # Each mode runs this step.
       - name: Sign, notarise and package release
         env:
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
@@ -514,7 +492,6 @@ jobs:
           path: |
             dist/Bifrost-arm64.dmg
             dist/Bifrost-*-arm64-mac.zip
-            dist/latest-mac.yml
             dist/appcast.xml
             dist/notes.md
           if-no-files-found: error
@@ -537,8 +514,7 @@ jobs:
       APP_VERSION: ${{ needs.check.outputs.app_version }}
 
     steps:
-      # Only for check-zip.sh, check-unpack.sh, host-check.sh and start-check.sh, from the app's own
-      # commit.
+      # Only for the scripts in scripts/release that this job runs, from the app's own commit.
       - name: Check out code
         id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -569,6 +545,7 @@ jobs:
         run: |
           codesign --verify --deep --strict --verbose=2 "$APP"
           xcrun stapler validate "$APP"
+          scripts/release/requirement-check.sh "$APP"
 
       # T4a: the bundled host turns its sandbox on and passes its self-test under the release
       # signature. Its hello comes before its JavaScript engine starts, so JavaScriptCore under the
@@ -682,7 +659,8 @@ jobs:
       # When main moved after the checkout, semantic-release makes no release and still exits 0.
       # So this step checks that the tag is on GitHub. The tag goes up before the files, and after a
       # failed upload the release stays a draft while a re-run finds the tag and does nothing, so it
-      # also asks for each file as anybody would. The repo is public, so it needs no token.
+      # also asks for each file as anybody would. The repo is public, so it needs no token. Nobody
+      # can delete a release tag, so the way out is the next version.
       - name: Verify release tag
         id: tag
         run: |
@@ -696,15 +674,14 @@ jobs:
           echo "The tag v$APP_VERSION is on GitHub."
 
           files="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$APP_VERSION"
-          for name in Bifrost-arm64.dmg "Bifrost-$APP_VERSION-arm64-mac.zip" latest-mac.yml \
-            appcast.xml; do
+          for name in Bifrost-arm64.dmg "Bifrost-$APP_VERSION-arm64-mac.zip" appcast.xml; do
             tries=1
             # One byte is enough to know it's there.
             until curl -fsSL --max-time 30 -r 0-0 -o /dev/null "$files/$name"; do
               if [ "$tries" -ge 6 ]; then
                 message="The tag v$APP_VERSION is on GitHub, but $name can't be downloaded. Look at"
-                message="$message the releases page. If v$APP_VERSION is still a draft, delete the"
-                message="$message draft and the tag, then use Re-run failed jobs (docs/release.md,"
+                message="$message the releases page. If v$APP_VERSION is still a draft, leave"
+                message="$message the tag and release the next version (docs/release.md,"
                 echo "::error::$message \"When a release stops halfway\")."
                 exit 1
               fi
@@ -749,6 +726,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.check.outputs.sha }}
+          # Every tag, as they say which releases the SDK lists.
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Install pnpm
@@ -770,10 +749,14 @@ jobs:
       # Every copy in the repo is 0.0.0, so the packages get the release's version here, and the
       # scaffold pins the framework at it. npm's provenance check wants each package's repository
       # to be the repo that publishes it, so it comes from GITHUB_REPOSITORY, which always names
-      # the repo this run belongs to, rather than from a name written into the packages.
+      # the repo this run belongs to, rather than from a name written into the packages. The
+      # framework also gets the list of releases with the module host, from their tags, with this
+      # one last. Only the tarball has it, so a release that fails leaves nothing behind.
       - name: Set package version and repository
         id: package-version
         run: |
+          releases=$(node modules/protocol/generate.ts --releases-up-to "$APP_VERSION")
+          (cd modules/framework && npm pkg set --json bifrostReleases="$releases")
           for package in modules/framework modules/create-module; do
             (
               cd "$package"

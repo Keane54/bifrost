@@ -1,14 +1,12 @@
 // The contracts that have shipped, in released/ beside the specs: released/<name>/<revision>.json
-// for each revision of the core and of each capability a release has, with its entry of the wire
-// lock value for value, as the release's own tag has it. They're the promises a change is held to,
-// whatever the base says, and they're in every checkout, so a clone with no history and no network
-// holds a change to them too.
+// for a revision of the core or of a capability, with its entry of the wire lock value for value,
+// as the release's own tag has it. They're promises a change is held to, whatever the base says,
+// and they're in every checkout, as the SDK's limits are made from them.
 //
-// releases.json says which release shipped which revision, and the tags stay the proof: a snapshot
-// only comes from --record-release, which reads the tag's lock, and it never changes after that.
-// One file for each revision rather than each release means a release that changes nothing adds
-// nothing. A snapshot says which form of the lock it was written in, lockVersion, so a later form
-// can read it as it is and it's never rewritten.
+// What the lock still says needs no snapshot. The change that moves the lock past a contract some
+// tag has is the one that files it here, and generate.ts does that by itself, so a release leaves
+// nothing to write down. A snapshot only ever comes from a tag's lock, and it never changes. It
+// says which form of the lock it was written in, lockVersion, so a later form can read it as it is.
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
@@ -18,11 +16,12 @@ import { SpecError } from './check.ts'
 import { coreNarrowing, entryNarrowing, openedEnums, uiRefused } from './compare.ts'
 import type { CoreEntry, Lock, LockEntry } from './lock.ts'
 import { contractSha, coreSha, readCoreEntry, readEntry, readLock, sameEntry } from './lock.ts'
-import type { Releases } from './releases.ts'
+import type { Hosted } from './releases.ts'
 
 export const releasedFolder = 'released'
 
-// One contract that shipped, with the releases that had it, oldest first.
+// One contract that shipped, with the releases that had it, oldest first, as far as their tags are
+// here.
 export interface Shipped<Entry> {
   readonly revision: number
   readonly entry: Entry
@@ -67,7 +66,7 @@ export function snapshotsOf(text: string): Map<string, string> {
     pathOf(name, entry.revision),
     `${JSON.stringify(
       {
-        generatedBy: 'node modules/protocol/generate.ts --record-release',
+        generatedBy: 'node modules/protocol/generate.ts',
         lockVersion: lock.lockVersion,
         name,
         entry,
@@ -116,52 +115,53 @@ const isCore = (entry: CoreEntry | LockEntry): entry is CoreEntry => !('policy' 
 const shaOf = (entry: CoreEntry | LockEntry) =>
   isCore(entry) ? coreSha(entry.surface) : contractSha(entry)
 
-// What has shipped, from the files in released/ and the release table given, for something that
-// makes a file from the specs outside a run, which would refuse a problem here.
-export function loadReleased(protocol: string, table: Releases): Released {
-  const { released, problems } = readReleased(loadSnapshots(protocol), table)
+// What has shipped, from the files in released/ alone, for something that makes a file from the
+// specs outside a run, which would refuse a problem here.
+export function loadReleased(protocol: string): Released {
+  const { released, problems } = readReleased(loadSnapshots(protocol), nothingReleased)
   if (problems.length > 0) throw new Error(problems.join('\n'))
   return released
 }
 
-// What the release table and the snapshots say has shipped, with each way the two don't agree or a
-// snapshot doesn't agree with itself. It only needs the files, so it holds in any clone. A snapshot
+// What the tags and the snapshots say has shipped, with each way a snapshot doesn't agree with
+// itself or with a tag. With no tags it only needs the files, so it holds in any clone. A snapshot
 // that doesn't read at all throws, as a promise that can't be read isn't one that can be skipped.
 export function readReleased(
   snapshots: Snapshots,
-  table: Releases,
+  tagged: Released,
 ): { released: Released; problems: string[] } {
   const problems: string[] = []
   const problem = (path: string, message: string) => {
     problems.push(`${inFolder(path)}: ${message}`)
   }
-  const wanted = new Map<string, { name: string; revision: number; releases: string[] }>()
-  for (const row of table.releases) {
-    for (const [name, revision] of [['core', row.core], ...Object.entries(row.capabilities)]) {
-      const at = pathOf(String(name), Number(revision))
-      const found = wanted.get(at) ?? {
-        name: String(name),
-        revision: Number(revision),
-        releases: [],
-      }
-      found.releases.push(row.bifrost)
-      wanted.set(at, found)
-    }
+  const core = [...tagged.core]
+  const capabilities = Object.fromEntries(
+    Object.entries(tagged.capabilities).map(([name, list]) => [name, [...list]]),
+  )
+  const add = <T extends CoreEntry | LockEntry>(list: Shipped<T>[], entry: T, path: string) => {
+    if (list.some(each => sameEntry(each.entry, entry))) return
+    const other = list.find(each => each.revision === entry.revision)
+    if (other !== undefined) {
+      const [first] = other.releases
+      problem(path, `isn't what v${first} has under that revision, so look into which one shipped`)
+    } else list.push({ revision: entry.revision, entry, releases: [] })
   }
-
-  const core: Shipped<CoreEntry>[] = []
-  const capabilities: Record<string, Shipped<LockEntry>[]> = {}
+  // Two releases that each call something else slack 2, as one cut from an old branch could.
+  for (const [name, list] of [['core', core] as const, ...Object.entries(capabilities)]) {
+    list.forEach(({ revision, releases }, at) => {
+      const [first] = list.slice(0, at).filter(each => each.revision === revision)
+      if (first === undefined) return
+      problems.push(
+        `v${releases[0]} has another ${name} ${revision} than v${first.releases[0]}, so one ` +
+          'revision would mean two things. Look into it first.',
+      )
+    })
+  }
   const broken: Problem[] = []
-  const asWritten = 'so put it back as --record-release wrote it'
   for (const [path, text] of snapshots) {
     const [, name, number] = /^([a-z][a-z0-9-]*)\/([1-9]\d*)\.json$/.exec(path) ?? []
     if (name === undefined) {
       problem(path, "isn't a snapshot, which is released/<name>/<revision>.json, so take it out")
-      continue
-    }
-    const row = wanted.get(path)
-    if (row === undefined) {
-      problem(path, `no row has ${name} ${number}, so take it out`)
       continue
     }
     let found: Snapshot
@@ -174,30 +174,44 @@ export function readReleased(
     }
     const { entry } = found
     if (found.name !== name || entry.revision !== Number(number)) {
-      problem(path, `holds ${found.name} ${entry.revision}, not ${name} ${number}, ${asWritten}`)
-      continue
-    }
-    if (shaOf(entry) !== entry.sha256) {
-      problem(path, `its sha256 isn't what its surface and policy give, ${asWritten}`)
-    }
-    const shipped = { revision: entry.revision, releases: row.releases }
-    if (isCore(entry)) core.push({ ...shipped, entry })
+      problem(path, `holds ${found.name} ${entry.revision}, so put it back as it was`)
+    } else if (shaOf(entry) !== entry.sha256) {
+      problem(path, "its sha256 isn't what its surface and policy give, so put it back as it was")
+    } else if (isCore(entry)) add(core, entry, path)
     else {
       capabilities[name] ??= []
-      capabilities[name].push({ ...shipped, entry })
+      add(capabilities[name], entry, path)
     }
   }
   if (broken.length > 0) throw new SpecError(broken)
-  for (const [path, { name, revision, releases }] of wanted) {
-    if (snapshots.has(path)) continue
-    const [first] = releases
-    problem(
-      path,
-      `isn't there, though ${first} shipped ${name} ${revision}, so put it back, or take out ` +
-        `${first}'s row and run --record-release v${first}`,
-    )
-  }
   return { released: sorted({ core, capabilities }), problems }
+}
+
+const contractsOf = (lock: Lock) =>
+  new Map<string, CoreEntry | LockEntry>([
+    ['core', lock.core],
+    ...Object.entries(lock.capabilities),
+  ])
+
+// The snapshot, by its path, of each contract a tag has that the lock has moved past and released/
+// hasn't got.
+export function unfiled(
+  snapshots: Snapshots,
+  hosted: readonly Hosted[],
+  now: Lock,
+): Map<string, string> {
+  const files = new Map<string, string>()
+  const current = contractsOf(now)
+  for (const { text, lock } of hosted) {
+    const shipped = contractsOf(lock)
+    for (const [path, snapshot] of snapshotsOf(text)) {
+      const [name] = path.split('/')
+      const [was, is] = [shipped.get(name), current.get(name)]
+      const stillThere = was !== undefined && is !== undefined && sameEntry(was, is)
+      if (!stillThere && !snapshots.has(path) && !files.has(path)) files.set(path, snapshot)
+    }
+  }
+  return files
 }
 
 function sorted({ core, capabilities }: Released): Released {
@@ -231,39 +245,28 @@ export function releasedByTags(locks: readonly (readonly [string, Lock])[]): Rel
   return sorted({ core, capabilities })
 }
 
-// Each contract of the lock at a release's tag, whose text is given, that has a snapshot here
-// saying something else under the same revision.
-export function snapshotsUnlikeTag(
-  snapshots: Snapshots,
-  release: string,
-  text: string,
-): { file: string; name: string; revision: number }[] {
-  const lock = readLock(text, `wire.lock.json at v${release}`)
-  return [['core', lock.core] as const, ...Object.entries(lock.capabilities)].flatMap(
-    ([name, entry]) => {
-      const path = pathOf(name, entry.revision)
-      const have = snapshots.get(path)
-      if (have === undefined) return []
-      const found = readSnapshot(path, have)
-      if (found.name === name && sameEntry(found.entry, entry)) return []
-      return [{ file: inFolder(path), name, revision: entry.revision }]
-    },
-  )
-}
-
 // Each snapshot that's gone or different from the base's, whose files are given by path with the id
-// git has for each. A snapshot is never edited, only added, so any difference is wrong whatever
-// it says.
+// git has for each, and each new one that isn't, byte for byte, what a tag here gives. A snapshot
+// is only ever added from a tag and never edited, so any difference is wrong whatever it says.
 export function snapshotsUnlikeBase(
   snapshots: Snapshots,
   base: ReadonlyMap<string, string>,
+  hosted: readonly Hosted[],
 ): string[] {
-  return [...base].flatMap(([path, id]) => {
-    const text = snapshots.get(path)
-    if (text === undefined) return [`${inFolder(path)}: is gone, so put it back as the base has it`]
-    if (hasBlobId(text, id)) return []
-    return [`${inFolder(path)}: changed, so put it back as the base has it`]
-  })
+  const tagged = hosted.map(({ text }) => snapshotsOf(text))
+  return [
+    ...[...base].flatMap(([path, id]) => {
+      const text = snapshots.get(path)
+      if (text === undefined) {
+        return [`${inFolder(path)}: is gone, so put it back as the base has it`]
+      }
+      if (hasBlobId(text, id)) return []
+      return [`${inFolder(path)}: changed, so put it back as the base has it`]
+    }),
+    ...[...snapshots]
+      .filter(([path, text]) => !base.has(path) && !tagged.some(files => files.get(path) === text))
+      .map(([path]) => `${inFolder(path)}: no release tag here has it like this, so take it out`),
+  ]
 }
 
 // Whether id is the one git gives a file with this text, so a whole folder is compared from one
@@ -298,7 +301,9 @@ export function releasedBreaches(
       cut(entry).flatMap(line => {
         if (seen.has(breachKey(line))) return []
         seen.add(breachKey(line))
-        return [{ name, line, shipped: `${releases.at(-1)} shipped ${name} ${revision}` }]
+        return [
+          { name, line, shipped: `${releases.at(-1) ?? 'a release'} shipped ${name} ${revision}` },
+        ]
       }),
     )
   }

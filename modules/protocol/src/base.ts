@@ -119,16 +119,21 @@ export function tagCommit(repo: string, tag: string): string | undefined {
   return commitOf(repo, `refs/tags/${tag}`)
 }
 
-// Every tag here, by name.
-export function tags(repo: string): string[] {
-  return git(repo, ['tag', '--list'])
-    .split('\n')
-    .filter(tag => tag !== '')
-}
-
-// Whether the clone is shallow, so it may be missing commits and the tags on them.
-export function isShallow(repo: string): boolean {
-  return git(repo, ['rev-parse', '--is-shallow-repository']).trim() === 'true'
+// The tags here, by name: every one, or only those in this branch's history. A shallow clone can't
+// tell which those are, and halfway through a merge HEAD hasn't got what it brings in, so both
+// count every one. A folder that's no git repo, such as a source archive, has none.
+export function tags(repo: string, every: boolean): string[] {
+  try {
+    const all =
+      every ||
+      mergedFrom(repo) !== undefined ||
+      git(repo, ['rev-parse', '--is-shallow-repository']).trim() === 'true'
+    return git(repo, ['tag', '--list', ...(all ? [] : ['--merged', 'HEAD'])])
+      .split('\n')
+      .filter(tag => tag !== '')
+  } catch {
+    return []
+  }
 }
 
 // Every file in a commit's tree, by path from the repo's root. Throws BaseError starting with

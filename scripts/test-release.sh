@@ -3,22 +3,21 @@
 #
 # Usage: scripts/test-release.sh
 #
-# The cases: signing-identity.sh with fixture outputs of "security find-identity", latest-mac.sh
-# with a fixture ZIP, appcast.sh with fixture notes, check-dist.sh with fixture release files,
-# check-sparkle.sh with fixture apps and with the real Release settings, sparkle-sign.sh with a new
-# test key, sparkle-tools.sh with fixture pins (only the checks before the resolve), bridge-check.sh
-# with ad hoc apps, strip-app.sh with a small test program and its dSYM, add-host.sh with test
-# programs and test apps, sign-app.sh with an ad hoc signature and a copy of Sparkle.framework (also
-# the entitlements of Downloader.xpc and the module host), entitlements.sh, profile-check.sh with a
-# made-up decoded profile and copies of it that each change one thing, verify-app.sh's checks of the
-# entitlements, the profile and the host on ad hoc apps, with a fake security, xcrun and spctl,
-# check-zip.sh with ditto's own ZIPs, ZIPs written entry by entry that try to get out of the app by
-# a name, a link's target (a NUL in it too) or a mode that hides a folder, ZIPs whose central
-# directory hides or bends an entry and ZIPs whose local headers disagree with it, check-unpack.sh
-# on what the real ditto unpacks and on folders with something extra or something it can't see,
-# host-check.sh with fake hosts and its hello against the host protocol's test, start-check.sh with
-# fake apps in a home of their own, and the checks of prepare.sh before it signs (also the symbolic
-# links of the app and the profile).
+# The cases: signing-identity.sh with fixture outputs of "security find-identity", appcast.sh with
+# fixture notes, check-dist.sh with fixture release files, check-sparkle.sh with fixture apps and
+# with the real Release settings, sparkle-sign.sh with a new test key, sparkle-tools.sh with fixture
+# pins (only the checks before the resolve), requirement-check.sh with ad hoc apps, strip-app.sh
+# with a small test program and its dSYM, add-host.sh with test programs and test apps, sign-app.sh
+# with an ad hoc signature and a copy of Sparkle.framework (also the entitlements of Downloader.xpc
+# and the module host), entitlements.sh, profile-check.sh with a made-up decoded profile and copies
+# of it that each change one thing, verify-app.sh's checks of the entitlements, the profile and the
+# host on ad hoc apps, with a fake security, xcrun and spctl, check-zip.sh with ditto's own ZIPs,
+# ZIPs written entry by entry that try to get out of the app by a name, a link's target (a NUL in it
+# too) or a mode that hides a folder, ZIPs whose central directory hides or bends an entry and ZIPs
+# whose local headers disagree with it, check-unpack.sh on what the real ditto unpacks and on
+# folders with something extra or something it can't see, host-check.sh with fake hosts and its
+# hello against the host protocol's test, start-check.sh with fake apps in a home of their own, and
+# the checks of prepare.sh before it signs (also the symbolic links of the app and the profile).
 # The script never builds or starts the Release app, never reads the Keychain or a real profile,
 # never runs the real security and uses no network.
 # sparkle-sign.sh and sign-app.sh need the Sparkle tools and the Sparkle framework in .build/spm.
@@ -45,7 +44,7 @@ trap 'chmod -R u+rwx "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
 TMPDIR=$tmp
 export TMPDIR
 unset GITHUB_ACTIONS RUNNER_TEMP SPARKLE_PRIVATE_KEY SPARKLE_BIN SIGNING_IDENTITY SIGNING_KEYCHAIN \
-    TEAM_ID BRIDGE_APP
+    TEAM_ID
 
 fail() {
     echo "FAIL: $1"
@@ -116,32 +115,6 @@ expect_error "signing identity: two" "holds 2 Developer ID" identity "$fix/ident
 expect_error "signing identity: no team" "must end with the team ID" identity \
     "$fix/identities-no-team.txt"
 
-# --- latest-mac.sh ------------------------------------------------------------------------------
-
-zip="$fix/Bifrost-1.2.3-arm64-mac.zip"
-"$release/latest-mac.sh" 1.2.3 "$zip" 2026-11-18T12:00:00.000Z >"$tmp/latest-mac.yml" ||
-    fail "latest-mac: the fixture failed"
-expect_same "latest-mac: the fixture" "$tmp/latest-mac.yml" "$fix/latest-mac.yml"
-# The SHA-512 and the size of another implementation (Python) must be in the file.
-python3 -I - "$zip" "$tmp/latest-mac.yml" <<'EOF' || fail "latest-mac: the hash or the size"
-import base64, hashlib, sys
-data = open(sys.argv[1], "rb").read()
-lines = open(sys.argv[2]).read().split("\n")
-sha = base64.b64encode(hashlib.sha512(data).digest()).decode()
-assert lines.count(f"    sha512: {sha}") == 1, "files: sha512"
-assert lines.count(f"sha512: {sha}") == 1, "top: sha512"
-assert lines.count(f"    size: {len(data)}") == 1, "size"
-assert "minimumSystemVersion: 25.0.0" in lines, "minimumSystemVersion"
-EOF
-expect_ok "latest-mac: the date of now" "$release/latest-mac.sh" 1.2.3 "$zip"
-printf '%s\n' "$out" | grep -E -q -x "releaseDate: '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}\.000Z'" ||
-    fail "latest-mac: the date of now: $out"
-expect_error "latest-mac: a bad version" "is not a version" "$release/latest-mac.sh" 1.2 "$zip"
-expect_error "latest-mac: no ZIP" "There is no ZIP" "$release/latest-mac.sh" 1.2.3 "$tmp/no.zip"
-cp "$zip" "$tmp/my update.zip" || fail "cannot copy the ZIP"
-expect_error "latest-mac: a space in the name" "The name of the ZIP" "$release/latest-mac.sh" \
-    1.2.3 "$tmp/my update.zip"
-
 # --- appcast.sh ---------------------------------------------------------------------------------
 
 address=https://github.com/example/bifrost/releases/download/v1.2.3/Bifrost-1.2.3-arm64-mac.zip
@@ -196,12 +169,13 @@ expect_error "appcast: a bad date" "RFC 822" appcast 1.2.3 "$address" 1517 "$sig
 
 # --- check-dist.sh ------------------------------------------------------------------------------
 
+zip="$fix/Bifrost-1.2.3-arm64-mac.zip"
 # Makes the release files of version 1.2.3 in the folder $1, from the fixtures.
 make_dist() {
     rm -rf "$1"
     mkdir -p "$1" || fail "cannot make $1"
     printf 'dmg\n' >"$1/Bifrost-arm64.dmg"
-    cp "$zip" "$fix/latest-mac.yml" "$fix/appcast.xml" "$1/" || fail "cannot copy the fixtures"
+    cp "$zip" "$fix/appcast.xml" "$fix/notes.md" "$1/" || fail "cannot copy the fixtures"
 }
 dist="$tmp/dist"
 check_dist() {
@@ -209,19 +183,26 @@ check_dist() {
 }
 make_dist "$dist"
 expect_ok "dist: the files of 1.2.3" check_dist 1.2.3
-expect_error "dist: another version" "exactly one update ZIP, Bifrost-1.2.4-arm64-mac.zip" \
-    check_dist 1.2.4
+expect_error "dist: another version" \
+    "Bifrost-1.2.4-arm64-mac.zip Bifrost-arm64.dmg appcast.xml notes.md, but it" check_dist 1.2.4
 expect_error "dist: a bad version" "is not a version" check_dist 1.2
 expect_error "dist: no folder" "There is no folder" "$release/check-dist.sh" 1.2.3 "$tmp/none"
-cp "$zip" "$dist/Bifrost-1.2.2-arm64-mac.zip" || fail "cannot copy the ZIP"
-expect_error "dist: two ZIPs" "exactly one update ZIP" check_dist 1.2.3
-make_dist "$dist"
-rm "$dist/Bifrost-arm64.dmg"
-expect_error "dist: no DMG" "no Bifrost-arm64.dmg" check_dist 1.2.3
-make_dist "$dist"
-sed 's/^version: 1.2.3$/version: 1.2.4/' "$fix/latest-mac.yml" >"$dist/latest-mac.yml"
-expect_error "dist: latest-mac.yml of another version" 'no line "version: 1.2.3"' check_dist 1.2.3
-make_dist "$dist"
+# A file too many or too few, whichever it is.
+for name in Bifrost-1.2.2-arm64-mac.zip another.yml .hidden; do
+    printf 'text\n' >"$dist/$name"
+    expect_error "dist: $name as well" "must hold exactly the files" check_dist 1.2.3
+    make_dist "$dist"
+done
+for name in Bifrost-arm64.dmg Bifrost-1.2.3-arm64-mac.zip appcast.xml notes.md; do
+    rm "$dist/$name"
+    expect_error "dist: no $name" "must hold exactly the files" check_dist 1.2.3
+    make_dist "$dist"
+done
+for name in Bifrost-arm64.dmg Bifrost-1.2.3-arm64-mac.zip; do
+    : >"$dist/$name"
+    expect_error "dist: an empty $name" "$name in $dist is empty" check_dist 1.2.3
+    make_dist "$dist"
+done
 sed 's|/v1.2.3/|/v1.2.4/|' "$fix/appcast.xml" >"$dist/appcast.xml"
 expect_error "dist: appcast.xml of another tag" "appcast.xml has no" check_dist 1.2.3
 make_dist "$dist"
@@ -332,7 +313,7 @@ pin_file "$tmp/short.resolved" sparkle "$sparkle_url" 2.10.1 abc
 expect_error "sparkle tools: a short revision" "no revision of 40 hex" tools "$tmp/short.resolved"
 [ ! -e "$tmp/tools" ] || fail "sparkle tools: a failed check made $tmp/tools"
 
-# --- bridge-check.sh ----------------------------------------------------------------------------
+# --- requirement-check.sh -----------------------------------------------------------------------
 
 printf 'int main(void) { return 0; }\n' >"$tmp/tiny.c"
 cc -o "$tmp/tiny" "$tmp/tiny.c" || fail "cc cannot build the test program"
@@ -348,57 +329,42 @@ make_zip() {
 adhoc() {
     codesign --force --sign - "$@" >/dev/null 2>&1 || fail "codesign cannot sign the test app"
 }
-bridge=com.example.bridge
-mkdir -p "$tmp/old" "$tmp/good" "$tmp/other-id" "$tmp/other-bundle" "$tmp/unsigned" \
-    "$tmp/broken" || fail "cannot make the folders of the test apps"
-# The old app has a designated requirement on its identifier only, as a stand-in for the
-# requirement of a Developer ID app.
-make_app "$tmp/old/Bifrost.app" "$bridge"
-adhoc --requirements="=designated => identifier \"$bridge\"" "$tmp/old/Bifrost.app"
-# This old app has the implicit requirement of an ad hoc signature: its cdhash. One more file
-# makes its cdhash different from the cdhash of the good app.
-make_app "$tmp/cdhash/Bifrost.app" "$bridge"
-mkdir -p "$tmp/cdhash/Bifrost.app/Contents/Resources" || fail "cannot make a Resources folder"
-printf 'old\n' >"$tmp/cdhash/Bifrost.app/Contents/Resources/old.txt"
-adhoc "$tmp/cdhash/Bifrost.app"
-make_app "$tmp/good/Bifrost.app" "$bridge"
-adhoc "$tmp/good/Bifrost.app"
-make_app "$tmp/other-id/Bifrost.app" "$bridge"
-adhoc --identifier com.example.other "$tmp/other-id/Bifrost.app"
-make_app "$tmp/other-bundle/Bifrost.app" com.example.other
-adhoc "$tmp/other-bundle/Bifrost.app"
-make_app "$tmp/unsigned/Bifrost.app" "$bridge"
+test_id=com.example.bifrost
+# Makes an app that says it has the requirement a Developer ID signature gives one of this bundle
+# ID and team. Arguments: the app, the bundle ID and the team.
+make_required_app() {
+    make_app "$1" "$2"
+    developer_id="certificate 1[field.1.2.840.113635.100.6.2.6] exists"
+    developer_id="$developer_id and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+    adhoc --requirements "=designated => identifier \"$2\" and anchor apple generic and \
+        $developer_id and certificate leaf[subject.OU] = \"$3\"" "$1"
+}
+requirement_check() {
+    "$release/requirement-check.sh" "$@"
+}
+# The SHA-256 of the requirement of com.example.bifrost and ABCDE12345.
+required=5fcdaf9ec03e6be03e3667fd0424267b8acd1378d6bbdca53a77b6dae617e85c
+required_app="$tmp/required/Bifrost.app"
+make_required_app "$required_app" "$test_id" ABCDE12345
+expect_ok "requirement: the same" requirement_check "$required_app" "$required"
+expect_error "requirement: a release's own is the default" "isn't the one the releases" \
+    requirement_check "$required_app"
+make_required_app "$tmp/required-team/Bifrost.app" "$test_id" ABCDE12346
+expect_error "requirement: another team" "isn't the one the releases" requirement_check \
+    "$tmp/required-team/Bifrost.app" "$required"
+make_required_app "$tmp/required-id/Bifrost.app" com.example.other ABCDE12345
+expect_error "requirement: another bundle ID" 'identifier "com.example.other" and anchor' \
+    requirement_check "$tmp/required-id/Bifrost.app" "$required"
+# An ad hoc signature's own requirement is only its cdhash, which codesign shows with "# " first.
+make_app "$tmp/required-adhoc/Bifrost.app" "$test_id"
+adhoc "$tmp/required-adhoc/Bifrost.app"
+expect_error "requirement: an ad hoc app" "It's: cdhash H" requirement_check \
+    "$tmp/required-adhoc/Bifrost.app" "$required"
+make_app "$tmp/unsigned/Bifrost.app" "$test_id"
 codesign --remove-signature "$tmp/unsigned/Bifrost.app/Contents/MacOS/Tiny" ||
     fail "codesign cannot remove the signature of the linker"
-make_app "$tmp/broken/Bifrost.app" "$bridge"
-adhoc "$tmp/broken/Bifrost.app"
-printf 'changed\n' >>"$tmp/broken/Bifrost.app/Contents/Info.plist"
-for name in good other-id other-bundle unsigned broken; do
-    make_zip "$tmp/$name/Bifrost.app" "$tmp/$name.zip"
-done
-bridge_check() {
-    "$release/bridge-check.sh" "$1" "$2"
-}
-expect_ok "bridge: the same identifier" bridge_check "$tmp/old/Bifrost.app" "$tmp/good.zip"
-printf '%s\n' "$out" | grep -q -F "identifier \"$bridge\"" ||
-    fail "bridge: no requirement in the output: $out"
-expect_error "bridge: another identifier" "does not meet" bridge_check "$tmp/old/Bifrost.app" \
-    "$tmp/other-id.zip"
-expect_error "bridge: another bundle ID" "no app with the bundle ID" bridge_check \
-    "$tmp/old/Bifrost.app" "$tmp/other-bundle.zip"
-expect_error "bridge: an unsigned app" "does not meet" bridge_check "$tmp/old/Bifrost.app" \
-    "$tmp/unsigned.zip"
-expect_error "bridge: a changed app" "does not meet" bridge_check "$tmp/old/Bifrost.app" \
-    "$tmp/broken.zip"
-# The requirement of the old app is implicit here, so codesign shows it with "# " before it.
-expect_error "bridge: an old app with a cdhash requirement" "does not meet" bridge_check \
-    "$tmp/cdhash/Bifrost.app" "$tmp/good.zip"
-printf '%s\n' "$out" | grep -q -F 'requirement of the old app: cdhash H"' ||
-    fail "bridge: the implicit requirement: $out"
-expect_error "bridge: an unsigned old app" "old app is not valid" bridge_check \
-    "$tmp/unsigned/Bifrost.app" "$tmp/good.zip"
-expect_error "bridge: no ZIP" "There is no ZIP" bridge_check "$tmp/old/Bifrost.app" \
-    "$tmp/none.zip"
+expect_error "requirement: an unsigned app" "no designated requirement" requirement_check \
+    "$tmp/unsigned/Bifrost.app" "$required"
 
 # --- strip-app.sh -------------------------------------------------------------------------------
 
@@ -456,7 +422,7 @@ mode() {
     stat -f '%Lp' "$1"
 }
 helper=Contents/Helpers/bifrost-module-host
-make_app "$tmp/host-good/Bifrost.app" "$bridge"
+make_app "$tmp/host-good/Bifrost.app" "$test_id"
 expect_ok "add host: an arm64 Mach-O" add_host "$tmp/host-good/Bifrost.app" "$tmp/host"
 expect_same "add host: the same bytes" "$tmp/host-good/Bifrost.app/$helper" "$tmp/host"
 [ "$(mode "$tmp/host-good/Bifrost.app/$helper")" = 755 ] ||
@@ -468,7 +434,7 @@ expect_ok "add host: a second run replaces the host" add_host "$tmp/host-good/Bi
 [ "$(ls -A "$tmp/host-good/Bifrost.app/Contents/Helpers")" = bifrost-module-host ] ||
     fail "add host: Helpers holds $(ls -A "$tmp/host-good/Bifrost.app/Contents/Helpers")"
 
-make_app "$tmp/host-bad/Bifrost.app" "$bridge"
+make_app "$tmp/host-bad/Bifrost.app" "$test_id"
 expect_error "add host: one argument" "usage" add_host "$tmp/host-bad/Bifrost.app"
 expect_error "add host: no app" "is not an app bundle" add_host "$tmp/none/Bifrost.app" "$tmp/host"
 expect_error "add host: a link" "is a symbolic link" add_host "$tmp/host-bad/Bifrost.app" \
@@ -481,7 +447,7 @@ expect_error "add host: no file" "There is no host at" add_host "$tmp/host-bad/B
     "$tmp/none-host"
 [ ! -e "$tmp/host-bad/Bifrost.app/Contents/Helpers" ] ||
     fail "add host: a refused host made Contents/Helpers"
-make_app "$tmp/host-other/Bifrost.app" "$bridge"
+make_app "$tmp/host-other/Bifrost.app" "$test_id"
 mkdir -p "$tmp/host-other/Bifrost.app/Contents/Helpers" || fail "cannot make a Helpers folder"
 printf 'text\n' >"$tmp/host-other/Bifrost.app/Contents/Helpers/notes.txt"
 expect_error "add host: Helpers holds something else" "holds more than the host: notes.txt" \
@@ -489,7 +455,7 @@ expect_error "add host: Helpers holds something else" "holds more than the host:
 [ ! -e "$tmp/host-other/Bifrost.app/$helper" ] || fail "add host: the host went in beside notes.txt"
 # A name made of two lines that each read like the host's is still something else.
 newline_name=$(printf 'bifrost-module-host\nbifrost-module-host')
-make_app "$tmp/host-newline/Bifrost.app" "$bridge"
+make_app "$tmp/host-newline/Bifrost.app" "$test_id"
 mkdir -p "$tmp/host-newline/Bifrost.app/Contents/Helpers" || fail "cannot make a Helpers folder"
 printf 'text\n' >"$tmp/host-newline/Bifrost.app/Contents/Helpers/$newline_name" ||
     fail "cannot write a file with a newline in its name"
@@ -497,7 +463,7 @@ expect_error "add host: a name with a newline" "holds more than the host: bifros
     add_host "$tmp/host-newline/Bifrost.app" "$tmp/host"
 [ ! -e "$tmp/host-newline/Bifrost.app/$helper" ] ||
     fail "add host: the host went in beside a name with a newline"
-make_app "$tmp/host-linked/Bifrost.app" "$bridge"
+make_app "$tmp/host-linked/Bifrost.app" "$test_id"
 mkdir -p "$tmp/host-elsewhere" || fail "cannot make a folder for the linked Helpers"
 ln -s "$tmp/host-elsewhere" "$tmp/host-linked/Bifrost.app/Contents/Helpers" ||
     fail "cannot make the Helpers link"
@@ -510,7 +476,7 @@ expect_error "add host: Helpers is a link" \
 mkdir -p "$tmp/half-bin" || fail "cannot make the folder of the fake cp"
 printf '%s\n' '#!/bin/sh' 'for last; do :; done' 'printf half >"$last"' 'exit 1' \
     >"$tmp/half-bin/cp" && chmod 0755 "$tmp/half-bin/cp" || fail "cannot write the fake cp"
-make_app "$tmp/host-half/Bifrost.app" "$bridge"
+make_app "$tmp/host-half/Bifrost.app" "$test_id"
 expect_error "add host: a copy that fails" "Couldn't copy the host" env PATH="$tmp/half-bin:$PATH" \
     "$release/add-host.sh" "$tmp/host-half/Bifrost.app" "$tmp/host"
 [ -z "$(ls -A "$tmp/host-half/Bifrost.app/Contents/Helpers")" ] ||
@@ -525,9 +491,9 @@ expect_same "add host: the run after a failed copy" "$tmp/host-half/Bifrost.app/
     fail "no Sparkle framework at $sparkle_framework. Resolve the Swift packages first."
 entitlements="$root/App/Bifrost/Bifrost.entitlements"
 # Makes an unsigned app with Sparkle.framework, a second program in Contents/MacOS and the module
-# host in Contents/Helpers. The second argument is the bundle ID, com.example.bridge if left out.
+# host in Contents/Helpers. The second argument is the bundle ID, com.example.bifrost if left out.
 make_sparkle_app() {
-    make_app "$1" "${2:-$bridge}"
+    make_app "$1" "${2:-$test_id}"
     mkdir -p "$1/Contents/Frameworks" || fail "cannot make the Frameworks folder"
     ditto "$sparkle_framework" "$1/Contents/Frameworks/Sparkle.framework" ||
         fail "ditto cannot copy Sparkle.framework"
@@ -556,7 +522,7 @@ for item in "$app" "$app/Contents/MacOS/helper" "$app/Contents/Frameworks/Sparkl
 done
 # The host signs as <bundle id>.module-host with no entitlements, and before the app, whose
 # signature seals the host's.
-codesign --display --verbose=2 "$host" 2>&1 | grep -q -x "Identifier=$bridge.module-host" ||
+codesign --display --verbose=2 "$host" 2>&1 | grep -q -x "Identifier=$test_id.module-host" ||
     fail "sign: the host's identifier: $(codesign --display --verbose=2 "$host" 2>&1)"
 [ -z "$(signed_keys "$host")" ] || fail "sign: the host has entitlements: $(signed_keys "$host")"
 host_line=$(printf '%s\n' "$out" | grep -n -x "sign $helper" | cut -d : -f 1)
@@ -599,7 +565,7 @@ make_sparkle_app "$tmp/unknown/Bifrost.app"
 printf 'text\n' >"$tmp/unknown/Bifrost.app/Contents/Frameworks/notes.txt"
 expect_error "sign: an unknown item in Frameworks" "unknown item: notes.txt" \
     "$release/sign-app.sh" "$tmp/unknown/Bifrost.app" "$entitlements" -
-make_app "$tmp/nosparkle/Bifrost.app" "$bridge"
+make_app "$tmp/nosparkle/Bifrost.app" "$test_id"
 expect_error "sign: no Sparkle" "no Sparkle framework" "$release/sign-app.sh" \
     "$tmp/nosparkle/Bifrost.app" "$entitlements" -
 # The signature keeps the entitlements of Downloader.xpc. Here the build gave it one more.
@@ -1443,8 +1409,8 @@ prepare_with() {
     profile_plist=$2
     shift 2
     set -- SIGNING_IDENTITY="$prep_identity" SIGNING_KEYCHAIN="$tmp/none.keychain-db" \
-        TEAM_ID="$team" SPARKLE_BIN="$tmp/none-bin" BRIDGE_APP="$tmp/none.app" \
-        GITHUB_REPOSITORY=example/bifrost "$release/prepare.sh" "$@"
+        TEAM_ID="$team" SPARKLE_BIN="$tmp/none-bin" GITHUB_REPOSITORY=example/bifrost \
+        "$release/prepare.sh" "$@"
     [ -z "$profile_plist" ] || set -- BIFROST_PROFILE_PLIST="$profile_plist" "$@"
     [ -z "$profile_path" ] || set -- BIFROST_PROFILE_PATH="$profile_path" "$@"
     env "$@"

@@ -6,10 +6,9 @@
 // calls, such as links, still lists what it lets a module ask for, each signal it sends, and each
 // limit a client can read with every value it has had, then each block, prop, choice and icon that
 // came after the first framework's baseline, once there is one, then the host inventory a build
-// made from these specs hands every module, and last the release table: the framework
-// baseline every supported host has and each release with the module host, oldest first, as
-// releases.json records them. The revisions come from the lock the generator writes beside it, so
-// the SDK, the host's inventory and the CLI's diagnostics all read one history.
+// made from these specs hands every module, and last the framework baseline every supported host
+// has. The revisions come from the lock the generator writes beside it, so the SDK, the host's
+// inventory and the CLI's diagnostics all read one history.
 import { header, tsString } from './emit-ts.ts'
 import { comment, lineMost } from './layout.ts'
 import type { Lock, LockEntry } from './lock.ts'
@@ -28,7 +27,7 @@ import {
 } from './model.ts'
 import type { Released, Shipped } from './released.ts'
 import { shippedBy } from './released.ts'
-import type { Releases } from './releases.ts'
+import type { Baselines } from './releases.ts'
 import type { Json, Specs } from './spec.ts'
 
 // The form of the catalogue, which goes up when a reader of an older one would misread it.
@@ -36,12 +35,11 @@ export const catalogueVersion = 1
 
 // The catalogue as JSON, in core.json's order of the capabilities and each spec's order of its
 // calls, with each call's args in the order its client takes them, the inventory as the code
-// line carries it, with each call's arg keys sorted, and the release table as releases.json has
-// it.
+// line carries it, with each call's arg keys sorted, and the framework baseline.
 export function catalogue(
   specs: Specs,
   lock: Lock,
-  releases: Releases,
+  baselines: Baselines,
   released: Released,
 ): { [key: string]: Json } {
   const capabilities: { [name: string]: Json } = {}
@@ -90,7 +88,7 @@ export function catalogue(
     }
   }
   const { schema, capabilities: inventoried } = inventory(specs, lock)
-  const later = Object.fromEntries(laterUI(lock, firstUI(releases.baselines)))
+  const later = Object.fromEntries(laterUI(lock, firstUI(baselines)))
   return {
     generatedBy,
     catalogueVersion,
@@ -98,12 +96,7 @@ export function catalogue(
     calls,
     ...(Object.keys(later).length === 0 ? {} : { later }),
     inventory: { schema, capabilities: inventoried },
-    baselines: releases.baselines,
-    releases: releases.releases.map(({ bifrost, core, capabilities: shipped }) => ({
-      bifrost,
-      core,
-      capabilities: shipped,
-    })),
+    baselines,
   }
 }
 
@@ -135,9 +128,9 @@ function limitHistory(
 export const catalogueText = (
   specs: Specs,
   lock: Lock,
-  releases: Releases,
+  baselines: Baselines,
   released: Released,
-): string => `${JSON.stringify(catalogue(specs, lock, releases, released), null, 2)}\n`
+): string => `${JSON.stringify(catalogue(specs, lock, baselines, released), null, 2)}\n`
 
 // A TypeScript literal of a JSON value at indent, after lead and before tail, on one line when it
 // fits and with each item on a line of its own when it doesn't, as Prettier lays one out.
@@ -168,7 +161,7 @@ function inline(value: Json): string {
 export function tsCatalogue(
   specs: Specs,
   lock: Lock,
-  releases: Releases,
+  baselines: Baselines,
   released: Released,
 ): string {
   const {
@@ -176,9 +169,8 @@ export function tsCatalogue(
     calls,
     later,
     inventory: inventoried,
-    baselines,
-    releases: rows,
-  } = catalogue(specs, lock, releases, released)
+    baselines: supported,
+  } = catalogue(specs, lock, baselines, released)
   const lines = [
     ...header('every spec it lists and wire.lock.json'),
     '',
@@ -187,7 +179,7 @@ export function tsCatalogue(
     '// args with the revision that brought that, and the permission it needs, then each',
     "// capability's title, revision, permissions, signals and limits, one with no calls",
     '// included, the host inventory a build made from these specs hands every module, and the',
-    '// release table.',
+    '// framework baseline.',
     "// catalogue.json beside it holds the same for tools that don't read TypeScript.",
     'export interface CatalogueArg {',
     '  readonly name: string',
@@ -245,14 +237,6 @@ export function tsCatalogue(
     '  }',
     '}',
     '',
-    '// A Bifrost release that bundles the module host, with the revision of the core and of each',
-    '// capability it ships, as its wire.lock.json has them.',
-    'export interface CatalogueRelease {',
-    '  readonly bifrost: string',
-    '  readonly core: number',
-    '  readonly capabilities: { readonly [name: string]: number }',
-    '}',
-    '',
     'export interface Catalogue {',
     `  readonly catalogueVersion: ${catalogueVersion}`,
     '  readonly capabilities: { readonly [name: string]: CatalogueCapability }',
@@ -263,8 +247,6 @@ export function tsCatalogue(
     '  readonly inventory: CatalogueInventory',
     '  // The capability revisions every supported host of each framework has, by framework.',
     '  readonly baselines: { readonly [framework: string]: { readonly [name: string]: number } }',
-    '  // Each release with the module host, oldest first.',
-    '  readonly releases: readonly CatalogueRelease[]',
     '}',
     '',
     ...literal(
@@ -274,8 +256,7 @@ export function tsCatalogue(
         calls,
         ...(later === undefined ? {} : { later }),
         inventory: inventoried,
-        baselines,
-        releases: rows,
+        baselines: supported,
       },
       '',
       'export const catalogue = ',

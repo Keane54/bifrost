@@ -252,25 +252,9 @@ the module is just as you left it. `docs/behaviour/stores.md` has the rules.
 
 ### Releases with the module host
 
-Each Bifrost release that bundles the module host gets a row in `modules/protocol/releases.json`
-once it's out, with the revision of the core and of each capability it ships, read from that
-release's `wire.lock.json` by `node modules/protocol/generate.ts --record-release <tag>`, so nobody
-types one. Releases up to v1.7.0 came before the lock, when modules only ran in Bifrost Dev builds,
-so they have no row. The framework 1 baseline is what every supported host has, which is what the
-first release with the module host really ships, so it has to match that release's row and never
-changes after it. The Release workflow won't start a release while any release that bundles the
-host has no row, or while a release after the first of them has no lock to read one from.
-
-<!-- generated:releases -->
-
-| Bifrost | core | storage | notify | bifrost-data | jobs | discuss | slack | links | ui |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Framework 1 baseline | - | 1 | 1 | 2 | 3 | 1 | 4 | 1 | 1 |
-| 2.0.0 | 3 | 1 | 1 | 2 | 3 | 1 | 4 | 1 | 1 |
-| 2.0.1 | 3 | 1 | 1 | 2 | 3 | 1 | 4 | 1 | 1 |
-| 2.1.0 | 3 | 1 | 1 | 2 | 3 | 1 | 4 | 1 | 1 |
-
-<!-- /generated:releases -->
+2.0.0 was the first Bifrost release with the module host, and what it shipped is the framework 1
+baseline, which every supported host has. Each release's tag has the contract it ships in its
+`modules/protocol/wire.lock.json`, and nothing a release shipped can be taken away afterwards.
 
 ## Installing a module
 
@@ -1177,22 +1161,21 @@ does the order of anything a module reads by name or as a set, such as an enum's
 hands it the PR's base commit, or the commit before the push. Every example in a spec runs through
 Heimdall's router as a sample run (`CapabilityExamplesTests`) and through the framework's harness
 (`capability-examples.test.ts`), so both give the same answer, or the same refusal, for the same
-call. Those two agree because the same generator made both sides,
-so three modules built with older SDKs are kept compiled in HeimdallTests' `Fixtures/OldClients` as
-well: a development client built from the v1.7.0 source, the unreleased Slack and links client from
-eb0222a9, and one built with the packages 2.0.0 published.
-`scripts/module-host-check/old-clients.sh`, which `scripts/check.sh` runs, starts each one in the
-real module host with the router answering over the samples and checks what the old client saw, so a
-change that breaks a module built with an older SDK fails there even when the specs and the
-generated code still agree. Each fixture's README says which commit it came from, how it was built
-and the digest a test holds it to, and
-[release.md](../release.md#keep-a-module-from-the-first-release) has the steps to keep one. The same
-script runs `Fixtures/SameBundle` too, a module built from today's client against a test baseline of
-v1.7.0's surface, so Slack sits above it. That one bundle runs on a Bifrost without Slack, where it
-falls back without a Slack call, on one with Slack, where its read reaches the sample service, and
-on one where `slack-read` isn't allowed, where the read comes back `not-allowed`. Its build is
-committed as well, and a modules test fails until it's rebuilt whenever the client or the generator
-changes it.
+call. Those two agree because the same generator made both sides, so three modules built with older
+SDKs are kept compiled in HeimdallTests' `Fixtures/OldClients` as well: a development client built
+from the v1.7.0 source, the unreleased Slack and links client from eb0222a9, and one built with the
+packages 2.0.0 published. `scripts/module-host-check/old-clients.sh`, which `scripts/check.sh` runs,
+starts each one in the real module host with the router answering over the samples and checks what
+the old client saw, so a change that breaks a module built with an older SDK fails there even when
+the specs and the generated code still agree. Each fixture's README says which commit it came from,
+how it was built and the digest a test holds it to, and
+[module-framework.md](../module-framework.md#keep-a-module-from-the-last-release) says when to keep
+another and how. The same script runs `Fixtures/SameBundle` too, a module built from today's client
+against a test baseline of v1.7.0's surface, so Slack sits above it. That one bundle runs on a
+Bifrost without Slack, where it falls back without a Slack call, on one with Slack, where its read
+reaches the sample service, and on one where `slack-read` isn't allowed, where the read comes back
+`not-allowed`. Its build is committed as well, and a modules test fails until it's rebuilt whenever
+the client or the generator changes it.
 
 Each capability has a service of its own in `Services/Capabilities` that does its work:
 `StorageService`, `NotifyService`, `BifrostDataService`, `JobsService`, `DiscussService`,

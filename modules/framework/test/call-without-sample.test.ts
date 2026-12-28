@@ -14,7 +14,7 @@ import { loadSpecs } from '../../protocol/src/check.ts'
 import { readLock } from '../../protocol/src/lock.ts'
 import { outputs } from '../../protocol/src/outputs.ts'
 import { loadReleased } from '../../protocol/src/released.ts'
-import { loadReleases } from '../../protocol/src/releases.ts'
+import { loadBaselines } from '../../protocol/src/releases.ts'
 
 const good = join(import.meta.dirname, '..', '..', 'protocol', 'test', 'fixtures', 'good')
 
@@ -46,8 +46,8 @@ function withoutSample(board: BoardSpec): void {
 // The calls sample-data.json can answer, as the harness and Swift each list them.
 function sampleKeys(root: string): Record<string, string[]> {
   const lock = readLock(readFileSync(join(root, 'wire.lock.json'), 'utf8'))
-  const releases = loadReleases(root)
-  const made = [...outputs(loadSpecs(root), lock, releases, loadReleased(root, releases))]
+  const baselines = loadBaselines(root)
+  const made = [...outputs(loadSpecs(root), lock, baselines, loadReleased(root))]
   const listed = (file: string, list: RegExp) => {
     const text = made.find(([path]) => path.endsWith(`/${file}`))?.[1] ?? ''
     const names = list.exec(text)?.[1]

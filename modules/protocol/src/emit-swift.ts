@@ -130,9 +130,8 @@ export function swiftCapabilities(specs: Specs, lock: Lock): string {
 // HostInventory.current, what this build implements, from the same models as ModuleCall's names
 // and the revisions in the lock: the value catalogue.json holds as its inventory. A capability
 // goes on one line when it fits, and otherwise with its calls and limits each on their own, one to
-// a line when they're still too long. The release
-// table stays out of it, as a build only knows the releases before it, which never have more than
-// it does, so the app never names a release (user decision, 2026-12-17).
+// a line when they're still too long. It names no release, as a build only knows the ones before
+// it, which never have more than it does (user decision, 2026-12-17).
 function inventoryLines(specs: Specs, lock: Lock): string[] {
   const entries = Object.entries(inventory(specs, lock).capabilities).flatMap(
     ([name, { revision, calls, limits }]) => {

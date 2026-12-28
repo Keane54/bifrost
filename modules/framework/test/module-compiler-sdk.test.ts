@@ -86,7 +86,7 @@ function writeManifest(
   writeFileSync(join(root, 'bifrost-module.json'), `${JSON.stringify(manifest, null, 2)}\n`)
 }
 
-// The framework's catalogue with the baseline given in place of the release table's, as a host
+// The framework's catalogue with the baseline given in place of its own, as a host
 // from before a capability had it, which is how a call on the real client can be above the floor.
 function atBaseline(revisions: Readonly<Record<string, number>>): Catalogue {
   return {
@@ -198,8 +198,11 @@ test('theGeneratedCatalogueIsTheCompilersWithNothingCopied', () => {
   // Each capability goes by its spec's title, so a diagnostic says Slack rather than slack.
   const slack = frameworkCatalogue.capabilities.find(each => each.name === 'slack')
   assert.equal(slack?.title, 'Slack')
-  assert.equal(frameworkCatalogue.releases, generated.releases)
-  // A framework the table has no baseline for leaves every capability one a host can lack.
+  // This checkout's package.json has no releases, as only a packed SDK's does.
+  assert.deepEqual(frameworkCatalogue.releases, [])
+  const rows = [{ bifrost: '2.0.0', core: 3, capabilities: { slack: 4 } }]
+  assert.equal(catalogueFrom(generated, '1', rows).releases, rows)
+  // A framework with no baseline leaves every capability one a host can lack.
   const unknown = catalogueFrom(generated, '2').capabilities.map(each => each.baseline)
   assert.deepEqual(new Set(unknown), new Set([0]))
   const deeper = { ...generated, calls: { 'bifrost.a.b.c': generated.calls['bifrost.notify'] } }
@@ -225,7 +228,7 @@ test('everyTypeASpecNamesIsExportedToAuthors', async t => {
   assert.deepEqual(result.diagnostics, [])
 })
 
-// At the release table's baseline every call on the real client is direct, the SDK's own globals
+// At the framework's baseline every call on the real client is direct, the SDK's own globals
 // are its own rather than extra declarations, and nothing else comes back.
 test('atTheBaselineTheRealClientsCallsAreDirectAndItsGlobalsAreAllowed', async t => {
   const root = sdkProject(t, { code: calls.join('\n') })

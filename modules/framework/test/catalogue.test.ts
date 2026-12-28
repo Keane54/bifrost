@@ -6,7 +6,7 @@
 // baseline's calls and no others, and only a call with later options has withOptions. Then it holds
 // the catalogue, its JSON copy and the harness to modules/protocol/wire.lock.json and to each
 // other, so a revision, a call, an arg or when one came can't differ between what the SDK, the
-// tools and the harness read, and the catalogue's release table to releases.json. Vitest runs this
+// tools and the harness read, and the catalogue's baseline to baselines.json. Vitest runs this
 // file as it is: pnpm exec vitest run framework/test/catalogue.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -20,7 +20,6 @@ import type {
   CatalogueCall,
   CatalogueCapability,
   CatalogueInventory,
-  CatalogueRelease,
 } from '../src/client/generated/catalogue.ts'
 import { catalogue } from '../src/client/generated/catalogue.ts'
 import { readSupport } from '../src/client/support.ts'
@@ -217,19 +216,15 @@ test('eachCallAndArgCameWhenTheLockSays', () => {
   assert.equal(checked, lockedCalls.length)
 })
 
-// The catalogue has the release table as modules/protocol/releases.json records it, the framework
-// 1 baseline and each release with the module host, oldest first, and neither holds a capability
-// above the revision this build's catalogue gives it, as the lock is never behind a release.
-test('theCatalogueHasTheReleaseTable', () => {
-  const table = JSON.parse(readFileSync(join(repo, 'modules', 'protocol', 'releases.json'), 'utf8'))
-  assert.deepEqual(catalogue.baselines, table.baselines)
-  assert.deepEqual(catalogue.releases, table.releases)
-  const releases: readonly CatalogueRelease[] = catalogue.releases
-  const shipped = [catalogue.baselines['1'], ...releases.map(release => release.capabilities)]
-  for (const revisions of shipped) {
-    for (const [name, revision] of Object.entries(revisions)) {
-      assert.ok(revision <= (capabilities[name]?.revision ?? 0), name)
-    }
+// The catalogue has the framework's baseline as modules/protocol/baselines.json has it, which holds
+// no capability above the revision this build's catalogue gives it.
+test('theCatalogueHasTheBaseline', () => {
+  const baselines = JSON.parse(
+    readFileSync(join(repo, 'modules', 'protocol', 'baselines.json'), 'utf8'),
+  )
+  assert.deepEqual(catalogue.baselines, baselines)
+  for (const [name, revision] of Object.entries(catalogue.baselines['1'])) {
+    assert.ok(revision <= (capabilities[name]?.revision ?? 0), name)
   }
 })
 

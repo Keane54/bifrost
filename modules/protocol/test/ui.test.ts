@@ -537,12 +537,7 @@ describe('whatTheFrameworkGetsForABlock', () => {
     Source.props.href = { link: true, doc: ['A page.'] }
     spec.blocks.Rule = { doc: ['A line.'], props: {}, required: [], children: 'none' }
   })
-  const made = outputs(
-    specs,
-    locked,
-    { baselines: { 1: { ui: 1 } }, releases: [] },
-    nothingReleased,
-  )
+  const made = outputs(specs, locked, { 1: { ui: 1 } }, nothingReleased)
   const file = (name: string) => made.get(`modules/framework/src/blocks/generated/${name}.ts`) ?? ''
   const holds = (name: string, ...lines: string[]) => {
     const text = file(name)
@@ -623,12 +618,7 @@ describe('whatHeimdallGetsForABlock', () => {
     spec.blocks.Rule = { doc: ['A line.'], props: {}, required: [], children: 'none' }
   })
   const folder = 'Packages/Bifrost/Sources/Heimdall/Model/Capabilities'
-  const made = outputs(
-    specs,
-    locked,
-    { baselines: { 1: { ui: 1 } }, releases: [] },
-    nothingReleased,
-  )
+  const made = outputs(specs, locked, { 1: { ui: 1 } }, nothingReleased)
   const text = made.get(`${folder}/Blocks.generated.swift`) ?? ''
   const rows: [string, string[]][] = [
     ['itsKind', ['    case badge = "Badge"']],
@@ -656,9 +646,9 @@ describe('whatHeimdallGetsForABlock', () => {
 // one by its name alone.
 describe('theSignalsAModuleHears', () => {
   // The baseline has both capabilities at 1, so anything a case adds came after it.
-  const releases = { baselines: { 1: { ui: 1, slack: 1 } }, releases: [] }
+  const baselines = { 1: { ui: 1, slack: 1 } }
   const signalsFile = (specs: Specs, lock: Lock) => {
-    const made = outputs(specs, lock, releases, nothingReleased)
+    const made = outputs(specs, lock, baselines, nothingReleased)
     return made.get('modules/framework/src/client/generated/signals.ts') ?? ''
   }
   const holds = (text: string, ...lines: string[]) =>
@@ -794,7 +784,7 @@ describe('theSignalsAModuleHears', () => {
       spec.signals.update.users = { list: 'string' }
       spec.signalsWithout = { closing: ['Save sooner.'], 'update.users': ['Ask for them.'] }
     })
-    const made = outputs(specs, plan.lock, releases, nothingReleased)
+    const made = outputs(specs, plan.lock, baselines, nothingReleased)
     const { capabilities } = JSON.parse(
       made.get('modules/framework/src/client/generated/catalogue.json') ?? '',
     )
@@ -873,7 +863,7 @@ describe('onlyTodaysFormOfTheLockReads', () => {
 
 test('aSpecWithNoServiceHasOnlyItsBlocksAndTheClient', () => {
   const specs = specsWith()
-  const made = outputs(specs, locked, { baselines: {}, releases: [] }, nothingReleased)
+  const made = outputs(specs, locked, {}, nothingReleased)
   const named = [...made.keys()].filter(path =>
     /\/ui\.ts$|\/U[Ii]\.|\/Blocks\.|\/blocks\//.test(path),
   )

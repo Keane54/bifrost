@@ -26,7 +26,6 @@ import { lockText, readLock } from '../../protocol/src/lock.ts'
 import type { Baseline } from '../../protocol/src/model.ts'
 import { planLock } from '../../protocol/src/plan.ts'
 import { loadReleased, snapshotsOf } from '../../protocol/src/released.ts'
-import { releasesText } from '../../protocol/src/releases.ts'
 import { bundleFixture } from '../src/build/module-build.ts'
 import { checkSyntax } from '../src/build/syntax.ts'
 import { parser } from '../src/build/vite.ts'
@@ -98,8 +97,8 @@ test('theFixturesClientDiffersOnlyInItsBaseline', () => {
 })
 
 // The protocol folder as it would be on a branch that raises slackHistory once this tree has been
-// released: today's lock recorded as a release's, with its row and what it shipped, and the lock
-// planned on from there with the limit 50 higher.
+// released: a snapshot of each contract today's lock has, and the lock planned on from there with
+// the limit 50 higher.
 function afterARelease(): { root: string; shipped: number } {
   const root = mkdtempSync(join(tmpdir(), 'bifrost-after-a-release-'))
   onTestFinished(() => rmSync(root, { recursive: true, force: true }))
@@ -115,11 +114,7 @@ function afterARelease(): { root: string; shipped: number } {
   const capabilities = Object.fromEntries(
     Object.entries(lock.capabilities).map(([name, { revision }]) => [name, revision]),
   )
-  const table = {
-    baselines: { 1: capabilities },
-    releases: [{ bifrost: '2.0.0', core: lock.core.revision, capabilities }],
-  }
-  writeFileSync(join(root, 'releases.json'), releasesText(table))
+  writeFileSync(join(root, 'baselines.json'), JSON.stringify({ 1: capabilities }))
 
   const file = join(root, 'capabilities', 'slack.json')
   const spec = readFileSync(file, 'utf8')
@@ -129,7 +124,7 @@ function afterARelease(): { root: string; shipped: number } {
     file,
     spec.replace(limit, (_, start: string) => `${start}${shipped + 50}`),
   )
-  const plan = planLock(lock, loadSpecs(root), loadReleased(root, table))
+  const plan = planLock(lock, loadSpecs(root), loadReleased(root))
   assert.deepEqual(plan.breaches, [])
   writeFileSync(join(root, 'wire.lock.json'), lockText(plan.lock))
   return { root, shipped }
@@ -138,7 +133,7 @@ function afterARelease(): { root: string; shipped: number } {
 // Once a release is out, the client falls back to the limit that release shipped however high it
 // goes afterwards, so the fixture has to be made from what's been released as well as the specs.
 test.each([
-  { which: "the release table's", baseline: undefined },
+  { which: "the framework's", baseline: undefined },
   { which: "the test's, which has no Slack,", baseline: testBaseline },
 ])('a limit raised after a release keeps what shipped in $which baseline', ({ baseline }) => {
   const { root, shipped } = afterARelease()
@@ -151,7 +146,7 @@ test.each([
   assert.equal(fallback, baseline === undefined ? String(shipped) : undefined)
 })
 
-// Against the release table's baseline, the same build is the framework's own bundle of the
+// Against the framework's baseline, the same build is the framework's own bundle of the
 // module, byte for byte, with nothing but the fixture's declarations, so the fixture is the
 // framework's build with only the generated files changed.
 test('theFixtureIsTheFrameworksOwnBuildApartFromItsBaseline', async () => {
@@ -298,12 +293,12 @@ function typeCheck(baseline?: Baseline): { status: number | null; output: string
   }
 }
 
-// The client and the fixture's module type-check against the generated files for the release
-// table's baseline, which are the committed ones, and against the test baseline's, where every
+// The client and the fixture's module type-check against the generated files for the framework's
+// baseline, which are the committed ones, and against the test baseline's, where every
 // Slack call is optional, so neither side can come to rely on a call the other baseline lacks.
 test('theClientAndTheFixtureTypeCheckAgainstEitherBaseline', () => {
   for (const [label, baseline] of [
-    ['the release table', undefined],
+    ['the framework', undefined],
     ['the test', testBaseline],
   ] as const) {
     const checked = typeCheck(baseline)

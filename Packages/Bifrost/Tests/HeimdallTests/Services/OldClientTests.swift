@@ -57,17 +57,10 @@ struct OldClientFixtureTests {
     }
 
     // The runs of the kept modules go through whatever KeptRelease.all finds, so finding nothing
-    // would pass. The first release with a row in the release table has to have one.
-    @Test func theFirstReleasesModuleIsFound() throws {
-        struct Table: Decodable {
-            struct Row: Decodable { let bifrost: String }
-            let releases: [Row]
-        }
-        let file = try Repo.root().appending(path: "modules/protocol/releases.json")
-        let table = try JSONDecoder().decode(Table.self, from: Data(contentsOf: file))
-        guard let first = table.releases.first else { return }
+    // would pass. 2.0.0 was the first release with the module host.
+    @Test func theFirstReleasesModuleIsFound() {
         let found = KeptRelease.all.map(\.testDescription)
-        #expect(found.contains("v\(first.bifrost)"), "found: \(found)")
+        #expect(found.contains("v2.0.0"), "found: \(found)")
     }
 
     // SDK 1.7.0 wrote no publication record and no requires, so its build reads as a legacy one

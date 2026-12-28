@@ -26,7 +26,7 @@ import { lockText, readLock } from '../src/lock.ts'
 import { OutputError, outputs } from '../src/outputs.ts'
 import { planLock } from '../src/plan.ts'
 import { nothingReleased } from '../src/released.ts'
-import { loadReleases } from '../src/releases.ts'
+import { loadBaselines } from '../src/releases.ts'
 import { run } from '../src/run.ts'
 import type { Spec } from '../src/spec.ts'
 
@@ -35,15 +35,13 @@ const good = join(import.meta.dirname, 'fixtures', 'good')
 const scratch = mkdtempSync(join(tmpdir(), 'bifrost-protocol-docs-'))
 afterAll(() => rmSync(scratch, { recursive: true, force: true }))
 
-const names: TableName[] = ['calls', 'refusals', 'call-caps', 'releases']
-// The tables the specs make, which the release table doesn't touch.
-const specTables: TableName[] = ['calls', 'refusals', 'call-caps']
+const names: TableName[] = ['calls', 'refusals', 'call-caps']
 
 const lockIn = (folder: string): Lock =>
   readLock(readFileSync(join(folder, 'wire.lock.json'), 'utf8'))
-// The fixture's lock, which has notes at 2, and its release table.
+// The fixture's lock, which has notes at 2, and its baseline.
 const goodLock = lockIn(good)
-const goodReleases = loadReleases(good)
+const goodBaselines = loadBaselines(good)
 
 // The tables as modules.md had them by hand before the generator wrote them, apart from
 // not-available-yet's row, which now says a hook reports it too.
@@ -134,7 +132,7 @@ function known(rows: string[], today: string[]): string[] {
 
 test('theTablesMatchTodaysText', () => {
   const specs = loadSpecs(protocol)
-  const tables = docsTables(specs, lockIn(protocol), loadReleases(protocol))
+  const tables = docsTables(specs, lockIn(protocol))
   assert.deepEqual(known(tables.calls, todaysCalls), todaysCalls)
 
   // The rows follow refusalOrder, as CallRefusal does, so not-available-yet comes before
@@ -167,36 +165,13 @@ test('theTablesMatchTodaysText', () => {
     cap('Discuss session ids remembered'),
   ]
   assert.deepEqual(known(tables['call-caps'], caps), caps)
-
-  // The release table has a column for the core and each capability, and the framework 1
-  // baseline first, at what the first release with the module host ships, where a capability that
-  // came later has a dash.
-  const shipped = {
-    storage: 1,
-    notify: 1,
-    'bifrost-data': 2,
-    jobs: 3,
-    discuss: 1,
-    slack: 4,
-    links: 1,
-    ui: 1,
-  }
-  const baseline = new Map<string, number>(Object.entries(shipped))
-  const columns = specs.specs.map(spec => spec.capability)
-  assert.deepEqual(new Set([...columns, ...baseline.keys()]), new Set(columns))
-  const line = (cells: unknown[]) => `| ${cells.join(' | ')} |`
-  assert.deepEqual(tables.releases.slice(0, 3), [
-    line(['Bifrost', 'core', ...columns]),
-    line(['---', '---', ...columns.map(() => '---')]),
-    line(['Framework 1 baseline', '-', ...columns.map(name => baseline.get(name) ?? '-')]),
-  ])
 })
 
 test('aRowAddedAfterRevision1SaysSince', () => {
   // notes is at revision 2 in the fixture's lock, and its note-locked code, its list call and a
   // cap whose limits all came with revision 2 say so, while nothing from revision 1 does. The
   // list call's limit came with the call, so its Args cell doesn't say it again.
-  const tables = docsTables(loadSpecs(good), goodLock, goodReleases)
+  const tables = docsTables(loadSpecs(good), goodLock)
   assert.equal(
     row(tables.refusals, '`note-locked`'),
     "| `note-locked` | This note is locked, so it can't change. (since notes 2) |",
@@ -220,7 +195,7 @@ test('aRowAddedAfterRevision1SaysSince', () => {
   const notes = specs.specs.find(spec => spec.capability === 'notes') as Spec
   notes.calls['notes.write'].args.pinned = { type: 'bool', default: false }
   notes.caps = [['A notes list', '{noteList} notes, and {noteRows} rows in all']]
-  const changed = docsTables(specs, planLock(goodLock, specs, nothingReleased).lock, goodReleases)
+  const changed = docsTables(specs, planLock(goodLock, specs, nothingReleased).lock)
   assert.equal(
     row(changed.calls, '`notes.write`'),
     '| `notes.write` | `notes-read` | `title`, optional `body`, optional `cards`, optional ' +
@@ -234,7 +209,7 @@ test('aRowAddedAfterRevision1SaysSince', () => {
   // A value that ends in brackets takes the since inside them rather than a second pair.
   notes.caps = [['A notes list', '{noteListDefault} notes unless asked ({noteList})']]
   assert.equal(
-    row(docsTables(specs, goodLock, goodReleases)['call-caps'], 'A notes list'),
+    row(docsTables(specs, goodLock)['call-caps'], 'A notes list'),
     '| A notes list | 30 notes unless asked (1 to 50, since notes 2) |',
   )
 })
@@ -279,7 +254,7 @@ test('textOutsideTheMarkersIsLeftAlone', () => {
   assert.equal(readFileSync(path, 'utf8'), before)
 
   assert.ok(run(protocol, root, false).written.includes(docsPath))
-  const tables = docsTables(loadSpecs(good), goodLock, goodReleases)
+  const tables = docsTables(loadSpecs(good), goodLock)
   assert.equal(
     readFileSync(path, 'utf8'),
     doc(name => `\n${tables[name].join('\n')}\n`),
@@ -299,11 +274,8 @@ test('docsKeysDontTouchTheLock', () => {
     for (const refusal of Object.values(spec.refusals)) refusal.table = ['Another', 'text.']
     spec.caps = [[`A ${spec.capability} cap`, '{callBurst} of them']]
   }
-  for (const name of specTables) {
-    assert.notDeepEqual(
-      docsTables(changed, goodLock, goodReleases)[name],
-      docsTables(specs, goodLock, goodReleases)[name],
-    )
+  for (const name of names) {
+    assert.notDeepEqual(docsTables(changed, goodLock)[name], docsTables(specs, goodLock)[name])
   }
   const plan = planLock(goodLock, changed, nothingReleased)
   assert.deepEqual(plan.breaches, [])
@@ -315,7 +287,7 @@ const markers = names.map(name => `${openMarker(name)}\n${closeMarker(name)}`).j
 
 test('aMarkerThatsMissingTwiceBackwardsOrOverlappingIsAnError', () => {
   const specs = loadSpecs(good)
-  assert.ok(outputs(specs, goodLock, goodReleases, nothingReleased, markers).has(docsPath))
+  assert.ok(outputs(specs, goodLock, goodBaselines, nothingReleased, markers).has(docsPath))
   const broken: [TableName, string][] = [
     ['refusals', markers.replace(`${openMarker('refusals')}\n`, '')],
     ['calls', `${markers}\n${openMarker('calls')}\n`],
@@ -333,7 +305,7 @@ test('aMarkerThatsMissingTwiceBackwardsOrOverlappingIsAnError', () => {
       `${docsPath}: needs one line "${openMarker(name)}" and one ` +
       `"${closeMarker(name)}" after it, for the table the generator writes there`
     assert.throws(
-      () => outputs(specs, goodLock, goodReleases, nothingReleased, doc),
+      () => outputs(specs, goodLock, goodBaselines, nothingReleased, doc),
       (error: unknown) => error instanceof OutputError && error.message === message,
     )
   }
@@ -371,7 +343,7 @@ test('aMarkerThatsMissingTwiceBackwardsOrOverlappingIsAnError', () => {
       `${docsPath}:${line}: "${stray}" is between the ${name} table's markers, ` +
       'so filling that table would take it out: give each table its own pair, outside the others'
     assert.throws(
-      () => outputs(specs, goodLock, goodReleases, nothingReleased, doc),
+      () => outputs(specs, goodLock, goodBaselines, nothingReleased, doc),
       (error: unknown) => error instanceof OutputError && error.message === message,
     )
   }
@@ -386,7 +358,7 @@ test('aCharacterOutsideASCIIInATableIsAnError', () => {
   assert.equal(line, 4)
   specs.core.refusals['module-off'].message = 'This module has been turned off\u2026'
   assert.throws(
-    () => outputs(specs, goodLock, goodReleases, nothingReleased, markers),
+    () => outputs(specs, goodLock, goodBaselines, nothingReleased, markers),
     (error: unknown) =>
       error instanceof OutputError &&
       error.message ===

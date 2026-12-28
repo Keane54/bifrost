@@ -27,8 +27,8 @@ import { baselineInventory, camel, clientLimits, models, pascal } from '../src/m
 import { checkOutput, OutputError, outputs } from '../src/outputs.ts'
 import { planLock } from '../src/plan.ts'
 import { nothingReleased } from '../src/released.ts'
-import type { Releases } from '../src/releases.ts'
-import { loadReleases } from '../src/releases.ts'
+import type { Baselines } from '../src/releases.ts'
+import { loadBaselines } from '../src/releases.ts'
 import type { RunOptions } from '../src/run.ts'
 import { run } from '../src/run.ts'
 import type { Json, Spec } from '../src/spec.ts'
@@ -44,17 +44,17 @@ const noDocs: RunOptions = { noDocs: true }
 
 // The fixture's lock, which has notes at 2.
 const goodLock = readLock(readFileSync(join(good, 'wire.lock.json'), 'utf8'))
-// The fixture's release table, with releases 1.8.0 and 1.9.0, the second with notes at 2.
-const goodReleases = loadReleases(good)
-// A table with no rows and an empty baseline, for specs the fixture's table doesn't fit.
-const noReleases: Releases = { baselines: { 1: {} }, releases: [] }
+// The fixture's framework baseline, which has notes at 1.
+const goodBaselines = loadBaselines(good)
+// An empty baseline, for specs the fixture's doesn't fit.
+const noBaselines: Baselines = { 1: {} }
 
-// The fixture's release table freezes framework 1 with notes at 1, before notes.list came at 2,
-// while its lock has notes at 2. The golden copies are made from the table's baseline, so they
-// show notes.list above the baseline, which they couldn't if the client went by the lock.
-const files = outputs(loadSpecs(good), goodLock, goodReleases, nothingReleased)
+// The fixture's baseline has notes at 1, before notes.list came at 2, while its lock has notes at
+// 2. The golden copies are made from the baseline, so they show notes.list above it, which they
+// couldn't if the client went by the lock.
+const files = outputs(loadSpecs(good), goodLock, goodBaselines, nothingReleased)
 // That frozen baseline, notes at 1 and everything else at the lock's revision.
-const fixtureBaseline = goodReleases.baselines['1']
+const fixtureBaseline = goodBaselines['1']
 
 // The good fixture one step on, where slack.history takes cursor from slack 2 and since from slack
 // 3, slack's messages have reactions from slack 2, and board.cards takes limit from board 2
@@ -65,7 +65,7 @@ const fixtureBaseline = goodReleases.baselines['1']
 // frameworks would make them, named later-at2- and later-at3-.
 const later = laterFixture()
 const laterAt = (slack: number) =>
-  outputs(later.specs, later.lock, goodReleases, nothingReleased, undefined, {
+  outputs(later.specs, later.lock, goodBaselines, nothingReleased, undefined, {
     ...fixtureBaseline,
     slack,
   })
@@ -217,7 +217,7 @@ test('aTypeOrEnumWithNoDocSaysWhereItComesFrom', () => {
   slack.types.SlackUser.fields.kind = 'Kind'
   const lock = structuredClone(goodLock)
   lock.capabilities.slack.introduced.fields.SlackUser.kind = 1
-  const text = outputs(specs, lock, goodReleases, nothingReleased).get(
+  const text = outputs(specs, lock, goodBaselines, nothingReleased).get(
     'modules/framework/src/client/generated/slack.ts',
   )
   assert.match(
@@ -237,7 +237,7 @@ test('aManifestsEnumIsForTheBuildAndHeimdall', () => {
   const slack = specs.specs.find(spec => spec.capability === 'slack') as Spec
   slack.enums.Reader = ['quick', 'slow']
   slack.manifestEnums.push('Reader')
-  const made = outputs(specs, goodLock, goodReleases, nothingReleased)
+  const made = outputs(specs, goodLock, goodBaselines, nothingReleased)
   const text = (end: string) => [...made].find(([path]) => path.endsWith(end))?.[1] ?? ''
   const swift = text('/Slack.generated.swift')
   assert.ok(
@@ -483,7 +483,7 @@ test('eachCapabilityGoesByItsSpecsTitleOrItsName', () => {
   assert.match(ts, /\n {4}slack: \{\n {6}title: 'Slack',\n {6}revision: 1,\n/)
   const untitled = loadSpecs(good)
   for (const spec of untitled.specs) delete spec.title
-  const without = outputs(untitled, goodLock, goodReleases, nothingReleased)
+  const without = outputs(untitled, goodLock, goodBaselines, nothingReleased)
   assert.deepEqual([...without.keys()], [...files.keys()])
   const differ = [...files.keys()].filter(path => files.get(path) !== without.get(path))
   assert.deepEqual(differ.sort(), [
@@ -671,10 +671,10 @@ test('theBaselineIsTheInventoryAsTheBaselineHadIt', async () => {
   )
 })
 
-// The generator takes the lock as the baseline while the release table has none, so with it
-// nothing waits for the host and the baseline is the inventory itself.
+// The generator takes the lock as the baseline of a framework that has none, so with it nothing
+// waits for the host and the baseline is the inventory itself.
 test('withTheLockAsTheBaselineNothingWaits', async () => {
-  const noBaseline: Releases = { baselines: {}, releases: [] }
+  const noBaseline: Baselines = {}
   const made = outputs(loadSpecs(good), goodLock, noBaseline, nothingReleased)
   for (const [path, text] of made) assert.deepEqual(guarded(text), [], path)
   const { baseline } = await imported(clientFile(made, 'baseline.ts'))
@@ -855,7 +855,7 @@ test('anOptionTheBaselineHasIsDirectAndStillNamed', () => {
 test('aCallAboveTheBaselineKeepsItsWithOptions', () => {
   const { slack: _slack, ...noSlack } = fixtureBaseline
   const made = clientFile(
-    outputs(later.specs, later.lock, goodReleases, nothingReleased, undefined, noSlack),
+    outputs(later.specs, later.lock, goodBaselines, nothingReleased, undefined, noSlack),
     'slack.ts',
   )
   assert.deepEqual(guarded(made), ['slack.channels', 'slack.history', 'slack.thread', 'slack.user'])
@@ -891,11 +891,11 @@ test('aLaterArgByPositionIsRefused', () => {
       'capabilities/slack.json: slack.history\n' +
       'Move "since" into the options object. Later arguments must support withOptions().',
   }
-  assert.throws(() => outputs(specs, later.lock, goodReleases, nothingReleased), refusal)
-  assert.throws(() => outputs(specs, later.lock, goodReleases, nothingReleased), OutputError)
+  assert.throws(() => outputs(specs, later.lock, goodBaselines, nothingReleased), refusal)
+  assert.throws(() => outputs(specs, later.lock, goodBaselines, nothingReleased), OutputError)
   assert.throws(
     () =>
-      outputs(specs, later.lock, goodReleases, nothingReleased, undefined, {
+      outputs(specs, later.lock, goodBaselines, nothingReleased, undefined, {
         ...fixtureBaseline,
         slack: 3,
       }),
@@ -957,7 +957,7 @@ test('aSpecTypeWithALaterTypesNameClashes', () => {
   slack.types.SlackHistoryOptions = { fields: { reason: 'string' } }
   slack.types.SlackHistoryLater = { fields: { reason: 'string' } }
   const { lock } = planLock(later.lock, specs, nothingReleased)
-  const clashing = clientFile(outputs(specs, lock, goodReleases, nothingReleased), 'slack.ts')
+  const clashing = clientFile(outputs(specs, lock, goodBaselines, nothingReleased), 'slack.ts')
   const errors = typeErrors('slack.ts', clashing)
   for (const type of ['SlackHistoryOptions', 'SlackHistoryLater']) {
     const declared = [
@@ -977,7 +977,7 @@ test('noSpecsListedWritesNothing', () => {
     { core, specs: [] },
     nothingReleased,
   ).lock
-  assert.deepEqual([...outputs({ core, specs: [] }, lock, noReleases, nothingReleased)], [])
+  assert.deepEqual([...outputs({ core, specs: [] }, lock, noBaselines, nothingReleased)], [])
 })
 
 // A spec with no calls, as links.json is, gets no call enum, as Swift won't give an enum with no
@@ -1019,7 +1019,7 @@ test('aSpecWithNoCallsGetsItsProtocolAndSamplesOnly', () => {
   const made = outputs(
     specs,
     planLock({ ...goodLock, capabilities: {} }, specs, nothingReleased).lock,
-    noReleases,
+    noBaselines,
     nothingReleased,
   )
   const swift =

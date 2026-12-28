@@ -71,9 +71,6 @@
             "label": "Bifrost ${nextRelease.version} for Apple silicon (update ZIP)"
           },
           {
-            "path": "dist/latest-mac.yml"
-          },
-          {
             "path": "dist/appcast.xml"
           }
         ],

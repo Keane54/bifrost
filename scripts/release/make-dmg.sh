@@ -5,9 +5,8 @@
 #
 # The workflow names the DMG Bifrost-arm64.dmg, with no version, so the link
 # https://github.com/Keane54/bifrost/releases/latest/download/Bifrost-arm64.dmg (README, Install)
-# always gets the DMG of the latest release. The format is UDBZ (bzip2), as in the Electron
-# release. With an identity and a keychain, the script signs the DMG, so that the notary service
-# can notarise it (notarise.sh).
+# always gets the DMG of the latest release. The format is UDBZ (bzip2). With an identity and a
+# keychain, the script signs the DMG, so that the notary service can notarise it (notarise.sh).
 #
 # Exit 0: the DMG is there. Exit 1: the script prints the reason.
 set -u

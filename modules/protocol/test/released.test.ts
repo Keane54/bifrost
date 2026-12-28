@@ -1,12 +1,19 @@
-// Tests what a release promised: the snapshot of each contract a release shipped, which
-// --record-release takes from the tag's own lock, what a change can't take away from any of them
-// whatever the base says, and what it takes to prove nothing unrecorded shipped what a change takes
-// away. Each case gets a git repo of its own from releases-repo.ts, and its tags are only ever
-// there. Vitest runs this file as it is: pnpm exec vitest run protocol/test/released.test.ts, from
-// modules/.
+// Tests what a release promised: what no change can take away from a contract some release tag has,
+// whatever the base says, and the snapshot of that contract, which goes in with the change that
+// moves the lock past it. A release itself leaves nothing behind but its tag. Each case gets a git
+// repo of its own from releases-repo.ts, and its tags are only ever there. Vitest runs this file as
+// it is: pnpm exec vitest run protocol/test/released.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { describe, test } from 'vitest'
@@ -16,7 +23,7 @@ import type { Lock } from '../src/lock.ts'
 import { readLock } from '../src/lock.ts'
 import { planLock, summaryLines } from '../src/plan.ts'
 import { loadSnapshots, nothingReleased, releasedByTags } from '../src/released.ts'
-import { ReleaseError, releaseCheck } from '../src/releases.ts'
+import { noTags, releasesUpTo } from '../src/releases.ts'
 import type { RunResult } from '../src/run.ts'
 import { run } from '../src/run.ts'
 import type { Spec, Specs } from '../src/spec.ts'
@@ -34,9 +41,8 @@ import {
   scratch,
   shipped,
   shippedRepo,
-  tableOf,
   withBase,
-  writeTable,
+  writeBaseline,
 } from './releases-repo.ts'
 
 // biome-ignore lint/suspicious/noExplicitAny: a case changes it into shapes its type rules out
@@ -84,12 +90,17 @@ function land(
   return result
 }
 
-// Tags the checkout as a release and records it on main.
+// A release: its tag and nothing else. Every check there is still passes, here, in CI and in the
+// Release workflow's next run, with nothing written.
 function release(at: { root: string; protocol: string }, version: string) {
   git(at.root, 'tag', `v${version}`)
-  const result = run(at.protocol, at.root, false, { ...withBase('HEAD'), record: `v${version}` })
-  assert.deepEqual([result.breaches, result.releaseRefusals], [[], []])
-  save(at.root, `record ${version}`)
+  for (const everyTag of [false, true]) {
+    const { breaches, releaseRefusals, stale } = run(at.protocol, at.root, true, {
+      ...withBase('HEAD'),
+      everyTag,
+    })
+    assert.deepEqual([breaches, releaseRefusals, stale], [[], [], []])
+  }
 }
 
 const snapshot = (protocol: string, name: string) => join(protocol, 'released', name)
@@ -148,10 +159,28 @@ const hundredShipped = copies(() => {
   return at
 })
 
-test('aReleaseKeepsTheRevisionItShippedAndNoneBetween', () => {
-  const { protocol } = hundredShipped()
-  assert.equal(slackAt(protocol), 3)
-  assert.deepEqual(readdirSync(snapshot(protocol, 'slack')).sort(), ['1.json', '3.json'])
+// Slack 1 went in with the change that moved past it. Slack 3 is still the lock's own, so it only
+// goes in with the change after it, and slack 2 never does.
+test('aContractIsFiledByTheChangeThatMovesPastIt', () => {
+  const at = hundredShipped()
+  assert.equal(slackAt(at.protocol), 3)
+  assert.deepEqual(readdirSync(snapshot(at.protocol, 'slack')), ['1.json'])
+  const result = land(at, history(120))
+  assert.deepEqual(readdirSync(snapshot(at.protocol, 'slack')).sort(), ['1.json', '3.json'])
+  assert.ok(result.written.includes('modules/protocol/released/slack/3.json'))
+  // Nothing else moved, so nothing else is filed.
+  assert.deepEqual(readdirSync(join(at.protocol, 'released')), ['slack'])
+})
+
+// A file made in one checkout is the one every other makes: without the tags, and with them.
+test('theFilesNeverDependOnTheTags', () => {
+  const at = hundredShipped()
+  land(at, history(120))
+  release(at, '2.0.0')
+  const stale = () => run(at.protocol, at.root, true, withBase('HEAD')).stale
+  assert.deepEqual(stale(), [])
+  for (const tag of git(at.root, 'tag', '--list').split('\n')) git(at.root, 'tag', '-d', tag)
+  assert.deepEqual(stale(), [])
 })
 
 // Once 100 ships it's 100 that counts, named by the release that shipped it.
@@ -422,24 +451,9 @@ describe('eachKindIsHeldToItsRelease', () => {
   })
 })
 
-// v1.8.0 has the lock and no row yet, which is the gap between a tag and its record. Nothing here
-// knows what it shipped, so a change that takes something away waits for the record.
-test('anUnrecordedReleaseStopsANarrowing', () => {
-  const at = repo()
-  git(at.root, 'tag', 'v1.8.0')
-  const result = land(at, without('slack.user'))
-  assert.deepEqual(result.breaches, [])
-  assert.deepEqual(result.releaseRefusals, [
-    'v1.8.0 has the module host and no row in modules/protocol/releases.json, so this change ' +
-      'could go against something it shipped. Run node modules/protocol/generate.ts ' +
-      '--record-release v1.8.0 and merge that first.',
-  ])
-  assert.deepEqual(result.written, [])
-})
-
-// Opening an enum and loosening ui where a build can't see it are refused once they've shipped, so
-// an unrecorded release stops both as it stops a cut, whichever way the generator runs.
-describe('whatOnlyAReleaseRefusesWaitsForItsRecordToo', () => {
+// Opening an enum and loosening ui where a build can't see it are refused once they've shipped,
+// whichever way the generator runs.
+describe('whatOnlyAReleaseRefuses', () => {
   // The fixture's repo with a ui to grow and an enum only an answer gives, committed.
   const uiRepo = copies(() => {
     const at = repo()
@@ -462,8 +476,8 @@ describe('whatOnlyAReleaseRefusesWaitsForItsRecordToo', () => {
       notes.samples.demo['notes.list'][0].mood = 'calm'
       notes.examples[0].answer[0].mood = 'calm'
     })
-    writeTable(at.protocol, tableOf({ ...shipped, notes: 3, ui: 1 }))
-    const made = run(at.protocol, at.root, false, withBase('HEAD'))
+    writeBaseline(at.protocol, { ...shipped, notes: 3, ui: 1 })
+    const made = run(at.protocol, at.root, false, noDocs)
     assert.deepEqual([made.breaches, made.releaseRefusals], [[], []])
     save(at.root, 'a ui')
     return at
@@ -497,34 +511,7 @@ describe('whatOnlyAReleaseRefusesWaitsForItsRecordToo', () => {
     const { later, capabilities } = JSON.parse(readFileSync(join(at.root, file), 'utf8'))
     return [later, capabilities.ui.revision]
   }
-  // Until a release has its row the baseline goes up with ui, as there's nothing for the icon to be
-  // later than, and once it has, nothing in ui is later yet.
-  test('aNewIconTakesTheBaselineWithItWhileNothingIsOut', () => {
-    const at = uiRepo()
-    for (const result of both(at, 'ui', plus)) {
-      assert.deepEqual([result.breaches, result.written], [[], []])
-      assert.deepEqual(result.releaseRefusals, [
-        'releases.json: the framework 1 baseline has ui at 1, but icons.plus came after that, ' +
-          'and no release is out for it to be later than, so set it to 2',
-      ])
-    }
-    writeTable(at.protocol, tableOf({ ...shipped, notes: 3, ui: 2 }))
-    for (const result of both(at, 'ui', () => {})) {
-      assert.deepEqual([result.breaches, result.releaseRefusals], [[], []])
-    }
-    assert.deepEqual(catalogue(at), [undefined, 2])
-  })
-
-  test('aNewIconWaitsForTheRecordOfARelease', () => {
-    const at = uiRepo()
-    git(at.root, 'tag', 'v1.8.0')
-    for (const { releaseRefusals, written } of both(at, 'ui', plus)) {
-      assert.deepEqual([releaseRefusals.length, written], [1, []])
-      assert.match(releaseRefusals[0], /^v1\.8\.0 has the module host and no row/)
-    }
-  })
-
-  test('andIsLaterOnceItHasOne', () => {
+  test('aNewIconIsLaterThanTheRelease', () => {
     const at = uiRepo()
     release(at, '1.8.0')
     for (const result of both(at, 'ui', plus)) {
@@ -533,25 +520,8 @@ describe('whatOnlyAReleaseRefusesWaitsForItsRecordToo', () => {
     assert.deepEqual(catalogue(at), [{ 'icons.plus': 2 }, 2])
   })
 
-  test('anOpenedEnumGoesThroughWhileNothingIsOut', () => {
-    const [[, name, change]] = rows
-    const [made, checked] = both(uiRepo(), name, change)
-    assert.deepEqual([made.breaches, made.releaseRefusals], [[], []])
-    assert.deepEqual([checked.breaches, checked.releaseRefusals, checked.stale], [[], [], []])
-  })
-
   describe.each(rows)('%s', (_kind, name, change, line) => {
-    test('withAnUnrecordedRelease', () => {
-      const at = uiRepo()
-      git(at.root, 'tag', 'v1.8.0')
-      for (const result of both(at, name, change)) {
-        assert.deepEqual([result.breaches, result.written], [[], []])
-        assert.equal(result.releaseRefusals.length, 1)
-        assert.match(result.releaseRefusals[0], /^v1\.8\.0 has the module host and no row/)
-      }
-    })
-
-    test('withARecordedRelease', () => {
+    test('isRefused', () => {
       const at = uiRepo()
       release(at, '1.8.0')
       for (const result of both(at, name, change)) {
@@ -564,23 +534,19 @@ describe('whatOnlyAReleaseRefusesWaitsForItsRecordToo', () => {
   })
 })
 
-test('anUnrecordedReleaseLetsAnAdditionThrough', () => {
-  const at = repo()
-  git(at.root, 'tag', 'v1.8.0')
-  const result = land(at, history(60))
-  assert.deepEqual([result.breaches, result.releaseRefusals], [[], []])
-  assert.equal(slackAt(at.protocol), 2)
-})
-
-test('anUnrecordedReleaseStopsABaselineThatMoves', () => {
-  const at = repo()
-  git(at.root, 'tag', 'v1.8.0')
-  const base = git(at.root, 'rev-parse', 'HEAD')
-  const path = join(at.protocol, 'releases.json')
-  writeFileSync(path, readFileSync(path, 'utf8').replace('"notes": 2', '"notes": 1'))
-  const { releaseRefusals } = run(at.protocol, at.root, true, withBase(base))
-  assert.equal(releaseRefusals.length, 1)
-  assert.match(releaseRefusals[0], /^v1\.8\.0 has the module host and no row/)
+test('theBaselineNeverChanges', () => {
+  const at = shippedRepo()
+  writeBaseline(at.protocol, { ...shipped, notes: 1 })
+  assert.deepEqual(run(at.protocol, at.root, true, withBase('HEAD')).releaseRefusals, [
+    'baselines.json: the baseline never changes, so put it back as the base has it',
+  ])
+  // A base that has it wrong as well is no excuse in CI, which has the first release's tag.
+  save(at.root, 'another baseline')
+  const ci = { ...withBase('HEAD'), everyTag: true }
+  assert.deepEqual(run(at.protocol, at.root, true, ci).releaseRefusals, [
+    "baselines.json: isn't what v1.8.0, the first release with the module host, shipped, so put " +
+      'it back',
+  ])
 })
 
 // A clone with one commit and no tags, as someone in a hurry makes one and as CI's checkout is.
@@ -591,44 +557,85 @@ function shallow(root: string): Repo {
 }
 
 test('aShallowCloneChecksOffline', () => {
-  const at = shallow(shippedRepo().root)
-  assert.equal(git(at.root, 'tag', '--list'), '')
-  const same = run(at.protocol, at.root, true, withBase(at.base))
-  assert.deepEqual([same.breaches, same.releaseRefusals, same.stale], [[], [], []])
-  assert.deepEqual(land(at, history(60)).releaseRefusals, [])
-  // What shipped is in the snapshots, so it's held without a tag in sight.
-  assert.deepEqual(land(at, without('slack.user')).breaches, [
-    'capabilities/slack.json: the call slack.user is gone (1.8.0 shipped slack 1)',
-  ])
-})
-
-test('aShallowCloneCantNarrow', () => {
   const full = shippedRepo()
   land(full, history(100))
   const at = shallow(full.root)
-  const wanted =
-    "The tag v1.8.0 isn't here, so this can't tell whether a later release shipped what the " +
-    'change goes against. Run git fetch --tags origin, then this again.'
-  const result = land(at, history(75))
-  assert.deepEqual([result.breaches, result.releaseRefusals], [[], [wanted]])
+  assert.equal(git(at.root, 'tag', '--list'), '')
+  const same = run(at.protocol, at.root, true, withBase(at.base))
+  assert.deepEqual([same.breaches, same.releaseRefusals, same.stale], [[], [], []])
+  // What the lock has moved past is in the snapshots, so it's held without a tag in sight.
+  assert.deepEqual(land(at, without('slack.user')).breaches, [
+    'capabilities/slack.json: the call slack.user is gone (a release shipped slack 1)',
+  ])
+})
+
+test('aShallowCloneNeedsTheTagsToChangeAContract', () => {
+  const full = shippedRepo()
+  land(full, history(100))
+  const at = shallow(full.root)
+  for (const most of [75, 120]) {
+    const result = land(at, history(most))
+    assert.deepEqual([result.breaches, result.releaseRefusals], [[], [noTags]])
+  }
+  // Taking a whole capability out moves no revision, and needs them all the same.
+  const core = readFileSync(join(at.protocol, 'core.json'), 'utf8')
+  writeFileSync(join(at.protocol, 'core.json'), core.replace(', "board"', ''))
+  rmSync(join(at.protocol, 'capabilities', 'board.json'))
+  assert.deepEqual(run(at.protocol, at.root, true, withBase('HEAD')).releaseRefusals, [noTags])
+  git(at.root, 'checkout', '-q', '--', '.')
   git(at.root, 'fetch', '-q', '--tags', '--depth', '1', 'origin')
   assert.deepEqual(land(at, history(75)).releaseRefusals, [])
+})
 
-  // With no row either, any release tag shows the tags were fetched, and none shows nothing.
-  const bare = shallow(repo().root)
-  assert.deepEqual(land(bare, without('slack.user')).releaseRefusals, [
-    "There's no release tag here, so this can't tell whether a release shipped what the change " +
-      'goes against. Run git fetch --tags origin, then this again.',
-  ])
+// CI's checkout has no tags until it fetches them, so a run there with none never passes for one
+// where nothing shipped.
+test('ciNeedsTheTagsForAnything', () => {
+  const at = shallow(shippedRepo().root)
+  const ci = { ...withBase('HEAD'), everyTag: true }
+  assert.deepEqual(run(at.protocol, at.root, true, ci).releaseRefusals, [noTags])
+})
+
+// No .git at all, as in GitHub's source archive.
+test('aSourceArchiveChecks', () => {
+  const full = shippedRepo()
+  land(full, history(100))
+  const at = ownFolder('archive-')
+  for (const folder of ['modules', 'Packages']) {
+    cpSync(join(full.root, folder), join(at, folder), { recursive: true })
+  }
+  const made = run(join(at, 'modules', 'protocol'), at, true, noDocs)
+  assert.deepEqual([made.breaches, made.releaseRefusals, made.stale], [[], [], []])
+})
+
+// A branch that's behind main isn't held to a release it hasn't got, and CI, which checks the
+// merge, holds it to every one.
+test('aBranchBehindMainIsHeldToItsOwnReleases', () => {
+  const at = shippedRepo()
+  git(at.root, 'branch', 'behind')
+  land(at, spec => {
+    spec.refusals['slack-busy'] = { approved: '2026-12-22', message: 'Slack is busy.' }
+  })
+  release(at, '1.9.0')
+  git(at.root, 'checkout', '-q', 'behind')
+  const local = run(at.protocol, at.root, true, withBase('HEAD'))
+  assert.deepEqual([local.breaches, local.releaseRefusals, local.stale], [[], [], []])
+  const every = run(at.protocol, at.root, true, { ...withBase('HEAD'), everyTag: true })
+  assert.match(every.breaches.join('\n'), /slack-busy.*\(1\.9\.0 shipped slack 2\)/)
 })
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 
-test('aChangedSnapshotIsRefused', () => {
+// The shipped repo with slack 2 on main, so slack 1 is a snapshot.
+const movedOn = copies(() => {
   const at = shippedRepo()
+  land(at, history(100))
+  return { ...at, base: git(at.root, 'rev-parse', 'HEAD') }
+})
+
+test('aChangedSnapshotIsRefused', () => {
+  const at = movedOn()
   const file = snapshot(at.protocol, 'slack/1.json')
   const text = readFileSync(file, 'utf8')
-  const base = git(at.root, 'rev-parse', 'HEAD')
   git(at.root, 'tag', '-d', 'v1.8.0')
   // A limit lowered by hand no longer matches the entry's own fingerprint, so it needs no base.
   const lowered = JSON.parse(text)
@@ -636,145 +643,199 @@ test('aChangedSnapshotIsRefused', () => {
   writeFileSync(file, `${JSON.stringify(lowered, null, 2)}\n`)
   assert.deepEqual(run(at.protocol, at.root, true, noDocs).releaseRefusals, [
     "released/slack/1.json: its sha256 isn't what its surface and policy give, so put it back as " +
-      '--record-release wrote it',
+      'it was',
   ])
   // The history isn't in the fingerprint, so there it's the base that shows it.
   const later = JSON.parse(text)
   later.entry.introduced.calls['slack.user'] = 1
   later.generatedBy = 'someone'
   writeFileSync(file, `${JSON.stringify(later, null, 2)}\n`)
-  assert.deepEqual(run(at.protocol, at.root, true, withBase(base)).releaseRefusals, [
+  assert.deepEqual(run(at.protocol, at.root, true, withBase(at.base)).releaseRefusals, [
     'released/slack/1.json: changed, so put it back as the base has it',
   ])
 })
 
+// With the tag here the generator would only write it again, and CI says it's gone either way.
 test('aRemovedSnapshotIsRefused', () => {
-  const at = shippedRepo()
-  const base = git(at.root, 'rev-parse', 'HEAD')
+  const at = movedOn()
   rmSync(snapshot(at.protocol, 'slack/1.json'))
-  assert.deepEqual(run(at.protocol, at.root, true, noDocs).releaseRefusals, [
-    "released/slack/1.json: isn't there, though 1.8.0 shipped slack 1, so put it back, or take " +
-      "out 1.8.0's row and run --record-release v1.8.0",
-  ])
-  // Taking the row with it leaves nothing here to say so but the base.
-  writeFileSync(
-    join(at.protocol, 'releases.json'),
-    git(at.root, 'show', 'v1.8.0:modules/protocol/releases.json'),
-  )
-  rmSync(join(at.protocol, 'released'), { recursive: true })
-  const { releaseRefusals } = run(at.protocol, at.root, true, withBase(base))
-  assert.ok(
-    releaseRefusals.includes(
-      'releases.json: the row for 1.8.0 is gone, so put it back as the base has it',
-    ),
-  )
-  assert.ok(
-    releaseRefusals.includes('released/slack/1.json: is gone, so put it back as the base has it'),
-  )
+  const wanted = ['released/slack/1.json: is gone, so put it back as the base has it']
+  assert.deepEqual(run(at.protocol, at.root, true, withBase(at.base)).releaseRefusals, wanted)
+  git(at.root, 'tag', '-d', 'v1.8.0')
+  assert.deepEqual(run(at.protocol, at.root, true, withBase(at.base)).releaseRefusals, wanted)
 })
 
-test('aSnapshotNoRowNamesIsRefused', () => {
-  const at = shippedRepo()
-  const file = snapshot(at.protocol, 'slack/2.json')
+test('aSnapshotNoTagHasIsRefused', () => {
+  const at = movedOn()
   const extra = JSON.parse(readFileSync(snapshot(at.protocol, 'slack/1.json'), 'utf8'))
-  extra.entry.revision = 2
-  writeFileSync(file, `${JSON.stringify(extra, null, 2)}\n`)
+  extra.entry.revision = 7
+  writeFileSync(snapshot(at.protocol, 'slack/7.json'), `${JSON.stringify(extra, null, 2)}\n`)
   writeFileSync(snapshot(at.protocol, 'notes.txt'), 'by hand\n')
-  assert.deepEqual(run(at.protocol, at.root, true, noDocs).releaseRefusals, [
+  assert.deepEqual(run(at.protocol, at.root, true, withBase(at.base)).releaseRefusals, [
     "released/notes.txt: isn't a snapshot, which is released/<name>/<revision>.json, so take " +
       'it out',
-    'released/slack/2.json: no row has slack 2, so take it out',
+    'released/notes.txt: no release tag here has it like this, so take it out',
+    'released/slack/7.json: no release tag here has it like this, so take it out',
   ])
-  // One saved under another name or revision is refused by what's in it.
+  // One saved under another name is refused by what's in it.
   rmSync(snapshot(at.protocol, 'notes.txt'))
-  rmSync(file)
+  rmSync(snapshot(at.protocol, 'slack/7.json'))
   extra.name = 'notes'
   writeFileSync(snapshot(at.protocol, 'slack/1.json'), `${JSON.stringify(extra, null, 2)}\n`)
   assert.deepEqual(run(at.protocol, at.root, true, noDocs).releaseRefusals, [
-    'released/slack/1.json: holds notes 2, not slack 1, so put it back as --record-release ' +
-      'wrote it',
-    "released/slack/1.json: isn't what the lock at v1.8.0 has for slack 1, so take out the file " +
-      "and 1.8.0's row and run --record-release v1.8.0",
+    'released/slack/1.json: holds notes 7, so put it back as it was',
+  ])
+})
+
+// A new one has to be what its tag gives to the letter, and not only the same contract.
+test('aNewSnapshotIsItsTagsToTheLetter', () => {
+  const at = shippedRepo()
+  edit(at.protocol, 'slack', history(100))
+  run(at.protocol, at.root, false, withBase('HEAD'))
+  const file = snapshot(at.protocol, 'slack/1.json')
+  writeFileSync(file, readFileSync(file, 'utf8').replace('generate.ts', 'generate.ts by hand'))
+  assert.deepEqual(run(at.protocol, at.root, true, withBase('HEAD')).releaseRefusals, [
+    'released/slack/1.json: no release tag here has it like this, so take it out',
   ])
 })
 
 // A snapshot that agrees with itself and that the base never had, so only the tag can say it's not
 // what shipped.
 test('aSnapshotThatDoesntMatchItsTagIsRefused', () => {
-  const at = repo()
+  const at = shippedRepo()
   const base = git(at.root, 'rev-parse', 'HEAD')
-  git(at.root, 'tag', 'v1.8.0')
-  run(at.protocol, at.root, false, { ...withBase(base), record: 'v1.8.0' })
+  edit(at.protocol, 'slack', history(100))
+  run(at.protocol, at.root, false, withBase(base))
   const file = snapshot(at.protocol, 'slack/1.json')
   const forged = JSON.parse(readFileSync(file, 'utf8'))
-  edit(at.protocol, 'slack', without('slack.user'))
-  const { slack } = planLock(readCheckout(at.protocol), loadSpecs(at.protocol), nothingReleased)
-    .lock.capabilities
+  const { slack } = readCheckout(at.protocol).capabilities
   forged.entry = { ...slack, revision: 1 }
-  forged.entry.introduced.calls = Object.fromEntries(
-    Object.keys(slack.introduced.calls).map(call => [call, 1]),
-  )
   writeFileSync(file, `${JSON.stringify(forged, null, 2)}\n`)
-  const wanted =
-    "released/slack/1.json: isn't what the lock at v1.8.0 has for slack 1, so take out the file " +
-    "and 1.8.0's row and run --record-release v1.8.0"
-  const { releaseRefusals } = run(at.protocol, at.root, true, withBase(base))
-  assert.ok(releaseRefusals.includes(wanted), releaseRefusals.join('\n'))
-  // A new row or snapshot needs its tag, so leaving the tag out doesn't help.
+  assert.deepEqual(run(at.protocol, at.root, true, withBase(base)).releaseRefusals, [
+    "released/slack/1.json: isn't what v1.8.0 has under that revision, so look into which one " +
+      'shipped',
+    'released/slack/1.json: no release tag here has it like this, so take it out',
+  ])
+  // Leaving the tag out doesn't help.
   git(at.root, 'tag', '-d', 'v1.8.0')
   assert.ok(
     run(at.protocol, at.root, true, withBase(base)).releaseRefusals.includes(
-      'releases.json: 1.8.0 has no tag v1.8.0 here, so fetch the tags or take out its row',
+      'released/slack/1.json: no release tag here has it like this, so take it out',
     ),
   )
 })
 
-// A tag that moved after its record leaves a snapshot of what the first one had. Neither can be
-// trusted over the other here, so the release check stops for someone to look.
-test('aStaleSnapshotIsRefused', () => {
-  const at = shippedRepo()
+// GitHub lets nobody move a release tag. If that's ever switched off, a tag that moves is caught
+// once its contract is a snapshot, and one that moves before that is what the next change is held
+// to.
+test('aTagThatMovedIsRefusedOnceItsContractIsFiled', () => {
+  const at = movedOn()
+  git(at.root, 'checkout', '-q', '-b', 'elsewhere', 'v1.8.0')
   edit(at.protocol, 'slack', history(60))
   const lock = planLock(readCheckout(at.protocol), loadSpecs(at.protocol), nothingReleased).lock
   lock.capabilities.slack.revision = 1
   writeFileSync(join(at.protocol, 'wire.lock.json'), `${JSON.stringify(lock, null, 2)}\n`)
   commit(at.root, 'another slack 1')
   git(at.root, 'tag', '-f', 'v1.8.0')
-  git(at.root, 'reset', '-q', '--hard', 'HEAD~1')
-  const wanted =
-    "released/slack/1.json: isn't what the lock at v1.8.0 has for slack 1, so take out the file " +
-    "and 1.8.0's row and run --record-release v1.8.0"
-  assert.ok(releaseCheck(at.protocol, at.root).refused.includes(wanted))
-  assert.ok(run(at.protocol, at.root, true, withBase('HEAD')).releaseRefusals.includes(wanted))
+  git(at.root, 'checkout', '-q', 'main')
+  const { releaseRefusals } = run(at.protocol, at.root, true, {
+    ...withBase('HEAD'),
+    everyTag: true,
+  })
+  assert.deepEqual(releaseRefusals, [
+    "released/slack/1.json: isn't what v1.8.0 has under that revision, so look into which one " +
+      'shipped',
+  ])
 })
 
-test('recordingTwiceChangesNothing', () => {
+// After the first release with a lock, a later tag that can't say what it shipped is refused rather
+// than taken for one from before the module host.
+describe('aLaterTagThatCantSayWhatItShippedIsRefused', () => {
+  // The commit of a branch that changes the shipped repo, which main never gets.
+  const elsewhere = (root: string, change: () => void) => {
+    git(root, 'checkout', '-q', '-b', 'elsewhere')
+    change()
+    const made = commit(root, 'elsewhere')
+    git(root, 'checkout', '-q', 'main')
+    return made
+  }
+  const needsOne = (has: string) =>
+    `v1.9.0 needs one protocol folder with a wire.lock.json and has ${has}. Look into what it ` +
+    'shipped first.'
+  const rows: [string, (root: string) => string, string][] = [
+    ['fromBeforeTheHost', () => 'v1.7.0', needsOne('none')],
+    [
+      'aLockOutsideAnyProtocolFolder',
+      root =>
+        elsewhere(root, () => {
+          mkdirSync(join(root, 'stray'))
+          git(root, 'mv', 'modules/protocol/wire.lock.json', 'stray')
+        }),
+      needsOne('none'),
+    ],
+    [
+      'twoProtocolFolders',
+      root =>
+        elsewhere(root, () => {
+          mkdirSync(join(root, 'one'))
+          git(root, 'mv', 'modules/protocol', 'one')
+          cpSync(join(root, 'one'), join(root, 'two'), { recursive: true })
+        }),
+      needsOne('more than one: one/protocol, two/protocol'),
+    ],
+    [
+      'noCommit',
+      root => git(root, 'rev-parse', 'HEAD^{tree}'),
+      "v1.9.0 isn't a commit git can read here, so fetch the tags again.",
+    ],
+  ]
+  test.each(rows)('%s', (_kind, tagged, line) => {
+    const at = shippedRepo()
+    git(at.root, 'tag', 'v1.9.0', tagged(at.root))
+    const every = { ...withBase('HEAD'), everyTag: true }
+    assert.deepEqual(run(at.protocol, at.root, true, every).releaseRefusals, [line])
+  })
+})
+
+// After the protocol folder moves, a tag from before that has its lock where the folder was then.
+// The folder carries a fixture with a lock of its own, as the real one does, and that isn't taken
+// for a second protocol.
+test('aMovedProtocolFolderIsStillHeldToEveryTag', () => {
+  const at = repo()
+  cpSync(good, join(at.protocol, 'test', 'fixtures', 'good'), { recursive: true })
+  save(at.root, 'the fixture')
+  git(at.root, 'tag', 'v1.8.0')
+  mkdirSync(join(at.root, 'tools'))
+  git(at.root, 'mv', 'modules/protocol', 'tools')
+  save(at.root, 'move the protocol')
+  const protocol = join(at.root, 'tools', 'protocol')
+  assert.deepEqual(land({ root: at.root, protocol }, history(100)).releaseRefusals, [])
+  assert.deepEqual(readdirSync(snapshot(protocol, 'slack')), ['1.json'])
+  assert.deepEqual(land({ root: at.root, protocol }, history(40)).breaches.length, 2)
+})
+
+// What a packed SDK names: every release and the one it's packed for, which has no tag yet.
+test('aPackedSDKKnowsItsOwnRelease', () => {
   const at = shippedRepo()
-  const files = () =>
-    readdirSync(join(at.protocol, 'released'), { recursive: true, encoding: 'utf8' })
-      .filter(name => name.endsWith('.json'))
-      .sort()
-      .map(name => [name, sha256(readFileSync(snapshot(at.protocol, name), 'utf8'))])
-  const before = files()
-  assert.deepEqual(
-    before.map(([name]) => name),
-    ['board/1.json', 'core/1.json', 'notes/2.json', 'slack/1.json', 'storage/1.json'],
-  )
+  land(at, history(100))
+  const { core, capabilities } = readCheckout(at.protocol)
+  const now = {
+    core: core.revision,
+    capabilities: Object.fromEntries(
+      Object.entries(capabilities).map(([name, { revision }]) => [name, revision]),
+    ),
+  }
+  const first = { bifrost: '1.8.0', core: 1, capabilities: { ...now.capabilities, slack: 1 } }
+  const wanted = [first, { bifrost: '1.9.0', ...now }]
+  assert.deepEqual(releasesUpTo(at.protocol, at.root, '1.9.0'), wanted)
+  // A run that's tried again after its tag went up, or after the next release, says the same.
+  for (const tag of ['v1.9.0', 'v1.10.0']) git(at.root, 'tag', tag)
+  assert.deepEqual(releasesUpTo(at.protocol, at.root, '1.9.0'), wanted)
+  // With no tags it says so, rather than packing an SDK that names one release.
   assert.throws(
-    () => run(at.protocol, at.root, false, { ...withBase('HEAD'), record: 'v1.8.0' }),
-    (error: unknown) => error instanceof ReleaseError && /already has 1\.8\.0/.test(error.message),
+    () => releasesUpTo(at.protocol, ownFolder('no-repo-'), '1.9.0'),
+    (error: unknown) => (error as Error).message === noTags,
   )
-  // Another release that ships the same contracts adds its row and no file.
-  release(at, '1.8.1')
-  assert.deepEqual(files(), before)
-  // And taking a record out and doing it again gives the same bytes.
-  rmSync(join(at.protocol, 'released'), { recursive: true })
-  const { baselines } = JSON.parse(readFileSync(join(at.protocol, 'releases.json'), 'utf8'))
-  writeFileSync(
-    join(at.protocol, 'releases.json'),
-    `${JSON.stringify({ ...tableOf(baselines[1]) }, null, 2)}\n`,
-  )
-  run(at.protocol, at.root, false, { ...noDocs, record: 'v1.8.0' })
-  assert.deepEqual(files(), before)
 })
 
 // Two releases that each call something else slack 2, as one cut from an old branch could.
@@ -785,16 +846,14 @@ test('oneRevisionCantMeanTwoThings', () => {
   git(at.root, 'tag', 'v1.8.1')
   git(at.root, 'checkout', '-q', 'main')
   land(at, history(80))
-  release(at, '1.9.0')
-  const lines = [
-    '--record-release: v1.8.1 has another slack 2 than released/slack/2.json, which 1.9.0 ' +
-      'shipped, so one revision would mean two things. Look into it before recording either.',
-  ]
-  assert.throws(
-    () => run(at.protocol, at.root, false, { ...withBase('HEAD'), record: 'v1.8.1' }),
-    (error: unknown) => error instanceof ReleaseError && error.message === lines[0],
+  git(at.root, 'tag', 'v1.9.0')
+  const every = { ...withBase('HEAD'), everyTag: true }
+  assert.ok(
+    run(at.protocol, at.root, true, every).releaseRefusals.includes(
+      'v1.9.0 has another slack 2 than v1.8.1, so one revision would mean two things. Look into ' +
+        'it first.',
+    ),
   )
-  assert.ok(!existsSync(snapshot(at.protocol, 'slack/3.json')))
 })
 
 // Main's own slack 2 was never released, and a release from a branch shipped another one. Main's
@@ -811,45 +870,39 @@ test('aRevisionAReleaseTookIsNeverUsedForAnythingElse', () => {
     spec.refusals['slack-busy'] = { approved: '2026-12-22', message: 'Slack is busy.' }
   })
   assert.equal(slackAt(at.protocol), 2)
-  const record = run(at.protocol, at.root, false, { ...withBase('HEAD'), record: 'v1.8.1' })
-  assert.deepEqual([record.breaches, record.releaseRefusals], [[], []])
+  const every = { ...withBase('HEAD'), everyTag: true }
+  const next = run(at.protocol, at.root, false, every)
+  assert.deepEqual([next.breaches, next.releaseRefusals], [[], []])
   const { revision, introduced } = readCheckout(at.protocol).capabilities.slack
   assert.deepEqual([revision, introduced.refusals['slack-busy']], [3, 3])
 })
 
-test('theFirstReleaseHasNothingBehindIt', () => {
-  const at = repo()
-  assert.equal(git(at.root, 'tag', '--list'), 'v1.7.0')
-  const result = land(at, without('slack.user'))
-  assert.deepEqual([result.breaches, result.releaseRefusals], [[], []])
-  assert.deepEqual(reviewOf(result, 'slack'), ['unreleased: the call slack.user is gone'])
-  assert.ok(!existsSync(join(at.protocol, 'released')))
-})
-
-test('aHostedTagWithNoRowsIsAMissingRecord', () => {
-  const at = repo()
-  git(at.root, 'tag', 'v1.8.0')
-  // Everything that only adds goes on, and the release check says what's missing.
-  assert.deepEqual(run(at.protocol, at.root, true, withBase('HEAD')).releaseRefusals, [])
-  assert.match(releaseCheck(at.protocol, at.root).refused.join('\n'), /^v1\.8\.0 has no row/)
-  assert.equal(land(at, without('slack.user')).releaseRefusals.length, 1)
+// Main is still at slack 1 when a release from a branch ships a slack 2, so its next change is 3.
+test('aChangeSkipsARevisionAReleaseTook', () => {
+  const at = shippedRepo()
+  git(at.root, 'checkout', '-q', '-b', 'patch')
+  land(at, history(60))
+  git(at.root, 'tag', 'v1.8.1')
+  git(at.root, 'checkout', '-q', 'main')
+  edit(at.protocol, 'slack', history(80))
+  const next = run(at.protocol, at.root, false, { ...withBase('HEAD'), everyTag: true })
+  assert.deepEqual([next.breaches, next.releaseRefusals], [[], []])
+  assert.equal(slackAt(at.protocol), 3)
+  assert.deepEqual(readdirSync(snapshot(at.protocol, 'slack')).sort(), ['1.json', '2.json'])
 })
 
 // Whatever got past everything else, a release can't start from a checkout that takes away what a
-// tag shipped, with or without that tag's snapshots.
-test('theReleaseCheckHoldsTheCheckoutToEveryTag', () => {
-  const at = repo()
-  git(at.root, 'tag', 'v1.8.0')
+// tag shipped, even one that wrote its lock by hand and compares with itself.
+test('theReleaseHoldsTheCheckoutToEveryTag', () => {
+  const at = shippedRepo()
   edit(at.protocol, 'slack', without('slack.user'))
   const { lock } = planLock(readCheckout(at.protocol), loadSpecs(at.protocol), nothingReleased)
   writeFileSync(join(at.protocol, 'wire.lock.json'), `${JSON.stringify(lock, null, 2)}\n`)
-  const { refused } = releaseCheck(at.protocol, at.root)
-  assert.ok(
-    refused.includes(
-      'capabilities/slack.json: the call slack.user is gone (1.8.0 shipped slack 1)',
-    ),
-    refused.join('\n'),
-  )
+  save(at.root, 'took it away')
+  const every = { ...withBase('HEAD'), everyTag: true }
+  assert.deepEqual(run(at.protocol, at.root, true, every).breaches, [
+    'capabilities/slack.json: the call slack.user is gone (1.8.0 shipped slack 1)',
+  ])
 })
 
 // The tag's tree has a generator that would leave a file behind, and nothing in it ever runs.
@@ -865,7 +918,6 @@ test('aHistoricalLockIsOnlyEverParsed', () => {
   }
   commit(at.root, 'a generator that leaves a file')
   release(at, '1.8.0')
-  assert.deepEqual(releaseCheck(at.protocol, at.root).refused, [])
   assert.ok(!existsSync(trap))
 })
 
@@ -895,12 +947,11 @@ test('theSDKsLimitsComeFromWhatShipped', () => {
 })
 
 test('aSnapshotThatDoesntReadIsRefusedByName', () => {
-  const at = shippedRepo()
-  writeFileSync(snapshot(at.protocol, 'core/1.json'), '{')
+  const at = movedOn()
+  writeFileSync(snapshot(at.protocol, 'slack/1.json'), '{')
   assert.throws(
     () => run(at.protocol, at.root, true, noDocs),
     (error: unknown) =>
-      error instanceof SpecError && error.message.startsWith("released/core/1.json: isn't JSON"),
+      error instanceof SpecError && error.message.startsWith("released/slack/1.json: isn't JSON"),
   )
-  assert.ok(dirname(snapshot(at.protocol, 'core/1.json')).endsWith('released/core'))
 })

@@ -6,12 +6,15 @@
 // npm-pack gave for it. The steps that matter run here too: the profile step with a fake security,
 // check-app's keychain step with fake apps, the last look at a release's tag and files with a fake
 // git and curl, the question about SDK Compatibility with a fake gh, the one that writes each
-// package's version and repository with the real npm, the checksums with the real sha256sum, and
-// the publish and version checks with a fake npm, so nothing reaches GitHub or the registry.
+// package's version, repository and releases with the real npm, the checksums with the real
+// sha256sum, and the publish and version checks with a fake npm, so nothing reaches GitHub or the
+// registry.
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -22,6 +25,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import type { TestContext } from 'vitest'
 import { test } from 'vitest'
@@ -144,6 +148,7 @@ test('theCheckAppJobHoldsNoSecretAndThePublishWaitsForIt', () => {
   assert.deepEqual((step(checkApp, 'signature').run ?? '').split('\n'), [
     'codesign --verify --deep --strict --verbose=2 "$APP"',
     'xcrun stapler validate "$APP"',
+    'scripts/release/requirement-check.sh "$APP"',
   ])
   assert.equal(
     step(checkApp, 'host').run,
@@ -298,11 +303,11 @@ function runTagStep(t: TestContext, github: { tag: boolean; missing?: Record<str
 
 // The tag goes up before the files do, so after a failed upload a re-run finds it, does nothing and
 // says all is well while the release is still a draft. So the job only passes once anybody can
-// download each of the four files, and otherwise says how to get out of it.
+// download each of the three files, and otherwise says how to get out of it.
 test('aReleaseWhoseFilesCantBeDownloadedFails', t => {
   const at = (name: string) => `https://github.com/owner/repo/releases/download/v1.4.0/${name}`
   const zip = 'Bifrost-1.4.0-arm64-mac.zip'
-  const files = ['Bifrost-arm64.dmg', zip, 'latest-mac.yml', 'appcast.xml'].map(at)
+  const files = ['Bifrost-arm64.dmg', zip, 'appcast.xml'].map(at)
   const out = runTagStep(t, { tag: true })
   assert.deepEqual([out.status, out.calls], [0, files])
 
@@ -320,8 +325,8 @@ test('aReleaseWhoseFilesCantBeDownloadedFails', t => {
     assert.equal(
       draft.stdout.split('\n').at(-2),
       `::error::The tag v1.4.0 is on GitHub, but ${name} can't be downloaded. Look at the ` +
-        'releases page. If v1.4.0 is still a draft, delete the draft and the tag, then use ' +
-        'Re-run failed jobs (docs/release.md, "When a release stops halfway").',
+        'releases page. If v1.4.0 is still a draft, leave the tag and release the next version ' +
+        '(docs/release.md, "When a release stops halfway").',
       name,
     )
   }
@@ -507,6 +512,16 @@ test('theProfileStepIsPinned', () => {
   assert.doesNotMatch(profile.run ?? '', /set -x|cat "\$(profile|plist)"/)
 })
 
+// The check job holds the commit to every release's tag, so its checkout has to have them all.
+test('theCheckJobHasEveryTag', () => {
+  const check = steps(job('check'))
+  assert.ok(check[0]?.with?.includes('fetch-depth: 0'))
+  assert.equal(
+    check.find(each => each.id === 'contracts')?.run,
+    'node modules/protocol/generate.ts --check --base HEAD',
+  )
+})
+
 test('theReleaseJobsKeepTheirRoles', () => {
   const pack = job('npm-pack')
   const packKeys = jobKeys(pack)
@@ -528,6 +543,8 @@ test('theReleaseJobsKeepTheirRoles', () => {
   assert.match(checkout.uses ?? '', /^actions\/checkout@/)
   assert.deepEqual(checkout.with, [
     'ref: ${{ needs.check.outputs.sha }}',
+    '# Every tag, as they say which releases the SDK lists.',
+    'fetch-depth: 0',
     'persist-credentials: false',
   ])
   const node = step(pack, 'node')
@@ -651,6 +668,14 @@ test('thePackJobWritesTheReleasesVersionAndRepository', t => {
     mkdirSync(join(root, 'modules', name), { recursive: true })
     copyFileSync(join(workspace, name, 'package.json'), join(root, 'modules', name, 'package.json'))
   }
+  // A stand-in for the generator, whose own tests cover the list it prints.
+  const releases = [{ bifrost: '1.4.0', core: 1, capabilities: { slack: 1 } }]
+  mkdirSync(join(root, 'modules', 'protocol'))
+  writeFileSync(
+    join(root, 'modules', 'protocol', 'generate.ts'),
+    `if (process.argv.slice(2).join(' ') === '--releases-up-to 1.4.0')
+      console.log(${JSON.stringify(JSON.stringify(releases))})\n`,
+  )
   // The real npm, with a cache and a user config of its own, so its logs and settings stay in
   // the temp folder.
   writeFileSync(join(root, 'npmrc'), '')
@@ -676,6 +701,8 @@ test('thePackJobWritesTheReleasesVersionAndRepository', t => {
       { type: 'git', url: 'git+https://github.com/example-owner/demo-module.git' },
       name,
     )
+    assert.deepEqual(written.bifrostReleases, name === 'framework' ? releases : undefined)
+    delete written.bifrostReleases
     // Nothing else changes.
     assert.deepEqual(
       { ...written, version: '0.0.0', repository: undefined },
@@ -685,6 +712,21 @@ test('thePackJobWritesTheReleasesVersionAndRepository', t => {
       },
     )
   }
+  // And the SDK finds the releases where the step put them.
+  const framework = join(root, 'modules', 'framework')
+  cpSync(join(workspace, 'framework', 'src'), join(framework, 'src'), { recursive: true })
+  const sdk = pathToFileURL(join(framework, 'src', 'build', 'compiler', 'sdk.ts')).href
+  const asked = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '--eval',
+      `const { frameworkCatalogue } = await import(${JSON.stringify(sdk)})
+       console.log(JSON.stringify(frameworkCatalogue.releases))`,
+    ],
+    { cwd: root, encoding: 'utf8' },
+  )
+  assert.deepEqual([asked.stdout, asked.stderr], [`${JSON.stringify(releases)}\n`, ''])
 })
 
 // Runs one of npm-publish's steps with a fake npm, which logs what it's asked and answers

@@ -2,6 +2,9 @@
 // its wire name, with only the args keys Bifrost takes, and rejects with a BifrostCallError when
 // the host or Bifrost turns it down. Bifrost checks every call and every cap again whatever the
 // module sends, so nothing here adds a power or relies on a check of its own.
+//
+// Before you change how a call is made, keep a module from the last release
+// (docs/module-framework.md, "Keep a module from the last release").
 import { cleanText } from '../text.ts'
 import { bifrostDataCalls } from './generated/bifrost-data.ts'
 import type { DiscussCard } from './generated/discuss.ts'

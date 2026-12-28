@@ -5,22 +5,23 @@ Bifrost repo on GitHub together with the files that let installed copies update 
 two npm packages module authors build with. The Release workflow
 (`.github/workflows/release.yml`) builds it on GitHub runners, and a person starts it by hand. This
 page explains when a feature is ready for one, how a release runs, how the npm packages go out, how
-to pull a release back, how the Electron copies that are still out there move to the native app (the
-bridge) and how each release checks that they can, and the one-time set-up behind it all.
+to pull a release back, and the one-time set-up behind it all.
 
 ## What a release publishes
 
-Each release publishes four files:
+Each release publishes three files:
 
 | File | What it's for |
 | --- | --- |
 | `Bifrost-arm64.dmg` | A manual install. The name has no version, so the README link `https://github.com/Keane54/bifrost/releases/latest/download/Bifrost-arm64.dmg` always gets the newest DMG. |
-| `Bifrost-<version>-arm64-mac.zip` | The update archive. Both updaters download this same file: the Electron app's updater and Sparkle in the native app. |
-| `latest-mac.yml` | The update feed that the Electron app reads. |
-| `appcast.xml` | The update feed that the native app reads. |
+| `Bifrost-<version>-arm64-mac.zip` | The update archive, which Sparkle downloads. |
+| `appcast.xml` | The update feed that Sparkle reads. |
 
-An Electron copy looks at whichever release is newest when it next checks, however long ago it last
-ran, so every release has to carry the Electron feed for as long as one might still be out there.
+The app updates itself with Sparkle 2. It reads `appcast.xml` of the newest release (`SUFeedURL`,
+which is `releases/latest/download/appcast.xml`), and before it installs an update it checks the
+ZIP's EdDSA signature against the public key built into the app (`SUPublicEDKey`). Both values come
+from `Config/Release.xcconfig`, and `UpdatePolicy` only turns Sparkle on in the release app when
+both are there.
 
 It also publishes the module framework, `@bifrost-modules/module-framework`, and the scaffold,
 `@bifrost-modules/create-module`, to npm at the app's version, once you've approved the `npm`
@@ -36,8 +37,7 @@ Any other type, and a merge commit, gives no release. A commit counts as breakin
 a `!` (`feat!: ...`) or its message has a `BREAKING CHANGE:` footer. The tags have the form
 `v1.2.3`.
 
-So after 1.7.0, a fix gives 1.7.1, a feature 1.8.0 and a breaking change 2.0.0. The last Electron
-release was v0.9.0, and every version from 1.0.0 on is the native app.
+So after 1.7.0, a fix gives 1.7.1, a feature 1.8.0 and a breaking change 2.0.0.
 
 The app's version (`CFBundleShortVersionString`) and its build number (`CFBundleVersion`) are both
 the semantic-release version, for example 1.0.1. Sparkle decides whether an update is newer by
@@ -109,16 +109,14 @@ publishes to npm runs nothing but GitHub's own actions and npm itself.
 
 1. **Check** runs on a cheap Linux runner. It checks that CI passed for the commit at the top of
    `main` and, for a release with `publish_npm` ticked, that the last SDK Compatibility run on
-   `main` passed too, as npm never takes the same version twice. It checks the module release table
-   has a row for every release that bundles the module host and that the specs keep what every
-   release has shipped
-   (`node modules/protocol/generate.ts --check-release`, which prints the command that adds each
-   missing row, and only warns in a dry run; see "After a release"), and asks semantic-release for
-   the next version in a dry run. The dry run also writes the full release notes, with the
-   introduction if there is one, to `.release-notes.md` (`scripts/release/save-notes.sh`).
-   When no commit since the last release needs a new version, the run stops there and no macOS
-   runner starts. The dry run stays in this job because semantic-release checks that it could push a
-   tag even in a dry run, and the build job's token can only read.
+   `main` passed too, as npm never takes the same version twice. It checks that the module specs
+   keep everything the tags of the earlier releases have (`modules/protocol/README.md`, "What a
+   release promised"), and asks semantic-release for the next version in a dry run. The dry run also
+   writes the full release notes, with the introduction if there is one, to `.release-notes.md`
+   (`scripts/release/save-notes.sh`). When no commit since the last release needs a new version, the
+   run stops there and no macOS runner starts. The dry run stays in this job because
+   semantic-release checks that it could push a tag even in a dry run, and the build job's token can
+   only read.
 2. **Build** runs on an `xcode-27` runner with no environment, no secrets and a read-only token. It
    checks that `main` hasn't moved, builds the Release app with its module host and the version
    from the check job, checks its Sparkle settings, and uploads the unsigned app and its version as
@@ -138,37 +136,40 @@ publishes to npm runs nothing but GitHub's own actions and npm itself.
    that no entry's mode could hide a folder from the next check, as well as that the ZIP holds
    nothing its central directory doesn't list and that each local header agrees with its listing,
    before `ditto` unpacks it. `scripts/release/check-unpack.sh` then checks that nothing but
-   `Bifrost.app` came out and that no link inside it leads out, refusing any folder or link it
-   can't read rather than skipping it, so a trick the first check missed still leaves nothing
-   behind. The release notes come straight from the check job rather than through the artifact,
-   so the build can't change the text in Sparkle's update window. The job fetches Sparkle's tools
-   (see below), downloads the app of the last Electron release for the bridge check, writes out the
-   provisioning profile and the plist inside it, builds a temporary keychain from the Developer ID
-   certificate, and runs `scripts/release/prepare.sh` to sign the app and make the release files.
-   Then it removes the key files and the profile before it deletes the keychain, so a failed delete
-   can't leave them behind, and uploads the files as the `bifrost-files` artifact, which stays on
-   the run for seven days in both modes.
-4. **Check-app** runs in both modes on a `macos-26` runner, with no environment, no secrets
-   and a read-only token, and the publish job waits for it. It checks out the commit the check job
-   read, only for the repo's scripts, downloads `bifrost-files`, runs `check-zip.sh` on the update
-   ZIP, unpacks it and runs `check-unpack.sh`, and checks the signature and the stapled ticket. Then
-   it starts the signed app's pieces: `scripts/release/host-check.sh` runs the bundled module host,
-   which has to turn its sandbox on, pass its self-test and say hello, and the app itself runs with
-   just `--check-keychain`, which writes, reads and deletes an item of its own in the data
-   protection keychain and prints PASS, FAIL or SKIP. macOS won't start an app whose profile doesn't
-   allow its entitlements, so this catches a wrong profile too. A runner's keychain can refuse the
-   app's group or want a person, which is a SKIP in the job summary rather than a failure, and the
-   hands-on covers that on a real Mac. The host's hello comes before its JavaScript engine starts,
-   so JavaScriptCore under a release signature stays with the signed run of Heimdall Verification.
-   Last, `scripts/release/start-check.sh` starts the whole app and fails when it's gone within 20
-   seconds or left a crash report, as a copy that crashes at its start can't update itself out of
-   it.
+   `Bifrost.app` came out and that no link inside it leads out, refusing any folder or link it can't
+   read rather than skipping it, so a trick the first check missed still leaves nothing behind. The
+   release notes come straight from the check job rather than through the artifact, so the build
+   can't change the text in Sparkle's update window. The job fetches Sparkle's tools (see below),
+   writes out the provisioning profile and the plist inside it, builds a temporary keychain from the
+   Developer ID certificate, and runs `scripts/release/prepare.sh` to sign the app and make the
+   release files. Then it removes the key files and the profile before it deletes the keychain, so a
+   failed delete can't leave them behind, and uploads the files as the `bifrost-files` artifact,
+   which stays on the run for seven days in both modes.
+4. **Check-app** runs in both modes on a `macos-26` runner, with no environment, no secrets and a
+   read-only token, and the publish job waits for it. It checks out the commit the check job read,
+   only for the repo's scripts, downloads `bifrost-files`, runs `check-zip.sh` on the update ZIP,
+   unpacks it and runs `check-unpack.sh`, and checks the signature and the stapled ticket.
+   `scripts/release/requirement-check.sh` checks that the app has the designated requirement every
+   release has had, so the same bundle ID signed by the same Developer ID team. macOS goes by that
+   to take an update for the same app, and one without it would lose its permissions and its
+   keychain items. Then the job starts the signed app's pieces: `scripts/release/host-check.sh` runs
+   the bundled module host, which has to turn its sandbox on, pass its self-test and say hello, and
+   the app itself runs with just `--check-keychain`, which writes, reads and deletes an item of its
+   own in the data protection keychain and prints PASS, FAIL or SKIP. macOS won't start an app whose
+   profile doesn't allow its entitlements, so this catches a wrong profile too. A runner's keychain
+   can refuse the app's group or want a person, which is a SKIP in the job summary rather than a
+   failure, and the hands-on covers that on a real Mac. The host's hello comes before its JavaScript
+   engine starts, so JavaScriptCore under a release signature stays with the signed run of Heimdall
+   Verification. Last, `scripts/release/start-check.sh` starts the whole app and fails when it's
+   gone within 20 seconds or left a crash report, as a copy that crashes at its start can't update
+   itself out of it.
 5. **Publish** only runs in release mode, on a Linux runner with no environment and no secrets,
    and with a token that can push. It checks that `main` hasn't moved, downloads the files from the
    sign job and runs semantic-release, which only publishes (see below).
 6. **npm-pack** runs beside the build, on a Linux runner with no environment, no secrets and a
-   read-only token. It checks out the commit the check job read, installs the module workspace
-   from its lockfile, writes the release's version into both packages, and builds and packs them
+   read-only token. It checks out the commit the check job read with every tag, installs the module
+   workspace from its lockfile, writes the release's version into both packages and the list of
+   releases with the module host into the framework, this one included, and builds and packs them
    with `modules/scripts/pack.ts`. The two tarballs go up as the `npm-packages` artifact, which
    stays on the run for seven days, and each one's SHA-256 goes out as a job output.
 7. **npm-publish** only runs in release mode with `publish_npm` ticked, once the publish job has
@@ -181,6 +182,9 @@ publishes to npm runs nothing but GitHub's own actions and npm itself.
    first and the scaffold once npm lists it (see "The npm packages").
 8. **Summary** runs last, after a failure too, with a token that can do nothing. It puts the
    version, the result of each job and the links to what was published on the run's page.
+
+Once it's through there's nothing left to do. The release's tag has the contract its Bifrost gives
+modules, in `modules/protocol/wire.lock.json`, and that's the record CI and the next release go by.
 
 Only one release runs at a time, and the next one waits for it. So every job has a time limit, as
 GitHub's own is six hours. The sign job's is the longest, since Apple may take two hours for the
@@ -232,13 +236,12 @@ package update.
    and `verify-app.sh` then checks the signatures, the team, the hardened runtime, exactly those
    four entitlements, the embedded profile, the host's signature, identifier and lack of
    entitlements, the version, the ticket and Gatekeeper.
-5. `ditto -c -k --sequesterRsrc --keepParent` makes the update ZIP, and `bridge-check.sh` runs the
-   bridge check on it (see below).
+5. `ditto -c -k --sequesterRsrc --keepParent` makes the update ZIP.
 6. `make-dmg.sh` makes the DMG and signs it, and `notarise.sh` notarises and staples it too.
-7. `latest-mac.sh` writes `latest-mac.yml`. `sparkle-sign.sh` signs the ZIP with the Sparkle
-   private key and checks that signature against the public key inside the app, and `appcast.sh`
-   writes `appcast.xml` with the release notes as the item's description, less any control
-   characters, and `xmllint` checks that it's well formed, as Sparkle refuses a feed it can't parse.
+7. `sparkle-sign.sh` signs the ZIP with the Sparkle private key and checks that signature against
+   the public key inside the app, and `appcast.sh` writes `appcast.xml` with the release notes as
+   the item's description, less any control characters, and `xmllint` checks that it's well formed,
+   as Sparkle refuses a feed it can't parse.
 
 Before any of that, `prepare.sh` checks that the app's version is the version it was given, so it
 never signs the wrong build, and `profile-check.sh` checks the profile is a Developer ID one for
@@ -251,17 +254,17 @@ link, or that holds a link pointing outside the app, because `codesign` follows 
 otherwise sign files elsewhere on the runner.
 
 semantic-release then runs for real in the publish job. It works out the version and the notes
-again, and its exec plugin runs `check-dist.sh` as the prepare step, which checks that `dist/`
-holds the files of exactly that version. If anything changed since the check job, the release stops
-before the tag. Otherwise semantic-release pushes the tag and its github plugin publishes the
-release with the four files. No commit goes back to `main`. The text of the GitHub release comes
-from this run and the appcast's text from the dry run, both made from the same commit,
+again, and its exec plugin runs `check-dist.sh` as the prepare step, which checks that `dist/` holds
+the files of exactly that version and nothing else. If anything changed since the check job, the
+release stops before the tag. Otherwise semantic-release pushes the tag and its github plugin
+publishes the release with the three files. No commit goes back to `main`. The text of the GitHub
+release comes from this run and the appcast's text from the dry run, both made from the same commit,
 so they only differ if the date in the heading changes in between.
 
 If someone pushes to `main` while the release runs, semantic-release quietly makes no release and
 still succeeds. So the publish job checks afterwards that the tag `v<version>` is on GitHub, and
 fails with a clear message if it isn't. Start the workflow again in that case; the signed files of
-the failed run stay in its `bifrost-files` artifact. It also asks for the four files without a
+the failed run stay in its `bifrost-files` artifact. It also asks for the three files without a
 token, a few times over a minute, as a release that's still a draft has its tag too.
 
 The exec plugin passes the release notes to `save-notes.sh` as base64, so the text of a commit
@@ -294,17 +297,20 @@ same way, with the SHA-512 hash of its package, and a scaffolded module gets the
   run started with, so after a push to it a re-run fails every time, and only a new run helps. Keep
   `main` still until the release is out.
 - **An upload failed.** The tag goes up before the files, so the tag is there while the release is
-  still a draft that only you can see. "Re-run failed jobs" on its own doesn't help, as
-  semantic-release finds the tag and has nothing to do, and the job then fails on the files. Look at
-  the [releases page](https://github.com/Keane54/bifrost/releases) first. If the version is a draft,
-  delete it with its tag, and then use "Re-run failed jobs" on the same run:
+  still a draft that only you can see, or isn't there at all. "Re-run failed jobs" doesn't help, as
+  semantic-release finds the tag and has nothing to do, and the job then fails on the files. Leave
+  the tag where it is, as a ruleset on `v*` tags stops everybody from deleting one, and release the
+  next version. semantic-release counts from that tag, so there has to be a commit after it that
+  makes a release (see "Versions"). A small fix that was due anyway will do, or an empty commit:
 
   ```sh
-  gh release delete v<version> -R Keane54/bifrost --cleanup-tag
+  git commit --allow-empty -m "build: release again after a failed upload"
   ```
 
-  If there's a tag and no draft, delete just the tag with `git push origin :refs/tags/v<version>`.
-  Never do either to a release that's public, as Macs may have it already.
+  The next version's notes only cover the commits since that tag, so say in an introduction what the
+  failed one brought (see "Release notes"). If it had one of its own, rename the file for the next
+  version. You can delete the draft on the
+  [releases page](https://github.com/Keane54/bifrost/releases), which leaves the tag alone.
 
 ### How the sign job gets Sparkle's tools
 
@@ -418,111 +424,6 @@ change, and not something the workflow does today.
   stops with nothing published when it's newer than the run's version, or when npm can't say what
   it is.
 
-## After a release
-
-A release that bundles the module host promises modules everything its specs list, so what it
-shipped has to be written down before the next one goes out. Once its tag is on GitHub, fetch the
-tags and open a small PR with what this makes:
-
-```sh
-git fetch --tags
-node modules/protocol/generate.ts --record-release v1.8.0
-```
-
-It reads the contract from the tag, never from your checkout, and adds the release's row to
-`modules/protocol/releases.json` and a file to `modules/protocol/released/` for each revision of the
-core and of a capability that no release had shipped before, along with the table in
-`docs/behaviour/modules.md` and the SDK's catalogue, which are made from them. From then on a change
-that takes away or narrows any of it is refused rather than put up for review. Nothing else writes
-those files, and nobody edits them by hand. The first row is 2.0.0's, and v1.7.0 and every release
-before it needs none, as they had no module host.
-
-### Keep a module from the first release
-
-The first release with a row, which is 2.0.0, also gets a module built with the packages it
-published, kept for good, so every later Bifrost can be shown to go on running what that release's
-authors made. From the moment the row's in, `modules/test/kept-releases.test.ts` fails until it's
-there, so both go in the same PR. Once both packages are on npm:
-
-1. Make it:
-
-   ```sh
-   pnpm --dir modules install --frozen-lockfile && pnpm --dir modules build
-   node modules/scripts/keep-release.ts v2.0.0
-   ```
-
-   It downloads the framework and the scaffold and holds each to the integrity npm lists for it.
-   With those, outside the repo, it makes a module as an author would, from the source in
-   `modules/test/fixtures/released-client`, which makes every call and uses the storage, reading,
-   job, Discuss and Slack hooks. When a release has a new call, add it there first. It builds the
-   module twice, which has to give the same bytes, and runs it in the release's own test harness.
-   Everything goes in `Packages/Bifrost/Tests/HeimdallTests/Fixtures/OldClients/v2.0.0`: `source`
-   with its lockfile, `built`, the host inventory that release hands a module (`host.json`), what
-   the module saw and drew (`seen.json`) and the integrities and digests (`kept.json`).
-
-   If the release never got to npm, download the `npm-packages` artifact from its run within the
-   seven days it's kept, and add `--from <the artifact's folder>`. Once that's gone too, pack them
-   again from the tag, as the run's npm-pack job does, and add `--rebuilt`, which has the fixture's
-   README say so:
-
-   ```sh
-   git worktree add --detach .worktrees/v2.0.0-packages v2.0.0
-   (
-     cd .worktrees/v2.0.0-packages
-     pnpm --dir modules install --frozen-lockfile --ignore-scripts
-     for package in modules/framework modules/create-module; do
-       (cd "$package" && npm pkg set version=2.0.0 repository.type=git \
-         repository.url=git+https://github.com/Keane54/bifrost.git)
-     done
-     node modules/scripts/pack.ts --out .build/npm
-   )
-   node modules/scripts/keep-release.ts v2.0.0 --rebuilt \
-     --from .worktrees/v2.0.0-packages/.build/npm
-   ```
-
-   Run step 2 before `git worktree remove --force .worktrees/v2.0.0-packages`, as it needs them too.
-
-2. Check that somebody else would get the same from the same packages:
-
-   ```sh
-   node modules/scripts/keep-release.ts v2.0.0 --check
-   ```
-
-   It builds the source that's kept, so it goes on working after the module in `fixtures` changes.
-   Packages that didn't come from npm need the same `--from` again.
-
-3. Run it in the module host that was released, which needs a checkout of the tag:
-
-   ```sh
-   git worktree add --detach .worktrees/v2.0.0 v2.0.0
-   kept=Packages/Bifrost/Tests/HeimdallTests/Fixtures/OldClients/v2.0.0
-   cp -R "$kept" ".worktrees/v2.0.0/$kept"
-   .worktrees/v2.0.0/scripts/build-module-host.sh
-   .worktrees/v2.0.0/scripts/module-host-check/old-clients.sh
-   git worktree remove --force .worktrees/v2.0.0
-   ```
-
-   "Old clients in the real host" compares what the module saw there with `seen.json`. This is the
-   one time the released host itself is tried, as its source stays at the tag and can be built
-   again. No binary of it is kept, since a host only ever ships inside its own app.
-4. Run `pnpm --dir modules exec vitest run test/kept-releases.test.ts` and commit the folder with
-   the row.
-
-From then on every run of the tests holds the three ways round to it. The kept build runs in today's
-harness and in today's real host. The kept source builds with today's SDK. What that builds runs on
-the released Bifrost, played from `host.json`. Nothing in the folder changes again, and the older
-fixtures beside it stay as they are.
-
-A later release only needs one of its own when its SDK changed the client in a way that matters,
-such as how it makes a call, reads the inventory or draws. The same steps make it, and nothing says
-when one's missing, so decide it as you add the row.
-
-### When to do it
-
-Do this straight after each release, dry runs aside. The next release's check job stops until every
-release has its row, and says which command to run for one that was missed. The protocol README
-(`modules/protocol/README.md`, "What a release promised" and "The release table") has the rest.
-
 ## Pulling a release back
 
 When a release turns out to be bad, turn it back into a draft straight away, so no more Macs get it,
@@ -534,7 +435,7 @@ gh release view -R Keane54/bifrost
 ```
 
 A draft isn't public, so GitHub's newest release is the one before it again, which the second
-command shows. The README's DMG link and both update feeds follow it, as they all read
+command shows. The README's DMG link and the update feed follow it, as they both read
 `releases/latest`, and the app's Release notes leave drafts out. The tag stays, and should.
 
 That stops the update spreading, but it doesn't take it off a Mac that has it. The feed then offers
@@ -551,9 +452,8 @@ again: semantic-release counts from the tag of the pulled release, so after 1.8.
 1.8.1, and every copy that starts takes it. One that crashes at its start never gets as far as
 looking, so tell those people to download the DMG and install it over the app. Its notes only cover
 the commits since that tag, so say what the pulled release brought as well in an introduction (see
-"Release notes"). If the pulled release has a row in `modules/protocol/releases.json`, keep it, and
-if it doesn't have one yet, add it as usual, as some Macs run that version and the next release's
-check goes by its tag.
+"Release notes"). What the pulled release gave modules still counts as shipped, as some Macs run it,
+and the tag that stays sees to that.
 
 Before you start the new run, look at the pulled release's own. If it's still waiting for the `npm`
 approval, press Reject. Nothing goes to npm then, and the new run can start: a waiting run holds the
@@ -581,44 +481,6 @@ whichever package was missing and move `latest` onto it. A module already built 
 framework carries it in its own `module.js`, so its author has to update the framework and release
 the module again. The next release that publishes to npm moves `latest` on by itself.
 
-## The bridge
-
-The installed Electron copies update with electron-updater 6.8.11, which hands the install to
-Squirrel.Mac. They read `latest-mac.yml` of the newest release on GitHub, download the ZIP it
-names, check its size and its SHA-512 hash, and hand it to Squirrel.Mac. Squirrel.Mac unpacks the
-ZIP, takes the app inside that has the same bundle ID as the running app, and installs it only if
-it meets the running app's designated code requirement: in practice, the same bundle ID signed by
-the same Developer ID team. The native release app has the Electron app's bundle ID and is signed
-by the same team, so any native release can take an Electron copy's place.
-
-The bridge must never reach a Mac older than macOS 26 (user decision, 2026-11-15), and
-`latest-mac.yml` says so in `minimumSystemVersion`. electron-updater compares that value with the
-Darwin kernel version (`os.release()`) rather than the macOS version, and macOS 26.0 is Darwin
-25.0.0, so the feed says `25.0.0`. Writing `26.0` wouldn't work, because it isn't a
-semver version and electron-updater quietly skips the check, and `26.0.0` would block macOS 26 too.
-A Mac on an older macOS keeps the Electron app until it's on macOS 26, and then needs one manual
-install of the DMG.
-
-After the bridge, the native app updates itself with Sparkle 2. It reads `appcast.xml` of the
-newest release (`SUFeedURL`, which is `releases/latest/download/appcast.xml`), and before it
-installs an update it checks the ZIP's EdDSA signature against the public key built into the app
-(`SUPublicEDKey`). Both values come from `Config/Release.xcconfig`, and `UpdatePolicy` only turns
-Sparkle on in the release app when both are there.
-
-## The bridge check
-
-Every release and every dry run checks that an Electron copy would still accept the update, in two
-steps, and neither needs a published release:
-
-1. The sign job compares the code requirements. It downloads the update ZIP of the last Electron
-   release (`BRIDGE_FROM_TAG` in `release.yml`, which is `v0.9.0`), checks that it really holds an
-   Electron app (`electron-app.sh`), and reads that app's designated requirement with `codesign`.
-   Then it unpacks the new ZIP the way Squirrel.Mac does and checks the app inside against that
-   requirement with `codesign --verify --deep --strict --test-requirement`. The job fails if the
-   new app doesn't meet it.
-2. It builds the update files. It writes the update ZIP and `latest-mac.yml` in the form that
-   electron-updater reads, and a dry run gives you both to look at.
-
 ## One-time steps
 
 ### Secrets
@@ -635,9 +497,8 @@ The sign job reads these secrets from the `release` environment of the Bifrost r
 | `SPARKLE_PRIVATE_KEY` | The private key of the Sparkle key pair. |
 | `BIFROST_PROFILE` | The Developer ID provisioning profile (`.provisionprofile`) in base64, for the App ID with a keychain group of `<team>.*`. |
 
-The first five already exist from the Electron releases and don't change. The workflow reads the
-signing identity and the team ID from the certificate itself (`signing-identity.sh`), so no secret
-holds a signing name.
+The workflow reads the signing identity and the team ID from the certificate itself
+(`signing-identity.sh`), so no secret holds a signing name.
 
 `BIFROST_PROFILE` is a binary file, so the secret holds it as base64. Download the profile from
 Apple's portal and store it with:
@@ -779,23 +640,28 @@ npm deprecate @bifrost-modules/module-framework@0.0.1 "Set-up version, use a new
 npm deprecate @bifrost-modules/create-module@0.0.1 "Set-up version, use a newer one."
 ```
 
+### Release tags
+
+The "Protect version tags" ruleset, under Settings > Rules, stops everybody from moving or deleting
+a `v*` tag, administrators included. Keep it on. The tags are the only record of what each release
+gave modules, and CI and the next release hold the specs to them.
+
 ## Testing the release scripts
 
 These tests cover everything that doesn't need a secret:
 
-- `scripts/test-release.sh` is a step of `check.sh`. It tests the reading of the
-  signing identity, `latest-mac.yml` against a fixture ZIP, the appcast item, the check of the
-  release files before publishing, the Sparkle settings (with the real resolved values of
-  `Config/Release.xcconfig`), the Sparkle signature with a new test key, the checks of the Sparkle
-  pin, the bridge check with ad hoc signed test apps, the signing order and the `Downloader.xpc`
-  entitlements with a copy of Sparkle.framework, the module host's signature, the Release
-  entitlements, the profile check with a made-up decoded profile (and made-up certificates), the ZIP
-  check with ZIPs that try to write outside the app or hide an entry from their central directory,
-  the unpack check on what `ditto` really unpacks, `verify-app.sh`'s entitlement, profile and host
-  checks on an ad hoc app, `host-check.sh` with fake hosts (and its hello against the host
-  protocol's own test), and the checks `prepare.sh` runs before it signs anything, including the
-  symbolic links and the profile. It never reads the Keychain, builds no Release app and uses no
-  network.
+- `scripts/test-release.sh` is a step of `check.sh`. It tests the reading of the signing identity,
+  the appcast item, the check of the release files before publishing, the Sparkle settings (with the
+  real resolved values of `Config/Release.xcconfig`), the Sparkle signature with a new test key, the
+  checks of the Sparkle pin, the check of the designated requirement with ad hoc signed test apps,
+  the signing order and the `Downloader.xpc` entitlements with a copy of Sparkle.framework, the
+  module host's signature, the Release entitlements, the profile check with a made-up decoded
+  profile (and made-up certificates), the ZIP check with ZIPs that try to write outside the app or
+  hide an entry from their central directory, the unpack check on what `ditto` really unpacks,
+  `verify-app.sh`'s entitlement, profile and host checks on an ad hoc app, `host-check.sh` with fake
+  hosts (and its hello against the host protocol's own test), and the checks `prepare.sh` runs
+  before it signs anything, including the symbolic links and the profile. It never reads the
+  Keychain, builds no Release app and uses no network.
 - `scripts/test-release-config.sh` runs semantic-release with a copy of `.releaserc.json` in
   temporary repos, with no network. Besides the version rules, it checks that a dry run saves the
   full notes, with and without an introduction, that a run with the files of the right version
@@ -808,5 +674,5 @@ These tests cover everything that doesn't need a secret:
   npm for the publish, so nothing reaches the registry. The second packs both packages as npm would
   take them and checks each tarball's files and `package.json`.
 
-Never run `build-app.sh` on a Mac: it builds the Release app, which has the Electron app's bundle
-ID. `prepare.sh` needs the signing secrets, so only the sign job runs it.
+Never run `build-app.sh` on a Mac: it builds the Release app, which has the bundle ID of the Bifrost
+people have installed. `prepare.sh` needs the signing secrets, so only the sign job runs it.
