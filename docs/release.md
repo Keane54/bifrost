@@ -348,8 +348,8 @@ npm-publish needs npm 11.5.1 or later for trusted publishing and stops with a cl
 runner's Node 26 has an older one, in which case pin a newer Node 26 in that job. It publishes the
 framework first, as the scaffold's modules depend on it, and skips a version npm already lists, so
 it never tries to put a second tarball under the same number. The scaffold only goes once npm lists
-the framework version it pins: npm can take a moment to list a version it's just taken, so the job
-asks again every 10 seconds for two minutes, and if npm still doesn't list it, or can't be reached,
+the framework version it pins: npm can take minutes to list a version it's just taken, so the job
+asks again every 10 seconds for ten minutes, and if npm still doesn't list it, or can't be reached,
 the job stops with the scaffold unpublished and says so. So a scaffold on npm always points at a
 framework that's there too. Its token only lasts the job, and npm's trusted publisher for each
 package names this workflow and the `npm` environment, so no other workflow or branch can publish.

@@ -940,8 +940,8 @@ test('aLatestNewerThanTheReleaseStopsThePublish', t => {
 })
 
 // The scaffold pins the framework at its own version, the release's, so it only goes to npm once
-// npm lists that framework. npm can take a moment to list a version it's just taken, so the step
-// asks again every 10 seconds, and after two minutes it stops with the scaffold unpublished, which
+// npm lists that framework. npm can take minutes to list a version it's just taken, so the step
+// asks again every 10 seconds, and after ten minutes it stops with the scaffold unpublished, which
 // a re-run finishes. An npm that can't be reached counts as not listing it.
 test('theScaffoldWaitsUntilNpmListsItsFramework', t => {
   const step = 'publish'
@@ -967,9 +967,9 @@ test('theScaffoldWaitsUntilNpmListsItsFramework', t => {
   const never = runPublishStep(t, step, { lag: -1 })
   assert.equal(never.status, 1)
   assert.ok(!never.calls.some(call => scaffold.test(call)), `${never.calls}`)
-  // The skip check, the first look and one after each of the 12 waits.
-  assert.equal(never.calls.filter(call => call === framework).length, 14)
-  assert.equal(never.calls.filter(call => call === 'sleep 10').length, 12)
+  // The skip check, the first look and one after each of the 60 waits.
+  assert.equal(never.calls.filter(call => call === framework).length, 62)
+  assert.equal(never.calls.filter(call => call === 'sleep 10').length, 60)
   assert.equal(
     never.stdout.split('\n').at(-2),
     "::error::npm doesn't list @bifrost-modules/module-framework 1.4.0, which the scaffold pins, " +

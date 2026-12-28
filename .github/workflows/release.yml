@@ -912,10 +912,10 @@ jobs:
       # the job. The check reads npm with no config, so setup-node's placeholder token can't get
       # in its way, and an npm it can't reach counts as not listing the version. The scaffold
       # pins the framework at its own version, the release's, so it only goes once npm lists that
-      # framework: npm can take a moment to list a version it's just taken, so the step asks again
-      # every 10 seconds for two minutes, and then stops with the scaffold unpublished, which a
-      # re-run finishes. npm runs no lifecycle script for a tarball today, and --ignore-scripts
-      # keeps it that way.
+      # framework: npm can take a few minutes to list a version it's just taken, over two and a half
+      # for 2.2.0, so the step asks again every 10 seconds for ten minutes. Then it stops with the
+      # scaffold unpublished, which a re-run finishes. npm runs no lifecycle script for a tarball
+      # today, and --ignore-scripts keeps it that way.
       - name: Publish packages
         id: publish
         run: |
@@ -937,7 +937,7 @@ jobs:
             if [ "$package" = create-module ]; then
               waited=0
               until [ "$(listed "$framework")" = "$APP_VERSION" ]; do
-                if [ "$waited" -ge 12 ]; then
+                if [ "$waited" -ge 60 ]; then
                   message="npm doesn't list $framework $APP_VERSION, which the scaffold pins,"
                   message="$message so the scaffold wasn't published."
                   echo "::error::$message Re-run this job once npm lists it."
