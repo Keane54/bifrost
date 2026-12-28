@@ -5,15 +5,42 @@
 import BifrostFoundation
 import Foundation
 
-// One group of the Reviewed tab: the rows of one verdict, which the panel can fold.
-package struct ReviewedGroup: Sendable, Equatable {
-    package var verdict: ReviewVerdict
-    package var rows: [ReviewRow]
+// What the rows of a group have in common: your verdict on Reviewed, and how they ended on Closed.
+package enum KeptKind: Sendable, Hashable {
+    case verdict(ReviewVerdict)
+    case closure(PRClosure)
 
-    package init(verdict: ReviewVerdict, rows: [ReviewRow]) {
-        self.verdict = verdict
-        self.rows = rows
+    init?(_ state: RowState) {
+        switch state {
+        case .reviewed(let verdict): self = .verdict(verdict)
+        case .closed(let closure, _): self = .closure(closure)
+        case .toReview, .mine: return nil
+        }
     }
+
+    // Its name in ui-state.json.
+    package var foldName: String {
+        switch self {
+        case .verdict(let verdict): verdict.foldName
+        case .closure(let closure): closure.rawValue
+        }
+    }
+
+    package init?(foldName: String) {
+        if let verdict = ReviewVerdict(foldName: foldName) {
+            self = .verdict(verdict)
+        } else if let closure = PRClosure(rawValue: foldName) {
+            self = .closure(closure)
+        } else {
+            return nil
+        }
+    }
+}
+
+// One group of the Reviewed or the Closed tab, which the panel can fold.
+package struct KeptGroup: Sendable, Equatable {
+    package var kind: KeptKind
+    package var rows: [ReviewRow]
 }
 
 extension ReviewRows {
@@ -39,12 +66,14 @@ extension ReviewRows {
         ReviewedRules.closedRows(state, config, excluding: excluding, now: now)
     }
 
-    // The Reviewed rows split into their groups, in groupOrder, keeping the order of the rows
-    // inside each one. A verdict with no row has no group, and a row of another tab goes nowhere.
-    package static func groups(_ rows: [ReviewRow]) -> [ReviewedGroup] {
-        groupOrder.compactMap { verdict -> ReviewedGroup? in
-            let shown = rows.filter { $0.state == RowState.reviewed(verdict) }
-            return shown.isEmpty ? nil : ReviewedGroup(verdict: verdict, rows: shown)
+    // The rows of Reviewed or Closed split into their groups, by verdict in groupOrder and then
+    // merged before closed, keeping the order of the rows inside each one. A kind with no row has
+    // no group, and a row of another tab goes nowhere.
+    package static func groups(_ rows: [ReviewRow]) -> [KeptGroup] {
+        let kinds = groupOrder.map(KeptKind.verdict) + [.closure(.merged), .closure(.closed)]
+        return kinds.compactMap { kind in
+            let shown = rows.filter { KeptKind($0.state) == kind }
+            return shown.isEmpty ? nil : KeptGroup(kind: kind, rows: shown)
         }
     }
 }

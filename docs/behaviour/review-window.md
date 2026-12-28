@@ -43,20 +43,22 @@ Every pull request you can do something about is in the list once, in the first 
 | Drafts | A draft that needs nothing from you yet, your own or one you're asked to review |
 | Reviewed | You've approved it or commented on it |
 | Snoozed | You've put it off until later |
-| Closed | It has merged or closed since you reviewed it |
+| Merged | It has merged since you reviewed it |
+| Closed | It was closed without a merge since you reviewed it |
 
-- Each group is a band with its name and the number of rows in it, and it stays at the top while
-  its rows go by. The band has the colour of its group as an edge and a fade: blue for For review,
-  yellow for Requires attention, green for Ready to merge, and grey for the ones that need nothing
-  from you. A dark gap ends each group. The number has a plus after it when GitHub gave only a part
-  of the list, as there may be more. A folded one also says how many of its rows are new, as you
-  can't see them.
+- Each group is a band with its name and the number of rows in it, and it stays at the top while its
+  rows go by. The band has the colour of its group as an edge and a fade: blue for For review,
+  yellow for Requires attention and green for Ready to merge. The ones that aren't your move are
+  quieter, with copper for Waiting, teal for Reviewed, purple for Merged and red for Closed, and
+  Drafts and Snoozed are grey. One thin dark line comes before each band. The number has a plus
+  after it when GitHub gave only a part of the list, as there may be more. A folded one also says
+  how many of its rows are new, as you can't see them.
 - Waiting goes by what's waited for: a review first, then the ones where changes were requested,
   running checks, the check for conflicts, and last what GitHub blocks without a reason.
-- A click on a band folds its group. Drafts, Snoozed and Closed start folded, unless the pull
-  request you have open is in there. A group with nothing in it isn't shown. When nothing is for
-  review and nothing needs attention, the list says "Nothing needs attention". With only a part of
-  the list nobody can know that, so it says "Couldn't load the whole list" instead.
+- A click on a band folds its group. Drafts, Snoozed, Merged and Closed start folded, unless the
+  pull request you have open is in there. A group with nothing in it isn't shown. When nothing is
+  for review and nothing needs attention, the list says "Nothing needs attention". With only a part
+  of the list nobody can know that, so it says "Couldn't load the whole list" instead.
 - Ready to merge is what GitHub itself says: the required checks have passed, the approvals the
   target asks for are there, nothing conflicts, and it isn't a draft. Where no approval is needed it
   can be there before anybody has looked, and then the row says which person or team you're still

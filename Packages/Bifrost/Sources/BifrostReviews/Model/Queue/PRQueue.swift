@@ -6,7 +6,7 @@ import Foundation
 package enum PRGroup: Sendable, CaseIterable {
     // forReview is what others ask of you, and needsAttention what your own ones want from you.
     // drafts wait for their author, and none of them needs you yet.
-    case forReview, needsAttention, readyToMerge, waiting, drafts, reviewed, snoozed, closed
+    case forReview, needsAttention, readyToMerge, waiting, drafts, reviewed, snoozed, merged, closed
 
     package var title: String {
         switch self {
@@ -17,11 +17,14 @@ package enum PRGroup: Sendable, CaseIterable {
         case .drafts: "Drafts"
         case .reviewed: "Reviewed"
         case .snoozed: "Snoozed"
+        case .merged: "Merged"
         case .closed: "Closed"
         }
     }
 
-    package var startsFolded: Bool { self == .drafts || self == .snoozed || self == .closed }
+    // GitHub is done with it, and only Bifrost still lists it.
+    package var hasEnded: Bool { self == .merged || self == .closed }
+    package var startsFolded: Bool { self == .drafts || self == .snoozed || hasEnded }
     // It's your move. The rows of these start with what to do.
     package var isYourMove: Bool {
         self == .forReview || self == .needsAttention || self == .readyToMerge
@@ -310,9 +313,9 @@ package struct PRQueue: Sendable, Equatable {
         rows.first { $0.group == .forReview || $0.group == .needsAttention }
     }
 
-    // The number beside a heading. The closed ones are Bifrost's own list, which is always whole.
+    // The number beside a heading. The ended ones are Bifrost's own list, which is always whole.
     package func count(_ group: Group) -> String {
-        isPart && group.id != .closed ? "\(group.count)+" : "\(group.count)"
+        isPart && !group.id.hasEnded ? "\(group.count)+" : "\(group.count)"
     }
 
     package func count(_ wait: PRWait) -> String {

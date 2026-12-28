@@ -221,8 +221,11 @@ struct ReviewsPanelTests {
         expectEqual(ReviewsPanelModel.tabs, [.toReview, .mine, .reviewed, .closed])
         expectEqual(ReviewsPanelModel.tabs.map { model.count($0) }, [2, 3, 7, 3])
         model.tab = .closed
-        #expect(model.body == .rows && listedRows(model) == [311, 312, 313])
-        #expect(listedHeaders(model).isEmpty)
+        // The merged ones and the closed ones each have their header.
+        #expect(model.body == .rows && listedRows(model) == [311, 313, 312])
+        expectEqual(listedHeaders(model), ["Merged \u{00B7} 2", "Closed \u{00B7} 1"])
+        model.toggleGroup(.closure(.merged))
+        #expect(listedRows(model) == [312] && model.count(.closed) == 3)
     }
 
     // Only For review and My PRs can turn red: Reviewed and Closed stay quiet with rows of every
@@ -256,20 +259,20 @@ struct ReviewsPanelTests {
         // A header comes before the rows of its group.
         let first = try key("owner-a/repo-d#301")
         let firstTwo = Array(model.listItems.map(\.id).prefix(2))
-        expectEqual(firstTwo, [.header(.requestChanges), .row(first)])
+        expectEqual(firstTwo, [.header(.verdict(.requestChanges)), .row(first)])
         expectEqual(listedHeaders(model), [changes, comments, approved])
         expectEqual(listedRows(model), Array(301...307))
-        model.toggleGroup(.approve)
-        #expect(model.isFolded(.approve) && !model.isFolded(.comment))
+        model.toggleGroup(.verdict(.approve))
+        #expect(model.isFolded(.verdict(.approve)) && !model.isFolded(.verdict(.comment)))
         expectEqual(listedHeaders(model), [changes, comments, "\(approved), folded"])
         expectEqual(listedRows(model), [301, 302, 303, 304])
         expectEqual(model.count(.reviewed), 7)
-        model.toggleGroup(.requestChanges)
-        model.toggleGroup(.comment)
+        model.toggleGroup(.verdict(.requestChanges))
+        model.toggleGroup(.verdict(.comment))
         #expect(listedRows(model).isEmpty && listedHeaders(model).count == 3)
         #expect(model.body == .rows && model.showsClearStrip)
-        model.toggleGroup(.approve)
-        #expect(!model.isFolded(.approve) && listedRows(model) == [305, 306, 307])
+        model.toggleGroup(.verdict(.approve))
+        #expect(!model.isFolded(.verdict(.approve)) && listedRows(model) == [305, 306, 307])
         // Another tab's list has no groups.
         p.feed.snapshot.toReview = [try toReview("owner-a/repo-a#1", .teamRequest)]
         model.tab = .toReview
@@ -280,19 +283,20 @@ struct ReviewsPanelTests {
     // starts with the folds that were kept.
     @Test func theFoldGoesToTheLink() async throws {
         let p = Parts()
-        let saved = Recorder<Set<ReviewVerdict>>()
+        let saved = Recorder<Set<KeptKind>>()
         p.panels.links.folded = { saved.values.last ?? [] }
         p.panels.links.setFolded = { saved.record($0) }
         p.feed.snapshot.reviewed = try reviewedRows()
         let model = try p.model()
-        #expect(model.groups.allSatisfy { !model.isFolded($0.verdict) })
-        model.toggleGroup(.approve)
-        expectEqual(saved.values, [[.approve]])
+        model.tab = .reviewed
+        #expect(model.groups.count == 3 && model.groups.allSatisfy { !model.isFolded($0.kind) })
+        model.toggleGroup(.verdict(.approve))
+        expectEqual(saved.values, [[.verdict(.approve)]])
         p.panels.releaseBody(for: .reviews)
         let next = try p.model()
-        #expect(next !== model && next.isFolded(.approve) && !next.isFolded(.comment))
-        next.toggleGroup(.approve)
-        expectEqual(saved.values, [[.approve], []])
+        #expect(next !== model && next.folded == [.verdict(.approve)])
+        next.toggleGroup(.verdict(.approve))
+        expectEqual(saved.values, [[.verdict(.approve)], []])
         p.panels.releaseBody(for: .reviews)
         await p.clock.waitUntilNoSleepers()
     }

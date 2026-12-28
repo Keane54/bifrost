@@ -275,6 +275,9 @@ struct PictureQueue {
                 by: "delivery-web-dev", .approve, 1380),
             try Self.key("checkout-api", 1262): mark(
                 "Remove the old basket", by: "payments-dev", .approve, 5000, closure: .merged),
+            try Self.key("checkout-api", 1255): mark(
+                "Try the new basket with two currencies", by: "payments-dev", .comment, 6000,
+                closure: .closed),
         ]
     }
 }

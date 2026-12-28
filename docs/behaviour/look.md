@@ -46,6 +46,7 @@ aren't rebuilt keep the tokens above.
 | `selected`, `selectedQuiet`, `hover` | Accent at 15 %, white at 7 and 5 % | A selected row with the keyboard and without, the pointer |
 | `passed`, `failed`, `needsYou`, `asked`, `new`, `agent` | `#74c88e`, `#f5766d`, `#e2b93b`, `#5e9bec`, the accent, `#b5a3ee` | The states, what somebody asked of you, and what Huginn wrote |
 | `merged` | `#a371f7` | A pull request that has merged |
+| `waiting`, `reviewed` | `#d98e5f`, `#3fb1c4` | The groups Waiting and Reviewed in the list of the PR Workspace |
 | `added`, `removed` and their lines | Green and red, tints at 10 % | The size of a change, the lines of the code |
 
 | Type | Font, size and line |

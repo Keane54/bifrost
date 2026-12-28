@@ -58,10 +58,10 @@ extension Shell {
         return links
     }
 
-    // The folded groups of the Reviewed tab from their names in ui-state.json. A name this copy
+    // The folded groups of Reviewed and Closed from their names in ui-state.json. A name this copy
     // doesn't know, from a newer one say, reads as nothing, and the next fold writes only the
     // names it knows.
-    static func reviewsFolded(_ names: Set<String>) -> Set<ReviewVerdict> {
-        Set(names.compactMap(ReviewVerdict.init(foldName:)))
+    static func reviewsFolded(_ names: Set<String>) -> Set<KeptKind> {
+        Set(names.compactMap(KeptKind.init(foldName:)))
     }
 }

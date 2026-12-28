@@ -172,11 +172,11 @@ will use, the two choices of the fixed layout, and the groups you've folded in t
   Panels. `fixedRightFolded` is `true` when the user has folded the right column, and is left out
   otherwise. Anything else in either key reads as the default, so a bad value never stops the
   file loading.
-- `reviewsFolded` lists the groups of the Reviews panel's Reviewed tab that you've folded, by
-  name (`approve`, `comment` and `requestChanges`), sorted, and the key is left out while nothing
-  is folded. A value that isn't a list reads as nothing folded, and an item that isn't a string
-  goes on its own. Reviews ignores a name it doesn't know, from a newer Bifrost say, so the next
-  fold in this copy writes only the names it knows.
+- `reviewsFolded` lists the groups of the Reviews panel's Reviewed and Closed tabs that you've
+  folded, by name (`approve`, `comment`, `requestChanges`, `merged` and `closed`), sorted, and the
+  key is left out while nothing is folded. A value that isn't a list reads as nothing folded, and an
+  item that isn't a string goes on its own. Reviews ignores a name it doesn't know, from a newer
+  Bifrost say, so the next fold in this copy writes only the names it knows.
 - A layout name is trimmed and has 1 to 40 characters. Saving under a name that's already there
   puts the new snapshot in that layout's place, and a new name goes at the end. A 21st new name is
   refused because the list is full. Two names are the same when they're equal Swift strings, so

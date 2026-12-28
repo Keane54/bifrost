@@ -497,7 +497,7 @@ struct ReviewPictures {
 
     // The list at its narrowest, with something in every place of a row.
     @Test func theNarrowestList() async throws {
-        let size = NSSize(width: 1280, height: 1600)
+        let size = NSSize(width: 1280, height: 2300)
         try await save("queue-narrow", size, open: 1284, listWidth: 280) { workspace in
             workspace.source.list.queue = PRQueue(
                 workspace.source.list.queue.rows.enumerated().map { at, row in
@@ -511,6 +511,7 @@ struct ReviewPictures {
                 }, isPart: true)
             workspace.page.fold(.waiting)
             workspace.page.fold(.drafts)
+            workspace.page.fold(.merged)
             workspace.page.fold(.closed)
             for number in [1284, 1286] {
                 let pr = try #require(PRKey(text: "Owner/checkout-api#\(number)"))

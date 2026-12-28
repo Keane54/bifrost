@@ -70,8 +70,8 @@ struct ReviewedRulesTests {
         expectEqual(numbers(closedRows(state)), [3])
     }
 
-    // The groups go Changes requested, Commented, Approved, and a verdict with no row has no
-    // group. Only Reviewed rows make groups.
+    // The groups go Changes requested, Commented, Approved on Reviewed, and Merged, Closed on
+    // Closed. A kind with no row has no group.
     @Test func theGroupsComeInTheirOrderAndAnEmptyOneGoes() throws {
         expectEqual(ReviewRows.groupOrder, [.requestChanges, .comment, .approve])
         let marks = try [
@@ -86,18 +86,22 @@ struct ReviewedRulesTests {
                 RowState.reviewed(.approve),
             ])
         let groups = ReviewRows.groups(rows)
-        expectEqual(groups.map(\.verdict), [.requestChanges, .approve])
+        expectEqual(groups.map(\.kind), [.verdict(.requestChanges), .verdict(.approve)])
         expectEqual(groups.map { numbers($0.rows) }, [[2], [1, 3]])
 
         var all = marks
         let commented = try key(5)
         all[commented] = kept(.comment)
         expectEqual(
-            ReviewRows.groups(reviewedRows(keeping(all))).map(\.verdict),
-            [
-                .requestChanges, .comment, .approve,
-            ])
-        #expect(ReviewRows.groups(closedRows(keeping(marks))).isEmpty)
+            ReviewRows.groups(reviewedRows(keeping(all))).map(\.kind),
+            [.verdict(.requestChanges), .verdict(.comment), .verdict(.approve)])
+        expectEqual(
+            ReviewRows.groups(closedRows(keeping(marks))).map(\.kind), [.closure(.closed)])
+        all[try key(6)] = kept(.approve, closure: .merged, closed: -60)
+        all[try key(7)] = kept(.comment, closure: .merged, closed: -2)
+        let ended = ReviewRows.groups(closedRows(keeping(all)))
+        expectEqual(ended.map(\.kind), [.closure(.merged), .closure(.closed)])
+        expectEqual(ended.map { numbers($0.rows) }, [[7, 6], [4]])
         #expect(ReviewRows.groups([]).isEmpty)
     }
 

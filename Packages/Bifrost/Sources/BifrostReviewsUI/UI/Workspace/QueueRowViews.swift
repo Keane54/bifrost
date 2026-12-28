@@ -17,9 +17,8 @@ enum QueueLook {
 
     // The list. The first and the last line of a row are small ones, with the title between them.
     static let band: CGFloat = 36
-    // Between the last row of a group and the next heading, and between two folded ones.
-    static let groupGap: CGFloat = 8
-    static let foldedGap: CGFloat = 2
+    // The line before a heading, whether a row or a folded group is above it.
+    static let groupLine: CGFloat = 1
     static let top: CGFloat = 12
     static let bottom: CGFloat = 13
     static let left: CGFloat = 22
@@ -489,7 +488,7 @@ struct QueueHeadingView: View {
                         Image(systemName: symbol).fontWeight(.medium)
                             .foregroundStyle(heading.group.colour.color)
                     } else {
-                        PRBadgeIcon(badge: .draft)
+                        PRBadgeIcon(badge: heading.group.badge)
                     }
                 }
                 .frame(width: 16)
@@ -559,26 +558,44 @@ struct WaitHeadingView: View {
 }
 
 extension PRGroup {
-    // nil: it has the shape of a draft.
+    // nil: it has the shape of its badge.
     var symbol: String? {
         switch self {
         case .forReview: "eye"
         case .needsAttention: "wrench"
         case .readyToMerge: "arrow.triangle.merge"
         case .waiting: "clock"
-        case .drafts: nil
         case .reviewed: "checkmark"
         case .snoozed: "moon"
-        case .closed: "archivebox"
+        case .drafts, .merged, .closed: nil
         }
     }
+
+    var badge: PRBadge { self == .merged ? .merged : self == .closed ? .closed : .draft }
 
     var colour: TokenColour {
         switch self {
         case .forReview: Look.asked
         case .needsAttention: Look.needsYou
         case .readyToMerge: Look.passed
-        case .waiting, .drafts, .reviewed, .snoozed, .closed: SoftLook.second
+        case .waiting: Look.waiting
+        case .reviewed: Look.reviewed
+        case .merged: Look.merged
+        case .closed: Look.failed
+        case .drafts, .snoozed: SoftLook.second
+        }
+    }
+
+    // The groups where it's your move come first to the eye. The others are quieter, and the two
+    // that were put aside have no colour.
+    var tint: HeadingTint {
+        switch self {
+        case .forReview, .needsAttention, .readyToMerge:
+            HeadingTint(colour: colour, edge: 1, start: 0.22, end: 0.07)
+        case .waiting, .reviewed, .merged, .closed:
+            HeadingTint(colour: colour, edge: 0.8, start: 0.17, end: 0.05)
+        case .drafts, .snoozed:
+            HeadingTint(colour: colour, edge: 0.6, start: 0.12, end: 0.05)
         }
     }
 }

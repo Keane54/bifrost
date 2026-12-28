@@ -32,7 +32,7 @@
 // - A display clock ticks while the panel is in a frame. Each tick asks the watcher for new time
 //   texts of the rows, with no poll, and moves the time of "Updated".
 // - Reviewed and Closed keep the PRs you've reviewed until you clear them, and their counts are
-//   never red. Reviewed shows its rows in their groups (ReviewRows.groups), each under a header
+//   never red. Both show their rows in groups (ReviewRows.groups), each under a header
 //   that folds it. A folded group still counts in the tab, and the folds go to ui-state.json
 //   through the links. Under the tabs, a strip offers Clear all, which asks first and then clears
 //   only the rows it counted. Each row has Clear in its menu and an x while the pointer is on it.
@@ -94,9 +94,9 @@ package final class ReviewsPanelLinks {
     // Ask in Bifrost's own dialog. True only after a click on the confirm button. The shell sets
     // it.
     package var confirm: @MainActor (ConfirmText) async -> Bool = { _ in false }
-    // The folded groups of the Reviewed tab as ui-state.json keeps them, and a change of them.
-    package var folded: @MainActor () -> Set<ReviewVerdict> = { [] }
-    package var setFolded: @MainActor (Set<ReviewVerdict>) -> Void = { _ in }
+    // The folded groups of Reviewed and Closed as ui-state.json keeps them, and a change of them.
+    package var folded: @MainActor () -> Set<KeptKind> = { [] }
+    package var setFolded: @MainActor (Set<KeptKind>) -> Void = { _ in }
 
     // The Trust button of a repository of the strip: open the trust panel (TrustPanels) for it.
     package var openTrust: @MainActor (RepoName) -> Void = { _ in }
@@ -155,9 +155,9 @@ package final class ReviewsPanelModel {
     package private(set) var now: Date
     // The reason of the last failed action of the panel, until the user closes it.
     package private(set) var error: String?
-    // The folded groups of Reviewed. The model keeps its own copy, seeded from the links, so the
-    // list follows each fold, and it writes each change back through them.
-    package private(set) var folded: Set<ReviewVerdict>
+    // The folded groups of Reviewed and Closed. The model keeps its own copy, seeded from the
+    // links, so the list follows each fold, and it writes each change back through them.
+    package private(set) var folded: Set<KeptKind>
 
     @ObservationIgnored package let links: ReviewsPanelLinks
     @ObservationIgnored private let opener: any AppOpener
@@ -249,57 +249,59 @@ package final class ReviewsPanelModel {
         }
     }
 
-    // MARK: - The groups of Reviewed
+    // MARK: - The groups of Reviewed and Closed
 
-    // The groups of the Reviewed tab, in their order, each with its rows.
-    package var groups: [ReviewedGroup] { ReviewRows.groups(snapshot.reviewed) }
+    // The groups of the open tab, in their order, each with its rows. The other tabs have none.
+    package var groups: [KeptGroup] { ReviewRows.groups(rows(tab)) }
 
-    package func isFolded(_ verdict: ReviewVerdict) -> Bool { folded.contains(verdict) }
+    package func isFolded(_ kind: KeptKind) -> Bool { folded.contains(kind) }
 
     // A click on a group's header folds it, or opens it again, and the fold goes to ui-state.json.
-    package func toggleGroup(_ verdict: ReviewVerdict) {
-        if folded.remove(verdict) == nil { folded.insert(verdict) }
+    package func toggleGroup(_ kind: KeptKind) {
+        if folded.remove(kind) == nil { folded.insert(kind) }
         links.setFolded(folded)
     }
 
     // One line of the open tab's list: a group's header, with its title and whether it's open,
     // or a row.
     package enum ListItem: Equatable, Identifiable {
-        case header(ReviewVerdict, title: String, open: Bool)
+        case header(KeptKind, title: String, open: Bool)
         case row(ReviewRow)
 
         package enum ID: Hashable {
-            case header(ReviewVerdict)
+            case header(KeptKind)
             case row(PRKey)
         }
 
         package var id: ID {
             switch self {
-            case .header(let verdict, _, _): .header(verdict)
+            case .header(let kind, _, _): .header(kind)
             case .row(let row): .row(row.id)
             }
         }
     }
 
-    // The open tab's list, line by line, as the view draws it. On Reviewed each group's header
-    // comes first, then its rows unless it's folded. The other tabs have only their rows.
+    // The open tab's list, line by line, as the view draws it. On Reviewed and Closed each group's
+    // header comes first, then its rows unless it's folded. The other tabs have only their rows.
     package var listItems: [ListItem] {
-        guard tab == .reviewed else { return rows(tab).map(ListItem.row) }
+        guard tab == .reviewed || tab == .closed else { return rows(tab).map(ListItem.row) }
         return groups.flatMap { group in
-            let open = !isFolded(group.verdict)
-            let title = Self.groupTitle(group.verdict, count: group.rows.count)
-            let header = ListItem.header(group.verdict, title: title, open: open)
+            let open = !isFolded(group.kind)
+            let title = Self.groupTitle(group.kind, count: group.rows.count)
+            let header = ListItem.header(group.kind, title: title, open: open)
             return [header] + (open ? group.rows.map(ListItem.row) : [])
         }
     }
 
     // The header of a group: its name, a middle dot and its count.
-    nonisolated package static func groupTitle(_ verdict: ReviewVerdict, count: Int) -> String {
+    nonisolated package static func groupTitle(_ kind: KeptKind, count: Int) -> String {
         let name =
-            switch verdict {
-            case .requestChanges: "Changes requested"
-            case .comment: "Commented"
-            case .approve: "Approved"
+            switch kind {
+            case .verdict(.requestChanges): "Changes requested"
+            case .verdict(.comment): "Commented"
+            case .verdict(.approve): "Approved"
+            case .closure(.merged): "Merged"
+            case .closure(.closed): "Closed"
             }
         return "\(name) \u{00B7} \(count)"
     }

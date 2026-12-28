@@ -17,9 +17,8 @@ struct TableRow: Equatable {
     var isSelectable = true
     // It stands above the rows after it, and stays at the top while they go by.
     var isHeading = false
-    // The colour of a heading, which is an edge at its left and a fade over the rest of it. nil:
-    // it's a plain band.
-    var tint: TokenColour?
+    // nil: a heading is a plain band.
+    var tint: HeadingTint?
     // Whether it has the list's line under it.
     var hasLine = true
     // What the view shows. A row with the same one isn't drawn again.
@@ -33,6 +32,15 @@ struct TableRow: Equatable {
             && left.tint == right.tint && left.hasLine == right.hasLine
             && left.shows == right.shows
     }
+}
+
+// The colour of a heading: an edge at its left, and a fade over the rest of it from start to end.
+// The numbers are how much of the colour there is.
+struct HeadingTint: Equatable {
+    var colour: TokenColour
+    var edge: Double
+    var start: Double
+    var end: Double
 }
 
 // How the rows of one list differ from the ones of another.
@@ -364,7 +372,7 @@ final class RowCell: NSHostingView<AnyView> {}
 // band.
 final class LookRow: NSTableRowView {
     private let isHeading: Bool
-    private let tint: TokenColour?
+    private let tint: HeadingTint?
     private let look: RowLook
     private let answers: Bool
     fileprivate(set) var hasLine = true {
@@ -374,7 +382,7 @@ final class LookRow: NSTableRowView {
         didSet { if isPointedAt != oldValue { needsDisplay = true } }
     }
 
-    init(isHeading: Bool, tint: TokenColour?, look: RowLook, answers: Bool) {
+    init(isHeading: Bool, tint: HeadingTint?, look: RowLook, answers: Bool) {
         self.isHeading = isHeading
         self.tint = tint
         self.look = look
@@ -392,9 +400,11 @@ final class LookRow: NSTableRowView {
             // Rows go by under it, so it's filled before the fade.
             fill(bounds, SoftLook.sideBar)
             NSGradient(
-                starting: tint.opacity(0.22).nsColor, ending: tint.opacity(0.07).nsColor)?
+                starting: tint.colour.opacity(tint.start).nsColor,
+                ending: tint.colour.opacity(tint.end).nsColor)?
                 .draw(in: bounds, angle: 0)
-            fill(NSRect(x: 0, y: 0, width: 3, height: bounds.height), tint)
+            let edge = NSRect(x: 0, y: 0, width: 3, height: bounds.height)
+            fill(edge, tint.colour.opacity(tint.edge))
             return
         }
         if isHeading {

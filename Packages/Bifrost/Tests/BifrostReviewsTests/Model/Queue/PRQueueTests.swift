@@ -527,6 +527,26 @@ struct PRQueueTests {
         #expect(line(row) == "Your dismissed review \u{00b7} 1h ago" && row.group == .reviewed)
     }
 
+    // Only what merged is under Merged, and both start folded with the whole count.
+    @Test func mergedAndClosedAreApart() throws {
+        var state = R.turnedOn()
+        for (number, closure) in [(1, PRClosure.merged), (2, .closed), (3, .merged)] {
+            state.reviewed[try R.key("o/r#\(number)")] = ReviewedMark(
+                title: "A", author: "user-a", verdict: .approve, reviewedAt: R.at(-60),
+                updatedAt: R.at(-50), closure: closure, closedAt: R.at(-10 * Double(number)))
+        }
+        var made = PRQueue.make(
+            PRQueueFacts(
+                toReview: [], mine: [], reviewed: [],
+                closed: ReviewRows.closed(state, ReviewsConfig(), excluding: [], now: R.now),
+                answer: nil, state: state))
+        made.isPart = true
+        let shown = made.groups.filter { !$0.rows.isEmpty }
+        expectEqual(shown.map(\.id), [.merged, .closed])
+        expectEqual(shown.map { $0.rows.map(\.id.number) }, [[1, 3], [2]])
+        #expect(shown.allSatisfy { $0.id.startsFolded } && shown.map(made.count) == ["2", "1"])
+    }
+
     // The same pull request in two lists of the answer is one row.
     @Test func eachIsThereOnce() throws {
         let pr = try R.pull("o/r#1")
@@ -586,7 +606,7 @@ struct PRQueueTests {
         expectEqual(held.groups[3].rows.map(\.id.number), [2])
         // The words are the new ones, and the counts are the ones of now all the same.
         expectEqual(held.groups[1].rows[0].title, "B")
-        expectEqual(held.groups.map(\.count), [0, 2, 0, 0, 0, 1, 0, 0])
+        expectEqual(held.groups.map(\.count), [0, 2, 0, 0, 0, 1, 0, 0, 0])
         // One that's gone keeps its place until you've moved on.
         let fewer = PRQueue([try row(2, .waiting)])
         expectEqual(fewer.holding(shown).rows.map(\.id.number), [1, 2])

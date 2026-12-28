@@ -93,8 +93,8 @@ package struct ReviewsPanel: View {
         }
     }
 
-    // The lines of the list as the model gives them (listItems). On Reviewed a group's header
-    // comes before its rows. A header isn't a row, so it has no frame and no row menu.
+    // The lines of the list as the model gives them (listItems). On Reviewed and Closed a group's
+    // header comes before its rows. A header isn't a row, so it has no frame and no row menu.
     private func rowList(_ metrics: CanvasMetrics) -> some View {
         let (frames, clears) = (frames, clears)
         let rowFlash = model.snapshot.rowFlash
@@ -102,10 +102,10 @@ package struct ReviewsPanel: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(model.listItems.enumerated()), id: \.element.id) { index, item in
                     switch item {
-                    case .header(let verdict, let title, let open):
+                    case .header(let kind, let title, let open):
                         GroupHeader(
                             title: title, open: open, first: index == 0, style: model.style
-                        ) { model.toggleGroup(verdict) }
+                        ) { model.toggleGroup(kind) }
                     case .row(let row):
                         rowView(row, first: index == 0, rowFlash: rowFlash)
                     }

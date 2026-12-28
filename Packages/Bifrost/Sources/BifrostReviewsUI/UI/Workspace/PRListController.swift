@@ -232,17 +232,15 @@ enum QueueRows {
                     view: { AnyView(NothingToDo(isPart: queue.isPart)) }))
         }
         let unsent = page.unsent
-        var isAfterFolded: Bool?
         for group in queue.groups where !group.rows.isEmpty {
             let head = heading(group, page)
             let fold = { page.fold(group.id) }
-            if !isWide, let isAfterFolded { rows.append(gap(before: group.id, isAfterFolded)) }
-            isAfterFolded = head.isFolded
+            if !isWide, !rows.isEmpty { rows.append(line(before: group.id)) }
             rows.append(
                 TableRow(
                     id: "group:\(group.id)",
                     height: isWide ? QueueLook.heading : QueueLook.band, isSelectable: false,
-                    isHeading: true, tint: isWide ? nil : group.id.colour, shows: head,
+                    isHeading: true, tint: isWide ? nil : group.id.tint, shows: head,
                     view: {
                         isWide
                             ? AnyView(QueueHeadingView(heading: head, fold: fold))
@@ -263,7 +261,7 @@ enum QueueRows {
                 rows.append(
                     TableRow(
                         id: PRListController.id(row.id), height: made.height,
-                        // The gap after the last one is all that ends a group of the list.
+                        // The one before the next heading is all that ends a group of the list.
                         hasLine: isWide || row.id != group.rows.last?.id, shows: made.shows,
                         view: made.view,
                         // What can act is read at the click, as it changes no word of the row.
@@ -273,10 +271,9 @@ enum QueueRows {
         return rows
     }
 
-    private static func gap(before group: PRGroup, _ isAfterFolded: Bool) -> TableRow {
+    private static func line(before group: PRGroup) -> TableRow {
         TableRow(
-            id: "gap:\(group)", height: isAfterFolded ? QueueLook.foldedGap : QueueLook.groupGap,
-            isSelectable: false, shows: isAfterFolded,
+            id: "line:\(group)", height: QueueLook.groupLine, isSelectable: false, shows: true,
             view: { AnyView(SoftLook.listGap.color.accessibilityHidden(true)) })
     }
 

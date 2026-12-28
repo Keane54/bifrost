@@ -71,7 +71,7 @@ private struct PRQueueRules {
     private func ended(_ row: ReviewRow, _ closure: PRClosure) -> PRQueueRow {
         let isMerged = closure == .merged
         var made = made(
-            row, .closed,
+            row, isMerged ? .merged : .closed,
             PRReason(
                 isMerged ? "Merged" : "Closed",
                 at: reviewed[row.id]?.closedAt ?? reviewed[row.id]?.updatedAt, icon: .state),

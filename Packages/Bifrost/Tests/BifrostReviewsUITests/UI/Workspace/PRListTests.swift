@@ -99,28 +99,33 @@ struct PRListTests {
         }
     }
 
-    // Each heading has the colour of its group. A gap ends a group, a smaller one a folded group,
-    // and the last row before it has no line of its own.
-    @Test func aGapEndsEachGroup() throws {
+    // Each heading has the colour of its group, and it's quieter where it isn't your move. The same
+    // thin line comes before each one, and the last row before it has no line of its own.
+    @Test func aLineEndsEachGroup() throws {
         defer { review.window.close() }
         workspace.source.list.queue = PRQueue([
             try Workspace.row(1, .forReview), try Workspace.row(2, .forReview),
             try Workspace.row(3, .readyToMerge), try Workspace.row(4, .waiting),
+            try Workspace.row(5, .merged), try Workspace.row(6, .closed),
         ])
         func rows() -> [BifrostReviewsUI.TableRow] {
             QueueRows.make(page) { QueueRows.narrow($0, width: 320) }
         }
-        func gaps() -> [CGFloat?] { rows().filter { $0.id.hasPrefix("gap:") }.map(\.height) }
+        func lines() -> [CGFloat?] { rows().filter { $0.id.hasPrefix("line:") }.map(\.height) }
+        let tints = rows().filter(\.isHeading).compactMap(\.tint)
         expectEqual(
-            rows().filter(\.isHeading).map(\.tint), [Look.asked, Look.passed, SoftLook.second])
-        expectEqual(gaps(), [QueueLook.groupGap, QueueLook.groupGap])
-        #expect(rows().first?.isHeading == true && rows().last?.isSelectable == true)
+            tints.map(\.colour),
+            [Look.asked, Look.passed, Look.waiting, Look.merged, Look.failed])
+        #expect(tints[1].start > tints[2].start && tints[2] != tints[3])
+        expectEqual(lines(), [1, 1, 1, 1])
+        // Merged and Closed start folded.
+        #expect(rows().first?.isHeading == true && rows().last?.isHeading == true)
         expectEqual(rows().filter(\.isSelectable).map(\.hasLine), [true, false, false, false])
         page.fold(.readyToMerge)
-        expectEqual(gaps(), [QueueLook.groupGap, QueueLook.foldedGap])
+        expectEqual(lines(), [1, 1, 1, 1])
         // The table of all pull requests has none.
         let wide = QueueRows.make(page, isWide: true) { QueueRows.wide($0, width: 1280) }
-        #expect(!wide.contains { $0.id.hasPrefix("gap:") || $0.tint != nil || !$0.hasLine })
+        #expect(!wide.contains { $0.id.hasPrefix("line:") || $0.tint != nil || !$0.hasLine })
     }
 
     // An empty box closes when it loses the keyboard. If a press on the button did that, the click

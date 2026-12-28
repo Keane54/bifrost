@@ -1586,12 +1586,16 @@ struct ReviewsPartsTests {
         await h.end()
     }
 
-    // ui-state.json keeps the folded groups of Reviewed by name, and only the names Bifrost
+    // ui-state.json keeps the folded groups of Reviewed and Closed by name. Only the names Bifrost
     // knows give folded groups, so an unknown name, from a newer copy say, reads as nothing.
     @Test func theFoldNamesReadAsTheGroupsBifrostKnows() {
-        expectEqual(Shell.reviewsFolded(["approve", "comment"]), [.approve, .comment])
+        expectEqual(
+            Shell.reviewsFolded(["approve", "comment", "merged", "closed"]),
+            [
+                .verdict(.approve), .verdict(.comment), .closure(.merged), .closure(.closed),
+            ])
         let mixed = Shell.reviewsFolded(["requestChanges", "sideways", "APPROVED"])
-        expectEqual(mixed, [.requestChanges])
+        expectEqual(mixed, [.verdict(.requestChanges)])
         #expect(Shell.reviewsFolded(["sideways"]).isEmpty && Shell.reviewsFolded([]).isEmpty)
     }
 
@@ -1617,11 +1621,13 @@ struct ReviewsPartsTests {
         let model = ReviewsPanelModel(
             links: Shell.reviewsLinks(services), opener: FakeOpener(), look: PanelLook(),
             menu: { nil }, clock: ManualClock(), now: { Date() })
-        #expect(model.isFolded(.comment) && !model.isFolded(.approve))
-        model.toggleGroup(.approve)
+        #expect(model.isFolded(.verdict(.comment)) && !model.isFolded(.verdict(.approve)))
+        model.toggleGroup(.verdict(.approve))
         expectEqual(uiState.state.reviewsFolded, ["approve", "comment"])
-        model.toggleGroup(.comment)
+        model.toggleGroup(.verdict(.comment))
         expectEqual(uiState.state.reviewsFolded, ["approve"])
+        model.toggleGroup(.closure(.merged))
+        expectEqual(uiState.state.reviewsFolded, ["approve", "merged"])
         await uiState.saveNow()
     }
 

@@ -1659,7 +1659,8 @@ count, as new comments and replies would need a much heavier read of every PR at
 
 Closed keeps the PRs you've reviewed that have since merged or closed, also until you clear them.
 A PR moves here from Reviewed at the first poll that finds it merged or closed, and back again if
-it's reopened, and the latest to merge or close comes first. Line 2 starts with "Merged" in the
+it's reopened. The rows sit in two groups, Merged and then Closed, which fold like the ones of
+Reviewed, and in each the latest one comes first. Line 2 starts with "Merged" in the
 accent colour or "Closed" in the dim colour, each with its square as on a My PRs row, then the
 author and how long ago it merged or closed, and your verdict on the right. A Closed row doesn't
 count new commits.
