@@ -298,8 +298,7 @@ while Cmd is held, so pressing Cmd makes Bifrost forget any held key, and so doe
     <code>hasMarkedText()</code>), Bifrost stays out of its way:</p>
     <ul><li>no binding matches, so no shortcut can fire;</li><li>Space types as normal and never starts
     dictation;</li>
-    <li>Shift+Enter goes to the input method instead of the <a class="g" href="#g-pty">PTY</a>, which is a
-    deliberate difference from the Electron version of Bifrost;</li>
+    <li>Shift+Enter goes to the input method instead of the <a class="g" href="#g-pty">PTY</a>;</li>
     <li>Enter in the send box doesn't send the message.</li></ul></div>
   <div class="card chat"><h3>Dead keys and other layouts</h3>
     <p>A <a class="g" href="#g-dead-key">dead key</a> such as Option+E hasn't typed anything yet, so the only way
@@ -476,10 +475,9 @@ sent to the PTY all match exactly.</p>
     <li>With the hold time cut to 100 ms, exactly 5 fail, because their taps now count as holds:
     <code>slot/dictation:hold/chat-tap</code>, <code>dictation/tap-249</code>, <code>dictation/rollover</code>,
     <code>dictation/blur-in-wait</code> and <code>dictation/close-in-wait</code>.</li></ul>
-    <p>Two scenarios expect a different result from the Electron app on purpose. In
-    <code>shift-enter/composing</code>, Shift+Enter during composition goes to the input method, and in
-    <code>hold-gate/rollover-stale</code>, releasing a hold key always clears it, so a stale hold key can't turn a
-    later row click into a hold action.</p></div>
+    <p>Two scenarios are there for a bug each. In <code>shift-enter/composing</code>, Shift+Enter during
+    composition goes to the input method, and in <code>hold-gate/rollover-stale</code>, releasing a hold key always
+    clears it, so a stale hold key can't turn a later row click into a hold action.</p></div>
 </div>
 
 <div id="code-map" class="anchor"></div>

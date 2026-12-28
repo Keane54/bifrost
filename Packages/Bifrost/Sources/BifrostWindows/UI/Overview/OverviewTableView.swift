@@ -662,9 +662,8 @@ package final class OverviewRowsView: NSView, NSTableViewDataSource, NSTableView
     package func selectionShouldChange(in tableView: NSTableView) -> Bool { false }
 }
 
-// A key that scrolls the rows, as the keys scrolled the list of the Electron app. The window
-// filter takes each Bifrost key first, so only a key that no binding took comes here. A key with
-// Command, Control or Option does not scroll.
+// A key that scrolls the rows. The window filter takes each Bifrost key first, so only a key that
+// no binding took comes here. A key with Command, Control or Option does not scroll.
 package enum RowsScroll: Equatable {
     case pageUp, pageDown, top, bottom, left, right
 
@@ -814,8 +813,8 @@ package final class OverviewHeaderView: NSTableHeaderView {
 
     // MARK: - The drawing
 
-    // The header has the panel colour, as the sticky header of the Electron app had, so the rows
-    // that scroll under it do not show through. The header that the user drags draws last, at
+    // The header has the panel colour, so the rows that scroll under it do not show through. The
+    // header that the user drags draws last, at
     // its live place.
     override package func draw(_ dirtyRect: NSRect) {
         guard let table = tableView else { return }

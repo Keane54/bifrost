@@ -257,7 +257,7 @@ struct StoreFieldEdgeTests {
         expectEqual(load("{\"deferred\":\(json)}").deferred, expected)
     }
 
-    // A row ID in the UUID form is lower case at the load (row D25), in each map key and each
+    // A row ID in the UUID form is lower case at the load, in each map key and each
     // list. Two keys of one map for one row: the lower-case key wins, then the first key in sort
     // order. In a list, the first entry of the row wins. Another ID keeps its case.
     @Test func eachRowIDInTheUUIDFormIsLowerCaseAndTheFirstValueWins() {

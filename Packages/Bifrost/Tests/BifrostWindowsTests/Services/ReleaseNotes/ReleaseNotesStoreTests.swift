@@ -23,7 +23,7 @@ struct ReleaseNotesStoreTests {
         expectEqual(store.state, ReleaseNotesState())
     }
 
-    @Test func aFileOfTheElectronAppKeepsItsVersionAndItsOtherFields() async throws {
+    @Test func aSavedFileKeepsItsVersionAndItsOtherFields() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
         let file = folder.url.appending(path: "release-notes.json")

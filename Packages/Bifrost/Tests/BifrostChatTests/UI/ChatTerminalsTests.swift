@@ -131,7 +131,7 @@ struct ChatTerminalsTests {
     }
 
     // The agent view of the screen makes the window attach again. The reattach closes the old
-    // attach first, and its spawn waits at a gate. The window closes during that spawn (C6):
+    // attach first, and its spawn waits at a gate. The window closes during that spawn:
     // when the spawn ends, the manager closes the new child. Each child gets one SIGHUP, by its
     // pid, and ends.
     @Test func aCloseDuringAReattachEndsTheOldAndTheNewChild() async throws {
@@ -168,7 +168,7 @@ struct ChatTerminalsTests {
 
     // The same close during a reattach, and a newer window of the session waits for the session
     // list. The end of the old spawn closes only its own child. The newer window then attaches
-    // with its own PTY, and gets no signal (C6).
+    // with its own PTY, and gets no signal.
     @Test func aCloseDuringAReattachGivesNoEffectToANewerWindow() async throws {
         let chat = try ChatFixture()
         try chat.writeScreen(Self.agentView)

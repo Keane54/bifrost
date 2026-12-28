@@ -65,7 +65,7 @@ private let sendTimes: [(JSONValue, Int)] = [
     (.int(R + 10_001), R), (.int(R - 10_001), R), (.int(R + 1_000_000_000), R),
     (.int(0), R), (.int(-1), R),
     (.double(R.asDouble + 10_000.5), R), (.double(R.asDouble - 10_000.5), R),
-    // A fraction inside the drift gives the whole millisecond toward zero (L3).
+    // A fraction inside the drift gives the whole millisecond toward zero.
     (.double(R.asDouble + 0.5), R), (.double(R.asDouble + 9_999.9), R),
     (.double(R.asDouble - 0.5), R - 1), (.double(R.asDouble - 9_999.9), R - 10_000),
     (.double(1.5), R), (.double(1e300), R), (.double(-1e300), R),
@@ -110,7 +110,7 @@ struct LiveHeaderEdgeTests {
         expectEqual((state(header(sid: sid)) != nil), accepted)
     }
 
-    // A time after the receipt gives the receipt time (L4).
+    // A time after the receipt gives the receipt time.
     @Test(
         "the send time stays up to 10 s before the receive time, or the receive time is used",
         arguments: sendTimes)
@@ -321,7 +321,7 @@ struct LiveUsageEdgeTests {
             (.int(1_000_000), 1_000_000), (.double(1e18), 1_000_000_000_000_000_000),
             (.int(0), nil), (.int(-1), nil), (.double(-0.5), nil), (.string("1"), nil),
             (.null, nil),
-            // A window that is not a whole number in the Int range goes (L3).
+            // A window that is not a whole number in the Int range goes.
             (.double(1.5), nil), (.double(1e19), nil),
         ])
     func contextWindow(value: JSONValue, expected: Int?) {

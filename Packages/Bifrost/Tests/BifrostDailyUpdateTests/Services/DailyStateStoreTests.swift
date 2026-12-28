@@ -14,11 +14,11 @@ struct DailyStateStoreTests {
         let layout: DailyLayout
         let log = Recorder<StoreEvent>()
 
-        // A test home with a state file of the Electron app, or with no file.
-        init(electronState: Bool) throws {
+        // A test home with a saved state file, or with no file.
+        init(saved: Bool) throws {
             home = try TemporaryFolder()
             layout = DailyLayout(folder: home.url.appending(path: "daily-update"))
-            if electronState {
+            if saved {
                 try FileManager.default.createDirectory(
                     at: layout.folder, withIntermediateDirectories: true)
                 try fixtureData("daily-update/state.json").write(to: layout.stateFile)
@@ -30,13 +30,11 @@ struct DailyStateStoreTests {
         }
     }
 
-    @Test func theFirstOpenKeepsACopy() async throws {
-        let setup = try Setup(electronState: true)
+    // The next open has what the last one saved, and the folder gets no other file.
+    @Test func aSaveIsThereAtTheNextOpen() async throws {
+        let setup = try Setup(saved: true)
         defer { setup.home.remove() }
-        let original = try fixtureData("daily-update/state.json")
         let store = try await setup.open()
-        try expectEqual(Data(contentsOf: setup.layout.stateCopy), original)
-        // A later save and a later open never replace the copy.
         var next = store.state
         next.setSkipped(true)
         store.keep(next)
@@ -44,12 +42,12 @@ struct DailyStateStoreTests {
         await store.close()
         let again = try await setup.open()
         #expect(again.state.marks.skipped)
-        try expectEqual(Data(contentsOf: setup.layout.stateCopy), original)
+        try expectEqual(names(setup.layout.folder), [".lock", "state.json"])
         #expect(setup.log.values.isEmpty)
     }
 
-    @Test func theElectronStateOpensWithEveryValue() async throws {
-        let setup = try Setup(electronState: true)
+    @Test func aSavedStateOpensWithEveryValue() async throws {
+        let setup = try Setup(saved: true)
         defer { setup.home.remove() }
         let store = try await setup.open()
         let state = store.state
@@ -77,18 +75,17 @@ struct DailyStateStoreTests {
             state.lastRun,
             DailyRun(
                 at: Date(timeIntervalSince1970: 1_780_003_600), ok: false, failure: .timeout))
-        // A save gives the same file, so the Electron form is kept.
+        // A save of the same state gives the same file.
         store.keep(state)
         await store.saved()
         try expectEqual(readSaved(setup.layout.stateFile), fixtureJSON("daily-update/state.json"))
     }
 
-    @Test func aMissingFileGivesTheEmptyStateAndNoCopy() async throws {
-        let setup = try Setup(electronState: false)
+    @Test func aMissingFileGivesTheEmptyState() async throws {
+        let setup = try Setup(saved: false)
         defer { setup.home.remove() }
         let store = try await setup.open()
         expectEqual(store.state, .empty)
-        #expect(!FileManager.default.fileExists(atPath: path(setup.layout.stateCopy)))
         var next = store.state
         next.rollDay(to: "2026-11-18")
         store.keep(next)
@@ -97,24 +94,24 @@ struct DailyStateStoreTests {
     }
 
     @Test func aSecondOpenIsRefused() async throws {
-        let setup = try Setup(electronState: false)
+        let setup = try Setup(saved: false)
         defer { setup.home.remove() }
         let first = try await setup.open()
-        // The Electron file appears while the first copy runs.
+        // A state file appears while the first copy runs.
         try fixtureData("daily-update/state.json").write(to: setup.layout.stateFile)
         await #expect(throws: DailyStoreError.otherCopy) { try await setup.open() }
         expectEqual(
             DailyStoreError.otherCopy.message,
             "Daily update is running in another copy of Bifrost.")
         // The refused copy wrote nothing.
-        #expect(!FileManager.default.fileExists(atPath: path(setup.layout.stateCopy)))
+        try expectEqual(names(setup.layout.folder), [".lock", "state.json"])
         try expectEqual(
             Data(contentsOf: setup.layout.stateFile), fixtureData("daily-update/state.json"))
         await first.close()
     }
 
     @Test func aClosedStoreFreesTheLock() async throws {
-        let setup = try Setup(electronState: false)
+        let setup = try Setup(saved: false)
         defer { setup.home.remove() }
         let first = try await setup.open()
         await first.close()
@@ -131,7 +128,7 @@ struct DailyStateStoreTests {
 
     // Two closes at the same time both end, and they free the lock one time.
     @Test func aSecondCloseWaitsForTheFirst() async throws {
-        let setup = try Setup(electronState: false)
+        let setup = try Setup(saved: false)
         defer { setup.home.remove() }
         let first = try await setup.open()
         var next = first.state
@@ -147,18 +144,17 @@ struct DailyStateStoreTests {
         await second.close()
     }
 
-    @Test func aFailedCopyKeepsTheStateInMemoryAndWritesNothing() async throws {
-        let setup = try Setup(electronState: true)
+    // A file that can't be read, here a folder at its path, is never written over. The state then
+    // lasts until the quit.
+    @Test func aFileThatCannotBeReadKeepsTheStateInMemory() async throws {
+        let setup = try Setup(saved: false)
         defer { setup.home.remove() }
-        // A sync that fails makes the copy fail, after the lock is taken.
-        let failing = WriteSteps(
-            sync: { _ in throw POSIXError(.EIO) }, rename: WriteSteps.system.rename)
-        let original = try fixtureData("daily-update/state.json")
-        let store = try await DailyStateStore.open(
-            layout: setup.layout, log: setup.log, steps: failing)
-        expectEqual(store.state.marks.date, "2026-11-17")
+        try FileManager.default.createDirectory(
+            at: setup.layout.stateFile, withIntermediateDirectories: true)
+        let store = try await setup.open()
+        expectEqual(store.state, .empty)
         let failed = setup.log.values.contains {
-            if case .copyFailed = $0 { true } else { false }
+            if case .readFailed = $0 { true } else { false }
         }
         #expect(failed)
         var next = store.state
@@ -166,15 +162,15 @@ struct DailyStateStoreTests {
         store.keep(next)
         await store.saved()
         #expect(store.state.marks.skipped)
-        try expectEqual(Data(contentsOf: setup.layout.stateFile), original)
         await store.close()
+        try expectEqual(names(setup.layout.folder), [".lock", "state.json"])
+        try expectEqual(names(setup.layout.stateFile), [])
     }
 
-    @Test func theLayoutHasTheElectronFiles() {
+    @Test func theLayoutHasItsFiles() {
         let layout = DailyLayout(
             folder: URL(filePath: "/tmp/x/daily-update", directoryHint: .isDirectory))
         expectEqual(layout.stateFile.lastPathComponent, "state.json")
-        expectEqual(layout.stateCopy.lastPathComponent, "state.json.before-native")
         expectEqual(layout.exportFile.lastPathComponent, "settings.json")
         expectEqual(layout.runsFolder.lastPathComponent, "runs")
         expectEqual(layout.lockFile.lastPathComponent, ".lock")

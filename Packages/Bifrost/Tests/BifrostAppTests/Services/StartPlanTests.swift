@@ -125,13 +125,13 @@ struct StartPlanTests {
         expectEqual(plan.registryFile.path, "\(support)/registry.json")
     }
 
-    // The reviews folder of the development app and the reviews
-    // folder of the Electron app, where a PR session can write, in the home and in the real home.
+    // The reviews folders of the development app and of the release app, where a PR session can
+    // write, in the home and in the real home.
     @Test func branchSkipsBothReviewsFolders() throws {
         let own = "/tmp/x/.bifrost-native-dev/reviews/repos"
-        let electron = "/tmp/x/.bifrost/reviews/repos"
+        let other = "/tmp/x/.bifrost/reviews/repos"
         for identity in [try development(), try release()] {
-            expectEqual(plan(identity, testHome: false).branchSkipRoots, [own, electron])
+            expectEqual(plan(identity, testHome: false).branchSkipRoots, [own, other])
         }
         // A test home also skips the folders of the real home: the claude of a test home can
         // list the real sessions.
@@ -139,7 +139,7 @@ struct StartPlanTests {
         expectEqual(
             roots,
             [
-                own, electron, "/Users/someone/.bifrost-native-dev/reviews/repos",
+                own, other, "/Users/someone/.bifrost-native-dev/reviews/repos",
                 "/Users/someone/.bifrost/reviews/repos",
             ])
         expectEqual(Set(roots).count, roots.count)
@@ -243,7 +243,7 @@ struct StartPlanTests {
         #expect(plan(try development(), testHome: true, folders: other).testPort == nil)
     }
 
-    // The test port is never in the real home, never in a folder of the Electron app and never
+    // The test port is never in the real home, never in the dot folder of the release app and never
     // in the folder of the shared Live socket: for each identity, each home, each test home value
     // and the folders of each identity. A "test home" that is the real home gives no test port.
     @Test func theTestPortIsNeverInTheRealHome() throws {
@@ -308,8 +308,8 @@ struct StartPlanTests {
         }
     }
 
-    // The UI stores are in the support folder, with the names of the
-    // Electron app. The folders of another identity do not change them.
+    // The UI stores are in the support folder. The folders of another identity do not change
+    // them.
     @Test func theUIStoresAreInTheDevelopmentSupportFolder() throws {
         let support = "/tmp/x/Library/Application Support/Bifrost Native Dev"
         let other = DataFolders(identity: try release(), home: home)
@@ -323,7 +323,7 @@ struct StartPlanTests {
 
     // The run folder of Open in terminal is in the dot folder of the identity, also with the
     // folders of another identity. So the development app never uses ~/.bifrost/run, and only
-    // the release app uses it, as the Electron app does.
+    // the release app uses it.
     @Test func theRunFolderIsInTheOwnDotFolder() throws {
         let other = DataFolders(identity: try release(), home: home)
         for folders in [nil, other] {
@@ -394,7 +394,7 @@ struct StartPlanBranchTests {
         expectEqual(runner.calls.count, 1)
     }
 
-    // The Electron reviews folder and the reviews folder of the development app.
+    // The reviews folder of the release app and of the development app.
     @Test func theBranchReaderRunsNoGitInTheReviewsFolderOfTheSharedHome() async throws {
         let temp = try TemporaryFolder()
         defer { temp.remove() }

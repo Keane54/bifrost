@@ -5,8 +5,8 @@ import BifrostTestSupport
 import Foundation
 import Testing
 
-// The lines of the Live details mod: each kind and each bad field, and the Swift rules of
-// docs/ports/live/DELIBERATE-DIFFERENCES.md. LiveLineEdgeTests has the edge cases of each field.
+// The lines of the Live details mod: each kind and each bad field. LiveLineEdgeTests has the edge
+// cases of each field.
 
 private let S = "73b5ca76-a4a8-4f97-9764-e41657296414"
 private let R = 1005
@@ -271,9 +271,8 @@ struct LiveLineTests {
         expectEqual(usage(text)?.rateLimits?.fiveHour?.resetsAt, expected)
     }
 
-    // L2: the rules of the JSON decoder (S6 of the stores port, D11 of the registry). A number
-    // outside the Double range drops only its usage field, as in the old app. In the header, it
-    // drops the line.
+    // The rules of the JSON decoder. A number outside the Double range drops only its usage field.
+    // In the header, it drops the line.
     @Test func theJSONDecoderReadsTheLine() {
         let head = "{\"v\":1,\"sid\":\"\(S)\",\"kind\":\"usage\""
         expectEqual(usage(head + ",\"at\":1000,\"costUsd\":1e400}"), LiveUsage())

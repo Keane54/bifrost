@@ -74,17 +74,6 @@ public final class ShellTestPort {
             })
     }
 
-    // The report of the import of this start for the state of the test port: the fields of the
-    // marker file with no version. null when no import ran.
-    public var importState: JSONValue {
-        guard let report = shell.services.importReport else { return .null }
-        return [
-            "at": .int(report.at), "imported": .array(report.imported.map(JSONValue.string)),
-            "kept": .array(report.kept.map(JSONValue.string)),
-            "skipped": .object(report.skipped.mapValues(JSONValue.string)),
-        ]
-    }
-
     // The saved settings for the state of the test port: the fields of settings.json. null
     // before the settings store opens.
     public var settingsState: JSONValue {

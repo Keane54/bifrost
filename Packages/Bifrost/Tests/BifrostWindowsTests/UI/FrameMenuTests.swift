@@ -173,7 +173,7 @@ struct FrameMenuTests {
         try p.driver.key("Return", in: root)
         try expectEqual(p.setName(), "Mine")
         expectEqual(field.stringValue, "Mine")
-        // A name of 40 Characters is the longest (row OV6): 40 emoji fit, and a 41st does not.
+        // A name of 40 Characters is the longest: 40 emoji fit, and a 41st does not.
         let emoji = String(repeating: "👍🏽", count: 40)
         try p.type(emoji + "👍🏽")
         expectEqual(field.stringValue, emoji)

@@ -54,7 +54,7 @@ package struct ChatKeyAction: Sendable, Equatable {
     //   wait go away, so a waiting Enter cannot submit a part of the text
     //   (docs/behaviour/dictation.md, The typer).
     // - Shift+Enter gives a new line, not a submit (KeyRoute). During a composition of an input
-    //   method, the key goes to the input method (row K2).
+    //   method, the key goes to the input method.
     package init(_ event: KeyEvent, waits: Bool) {
         self.init()
         if event.isDown && !event.isModifierKey {

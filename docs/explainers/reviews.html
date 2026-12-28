@@ -382,8 +382,7 @@ stops any other code from building its own.</p>
   <tr><td>Answer a trust prompt or write <code>~/.claude.json</code></td><td>Bifrost only reads that file, with a
   20 MB cap; the trust terminal shows Claude Code's own prompt for you to answer</td></tr>
   <tr><td>Push to your branch without your say-so</td><td>Automatic request rounds need the
-  <a class="g" href="#g-consent">consent</a> of a confirmed turn-on in this app; the take-over of the Electron state
-  starts with none</td></tr>
+  <a class="g" href="#g-consent">consent</a> of a confirmed turn-on, and a new state starts with none</td></tr>
   <tr><td>Run Reviews twice on one folder</td><td>The <a class="g" href="#g-lock">Reviews lock</a>: a second copy
   says "Reviews is running in another copy of Bifrost." and does nothing on GitHub</td></tr>
   <tr><td>Grow a new way round the types</td><td>The <a class="g" href="#g-forbidden">forbidden rules</a> of
@@ -420,8 +419,7 @@ a review round must leave its result on the Mac and write nothing at all.</p>
   (<code>ReviewsParts</code>, which joins them to the settings)</td></tr>
   <tr><td>The checks and the smoke test</td><td><code>scripts/check_forbidden.py</code>, <code>scripts/smoke.sh</code>,
   <code>scripts/fake-gh/gh</code>, <code>scripts/smoke-fixtures/reviews/</code></td></tr>
-  <tr><td>The rules</td><td><code>docs/behaviour/reviews.md</code>,
-  <code>docs/ports/reviews/DELIBERATE-DIFFERENCES.md</code></td></tr>
+  <tr><td>The rules</td><td><code>docs/behaviour/reviews.md</code></td></tr>
 </table></div>
 
 <h2 id="glossary">Glossary</h2>
@@ -433,7 +431,7 @@ a review round must leave its result on the Mac and write nothing at all.</p>
   write has to be added to the type, where review and the checks see it.</dd>
   <dt id="g-consent">Consent</dt><dd><code>autoFixConsent</code>, <code>conflictConsent</code> and
   <code>ciConsent</code> in the state: each is true only after you turn on its setting ("Address comments on my PRs
-  automatically", "Resolve merge conflicts automatically" or "Fix failed checks automatically") in this app and
+  automatically", "Resolve merge conflicts automatically" or "Fix failed checks automatically") and
   confirm. Without it, that work never starts by itself.</dd>
   <dt id="g-forbidden">Forbidden rules</dt><dd>The rules of <code>scripts/check_forbidden.py</code>
   (<code>github-write</code>, <code>github-never</code>, <code>git-push</code>, <code>user-click</code> and

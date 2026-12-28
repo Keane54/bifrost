@@ -36,7 +36,7 @@ public enum PanelKind: String, Sendable, CaseIterable {
 }
 
 // The ID of a panel: one case for each kind. A text from a file or from the test port becomes a
-// panel ID only through the parse init?(_:), and text gives the stored form back (row W1). An
+// panel ID only through the parse init?(_:), and text gives the stored form back. An
 // Overview number is 1 to 99. A session ID is a SessionID: a UUID in lower case, so the two forms
 // of one ID are one panel.
 public enum PanelID: Hashable, Sendable {

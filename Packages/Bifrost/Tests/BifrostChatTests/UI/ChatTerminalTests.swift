@@ -796,8 +796,8 @@ struct ChatTerminalTests {
     }
 
     // A Cmd key with a printable character that no Bifrost key and no menu item takes goes
-    // nowhere, as in xterm.js. With the kitty keyboard protocol on, SwiftTerm would send it to
-    // Claude Code as a super key.
+    // nowhere. With the kitty keyboard protocol on, SwiftTerm would send it to Claude Code as a
+    // super key.
     @Test func aCmdKeyWithTextGoesNowhere() async throws {
         let chat = try ChatFixture(fakePTY: true)
         try chat.writeScreen("\u{1b}[>1u")

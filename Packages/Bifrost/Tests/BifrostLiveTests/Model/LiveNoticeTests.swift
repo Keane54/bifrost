@@ -34,7 +34,7 @@ private let pluginStep =
 
 @Suite("the Live details notice and rules")
 struct LiveNoticeTests {
-    @Test func theTextsAreTheTextsOfTheElectronApp() {
+    @Test func eachTextIsExact() {
         expectEqual(
             LiveTexts.reloadNote,
             "Sessions that run now get the change after /reload-plugins or a restart.")
@@ -52,7 +52,7 @@ struct LiveNoticeTests {
         expectEqual(LiveTexts.installLead, "Install makes these changes:")
     }
 
-    @Test func theButtonLabelsAreTheLabelsOfTheElectronApp() {
+    @Test func eachButtonLabelIsExact() {
         let labels = LiveActionID.allCases.map(\.label)
         expectEqual(labels, ["Install", "Turn on", "Turn off", "Remove", "Try again"])
         expectEqual(

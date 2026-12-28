@@ -13,7 +13,7 @@ private func developmentIdentity() throws -> AppIdentity {
     try #require(AppIdentity(bundleID: "com.example.app.native-dev"))
 }
 
-@Test func developmentFoldersAreNotElectronFolders() throws {
+@Test func developmentFoldersAreNotTheReleaseFolders() throws {
     let home = URL(fileURLWithPath: "/tmp/x")
     let folders = DataFolders(identity: try developmentIdentity(), home: home)
     expectEqual(

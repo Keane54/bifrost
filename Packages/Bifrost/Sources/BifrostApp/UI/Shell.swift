@@ -24,7 +24,7 @@ import Heimdall
 // the key commands, the box alerts, the session input and the two UI stores.
 //
 // The start (docs/behaviour/shell.md, "The start order"): the delegate opens the two UI stores
-// after the one-time import of the Electron data, then makes the shell, then starts the services.
+// first, then makes the shell, then starts the services.
 // The shell:
 // 1. Makes the chat terminals at once. They get the PTY manager and the session input when the
 //    services find claude (attach(ptys:input:)), before the first rows.

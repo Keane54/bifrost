@@ -474,14 +474,12 @@ package final class ReviewsParts {
         opens += 1
         let number = opens
         phase = .opening(number)
-        let (layout, storeLog, steps, time, clock) = (
-            layout, storeLog, steps, tools.now(), tools.clock
-        )
+        let (layout, storeLog, steps, clock) = (layout, storeLog, steps, tools.clock)
         lifecycle.add { [weak self] in
             let result: Result<ReviewsStore, ReviewsStoreError>
             do throws(ReviewsStoreError) {
                 let store = try await ReviewsStore.open(
-                    layout: layout, log: storeLog, now: time, steps: steps, clock: clock)
+                    layout: layout, log: storeLog, steps: steps, clock: clock)
                 result = .success(store)
             } catch {
                 result = .failure(error)

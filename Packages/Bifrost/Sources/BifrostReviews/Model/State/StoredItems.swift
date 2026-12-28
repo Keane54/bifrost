@@ -1,6 +1,5 @@
-// The stored items of state.json, with the field names of the Electron file (docs/behaviour/
-// reviews.md, "The state"). These are the only forms of these items: the work rules and the
-// outbox rules of the request rounds work on them.
+// The stored items of state.json (docs/behaviour/reviews.md, "The state"). These are the only forms
+// of these items: the work rules and the outbox rules of the request rounds work on them.
 import BifrostFoundation
 import Foundation
 
@@ -61,7 +60,7 @@ package struct Question: Sendable, Equatable, StoredValue {
         case thread, comment
     }
 
-    // The limits in UTF-16 code units, as the Electron app counts them.
+    // The limits in UTF-16 code units.
     package static let maxText = 500
     package static let maxLine = 300
     package static let maxPlace = 300
@@ -633,9 +632,8 @@ package struct VoicePair: Sendable, Equatable, StoredValue {
 // request waits until no failed check stops a review, or until a draft is ready for review
 // (ReviewsState.recordNotices). knowsOptional is false for a wait from 2.0.0 or before, which could
 // be for an optional check. waitsAsDraft: the PR was a draft at the last poll, so it's something
-// new once it's ready. File: an entry of requests. These are fields of Bifrost only: the Electron
-// app did not write them. The file has them only while the notice waits, so a mark with no wait has
-// the form of the Electron app.
+// new once it's ready. File: an entry of requests. The file has the fields of the wait only while
+// the notice waits.
 package struct RequestMark: Sendable, Equatable, StoredValue {
     package var firstSeen: Date
     package var baseline: Bool

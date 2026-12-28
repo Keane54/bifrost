@@ -18,8 +18,7 @@
 # The list of the mod files is the list of FolderSync.modFiles. Change the two lists together.
 #
 # The script prints one line for each fault and exits 1. With no fault, it prints "bundled files
-# ok" and exits 0. A bad argument exits 2. The script only reads files. It never reads the
-# Electron repo.
+# ok" and exits 0. A bad argument exits 2. The script only reads files.
 set -u
 
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then

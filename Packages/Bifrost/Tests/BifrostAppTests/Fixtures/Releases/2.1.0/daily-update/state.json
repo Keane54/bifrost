@@ -1,0 +1,99 @@
+{
+  "areas": {
+    "a1": {
+      "copied": true,
+      "draft": "**Daily update**\nDone: the search fix",
+      "edited": true,
+      "items": [
+        {
+          "from": "Open",
+          "id": "T-1",
+          "kind": "ticket",
+          "title": "A ticket",
+          "to": "Done",
+          "url": "https://example.test/T-1"
+        },
+        {
+          "id": "PR-7",
+          "kind": "pr",
+          "title": "A merged PR"
+        }
+      ],
+      "moved": true,
+      "pending": "**Daily update**\nA newer draft",
+      "pendingRead": 1794000001000,
+      "read": 1794000000000,
+      "since": 1793913600000
+    },
+    "a2": {
+      "draft": "Nothing moved",
+      "edited": false,
+      "items": [],
+      "moved": false
+    }
+  },
+  "futureField": {
+    "level": 3
+  },
+  "isLonger": true,
+  "lastRun": {
+    "at": 1794003600000,
+    "failure": "timeout",
+    "ok": false
+  },
+  "lastSent": {
+    "a1": 1793913600000,
+    "a2": 1794086400000
+  },
+  "leftOut": [
+    "T-3"
+  ],
+  "marks": {
+    "date": "2026-11-10",
+    "firstShown": true,
+    "secondShown": false,
+    "sent": {
+      "a2": 1794086400000
+    },
+    "skipped": false
+  },
+  "notices": [
+    {
+      "detail": "docs",
+      "kind": "repo-missing"
+    }
+  ],
+  "pendingReadTo": {
+    "a1": 1794000001000
+  },
+  "prevSent": {
+    "a1": 1793827200000
+  },
+  "readTo": {
+    "a2": 1794086400000
+  },
+  "refusedAgent": "2.1.300",
+  "sends": {
+    "a2": [
+      {
+        "readTo": 1794086400000,
+        "sent": 1794086400000
+      }
+    ]
+  },
+  "unplaced": [
+    {
+      "id": "T-9",
+      "kind": "ticket",
+      "title": "Unplaced"
+    }
+  ],
+  "updates": [
+    {
+      "area": "a2",
+      "at": 1794086400000,
+      "text": "The guide is out."
+    }
+  ],
+  "version": 1
+}

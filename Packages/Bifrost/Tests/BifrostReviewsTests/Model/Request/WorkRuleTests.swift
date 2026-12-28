@@ -121,9 +121,9 @@ struct WorkRuleTests {
     }
 
     // A click counts only through the trigger of its round. A saved Address comments or Address
-    // Copilot comments mark with no click (one that the Electron app kept, or one that a stopped
-    // round left) never makes an old, held or later Copilot item work, and a poll starts no round
-    // for it. The click itself still takes them.
+    // Copilot comments mark with no click (one that a stopped round left) never makes an old, held
+    // or later Copilot item work, and a poll starts no round for it. The click itself still takes
+    // them.
     @Test func aSavedClickMakesNoWorkByItself() throws {
         var stale = PRState()
         stale.handleOlder = true
@@ -173,7 +173,7 @@ struct WorkRuleTests {
     // A trusted comment from before fixFrom never makes work by itself, also when it is after the
     // read of the failed round, the last reply or the question: a held item stays held, and a
     // handled item or an open question waits for Address comments. A comment from fixFrom on is
-    // work. This is the case of an item that the take-over held, or that the Electron app handled.
+    // work.
     @Test func aCommentFromBeforeFixFromNeverMakesWork() throws {
         let mark = fixFrom.addingTimeInterval(-24 * 60 * 60)
         var state = PRState()

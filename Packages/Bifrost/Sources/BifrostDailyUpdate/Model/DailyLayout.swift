@@ -1,7 +1,6 @@
 import Foundation
 
-// The files of the Daily update in its folder (SharedClaudeState.dailyUpdateFolder). The folder
-// has the layout of the Electron app, so the app takes the state over in place.
+// The files of the Daily update in its folder (SharedClaudeState.dailyUpdateFolder).
 package struct DailyLayout: Sendable, Equatable {
     package let folder: URL
 
@@ -11,8 +10,6 @@ package struct DailyLayout: Sendable, Equatable {
 
     // The day state.
     package var stateFile: URL { file("state.json") }
-    // The copy of the day state that the first open of this app makes. It is never replaced.
-    package var stateCopy: URL { file("state.json.before-native") }
     // The skills export of the settings.
     package var exportFile: URL { file("settings.json") }
     // The files of the runs.

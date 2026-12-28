@@ -1,5 +1,5 @@
 #!/bin/sh
-# One run of the debug bench of the native app (phase 3b, Task 4).
+# One run of the debug bench of the app.
 #
 # Usage: tools/bench/run.sh [options] <plan> <chats> <out>
 #   <plan>   gate (92 s) or short (30 s): the timeline of BenchPlan.swift.

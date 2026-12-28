@@ -3,11 +3,11 @@ import BifrostTestSupport
 import Foundation
 import Testing
 
-// The tests of the tokens that the native app has. The tokens are Swift constants that the user
-// approved. The tests pin each value, and check the rules of the panel colours.
+// The tokens are Swift constants that the user approved. The tests pin each value, and check the
+// rules of the panel colours.
 
-// The Swift token of each CSS name that the native app has.
-private let tokens: [(css: String, token: TokenColour)] =
+// Each token with its name.
+private let tokens: [(name: String, token: TokenColour)] =
     [
         ("bg", ThemeTokens.bg), ("panel-edge", ThemeTokens.panelEdge), ("title", ThemeTokens.title),
         ("text", ThemeTokens.text), ("text-dim", ThemeTokens.textDim),
@@ -39,8 +39,8 @@ private let approved: [String: [Double]] = [
     "icon-6": [155, 128, 230, 1],
 ]
 
-// True when the token has the 8-bit channels of the CSS value: each channel is a whole number
-// of 255 parts, so the Swift value gives the CSS text back.
+// True when the token has the 8-bit channels of a hex colour: each channel is a whole number of 255
+// parts.
 private func isWhole(_ token: TokenColour) -> Bool {
     [token.r, token.g, token.b].allSatisfy {
         ($0 * 255 - ($0 * 255).rounded()).magnitude < 1e-9
@@ -82,7 +82,7 @@ private func terminalSurfaces() -> [(String, RGB)] {
 struct ThemeTokensTests {
     @Test("each token has its approved value with whole 8-bit channels")
     func approvedValues() {
-        expectEqual(Set(tokens.map(\.css)), Set(approved.keys))
+        expectEqual(Set(tokens.map(\.name)), Set(approved.keys))
         for (name, token) in tokens {
             expectEqual(value(token), approved[name], "\(name)")
             #expect(isWhole(token), "\(name)")
@@ -200,7 +200,7 @@ struct ThemeTokensTests {
     // The values of the Bifrost menu are the values of the table in docs/behaviour/menu.md, "The
     // look": the popup, a row and its fills, a separator, a submenu row, the check column, the
     // colour square, the gap below a button, the place of a tooltip and a field row.
-    @Test func theMenuValuesMatchTheElectronClasses() {
+    @Test func theMenuHasItsValues() {
         typealias M = ThemeTokens.Menu
         expectEqual(M.minWidth, 144)
         expectEqual(M.border, 1)

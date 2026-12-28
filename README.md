@@ -72,8 +72,6 @@ resize, snap and stack them, then save the layout by name.
 3. Open Bifrost. A panel offers the optional features, and you can change them later in Settings.
 
 Bifrost updates itself after that, and you can turn automatic checks off under Updates in Settings.
-If you used the Electron version, it updates to this one by itself and keeps your layouts and
-settings.
 
 ## Build and test
 

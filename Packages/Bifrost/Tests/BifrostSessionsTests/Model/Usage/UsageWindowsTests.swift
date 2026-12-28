@@ -109,8 +109,7 @@ struct UsageWindowsTests {
         expectEqual(r.usage()?.limits.fiveHour, win(80, 5 * hr))
     }
 
-    // A tie of use and time has one result, the reading of the lowest session ID (row D8 of
-    // docs/ports/registry/DELIBERATE-DIFFERENCES.md).
+    // A tie of use and time has one result, the reading of the lowest session ID.
     @Test("a tie in use and time gives the lowest session ID")
     func tie() {
         var r = registry()

@@ -13,8 +13,6 @@ covers the rules behind those alerts. The rules live in
 `BifrostSessions/Services/Alerts/`, and the two parts that talk to macOS, the system notifier and
 the alert sound, in `BifrostSessions/UI/Alerts/`. A notification itself, and the notifier that every
 part of Bifrost gives one to, are in `BifrostFoundation/Services/Notifier.swift`.
-`docs/ports/alerts/DELIBERATE-DIFFERENCES.md` lists where they deliberately differ from the
-Electron app.
 
 ## The rule
 

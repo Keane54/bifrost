@@ -16,7 +16,7 @@ private func status(
 
 @Suite("the skills notice and rules")
 struct SkillsNoticeTests {
-    @Test func theTextsAreTheTextsOfTheElectronApp() {
+    @Test func eachTextIsExact() {
         expectEqual(
             SkillsNotice.steps,
             [

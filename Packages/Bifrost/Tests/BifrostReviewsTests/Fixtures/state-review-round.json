@@ -31,7 +31,9 @@
         "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "shortId": "1c2d3e4f",
         "sessionId": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
-        "stoppedByUser": false
+        "stoppedByUser": false,
+        "kind": "review",
+        "token": "0f8a2c1e-5b7d-4c3a-9e21-6d4b8f0a1c2e"
       },
       "recommendation": null,
       "actedAt": 1794001900000

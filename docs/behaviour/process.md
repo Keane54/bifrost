@@ -9,8 +9,7 @@ The code is in `BifrostFoundation` (`Services/ProcessRunner.swift`, `Services/Pr
 `Services/CleanSpawn.swift`, `Services/ProcessChannel.swift`, `Services/ClaudeRunner.swift`,
 `Model/ChildEnvironment.swift`, `Model/HomeLocator.swift` and `Model/AppIdentity.swift`) and in
 `BifrostSessions` (`Services/ProcessInspector.swift`, `Services/ClaudeCLI.swift` and
-`Model/LoginEnvironmentText.swift`). Where the native app deliberately differs from the Electron
-app, `docs/ports/process/DELIBERATE-DIFFERENCES.md` explains how and why.
+`Model/LoginEnvironmentText.swift`).
 
 ## The process runner
 

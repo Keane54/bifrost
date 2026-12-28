@@ -34,7 +34,6 @@ import Foundation
 // A bad line gives nil. A bad field of a usage line is left out and the line stays. A rate
 // limit item needs resetsAt (an ISO 8601 time): an item without it is left out. Each text loses
 // its unsafe characters (cleanText); the answer keeps its tabs and line breaks.
-// docs/ports/live/DELIBERATE-DIFFERENCES.md lists each place where Swift differs.
 
 package enum LiveLimits {
     package static let version = 1, answerMax = 4000, textMax = 200
@@ -187,8 +186,8 @@ private struct ModLine: Decodable {
 
     // The time of the line. A line time is never after the receipt: a later time gives the
     // receipt time, so a line with a time in the future cannot hide the later events of its
-    // session (row L4). A time more than 10 s before the receipt also gives the receipt time. A
-    // time with a fraction gives the whole millisecond toward zero (row L3).
+    // session. A time more than 10 s before the receipt also gives the receipt time. A
+    // time with a fraction gives the whole millisecond toward zero.
     func time(receivedAt: Int) -> Int {
         let received = Double(receivedAt)
         guard sentAt <= received, received - sentAt <= Double(LiveLimits.atDriftMs) else {
@@ -207,13 +206,13 @@ extension KeyedDecodingContainer {
         return value
     }
 
-    // A text that the kind needs, clean (cleanText) and cut to 200 Characters (V1). A missing
+    // A text that the kind needs, clean (cleanText) and cut to 200 Characters. A missing
     // text or a value that is not a text makes the line bad.
     fileprivate func requiredText(_ key: Key) throws -> String {
         String(cleanText(try decode(String.self, forKey: key)).prefix(LiveLimits.textMax))
     }
 
-    // A text that is not empty after the clean (cleanText), cut to max Characters (V1), or nil.
+    // A text that is not empty after the clean (cleanText), cut to max Characters, or nil.
     // With lines, the tabs and the line breaks stay.
     fileprivate func shortText(
         _ key: Key, max: Int = LiveLimits.textMax, lines: Bool = false
@@ -298,9 +297,8 @@ private func isValidUTF8(_ bytes: Data) -> Bool {
 
 // The JSON decoder of Foundation refuses a \u escape of a lone surrogate. The mod cuts an answer
 // by UTF-16 units, so the cut can split a surrogate pair, and the JSON encoder of the mod then
-// writes the lone half as an escape. Thus each such escape becomes U+FFFD before the decode (row
-// L1), and the line stays. This pass goes when the mod of phase 4d cuts its
-// texts on Character bounds.
+// writes the lone half as an escape. Thus each such escape becomes U+FFFD before the decode, and
+// the line stays. This pass can go once the mod cuts its texts on Character bounds.
 
 private let backslash = UInt8(ascii: "\\")
 private let replacementCharacter = Array("\u{FFFD}".utf8)

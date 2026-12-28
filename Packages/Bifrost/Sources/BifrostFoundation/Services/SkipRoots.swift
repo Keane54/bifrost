@@ -1,5 +1,5 @@
 // The folders in which Bifrost reads no git file and runs no git: the reviews folders of the
-// development app and of the Electron app. A PR session can write the .git file, the HEAD file
+// release app and of Bifrost Dev. A PR session can write the .git file, the HEAD file
 // and the git config of its folder, and git reads each of them. The branch reader and the folder
 // check of the session actions use the same check.
 package struct SkipRoots: Sendable {

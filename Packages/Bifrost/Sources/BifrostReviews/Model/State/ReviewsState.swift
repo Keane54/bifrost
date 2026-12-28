@@ -1,7 +1,7 @@
 // The Reviews state: what Bifrost keeps in ~/.bifrost/reviews/state.json (docs/behaviour/
-// reviews.md, "The state"). The file keeps the form and the field names of the Electron app, and
-// every field is optional in it, so a file of each Electron release opens with no change. The
-// keys of the PR maps are PRKey values: a lookup ignores case, and a save writes PRKey.text.
+// reviews.md, "The state"). Every field is optional in the file, so a file of each earlier release
+// opens with no change. The keys of the PR maps are PRKey values: a lookup ignores case, and a
+// save writes PRKey.text.
 import BifrostFoundation
 import Foundation
 
@@ -15,9 +15,6 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
     package static let maxDrafts = 2_000
     package static let maxVoicePairs = 1_000
     package static let maxReviewed = 1_000, maxCleared = 1_000, maxOpened = 1_000
-    // The reason of each request round that the take-over stopped.
-    package static let takeOverReason =
-        "Bifrost stopped this before it finished. Choose Try again."
 
     // The time of the first turn-on, or of the first poll for the account that's signed in now.
     package var turnedOnAt: Date?
@@ -45,21 +42,20 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
     package var setUpAt: Date?
     // An item from before this time is older: it waits for Address comments.
     package var fixFrom: Date?
-    // true: the user turned on "Address comments on my PRs automatically" in this app and
-    // confirmed it. false: the take-over asks for that confirm. nil: nothing asked for it. Only
-    // true lets an automatic request round start (allowsAutoFix).
+    // true: the user turned on "Address comments on my PRs automatically" and confirmed it. Only
+    // true lets an automatic request round start (allowsAutoFix). A state that came from 2.2 or
+    // older has false until then, a newer one nil, and both mean the same.
     package var autoFixConsent: Bool?
-    // true: the user turned on "Resolve merge conflicts automatically" in this app and confirmed
-    // it. nil: nothing asked for it. Only true lets an automatic conflict round start
-    // (allowsConflictFix). The file of the Electron app does not have this field.
+    // true: the user turned on "Resolve merge conflicts automatically" and confirmed it. nil:
+    // nothing asked for it. Only true lets an automatic conflict round start (allowsConflictFix).
     package var conflictConsent: Bool?
     // true: you turned on "Push resolved merges automatically" or said yes to the question about
     // it. false: you said no, or were told that merges wait. nil: nobody asked yet, and with the
     // conflict rounds on, the first merge that waits does (asksAboutPushes). 1.7.0 keeps the field.
     package var mergePushConsent: Bool?
-    // true: the user turned on "Fix failed checks automatically" in this app and confirmed it. nil:
-    // nothing asked for it. Only true lets a CI round start, and only true gives the CIConsent of
-    // a re-run (ciConsent(_:)). The file of the Electron app does not have this field.
+    // true: the user turned on "Fix failed checks automatically" and confirmed it. nil: nothing
+    // asked for it. Only true lets a CI round start, and only true gives the CIConsent of a re-run
+    // (ciConsent(_:)).
     package var ciConsent: Bool?
     // The For review PRs that the user removed in Bifrost, with the time of the remove. A new
     // review request after that time shows the PR again.
@@ -271,47 +267,6 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
         }
         return Array(unique.prefix(maxQueue))
     }
-
-    // The take-over of the Electron state at the first open (docs/behaviour/reviews.md, "The
-    // take-over"). No round of the Electron app writes to GitHub or pushes by itself after it:
-    // - No automatic request round starts until the user turns on "Address comments on my PRs
-    //   automatically" in this app and confirms: the consent is false, and the new work starts
-    //   now.
-    // - Each outbox goes: the items whose writes all went are handled, and the other items are
-    //   held. Each request round stops, and its items are held. A PR with an unsent write or a
-    //   stopped round gets the reason, so its row offers Try again.
-    // - The request entries of the queue go. Each Address comments and Address Copilot comments
-    //   click goes too, also one with no entry (the Electron app kept a click after some failures).
-    // - Each answered question is held: the round of its answer was in the queue or ran.
-    // - The review rounds, the review entries, the clones and the hidden rows stay as they are.
-    package mutating func takeOver(now: Date) {
-        autoFixConsent = false
-        fixFrom = now
-        queue.removeAll { $0.kind == .request }
-        for key in Array(prs.keys) {
-            guard var pr = prs[key] else { continue }
-            var stopped = false
-            var finished: Set<NodeID> = []
-            if let outbox = pr.outbox {
-                stopped = outbox.posts.contains { $0.state == .todo || $0.state == .sending }
-                finished = pr.dropOutbox(now: now, hold: true)
-            }
-            if let round = pr.round, round.kind == .request {
-                pr.hold(round.items.keys.filter { !finished.contains($0) }.inOrder(of: round))
-                pr.round = nil
-                stopped = true
-            }
-            let held = Set(pr.held)
-            pr.hold(
-                pr.questions.filter { $0.value.answer != nil && !held.contains($0.key) }
-                    .sorted { ($0.value.at, $0.key.text) < ($1.value.at, $1.key.text) }
-                    .map(\.key))
-            if stopped { pr.lastError = Self.takeOverReason }
-            pr.handleOlder = false
-            pr.handleCopilot = false
-            prs[key] = pr
-        }
-    }
 }
 
 // The proof that the user turned on "Fix failed checks automatically" in this app and confirmed it,
@@ -325,17 +280,6 @@ package struct CIConsent: Sendable, Equatable {
 private struct QueueSlot: Hashable {
     let pr: PRKey
     let kind: PRSessionKind
-}
-
-extension Sequence<NodeID> {
-    // The items of a round in the order of their times, then of their IDs.
-    fileprivate func inOrder(of round: ActiveRound) -> [NodeID] {
-        sorted {
-            let left = round.items[$0] ?? .distantPast
-            let right = round.items[$1] ?? .distantPast
-            return left == right ? $0.text < $1.text : left < right
-        }
-    }
 }
 
 extension StoredObject {

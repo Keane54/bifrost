@@ -45,10 +45,13 @@ enum ReviewData {
 
     static var diff: [DiffFile] { DiffLines.parse(diffText) }
 
+    // The token of the round.
+    static let token = "t-1"
+
     // The input of a first review of the PR at the head.
     static func input(diff: [DiffFile] = ReviewData.diff) throws -> ReviewInput {
         ReviewInput(
-            pr: try pr(), baseSHA: try commit(baseHex), headSHA: try commit(),
+            pr: try pr(), round: token, baseSHA: try commit(baseHex), headSHA: try commit(),
             mergeBase: try commit(baseHex), viewer: "user-v", baseline: Baseline(kind: .first),
             files: ReviewInput.Files(
                 folder: URL(filePath: "/tmp/io/7", directoryHint: .isDirectory),
@@ -67,6 +70,7 @@ enum ReviewData {
     static func result(_ change: (inout [String: JSONValue]) -> Void = { _ in }) -> Data {
         var fields: [String: JSONValue] = [
             "version": 1, "pr": "Owner-A/Repo-A#7", "headSha": .string(headHex),
+            "round": .string(token),
             "recommendation": "request-changes", "why": "The new limit check is off by one.",
             "summary": "One bug blocks this.",
             "comments": [
@@ -95,6 +99,7 @@ enum ReviewData {
     static func resultV2(_ change: (inout [String: JSONValue]) -> Void = { _ in }) -> Data {
         var fields: [String: JSONValue] = [
             "version": 2, "pr": "Owner-A/Repo-A#7", "headSha": .string(headHex),
+            "round": .string(token),
             "recommendation": "request-changes", "why": "the new limit check is off by one",
             "note": .string(note), "summary": "One bug blocks this.",
             "findings": [

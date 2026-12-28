@@ -1,0 +1,60 @@
+{
+  "areas": {
+    "a1": {
+      "draft": "**Daily update**\nDone: the search fix",
+      "edited": true,
+      "items": [
+        {
+          "from": "Open",
+          "id": "T-1",
+          "kind": "ticket",
+          "title": "A ticket",
+          "to": "Done",
+          "url": "https://example.test/T-1"
+        },
+        {
+          "id": "PR-7",
+          "kind": "pr",
+          "title": "A merged PR"
+        }
+      ],
+      "moved": true,
+      "pending": "**Daily update**\nA newer draft",
+      "since": 1793913600000
+    },
+    "a2": {
+      "draft": "Nothing moved",
+      "edited": false,
+      "items": [],
+      "moved": false
+    }
+  },
+  "futureField": {
+    "level": 3
+  },
+  "lastRun": null,
+  "lastSent": {
+    "a1": 1793913600000,
+    "a2": 1794086400000
+  },
+  "marks": {
+    "date": "2026-11-10",
+    "firstShown": true,
+    "secondShown": false,
+    "sent": {
+      "a2": 1794086400000
+    },
+    "skipped": false
+  },
+  "prevSent": {
+    "a1": 1793827200000
+  },
+  "unplaced": [
+    {
+      "id": "T-9",
+      "kind": "ticket",
+      "title": "Unplaced"
+    }
+  ],
+  "version": 1
+}

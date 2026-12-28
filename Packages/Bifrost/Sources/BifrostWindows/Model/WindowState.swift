@@ -2,13 +2,11 @@ import BifrostFoundation
 import BifrostLayout
 
 // The window state file, window-state.json: the display mode and the bounds of the normal window,
-// and the place of the window at the start. The file keeps the names and the meaning of the files
-// of the Electron app (the section "Files on disk" of the architecture design).
+// and the place of the window at the start (docs/behaviour/stores.md, "window-state.json").
 
 // A rect on the screens, in points. In the file, the origin is the top-left corner of the
-// primary screen (the screen at the origin of AppKit, NSScreen.screens.first), and y goes down,
-// as in the screen coordinates of the Electron app. WindowPlacement converts the frames of
-// AppKit to this form and back.
+// primary screen (the screen at the origin of AppKit, NSScreen.screens.first), and y goes down.
+// WindowPlacement converts the frames of AppKit to this form and back.
 public struct WindowBounds: Sendable, Equatable, Codable {
     package var x: Double
     package var y: Double

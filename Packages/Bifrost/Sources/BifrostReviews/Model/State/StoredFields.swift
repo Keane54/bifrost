@@ -1,6 +1,6 @@
 // The read and the write of the objects of state.json (docs/behaviour/reviews.md, "The state").
 // Each stored type reads from a JSON value and writes a JSON value, with the field names and the
-// forms of the Electron file. The read never throws: a field of the wrong form is dropped and its
+// forms of the file. The read never throws: a field of the wrong form is dropped and its
 // name goes in the dropped names, so one bad field costs only that field.
 import BifrostFoundation
 import Foundation

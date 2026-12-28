@@ -7,10 +7,9 @@ import BifrostTestSupport
 import BifrostWindows
 import Testing
 
-// The app menu as data: the menus, the items, their keys and the Zoom steps. The native app has
-// no Reload item and no developer tools item. The key recorder comes in phase 4. The check marks
-// of the View items come from the display mode when the menu validates its items
-// (MainMenuTests). An item that cannot act is grey (isEnabled).
+// The app menu as data: the menus, the items, their keys and the Zoom steps. The check marks of the
+// View items come from the display mode when the menu validates its items (MainMenuTests). An item
+// that cannot act is grey (isEnabled).
 
 private func make(keys: KeyMap = .defaults) -> MenuModel {
     MenuModel.make(appName: "Bifrost", keys: keys)

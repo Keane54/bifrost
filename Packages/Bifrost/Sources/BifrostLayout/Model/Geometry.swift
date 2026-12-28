@@ -1,7 +1,6 @@
 // The geometry of the frames on the canvas. The values are layout units: one unit is
-// interfaceScale / 100 points. ui-state.json keeps the rects in these units, as the files of the
-// Electron app do. Each result of a rule is a whole number: rounded() gives the nearest one, and
-// a half goes away from zero.
+// interfaceScale / 100 points, and ui-state.json keeps the rects in these units. Each result of a
+// rule is a whole number: rounded() gives the nearest one, and a half goes away from zero.
 //
 // The rules get finite values. The layout refuses a rect or a size that is not finite where it
 // comes in (WindowLayout, the load of a file), and a pointer delta that is not finite counts as
@@ -143,7 +142,7 @@ package enum Geometry {
     // The rect in whole units inside the bounds, and at least the minimum size when the bounds
     // allow it. The size rounds first, and it stays in the whole units of the bounds. Then the
     // place rounds and moves into the room that the whole size leaves. So the rect never passes
-    // the bounds, also with half units (row W16).
+    // the bounds, also with half units.
     package static func clampRect(
         _ r: LayoutRect, bounds: LayoutSize, min: LayoutSize = minSize
     ) -> LayoutRect {

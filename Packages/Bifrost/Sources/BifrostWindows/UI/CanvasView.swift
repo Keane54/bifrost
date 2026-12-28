@@ -21,13 +21,13 @@
 // The frame that has the focus (WindowLayout.focusedFrame) shows the focus look. A press on the
 // background of the canvas takes the focus from all panels (pressed(_:)).
 //
-// From the start of a drag or a resize to its end, the window does not update its cursor rects (row
-// W15 of the windows port). Each step of a drag moves the frame view, and a move marks the cursor
-// rects as not valid. AppKit then makes all cursor rects of the window again at each display cycle,
-// on the main thread. Without this work, a drag of the bench missed no frames
-// (phase-3-performance.md, Step 4). The cursor of the press stays during the drag. The end of the
-// drag, a cancel and the loss of the key state of the window turn the cursor rects on again. The
-// owner of the window tells the canvas of the loss of the key state (windowResignedKey).
+// From the start of a drag or a resize to its end, the window does not update its cursor rects.
+// Each step of a drag moves the frame view, and a move marks the cursor rects as not valid. AppKit
+// then makes all cursor rects of the window again at each display cycle, on the main thread.
+// Without this work, a drag of the bench missed no frames. The cursor of the press stays during the
+// drag. The end of the drag, a cancel and the loss of the key state of the window turn the cursor
+// rects on again. The owner of the window tells the canvas of the loss of the key state
+// (windowResignedKey).
 import AppKit
 import BifrostLayout
 import BifrostLook

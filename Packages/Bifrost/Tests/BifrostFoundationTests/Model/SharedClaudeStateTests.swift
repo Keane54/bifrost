@@ -44,8 +44,8 @@ struct SharedClaudeStateTests {
         }
     }
 
-    // The folders of Reviews, the Daily update and the hand-over notes keep their Electron names in
-    // the dot folder.
+    // The folders of Reviews, the Daily update and the hand-over notes keep their names in the dot
+    // folder (docs/behaviour/stores.md, "The folders in your home").
     @Test func theReviewsDailyUpdateAndHandOverFoldersAreInTheDotFolder() {
         let state = SharedClaudeState(home: home)
         let folders = [
@@ -88,7 +88,7 @@ struct SharedClaudeStateTests {
         expectEqual(state.liveSocket.path(percentEncoded: false), folder.appending(file))
     }
 
-    // The shared state never gives a store folder of the Electron app.
+    // The shared state never gives a folder of the stores.
     @Test func noSharedPathIsInApplicationSupport() {
         let state = SharedClaudeState(home: home)
         expectEqual(paths(state).count, 6)

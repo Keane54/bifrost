@@ -47,7 +47,8 @@ test('everyLinkBetweenTheDocsGoesSomewhere', () => {
       if (!there || missing) broken.push(`${page}: ${link}`)
     }
   }
-  assert.ok(links > 200, `only ${links} links`)
+  // There are 96, so far fewer means that this no longer finds them.
+  assert.ok(links > 80, `only ${links} links`)
   assert.deepEqual(broken, [])
 })
 

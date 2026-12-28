@@ -459,8 +459,8 @@ struct MyPRRulesTests {
         expectEqual(R.mine(answer, state).map(\.id), waits)
     }
 
-    // Only the consent of the user in this app lets new work go to an automatic round. With no
-    // consent (nil), or after the take-over (false), the new work waits for Address comments too.
+    // Only the consent of the user lets new work go to an automatic round. With none (nil, or false
+    // in a file of an older version), the new work waits for Address comments too.
     @Test func theOlderCountHoldsTheWorkWhileAutomaticFixesAreOff() throws {
         var state = R.turnedOn()
         state.fixFrom = R.at(-100)

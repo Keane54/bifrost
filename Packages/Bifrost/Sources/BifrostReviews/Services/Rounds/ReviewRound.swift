@@ -240,21 +240,20 @@ final class ReviewRound {
     }
 
     // What the result of a round of the state is checked against. The diff comes from the clone and
-    // never from the input folder, which the session can change.
+    // never from the input folder, which the session can change. The round's baseSHA is the merge
+    // base that it started with.
     private func input(of round: ActiveRound, token: String?) async throws(Stop) -> ReviewInput {
-        guard let head = round.headSHA, let base = round.baseSHA, let viewer = viewer()
+        guard let token, let head = round.headSHA, let mergeBase = round.baseSHA,
+            let viewer = viewer()
         else { throw .failed(.noResult) }
         let (pr, repos) = (pr, repos)
-        // The merge base of the base and the head: an Electron round saved the tip of the base
-        // branch, and the merge base of a merge base is itself.
-        let mergeBase = (try? await repos.git.mergeBase(pr.repo, base, head)) ?? base
         let text = try await git { () async throws(RepoError) in
             try await repos.git.diff(pr.repo, from: mergeBase, to: head)
         }
         guard let text else { throw .failed(.tooLarge) }
         let folder = repos.layout.inputFolder(pr.repo, number: pr.number)
         return ReviewInput(
-            pr: pr, round: token, baseSHA: base, headSHA: head, mergeBase: mergeBase,
+            pr: pr, round: token, baseSHA: mergeBase, headSHA: head, mergeBase: mergeBase,
             viewer: viewer, baseline: Baseline(kind: .first),
             files: ReviewInput.Files(
                 folder: folder, reReview: false, update: round.updates == nil ? nil : token),
@@ -364,7 +363,7 @@ final class ReviewRound {
         // doesn't stop the result.
         let diff = try? await repos.git.diff(pr.repo, from: input.mergeBase, to: head)
         let run = ReviewRun(
-            outcome, id: input.round ?? UUID().uuidString.lowercased(), commit: head, at: time,
+            outcome, id: input.round, commit: head, at: time,
             diff: (diff ?? nil) ?? "", base: base)
         let id = round.updates ?? run.id
         let rules = Set(store.state.rules[pr.repo].map(\.id))

@@ -9,9 +9,7 @@ The code lives in the `BifrostChat` module. `UI/ChatTerminal.swift` owns the att
 `Services/SizeSync.swift` decides its size, the `Model` folder holds the agent view, size and link
 rules, and `UI/LinkOpener.swift` opens links. The Take control loader has its rules in
 `Model/TakeControlLoader.swift` and its look in `UI/LoaderLayer.swift`. The rules for which
-session a window may attach to are in `BifrostSessions/Model/AttachRules.swift`. Where the native
-app deliberately behaves differently from the Electron app,
-`docs/ports/chat/DELIBERATE-DIFFERENCES.md` explains how and why.
+session a window may attach to are in `BifrostSessions/Model/AttachRules.swift`.
 
 ## Which sessions a window can open
 
@@ -148,6 +146,20 @@ is why Bifrost sends as few as it can.
   the wrong cells for the mouse. The first click on such a window only focuses it, or takes the
   size back when the window has the focus already.
 - A failed resize doesn't end the attach, and the next resize can still work.
+- Bifrost resizes the terminal through the frame of its view, never with SwiftTerm's own
+  `resize(cols:rows:)`, as that also resets some modes and shows the cursor that Claude Code hid.
+
+## The Option key and the mouse
+
+- Option types the character of your keyboard layout, so a dead key and a character such as @ on a
+  German keyboard reach Claude Code. As a Meta key it would send ESC and the letter instead. With
+  Backspace, Return, Esc and the left and right arrows it does act as Meta.
+- A character typed with Cmd that no shortcut and no menu takes goes nowhere, and neither do its
+  repeats and its key up, so Claude Code never gets the end of a key it didn't see start.
+- Claude Code uses the mouse, so a drag goes to it. Option+drag selects text in the window instead,
+  and sends Claude Code nothing.
+- What the terminal answers goes to the PTY byte for byte, since a mouse report in the old encoding
+  isn't always UTF-8.
 
 ## A look at a session
 
@@ -274,7 +286,10 @@ The terminal follows a few rules of its own, which mostly matter after an attach
 window falls back to the normal screen.
 
 - The vertical scroll bar shows only while the normal screen has lines above it. The alternate
-  screen, which `claude attach` always uses, has none.
+  screen, which `claude attach` always uses, has none. While it shows, it takes its width from the
+  grid, because SwiftTerm has no way to keep a scroll bar showing on top of the text. SwiftTerm
+  can't draw it in Bifrost's colours either, so its own is invisible and a view of Bifrost draws
+  the knob.
 - The scrollback holds 500 lines.
 - To find the first text of an attach and the agent view, the window reads the rows of the live
   screen, never a scrolled-back position. It keeps the white space inside each row, and trims the
@@ -288,9 +303,6 @@ window falls back to the normal screen.
 - A chat whose window gets covered, by another window or a locked screen, gets a new renderer once
   the old one is an hour old. SwiftTerm's renderer keeps every font it ever scaled, so a chat that
   streams all day would grow by tens of megabytes an hour.
-
-The xterm.js WebGL workarounds, the DOM focus code and the terminal's CSS rules weren't ported,
-because the native terminal doesn't need them.
 
 ## The Take control loader
 

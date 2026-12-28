@@ -258,7 +258,7 @@ struct KeyEditorTests {
     // MARK: - Reset all keys
 
     // Reset all keys gives each slot its default key. An entry that this version cannot read
-    // stays, so a reset never deletes the keys of a later version (row S2).
+    // stays, so a reset never deletes the keys of a later version.
     @Test func resetAllKeysKeepsTheEntriesThisVersionCannotRead() {
         let old: JSONValue = [
             "future:mod": "Mod+J", "open:mod": "Hyper+K", "rename:key": 5, "stop:key": .null,

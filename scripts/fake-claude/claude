@@ -12,9 +12,9 @@
 # file with the session folders in its own test home (scripts/smoke.sh, tools/bench/run.sh).
 # The two lists are the same list.
 #
-# "--bg", "stop" and "rm" follow the smoke fake of the Electron app. The line of a resume and the
-# outputs of a kept worktree follow the real output of claude that ClaudeOutput reads. These
-# commands change fake-agents.json with plutil, so the next "agents --json" shows the change:
+# "--bg", "stop" and "rm" change fake-agents.json with plutil, so the next "agents --json" shows the
+# change. The line of a resume and the outputs of a kept worktree follow the real output of claude
+# that ClaudeOutput reads:
 # - "--bg ... --name <name> [prompt]" (a new session) starts a session process in the current
 #   folder. The session gets the next ID of the fake: 5b0e0001-0000-4000-8000-000000000001 first,
 #   then 5b0e0002-..., with the short ID 5b0e0001 first. The list gets the entry of the session:
@@ -60,7 +60,7 @@
 # quote, a backslash or a control character gives an error and exit 1, because the entry is JSON
 # text with no escapes.
 #
-# "attach <short id>" is the attach of a chat window, as in the smoke fake of the Electron app.
+# "attach <short id>" is the attach of a chat window.
 # It prints "FAKE ATTACH <short id>" and adds that line to attach.log in the test home. When the
 # file fake-attach-screen is in the test home, the fake then prints that file: a test puts the
 # escape sequences of a screen there. Then the input of the chat window goes to the file
@@ -119,11 +119,10 @@
 #
 # Each other command exits 1.
 #
-# The smoke test sets HOME to the test home, as the smoke test of the Electron app does. A
-# program that claude runs could then read the real ~/.claude. So the fake exits 1 with no answer
-# when HOME is not the test home. It also exits 1 when HOME is the home of the user database (as
-# scripts/run-sandboxed.sh finds it), or the same folder, also when BIFROST_TEST_HOME has that
-# value.
+# The smoke test sets HOME to the test home. Without that, a program that claude runs could read
+# the real ~/.claude. So the fake exits 1 with no answer when HOME is not the test home. It also
+# exits 1 when HOME is the home of the user database (as scripts/run-sandboxed.sh finds it), or the
+# same folder, also when BIFROST_TEST_HOME has that value.
 
 # An attach with no test home reads and writes no file. It waits for the SIGHUP of the close.
 if [ "$#" -eq 2 ] && [ "$1" = attach ] && [ -z "${BIFROST_TEST_HOME:-}" ]; then

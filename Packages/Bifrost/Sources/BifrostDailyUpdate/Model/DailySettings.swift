@@ -1,8 +1,8 @@
 import BifrostFoundation
 import Foundation
 
-// The settings of the Daily update: the block "dailyUpdate" of settings.json. The block keeps the
-// field names and the meaning of the file of the Electron app (docs/behaviour/daily-update.md).
+// The settings of the Daily update: the block "dailyUpdate" of settings.json
+// (docs/behaviour/daily-update.md).
 
 // A time of the day on the wall clock, as "HH:MM" with 24 hours.
 package struct ClockTime: Sendable, Equatable, Hashable, Comparable, Codable {
@@ -463,7 +463,7 @@ extension DailySettings {
         try container.encode(format, forKey: .format)
         try container.encode(areas, forKey: .areas)
         // A block keeps the form it had until the user changes the ticket edits, so a save of an
-        // untouched block, the Electron app's included, writes no new field.
+        // untouched block writes no new field.
         if ticketEdits != .defaults { try container.encode(ticketEdits, forKey: .ticketEdits) }
         if !repos.isEmpty { try container.encode(repos, forKey: .repos) }
         if !emails.isEmpty { try container.encode(emails, forKey: .emails) }

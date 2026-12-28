@@ -2,9 +2,12 @@
 
 Bifrost keeps its settings and state in a few JSON files in its support folder. This page covers
 how it reads and writes them: the safe write that every store shares, what a store does with a
-file it can't fully use, and the rules of each file. The Electron app was a reference for
-behaviour only (user rule, 2026-11-16), and the places where the native app differs from it on
-purpose are listed in `docs/ports/stores/DELIBERATE-DIFFERENCES.md`.
+file it can't fully use, the rules of each file, and the folders in your home that Bifrost shares
+with Claude Code.
+
+The support folder is `~/Library/Application Support/Bifrost`, or `Bifrost Native Dev` for Bifrost
+Dev. It can hold files that no version reads any more, such as `import.json` and the
+`.before-import` copies in Bifrost Dev's. Bifrost leaves those alone.
 
 The shared file code is in `BifrostFoundation/Services` (`JSONFile`, `FileSaver` and `StoreLog`),
 and each store lives with its module: `SettingsStore` and `Settings` in `BifrostSettings`,
@@ -58,8 +61,7 @@ aim is that Bifrost always starts, and never writes over data it didn't manage t
   save over it. A file doesn't parse when the JSON parser refuses it, or when a raw value or an
   unknown field holds a value with no JSON form (a number that `Double` can't hold, or a lone
   surrogate), also in a file of another version, and the decode then throws `NoJSONForm`. The same
-  kind of value in a typed field is just a bad value, so that field gets its default, as in the
-  Electron app.
+  kind of value in a typed field is just a bad value, so that field gets its default.
 - If the copy before the first save fails, as it can on a full disk, nothing is saved and the old
   file stays. Each later save tries the copy again, so saving starts once there's a copy, and only
   the first failure is logged. It's the same for the copy of a file from a later version.
@@ -155,8 +157,7 @@ Every change to the settings is an edit, a closure that changes them, for exampl
 - Decoding the file (`StoredSettings`) gives the settings, the sorted list of keys whose stored
   values fell back to their defaults (the load logs them on one line), and the version of a file
   of a later app. A list that lost an item, or a font with a bad part, is on that list too. A file
-  that the Electron app or an older build wrote loads the same, and a save of the same settings
-  writes the same bytes.
+  that an older version wrote loads the same, and a save of the same settings writes the same bytes.
 
 ## ui-state.json
 
@@ -210,9 +211,9 @@ normal window, which means the window when it isn't full screen or borderless.
   100 x 40 points of the top 40 points of the window lie inside one screen's work area, so the
   user can grab the title bar. Otherwise the window opens in the centre at 1440 x 900. The window is
   never smaller than 800 x 500.
-- The file's origin is the top-left corner of the primary screen, with y going down, as in the
-  Electron app. The shell converts the AppKit frames to and from this form, and it waits 500 ms
-  after the last move or resize before it saves.
+- The file's origin is the top-left corner of the primary screen, with y going down. The shell
+  converts the AppKit frames to and from this form, and it waits 500 ms after the last move or
+  resize before it saves.
 
 ## unsent-text.json
 
@@ -711,7 +712,30 @@ real item (`SecretService`).
   workflow's keychain check may make a `SystemKeychain`, which `scripts/check_forbidden.py` holds,
   so no test can reach a real item. Tests keep tokens in memory instead.
 
-A few Electron pieces had no place in a single native process and weren't carried over: the store
-of the main process, the IPC reads of the page, the IPC patch type (`Partial<Settings>`) and the
-change listeners of the settings. A store on the main actor, the edit closure and the observed
-settings do those jobs instead.
+## The folders in your home
+
+Some of Bifrost's state lives outside its support folder, where Claude Code can see it.
+`SharedClaudeState` (in `BifrostFoundation/Model/SharedClaudeState.swift`) holds those paths for one
+home, so every part of the app finds them in the same place, and a test home can never lead to a
+real one:
+
+| Path | What it's for |
+| --- | --- |
+| `<home>/.bifrost/live.sock` | The socket that the Live details mod sends its lines to |
+| `<home>/.bifrost/mod` | The folder of the mod |
+| `<home>/.bifrost/skills` | The folder that the skills plugin reads |
+| `<home>/.bifrost/reviews` | The state, the clones and the worktrees of Reviews |
+| `<home>/.bifrost/daily-update` | The settings and the drafts of the Daily update |
+| `<home>/.bifrost/handovers` | The hand-over notes of the sessions |
+
+- The names have to stay as they are. Claude Code keeps its trust in `~/.claude.json` by the path of
+  each review clone, and the `bifrost-daily-update` skill reads
+  `~/.bifrost/daily-update/settings.json`, so another folder would break both.
+- The home is `StartPlan.sharedHome`. With a test home, that's the test home, so no test reaches a
+  real path. Bifrost Dev uses the same folders as the release app, so the Reviews state and the
+  Daily update state each have a lock.
+- Only the start files in `BifrostApp/Services` (`AppServices`, `StartPlan` and `SystemPathCheck`)
+  and the tests can make a `SharedClaudeState`, which the forbidden rule `shared-state` holds.
+  Everything else gets the paths from `AppServices.sharedState`.
+- It only holds paths: it reads no file and makes no folder. None of them is in
+  `Library/Application Support`, so the app's own files can't end up there by accident.

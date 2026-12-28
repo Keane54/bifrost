@@ -1,9 +1,8 @@
 import BifrostFoundation
 
 // The UI state file, ui-state.json: the current layout, the named layouts, the Overview configs,
-// the history of the New session dialog and the values of later phases. The file keeps the names
-// and the meaning of the files of the Electron app (the section "Files on disk" of the
-// architecture design).
+// the history of the New session dialog and the Performance state (docs/behaviour/stores.md,
+// "ui-state.json").
 
 // The result of a save of a named layout.
 package enum LayoutSaveResult: Sendable, Equatable {
@@ -196,7 +195,7 @@ extension LayoutSnapshot: Codable {
     }
 
     // The frames in z-order, and the memory as an object keyed by panel ID. A JSON object has no
-    // key order, and JSONFile.encode writes the keys in sorted order (W4). So each save of the
+    // key order, and JSONFile.encode writes the keys in sorted order. So each save of the
     // same layout gives the same file.
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: Key.self)

@@ -518,33 +518,24 @@ struct ReviewResultTests {
         expectEqual(result, .failure(ResultRefusal(bad.reason)))
     }
 
-    // A round with a token needs the token back in the round field, so a result of another
-    // session never counts. A round with no token (an Electron round) allows no round field.
+    // The token of the round has to come back in the round field, so a result of another session
+    // never counts.
     @Test func theTokenOfTheRoundMustComeBack() throws {
-        var input = try D.input()
-        input.round = "t-1"
-        let good = D.result { $0["round"] = "t-1" }
-        #expect((try? ReviewResult.check(good, input: input).get()) != nil)
+        let input = try D.input()
+        #expect((try? ReviewResult.check(D.result(), input: input).get()) != nil)
         expectEqual(
-            ReviewResult.check(D.result(), input: input),
+            ReviewResult.check(D.result { $0["round"] = nil }, input: input),
             .failure(ResultRefusal("the round field is missing")))
         expectEqual(
             ReviewResult.check(D.result { $0["round"] = "t-2" }, input: input),
             .failure(ResultRefusal("the round field is not this review round")))
+        #expect((try? ReviewResult.check(D.resultV2(), input: input).get()) != nil)
         expectEqual(
-            ReviewResult.check(good, input: try D.input()),
-            .failure(ResultRefusal("an unknown field")))
-        let goodV2 = D.resultV2 { $0["round"] = "t-1" }
-        #expect((try? ReviewResult.check(goodV2, input: input).get()) != nil)
-        expectEqual(
-            ReviewResult.check(D.resultV2(), input: input),
+            ReviewResult.check(D.resultV2 { $0["round"] = nil }, input: input),
             .failure(ResultRefusal("the round field is missing")))
         expectEqual(
             ReviewResult.check(D.resultV2 { $0["round"] = "t-2" }, input: input),
             .failure(ResultRefusal("the round field is not this review round")))
-        expectEqual(
-            ReviewResult.check(goodV2, input: try D.input()),
-            .failure(ResultRefusal("an unknown field")))
     }
 
     // A file over 1 MiB is refused before the decode.

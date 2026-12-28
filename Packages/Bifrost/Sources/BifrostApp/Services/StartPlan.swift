@@ -16,13 +16,13 @@ package enum ClaudeLookup: Sendable, Equatable {
 // The decisions of the start that come from the identity, the home and the env: the lookup of
 // claude, the forced listen of Live details, the home of the plugin commands, the socket of the
 // debug test port, the notifier, the account usage poller, the skip roots of the branch reader,
-// the store files, the shared home and the source of the one-time import. The plan only gives
-// values. It reads no file and makes no folder. The Live details server listens on the shared
-// socket of the shared home (SharedClaudeState.liveSocket) by the start rule of LiveControl, so
-// the plan has no socket of its own for it.
+// the store files and the shared home. The plan only gives values. It reads no file and makes no
+// folder. The Live details server listens on the shared socket of the shared home
+// (SharedClaudeState.liveSocket) by the start rule of LiveControl, so the plan has no socket of its
+// own for it.
 public struct StartPlan: Sendable, Equatable {
-    // The dot folders of the development app and of the Electron app (and of the release app),
-    // as AppIdentity.dotFolderName gives them.
+    // The dot folders of the development app and of the release app, as AppIdentity.dotFolderName
+    // gives them.
     private static let dotFolderNames = [".bifrost-native-dev", ".bifrost"]
 
     package let claude: ClaudeLookup
@@ -81,10 +81,9 @@ public struct StartPlan: Sendable, Equatable {
     // The folders where a PR session can write its .git file and its git config: the reviews folder
     // of each dot folder, in the home and in the real home, with no repeated folder. The branch
     // reader reads no HEAD file and runs no git in them. A test home also skips the folders of the
-    // real home, because its claude can list the real sessions (row D20 of
-    // docs/ports/registry/DELIBERATE-DIFFERENCES.md).
+    // real home, because its claude can list the real sessions.
     package let branchSkipRoots: [String]
-    // The store files, in the support folder: the same names as the Electron app.
+    // The store files, in the support folder.
     package let settingsFile: URL
     package let registryFile: URL
     // The UI state and the window state. The app opens them before it shows the window.
@@ -101,11 +100,6 @@ public struct StartPlan: Sendable, Equatable {
     // resolved home. With a test home, it is the test home, so no test reaches a real shared
     // path.
     package let sharedHome: URL
-    // The support folder of the Electron app for the one-time import (ElectronImport), in the
-    // resolved home: <home>/Library/Application Support/Bifrost. Only a development identity
-    // imports. The release app uses that folder as its own support folder, so it gets nil. With
-    // a test home, the folder is in the test home, so no test reads the real folder.
-    package let electronSupport: URL?
     // The folder of the source repositories of the review clones in a test home:
     // <test home>/git-remotes, where <owner>/<repo>.git is a local bare repository. nil in each
     // other start: the clones come from GitHub.
@@ -165,8 +159,6 @@ public struct StartPlan: Sendable, Equatable {
         usageAlertsFile = own.support.appendingPathComponent("usage-alerts.json")
         runFolder = own.dot.appendingPathComponent("run", isDirectory: true)
         sharedHome = home
-        electronSupport =
-            identity.variant == .development ? ElectronStores(home: home).folder : nil
         reviewsRemotes =
             testHome ? home.appendingPathComponent("git-remotes", isDirectory: true) : nil
     }

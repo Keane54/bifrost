@@ -416,10 +416,10 @@ struct UIStateStoreTests {
         expectEqual(field(saved, "layouts"), [["name": "Work", "snapshot": snapshotJSON]])
     }
 
-    // The store keeps the Overview configs, the dialog history and the Performance state raw
-    // (row U1 for the Performance state). BifrostWindows applies the rules of the configs and of
-    // the history. So a save writes each value back as it came, also a value that those rules
-    // would change. Only a key that is not the panel ID of an Overview goes.
+    // The store keeps the Overview configs, the dialog history and the Performance state raw.
+    // BifrostWindows applies the rules of the configs and of the history. So a save writes each
+    // value back as it came, also a value that those rules would change. Only a key that is not
+    // the panel ID of an Overview goes.
     @Test func rawOverviewsHistoryAndPerformanceSurviveASave() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }

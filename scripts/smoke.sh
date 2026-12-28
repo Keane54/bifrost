@@ -5,17 +5,14 @@
 #
 # The script starts the app in a temp home, with the fake claude of scripts/fake-claude and the fake
 # gh of scripts/fake-gh first on the PATH and a clean env: only BIFROST_TEST_HOME, HOME, PATH, USER,
-# LANG and TMPDIR, as in the smoke test of the Electron app, and BIFROST_TEST_HEADLESS=1 (no window
-# and no Dock icon). HOME is the temp home, so a program that the app runs never reads the real
-# ~/.claude. The fake claude exits 1 with another HOME. Before the start, the script puts the
-# fixture folder of the Electron app (scripts/smoke-fixtures/electron-support) in the temp home,
-# read only. The app must:
-# - make its data folders and import the fixture stores one time: the marker import.json is in
-#   the support folder, the state of the test port shows the import report, and the Electron
-#   folder keeps its names, modes, modification times and bytes;
-# - show the three sessions of the fake claude in the imported Overview, in reverse name order
-#   with the imported local name on the fixture row, and in name order after a sort by name
-#   through the test port; a sort of overview:2, which is not open, gives an error;
+# LANG and TMPDIR, and BIFROST_TEST_HEADLESS=1 (no window and no Dock icon). HOME is the temp home,
+# so a program that the app runs never reads the real ~/.claude. The fake claude exits 1 with
+# another HOME. Before the start, the script puts two saved files (scripts/smoke-fixtures/support)
+# in the support folder of the temp home. The app must:
+# - make its dot folder;
+# - show the three sessions of the fake claude in the saved Overview, in reverse name order with
+#   the saved local name on the fixture row, and in name order after a sort by name through the
+#   test port; a sort of overview:2, which is not open, gives an error;
 # - open the chat of the fixture session through the debug test port: the fake attach starts,
 #   the typed text and Shift+Enter (ESC CR) reach it, and the state of the port shows the chat
 #   as attached;
@@ -63,7 +60,7 @@
 # - give a level of the Performance monitor in the state of the test port: the monitor of a test
 #   home has no network reader and no GitHub points, so it makes no request;
 # - quit through the test port, keep the chat panel of the new session (and not the chat of the
-#   deleted session) and the imported Overview with the new sort in ui-state.json, and keep a
+#   deleted session) and the saved Overview with the new sort in ui-state.json, and keep a
 #   window-state.json.
 # The app never runs the real claude, never attaches to a real session, and it never uses the
 # real home for its data. The real ~/.claude and ~/.bifrost stay as they were: the test sandbox
@@ -83,15 +80,15 @@ set -fu
 here=$(cd "$(dirname "$0")" && pwd) || exit 1
 fake="$here/fake-claude"
 fake_gh="$here/fake-gh"
-# The fixture files of the Electron app. The registry gives the local name of the fixture
+# The saved files that the app starts with. The registry gives the local name of the fixture
 # session. The UI state has one layout with overview:1 and the config of that Overview: one tab
 # that shows all sessions, sorted by name in reverse order.
-fixtures="$here/smoke-fixtures/electron-support"
+fixtures="$here/smoke-fixtures/support"
 fixture_stores="registry.json ui-state.json"
 # The session of the first entry of the list of the fake claude, and its local name in the
 # fixture registry.
 fixture_session=5a0e0001-0000-4000-8000-000000000001
-local_name=smoke-imported
+local_name=smoke-saved
 # The local name that Rename gives the fixture session.
 new_name=smoke-renamed
 # The other two sessions of the first list of the fake claude.
@@ -151,8 +148,8 @@ stop_app() {
     return "$result"
 }
 
-# Removes the temp home. The fixture Electron folder in it is read only, so each item of the home
-# gets the write permission of the owner first.
+# Removes the temp home. rm can't empty a folder that is read only, so each item gets the write
+# permission of the owner first.
 remove_home() {
     if [ -n "$home" ]; then
         chmod -R u+w "$home" 2>/dev/null
@@ -283,24 +280,13 @@ window_state="$support/window-state.json"
 chat="chat:$fixture_session"
 short_id=5a0e0001
 input="$home/attach-input-$short_id.log"
-electron="$home/Library/Application Support/Bifrost"
 
-# The support folder of the Electron app in the temp home: the fixture stores, read only (the
-# folder at mode 0500 and its files at 0400). The import must only read it.
-mkdir -p "$electron" || fail "cannot make $electron"
+# The saved files in the support folder, private to the user as the app makes them.
+(umask 077 && mkdir -p "$support") || fail "cannot make $support"
 for name in $fixture_stores; do
-    cp "$fixtures/$name" "$electron/$name" || fail "cannot copy the fixture $name"
-    chmod 0400 "$electron/$name" || fail "cannot set the mode of the fixture $name"
+    cp "$fixtures/$name" "$support/$name" || fail "cannot copy the fixture $name"
+    chmod 0600 "$support/$name" || fail "cannot set the mode of the fixture $name"
 done
-chmod 0500 "$electron" || fail "cannot set the mode of $electron"
-
-# Prints the mode, size, modification time and path of the Electron folder and of each item in
-# it, then the SHA-256 hash of each file, each list in sort order.
-electron_items() {
-    find "$electron" -exec stat -f '%Lp %z %m %N' {} + | sort &&
-        find "$electron" -type f -exec shasum -a 256 {} + | sort
-}
-electron_before=$(electron_items) || fail "cannot read the Electron folder"
 
 # The fake claude has no plugin state (no fake-plugins.json): Live details and the skills are not
 # installed. The start rule of the app then does not listen. Each plugin command of the fake adds
@@ -327,9 +313,9 @@ env -i "$@" "$binary" >"$log" 2>&1 &
 pid=$!
 
 i=0
-while [ ! -d "$support" ] || [ ! -d "$dot" ]; do
-    is_running || fail "the app stopped before it made its data folders"
-    [ "$i" -lt 150 ] || fail "the app did not make its data folders in 15 s"
+while [ ! -d "$dot" ]; do
+    is_running || fail "the app stopped before it made its dot folder"
+    [ "$i" -lt 150 ] || fail "the app did not make its dot folder in 15 s"
     sleep 0.1
     i=$((i + 1))
 done
@@ -391,20 +377,8 @@ wait_until 15 "the first answer of the test port at $port" port_answers
 mode=$(stat -f %Lp "$port") || fail "cannot read the mode of $port"
 [ "$mode" = 600 ] || fail "the mode of $port is $mode, not 600"
 
-# The import ran before the stores opened: the marker is in the support folder, the report in the
-# state lists the two fixture stores and no earlier file, and the Electron folder did not change.
-# The keys of the report are in order: at, imported, kept and skipped.
-[ -f "$support/import.json" ] || fail "no import.json in $support"
-state=$(request '{"op":"state"}')
-case "$state" in
-    *'"imported":["registry.json","ui-state.json"],"kept":[]'*) ;;
-    *) fail "the state of the test port does not show the import of the fixture stores: $state" ;;
-esac
-[ "$(electron_items)" = "$electron_before" ] || fail "the import changed the Electron folder"
-echo "the import copied the fixture stores, and the Electron folder did not change"
-
-# The rows of the imported Overview in the state of the test port. The fixture row has the
-# imported local name. The keys of an Overview are in order: desc, panel, rows, sort and tab.
+# The rows of the saved Overview in the state of the test port. The fixture row has the saved
+# local name. The keys of an Overview are in order: desc, panel, rows, sort and tab.
 row() { printf '{"id":"%s","name":"%s"}' "$1" "$2"; }
 alpha_row=$(row "$fixture_session" "$local_name")
 beta_row=$(row "$beta_session" smoke-beta)
@@ -415,9 +389,9 @@ overview_shows() {
     expected="$expected\"sort\":\"name\",\"tab\":\"t1\"}"
     request '{"op":"state"}' | grep -q -F "$expected"
 }
-wait_until 15 "the three rows of the imported Overview in reverse name order" \
+wait_until 15 "the three rows of the saved Overview in reverse name order" \
     overview_shows true "$alpha_row" "$gamma_row" "$beta_row"
-echo "the Overview shows the imported sort and the imported local name"
+echo "the Overview shows the saved sort and the saved local name"
 answer=$(request '{"op":"overview","panel":"overview:1","sort":"name"}')
 [ "$answer" = '{"ok":true}' ] || fail "the test port gave \"$answer\" for the sort by name"
 wait_until 10 "the three rows of the Overview in name order" \
@@ -438,7 +412,7 @@ for fixture_pid in 99991 99992 99993; do
     fi
 done
 
-# The chat of the fixture session: the double-click of the Electron smoke test.
+# The chat of the fixture session.
 answer=$(request "{\"op\":\"open\",\"panel\":\"$chat\"}")
 [ "$answer" = '{"ok":true}' ] || fail "the test port gave \"$answer\" for the open of $chat"
 wait_until 15 "FAKE ATTACH $short_id in attach.log" attached
@@ -460,7 +434,7 @@ printf '%s\n' "$state" | grep -q -E "$pattern" ||
 echo "the state of the test port shows the chat as attached"
 
 # Dictation: the hold key is Space. A hold of 800 ms dictates the text of the fake speech engine
-# (the text of the fake helper of the Electron smoke test) into the session. The answer of the
+# into the session. The answer of the
 # hold comes after the key up.
 dictated_text="Hello from the fake helper."
 answer=$(request '{"op":"hold","key":"space","ms":800}')
@@ -527,7 +501,7 @@ cat >"$home/fake-agents.json.tmp" <<EOF || fail "cannot write fake-agents.json"
 EOF
 mv "$home/fake-agents.json.tmp" "$home/fake-agents.json" || fail "cannot write fake-agents.json"
 
-# A window that is not visible polls each 15 s, as in the Electron app. For example, the window
+# A window that is not visible polls each 15 s. For example, the window
 # is not visible when the screen is locked or when another app fills the screen. The limit is
 # 15 s after that slow poll.
 wait_for_session "$new_session" 30 "the new session"
@@ -1058,18 +1032,15 @@ esac
 [ -f "$window_state" ] || fail "no window-state.json at $window_state"
 echo "ui-state.json keeps the chat panel of the new session, and window-state.json exists"
 
-# The imported Overview config keeps its name, and its tab has the sort of the test port.
+# The saved Overview config keeps its name, and its tab has the sort of the test port.
 overview_value() {
     /usr/bin/plutil -extract "overviews.overview:1.$1" raw -o - "$ui_state" 2>/dev/null
 }
 saved="$(overview_value name)/$(overview_value tabs.0.sort.column)"
 saved="$saved/$(overview_value tabs.0.sort.desc)"
 [ "$saved" = Smoke/name/false ] ||
-    fail "ui-state.json does not keep the imported Overview sorted by name: $saved"
-echo "ui-state.json keeps the imported Overview with the sort by name"
-
-[ "$(electron_items)" = "$electron_before" ] || fail "the app changed the Electron folder"
-echo "the Electron folder did not change"
+    fail "ui-state.json does not keep the saved Overview sorted by name: $saved"
+echo "ui-state.json keeps the saved Overview with the sort by name"
 
 remove_home
 echo PASS

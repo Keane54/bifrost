@@ -46,10 +46,9 @@ private func with(_ change: (inout Settings) -> Void) -> Settings {
 
 private let warp = with { $0.terminalApp = .warp }
 
-// A settings.json in the form that the Electron app writes: JSON.stringify with an indent of 2
-// and a final newline. The keys are in sorted order. Each field has a value that is not the
-// default.
-private let electronSettings = """
+// A settings.json from before some of the settings were there, with an indent of 2 and a final
+// newline. The keys are in sorted order. Each field has a value that is not the default.
+private let earlierSettings = """
     {
       "accountUsage": true,
       "animatedBackground": false,
@@ -551,16 +550,15 @@ struct SettingsStoreTests {
         expectEqual(decoded, store.settings)
     }
 
-    // A settings.json in the form that the Electron app writes (JSON.stringify with an indent of
-    // 2), with a value that is not the default in each field. Each value loads, and a save
-    // keeps each field as it is, also the raw keys, the raw daily update and labels, a setting
-    // Bifrost no longer has.
-    @Test func anElectronFileLoadsEachValueAndASaveKeepsEachField() async throws {
+    // A settings.json from before some of the settings were there, with a value that is not the
+    // default in each field. Each value loads, and a save keeps each field as it is, also the raw
+    // keys, the raw daily update and labels, a setting Bifrost no longer has.
+    @Test func anEarlierFileLoadsEachValueAndASaveKeepsEachField() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
         let dir = folder.url
         let file = dir.appending(path: "settings.json")
-        try write(electronSettings, file)
+        try write(earlierSettings, file)
         let tree = try readSaved(file)
         let log = Recorder<StoreEvent>()
         let store = await openStore(file, log)
@@ -602,7 +600,7 @@ struct SettingsStoreTests {
         try await store.edit { $0.pollSeconds = 10 }
         var fields = try #require(tree.fields, "the file is an object")
         fields["pollSeconds"] = 10
-        // The settings that only this app has get their defaults.
+        // The settings that the file did not have get their defaults.
         fields["developerMode"] = false
         fields["reviewsAICoAuthor"] = false
         fields["reviewsButtonOpensWindow"] = true

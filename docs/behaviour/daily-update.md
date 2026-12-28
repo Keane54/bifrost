@@ -10,13 +10,10 @@ This page covers the settings and their section in Settings, the reminder schedu
 state of the day and the run that asks Claude for the drafts. The rules live in
 `BifrostDailyUpdate/Model/`, and the store and the run in `BifrostDailyUpdate/Services/`. The panel
 is in `BifrostWindows/UI/DailyUpdate/` and the Settings section in `BifrostSettings`.
-`docs/ports/daily-update/DELIBERATE-DIFFERENCES.md` lists where the native app differs from the
-Electron app on purpose.
 
 ## The settings
 
-The settings are the `dailyUpdate` block of `settings.json`, with the field names and the meaning
-that the Electron app used, so the block you had keeps working. A block that isn't an object counts
+The settings are the `dailyUpdate` block of `settings.json`. A block that isn't an object counts
 as no block, and the app then uses the defaults. Inside a block, one bad field costs only that
 field: it gets its default and the others stay. Fields that this version doesn't know are kept and
 written back on the next save.
@@ -266,8 +263,8 @@ which goes to Settings > Daily update. With no service, it says why, as the Sett
 
 ## The state of the day
 
-`state.json` in the Daily update folder holds what happened today and the drafts. The format is the
-one the Electron app wrote, with times as milliseconds since 1970.
+`state.json` in the Daily update folder holds what happened today and the drafts, with times as
+milliseconds since 1970.
 
 - A new day gives fresh marks and drops any waiting draft, so the run of the new day replaces a
   draft that you changed the day before. The time of the last send stays.
@@ -291,17 +288,18 @@ board.
 
 ## The store
 
-The state file is opened in place, so the Electron data carries over. The first time the native app
-opens it, it keeps a copy next to it, `state.json.before-native`, and never replaces that copy. If
-the copy fails, the app keeps the state in memory and doesn't save, so the old file stays safe.
+A state file that's missing or damaged gives an empty state. One that can't be read at all, because
+of its permissions for example, is left as it is, and the app keeps the state in memory until you
+quit. There can be a `state.json.before-native` next to it, which is a copy that an earlier version
+made. Nothing reads it any more, and Bifrost leaves it where it is.
 
 Only one copy of Bifrost may own the Daily update. The app takes an exclusive lock on the `.lock`
-file in the folder and holds it until it quits. A second copy, such as a second Dev app or the
-release app after the cutover, finds the lock taken. It shows "Daily update is running in another
-copy of Bifrost." in the panel, and it neither reminds you nor writes the state. The lock goes away
-by itself when the first copy quits or crashes, and the second one then gets it at its next try. The
-lock is the same one Reviews uses: it keeps the folder private (mode 0700) and refuses a link in
-place of the folder or the lock file.
+file in the folder and holds it until it quits. A second copy, such as Bifrost Dev next to the
+release app, finds the lock taken. It shows "Daily update is running in another copy of Bifrost." in
+the panel, and it neither reminds you nor writes the state. The lock goes away by itself when the
+first copy quits or crashes, and the second one then gets it at its next try. The lock is the same
+one Reviews uses: it keeps the folder private (mode 0700) and refuses a link in place of the folder
+or the lock file.
 
 ## Repositories
 

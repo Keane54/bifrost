@@ -56,8 +56,8 @@ package struct RepoName: Sendable, Hashable, Comparable, CustomStringConvertible
     }
 }
 
-// The stored form is the text "owner/name" in the case that GitHub gave, as the Electron state
-// keys are. A text that is not a valid name does not decode.
+// The stored form is the text "owner/name" in the case that GitHub gave. A text that is not a valid
+// name does not decode.
 extension RepoName: Codable {
     package init(from decoder: any Decoder) throws {
         let container = try decoder.singleValueContainer()

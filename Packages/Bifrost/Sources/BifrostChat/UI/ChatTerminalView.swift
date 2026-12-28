@@ -193,10 +193,10 @@ package final class ChatTerminalView: TerminalView, ChatKeyTarget, TerminalViewD
         subviews.lazy.compactMap { $0 as? NSScroller }.first
     }
 
-    // Show the scroll bar while the normal screen has lines above it (C13): the
-    // legacy style of SwiftTerm shows at all times and takes its width from the grid. The
-    // scroller of SwiftTerm keeps the clicks and the drags of the knob, but it draws nothing
-    // (alpha 0). The slider draws its knob with the colours of the tokens (C21).
+    // Show the scroll bar while the normal screen has lines above it: the legacy style of
+    // SwiftTerm shows at all times and takes its width from the grid. The scroller of SwiftTerm
+    // keeps the clicks and the drags of the knob, but it draws nothing (alpha 0). The slider
+    // draws its knob with the colours of the tokens.
     func showScrollBar(_ on: Bool) {
         scrollerStyle = on ? .legacy : .overlay
         if on { scroller?.alphaValue = 0 }

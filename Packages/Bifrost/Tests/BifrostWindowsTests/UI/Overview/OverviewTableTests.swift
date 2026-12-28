@@ -865,8 +865,8 @@ struct OverviewTableTests {
         #expect(zip(pixel, panel).allSatisfy { abs($0 - $1) <= 2 })
     }
 
-    // The keys that no Bifrost key takes scroll the rows, as in the Electron app. The arrow keys
-    // up and down stay Bifrost keys and move the selection.
+    // The keys that no Bifrost key takes scroll the rows. The arrow keys up and down stay Bifrost
+    // keys and move the selection.
     @Test func theScrollKeysScrollTheRows() async throws {
         let rows = (1...60).map { overviewRow($0, name: String(format: "row %02d", $0)) }
         let p = try await OverviewParts(rows: rows, size: NSSize(width: 400, height: 200))

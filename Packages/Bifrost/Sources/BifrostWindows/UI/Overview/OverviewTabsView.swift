@@ -302,7 +302,7 @@ private struct TabButton: View {
 
 // The name field of a rename, in place of the tab: the text in the tab colour on the background
 // colour, with a line of 1 unit around it. The field takes the focus and selects its text. A name
-// has at most 24 Characters (row OV6).
+// has at most 24 Characters.
 private struct TabNameField: View {
     @Bindable var rename: TabRename
     let item: TabItem

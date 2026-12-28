@@ -61,8 +61,8 @@ struct WindowLayoutModelTests {
         expectEqual(loaded.layout.frames.map(\.panels), [[panel("reviews")]])
     }
 
-    // The chat of a row opens only for a session ID of the UUID form (row W1). The panel holds
-    // the session ID in lower case.
+    // The chat of a row opens only for a session ID of the UUID form. The panel holds the session
+    // ID in lower case.
     @Test func aRowOpensTheChatOfItsSessionIDInLowerCase() {
         let (model, _) = make()
         model.openChat("s9")
@@ -137,7 +137,7 @@ struct WindowLayoutModelTests {
         expectEqual(model.layout.frames.map(\.panels), [[panel("watchlist")]])
     }
 
-    // Row W7: a drag ends at once when its frame closes, goes to the side bar or becomes locked.
+    // A drag ends at once when its frame closes, goes to the side bar or becomes locked.
     // The receiver gets the change first, then the end of the drag.
     @Test func aDragEndsWhenItsFrameClosesLocksOrMinimises() {
         let actions: [(FrameID) -> WindowAction] = [
@@ -182,7 +182,7 @@ struct WindowLayoutModelTests {
             Array(changes.list.dropFirst(count)), [.dragStarted, .layout, .layout, .dragEnded])
     }
 
-    // Row W8: a tab press whose tear-out cannot apply stops the drag, and nothing changes.
+    // A tab press whose tear-out cannot apply stops the drag, and nothing changes.
     @Test func aTabPressWhoseTearOutCannotApplyChangesNothing() {
         let (model, changes) = make()
         let a = open(model, "watchlist", rect(600, 100, 300, 300))

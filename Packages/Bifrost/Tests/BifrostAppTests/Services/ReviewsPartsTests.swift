@@ -262,7 +262,7 @@ private final class Harness {
         parts.start()
     }
 
-    // Change the settings with no confirm: a settings file, an import or the Debug test port.
+    // Change the settings with no confirm: a settings file or the Debug test port.
     func set(_ change: @escaping (inout BifrostSettings.Settings) -> Void) async throws {
         _ = try await settings.edit(change)
     }
@@ -644,25 +644,24 @@ struct ReviewsPartsTests {
         await h.end()
     }
 
-    // The take-over of an Electron state with "Address comments on my PRs automatically" on turns
-    // the setting off with one edit, so no automatic round can start. Only the turn-on that
-    // Settings makes after its confirm gives the consent and moves the start of new work.
-    @Test func anImportedAutoFixWaitsForTheConfirm() async throws {
+    // "Address comments on my PRs automatically" is on in a new settings file. The open of a store
+    // with no consent turns it off with one edit, so no automatic round can start. Only the turn-on
+    // that Settings makes after its confirm gives the consent and moves the start of new work.
+    @Test func anAutoFixThatIsOnWaitsForTheConfirm() async throws {
         let h = try await Harness()
         try await h.set { $0.reviewsAutoFix = true }
         try await h.watch()
         let store = try #require(h.parts.store)
-        #expect(store.tookOver)
         #expect(!h.settings.settings.reviewsAutoFix)
-        #expect(h.parts.consents[.autoFix] == false && store.state.autoFixConsent == false)
+        #expect(h.parts.consents[.autoFix] == nil && store.state.autoFixConsent == nil)
         #expect(!store.state.allowsAutoFix(true))
-        let takeOver = store.state.fixFrom
+        let turnOn = store.state.fixFrom
         // The confirmed turn-on.
         h.wall.date += 600
         await h.confirmAutoFix()
         #expect(h.parts.consents[.autoFix] == true && h.settings.settings.reviewsAutoFix)
         #expect(store.state.autoFixConsent == true && store.state.fixFrom == h.wall.date)
-        #expect(store.state.fixFrom != takeOver)
+        #expect(store.state.fixFrom != turnOn)
         #expect(store.state.allowsAutoFix(h.settings.settings.reviewsAutoFix))
         // The consent changed the state at once. Wait for the write of the current state.
         #expect(await store.saved(store.change { _ in }))
@@ -743,8 +742,8 @@ struct ReviewsPartsTests {
         await h.end()
     }
 
-    // A write of true with no confirm (the Debug test port, an import, a settings file) records
-    // no consent, so no automatic round can start, and the next open turns the setting off.
+    // A write of true with no confirm (the Debug test port, a settings file) records no consent, so
+    // no automatic round can start, and the next open turns the setting off.
     @Test func aWriteOfTrueWithNoConfirmRecordsNoConsent() async throws {
         let h = try await Harness()
         try await h.watch()
@@ -752,11 +751,11 @@ struct ReviewsPartsTests {
         try await h.set { $0.reviewsAutoFix = true }
         #expect(await waitUntil { h.parts.config?.autoFix == true })
         await h.parts.settled()
-        #expect(h.parts.consents[.autoFix] == false && store.state.autoFixConsent == false)
+        #expect(h.parts.consents[.autoFix] == nil && store.state.autoFixConsent == nil)
         #expect(!store.state.allowsAutoFix(h.settings.settings.reviewsAutoFix))
         try await h.unwatch()
         try await h.watch()
-        #expect(!h.settings.settings.reviewsAutoFix && h.parts.consents[.autoFix] == false)
+        #expect(!h.settings.settings.reviewsAutoFix && h.parts.consents[.autoFix] == nil)
         await h.end()
     }
 
@@ -777,7 +776,7 @@ struct ReviewsPartsTests {
         await h.end()
     }
 
-    // A settings file, an import or the Debug test port that turns on the settings of merge
+    // A settings file or the Debug test port that turns on the settings of merge
     // conflicts and of failing CI gives no consent. The open of the store turns them off with the
     // automatic comment handling (one settings edit), and a later write of true while the store is
     // open records nothing, so the next open turns it off again.
@@ -826,8 +825,8 @@ struct ReviewsPartsTests {
         await h.confirm(.fixCI)
         #expect(h.parts.consents[.fixCI] == true && store.state.ciConsent == true)
         #expect(store.state.ciConsent(h.settings.settings.reviewsFixCI) != nil)
-        #expect(store.state.fixFrom == fixFrom && store.state.autoFixConsent == false)
-        expectEqual(h.parts.consents[.autoFix], false)
+        #expect(store.state.fixFrom == fixFrom && store.state.autoFixConsent == nil)
+        expectEqual(h.parts.consents[.autoFix], nil)
         // The consents changed the state at once. Wait for the write of the current state.
         #expect(await store.saved(store.change { _ in }))
         let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: h.layout.stateFile))
@@ -2041,7 +2040,7 @@ struct ReviewsPartsTests {
         expectEqual(
             state(),
             [
-                "rows": [flashing, reviewing], "autoFixConsent": false, "problem": .null,
+                "rows": [flashing, reviewing], "autoFixConsent": .null, "problem": .null,
             ])
         let new = try #require(PRKey(text: "owner-a/repo-a#102"))
         h.parts.run(.pause(new))

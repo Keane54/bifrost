@@ -53,7 +53,7 @@ package enum ClaudeJSON {
 }
 
 // The one key path of the file that the flag needs. The decode reads no other value, so a value
-// elsewhere in the file that a JSON value cannot hold (row S6 of the stores port) does not stop
+// elsewhere in the file that a JSON value cannot hold does not stop
 // the read. The file must still be JSON, and its top level and oauthAccount must be objects.
 private struct FlagPath: Decodable {
     struct Account: Decodable {

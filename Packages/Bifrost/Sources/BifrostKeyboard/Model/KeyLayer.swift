@@ -12,7 +12,7 @@
 // - A hold key acts at its key up, and only when its key down matched first. The key down of any
 //   other key (not a repeat) between the two cancels that key up, so the hold key does not act.
 // - The key up of a hold key always removes the key from the hold gate, also when the key up does
-//   not act. So the next row click is a plain click (row K1).
+//   not act. So the next row click is a plain click.
 
 // What the key layer did with one event.
 package struct KeyOutcome: Sendable, Equatable {
@@ -96,7 +96,7 @@ package struct KeyLayer: Sendable {
         case .up(let key)?: _ = gate.up(key)
         case nil: break
         }
-        // The rollover rule (row K1): the key up of a hold key removes it from the gate, also
+        // The rollover rule: the key up of a hold key removes it from the gate, also
         // when the key down of another key cancelled its key up.
         if !event.isDown, let key = event.holdKey(in: holdKeys), gate.isDown(key) {
             _ = gate.up(key)

@@ -15,16 +15,16 @@ import Testing
 @MainActor
 @Suite("Settings > Pull requests", .serialized, .testTimeLimit, .tags(.window))
 struct ReviewsSectionTests {
-    // The section shows one row for each label, in the order of the Electron app.
+    // The section shows one row for each label, in their order.
     @Test func theSectionShowsEachRowInItsOrder() async throws {
         let p = try await SettingsParts()
         let labels = await shownLabels(SectionRows(model: p.model, section: .reviews))
         expectEqual(labels, ReviewsSettingsRow.allCases.map(\.rawValue))
     }
 
-    // Each turn-on asks first with the texts of the Electron app. A Cancel keeps the setting off,
-    // and with no confirm dialog a turn-on saves nothing. A turn-off asks nothing. Only the
-    // confirmed turn-on of the automatic comment handling gives the consent to Reviews, one time.
+    // Each turn-on asks first. A Cancel keeps the setting off, and with no confirm dialog a turn-on
+    // saves nothing. A turn-off asks nothing. Only the confirmed turn-on of the automatic comment
+    // handling gives the consent to Reviews, one time.
     @Test(arguments: [ReviewsSection.Confirmed.watch, .automatic(.autoFix)])
     func eachTurnOnAsksFirstAndACancelKeepsItOff(_ setting: ReviewsSection.Confirmed) async throws {
         let p = try await SettingsParts()
@@ -194,8 +194,8 @@ struct ReviewsSectionTests {
         expectEqual(ReviewsSection.Confirmed.automatic(.fixCI).confirm, ci)
     }
 
-    // Remove all clones asks first with the text of the Electron app. A Cancel removes nothing,
-    // and a failure shows on its row until a removal works.
+    // Remove all clones asks first. A Cancel removes nothing, and a failure shows on its row until
+    // a removal works.
     @Test func removeAllClonesAsksFirstAndShowsAFailure() async throws {
         let p = try await SettingsParts()
         let removals = Consents()

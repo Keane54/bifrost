@@ -8,11 +8,7 @@ import Testing
 
 @Suite("the Reviews rows")
 struct ReviewsRowsTests {
-    // The labels of the Electron app, in the order of its Reviews section, with the two settings
-    // of this app for merge conflicts and failing CI after the automatic comment handling, and
-    // its AI co-author setting after Sign commits through GitHub, and the folders that rounds may
-    // read before the ignore list. A change of a label is a change
-    // that the user sees.
+    // The labels in the order of the section. A change of a label is a change that the user sees.
     @Test func eachReviewsRowHasItsExactLabel() {
         expectEqual(
             ReviewsSettingsRow.allCases.map(\.rawValue),

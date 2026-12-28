@@ -4,9 +4,7 @@ import BifrostKeyboard
 import BifrostLook
 import BifrostSessions
 
-// The settings (docs/behaviour/stores.md, "settings.json"). The app keeps them in settings.json,
-// with the field names and the meaning of the file of the Electron app, so the two apps share the
-// file format.
+// The settings (docs/behaviour/stores.md, "settings.json"). The app keeps them in settings.json.
 
 // Why the settings refuse an edit or a text. message is the friendly text. The settings window
 // shows the text of a refused text field to the user.

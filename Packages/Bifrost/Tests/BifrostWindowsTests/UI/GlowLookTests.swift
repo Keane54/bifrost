@@ -12,7 +12,7 @@ import Testing
 // green shadow and glow of a frame while its chat listens. Each light must fall off at the ends
 // and away from the edge, with no hard side, as in the approved look. The expected values come
 // from a Gaussian blur: the shadow of a strip along the edge, with the inset and the softness of
-// the look. A render of the approved CSS look at scale 2 gives values within 2 of 255 of them.
+// the look.
 @Suite("glow look", .serialized, .tags(.window))
 @MainActor
 struct GlowLookTests {

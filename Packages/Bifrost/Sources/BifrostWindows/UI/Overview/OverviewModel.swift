@@ -373,7 +373,6 @@ package final class OverviewModel {
         return sessions
     }
 
-    // The wall time of now in milliseconds since 1970, the time form of a row (row D1 of the
-    // registry).
+    // The wall time of now in milliseconds since 1970, the time form of a row.
     package var nowMilliseconds: Int { now().millisecondsSince1970 }
 }

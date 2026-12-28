@@ -13,8 +13,8 @@ private let five = utcMs(2026, 11, 10, 14, 5)
 private let seven = utcMs(2026, 11, 13, 13, 0)
 private let day = 24 * 3_600_000
 
-// The form of the file that the Electron app writes.
-private let electronFile = """
+// A file with one notified period.
+private let savedFile = """
     {
       "fiveHour": \(five),
       "sevenDay": null
@@ -42,11 +42,11 @@ struct UsageAlertStoreTests {
         try expectEqual(names(folder.url), [])
     }
 
-    @Test func aFileOfTheElectronAppGivesItsPeriods() async throws {
+    @Test func aSavedFileGivesItsPeriods() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
         let file = folder.url.appending(path: "usage-alerts.json")
-        try Data(electronFile.utf8).write(to: file)
+        try Data(savedFile.utf8).write(to: file)
         await expectEqual(openStore(file).periods, NotifiedPeriods(fiveHour: five))
     }
 

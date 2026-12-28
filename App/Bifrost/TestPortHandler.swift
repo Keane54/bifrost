@@ -9,25 +9,23 @@
 //   space; background: the phase of the background motion) and the last bench run (name, status,
 //   phase, reason, and check: true when a failed check of the display or of the window gave no
 //   result), or null. It also gives the Overview panels of the layout (panel, active tab, sort
-//   column, desc, and the rows of the active tab in view order with their ID and name), the
-//   report of the import of this start (at, imported, kept, skipped), or null, the saved settings
-//   (the fields of settings.json), or null before the settings store opens, the key of each item
-//   of the menu of the app by its title (menuKeys), the Event log (the count of entries and the
-//   texts of the newest 5), the Usage HUD (the bars and the source line, with no token), the rows
-//   of the Watchlist (null while it is in no frame), the PR line of each Show Info panel, the
-//   Reviews panel (reviews: the rows of both tabs with pr, tab, flash, paused, state and the
+//   column, desc, and the rows of the active tab in view order with their ID and name), the saved
+//   settings (the fields of settings.json), or null before the settings store opens, the key of
+//   each item of the menu of the app by its title (menuKeys), the Event log (the count of entries
+//   and the texts of the newest 5), the Usage HUD (the bars and the source line, with no token),
+//   the rows of the Watchlist (null while it is in no frame), the PR line of each Show Info panel,
+//   the Reviews panel (reviews: the rows of both tabs with pr, tab, flash, paused, state and the
 //   step of a round that runs, the consent of the automatic rounds and the problem line), the
-//   status of Live details (live: plugin, modCurrent, listening, liveSessions,
-//   claudeVersion, versionOk, error) and of the skills (skills: plugin, folderCurrent, the names
-//   of the skills, error) as Settings has them, or null before their first read, and the rows of
-//   the session list (sessions: id, state, pid, listed), the release notes dialog (releaseNotes:
-//   null, or view, load, title and the versions that it shows), the Daily update (dailyUpdate:
-//   null with no service, or the status, whether a run goes, and each tab with its ID, its
-//   marker, the length of its draft and its send) and the Performance monitor (performance: the
-//   level, "checking" before the first level, and the number of reasons). The session actions
-//   give the selected row ID (selected), the notice line and the error line of the action runner
-//   (notice, error), whether a dialog shows (dialog), and the IDs of the rows with an action
-//   that did not end (running).
+//   status of Live details (live: plugin, modCurrent, listening, liveSessions, claudeVersion,
+//   versionOk, error) and of the skills (skills: plugin, folderCurrent, the names of the skills,
+//   error) as Settings has them, or null before their first read, and the rows of the session list
+//   (sessions: id, state, pid, listed), the release notes dialog (releaseNotes: null, or view,
+//   load, title and the versions that it shows), the Daily update (dailyUpdate: null with no
+//   service, or the status, whether a run goes, and each tab with its ID, its marker, the length of
+//   its draft and its send) and the Performance monitor (performance: the level, "checking" before
+//   the first level, and the number of reasons). The session actions give the selected row ID
+//   (selected), the notice line and the error line of the action runner (notice, error), whether a
+//   dialog shows (dialog), and the IDs of the rows with an action that did not end (running).
 // - open: open the panel, or bring its frame to the front.
 // - overview: sort the active tab of the Overview panel by the column, as a click on its header
 //   does. An Overview that is not in a frame, or a column that the active tab hides, gives an
@@ -221,7 +219,7 @@ final class TestPortHandler {
         let fields: [String: JSONValue] = [
             "frames": .array(frames), "chats": .array(chats), "microphone": microphone,
             "window": windowState(), "bench": benchState(), "overviews": port.overviewsState,
-            "import": port.importState, "settings": port.settingsState, "menuKeys": menuKeys(),
+            "settings": port.settingsState, "menuKeys": menuKeys(),
             "events": port.eventsState, "usage": port.usageState,
             "watchlist": port.watchlistState, "showInfo": port.showInfoState,
             "reviews": port.reviewsState, "reviewWindow": port.reviewWindowState,

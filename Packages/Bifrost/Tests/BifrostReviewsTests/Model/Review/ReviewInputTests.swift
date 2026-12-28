@@ -75,7 +75,7 @@ struct ReviewInputTests {
             EarlierFinding(id: id, state: state, finding: finding, commit: commit)
         }
         let input = ReviewInput(
-            context: try context(), round: nil, viewer: "user-v",
+            context: try context(), round: D.token, viewer: "user-v",
             baseSHA: try D.commit(D.baseHex), mergeBase: try D.commit(D.baseHex),
             baseline: Baseline(kind: .first),
             earlierFindings: [
@@ -116,7 +116,7 @@ struct ReviewInputTests {
     // A first review lists no earlier points and has no diff since a baseline.
     @Test func aFirstReviewHasNoEarlierPoints() throws {
         let input = ReviewInput(
-            context: try context(), round: nil, viewer: "user-v",
+            context: try context(), round: D.token, viewer: "user-v",
             baseSHA: try D.commit(D.baseHex),
             mergeBase: try D.commit(D.baseHex), baseline: Baseline(kind: .first),
             files: ReviewInput.Files(
@@ -142,8 +142,9 @@ struct ReviewInputTests {
         ]
         func input(_ context: ReviewContext) throws -> ReviewInput {
             ReviewInput(
-                context: context, round: nil, viewer: "user-v", baseSHA: try D.commit(D.baseHex),
-                mergeBase: try D.commit(D.baseHex), baseline: Baseline(kind: .first),
+                context: context, round: D.token, viewer: "user-v",
+                baseSHA: try D.commit(D.baseHex), mergeBase: try D.commit(D.baseHex),
+                baseline: Baseline(kind: .first),
                 files: ReviewInput.Files(
                     folder: URL(filePath: "/io/7", directoryHint: .isDirectory), reReview: false),
                 diff: D.diff)

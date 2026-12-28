@@ -117,7 +117,7 @@ package enum JSONFile {
     // gets the mode 0600. If a step fails, the temporary file is removed, the old file stays, and
     // the error of the step is thrown, apart from the sync of the folder in syncingFolder, which
     // comes after the rename. The temporary file opens with O_EXCL, so a write never takes
-    // a file that is already at the temporary path (S8).
+    // a file that is already at the temporary path.
     package static func write(_ data: Data, to url: URL, steps: WriteSteps = .system) throws {
         let path = url.path(percentEncoded: false)
         try FileManager.default.createDirectory(
@@ -148,31 +148,6 @@ package enum JSONFile {
     package static func copy(_ source: String, to target: String) throws {
         let data = try Data(contentsOf: URL(fileURLWithPath: source))
         try write(data, to: URL(fileURLWithPath: target))
-    }
-
-    // Keep the data as the first copy of a file, for example state.json.before-native: a new
-    // file with the mode 0600, with the safe write (the sync and the temporary path of the
-    // steps). The rename never replaces an item at the path (RENAME_EXCL), so nothing writes
-    // over a first copy, also when two writes run at the same time. The result is false when an
-    // item is at the path: the copy that is there stays as it is. Each other failure throws.
-    package static func keepFirstCopy(
-        _ data: Data, at url: URL, steps: WriteSteps = .system
-    ) throws -> Bool {
-        var info = stat()
-        if lstat(url.path(percentEncoded: false), &info) == 0 { return false }
-        let exclusive = WriteSteps(
-            sync: steps.sync,
-            rename: { from, to in
-                guard renamex_np(from, to, UInt32(RENAME_EXCL)) == 0 else {
-                    throw POSIXError.fromErrno()
-                }
-            }, temporaryPath: steps.temporaryPath)
-        do {
-            try write(data, to: url, steps: exclusive)
-            return true
-        } catch let error as POSIXError where error.code == .EEXIST {
-            return false
-        }
     }
 
     // The text form of the stores: two spaces of indent, sorted keys, "/" not escaped, and a

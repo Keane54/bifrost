@@ -704,7 +704,7 @@ struct ReviewsPanelTests {
         #expect(ReviewsMenu.mineItems(own, hasSession: false).contains(.tryAgain))
     }
 
-    // The items of a My PRs row, in the order of the Electron menu: Review while proposals or
+    // The items of a My PRs row, in the order of the menu: Review while proposals or
     // questions wait; Address comments and Address Copilot comments while their items wait and
     // Claude waits, needs the user or failed; Try again on a failed row; Don't send the rest while
     // the writes of a stopped round wait; Cancel for a queued round; Stop session while a round
@@ -1705,7 +1705,7 @@ struct ReviewsPanelTests {
         expectEqual(model.windowTip, "Open PR Workspace (\u{2318}P)")
     }
 
-    // The row menu has only the items that apply to the row, in the order of the Electron menu,
+    // The row menu has only the items that apply to the row, in their order,
     // and a choice that no longer applies to the row of now does nothing. The menu shows as the
     // Bifrost menu of the window.
     @Test func theMenuShowsOnlyTheItemsThatApply() async throws {

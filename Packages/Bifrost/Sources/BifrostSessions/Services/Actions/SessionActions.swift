@@ -474,7 +474,7 @@ package final class SessionActions {
     // the short ID. Then wait until the row reads parked or leaves the rows, for parkWait at most.
     // Until the next sample of the list, the row still looks as if it runs, and a Delete would run
     // a second claude stop. So the job keeps the lock of the session while it waits, and Delete,
-    // Stop, Resume and Take control are off (row X33). The stop worked, so the end of the wait at
+    // Stop, Resume and Take control are off. The stop worked, so the end of the wait at
     // its limit or at the stop of the registry ends Stop as done. At the quit of the app, the
     // registry stops in the same step as stop(), before the cancel reaches the wait, so the wait
     // ends at once as done and the job frees the lock. Only a cancel with no stop of the registry

@@ -487,8 +487,9 @@ struct DamagedStoreTests {
         expectEqual(RegistryStore.load(from: Data("[\(text)]".utf8)), RegistryStore())
     }
 
-    @Test("a full file of the earlier app loads with all values")
-    func electronFile() throws {
+    // The file can have a colour name that only old releases wrote (orange).
+    @Test("a full file loads with all values")
+    func fullFile() throws {
         let text = """
             {"aliases":{"s1":"Work"},"current":{"s1":"1db82d17-d5fd-4e53-a042-7dd67ea654d8"},
             "deferred":[{"job":"aa000000","sessionId":"s9","shortId":"aa000000",\

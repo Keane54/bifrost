@@ -8,9 +8,7 @@ those PTYs, and how it reads the size that another client has given a session.
 
 The code is in `BifrostSessions/Services` (`PTYManager.swift`, `TrustRuns.swift`,
 `PTYProcess.swift`, `SessionSizeReader.swift`, `SessionSizeWatcher.swift` and
-`ProcessInspector.swift`) and
-`BifrostSessions/Model/TerminalSize.swift`. Where the native app deliberately differs from the
-Electron app, `docs/ports/pty/DELIBERATE-DIFFERENCES.md` explains how and why.
+`ProcessInspector.swift`) and `BifrostSessions/Model/TerminalSize.swift`.
 
 ## Opening a PTY
 
@@ -75,9 +73,10 @@ Starting a program can be slow, and the child needs a real terminal of its own s
 about a resize. So the spawn runs away from the interface, and the child is set up as the leader
 of its own terminal session.
 
-- The spawn (`forkpty`, then `posix_spawn` with `POSIX_SPAWN_SETEXEC`) runs on the blocking
-  executor, off the main actor and off the cooperative pool, because on a Mac with an endpoint
-  scanner every program start waits for a scan.
+- `forkpty` starts a copy of the app with the terminal as its controlling terminal, which
+  `posix_spawn` has no way to do, and `posix_spawn` with `POSIX_SPAWN_SETEXEC` then runs the program
+  in place of the copy. This spawn runs on the blocking executor, off the main actor and off the
+  cooperative pool, because on a Mac with an endpoint scanner every program start waits for a scan.
 - The child is the leader of a new session, and the PTY is its controlling terminal, so a resize
   sends it SIGWINCH. It starts in its folder with only descriptors 0, 1 and 2, every signal at its
   default action, and an empty signal mask.

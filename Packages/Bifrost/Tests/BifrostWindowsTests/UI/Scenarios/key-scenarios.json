@@ -3982,7 +3982,7 @@
     "id": "shift-enter/composing",
     "group": "shift-enter",
     "keys": "Shift+Enter",
-    "rule": "Shift+Enter during a composition still sends ESC CR (as the Electron rule)",
+    "rule": "Shift+Enter during a composition goes to the input method",
     "setup": {"view": "chat"},
     "steps": [
       {"do": "compose", "on": true},
@@ -5251,7 +5251,7 @@
     "id": "hold-gate/rollover-stale",
     "group": "hold-gate",
     "keys": "O, P + click",
-    "rule": "Rollover O then P: O does not act at its key up and stays in the gate",
+    "rule": "Rollover O then P: O does not act at its key up and leaves the gate",
     "setup": {"view": "other"},
     "steps": [
       {"do": "down", "key": "o"},

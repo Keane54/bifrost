@@ -8,8 +8,8 @@ import Testing
 
 @Suite("showing the window")
 struct WindowShowTests {
-    // A normal start shows the window and makes the app active. The native app has no focus
-    // flag: a reopen from the Dock makes the app active by itself.
+    // A normal start shows the window and makes the app active. A reopen from the Dock makes the
+    // app active by itself.
     @Test("a normal start shows the window as before")
     func aNormalStart() {
         expectEqual(WindowShow.show(testHome: false, headless: false), .normal)
@@ -41,8 +41,8 @@ struct WindowShowTests {
         #expect(!WindowShow.accessory(testHome: false, headless: false))
     }
 
-    // The native app runs only on macOS. The nearest rule: the headless flag without a test home
-    // keeps the Dock icon, because the headless flag counts only with a test home.
+    // The headless flag without a test home keeps the Dock icon, because the flag counts only with
+    // a test home.
     @Test
     func theFlagNeedsATestHome() {
         #expect(!WindowShow.accessory(testHome: false, headless: true))

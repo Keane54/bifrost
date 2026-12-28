@@ -775,7 +775,7 @@ struct CanvasTests {
     }
 
     // The window does not update its cursor rects from the press of a drag or a resize to its
-    // end (row W15 of the windows port). A release, a cancel and the loss of the key state of
+    // end. A release, a cancel and the loss of the key state of
     // the window each turn them on again.
     @Test func theCursorRectsWaitUntilTheEndOfADrag() throws {
         let f = CanvasFixture()

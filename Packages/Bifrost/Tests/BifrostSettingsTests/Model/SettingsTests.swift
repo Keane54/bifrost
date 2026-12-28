@@ -468,8 +468,7 @@ struct ValidatedTests {
         expectEqual(result.terminalFont, TerminalFont(family: "Menlo", size: 14))
     }
 
-    // The checks go in the order of the fields of the settings (row S3 of
-    // docs/ports/stores/DELIBERATE-DIFFERENCES.md).
+    // The checks go in the order of the fields of the settings.
     @Test func twoBadFieldsGiveTheReasonOfTheFirstField() {
         let reason = reasonOf {
             $0.escalationMinutes = 121

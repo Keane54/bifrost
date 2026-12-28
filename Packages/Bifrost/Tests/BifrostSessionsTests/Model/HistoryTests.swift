@@ -106,7 +106,7 @@ struct HistoryTests {
         expectEqual(parsed.recentSlash, [longest, "/d"])
     }
 
-    // The limit of a command counts Characters, as in the settings (row S15 of the stores).
+    // The limit of a command counts Characters, as in the settings.
     @Test func theLimitOfACommandCountsCharacters() {
         let emoji = "/" + String(repeating: "😀", count: 199)
         let parsed = History.parse(["recentSlash": texts([emoji, emoji + "😀"])])
@@ -115,8 +115,8 @@ struct HistoryTests {
         expectEqual(empty.rememberingSlash(emoji + "😀"), empty)
     }
 
-    // Two forms of one accented letter are one String, so they are one folder and one command
-    // (row U10).
+    // Two forms of one accented letter are one String, so they are one folder and one
+    // command.
     @Test func twoFormsOfOneTextAreOneEntry() {
         let composed = "/caf\u{e9}"
         let decomposed = "/cafe\u{301}"

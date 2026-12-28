@@ -217,14 +217,12 @@ package enum ReviewResult {
                 findings: findings))
     }
 
-    // The keys of the file: no unknown key, and each key of order. A round with a token needs
-    // the round field after headSha; a round with no token (a round of the Electron app) allows
-    // none.
+    // The keys of the file: no unknown key, and each key of order, with the round field after
+    // headSha.
     private static func checkKeys(
         _ fields: [String: JSONValue], _ order: [String], _ input: ReviewInput
     ) throws(ResultRefusal) {
-        let keys =
-            input.round == nil ? order : Array(order.prefix(3)) + ["round"] + order.dropFirst(3)
+        let keys = Array(order.prefix(3)) + ["round"] + order.dropFirst(3)
         if let problem = keyProblem(fields, allowed: Set(keys), needed: keys, missing: {
             "the \($0) field is missing"
         }) {
@@ -242,7 +240,7 @@ package enum ReviewResult {
         guard fields["headSha"]?.string == input.headSHA.hex else {
             throw ResultRefusal("the headSha field is not the reviewed commit")
         }
-        if let round = input.round, fields["round"]?.string != round {
+        guard fields["round"]?.string == input.round else {
             throw ResultRefusal("the round field is not this review round")
         }
         guard let recommendation = fields["recommendation"]?.string.flatMap(

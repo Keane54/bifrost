@@ -15,8 +15,7 @@ result stays on your Mac until you send it.
 The point is to stop doing three things by hand: finding what needs you across many repositories,
 starting Claude on it, and copying the results back to GitHub. Plain Swift code does the watching,
 the queueing and every write to GitHub, and Huginn only does the work that needs judgement. A
-review never starts without your click, so the token cost stays predictable. `docs/ports/reviews/
-DELIBERATE-DIFFERENCES.md` lists where Reviews deliberately differs from the Electron app.
+review never starts without your click, so the token cost stays predictable.
 
 ## How it fits together
 
@@ -731,12 +730,10 @@ Some details that the rows rely on:
 
 ## The state
 
-Reviews keeps everything it knows in `~/.bifrost/reviews/state.json`, the same file, in the same
-form and with the same field names, that the Electron app wrote, so Bifrost takes it over in place
-rather than copying it somewhere new. The file holds the time Reviews was first turned on and the
-items that were open then, the start of new work (`fixFrom`), whether you've agreed to automatic
-request rounds (`autoFixConsent`), conflict rounds (`conflictConsent`), the push of what those make
-(`mergePushConsent`) and CI rounds (`ciConsent`),
+Reviews keeps everything it knows in `~/.bifrost/reviews/state.json`. The file holds the time
+Reviews was first turned on and the items that were open then, the start of new work (`fixFrom`),
+whether you've agreed to automatic request rounds (`autoFixConsent`), conflict rounds
+(`conflictConsent`), the push of what those make (`mergePushConsent`) and CI rounds (`ciConsent`),
 the queue, the review requests Bifrost has seen, the pauses and the For review rows you removed, the
 comments Bifrost posted, the draft comments that an older Bifrost left on GitHub, and a record for
 each PR: its sessions, the round that's running, the items it has handled (each with the time of its
@@ -752,20 +749,20 @@ fields only when they have a value, so a file from an older release reads withou
 are in `BifrostReviews/Model/State/`, and the store in `Services/State/ReviewsStore.swift`. Its lock
 is the shared `FileLock` of BifrostFoundation, which the Daily update store uses too.
 
-Bifrost adds a few fields of its own. A review request has `noticeWaitsForCI` while its notification
-waits for a failed check (see "What each poll records"), with `knowsOptional` unless the wait is
-from 2.0.0 or before, and `waitsAsDraft` once the PR was a draft during that wait. A PR's record has
-`reworkOnly` while a Revise or Redo click waits for its round, so a restart still gives that round
-only the proposals you sent back. A round only clears it when it took every item you've answered, so
-a rework you asked for while another round ran or posted keeps it through that round's start,
-failure or end. The file has these fields only while they're true, so every other record keeps the
-Electron form. A PR's record also keeps `keptSentFrom`, the `sentFrom` mark of an item whose
-question went while an earlier Apply's reply may still be on GitHub: a held item whose new held
-change the round couldn't keep, a sharer a rework dropped because its thread resolved, or an item
-you handle yourself. The item's next question takes the mark back, so its Apply still looks on
-GitHub before it posts. A held item keeps its mark while it's held, and any other item for a day
-after its question went. And it keeps the PR's own ID at GitHub (`id`), so the record can follow the
-PR when its repository gets another name (see "What each poll records").
+A few fields are only there while they matter. A review request has `noticeWaitsForCI` while its
+notification waits for a failed check (see "What each poll records"), with `knowsOptional` unless
+the wait is from 2.0.0 or before, and `waitsAsDraft` once the PR was a draft during that wait. A
+PR's record has `reworkOnly` while a Revise or Redo click waits for its round, so a restart still
+gives that round only the proposals you sent back. A round only clears it when it took every item
+you've answered, so a rework you asked for while another round ran or posted keeps it through that
+round's start, failure or end. The file has these fields only while they're true. A PR's record also
+keeps `keptSentFrom`, the `sentFrom` mark of an item whose question went while an earlier Apply's
+reply may still be on GitHub: a held item whose new held change the round couldn't keep, a sharer a
+rework dropped because its thread resolved, or an item you handle yourself. The item's next question
+takes the mark back, so its Apply still looks on GitHub before it posts. A held item keeps its mark
+while it's held, and any other item for a day after its question went. And it keeps the PR's own ID
+at GitHub (`id`), so the record can follow the PR when its repository gets another name (see "What
+each poll records").
 
 A question whose reply has your words has them in its `ask`, like any other reply, and keeps
 Huginn's own in `agentReply`, which is only there while the two differ.
@@ -821,8 +818,8 @@ an ask it can't read in full (an unknown kind, a commit that isn't a full ID, a 
 that isn't two to four with exactly one suggested, or a text over its limit) drops the whole
 question.
 
-Every field is optional, so a file from any release of the Electron app opens unchanged, and the
-read is lenient one field at a time:
+Every field is optional, so a file from any earlier release opens unchanged, and the read is lenient
+one field at a time:
 
 - A field of the wrong form gets its empty value and the other fields stay. The log names the
   fields it dropped, each one once in a run of the app, never a PR key or any other text from the
@@ -847,7 +844,7 @@ read is lenient one field at a time:
   doubt until a poll settles it, so a quit before the first poll doesn't lose it.
 - A top-level field that Bifrost doesn't know survives a save untouched.
 - PR keys keep GitHub's spelling, `Owner/Repo#12`, but a lookup ignores case, so the poll's
-  `owner/repo` #12 finds the PR the Electron app stored as `Owner/Repo#12`. If two keys differ only
+  `owner/repo` #12 finds the PR that's in the file as `Owner/Repo#12`. If two keys differ only
   in case, the first in sorted order wins, the other goes, and the log names the field. A save
   writes the key in the spelling it kept.
 - Times are milliseconds since 1970 in the file and dates inside the app. A number beyond the range
@@ -857,12 +854,14 @@ read is lenient one field at a time:
   (`docs/behaviour/stores.md`, Loading a file). A file whose top level isn't an object, such as
   `[]` or `null`, counts as one that doesn't parse, so it's kept aside too.
 - A file of another version, from a newer Bifrost for example, stops Reviews from starting, and
-  nothing writes to the folder: there's no safety copy, no save and no unreadable copy. The line
-  says the data comes from a newer Bifrost, or, for a file with no version or one that Bifrost
-  doesn't know, that it leaves the data as it is. A newer app that shares the folder loses
-  nothing.
+  nothing writes to the folder: there's no save and no unreadable copy. The line says the data comes
+  from a newer Bifrost, or, for a file with no version or one that Bifrost doesn't know, that it
+  leaves the data as it is. A newer app that shares the folder loses nothing.
 - A file that can't be read at all, because of its permissions for example, stops Reviews from
   starting too, with a line that says why, so Bifrost never writes over a state it didn't read.
+
+There can be a `state.json.before-native` next to the file, which is a copy that an earlier version
+made. Nothing reads it any more, and Bifrost leaves it where it is.
 
 | List | Kept |
 | --- | --- |
@@ -1172,34 +1171,9 @@ GitHub. Closing the store lets its last saves finish before it gives the lock up
 that's dropped without being closed keeps the lock until its last save ends, so a new open never
 reads the file while an old write is still on its way.
 
-### The take-over
-
-The first time Bifrost opens the Reviews state, it copies `state.json` byte for byte to
-`state.json.before-native`, with the mode 0600, before it writes anything, so you can always go
-back. If there's no state file yet, the copy is empty. Bifrost never writes over the copy. Then it
-changes the state and saves straight away:
-
-- It turns automatic request rounds off until you agree again. The consent becomes false and new
-  work starts now, so no request round starts on its own, and nothing gets pushed, until you turn
-  on "Address comments on my PRs automatically" in this app and confirm, whatever the Electron app's
-  setting said.
-- Each outbox goes. An item whose writes all went to GitHub counts as handled, and every other item
-  is held. Each request round stops and its items are held too. The PR keeps the reason "Bifrost
-  stopped this before it finished. Choose Try again." for its row, so a round the Electron app
-  started never posts or pushes by itself.
-- The request entries of the queue go, and so does every Address comments and Address Copilot
-  comments click, including one the Electron app kept after a round failed without a queue entry.
-- Each question you'd already answered is held, since the round for your answer was queued or
-  running, so it waits for Address comments or Try again like the other held items.
-- Everything else stays as it was: review rounds, review entries in the queue, handled items,
-  open questions, the clones and the hidden rows.
-
-If Bifrost quits after the copy but before that first save, `state.json` still matches the copy
-byte for byte, so the next start runs the take-over again and leaves the copy alone. The store
-also tells the app when an open took the state over (`tookOver`).
-
 `ReviewsStateTests`, `ReviewsStoreTests` and `ReviewsLockTests` cover these rules, with a fixture of
-each form of the Electron file in `Tests/BifrostReviewsTests/Fixtures/`.
+each form the file has had in `Tests/BifrostReviewsTests/Fixtures/`. `EarlierFilesTests` opens whole
+files as 1.0.0, 1.7.0 and 2.1.0 wrote them.
 
 ## The watcher
 
@@ -2329,10 +2303,9 @@ then lag behind what you've said. Update findings asks the same session for its 
   sent its message when Bifrost quit. One that had goes on waiting for its result at the next start.
 
 A round that was getting ready when Bifrost quit goes back to the queue at the next start, and one
-whose session was still running carries on waiting for it. Older versions of Bifrost, Electron
-included, did post a pending review at the end of a round. One that quit in the middle of that may
-or may not have left it on GitHub, so the round fails with a reason that sends you there and never
-tries again by itself.
+whose session was still running carries on waiting for it. Older versions of Bifrost did post a
+pending review at the end of a round. One that quit in the middle of that may or may not have left
+it on GitHub, so the round fails with a reason that sends you there and never tries again by itself.
 
 A good round sends one notification ("Review ready", with "owner/repo#7. Not sent to GitHub yet.",
 or "Suggests: Approve") and polls at once. The approval notification says what Huginn found, counted
@@ -2462,17 +2435,16 @@ A round starts from the open items of the PR (see "My PRs") and takes the ones t
 - never anything from another bot or from an outsider, which still shows on GitHub as usual.
 
 An item Bifrost has already handled only becomes work again when a trusted person comments after
-Bifrost's last reply. Items from before the start of new work (`fixFrom`: the first turn-on, the
-take-over of the Electron state, or the moment you confirmed "Address comments on my PRs
-automatically") wait for Address comments. When a round fails it holds its items, and nothing starts
-on them again until you choose Try again or Address comments, or a trusted person adds a comment, so
-a failure can't burn through tokens round after round. That comment has to come after the start of
-new work too: a newer comment from before it, on an item that's held, handled or waiting for your
-answer, puts the item with the ones waiting for Address comments. That way an item the take-over
-held, or one the Electron app already handled, never starts a round on its own because of an old
-comment once you confirm the automatic rounds. A thread where you've had the last word on GitHub
-waits for Address comments too, so no round answers it a second time; a reply that Bifrost posted
-doesn't count, nor one a reviewer has answered since. A question or proposal you've answered is work
+Bifrost's last reply. Items from before the start of new work (`fixFrom`: the first turn-on, or the
+moment you confirmed "Address comments on my PRs automatically") wait for Address comments. When a
+round fails it holds its items, and nothing starts on them again until you choose Try again or
+Address comments, or a trusted person adds a comment, so a failure can't burn through tokens round
+after round. That comment has to come after the start of new work too: a newer comment from before
+it, on an item that's held, handled or waiting for your answer, puts the item with the ones waiting
+for Address comments. That way an old item never starts a round on its own because of an old comment
+once you confirm the automatic rounds. A thread where you've had the last word on GitHub waits for
+Address comments too, so no round answers it a second time; a reply that Bifrost posted doesn't
+count, nor one a reviewer has answered since. A question or proposal you've answered is work
 straight away, whatever its age, since your answer is what the next round needs. The exception is
 one whose conversation was resolved and then reopened, which waits for Address comments, since your
 answer was about something that was finished once. A round takes at most 30 items, oldest first, and
@@ -2497,12 +2469,11 @@ and a poll tries again after 15 minutes. A round you asked for yourself does hol
 again. New work that your own submission still has a reply for starts no round either, since the
 round would leave it out.
 
-With the automatic rounds off, or before you've confirmed them in this app (right after the
-take-over of the Electron state, for instance), no round starts by itself, and a click or an answer
-starts a round on just its own items, so an answer never sweeps in other new comments. The clicks
-are saved with the queue, so they survive a restart, and they're spent once the round's session
-starts, the round fails, or Remove all copies stops it. A click only ever counts for its own round:
-a saved click on its own never makes an automatic round start or take more items.
+With the automatic rounds off, or before you've confirmed them, no round starts by itself, and a
+click or an answer starts a round on just its own items, so an answer never sweeps in other new
+comments. The clicks are saved with the queue, so they survive a restart, and they're spent once the
+round's session starts, the round fails, or Remove all copies stops it. A click only ever counts for
+its own round: a saved click on its own never makes an automatic round start or take more items.
 
 Revise and Redo give a proposal a short rework round of its own. Your notes, or for Redo a fixed
 line saying someone pushed and the change needs making again on the new head, go back as the answer,
@@ -3223,23 +3194,22 @@ in held, and the reason on the row clears.
 
 **After a quit.** A round that was posting when Bifrost quit sends the rest of its writes at the
 next start, and then notifies you of its questions as any round does. Try again sends the rest too,
-after writes that stopped. A quit in the middle of the fix commit
-or the push leaves both as they were, so the next start makes the commit or checks the branch. A fix
-that's on the branch only needs its replies, so the rest goes. When it isn't there, the push never
-arrived or somebody took the fix off again, and Bifrost can't tell which, so it sends nothing by
-itself: the row says "Bifrost can't tell if Huginn's fix reached GitHub. Check the pull request
-on GitHub, then choose Try again.", and Try again pushes it. A change you asked for in the PR's
-session waits the same way. While Try again sends the rest of an earlier round's writes, Stop
-session, a PR that closes and Remove all copies don't cut them off: as with a posting round, the
-writes finish first, and then the round stops before Huginn starts. After a Stop session the row
-says just that: the earlier updates went, and Huginn didn't start. Writes that are done are skipped.
-A write that was sending is checked first: a reply or PR comment counts as sent when GitHub has one
-of yours with the same text, made no earlier than five minutes before the outbox started (GitHub's
-clock and your Mac's can differ), the commit of an earlier run is found in the worktree, the push
-checks the branch first, a resolved thread isn't resolved again, and a reviewer whom GitHub lists as
-requested isn't asked again. An outbox that the Electron app left is never sent at all: the
-take-over holds its items (see "The take-over"). Remove all copies drops an outbox whose commit or
-push hadn't gone yet, because that commit lived in a clone that's gone, and its items wait in held.
+after writes that stopped. A quit in the middle of the fix commit or the push leaves both as they
+were, so the next start makes the commit or checks the branch. A fix that's on the branch only needs
+its replies, so the rest goes. When it isn't there, the push never arrived or somebody took the fix
+off again, and Bifrost can't tell which, so it sends nothing by itself: the row says "Bifrost can't
+tell if Huginn's fix reached GitHub. Check the pull request on GitHub, then choose Try again.", and
+Try again pushes it. A change you asked for in the PR's session waits the same way. While Try again
+sends the rest of an earlier round's writes, Stop session, a PR that closes and Remove all copies
+don't cut them off: as with a posting round, the writes finish first, and then the round stops
+before Huginn starts. After a Stop session the row says just that: the earlier updates went, and
+Huginn didn't start. Writes that are done are skipped. A write that was sending is checked first: a
+reply or PR comment counts as sent when GitHub has one of yours with the same text, made no earlier
+than five minutes before the outbox started (GitHub's clock and your Mac's can differ), the commit
+of an earlier run is found in the worktree, the push checks the branch first, a resolved thread
+isn't resolved again, and a reviewer whom GitHub lists as requested isn't asked again. Remove all
+copies drops an outbox whose commit or push hadn't gone yet, because that commit lived in a clone
+that's gone, and its items wait in held.
 
 **Applying a proposal.** Apply on a card sends exactly what the card showed, through these same
 writes, in an outbox of its own that's marked `applying`. The click is your consent, so it needs
@@ -5170,28 +5140,27 @@ watcher, and follows these settings:
 - Every other Reviews setting, plus Row flash and macOS notification, goes straight to the watcher,
   so a change to Show team requests or the ignore list rebuilds the rows, and a new poll interval
   applies to the wait that's running.
-- Each of the four settings that work on your own pull requests by themselves has a consent, and the
-  consents belong to this app alone: `autoFixConsent` for the comments, `conflictConsent` for merge
-  conflicts, `mergePushConsent` for pushing the merges and `ciConsent` for failing CI, all kept in
-  the state. Each time the store opens, Bifrost turns off every one of these settings that's on
-  without its consent, in a single edit of the settings, so each switch always shows what will
-  really happen, and the Event log names the ones it turned off. For the comments that's always the
-  case after the take-over of the Electron state. Only the confirmed turn-on in Settings records a
-  consent, or a yes to the question about pushing merges in My PRs: once you confirm and the setting
-  saves, Settings tells Reviews directly through a link (`ReviewsLinks.confirmed`), and
-  `ReviewsConsents` records it. `AutomaticSwitch` is the four of them. For the comments, new work
-  then starts from that moment (`ReviewsState.consentToAutoFix`); the ones for conflicts and CI
-  don't move the start of new work, because their confirms say that pull requests which already
-  conflict or fail are included (`consentToConflictFix`, `consentToCIFix`). Any other way a setting
-  can become true, such as an edit of the settings file or the Debug test port, records nothing. If
-  you confirm while Watch GitHub is off, the consent is recorded the next time the store opens in
-  the same run, unless you turn that setting off first. A restart before that forgets it, and the
-  setting goes off. Turning a setting off stops its work but keeps its consent. No automatic request
-  round can start without its consent (`ReviewsState.allowsAutoFix`), and the same goes for the
-  conflict and CI rounds and the push of a merge (`allowsConflictFix`, `allowsCIFix`,
-  `allowsMergePush`). A re-run of failed jobs needs more than a check: it takes a `CIConsent`, which
-  only `ReviewsState.ciConsent(_:)` can make, and only while the setting is on and the consent is
-  recorded.
+- Each of the four settings that work on your own pull requests by themselves has a consent, all
+  kept in the state: `autoFixConsent` for the comments, `conflictConsent` for merge conflicts,
+  `mergePushConsent` for pushing the merges and `ciConsent` for failing CI. Each time the store
+  opens, Bifrost turns off every one of these settings that's on without its consent, in a single
+  edit of the settings, so each switch always shows what will really happen, and the Event log names
+  the ones it turned off. A `settings.json` that comes from another Mac can have that, for instance.
+  Only the confirmed turn-on in Settings records a consent, or a yes to the question about pushing
+  merges in My PRs: once you confirm and the setting saves, Settings tells Reviews directly through
+  a link (`ReviewsLinks.confirmed`), and `ReviewsConsents` records it. `AutomaticSwitch` is the four
+  of them. For the comments, new work then starts from that moment
+  (`ReviewsState.consentToAutoFix`); the ones for conflicts and CI don't move the start of new work,
+  because their confirms say that pull requests which already conflict or fail are included
+  (`consentToConflictFix`, `consentToCIFix`). Any other way a setting can become true, such as an
+  edit of the settings file or the Debug test port, records nothing. If you confirm while Watch
+  GitHub is off, the consent is recorded the next time the store opens in the same run, unless you
+  turn that setting off first. A restart before that forgets it, and the setting goes off. Turning a
+  setting off stops its work but keeps its consent. No automatic request round can start without its
+  consent (`ReviewsState.allowsAutoFix`), and the same goes for the conflict and CI rounds and the
+  push of a merge (`allowsConflictFix`, `allowsCIFix`, `allowsMergePush`). A re-run of failed jobs
+  needs more than a check: it takes a `CIConsent`, which only `ReviewsState.ciConsent(_:)` can make,
+  and only while the setting is on and the consent is recorded.
 
 `ReviewsSectionTests`, `ReviewsRowsTests` and `ReviewsPartsTests` cover the section, its search and
 the consents.

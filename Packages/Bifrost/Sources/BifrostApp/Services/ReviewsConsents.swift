@@ -4,7 +4,7 @@
 //
 // Only the confirmed turn-on in Settings gives a consent (ReviewsLinks.confirmed), and for the
 // comments it also moves the start of new work to that moment. A change of the setting itself gives
-// none, so another write of true (the Debug test port, an import, a settings file) doesn't either,
+// none, so another write of true (the Debug test port, a settings file) doesn't either,
 // and no order of the observed values can lose a confirm.
 import BifrostFoundation
 import BifrostReviews

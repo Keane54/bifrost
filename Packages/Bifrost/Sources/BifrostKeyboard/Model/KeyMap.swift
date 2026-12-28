@@ -1,8 +1,7 @@
 // The key map: the key of each slot, from the default keys and the changes of the user. The
-// settings file keeps the changes as raw JSON (row S2 of docs/ports/stores). KeyChanges reads and
-// writes that form, and the app uses the typed values after that. The checks of a new key, the
-// conflicts and the keys that act are rules of the map. The behaviour list is in
-// docs/behaviour/keys.md.
+// settings file keeps the changes as raw JSON. KeyChanges reads and writes that form, and the app
+// uses the typed values after that. The checks of a new key, the conflicts and the keys that act
+// are rules of the map. The behaviour list is in docs/behaviour/keys.md.
 import BifrostFoundation
 
 // The key of a slot: a chord, or no key (Off).
@@ -92,7 +91,7 @@ extension KeyChanges {
     // settings. Only a slot whose change is not the change of value gets a new entry: the stored
     // form of its key, null for Off, or no entry for its default key. Each other entry stays as
     // it is. So a save keeps the entries of the slots that this version does not know, and the
-    // keys that a later version wrote and this version cannot read (row S2).
+    // keys that a later version wrote and this version cannot read.
     package func stored(keeping value: JSONValue?) -> JSONValue {
         var object: [String: JSONValue] = [:]
         if case .object(let old)? = value { object = old }

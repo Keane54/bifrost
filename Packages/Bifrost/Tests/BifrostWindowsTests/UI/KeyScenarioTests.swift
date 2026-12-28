@@ -17,11 +17,11 @@ struct KeyScenarioTests {
         expectEqual(Set(KeyScenarios.all.map(\.id)).count, 318)
     }
 
-    // Two scenarios have a result that differs from the old app. The user accepted both changes
-    // (docs/behaviour/keys.md). The first: Shift+Enter during a composition goes to the
-    // input method, so the terminal gets no ESC CR. The second: a hold key goes from the hold
-    // gate at each key up, so a stale hold key does not turn a row click into a hold command.
-    @Test func theTwoAcceptedChangesStayInTheData() throws {
+    // Two scenarios pin rules that are easy to break (docs/behaviour/keys.md). The first:
+    // Shift+Enter during a composition goes to the input method, so the terminal gets no ESC CR.
+    // The second: a hold key goes from the hold gate at each key up, so a stale hold key does not
+    // turn a row click into a hold command.
+    @Test func theCompositionAndTheRolloverStayInTheData() throws {
         let composing = try #require(KeyScenarios.all.first { $0.id == "shift-enter/composing" })
         expectEqual(composing.expect.log, ["dict:interrupt"])
         #expect(composing.expect.pty.isEmpty)

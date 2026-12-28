@@ -67,7 +67,6 @@ this as a step, so it isn't left for later.
 | --- | --- |
 | `docs/behaviour/` | What each feature does: the spec that tests prove |
 | `docs/architecture.md` | How the parts of the app fit together, and how they're tested |
-| `docs/ports/*/DELIBERATE-DIFFERENCES.md` | Where the native app differs from Electron on purpose |
 | `docs/explainers/` | HTML pages for the big pieces |
 | `docs/specs/` | The architecture design (local only, not in git) |
 | `docs/plans/` | Active plans only (local only, not in git) |

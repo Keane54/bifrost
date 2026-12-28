@@ -9,10 +9,9 @@ import OSLog
 import SwiftUI
 
 /// The start of the app. It finds the identity, applies the start rule and the start guard,
-/// makes the data folders and the updater, runs the one-time import of the Electron data (only
-/// the development app imports), opens the two UI stores, makes and shows the shell (the main
-/// window with the canvas, the side bar, the panels, the key filter and the chats), starts the
-/// debug test port in a Debug build with a test home, and then starts the services
+/// makes the data folders and the updater, opens the two UI stores, makes and shows the shell (the
+/// main window with the canvas, the side bar, the panels, the key filter and the chats), starts
+/// the debug test port in a Debug build with a test home, and then starts the services
 /// (docs/behaviour/shell.md, "The start order").
 @main
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, MainMenuTarget,
@@ -194,9 +193,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             moduleHostProblem: ModuleHostPath.problem(key: hostKey, app: app),
             temporaryFolder: FileManager.default.temporaryDirectory, identity: identity)
         // The modules' files are locked first, which only takes time when another copy of Bifrost
-        // has them, 4 s at most, and then this one gives way to that. The one-time import of the
-        // Electron data comes next, then the two UI stores open. Both run off the main actor
-        // (openUIStores). Then the window shows. Then the services start.
+        // has them, 4 s at most, and then this one gives way to that. The two UI stores open next,
+        // off the main actor (openUIStores). Then the window shows. Then the services start.
         Task { [self] in
             let start = await start.holdingModules(for: services)
             if Self.gaveWay(start) { return }

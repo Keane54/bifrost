@@ -5,9 +5,8 @@ import Testing
 
 @testable import BifrostLook
 
-// The UI font of Bifrost is Geist Mono 400, 500 and 600 (app.css: --font-ui). The app has the OTF
-// files of the Geist Mono 1.8.0 release. The fallbacks are those of the CSS font family:
-// ui-monospace (SF Mono on macOS), then Menlo.
+// The UI font of Bifrost is Geist Mono 400, 500 and 600. The app has the OTF files of the Geist
+// Mono 1.8.0 release. The fallbacks are SF Mono, then Menlo.
 
 // The font of the first glyph run of a text.
 @MainActor
@@ -45,7 +44,7 @@ struct FontsTests {
             // Each weight has its own file of the release.
             expectEqual(fileName(font as CTFont), "\(name).otf")
             // The files of 500 and 600 name their family "Geist Mono Medium" and "Geist Mono
-            // SemiBold". In CSS the @font-face rules give each face the family Geist Mono.
+            // SemiBold".
             expectEqual(font.familyName?.hasPrefix("Geist Mono"), true)
             expectEqual(font.pointSize, 12)
             #expect(font.isFixedPitch)
@@ -85,9 +84,9 @@ struct FontsTests {
         }
     }
 
-    // The CSS rule of the font weight: a weight under 400 takes 400, and a weight over 600 takes
-    // 600, because the app has only these three faces.
-    @Test func eachWeightTakesTheNearestFaceAsCSSDoes() {
+    // A weight under 400 takes 400, and a weight over 600 takes 600, because the app has only these
+    // three faces.
+    @Test func eachWeightTakesTheNearestFace() {
         #expect(Fonts.register())
         expectEqual(Fonts.ui(11, weight: .ultraLight).fontName, "GeistMono-Regular")
         expectEqual(Fonts.ui(11, weight: .light).fontName, "GeistMono-Regular")

@@ -116,8 +116,7 @@ private enum SortKey {
     case text(String)
 
     // The text compare of English with numbers: case and accents do not count, and a run of
-    // digits compares as a number. Row OV1 of docs/ports/overview/DELIBERATE-DIFFERENCES.md lists
-    // the rare names that have a different order on purpose.
+    // digits compares as a number.
     private static let textOptions: String.CompareOptions = [
         .caseInsensitive, .diacriticInsensitive, .numeric,
     ]

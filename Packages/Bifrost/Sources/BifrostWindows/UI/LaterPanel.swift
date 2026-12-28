@@ -1,4 +1,4 @@
-// The body of a panel of a later phase of the native app: a short text in the middle of the panel,
+// The body of a panel of a later phase: a short text in the middle of the panel,
 // in SwiftUI in one NSHostingView. The text has no control, so the body is not focusable.
 import AppKit
 import BifrostLook

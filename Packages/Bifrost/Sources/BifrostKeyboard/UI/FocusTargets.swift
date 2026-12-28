@@ -9,7 +9,7 @@
 // - A sheet or an alert of the app is a dialog (modal). So is a view inside a view with the modal
 //   mark or the key recorder mark.
 // - Each other view, and the window itself, is the other zone.
-// FocusZone(_:) of the key model keeps the order of the checks (row K7).
+// FocusZone(_:) of the key model keeps the order of the checks.
 import AppKit
 import BifrostLayout
 

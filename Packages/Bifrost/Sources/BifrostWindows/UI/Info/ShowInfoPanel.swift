@@ -10,7 +10,7 @@
 //
 // The controls (Copy session ID, the PR and the close button of the error line) are never
 // focusable: a SwiftUI control that moves with a frame never takes the focus. For the same
-// reason the values cannot be selected (row P3 of docs/ports/panels/DELIBERATE-DIFFERENCES.md).
+// reason the values cannot be selected (docs/behaviour/panels.md).
 import AppKit
 import BifrostFoundation
 import BifrostLook

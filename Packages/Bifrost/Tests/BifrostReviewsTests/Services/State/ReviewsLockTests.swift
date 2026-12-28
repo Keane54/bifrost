@@ -36,6 +36,7 @@ struct ReviewsLockTests {
         defer { folder.remove() }
         let reviews = layout(folder)
         let store = try await openStore(reviews)
+        await store.update { $0.setUpAt = Date(timeIntervalSince1970: 1) }
         let saved = try Data(contentsOf: reviews.stateFile)
 
         await #expect(throws: ReviewsStoreError.otherCopy) { try await openStore(reviews) }

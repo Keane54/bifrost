@@ -9,7 +9,7 @@
 //   column (ColumnDrop). The kind row is locked;
 // - Filters: the groups States, Kinds, Alerts and Watchlist;
 // - Reset to default, off for a tab with the default columns and filter. It stays below the part
-//   that scrolls, so it always shows (row OV16).
+//   that scrolls, so it always shows.
 // A closed Overview shows no rows, so the panel then shows only a text. A minimised Overview is
 // open.
 //

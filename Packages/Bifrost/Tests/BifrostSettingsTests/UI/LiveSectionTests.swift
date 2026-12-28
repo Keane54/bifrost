@@ -33,7 +33,7 @@ struct LiveSectionTests {
         #expect(!p.model.live.warning)
     }
 
-    // With no claude there is no control (row C6 of docs/ports/live): the section says that
+    // With no claude there is no control: the section says that
     // claude was not found. Try again looks for it, and says so when there's still none.
     @Test func withNoClaudeTheSectionShowsClaudeNotFound() async throws {
         let p = try await SettingsParts()

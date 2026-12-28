@@ -2,9 +2,7 @@
 
 This page covers how Bifrost looks: its colours, the slowly moving background behind the canvas,
 the blur behind overlapping frames, the UI font and the tooltips. The values are the ones the
-user approved. The Electron app was a reference for behaviour only (user rule, 2026-11-16), and
-the places where the native look differs from it on purpose are listed in
-`docs/ports/look/DELIBERATE-DIFFERENCES.md`.
+user approved.
 
 The code is in `BifrostLook`. `Model` holds the colour tokens, the motion of the background and
 the tooltip rules, and `UI` holds the fonts, the blur, the Metal background, the tooltip and the
@@ -12,7 +10,9 @@ icons.
 
 ## Colours
 
-The window is always dark, and a small set of colour tokens gives everything its colour:
+The window is always dark, and so are the windows that macOS and Sparkle draw for Bifrost, as the
+app sets its dark appearance once for all of them. A small set of colour tokens gives everything its
+colour:
 
 | Token | Colour |
 | --- | --- |
@@ -80,9 +80,11 @@ the app icon.
   background.
 - The strengths are 0.15 for the glow of a field, 0.10 for the base and 0.0075 for the fine grain
   on top. Each field fades almost to nothing before its edge, so no edge ever shows.
-- The motion moves 30 times a second on the CSS ease-in-out curve, and each cycle runs forwards
-  and then back. One Metal shader draws all the layers, and a Mac with no Metal device shows the
-  plain background colour instead.
+- The motion moves 30 times a second on an ease-in-out curve (`cubic-bezier(0.42, 0, 0.58, 1)`), and
+  each cycle runs forwards and then back. One Metal shader draws all the layers at half the device
+  pixels of the window, which costs far less and doesn't show in a gradient, and adds a fine noise
+  so that the gradients have no bands. A Mac with no Metal device shows the plain background colour
+  instead.
 - The background draws on a thread of its own, never on the main thread, so a busy Mac or a slow
   window server can't hold up typing. It draws at most 30 frames a second, one for each step of
   the motion, into a small set of buffers that the window shows in turn. If every buffer is still
@@ -127,7 +129,3 @@ All the tooltips share one timing, so moving along a row of buttons doesn't wait
   but it never leaves its view behind.
 - A tooltip that shows takes a new text of its view at once, as when the rows of an Overview move
   under the pointer.
-
-Some Electron pieces belonged to the web page and weren't carried over: the CSS files, the seven
-canvases and their compositor transforms, the SVG grain and the font-face rules. The Metal shader
-and CoreText do those jobs.

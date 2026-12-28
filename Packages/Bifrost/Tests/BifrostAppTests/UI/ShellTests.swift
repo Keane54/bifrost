@@ -370,7 +370,6 @@ struct ShellTests {
     // The test port sorts the active tab of an open Overview, as a header click does, and the
     // state gives the rows of that tab in view order. An Overview that is not open, and a column
     // that the active tab hides (Cost is not a default column), give a refusal and do not sort.
-    // The home of the fake has no Electron folder, so the import report skips each store.
     @Test func theTestPortSortsAnOpenOverviewAndShowsItsRows() async throws {
         try await withShell { scope in
             let agents = [FakeClaude.gamma, FakeClaude.alpha, FakeClaude.beta]
@@ -399,11 +398,6 @@ struct ShellTests {
                 try scope.port.sortOverview(.overview(1), by: .cost)
             }
             expectEqual(scope.port.overviewsState, state(byName.reversed(), descending: true))
-
-            let report = try #require(scope.port.importState.object)
-            expectEqual(report["imported"], .array([]))
-            let skipped = ImportedStore.allCases.map { ($0.rawValue, JSONValue.string("missing")) }
-            expectEqual(report["skipped"], .object(Dictionary(uniqueKeysWithValues: skipped)))
         }
     }
 
@@ -888,7 +882,7 @@ struct ShellTests {
             expectEqual(parts.rounds?.sessions.shown, session.text)
             shell.reviewChat = nil
             #expect(parts.rounds?.sessions.shown == nil)
-            expectEqual(parts.consents[.autoFix], false)
+            expectEqual(parts.consents[.autoFix], nil)
             _ = try await settings.edit { $0.reviewsAutoFix = true }
             shell.settingsLinks().reviews.confirmed(.autoFix)
             await parts.settled()

@@ -1,8 +1,9 @@
 import BifrostFoundation
 import Foundation
 
-// The folders of Reviews, in the layout of the Electron app (the native app takes them over in
-// place: docs/behaviour/import.md). Each value is a path only: no call reads a file.
+// The folders of Reviews. Their names stay as they are, as Claude Code keeps its trust by the path
+// of each clone (docs/behaviour/stores.md, "The folders in your home"). Each value is a path only:
+// no call reads a file.
 package struct ReviewsLayout: Sendable, Equatable {
     // SharedClaudeState.reviewsFolder.
     package let folder: URL
@@ -21,10 +22,6 @@ package struct ReviewsLayout: Sendable, Equatable {
     // <folder>/state.json
     package var stateFile: URL {
         folder.appending(path: "state.json", directoryHint: .notDirectory)
-    }
-    // <folder>/state.json.before-native: the safety copy of the first start of the native app.
-    package var stateCopy: URL {
-        folder.appending(path: "state.json.before-native", directoryHint: .notDirectory)
     }
     // <folder>/.lock
     package var lockFile: URL { folder.appending(path: ".lock", directoryHint: .notDirectory) }

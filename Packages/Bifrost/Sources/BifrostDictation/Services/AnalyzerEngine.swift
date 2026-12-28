@@ -1,7 +1,7 @@
 // The real speech engine: SpeechAnalyzer with SpeechTranscriber and fast results, in the app
 // process (user decision, 2026-11-15: SpeechAnalyzer only, macOS 26), with the microphone
-// (Microphone.swift) and the level meter (LevelMeter.swift). It has no helper process and no
-// fallback to SFSpeechRecognizer (row D13 of the dictation port).
+// (Microphone.swift) and the level meter (LevelMeter.swift). It has no fallback to
+// SFSpeechRecognizer.
 //
 // - It uses only models that are on the Mac. A model that is not on the Mac comes from Apple one
 //   time (modelDownload).

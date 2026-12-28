@@ -7,8 +7,6 @@ the release app. This page covers what Bifrost adds around it. The rules are in
 `BifrostWindows/Model/ReleaseNotes/`, the source that reads GitHub in
 `BifrostWindows/Services/ReleaseNotes/`, the dialog in `BifrostWindows/UI/ReleaseNotes/`, and the
 Settings section in `BifrostSettings/UI/UpdatesSection.swift`.
-`docs/ports/updates/DELIBERATE-DIFFERENCES.md` lists where it deliberately differs from the Electron
-app.
 
 ## Release notes
 

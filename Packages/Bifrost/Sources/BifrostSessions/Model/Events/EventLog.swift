@@ -33,8 +33,7 @@ package struct LogEntry: Sendable, Equatable {
     package var seq: Int
     // The number that stays with the entry: the first one of a record.
     package var id: Int
-    // The time of the event in milliseconds since 1970 (row D1 of docs/ports/registry). For a
-    // record it's the last time.
+    // The time of the event in milliseconds since 1970. For a record it's the last time.
     package var at: Int
     package var kind: Kind
     // Where a line comes from. An event and a record know it themselves (source).

@@ -104,8 +104,8 @@ xcode_build() {
         ${BIFROST_XCODE_SETTINGS:-} build
 }
 
-# The Release app has the bundle ID of the Electron app. After the build, the LaunchServices
-# database has the Release app. Then macOS can open the Release app in place of the Electron app.
+# The Release app that a check builds has the bundle ID of the installed app. After the build, the
+# LaunchServices database has both, so macOS could open this one in place of the installed app.
 ls_frameworks=/System/Library/Frameworks/CoreServices.framework/Frameworks
 lsregister=$ls_frameworks/LaunchServices.framework/Support/lsregister
 
@@ -122,7 +122,6 @@ lsregister=$ls_frameworks/LaunchServices.framework/Support/lsregister
 debug_only_members='actAsKeyForTestHome
 actsAsKey
 overviewsState
-importState
 sortOverview
 OverviewSortRefusal
 settingsState

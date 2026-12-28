@@ -66,7 +66,7 @@ struct LayoutPopover: View {
             } else {
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: metrics.points(4)) {
-                        // Each name is one time in the list (row U5), so the name is the
+                        // Each name is one time in the list, so the name is the
                         // identity of its row. The hover state stays with its row after a
                         // delete.
                         ForEach(model.layoutNames, id: \.self) { name in

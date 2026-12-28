@@ -90,7 +90,7 @@ extension ReviewsState {
         if first {
             turnedOnAt = now
             baseline = Self.openItems(answer)
-            // New request work starts at the first turn-on, as it does after a take-over.
+            // New request work starts at the first turn-on.
             fixFrom = fixFrom ?? now
         } else if isOther {
             baseline = Self.openItems(answer)

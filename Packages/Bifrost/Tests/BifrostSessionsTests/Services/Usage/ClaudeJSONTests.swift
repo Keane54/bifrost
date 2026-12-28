@@ -99,8 +99,7 @@ struct ClaudeJSONTests {
     }
 
     // The read decodes only the key path of the flag. Thus a value elsewhere in the file that a
-    // JSON value cannot hold (row S6 of docs/ports/stores/DELIBERATE-DIFFERENCES.md) does not
-    // stop the read.
+    // JSON value cannot hold does not stop the read.
     @Test func aValueThatAJSONValueCannotHoldElsewhereInTheFileDoesNotStopTheRead() async throws {
         let home = try TemporaryFolder(short: true)
         defer { home.remove() }

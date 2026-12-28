@@ -10,8 +10,7 @@ import BifrostSettings
 //
 // Close Panel (Cmd+W) closes the active panel of the main window. The items act on the window
 // that's in front (FrontWindow), so in the review window the same item is Close Window. The Review
-// menu is there only while that window is in front, so its keys never take one from a chat. The
-// native app has no Reload item and no developer tools item.
+// menu is there only while that window is in front, so its keys never take one from a chat.
 
 // The steps of Zoom In, Zoom Out and Actual Size (docs/behaviour/shell.md).
 public enum ZoomStep: Sendable {

@@ -7,7 +7,7 @@ import Synchronization
 // zone, and the default is the zone of the computer.
 //
 // A wall time is an Int of milliseconds since 1970: the form of the session rows and of
-// RateWindow.resetsAt (row D1 of docs/ports/registry/DELIBERATE-DIFFERENCES.md).
+// RateWindow.resetsAt.
 package enum TimeText {
     // 09:07
     package static func clock(_ ms: Int, zone: TimeZone = .current) -> String {

@@ -150,18 +150,8 @@ private struct Harness {
             folder: folder.url.appending(path: ".bifrost/reviews", directoryHint: .isDirectory))
         let steps = writeGate.steps
         let storeLog = Recorder<StoreEvent>()
-        if holdWrite {
-            // The take-over of the open saves first: let that write through.
-            let opening = Task {
-                try await ReviewsStore.open(layout: layout, log: storeLog, steps: steps)
-            }
-            try #require(await writeGate.waitUntilWriting())
-            writeGate.open()
-            store = try await ended(opening)
-        } else {
-            writeGate.openAll()
-            store = try await ReviewsStore.open(layout: layout, log: storeLog, steps: steps)
-        }
+        if !holdWrite { writeGate.openAll() }
+        store = try await ReviewsStore.open(layout: layout, log: storeLog, steps: steps)
         let opened = store
         let basic = try FixtureFiles.data("poll-basic")
         github = FakeGitHub(answers: ["poll": poll ?? .success(basic)])
@@ -594,7 +584,7 @@ struct ReviewsWatcherTests {
         // The start of new request work and the open items are set, and no automatic round has
         // the consent of the user.
         #expect(state.fixFrom != nil && !state.baseline.isEmpty)
-        expectEqual(state.autoFixConsent, false)
+        expectEqual(state.autoFixConsent, nil)
         expectEqual(harness.watcher.toReview.count, 3)
         // Nothing flashes, nothing notifies and nothing waits for the user.
         #expect(harness.watcher.toReview.allSatisfy { !$0.flash })

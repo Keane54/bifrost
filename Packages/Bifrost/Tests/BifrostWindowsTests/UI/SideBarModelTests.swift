@@ -121,11 +121,11 @@ struct SideBarModelTests {
         #expect(!view.newOverviewButton.disabled)
     }
 
-    // The panel buttons come after Selected Item, in the order of the Electron side bar (Service
-    // status after the Usage HUD, then Reviews, Daily update, and Performance last), each with the
-    // icon of its panel kind. A button opens its panel, brings it to the front when it is open,
+    // The panel buttons come after Selected Item, in their order (Service status after the Usage
+    // HUD, then Reviews, Daily update, and Performance last), each with the icon of its panel kind.
+    // A button opens its panel, brings it to the front when it is open,
     // and brings back its minimised frame.
-    @Test func theSideBarHasThePanelButtonsInTheElectronOrder() async throws {
+    @Test func theSideBarHasThePanelButtonsInTheirOrder() async throws {
         let p = try await Parts()
         let view = SideBarView(model: p.sideBar, bodies: FakeBodies())
         let top =

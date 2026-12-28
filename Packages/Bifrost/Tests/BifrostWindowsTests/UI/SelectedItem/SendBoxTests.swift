@@ -216,7 +216,7 @@ struct SendBoxTests {
         expectEqual(p.model.draft(s1), "")
     }
 
-    // The rule of the field sends Enter with Cmd, Option or Ctrl too, as in the Electron send box.
+    // The rule of the field sends Enter with Cmd, Option or Ctrl too.
     // In the window, the key filter takes Cmd+Enter first with the default keys (Open), so only
     // Option+Enter and Ctrl+Enter reach the box there. The test gives the keys to the field. A
     // second Enter in the same turn starts no second send.

@@ -2,7 +2,7 @@
 // recorded key, the key edit of a raw keys value and Reset all keys.
 //
 // KeysSection checks a recorded key against the keys of store.settings, then saves it with
-// one edit of the newest keys, so each other entry stays (row S2 of docs/ports/stores):
+// one edit of the newest keys, so each other entry stays:
 //
 //     var changes = KeyChanges(stored: $0.keys)
 //     changes.set(.chord(chord), for: slot)
@@ -66,8 +66,8 @@ package enum KeyEditor {
     // The stored keys after Reset all keys: each slot gets its default key. Each entry that this
     // version reads (KeyBinding(stored:for:)) goes. Each other entry stays: a slot that this
     // version does not know, and a key that it cannot read. So a reset keeps the keys of a later
-    // version (row S2). A missing keys value, and a value that is not an object, give no change
-    // and stay as they are.
+    // version. A missing keys value, and a value that is not an object, give no change and stay as
+    // they are.
     package static func resetAll(keeping value: JSONValue?) -> JSONValue? {
         guard case .object(var object)? = value else { return value }
         for slot in KeySlot.all {

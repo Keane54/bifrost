@@ -1,5 +1,5 @@
 // The key parts of the settings, which the key rules read and write. The settings keep
-// the raw keys value (Settings.keys, row S2). The settings edge converts it: KeyChanges(stored:)
+// the raw keys value (Settings.keys). The settings edge converts it: KeyChanges(stored:)
 // and KeyMap(stored:) read it with the key rules, and KeyChanges.stored(keeping:) writes it.
 import BifrostTestSupport
 import Foundation

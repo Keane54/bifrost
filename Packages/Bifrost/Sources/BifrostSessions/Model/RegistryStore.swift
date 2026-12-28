@@ -46,9 +46,8 @@ struct RowRecord: Sendable, Equatable {
 }
 
 // The data that the registry saves between runs of Bifrost: a record for each row, the order of
-// the watchlist, the deferred deletes and the PR names. The file has the form of the file of the
-// Electron app, so each app reads the file of the other. An empty prSessions, prNames or
-// deferred value is not in the file.
+// the watchlist, the deferred deletes and the PR names. An empty prSessions, prNames or deferred
+// value is not in the file.
 package struct RegistryStore: Sendable, Equatable {
     // The record of each row, by row ID. No record is empty.
     private(set) var rows: [String: RowRecord] = [:]
@@ -183,8 +182,8 @@ extension RegistryStore: Codable {
 
     // The load rules of the store file. Each value with the wrong type goes, and the other values
     // stay. A field that is missing (from an older version) gives its empty value.
-    // Each row ID in the UUID form is lower case (rowId, row D25 of docs/ports/registry), in each
-    // map key and in each list. When two keys of a map give one row ID, the key that is already
+    // Each row ID in the UUID form is lower case (rowId), in each map key and in each
+    // list. When two keys of a map give one row ID, the key that is already
     // lower case wins, then the first key in sort order. In a list, the first entry of a row ID
     // wins.
     // The load trims a local name, and drops a bad or empty one. A current ID must be a session

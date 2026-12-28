@@ -51,9 +51,8 @@ package struct ReviewInput: Sendable, Equatable, Encodable {
     }
 
     package var pr: PRKey
-    // The token of the round. result.json must give it back. nil for a round of the Electron app
-    // that runs after the take-over: its session got no token.
-    package var round: String?
+    // The token of the round. result.json must give it back.
+    package var round: String
     package var url: String
     package var title: String
     package var body: String
@@ -85,7 +84,7 @@ package struct ReviewInput: Sendable, Equatable, Encodable {
     package var diff: [DiffFile]
 
     package init(
-        pr: PRKey, round: String? = nil, url: String = "", title: String = "", body: String = "",
+        pr: PRKey, round: String, url: String = "", title: String = "", body: String = "",
         author: String = "",
         baseRef: String = "", headRef: String = "", linkedIssues: [LinkedIssue] = [],
         baseSHA: CommitID, headSHA: CommitID, mergeBase: CommitID, viewer: String,
@@ -122,7 +121,7 @@ package struct ReviewInput: Sendable, Equatable, Encodable {
     // The input of a round from the context of GitHub and the commits of the fetch. The earlier
     // threads and summaries go in only when the baseline checks them, with their limits.
     package init(
-        context: ReviewContext, round: String?, viewer: String, baseSHA: CommitID,
+        context: ReviewContext, round: String, viewer: String, baseSHA: CommitID,
         mergeBase: CommitID, baseline: Baseline, earlierFindings: [EarlierFinding] = [],
         rules: [ReviewRule] = [], checks: [OptionalFailure]? = [], files: Files, diff: [DiffFile]
     ) {
@@ -192,7 +191,7 @@ package struct ReviewInput: Sendable, Equatable, Encodable {
             } ?? .null
         return [
             "version": .int(Self.version),
-            "round": .text(round),
+            "round": .string(round),
             "pr": [
                 "key": .string(pr.text), "url": .string(url), "title": .string(title),
                 "body": .string(body), "author": .string(author), "baseRef": .string(baseRef),

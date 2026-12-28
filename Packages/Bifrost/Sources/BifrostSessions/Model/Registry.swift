@@ -284,7 +284,7 @@ package struct SessionRegistry: Sendable {
         stored = store
         resumable = store.lastActive
         // A current ID equal to its row ID is no current ID. When two rows have one current ID,
-        // the row with the lowest row ID gets its live lines until the next active list (D9).
+        // the row with the lowest row ID gets its live lines until the next active list.
         for (rowId, id) in store.current.sorted(by: { $0.key < $1.key }) {
             if id == rowId {
                 stored[row: rowId].current = nil
@@ -521,7 +521,7 @@ package struct SessionRegistry: Sendable {
     package func rowIdOf(_ sessionId: String) -> String { byCurrent[sessionId] ?? sessionId }
 
     // The known rows whose current ID is id. The row that gets the live lines comes first. The
-    // other rows follow in the order of their row IDs (D9). A match gives its index.
+    // other rows follow in the order of their row IDs. A match gives its index.
     private func rowsOfCurrent(_ id: String, _ index: MatchIndex? = nil) -> [String] {
         var rows: [String] = []
         if let owner = rowOf(id), isKnown(owner) { rows.append(owner) }

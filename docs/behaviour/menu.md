@@ -4,18 +4,13 @@ Every menu inside Bifrost's window is a Bifrost menu: a small dark box with the 
 and font, which you can drive with the pointer or the keys. The Panel menu of a frame uses it, and
 so do the right-click menu of an Overview row (see "The row menu" in `actions.md`) and the tab menu
 of an Overview (see "The tab bar" in `overview.md`). With one menu type, every menu in the window
-looks and behaves the same way, as the menus of the Electron app did (user decision, 2026-11-16).
+looks and behaves the same way (user decision, 2026-11-16).
 
 Two kinds of menu stay standard macOS menus. One is the system menu bar at the top of the screen.
 The other is the pop-up pickers inside a dialog or Settings: the Recent, Model and Permission mode
 pickers of the New session dialog, and the pop-ups of the Settings rows. Those are native pop-up
 buttons, which are fine for now (user decision, 2026-11-17); a later build may move them to the
 Bifrost menu, but that has a very low priority.
-
-The Electron menus had no tests of their own, because the menu library they were built on tests
-itself. So each rule on this page has its own new test, with the value or the key of the Electron
-menus as its source. The places where the native menu differs on purpose are listed in
-`docs/ports/menu/DELIBERATE-DIFFERENCES.md`.
 
 The rules of the keys and the pointer are plain values in `BifrostWindows/Model`: `MenuRow.swift`
 describes the rows, and `MenuNavigation.swift` decides where the highlight goes and when a submenu
@@ -47,28 +42,27 @@ priority, or keep the space of one with no colour, so a "None" row lines up with
 rows above it. After a change, the owner gives the menu its new rows, so a check mark or a saved
 name shows straight away. The row menu does the same whenever its row changes: while it's open,
 its entries follow the session, so an entry that a Stop or a new prompt turns off greys out at
-once, as in the Electron app.
+once.
 
 ## The look
 
-The values come from the classes of the Electron menus, and all sizes are in layout units, so
-they grow with the Interface scale:
+All sizes are in layout units, so they grow with the Interface scale:
 
-| Part | Value | Electron class |
-| --- | --- | --- |
-| The box | At least 144 wide, a border of 1 in the panel edge colour, the title colour as fill, 4 above and below the rows, no shadow | `min-w-36 border border-panel-edge bg-title py-1` |
-| Text | The UI font at 12 points in the text colour | `text-xs text-text` |
-| A row | 20 high, 8 at each side, 8 between its parts | `h-5 px-2 gap-2` |
-| The highlighted row | White at 10 % | `bg-text-strong/10` |
-| A pressed row that isn't disabled | The accent at 12 % | `bg-accent/12` |
-| A disabled row | 40 % opacity, with its reason in a tooltip at its right, 6 away | `opacity-40` and `Tip` |
-| A separator | A line of 1 in the panel edge colour, with 4 above and below | `my-1 h-px bg-panel-edge` |
-| A submenu row | An arrow of 12 at its right end, with 4 at its right | `ChevronRight`, `pr-1` |
-| The row of an open submenu | White at 5 % while the highlight is inside the submenu | `aria-expanded:bg-hover` |
-| A check box row | The square of the Bifrost check box: 14 by 14 in the background colour, with a border of 1 in the dim text colour while it's off and the text colour while it's on, and a check of 10 in the strong text colour while it's on | `CheckBox`: `size-3.5 border border-text-dim bg-bg`, `group-data-checked:border-text`, `Check size={10}` |
-| A check or radio row | A column of 12 for a check mark of 12 | `w-3`, `Check` |
-| A colour square | 8 by 8 | `size-2` |
-| A field row | The label, 4 below it a box in the background colour with a border, 8 by 4 inside the box; the border is white at 30 % while the box has the focus | `gap-1`, `border bg-bg px-2 py-1`, `focus:border-text-strong/30` |
+| Part | Value |
+| --- | --- |
+| The box | At least 144 wide, a border of 1 in the panel edge colour, the title colour as fill, 4 above and below the rows, no shadow |
+| Text | The UI font at 12 points in the text colour |
+| A row | 20 high, 8 at each side, 8 between its parts |
+| The highlighted row | White at 10 % |
+| A pressed row that isn't disabled | The accent at 12 % |
+| A disabled row | 40 % opacity, with its reason in a tooltip at its right, 6 away |
+| A separator | A line of 1 in the panel edge colour, with 4 above and below |
+| A submenu row | An arrow of 12 at its right end, with 4 at its right |
+| The row of an open submenu | White at 5 % while the highlight is inside the submenu |
+| A check box row | The square of the Bifrost check box: 14 by 14 in the background colour, with a border of 1 in the dim text colour while it's off and the text colour while it's on, and a check of 10 in the strong text colour while it's on |
+| A check or radio row | A column of 12 for a check mark of 12 |
+| A colour square | 8 by 8 |
+| A field row | The label, 4 below it a box in the background colour with a border, 8 by 4 inside the box; the border is white at 30 % while the box has the focus |
 
 A menu opens at the point of a right-click, with its top left corner at the pointer, or below a
 button, 4 units under it. It always stays inside the visible part of its screen: at the right
@@ -79,14 +73,12 @@ to the left of the row at the edge of the screen.
 
 ## Keys and the pointer
 
-The keys follow the menus of the Electron app, which loop at the ends, look rows up as you type,
-and open a submenu under the pointer:
+The keys loop at the ends and look rows up as you type, and a submenu opens under the pointer:
 
-- Up and Down move the highlight over the rows, and wrap round at the ends. Home and End go to
-  the first and the last row. A separator is skipped, but a disabled row takes the highlight, as
-  the Electron menus kept a disabled item focusable: its reason shows in its tooltip straight
-  away, and Return or Space on it does nothing. With no highlight, Down starts at the first row
-  and Up at the last.
+- Up and Down move the highlight over the rows, and wrap round at the ends. Home and End go to the
+  first and the last row. A separator is skipped, but a disabled row takes the highlight, so its
+  reason shows in its tooltip straight away, and Return or Space on it does nothing. With no
+  highlight, Down starts at the first row and Up at the last.
 - Right opens the submenu of the highlighted row and highlights its first row. Left closes the
   submenu and puts the highlight back on its row. A disabled submenu never opens.
 - Return and Space choose the highlighted row, and on a submenu row they open it. Holding either
@@ -141,11 +133,10 @@ panel.
   while the field edits, that's Paste, Cut or Select All, Undo and Redo, Emoji & Symbols and
   Dictation.
 - What a press outside does next depends on the menu. The row menu and the tab menu open at the
-  pointer, like the context menus of the Electron app, and a press outside them only closes the
-  menu: it doesn't also select a row, switch a tab or press a button. A press outside the Panel
-  menu, or a menu below a button, goes on to whatever it landed on, except a press on the button
-  that opened the menu: that one only closes the menu, so the button doesn't open it again
-  straight away.
+  pointer, and a press outside them only closes the menu: it doesn't also select a row, switch a tab
+  or press a button. A press outside the Panel menu, or a menu below a button, goes on to whatever
+  it landed on, except a press on the button that opened the menu: that one only closes the menu, so
+  the button doesn't open it again straight away.
 - At each close the view that had the focus before the menu opened gets it back. The window only
   takes the key focus back after a field edit, and only when Bifrost is active and no window has
   the key focus, so a menu that closed because you switched away never pulls the focus back.
@@ -172,10 +163,10 @@ button again while the menu is open closes it.
 - Every frame has the check box Lock, which locks or unlocks the frame and keeps the menu open.
   A frame has no opacity control.
 - The menu of an Overview also has "Overview settings…" above Lock, which opens the Overview
-  Settings panel of that Overview (`overview-settings:<n>`) and closes the menu, and the field
-  "Tab set name" below Lock. The field takes at most 40 characters, counting an emoji or an
-  accented letter as one (row OV6 of the Overview port). Enter saves the name with the Overview's
-  rename rule, and an empty name leaves the saved name in place and shows it again.
+  Settings panel of that Overview (`overview-settings:<n>`) and closes the menu, and the field "Tab
+  set name" below Lock. The field takes at most 40 characters, counting an emoji or an accented
+  letter as one. Enter saves the name with the Overview's rename rule, and an empty name leaves the
+  saved name in place and shows it again.
 
 - When the title bar hasn't room for the active panel's actions, each one that doesn't fit is a row
   at the top of the menu, in the title bar's order, with a separator under the last, and with the
@@ -196,8 +187,7 @@ the menu panels never appear on the screen.
 
 - `MenuNavigationTests`: each key and pointer rule, with the times of the type-ahead and the
   submenu delay on the clock of the test.
-- `ThemeTokensTests` (in `BifrostLookTests`): `theMenuValuesMatchTheElectronClasses` checks each
-  value of the look against its Electron class.
+- `ThemeTokensTests` (in `BifrostLookTests`): `theMenuHasItsValues` checks each value of the look.
 - `BifrostMenuTests`: the panel, the accessibility of the rows, the tooltips of disabled rows,
   each way of closing the menu and the focus that comes back, the keys, and the place of a menu
   and a submenu on the screen.

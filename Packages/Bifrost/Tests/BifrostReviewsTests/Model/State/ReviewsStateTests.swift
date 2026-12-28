@@ -7,7 +7,7 @@ import Testing
 @testable import BifrostReviews
 
 // The read and the write of state.json (docs/behaviour/reviews.md, "The state"), with the forms
-// of the Electron file in Fixtures/. The take-over and the store are in ReviewsStoreTests.
+// that the file has had in Fixtures/. The store is in ReviewsStoreTests.
 
 private let forms = [
     "state-first-release", "state-review-round", "state-request-round", "state-hidden-rows",
@@ -61,9 +61,9 @@ private func holds(_ whole: JSONValue, _ part: JSONValue) -> Bool {
 
 @Suite("the Reviews state", .testTimeLimit)
 struct ReviewsStateTests {
-    // Each form of the Electron file opens with no dropped field, its save holds each value of
-    // the file, and a read of the save gives the same state.
-    @Test func eachElectronFormOpensWithEveryValue() throws {
+    // Each form of the file opens with no dropped field, its save holds each value of the file,
+    // and a read of the save gives the same state.
+    @Test func eachFormOpensWithEveryValue() throws {
         for form in forms {
             let data = try FixtureFiles.data(form)
             let read = try stored(data)
@@ -130,7 +130,7 @@ struct ReviewsStateTests {
             question.url?.absoluteString,
             "https://github.com/owner-a/repo-b/pull/7#discussion_r1")
         #expect(question.answer == nil)
-        // The Electron question has only its text, so it reads as a plain question.
+        // This question has only its text, so it reads as a plain question.
         #expect(question.ask == .question(.asked) && question.line == nil && !question.outOfDate)
         try expectEqual(fixing.held, [node("PRRT_kwDOexample17")])
         try expectEqual(fixing.askedReviewers, ["reviewer-a": commit("e")])
@@ -145,8 +145,7 @@ struct ReviewsStateTests {
         #expect(hidden.autoFixConsent == nil && hidden.setUpAt == nil)
     }
 
-    // The wait of a notice for CI is a field of Bifrost only. The file has it only while it is
-    // true, so a mark with no wait keeps the form of the Electron app, and a read gives it back.
+    // The file has the wait of a notice for CI only while it is true, and a read gives it back.
     @Test func aNoticeThatWaitsForCIIsSavedOnlyWhileItWaits() throws {
         let at = time(1_794_000_000_000)
         let plain = RequestMark(firstSeen: at, baseline: false)

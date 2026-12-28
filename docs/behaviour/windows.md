@@ -4,9 +4,7 @@ Bifrost's interface is one main window, with a side bar on the left and a canvas
 else. On the canvas, frames can overlap or snap together, and each frame shows a panel, such as a
 chat or the session list, or several panels stacked as tabs. This page covers the rules of the
 frames and the layout, how dragging, snapping and stacking work, how the main window is shown,
-and the side bar. The Electron app was a reference for behaviour only (user rule, 2026-11-16), and
-the places where the native app differs from it on purpose are listed in
-`docs/ports/windows/DELIBERATE-DIFFERENCES.md`.
+and the side bar.
 
 The layout rules are in `BifrostLayout`, which covers the layout itself, its geometry, hit tests,
 drags and the UI state. `BifrostWindows/Model` holds the display mode, the window state and the
@@ -22,7 +20,7 @@ that a panel opens again where the user left it.
   with the last one on top, and remembers the last rect of each panel.
 - All sizes are in layout units, and every result is a whole number. One unit is
   `interfaceScale / 100` points, so the Interface scale setting zooms the whole canvas. A value
-  rounds with `rounded()`, so a half goes away from zero (row W17).
+  rounds with `rounded()`, so a half goes away from zero.
 - There are 17 kinds of panel, each with a default size, for example 720 x 480 for a chat, 760 x
   360 for the Overview and 720 x 540 for Settings. A panel ID is the name of its kind, or for some
   kinds the name with a part after it: `overview:<1 to 99>`, `overview-settings:<1 to 99>`,
@@ -41,12 +39,12 @@ that a panel opens again where the user left it.
   canvas shrinks: the screen shows a clamped rect, and the frame goes back to its saved rect when
   the canvas grows again.
 - The clamp rounds the size first and then the place, so a rect with half units (from a file)
-  never passes the edge of the canvas (row W16).
+  never passes the edge of the canvas.
 - A locked frame can't move, be resized or give its tabs away. A minimised frame doesn't show and
   isn't a target for anything. Focusing a frame moves it to the top of the z-order.
 - The frame on top has the focus, which it shows with a darker fill, a stronger border and the
   cyan glow, and only a chat in that frame counts as focused. A click on the empty background of
-  the canvas, with any mouse button, takes the focus away from every panel (row W21). The window
+  the canvas, with any mouse button, takes the focus away from every panel. The window
   itself gets the keyboard focus, so no chat terminal or field keeps it, and the top frame loses
   its focus look but keeps its place. Esc and the other keys then act as they do with no panel
   focused (`docs/behaviour/keys.md`), so Esc opens Settings rather than interrupting a chat. The
@@ -75,7 +73,7 @@ that a panel opens again where the user left it.
   only the newest 200 places are kept, as every session adds one.
 - A value that isn't finite stops where it comes in: the layout refuses such a rect or canvas
   size, and a pointer movement that isn't finite counts as 0, so the rules after it only ever see
-  finite values (row W18).
+  finite values.
 
 ## Dragging, snapping and stacking
 
@@ -96,6 +94,12 @@ These rules decide how a frame follows the pointer and where it lands when the u
 - A tab leaves its stack (a tear-out) when the pointer goes more than 12 units from the title bar.
   The new frame's top-left corner is 60 units left of the pointer and 14 units above it, and the
   frame has the panel's saved size. Pressing the only tab of a frame moves the frame.
+- Each panel of a frame keeps its view while another tab is in front, because a chat would lose its
+  terminal otherwise. So a panel's scroll position and its controls are as you left them when you
+  go back to its tab.
+- The pointer keeps the shape it had at the press until a move or resize ends. Each step moves the
+  frame's view, and AppKit would otherwise work out every cursor area of the window again at each
+  one, which made some drags miss frames (`CanvasView`, `disableCursorRects`).
 - A frame keeps its backdrop blur only while it overlaps a lower frame that's showing. Rects that
   only touch don't overlap, and during a drag the live rect of the dragged frame counts.
 
@@ -114,7 +118,8 @@ borderless window that covers the screen, or a native full-screen window.
   new state or a failure. A failed enter leaves the window in Window, and a failed exit keeps it
   in Fullscreen. During a change, the menu and the file keep the mode from before the change.
 - Borderless hides the menu bar and the Dock until the pointer goes to the edge. They come back for
-  the other windows while the main window is closed.
+  the other windows while the main window is closed. A borderless window has no title bar to move it
+  by, so it takes the frame of its screen again when the screens change or it goes to another one.
 - One change runs at a time, and a request that comes during a change waits. A newer request
   replaces the waiting one, and a second toggle cancels a waiting toggle.
 - The Fullscreen toggle goes back to the mode before the full screen, or else to Window, and it
@@ -143,13 +148,12 @@ has saved.
   40 % and does nothing. Each Overview keeps its own tabs, so you can, say, keep one on your
   working sessions and another on the ones waiting for you.
 - The Selected Item button opens the Selected Item panel, or brings it to the front.
-- Next come the panel buttons, in the same order as in the Electron app: the Watchlist, the Event
-  log, the Usage HUD, Service status, Reviews, the Daily update and Performance. Each opens its
-  panel, or brings it to the front and restores it if it's minimised. The Usage HUD, Reviews, the
-  Daily update and Performance also show a small dot on their button while something there needs
-  you. Reviews opens the PR Workspace instead of its panel unless Settings says otherwise, and has a
-  right-click for the other one. Their own pages (`usage.md`, `reviews.md`, `daily-update.md` and
-  `health.md`) say when.
+- Next come the panel buttons, in this order: the Watchlist, the Event log, the Usage HUD, Service
+  status, Reviews, the Daily update and Performance. Each opens its panel, or brings it to the front
+  and restores it if it's minimised. The Usage HUD, Reviews, the Daily update and Performance also
+  show a small dot on their button while something there needs you. Reviews opens the PR Workspace
+  instead of its panel unless Settings says otherwise, and has a right-click for the other one.
+  Their own pages (`usage.md`, `reviews.md`, `daily-update.md` and `health.md`) say when.
 - After a separator come the module buttons, one for each panel of each module Bifrost can run:
   the installed modules first, then the dev modules while Developer mode is on, with a small gap
   between the two, and each module's panels in its manifest's order. A button shows the panel's
@@ -321,7 +325,5 @@ The dialog history remembers what you used last, so the next new session starts 
   count as one entry. The 200-character limit of a command counts an emoji or an accented letter
   as one character, as Settings does.
 
-Some Electron pieces belonged to the web page and weren't carried over: the shape of the React
-reducer, the page zoom in CSS pixels, the DOM drag events and the effects that followed the
-layout. AppKit events and the layout model do those jobs. The model sends each change to one
-receiver, which passes it on in a fixed order: the canvas, then the chats, then the UI store.
+The layout model sends each change to one receiver, which passes it on in a fixed order: the canvas,
+then the chats, then the UI store.

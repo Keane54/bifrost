@@ -200,7 +200,7 @@ let package = Package(
                 "BifrostSessions", "BifrostModuleHostCore",
             ],
             resources: [.copy("Fixtures")]),
-        // The settings and the state files of the Daily update, as the Electron app wrote them.
+        // The settings and the state files of the Daily update.
         tests(
             "BifrostDailyUpdate", ["BifrostFoundation"],
             resources: [.copy("Fixtures")]),
@@ -240,8 +240,7 @@ let package = Package(
                 "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostKeyboard",
                 "BifrostSessions", "BifrostReviews", "BifrostWindows",
             ]),
-        // The files of the stores of the Electron app for the tests of the one-time import, and
-        // what Claude Code, gh and Slack answer.
+        // The files that earlier releases wrote, and what Claude Code, gh and Slack answer.
         tests(
             "BifrostApp",
             [
@@ -251,7 +250,7 @@ let package = Package(
                 "BifrostDictation", "BifrostChat", "BifrostWindows", "BifrostReviewsUI",
                 "BifrostHealth", "BifrostDailyUpdate", "Heimdall",
             ],
-            resources: [.copy("Services/Import/Fixtures"), .copy("Fixtures/Answers")]),
+            resources: [.copy("Fixtures/Answers"), .copy("Fixtures/Releases")]),
         tests("BifrostModuleHostCore", []),
     ],
     swiftLanguageModes: [.v6]

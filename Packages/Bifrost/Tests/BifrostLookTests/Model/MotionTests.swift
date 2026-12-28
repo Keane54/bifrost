@@ -104,7 +104,7 @@ struct BackgroundMotionValueTests {
         #expect(Motion.base.seconds <= 60)
     }
 
-    // The CSS rule: "<name> <cycle>s ease-in-out infinite alternate".
+    // Each cycle runs forwards and then back, with no end.
     @Test
     func forwardsAndBack() {
         for layer in layers {

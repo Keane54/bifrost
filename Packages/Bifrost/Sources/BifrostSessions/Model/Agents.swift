@@ -27,7 +27,7 @@ extension AgentEntry: Decodable {
         // The texts lose each unsafe character (cleanText).
         name = cleanText(value(.name) ?? "")
         status = value(.status) ?? .unknown
-        // A PID that is not a whole number in the range of pid_t has the wrong type (row D1).
+        // A PID that is not a whole number in the range of pid_t has the wrong type.
         pid = (value(.pid) as Int?).flatMap { pid_t(exactly: $0) }
         // An id that is not a short ID (for example a text that starts with "-") is no short ID,
         // so it can never reach claude attach.

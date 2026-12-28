@@ -120,7 +120,7 @@ private func isASCIIPrintable(_ text: String) -> Bool {
 }
 
 // Two letters compare without case but with accents, and with no compatibility mapping. So
-// Option+0 (it types "º") does not match Option+O (row K3). Other keys must be equal.
+// Option+0 (it types "º") does not match Option+O. Other keys must be equal.
 private func keysEqual(_ left: String, _ right: String) -> Bool {
     if left == right { return true }
     guard isSingleLetter(left) && isSingleLetter(right) else { return false }

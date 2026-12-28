@@ -39,7 +39,7 @@ public final class WindowLayoutModel {
     // What the canvas draws during a drag, or nil when no drag runs.
     package private(set) var drag: DragView?
     // The snap distance of the next drag, in layout units (the Snap distance setting). A drag
-    // keeps the value of its start (row W9).
+    // keeps the value of its start.
     package var snapDistance = Geometry.snapDistance
     // The one receiver of the changes. The owner sets it (the shell in the app).
     @ObservationIgnored public var onChange: ((Change) -> Void)?
@@ -75,8 +75,8 @@ public final class WindowLayoutModel {
     }
 
     // Apply the action to the layout. An action that changes nothing sends no change. A drag
-    // ends when its frame closes, goes to the side bar or becomes locked (row W7). The end is a
-    // cancel, so it applies no rect. An action the router takes never reaches the layout.
+    // ends when its frame closes, goes to the side bar or becomes locked. The end is a cancel,
+    // so it applies no rect. An action the router takes never reaches the layout.
     public func apply(_ action: WindowAction) {
         if intercept?(action) == true { return }
         if let router, router.route(action) { return }

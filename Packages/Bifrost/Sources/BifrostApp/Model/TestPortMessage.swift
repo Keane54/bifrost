@@ -5,12 +5,11 @@
 // value: the "op" field picks the form, and each form decodes its own fields.
 //
 // The forms:
-// - {"op":"state"}: the frames, the chats and the Overviews of the window, the report of the
-//   import of this start, the saved settings, the key of each menu item, the Event log, the Usage
-//   HUD, the rows of the Watchlist, the PR of each Show Info panel, the Reviews panel, the status
-//   of Live details and of the skills, the rows of the session list, the state of the session
-//   actions, and the parity features: the release notes dialog, the Daily update and the level of
-//   the Performance monitor with its number of reasons.
+// - {"op":"state"}: the frames, the chats and the Overviews of the window, the saved settings, the
+//   key of each menu item, the Event log, the Usage HUD, the rows of the Watchlist, the PR of each
+//   Show Info panel, the Reviews panel, the status of Live details and of the skills, the rows of
+//   the session list, the state of the session actions, the release notes dialog, the Daily update
+//   and the level of the Performance monitor with its number of reasons.
 // - {"op":"open","panel":"<panel ID>"}: open the panel, or bring its frame to the front.
 // - {"op":"overview","panel":"<panel ID>","sort":"<column>"}: sort the active tab of the Overview
 //   by the column, as a click on its header does. The panel is the ID of an Overview, and the

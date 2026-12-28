@@ -177,8 +177,8 @@ struct PerformancePanelTests {
     }
 
     // The Details row starts closed. A click opens it, the UI state keeps the choice in its
-    // performance value (the Electron form), and a new body of the panel opens it again. Another
-    // field of the value stays.
+    // performance value, and a new body of the panel opens it again. Another field of the value
+    // stays.
     @Test func theDetailsStayClosedByDefaultAndRememberTheChoice() async throws {
         let f = try await Fixture()
         #expect(!f.panel.detailsOpen)

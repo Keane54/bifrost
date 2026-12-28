@@ -1,11 +1,9 @@
 # Keys: behaviour
 
-This page covers Bifrost's keyboard shortcuts: which shortcuts exist, how you change them, how a
-key you press is matched to a shortcut, and where in the window each shortcut is allowed to act.
-The Electron app is a reference for behaviour only (user rule, 2026-11-16), and the places where
-the native app differs from it on purpose are listed in
-`docs/ports/keys/DELIBERATE-DIFFERENCES.md`. For a picture of how one key travels through the app,
-see the [keyboard input explainer](../explainers/keyboard-input.html).
+This page covers Bifrost's keyboard shortcuts: which shortcuts exist, how you change them, how a key
+you press is matched to a shortcut, and where in the window each shortcut is allowed to act. For a
+picture of how one key travels through the app, see the [keyboard input
+explainer](../explainers/keyboard-input.html).
 
 The rules live in the `BifrostKeyboard` module. Its `Model` folder holds the shortcuts, the
 matching, the focus zones and the rules of the key editor in Settings, and its `UI` folder turns
@@ -375,13 +373,3 @@ app. Finder never counts as the default, so with only Finder installed the key d
 
 The dictation key's own rules, such as the 250 ms wait before dictation starts, are in
 `docs/behaviour/dictation.md`.
-
-## Not carried over from Electron
-
-The Electron accelerator strings, the DOM focus read and the bubble phase of a DOM event have no
-place here, because AppKit gives the first responder and the responder chain directly. The key
-event has no DOM `key` or `code` names and none of the browser's special values: no "Unidentified"
-key, no "Process" key and no key code 229. AppKit marks a key of a composition through the marked
-text of the first responder instead. There's also no text form of a recorded key, like the
-Electron recorder's "Mod+[KeyS]", because the key recorder builds its chord straight from the key
-event (`Chord(event:)`).

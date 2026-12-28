@@ -1,11 +1,11 @@
 import Foundation
 
 // The value types of the session registry. A wall time from Claude Code, the mod or the clock is
-// milliseconds since 1970 as Int (row D1 of docs/ports/registry). A time span of a rule is a
-// Duration.
+// milliseconds since 1970 as Int, so the times of the files and of the lines compare as they are. A
+// time span of a rule is a Duration.
 
 extension Date {
-    // The wall time in whole milliseconds since 1970, the form of the registry (row D1), of the
+    // The wall time in whole milliseconds since 1970, the form of the registry, of the
     // JSON of Claude Code and of the lines of the mod. It rounds down, so the milliseconds of now
     // are never later than now.
     package var millisecondsSince1970: Int { Int((timeIntervalSince1970 * 1000).rounded(.down)) }
@@ -296,10 +296,9 @@ package struct RateWindow: Sendable, Equatable {
         self.resetsAt = resetsAt
     }
 
-    // The time of a reset time in milliseconds since 1970, or nil (row V2 of
-    // docs/ports/live/DELIBERATE-DIFFERENCES.md). The form is ISO 8601: the date, T, the time, an
-    // optional fraction, and Z or an offset. The time rounds to the nearest millisecond. The
-    // usage lines of the mod and the answer of the account usage both use it.
+    // The time of a reset time in milliseconds since 1970, or nil. The form is ISO 8601: the date,
+    // T, the time, an optional fraction, and Z or an offset. The time rounds to the nearest
+    // millisecond. The usage lines of the mod and the answer of the account usage both use it.
     package static func resetTime(_ text: String) -> Int? {
         guard let date = try? resetTimeStyle.parse(text) else { return nil }
         return Int(exactly: (date.timeIntervalSince1970 * 1000).rounded())

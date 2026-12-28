@@ -515,7 +515,7 @@ struct TitleBarAndContainsTests {
     }
 }
 
-// Each rule gives whole numbers with rounded(): a half goes away from zero (row W17). A negative
+// Each rule gives whole numbers with rounded(): a half goes away from zero. A negative
 // half comes only in a step before a clamp, for example the centre of a size that is larger than
 // the area. The clamp of the layout then moves the rect to 0.
 @Suite("the rounding of the rects")

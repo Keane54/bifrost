@@ -538,7 +538,7 @@ public final class ChatTerminal {
 
     // Open the PTY of "claude attach <short id>". The size must be good, and the rows of now must
     // allow the attach of this chat view. The spawn runs off the main actor. The close of the
-    // window cancels this task (C6): a window that closed before the open started does not open,
+    // window cancels this task: a window that closed before the open started does not open,
     // and the manager closes a new child at once (SIGHUP to its pid only).
     //
     // One attach serves each session (D1). So the open first waits until the jobs of the session

@@ -1,7 +1,6 @@
-# Bifrost native
+# Bifrost
 
-The native Swift app. The Electron app is a behaviour reference only: build features the Swift and
-AppKit way, never as a copy of the TypeScript code.
+A macOS app in Swift. Build features the Swift and AppKit way.
 
 - **This repository is public.** Keep the names of people, employers, customers and private projects
   out of it, in code, tests, docs and commits alike, and never commit a credential.

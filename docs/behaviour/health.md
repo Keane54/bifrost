@@ -6,8 +6,6 @@ a bad day, so you can tell an outage on their side from a problem on yours. Perf
 Bifrost itself, and tells you whether it uses too much memory or CPU or has stopped being healthy.
 The rules live in `BifrostHealth/Model/`, the services that read the status pages and sample the
 Mac in `BifrostHealth/Services/`, and the panels in `BifrostHealth/UI/`.
-`docs/ports/health/DELIBERATE-DIFFERENCES.md` lists where they deliberately differ from the
-Electron app.
 
 ## Service status
 
@@ -256,9 +254,9 @@ comes from a past event (a poll streak, a failed save or a failed start of Live 
 button sits under the reasons.
 
 Below the headline is a Details row with an arrow. It starts closed, and Bifrost remembers your
-choice in the `performance` value of `ui-state.json`, as `{"detailsOpen": true}`, the same form the
-Electron app wrote. It has a line under it only while it's open, so a closed row ends flush with the
-edge of the panel. Opening it shows five sections, in this order:
+choice in the `performance` value of `ui-state.json`, as `{"detailsOpen": true}`. It has a line
+under it only while it's open, so a closed row ends flush with the edge of the panel. Opening it
+shows five sections, in this order:
 
 | Section | What it shows |
 | --- | --- |

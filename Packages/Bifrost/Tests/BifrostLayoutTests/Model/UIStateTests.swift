@@ -6,9 +6,9 @@ import Testing
 
 // The UI state file: the decode of ui-state.json, its encode and the named layouts. The
 // layout module keeps the Overview configs and the history as raw JSON, and BifrostWindows reads
-// them with their own rules (UIStateValuesTests). The performance value stays raw until phase 5
-// (row U1). So the tests of these values check the keys of the Overview configs and that the
-// decode keeps each raw value as it is.
+// them with their own rules (UIStateValuesTests). The performance value is raw here too. So the
+// tests of these values check the keys of the Overview configs and that the decode keeps each raw
+// value as it is.
 
 private let rectJSON: JSONValue = ["h": 200, "w": 300, "x": 10, "y": 20]
 private let theRect = rect(h: 200, w: 300, x: 10, y: 20)
@@ -494,7 +494,7 @@ struct UIStateTests {
             ])
     }
 
-    // Row W1: the file keeps the text of each panel ID. An upper-case session ID loads as the
+    // The file keeps the text of each panel ID. An upper-case session ID loads as the
     // panel of the lower-case ID, and the next save writes the lower-case text.
     @Test func eachPanelIDKeepsItsTextAndASessionIDBecomesLowerCase() throws {
         let session: SessionID = "73b5ca76-a4a8-4f97-9764-e41657296414"

@@ -73,7 +73,7 @@ struct LocalNameEdgeTests {
     }
 
     // U+200B and U+FEFF are not white space for the trim. A trim that removes them would accept
-    // the name (a bug of the port that the first checks missed).
+    // the name.
     @Test(
         arguments: [
             "\u{200B}Work", "Work\u{200B}", "\u{200B}", "\u{FEFF}Work", "\u{202E}Work",

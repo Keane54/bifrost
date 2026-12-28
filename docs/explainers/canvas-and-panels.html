@@ -433,7 +433,7 @@ only part of Bifrost that writes these layouts.</p>
 
 <h2 id="menus">Menus</h2>
 <p class="lead">Every menu inside the window is a <a class="g" href="#g-bifrost-menu">Bifrost menu</a>: a small dark
-box in the app's own colours and font, with the look and the keys of the Electron app's menus. The Panel menu of a
+box in the app's own colours and font. The Panel menu of a
 frame uses it, and so do the right-click menu of an Overview row and the Overview's tab menu. Only the menu bar at the
 top of the screen stays a standard macOS menu. The Panel menu of each
 <a class="g" href="#g-frame">frame</a> opens below the frame's menu button, 208 units wide, and holds the Lock check
@@ -591,9 +591,7 @@ which lives in <code>App/Bifrost/</code> at the top of the repository.</p>
   <tr><td><code>BifrostApp/UI/Shell.swift</code>, <code>App/Bifrost/AppDelegate.swift</code></td><td>Wiring everything together, the start-up order, and what happens when you close the window or quit</td></tr>
 </table></div>
 <p class="note"><a href="../behaviour/windows.md">windows.md</a>, <a href="../behaviour/menu.md">menu.md</a> and
-<a href="../behaviour/stores.md">stores.md</a> have the complete rules, and
-<a href="../ports/windows/DELIBERATE-DIFFERENCES.md">ports/windows/DELIBERATE-DIFFERENCES.md</a> lists the places
-where the native app deliberately behaves differently from the Electron app.</p>
+<a href="../behaviour/stores.md">stores.md</a> have the complete rules.</p>
 
 <section id="glossary">
 <h2 id="glossary-terms">Glossary</h2>

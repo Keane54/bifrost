@@ -52,8 +52,8 @@ package struct OpenItems: Sendable, Equatable {
             comments.contains { Self.isTrustedHuman($0.author, viewer) && $0.createdAt > time }
         }
         // True when a trusted comment after the time is also new work: it is from the start of
-        // new work on. So a comment from before the take-over or the confirm of the automatic
-        // rounds never makes work by itself.
+        // new work on. So a comment from before the confirm of the automatic rounds never makes
+        // work by itself.
         func newWorkAfter(_ comments: [PRComment], _ time: Date) -> Bool {
             comments.contains { comment in
                 Self.isTrustedHuman(comment.author, viewer) && comment.createdAt > time

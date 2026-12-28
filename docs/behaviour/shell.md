@@ -2,9 +2,7 @@
 
 The app shell is everything around the panels: the checks that decide whether the app may start
 at all, the order in which its services come up, the main window and its menus, and a test port
-for automated tests. The Electron app was a reference for behaviour only (user rule, 2026-11-16),
-and the places where the native app differs from it on purpose are listed in
-`docs/ports/shell/DELIBERATE-DIFFERENCES.md`.
+for automated tests.
 
 The code is spread over a few places. `App/Bifrost` holds the app delegate. `BifrostApp` holds the
 start checks (`StartRule`, `StartGuard` and `UpdatePolicy`), the services (`AppServices` and
@@ -116,11 +114,7 @@ a test home, it goes on with no host, so it starts as a build without one does. 
 go ahead without the lock, as the shell makes the module hub, Heimdall's core and the panels' bodies
 from what it's given at the start, and opens the modules' files with them.
 
-Then the app runs the one-time import of the Electron app's data (described in
-`docs/behaviour/import.md`) and opens the UI stores, so no store ever opens a file that the import
-is about to replace.
-
-Then the window appears. `start()` waits for that same import, then does the rest in this order:
+Then the app opens the UI stores and the window appears. `start()` does the rest in this order:
 
 1. Open `settings.json` and `registry.json`. The window applies the settings straight away. Then
    `usage-alerts.json` opens and the usage notification starts to follow the usage values, and
@@ -180,8 +174,7 @@ update replaces "claude not found".
 `StartPlan` only works out values: how to find claude, whether a test home forces the Live
 details listen, the home of the plugin commands, the socket of the debug test port, whether the
 app records its notifications and polls the account usage, the folders the branch reader skips,
-the store files, the shared home and the Electron folder to import from. It reads no file and
-creates no folder.
+the store files and the shared home. It reads no file and creates no folder.
 
 ## The window and the menu
 
@@ -252,11 +245,11 @@ Automated tests drive the app through a test port, which only Debug builds have.
   code, and only a development app with a test home starts it.
 - A request is one JSON line, and the parse is strict: an extra field or a bad value isn't a
   request. The port logs no request and no answer, because a request can hold text for a session.
-- Besides the frames, the chats and the window, the state gives the report of this start's import
-  and, for each Overview, its active tab, its sort and its rows in the order they show. An
-  `overview` request sorts an Overview's active tab the way a click on a column header does, and
-  it answers with an error when that Overview isn't open or its active tab hides the column. With
-  these, the smoke test checks the import and the Overview from the outside.
+- Besides the frames, the chats and the window, the state gives, for each Overview, its active tab,
+  its sort and its rows in the order they show. An `overview` request sorts an Overview's active tab
+  the way a click on a column header does, and it answers with an error when that Overview isn't
+  open or its active tab hides the column. With these, the smoke test checks from the outside that a
+  start opens the files it finds.
 - The state also gives the saved settings, as settings.json has them, and the key of each item in
   the app's menu. A `setting` request changes the settings with a patch, which is an object of
   settings.json fields with their new values, in one edit of the settings store (`SettingsPatch`).
@@ -306,21 +299,3 @@ Automated tests drive the app through a test port, which only Debug builds have.
   conversations, whether it's still loading, and in `problems` anything the window couldn't read
   or only got a part of. The smoke test opens its pull request at Files and expects one file, one
   conversation and no problems.
-
-## Not ported
-
-Some Electron pieces have no counterpart in a native app and weren't carried over: the main
-process, the preload bridge, the renderer entry and the Playwright `app.evaluate` hook. A few more
-Electron behaviours around the shell have no phase 4 task, either because the native app doesn't
-need them or because a later phase brings them:
-
-- The race between the first answer of the session list and an update that arrives over IPC is
-  dropped, because the native app is one process and the race can't happen.
-- The CSS class helper, the JavaScript error helper and the JavaScript type check are dropped, as
-  they only served the web code.
-- The Electron network rules and the page guard are dropped, since a native app loads no web page
-  and has nothing for them to guard.
-- The UUID check isn't needed, because a session ID is parsed once into the `SessionID` type.
-- The job runner comes in phase 7.
-- The spawn lines, the rotating log, the hand-over source, the GitHub URL rules and the
-  invisible-character rules come in phase 5.

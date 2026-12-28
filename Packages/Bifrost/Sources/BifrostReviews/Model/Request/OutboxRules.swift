@@ -12,8 +12,7 @@ package enum OutboxRules {
     // The search also takes a time up to this long before the start, because the clock of GitHub
     // and the clock of this Mac can differ.
     package static let sentWindow = Duration.seconds(5 * 60)
-    // The IDs of the writes that are not about one item: the names of their kinds, as in the
-    // outboxes of the Electron app.
+    // The IDs of the writes that are not about one item: the names of their kinds.
     package static let commitID = PlannedWrite.Kind.commit.rawValue
     package static let pushID = PlannedWrite.Kind.push.rawValue
     package static let rerequestID = PlannedWrite.Kind.rerequest.rawValue

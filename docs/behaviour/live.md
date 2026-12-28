@@ -20,8 +20,7 @@ The code is in `BifrostLive/Model` (`LiveLine.swift`, `HTTPRequestParser.swift`,
 `BifrostFoundation/Services` (`ClaudeVersion.swift`, which the ticket jobs use as well,
 `UnixSocketListener.swift` and `SocketProbe.swift`). The Settings section, the model behind it and
 the Setup dialog are in `BifrostSettings/UI` (`LiveSection.swift`, `LiveModel.swift`,
-`SetupDialog.swift`). Where the native app deliberately differs from the Electron app,
-`docs/ports/live/DELIBERATE-DIFFERENCES.md` explains how and why.
+`SetupDialog.swift`).
 
 Further down, "Live details in Settings" covers what you see and press in Settings, "The warning
 dot" covers the small square on the Settings button when something needs attention, and "The
@@ -264,7 +263,7 @@ removes a socket that belongs to another program.
 - Network gives no descriptor for a connection, so the server can't check who the peer is. The
   folder checks, the folder's mode 0700 and the socket's mode 0600 keep other users out instead. A
   process of the same user can always connect, and a peer check couldn't tell the mod from such a
-  process anyway, so there's no peer check and no raw listener (row N11).
+  process anyway, so there's no peer check and no raw listener.
 - Each connection runs off the main actor, and so does the parse of its request. Only the event
   goes to the main actor, before the answer. The first line of a batch starts a wait of 50 ms, and
   every line that comes in that time reaches the registry with it, in the order of arrival, so a
@@ -764,7 +763,7 @@ changes something:
   and a parked row isn't one that runs.
 - **A send** of the session input is blocked while the session list shows the session waiting
   on a prompt, also when a line cleared the red box.
-- **Approve** isn't in the native app yet. When it comes, it has to follow the same rule.
+- **Approve** isn't in the app yet. When it comes, it has to follow the same rule.
 
 What a forged line can still change is what the rows show:
 

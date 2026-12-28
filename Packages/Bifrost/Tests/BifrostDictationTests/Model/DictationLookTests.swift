@@ -110,7 +110,7 @@ struct LookShowsTests {
     }
 }
 
-// New tests of the values that the CSS tests read.
+// The values of the top border and its shadow.
 struct DictationLookTests {
     // The shadow of the top border: 2 px and 25 % at level 0, 12 px and 85 % at level 1.
     @Test func theShadowOfTheTopBorderHasTheValuesOfTheMock() {

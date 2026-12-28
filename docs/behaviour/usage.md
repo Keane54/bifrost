@@ -6,8 +6,7 @@ notification warns you when a window gets close to its limit. This page covers t
 both, which live in `BifrostSessions/Model/Usage/`, along with the services in
 `BifrostSessions/Services/Usage/`: the poller that fetches the account values, and the monitor and
 store behind the usage notification. It also covers the time texts that the panels and
-notifications share. `docs/ports/usage/DELIBERATE-DIFFERENCES.md` lists where they deliberately
-differ from the Electron app.
+notifications share.
 
 ## Time texts
 
@@ -453,9 +452,3 @@ ahead. A 7-day window always resets within seven days, and a time far in the fut
 that window's notifications until then, so anything else counts as no notified period. If the
 file can't be read at all, Bifrost starts with no notified periods and doesn't save, so it never
 writes over a file it couldn't read.
-
-### Not ported
-
-The Electron app held a click on a usage notification until its next page load, and it exposed
-`usage.onOpen` through its preload bridge. A native window has no page to reload and no bridge, so
-neither piece has a counterpart.

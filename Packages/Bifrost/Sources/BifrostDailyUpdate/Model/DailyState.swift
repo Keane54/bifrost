@@ -1,9 +1,9 @@
 import BifrostFoundation
 import Foundation
 
-// The state of the Daily update: state.json in the folder of the Daily update. The file keeps the
-// form of the file of the Electron app. A time in the file is milliseconds since 1970 (Stamps);
-// in the code it is a Date. Each change is a mutating method with no I/O.
+// The state of the Daily update: state.json in the folder of the Daily update. A time in the file
+// is milliseconds since 1970 (Stamps); in the code it is a Date. Each change is a mutating method
+// with no I/O.
 
 // One ticket or one merged PR in a draft.
 package struct DailyItem: Sendable, Equatable, Codable {
@@ -579,8 +579,8 @@ enum Stamps {
         Date(timeIntervalSince1970: milliseconds / 1000)
     }
 
-    // The largest size of a stored time: the range of a JavaScript Date, so each value of the
-    // Electron app fits. A larger value is read as missing.
+    // The largest size of a stored time: the range of a JavaScript Date. A larger value is read as
+    // missing.
     static let limit = 8.64e15
 
     // A Date outside the limit gives the limit, so the conversion to Int never traps.

@@ -78,7 +78,7 @@ public struct SideBarView: View {
     // The text of the dot of the Daily update button.
     package static let dailyUpdateAttention = "Daily update - not sent"
 
-    // The panel buttons below Selected Item, in the order of the side bar of the Electron app.
+    // The panel buttons below Selected Item, in their order from the top.
     // Each button opens its panel, or brings it to the front, and shows the dot of its panel
     // (SideBarModel.dot). Reviews can open the review window instead (SideBarModel.openReviews).
     var panelButtons: [SideBarButton] {

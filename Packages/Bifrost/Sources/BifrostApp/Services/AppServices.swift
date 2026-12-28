@@ -30,10 +30,8 @@ import Observation
 // no engine work until a chat warms it, the notifier, the Event log and the account usage poller,
 // which does not poll until start() turns it on. The app makes the services before its launch
 // ends, so the system notifier is the delegate of the notification centre in time for a click.
-// openUIStores() first runs the one-time import of the Electron data (ElectronImport), then opens
-// ui-state.json, window-state.json and unsent-text.json before the window shows. Then start() does
-// the work of the start, in this order:
-// 0. Wait for the end of the import (one task for the two calls), so no store opens before it.
+// openUIStores() opens ui-state.json, window-state.json and unsent-text.json before the window
+// shows. Then start() does the work of the start, in this order:
 // 1. Open settings.json and registry.json. The settings property gets the store at once, so the
 //    window can apply the settings before the slow steps. A release app then saves the real state
 //    of its login item (SettingsEffects.loginItemFix), and the effects of each later change of
@@ -115,10 +113,6 @@ public final class AppServices {
     package let skillsSource: URL
     // The steps of each save of the stores that this type opens.
     private let saveSteps: WriteSteps
-    // The report of the one-time import of this start, after the import. nil when no import ran:
-    // the plan has no Electron folder, the marker exists, or the check of the marker failed. The
-    // debug test port shows it.
-    package private(set) var importReport: ImportReport?
     // The one notifier of the app (the recorder in a test home). The box alerts of the shell and
     // the usage notification show through it.
     package let notifier: any Notifier
@@ -184,9 +178,6 @@ public final class AppServices {
     // False until the window says that it shows: a closed window polls slowly (user decision,
     // 2026-11-13).
     @ObservationIgnored private var windowVisible = false
-    // The task of the one-time import of the Electron data. openUIStores() and start() wait for
-    // the same task.
-    @ObservationIgnored private var dataImport: Task<ImportReport?, Never>?
     // The login item of a release app, from start(). nil in each other app.
     @ObservationIgnored private var loginItem: (any LoginItemService)?
     // The claude runner, after start() found claude. The version check of liveSources uses it.
@@ -372,13 +363,11 @@ public final class AppServices {
         return AnalyzerEngine()
     }
 
-    // Import the Electron data one time, then open ui-state.json, window-state.json and
-    // unsent-text.json from the files of the plan. The import, the read and the parse run off the
-    // main actor. The app calls this one time, before the window shows and before start(). A call
-    // after the first call ended opens nothing, and each store tells the health log about a failed
-    // save.
+    // Open ui-state.json, window-state.json and unsent-text.json from the files of the plan. The
+    // read and the parse run off the main actor. The app calls this one time, before the window
+    // shows and before start(). A call after the first call ended opens nothing, and each store
+    // tells the health log about a failed save.
     public func openUIStores() async {
-        await importElectronData()
         await eventLog.open(plan.healthLogFolder, steps: saveSteps)
         if uiState == nil {
             uiState = await UIStateStore.open(
@@ -412,10 +401,6 @@ public final class AppServices {
         phase = .starting
         self.loginItem = loginItem
         followHealth()
-        // The import of openUIStores() ends before a store opens, also when no caller called
-        // openUIStores() first.
-        await importElectronData()
-        guard phase == .starting else { return }
         let settings = await SettingsStore.open(
             file: plan.settingsFile, log: storeLog, steps: saveSteps)
         self.settings = settings
@@ -603,24 +588,6 @@ public final class AppServices {
     package var runFolder: URL { plan.runFolder }
 
     // MARK: - The steps
-
-    // Step 0: the one-time import of the Electron data into the support folder of the plan, the
-    // folder of the store files. Only a development identity has an Electron folder to import.
-    // The marker of the import stops each later run, also in a later start of the app.
-    // importReport gets the report.
-    private func importElectronData() async {
-        guard let folder = plan.electronSupport else { return }
-        let support = plan.settingsFile.deletingLastPathComponent()
-        let task =
-            dataImport
-            ?? Task { [now] in
-                await ElectronImport.runOnce(
-                    from: ElectronStores(folder: folder), to: support, now: now(),
-                    log: SystemImportLog())
-            }
-        dataImport = task
-        importReport = await task.value
-    }
 
     // What the polls and the start of Live details tell the health log, for the Event log too. The
     // reason is on the part itself. The refresh of GitHub has its own record (ReviewsWatcher), and

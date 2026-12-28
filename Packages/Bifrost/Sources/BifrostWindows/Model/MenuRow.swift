@@ -48,7 +48,7 @@ package enum MenuRow: Sendable, Equatable {
     // A row that opens the menu of its rows at its right.
     case submenu(MenuItemSpec, rows: [MenuRow])
     // A label above a text box. Enter saves the text. maxLength counts Characters, as each length
-    // limit of the app does (row OV6 of the Overview port).
+    // limit of the app does.
     case field(id: String, label: String, text: String, maxLength: Int)
     // A line between two groups of rows.
     case separator

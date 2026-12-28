@@ -7,9 +7,8 @@ import Synchronization
 package enum ReviewsStoreError: Error, Sendable, Equatable {
     // Another process holds the lock of the Reviews folder: another copy of Bifrost runs Reviews.
     case otherCopy
-    // A file call of the open failed: the folder, the lock file, the read of state.json or the
-    // safety copy. Reviews then does not start, so it never writes over a file that it did not
-    // read or copy.
+    // A file call of the open failed: the folder, the lock file or the read of state.json. Reviews
+    // then does not start, so it never writes over a file that it did not read.
     case unreadable(FileError)
     // state.json has the version of a newer app. Reviews does not start, and nothing writes the
     // file, so the newer app loses nothing.
@@ -63,8 +62,6 @@ package final class ReviewsStoreLog: StoreLog {
 
 // The store of ~/.bifrost/reviews/state.json (docs/behaviour/reviews.md, "The state").
 // - The store holds the lock of the Reviews folder from the open to the close (FileLock).
-// - The open takes the state over from the Electron app at the first open: it keeps a copy of
-//   state.json first, then changes the state (ReviewsState.takeOver) and saves at once.
 // - The decode is lenient per field: a bad field gets its empty value, and the log names it. An
 //   unknown top-level field survives a save. A file that does not parse gives the empty state,
 //   and the first save copies it to state.json.unreadable first (FileSaver).
@@ -88,8 +85,6 @@ package final class ReviewsStore {
     nonisolated private static let what = "the Reviews state"
 
     package private(set) var state: ReviewsState
-    // True when this open took the state over from the Electron app.
-    package let tookOver: Bool
     // What you've typed and not sent, in a file for each PR (ReviewFiles).
     package let files: ReviewFiles
     // False when the file couldn't be read whole, so a question of the agent may be missing.
@@ -101,31 +96,23 @@ package final class ReviewsStore {
 
     private init(_ opened: OpenedFiles, files: ReviewFiles, clock: any Clock<Duration>) {
         state = opened.state
-        tookOver = opened.takeOver
         self.files = files
         isWhole = opened.isWhole
         queue = SaveQueue(opened.saver, retries: clock, ended: nil)
         lock = opened.lock
     }
 
-    // Take the lock, read state.json and take it over when this is the first open. The file work
-    // runs off the main actor. now is the start of the new work after a take-over. A test gives
-    // the steps of the safe write to hold, count or fail a save, and the clock that a typed text
-    // waits on for its save, and a failed save for its next try.
+    // Take the lock and read state.json, off the main actor. A test gives the steps of the safe
+    // write to hold, count or fail a save, and the clock that a typed text waits on for its save,
+    // and a failed save for its next try.
     package static func open(
-        layout: ReviewsLayout, log: any StoreLog, now: Date = .now, steps: WriteSteps = .system,
+        layout: ReviewsLayout, log: any StoreLog, steps: WriteSteps = .system,
         clock: any Clock<Duration> = ContinuousClock()
     ) async throws(ReviewsStoreError) -> ReviewsStore {
         let opened = try await openFiles(layout, log: log, steps: steps)
         let files = ReviewFiles(
             opened.reviews, layout: layout, log: log, steps: steps, clock: clock)
-        let store = ReviewsStore(opened, files: files, clock: clock)
-        if store.tookOver {
-            // The save runs at once, so a quit before the next change cannot leave an outbox of
-            // the Electron app in the file. If it fails, the next open takes over again.
-            await store.update { $0.takeOver(now: now) }
-        }
-        return store
+        return ReviewsStore(opened, files: files, clock: clock)
     }
 
     // Take the lock of the Reviews folder, so no other copy of Bifrost runs Reviews. Another
@@ -236,7 +223,6 @@ package final class ReviewsStore {
         let lock: FileLock
         let state: ReviewsState
         let saver: FileSaver
-        let takeOver: Bool
         let isWhole: Bool
         let reviews: ReviewFiles.Opened
     }
@@ -251,9 +237,9 @@ package final class ReviewsStore {
         do throws(ReviewsStoreError) {
             let file = layout.stateFile
             let path = file.path(percentEncoded: false)
-            let bytes: Data
+            // On its own first, as the saver only logs why a read failed.
             do {
-                bytes = try JSONFile.read(file) ?? Data()
+                _ = try JSONFile.read(file)
             } catch {
                 throw .unreadable(FileError(error, call: .read, path: path))
             }
@@ -268,43 +254,15 @@ package final class ReviewsStore {
             case .later: throw .laterVersion
             case .unknown: throw .unknownVersion
             }
-            let takeOver = try keepCopy(bytes, layout)
             if !opened.value.dropped.isEmpty {
                 log.record(.defaulted(file: path, keys: opened.value.dropped))
             }
             return OpenedFiles(
-                lock: lock, state: opened.value.state, saver: saver, takeOver: takeOver,
+                lock: lock, state: opened.value.state, saver: saver,
                 isWhole: opened.value.isWhole, reviews: ReviewFiles.read(layout, log: log))
         } catch {
             lock.release()
             throw error
         }
-    }
-
-    // The safety copy of the take-over. The first open copies the bytes of state.json as they
-    // are (no bytes when there is no file) to state.json.before-native, with the mode 0600. A
-    // copy is never written over (JSONFile.keepFirstCopy). The result is true when the state
-    // needs the take-over: at the first open, and at a later open while state.json still holds
-    // the bytes of the copy, so a quit before the first save cannot skip the take-over.
-    nonisolated private static func keepCopy(
-        _ bytes: Data, _ layout: ReviewsLayout
-    ) throws(ReviewsStoreError) -> Bool {
-        let statePath = layout.stateFile.path(percentEncoded: false)
-        let copyPath = layout.stateCopy.path(percentEncoded: false)
-        func copy() throws(ReviewsStoreError) -> Data? {
-            do {
-                return try JSONFile.read(layout.stateCopy)
-            } catch {
-                throw .unreadable(FileError(error, call: .read, path: copyPath))
-            }
-        }
-        if let kept = try copy() { return kept == bytes }
-        do {
-            if try JSONFile.keepFirstCopy(bytes, at: layout.stateCopy) { return true }
-        } catch {
-            throw .unreadable(FileError(error, call: .copy(to: copyPath), path: statePath))
-        }
-        // A copy came between the read and the write. It is the first copy.
-        return try copy() == bytes
     }
 }

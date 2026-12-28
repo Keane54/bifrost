@@ -1,0 +1,264 @@
+{
+  "autoFixConsent": false,
+  "baseline": [
+    "PRRT_open"
+  ],
+  "drafts": [
+    {
+      "at": 1794000300000,
+      "body": "This can be nil.",
+      "line": 3,
+      "path": "src/a.swift",
+      "prKey": "owner-a/repo-a#101",
+      "reviewId": "PRR_draft"
+    }
+  ],
+  "fixFrom": 1794000000000,
+  "futureField": {
+    "level": 3
+  },
+  "hidden": {
+    "owner-a/repo-a#103": 1794000420000
+  },
+  "pauses": {
+    "owner-a/repo-a#102": 1796592000000
+  },
+  "posted": [
+    {
+      "at": 1794000210000,
+      "body": "Fixed by 3333333",
+      "id": "PRRC_a1",
+      "prKey": "owner-a/repo-b#8"
+    }
+  ],
+  "prs": {
+    "owner-a/repo-a#101": {
+      "actedAt": 1794000310000,
+      "checkedAt": null,
+      "firstCopilotReview": null,
+      "handleCopilot": false,
+      "handleOlder": false,
+      "handled": {},
+      "held": [],
+      "lastError": null,
+      "lastReviewedCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "outbox": null,
+      "questions": {},
+      "recommendation": {
+        "at": 1794000300000,
+        "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "reviewId": "PRR_draft",
+        "value": "comment",
+        "why": "One small bug."
+      },
+      "request": null,
+      "rerequested": {},
+      "review": {
+        "name": "repo-a-101-review",
+        "sessionId": "4f5a6b7c-8d9e-4f0a-9b1c-3d4e5f6a7b8c",
+        "shortId": "4f5a6b7c"
+      },
+      "round": null
+    },
+    "owner-a/repo-b#7": {
+      "actedAt": null,
+      "checkedAt": 1794000090000,
+      "firstCopilotReview": "PRR_copilot",
+      "handleCopilot": true,
+      "handleOlder": true,
+      "handled": {
+        "PRRT_first": {
+          "at": 1794000040000,
+          "lastReplyAt": null
+        },
+        "PRRT_handled": {
+          "at": 1794000050000,
+          "lastReplyAt": 1794000049000
+        }
+      },
+      "held": [
+        "PRRT_held"
+      ],
+      "lastError": "Bifrost stopped this round before it finished. Choose Try again.",
+      "lastReviewedCommit": null,
+      "outbox": null,
+      "questions": {
+        "PRRT_question": {
+          "answer": null,
+          "at": 1794000100000,
+          "author": "user-b",
+          "body": "The limit looks low.",
+          "kind": "thread",
+          "question": "Should the limit be 10 or 20?",
+          "seenUntil": 1794000090000,
+          "url": "https://github.com/owner-a/repo-b/pull/7#discussion_r1",
+          "where": "src/limit.swift line 4"
+        }
+      },
+      "recommendation": null,
+      "request": {
+        "name": "repo-b-7-request",
+        "sessionId": "2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a",
+        "shortId": "2d3e4f5a"
+      },
+      "rerequested": {
+        "user-b": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      "review": null,
+      "round": null
+    },
+    "owner-a/repo-b#8": {
+      "actedAt": null,
+      "checkedAt": 1794000195000,
+      "firstCopilotReview": null,
+      "handleCopilot": false,
+      "handleOlder": false,
+      "handled": {},
+      "held": [],
+      "lastError": "GitHub stopped after 1 of 3 updates. Choose Try again to send the rest.",
+      "lastReviewedCommit": null,
+      "outbox": {
+        "headSha": "1111111111111111111111111111111111111111",
+        "mergeBase": "2222222222222222222222222222222222222222",
+        "posts": [
+          {
+            "id": "commit",
+            "kind": "commit",
+            "message": "Fix the empty list check",
+            "paths": [
+              "src/list.swift"
+            ],
+            "sha": "3333333333333333333333333333333333333333",
+            "state": "done"
+          },
+          {
+            "id": "push",
+            "kind": "push",
+            "sha": "3333333333333333333333333333333333333333",
+            "signed": true,
+            "state": "done"
+          },
+          {
+            "by": "3333333333333333333333333333333333333333",
+            "commentId": "PRRC_a1",
+            "id": "reply-1",
+            "itemId": "PRRT_a",
+            "kind": "reply",
+            "state": "done",
+            "text": null
+          },
+          {
+            "id": "resolve-1",
+            "itemId": "PRRT_a",
+            "kind": "resolve",
+            "state": "todo"
+          },
+          {
+            "by": "3333333333333333333333333333333333333333",
+            "id": "comment-2",
+            "itemId": "IC_b",
+            "kind": "comment",
+            "quote": "Can you rename it?",
+            "state": "todo",
+            "text": "Renamed it to count."
+          },
+          {
+            "id": "rerequest",
+            "kind": "rerequest",
+            "logins": [
+              "user-b"
+            ],
+            "state": "todo"
+          }
+        ],
+        "seen": {
+          "IC_b": 1794000191000,
+          "PRRT_a": 1794000190000
+        },
+        "startedAt": 1794000200000
+      },
+      "questions": {},
+      "recommendation": null,
+      "request": {
+        "name": "repo-b-8-request",
+        "sessionId": "3e4f5a6b-7c8d-4e9f-8a1b-2c3d4e5f6a7b",
+        "shortId": "3e4f5a6b"
+      },
+      "rerequested": {},
+      "review": null,
+      "round": null
+    },
+    "owner-a/repo-b#9": {
+      "actedAt": null,
+      "checkedAt": 1794000390000,
+      "firstCopilotReview": null,
+      "handleCopilot": false,
+      "handleOlder": false,
+      "handled": {},
+      "held": [],
+      "lastError": null,
+      "lastReviewedCommit": null,
+      "outbox": null,
+      "questions": {},
+      "recommendation": null,
+      "request": {
+        "name": "repo-b-9-request",
+        "sessionId": "3e4f5a6b-7c8d-4e9f-8a1b-2c3d4e5f6a7b",
+        "shortId": "3e4f5a6b"
+      },
+      "rerequested": {},
+      "review": null,
+      "round": {
+        "at": 1794000380000,
+        "baseSha": "2222222222222222222222222222222222222222",
+        "headSha": "9999999999999999999999999999999999999999",
+        "items": {
+          "PRRT_run": 1794000370000
+        },
+        "kind": "request",
+        "phase": "running",
+        "sessionId": "3e4f5a6b-7c8d-4e9f-8a1b-2c3d4e5f6a7b",
+        "shortId": "3e4f5a6b",
+        "startedAt": 1794000400000,
+        "stoppedByUser": false,
+        "token": "5a6b7c8d-9e0f-4a1b-8c2d-4e5f6a7b8c9d"
+      }
+    }
+  },
+  "queue": [
+    {
+      "at": 1794000410000,
+      "key": "owner-a/repo-a#102",
+      "kind": "review"
+    }
+  ],
+  "repos": {
+    "owner-a/repo-a": {
+      "trustNotifiedAt": null
+    },
+    "owner-a/repo-b": {
+      "trustNotifiedAt": 1793913600000
+    }
+  },
+  "requests": {
+    "owner-a/repo-a#101": {
+      "baseline": false,
+      "firstSeen": 1794000000000
+    },
+    "owner-a/repo-a#102": {
+      "baseline": true,
+      "firstSeen": 1793913600000
+    }
+  },
+  "setUpAt": 1793913600000,
+  "turnedOnAt": 1793913600000,
+  "version": 1,
+  "voicePairs": [
+    {
+      "at": 1794000305000,
+      "draft": "Draft text",
+      "final": "Final text",
+      "prKey": "owner-a/repo-a#101"
+    }
+  ]
+}

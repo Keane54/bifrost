@@ -157,8 +157,8 @@ struct EventLogTests {
         expectEqual(log.lineText(bearer, at: 1), "Bearer ***")
     }
 
-    // A visible mark (a combining accent or a no-break space) shows on screen, so it stays, as
-    // in the Electron app. The text then has no token of a known form.
+    // A visible mark (a combining accent or a no-break space) shows on screen, so it stays. The
+    // text then has no token of a known form.
     @Test func aVisibleMarkInsideATokenStays() {
         var log = EventLog()
         let half = String(repeating: "A", count: 12)

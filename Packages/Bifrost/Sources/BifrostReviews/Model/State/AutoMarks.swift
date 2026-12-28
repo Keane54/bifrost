@@ -1,9 +1,8 @@
 // The records of the automatic work on a PR of the user (docs/behaviour/reviews.md, "The state"):
 // the attempt of the conflict round on one pair of a head and a base, and the budget, the key of
-// the handled failure and the question of the CI rounds. The file of the Electron app does not
-// have these records. A save writes a field only when it has a value. A record that Bifrost can't
-// read in full reads in the direction that starts no more automatic work on the PR. The user can
-// still start a round with a click.
+// the handled failure and the question of the CI rounds. A save writes a field only when it has a
+// value. A record that Bifrost can't read in full reads in the direction that starts no more
+// automatic work on the PR. The user can still start a round with a click.
 import BifrostFoundation
 import Foundation
 

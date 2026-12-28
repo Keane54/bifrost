@@ -1,0 +1,14 @@
+{
+  "draft": {
+    "summary": "Looks good, one thing below."
+  },
+  "earlier": [
+    "A text for a review that went."
+  ],
+  "lastReview": {
+    "at": 1794000310000,
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "pr": "owner-a/repo-a#101",
+  "version": 1
+}

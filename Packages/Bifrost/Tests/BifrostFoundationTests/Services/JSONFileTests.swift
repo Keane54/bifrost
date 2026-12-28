@@ -90,7 +90,7 @@ struct JSONFileTests {
 
     // The temporary file opens with O_EXCL. The test gives the write a fixed temporary path
     // where the file of another writer already is. The write throws EEXIST, and the file of the
-    // other writer and the old file stay as they were (S8).
+    // other writer and the old file stay as they were.
     @Test func aWriteNeverTakesAFileAtItsTemporaryPath() throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
@@ -294,43 +294,5 @@ struct JSONFileTests {
     @Test func encodeThrowsForANumberThatJSONCannotHold() {
         let value: JSONValue = ["a": .double(.infinity)]
         #expect(throws: EncodingError.self) { try JSONFile.encode(value) }
-    }
-
-    // The first copy is a new file with the mode 0600. A second keep writes nothing over it, also
-    // when the item at the path is a link or a folder.
-    @Test func theFirstCopyIsNeverWrittenOver() throws {
-        let folder = try TemporaryFolder()
-        defer { folder.remove() }
-        let dir = folder.url
-        let copy = dir.appending(path: "state.json.before-native")
-        #expect(try JSONFile.keepFirstCopy(Data("first".utf8), at: copy))
-        try expectEqual(JSONFile.keepFirstCopy(Data("second".utf8), at: copy), false)
-        try expectEqual(JSONFile.read(copy), Data("first".utf8))
-        let attributes = try FileManager.default.attributesOfItem(
-            atPath: copy.path(percentEncoded: false))
-        expectEqual((attributes[.posixPermissions] as? Int).map { $0 & 0o777 }, 0o600)
-        let link = dir.appending(path: "link.before-native")
-        try FileManager.default.createSymbolicLink(
-            atPath: link.path(percentEncoded: false), withDestinationPath: "missing")
-        try expectEqual(JSONFile.keepFirstCopy(Data("x".utf8), at: link), false)
-        try expectEqual(names(dir), ["link.before-native", "state.json.before-native"])
-    }
-
-    // A copy that another write made between the check and the rename stays: the rename of the
-    // keep never replaces it, and its temporary file goes.
-    @Test func aCopyThatCameDuringTheKeepStays() throws {
-        let folder = try TemporaryFolder()
-        defer { folder.remove() }
-        let dir = folder.url
-        let copy = dir.appending(path: "state.json.before-native")
-        let system = WriteSteps.system
-        let steps = WriteSteps(
-            sync: { handle in
-                try system.sync(handle)
-                try Data("other".utf8).write(to: copy)
-            }, rename: system.rename)
-        try expectEqual(JSONFile.keepFirstCopy(Data("mine".utf8), at: copy, steps: steps), false)
-        try expectEqual(JSONFile.read(copy), Data("other".utf8))
-        try expectEqual(names(dir), ["state.json.before-native"])
     }
 }

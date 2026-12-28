@@ -417,7 +417,7 @@ struct ReviewRowActions: View {
 }
 
 extension RowTone {
-    // The soft green of an approval (the colour svc-ok of the Electron app).
+    // The soft green of an approval.
     static let approveGreen = TokenColour.rgb(0x86, 0xc4, 0x8f)
 
     // The colour of the tone in the look: green, the amber of a yellow box, the red of a red

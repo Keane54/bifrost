@@ -1,7 +1,6 @@
 // The focus zone (docs/behaviour/keys.md, "Where a shortcut can act") and the zones where the key
 // of a slot acts. The window reads the zone from its first responder: the UI of the keyboard
-// describes the first responder with a FocusTarget (FocusTargets.swift). Row K7 of docs/ports/keys
-// gives the order of the checks.
+// describes the first responder with a FocusTarget (FocusTargets.swift).
 
 // The place of the focus.
 package enum FocusZone: Hashable, Sendable, CaseIterable {

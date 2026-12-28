@@ -190,9 +190,8 @@ struct KeyLayerTests {
     }
 }
 
-// The new tests of the accepted key changes (docs/behaviour/keys.md) and of the kept
-// rule of the hold letters.
-@Suite("The key changes of the native app")
+// The rollover of two keys, Option+0 and the hold letters (docs/behaviour/keys.md).
+@Suite("Rollover, Option+0 and the hold letters")
 struct KeyChangeTests {
     @Test func aRolloverKeyUpRemovesTheKeyFromTheGate() {
         var layer = KeyLayer(keys: .defaults)

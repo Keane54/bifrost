@@ -180,10 +180,9 @@ package final class RegistryService {
     // The number of rebuilds of the values (changed()). A test counts the rebuilds of a batch.
     @ObservationIgnored private(set) var changes = 0
 
-    // now gives the wall time. The registry keeps a wall time as milliseconds since 1970 (row D1
-    // of docs/ports/registry), so the service makes the milliseconds at each call of the
-    // registry. Only AppServices makes the service. health gets the results of the active polls
-    // and the failed saves.
+    // now gives the wall time. The registry keeps a wall time as milliseconds since 1970, so the
+    // service makes the milliseconds at each call of the registry. Only AppServices makes the
+    // service. health gets the results of the active polls and the failed saves.
     package init(
         registry: SessionRegistry, deps: any RegistryServiceDeps, clock: any Clock<Duration>,
         now: @escaping @Sendable () -> Date = Date.init, timing: RegistryTiming = .standard,
@@ -536,7 +535,7 @@ package final class RegistryService {
         while let save { await save.value }
     }
 
-    // The wall time of now in milliseconds since 1970, the form of the registry (row D1).
+    // The wall time of now in milliseconds since 1970, the form of the registry.
     private func nowMs() -> Int { now().millisecondsSince1970 }
 
     // MARK: - Commands

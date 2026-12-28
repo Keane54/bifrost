@@ -26,7 +26,7 @@ struct RGB: Equatable, Sendable, CustomStringConvertible {
         self.b = b
     }
 
-    // The channels of a token colour, rounded as the hex value of a CSS colour.
+    // The channels of a token colour, rounded as in a hex colour.
     init(_ token: TokenColour) {
         self.init((token.r * 255).rounded(), (token.g * 255).rounded(), (token.b * 255).rounded())
     }

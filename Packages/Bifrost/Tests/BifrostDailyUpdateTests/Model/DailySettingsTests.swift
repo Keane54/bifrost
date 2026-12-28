@@ -12,7 +12,7 @@ struct DailySettingsTests {
         DailySettings(json: value) ?? .defaults
     }
 
-    @Test func theElectronBlockOpensWithEveryValue() throws {
+    @Test func aSavedBlockOpensWithEveryValue() throws {
         let json = try fixtureJSON("settings-block.json")
         let block = try #require(DailySettings(json: json))
         expectEqual(

@@ -87,7 +87,7 @@ struct TimeTextTests {
     }
 
     // The names are those of the en_GB locale of the system, whatever the locale of the user.
-    // September is "Sep" (row US1 of docs/ports/usage/DELIBERATE-DIFFERENCES.md).
+    // September is "Sep".
     @Test func theNamesOfTheDaysAndTheMonthsAreEnglish() {
         let days = (2...8).map { TimeText.dayClock(utcMs(2026, 11, $0, 12, 0), zone: utc) }
         expectEqual(days, ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map { $0 + " 12:00" })

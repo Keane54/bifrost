@@ -4,8 +4,7 @@ Settings is the window where you change how Bifrost works. This page covers how 
 out, how its search finds a setting, how links lead to one row and back, how your changes are
 saved, and how the list of slash commands is edited. What the settings file holds, and the checks
 each value has to pass before it's written, are in the settings.json part of
-`docs/behaviour/stores.md`. Where the native app differs from the Electron one on purpose is in
-`docs/ports/settings/DELIBERATE-DIFFERENCES.md`.
+`docs/behaviour/stores.md`.
 
 What Settings does is in files that know nothing about its look: the table of sections and rows
 (`SettingsTable`), the search (`SettingsFinder`), the way through it (`SettingsNavigator`), the

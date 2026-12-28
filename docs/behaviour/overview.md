@@ -4,8 +4,7 @@ The Overview is Bifrost's session table. Its rows are the Claude Code sessions, 
 its top shows a filtered, sorted part of the list. A window can hold several Overviews, each with
 its own set of tabs, called its config. This page covers the rules under the table, which live in
 `BifrostWindows/Model/Overview/`, and the table, the tab bar and the Overview Settings panel,
-which live in `BifrostWindows/UI/Overview/`. `docs/ports/overview/DELIBERATE-DIFFERENCES.md` lists
-where they deliberately differ from the Electron app.
+which live in `BifrostWindows/UI/Overview/`.
 
 ## Tabs and columns
 
@@ -155,11 +154,11 @@ the selection and the session rows, while each keeps its own config.
 - A click anywhere in the rows or on the header gives the keyboard focus to the rows, so the
   Bifrost keys act on this Overview. When the selection changes, for example after an arrow key,
   its row scrolls into view.
-- When no Bifrost shortcut uses them, the usual scroll keys scroll the rows, as in the Electron
-  app. Page Up and Page Down scroll a page, Home and End go to the top and the bottom, Space and
-  Shift+Space scroll a page down and up, and Left and Right scroll the columns sideways by 40 units
-  when they're wider than the panel. A scroll key held with Command, Control or Option doesn't
-  scroll, and every other key carries on to the rest of the window.
+- When no Bifrost shortcut uses them, the usual scroll keys scroll the rows. Page Up and Page Down
+  scroll a page, Home and End go to the top and the bottom, Space and Shift+Space scroll a page down
+  and up, and Left and Right scroll the columns sideways by 40 units when they're wider than the
+  panel. A scroll key held with Command, Control or Option doesn't scroll, and every other key
+  carries on to the rest of the window.
 - The header keeps the panel colour, so rows that scroll under it don't show through.
 - While a New session is starting, every tab shows it after its own rows as a Starting… row with
   the name, "Starting…" in the dim colour and the project, until the session list has the real
@@ -272,9 +271,10 @@ rules in `OverviewSettingsRules`.
   tab's name in its colour, and choosing another tab there also switches the Overview to it, so
   every change shows in the table straight away.
 - The Colour row has 12 swatches, one for each tab colour, and the chosen one has a white outline.
-  Clicking a swatch picks its colour and gives the row the keyboard focus, after which the arrow
-  keys move through the colours as described below. Each swatch's tooltip names its colour (Cyan,
-  Light blue, Green, Teal, Blue, Mint, Red, Amber, Yellow, Lime, White and Sky blue).
+  It's an AppKit control, because a SwiftUI one in a frame never gets the keyboard. Clicking a
+  swatch picks its colour and gives the row the keyboard focus, after which the arrow keys move
+  through the colours as described below. Each swatch's tooltip names its colour (Cyan, Light blue,
+  Green, Teal, Blue, Mint, Red, Amber, Yellow, Lime, White and Sky blue).
 - Below that, two tabs switch between the Columns part and the Filters part. Columns has a check
   box for each column and a drag handle, and while you drag a row a line shows where it will land.
   Filters has the groups States, Kinds (Owned and External), Alerts ("Only alerts") and Watchlist

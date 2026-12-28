@@ -1,19 +1,16 @@
 # Session panels: behaviour
 
-Besides the Overview, Bifrost has a few smaller panels that show what your sessions are doing.
-This page covers the rules behind them. The Event log keeps its rules in
-`BifrostSessions/Model/Events/` (`EventLog` and `LogView`), its state in
-`BifrostSessions/Services/Events/` (`EventLogModel` and `EventBatcher`) and its panel in
-`BifrostSessions/UI/Events/`. What every part of Bifrost needs to write to it is in
-`BifrostFoundation`: the record (`LogRecord`), the clean of each text (`SafeLogText`) and the token
-mask (`TokenMask`).
-Show Info keeps its rules in `BifrostWindows/Model/Info/` (`ShowInfo`) and its panel in
-`BifrostWindows/UI/Info/` (`ShowInfoPanel` and `ShowInfoPanels`). The PR lookup that it uses lives
-in the sessions module: `PRInfo` in `BifrostSessions/Model/Info/` and `PRLookup` in
-`BifrostSessions/Services/Info/`. The Watchlist keeps its order rules in
-`BifrostSessions/Model/Watch/` (`WatchOrder`) and its panel in `BifrostWindows/UI/Watch/`
-(`WatchlistPanel` and `WatchlistPanels`). `docs/ports/panels/DELIBERATE-DIFFERENCES.md` lists where
-these panels deliberately differ from the Electron app.
+Besides the Overview, Bifrost has a few smaller panels that show what your sessions are doing. This
+page covers the rules behind them. The Event log keeps its rules in `BifrostSessions/Model/Events/`
+(`EventLog` and `LogView`), its state in `BifrostSessions/Services/Events/` (`EventLogModel` and
+`EventBatcher`) and its panel in `BifrostSessions/UI/Events/`. What every part of Bifrost needs to
+write to it is in `BifrostFoundation`: the record (`LogRecord`), the clean of each text
+(`SafeLogText`) and the token mask (`TokenMask`). Show Info keeps its rules in
+`BifrostWindows/Model/Info/` (`ShowInfo`) and its panel in `BifrostWindows/UI/Info/`
+(`ShowInfoPanel` and `ShowInfoPanels`). The PR lookup that it uses lives in the sessions module:
+`PRInfo` in `BifrostSessions/Model/Info/` and `PRLookup` in `BifrostSessions/Services/Info/`. The
+Watchlist keeps its order rules in `BifrostSessions/Model/Watch/` (`WatchOrder`) and its panel in
+`BifrostWindows/UI/Watch/` (`WatchlistPanel` and `WatchlistPanels`).
 
 ## The Event log
 
@@ -247,7 +244,8 @@ The values come in seven sections, always in this order:
 
 - A value Bifrost doesn't know, or one that's empty, shows "-". Each label sits level with the top
   of its value, and the IDs and paths (Session ID, Current conversation, Short ID, Project folder
-  and Transcript) use the system's monospaced font, SF Mono, as in the Electron app.
+  and Transcript) use the system's monospaced font, SF Mono. The values can't be selected, because a
+  SwiftUI control in a frame never gets the keyboard, which Cmd+C would need.
 - The session ID is the ID that `claude --resume` needs, the same one Copy session ID copies. For
   a session in another terminal that's the conversation it shows now. For a background job it's
   the job's resume ID, which Bifrost may not know yet, so a job that has been cleared with

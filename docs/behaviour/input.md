@@ -8,8 +8,7 @@ hidden attach that Bifrost opens just for the job.
 
 The text rules and the refusal texts are in `BifrostSessions/Model/InputPlan.swift`, the jobs are
 in `BifrostSessions/Services/SessionInput.swift`, and the terminal of a hidden attach is
-`BifrostChat/UI/HiddenTerminalModel.swift`. Where the native app deliberately differs from the
-Electron app, `docs/ports/input/DELIBERATE-DIFFERENCES.md` explains how and why.
+`BifrostChat/UI/HiddenTerminalModel.swift`.
 
 ## The text plan
 

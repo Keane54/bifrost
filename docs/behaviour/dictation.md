@@ -6,11 +6,8 @@ on the Mac, and it types that text into Claude Code's prompt through the chat's 
 (PTY), just as if you'd typed it yourself. No audio and no text ever leaves the Mac. The speech
 engine is Apple's `SpeechAnalyzer` with `SpeechTranscriber`, which needs macOS 26.
 
-The Electron app is a reference for behaviour only (user rule, 2026-11-16), and the places where
-the native app differs from it on purpose are listed in
-`docs/ports/dictation/DELIBERATE-DIFFERENCES.md`. The
-[keyboard input explainer](../explainers/keyboard-input.html#voice) has a diagram of the path from
-your voice to the prompt.
+The [keyboard input explainer](../explainers/keyboard-input.html#voice) has a diagram of the path
+from your voice to the prompt.
 
 The code is the `BifrostDictation` module. Its `Model` folder holds the plain rules: what a key
 does in a chat (`DictationKeys.swift`), how text is typed, and the record of what the chat has
@@ -34,7 +31,8 @@ starts dictation. Bifrost tells the two apart by time.
 - The key behaves as a normal key when you press it with Cmd, Control, Option or Shift, while an
   input method is composing text, and while the chat can't take dictation because it has no
   attach, it shows the agent view, or Claude Code is showing a choice.
-- Losing the focus or closing the chat during a hold stops the dictation early.
+- Losing the focus or closing the chat during a hold stops the dictation early, and closing the
+  window also lets go of the microphone and the speech model at once.
 - If you let go, or press another key, before the first sound level or text arrives, the key
   types its character first. Nothing green has shown yet, so you probably meant a slow space.
   Once the first level or text has arrived, or while the speech model downloads, the key types
@@ -103,9 +101,10 @@ Bifrost reads the top level of `~/.claude.json` and `~/.claude/settings.json`, o
 in the folder that `CLAUDE_CONFIG_DIR` names ([process.md](process.md)). Vim mode is on when
 `vimMode`, `vimModeEnabled` or `isVimModeEnabled` is true or "vim", or when `editorMode` or
 `EDITOR_MODES` is "vim". A mode text counts as "vim" after the white space is trimmed
-(`Character.isWhitespace`), in any case. Bifrost reads a file again only when its size or
-modification time changes, skips a file over 20 MB, and keeps the last good value when a file
-doesn't parse, since Claude Code may be halfway through writing it.
+(`Character.isWhitespace`), in any case. The hold waits for this read, so Bifrost decodes only those
+five values, which takes about 5 ms for a file of 3 MB where all of it would take 300. It reads a
+file again only when its size or modification time changes, skips a file over 20 MB, and keeps the
+last good value when a file doesn't parse, since Claude Code may be halfway through writing it.
 
 ## The typer
 
@@ -159,7 +158,7 @@ follows e = level^0.8. Normal speech, around -30 to -20 dB, lands at levels 0.56
 0.62 to 0.82), in the upper middle of the range, so the curve stays as it is.
 
 Notices appear in a small box at the top of the chat panel, clear of Claude Code's prompt at the
-bottom. Their texts are friendly and match the Electron app:
+bottom. Their texts are:
 
 | Notice | Text | Shows for |
 | --- | --- | --- |
@@ -178,6 +177,3 @@ bottom. Their texts are friendly and match the Electron app:
 The download percent is a whole number from 0 to 100, and it shows 100 only when the download is
 complete. A new notice replaces the old one, and when a dictation starts listening, or a hold
 first sees the download progress, any earlier notice goes.
-
-The speech helper process of the Electron app, its pipe protocol and its fallback to the older
-speech recogniser aren't carried over: the engine runs inside the app.

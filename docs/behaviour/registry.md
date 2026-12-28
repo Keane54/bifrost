@@ -2,9 +2,7 @@
 
 The session registry is the part of Bifrost that keeps one row for each Claude Code session, and
 it's the one place that the session list, the chat windows and the session input read their rows
-from. This page describes how it builds those rows and the rules it follows. The Electron app was
-a reference for behaviour only (user rule, 2026-11-16), and the places where the native app
-differs from it on purpose are listed in `docs/ports/registry/DELIBERATE-DIFFERENCES.md`.
+from. This page describes how it builds those rows and the rules it follows.
 
 The code is in the `BifrostSessions` module. `Model` holds the registry and its rules, and
 `Services` holds the service that runs it, the branch reader, the store file and the session list.
@@ -270,7 +268,7 @@ The registry saves what it needs to remember between runs in `registry.json`.
   deletes, and the sets `started`, `lastActive`, `prSessions` and `prNames`. A save never loses a
   field that the app doesn't know.
 - In memory, the registry keeps the stored values of a row together in one record. The file keeps
-  one map or list for each value, in the format of the Electron app, so a file of an earlier
+  one map or list for each value, as every version so far has written it, so a file of an earlier
   version loads to the same values, and a save of those values gives the same bytes.
 - A change saves at once, and a quit waits for that save within its 2 s, so a session that you
   rename and then quit Bifrost keeps its new name.
@@ -293,12 +291,6 @@ The branch reader finds the git branch of each session's folder, mostly without 
 - A repository with the newer ref storage (reftable) has `.invalid` as the branch in its HEAD file,
   so there git gives the name.
 - git runs with the login environment of the claude runs, so it's the git on the login `PATH`.
-
-Some Electron behaviour wasn't carried over because it belonged to the web stack rather than to
-the app: the 250 ms gap between two updates (a limit of the IPC to the renderer), the order of
-promise jobs, the insertion order of a JavaScript `Map`, the V8 error texts of a JSON parse, the
-store's change flag (the service compares the store with the last saved one instead) and the
-store's parallel maps and sets (the registry keeps one record for each row).
 
 ## Tests
 

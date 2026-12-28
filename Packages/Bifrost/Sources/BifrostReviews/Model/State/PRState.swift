@@ -1,6 +1,5 @@
-// The Reviews state of one PR, with the field names of the Electron file (docs/behaviour/
-// reviews.md, "The state"). The pause end and the hidden mark of a PR are in the maps pauses and
-// hidden of ReviewsState, as in the file.
+// The Reviews state of one PR (docs/behaviour/reviews.md, "The state"). The pause end and the
+// hidden mark of a PR are in the maps pauses and hidden of ReviewsState, as in the file.
 import BifrostFoundation
 import BifrostSessions
 import Foundation
@@ -95,7 +94,6 @@ package struct ActiveRound: Sendable, Equatable, StoredValue {
     package var shortID: ShortID?
     package var sessionID: SessionID?
     package var stoppedByUser: Bool
-    // A round with no kind in the file is a review round.
     package var kind: PRSessionKind
     // Request rounds: each item of the round with the newest GitHub time of its comments when
     // the round read them.
@@ -103,8 +101,7 @@ package struct ActiveRound: Sendable, Equatable, StoredValue {
     // The commit that the round made: the fix of a request or a CI round, or the merge of a
     // conflict round.
     package var fixSHA: CommitID?
-    // Review rounds: the token that the result of the session must give back. The Electron app
-    // kept no token.
+    // Review rounds: the token that the result of the session must give back.
     package var token: String?
     // Conflict rounds: the commit with the conflict markers that the worktree of the round starts
     // from (the merge start in the clone of Bifrost). File: startSha.
@@ -148,19 +145,13 @@ package struct ActiveRound: Sendable, Equatable, StoredValue {
         self.updates = updates
     }
 
-    // An unknown kind gives no round, so one job never acts on a round of another job.
+    // No kind or an unknown one gives no round, so one job never acts on a round of another job.
     package init?(stored value: JSONValue, dropped: inout DroppedFields) {
         guard let object = StoredObject(value, place: "prs.round"),
             let phase = object["phase"]?.string.flatMap(RoundPhase.init(rawValue:)),
-            let startedAt = object["startedAt"]?.time, let at = object["at"]?.time
+            let startedAt = object["startedAt"]?.time, let at = object["at"]?.time,
+            let kind = object["kind"]?.string.flatMap(PRSessionKind.init(rawValue:))
         else { return nil }
-        var kind = PRSessionKind.review
-        if let value = object["kind"] {
-            guard let known = value.string.flatMap(PRSessionKind.init(rawValue:)) else {
-                return nil
-            }
-            kind = known
-        }
         self.init(
             phase: phase, startedAt: startedAt, at: at,
             headSHA: object.read("headSha", &dropped, \.commitID),
@@ -433,7 +424,7 @@ package struct PRState: Sendable, Equatable, StoredValue {
 
     package init() {}
 
-    // A value that is not an object gives the empty state, as the Electron app does.
+    // A value that is not an object gives the empty state.
     package init(stored value: JSONValue, dropped: inout DroppedFields) {
         self.init()
         var lost = DroppedFields()

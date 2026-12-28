@@ -12,8 +12,7 @@ current, the rules for a skill file, the list of skills that the Settings window
 skills control that installs and removes the skills plugin, and the Skills section of Settings.
 The code is in `BifrostLive/Services` (`FolderSync.swift`, `FolderTree.swift`, `SkillsList.swift`,
 `SkillsControl.swift`), `BifrostLive/Model` (`SkillCheck.swift`, `SkillsNotice.swift`) and
-`BifrostSettings/UI/SkillsSection.swift`. Where the native app deliberately differs from the
-Electron app, `docs/ports/skills/DELIBERATE-DIFFERENCES.md` explains how and why.
+`BifrostSettings/UI/SkillsSection.swift`.
 
 ## The bundled files
 

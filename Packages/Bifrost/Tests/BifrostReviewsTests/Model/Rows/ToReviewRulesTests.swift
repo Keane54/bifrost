@@ -151,12 +151,12 @@ struct ToReviewRulesTests {
         var fresh = ReviewsState()
         fresh.recordPoll(answer, now: R.now)
         expectEqual(fresh.fixFrom, R.now)
-        // A state with a start (a take-over sets one) keeps it, and a later poll never moves it.
-        var taken = ReviewsState()
-        taken.fixFrom = R.at(-5)
-        taken.recordPoll(answer, now: R.now)
-        taken.recordPoll(answer, now: R.at(5))
-        expectEqual(taken.fixFrom, R.at(-5))
+        // A state with a start keeps it, and a later poll never moves it.
+        var started = ReviewsState()
+        started.fixFrom = R.at(-5)
+        started.recordPoll(answer, now: R.now)
+        started.recordPoll(answer, now: R.at(5))
+        expectEqual(started.fixFrom, R.at(-5))
     }
 
     @Test func theFirstTurnOnMarksTheOpenItemsOfMyPRs() throws {

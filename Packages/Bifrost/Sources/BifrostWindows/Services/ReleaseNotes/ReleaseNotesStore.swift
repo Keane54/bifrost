@@ -2,8 +2,7 @@ import BifrostFoundation
 import Foundation
 
 // The state of What's new, release-notes.json in the support folder: the version of the last
-// What's new, or of the first start. The file keeps the name and the form of the file of the
-// Electron app.
+// What's new, or of the first start.
 package struct ReleaseNotesState: Sendable, Equatable {
     package var lastSeenVersion: String?
     // The top-level fields of the file that this app does not know. A save writes them again.

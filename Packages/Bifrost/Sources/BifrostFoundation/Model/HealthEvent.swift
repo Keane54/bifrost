@@ -1,6 +1,6 @@
 // The parts that poll, for the health log of the app (phase 5).
 package enum PollPart: String, Sendable, CaseIterable {
-    // The raw values are the part names of the Electron health log lines.
+    // The raw values are the names of the parts in the lines of the log.
     case sessions, reviews, accountUsage = "account-usage", serviceStatus = "service-status"
     case updates
 

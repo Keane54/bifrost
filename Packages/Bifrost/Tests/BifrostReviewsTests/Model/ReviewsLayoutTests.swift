@@ -31,10 +31,9 @@ struct ReviewsLayoutTests {
         expectEqual(layout.inputFolder(name, number: 7).path, "\(clone)/.bifrost-io/7")
     }
 
-    @Test func theStateFileTheCopyAndTheLockAreInTheReviewsFolder() {
+    @Test func theStateFileAndTheLockAreInTheReviewsFolder() {
         let layout = ReviewsLayout(folder: folder)
         expectEqual(layout.stateFile.path, "\(folder.path)/state.json")
-        expectEqual(layout.stateCopy.path, "\(folder.path)/state.json.before-native")
         expectEqual(layout.lockFile.path, "\(folder.path)/.lock")
         expectEqual(layout.reposRoot.path, "\(folder.path)/repos")
     }

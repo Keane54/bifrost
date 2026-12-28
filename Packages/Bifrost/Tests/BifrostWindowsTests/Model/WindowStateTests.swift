@@ -141,10 +141,10 @@ struct WindowStateTests {
         expectEqual(WindowPlacement.restore(off, workAreas: []), fallback)
     }
 
-    // The file keeps the screen coordinates of the Electron app: the origin is the
-    // top-left corner of the primary screen, and y goes down. AppKit puts the origin at the
-    // bottom-left corner of the primary screen, and y goes up. Here the primary screen is 1440 by
-    // 900 points with a menu bar of 25, and a second screen of 1920 by 1080 is above it.
+    // In the file, the origin is the top-left corner of the primary screen, and y goes down. AppKit
+    // puts the origin at the bottom-left corner of the primary screen, and y goes up. Here the
+    // primary screen is 1440 by 900 points with a menu bar of 25, and a second screen of 1920 by
+    // 1080 is above it.
     @Test func theBoundsFlipBetweenAppKitAndTheFile() {
         let height = 900.0
         // The visible frames of the two screens, as AppKit gives them.
@@ -153,7 +153,7 @@ struct WindowStateTests {
         let areas = [primary, upper].map {
             WindowPlacement.fileBounds(appKit: $0, primaryScreenHeight: height)
         }
-        // The work areas that Electron gives for the same screens.
+        // The same work areas with y down from the top of the primary screen.
         expectEqual(
             areas,
             [
@@ -167,11 +167,11 @@ struct WindowStateTests {
         expectEqual(saved, WindowBounds(x: 100, y: -1000, width: 1000, height: 700))
         expectEqual(WindowPlacement.restore(saved, workAreas: areas), .at(saved))
         expectEqual(WindowPlacement.appKitFrame(saved, primaryScreenHeight: height), window)
-        // A window on the primary screen, saved by the Electron app.
-        let electron = WindowBounds(x: 200, y: 100, width: 800, height: 600)
-        expectEqual(WindowPlacement.restore(electron, workAreas: areas), .at(electron))
+        // A window on the primary screen.
+        let lower = WindowBounds(x: 200, y: 100, width: 800, height: 600)
+        expectEqual(WindowPlacement.restore(lower, workAreas: areas), .at(lower))
         expectEqual(
-            WindowPlacement.appKitFrame(electron, primaryScreenHeight: height),
+            WindowPlacement.appKitFrame(lower, primaryScreenHeight: height),
             WindowBounds(x: 200, y: 200, width: 800, height: 600))
     }
 

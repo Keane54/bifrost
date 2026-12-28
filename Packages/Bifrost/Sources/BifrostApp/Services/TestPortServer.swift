@@ -3,7 +3,7 @@
 // - only a Debug build has this code (#if DEBUG), and the app makes and starts it inside #if DEBUG
 //   too;
 // - the app starts it only when StartPlan.testPort has a socket: the development app with a test
-//   home, in its own dot folder, never in the real home or in a folder of the Electron app;
+//   home, in its own dot folder, never in the real home;
 // - the socket has mode 0600 in a folder with mode 0700 that the user owns and that is not a link
 //   (the shared UnixSocketListener).
 //

@@ -36,9 +36,7 @@ lines (`ActionMessages.swift` and `TimedLine.swift`), the starts of new sessions
 side of opening apps and copying text (`WorkspaceApps.swift`). The Selected Item panel and its send
 box are next door in `BifrostWindows/UI/SelectedItem/`, and the texts of the panel's status icon
 are in `BifrostSessions/Model/Actions/StatusTexts.swift`. The shell (`BifrostApp/UI/Shell.swift`)
-puts all of this together in the running app, as "The action runner" describes. Where the native
-app deliberately differs from the Electron app, `docs/ports/actions/DELIBERATE-DIFFERENCES.md`
-explains how and why.
+puts all of this together in the running app, as "The action runner" describes.
 
 ## Which actions are on
 
@@ -138,13 +136,12 @@ check, and each choice has a small square in its colour: the priority colour for
 keeps the space of the square, so the labels line up) and the watch colour for each colour. Add
 to watchlist shows the colour squares too, with no check.
 
-While the menu is open, its entries follow the row, as in the Electron app: when the session
-stops, starts working or turns grey, the entries that change turn on or off straight away, with
-their new reasons. Choosing an entry still runs the action on the row as it is at that moment, so
-a choice that lands just before a change does nothing, as it would from a button. If the row
-leaves the list while its menu is open, for example because the session was deleted, the menu
-closes. A press outside the menu only closes it, as with the Electron context menus, so it doesn't
-also select another row or press a button.
+While the menu is open, its entries follow the row: when the session stops, starts working or turns
+grey, the entries that change turn on or off straight away, with their new reasons. Choosing an
+entry still runs the action on the row as it is at that moment, so a choice that lands just before a
+change does nothing, as it would from a button. If the row leaves the list while its menu is open,
+for example because the session was deleted, the menu closes. A press outside the menu only closes
+it, so it doesn't also select another row or press a button.
 
 ## What an action does
 
@@ -165,7 +162,7 @@ fit the action.
 | Stop session | The session stops, after a confirmation only while it or one of its agents is working, and its chat window closes once the Stop has worked |
 | Delete session | The session is deleted after a confirmation, and its chat window closes |
 | Take control | The session is taken over after a confirmation, and its chat restarts |
-| Resume | The session resumes, and once its row runs again its chat opens, just as Open would ([actions X35](../ports/actions/DELIBERATE-DIFFERENCES.md)). A window that was already open attaches again |
+| Resume | The session resumes, and once its row runs again its chat opens, just as Open would. A window that was already open attaches again |
 | Set priority, Change colour, Open project | The action runs with the priority, colour or app you picked |
 | Add to watchlist | The session joins the watchlist in the colour you picked, or in light blue from a button or a key |
 | Interrupt, Copy session ID, Open in terminal, Remove from watchlist, Hand over | The action runs with no confirmation |
@@ -175,7 +172,7 @@ A good Stop closes the chat window of that session in the same way as Close wind
 place that runs it. The row stays selected. A Stop that fails or is refused keeps the window and
 shows its message. The chat window of another session stays open. A session that ends by itself
 keeps its window and its closing line. Delete session closes its chat window too, and it also
-clears the selection ([actions X34](../ports/actions/DELIBERATE-DIFFERENCES.md)).
+clears the selection.
 
 Take control opens the chat window with its loader before the takeover starts. Afterwards the chat
 restarts, because a terminal that has ended only attaches again after a restart. Open project only
@@ -291,12 +288,11 @@ close button there. When something fails while no Overview is in view either, th
 panel opens. It leaves the keyboard alone when you're typing somewhere else
 (`docs/behaviour/keys.md`, "Who may move the keyboard").
 
-The Electron app had no unit tests for its runner, so the runner's tests (`ActionRunnerTests`) are
-new. They cover an action that's off doing nothing, the order of the Delete check and its
-confirmation, the busy notice, the 5-second notice and a notice that waits for a Delete, the
-loader of Take control, the sends and what they change, a failed Delete closing the chat of a
-row that went, the "Checking sessions..." notice, a Resume all whose only results are failures,
-and a hand-over's running mark and what happens after a good one. When the runner has the
+The runner's tests (`ActionRunnerTests`) cover an action that's off doing nothing, the order of the
+Delete check and its confirmation, the busy notice, the 5-second notice and a notice that waits for
+a Delete, the loader of Take control, the sends and what they change, a failed Delete closing the
+chat of a row that went, the "Checking sessions..." notice, a Resume all whose only results are
+failures, and a hand-over's running mark and what happens after a good one. When the runner has the
 window's chats, it hands them each step of the Take control loader, and the chat window shows the
 loader ("The Take control loader" in `docs/behaviour/chat.md`).
 

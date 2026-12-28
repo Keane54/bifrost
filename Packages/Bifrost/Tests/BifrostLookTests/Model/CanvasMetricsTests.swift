@@ -5,8 +5,7 @@ import Testing
 @testable import BifrostLayout
 @testable import BifrostLook
 
-// One layout unit is interfaceScale / 100 points (plan decision). The rects of ui-state.json
-// keep the meaning that the file has: CSS pixels at the page zoom.
+// One layout unit is interfaceScale / 100 points. The rects of ui-state.json are in layout units.
 @MainActor
 @Suite("canvas metrics")
 struct CanvasMetricsTests {
@@ -16,7 +15,7 @@ struct CanvasMetricsTests {
         expectEqual(
             large.points(LayoutRect(x: 10, y: 20, w: 300, h: 200)),
             CGRect(x: 15, y: 30, width: 450, height: 300))
-        // The area in layout units is floored, as the CSS size of a page at a zoom.
+        // The area in layout units is floored.
         expectEqual(large.units(CGSize(width: 1001, height: 601)), LayoutSize(w: 667, h: 400))
         expectEqual(large.points(12), 18)
         let normal = CanvasMetrics(interfaceScale: 100)

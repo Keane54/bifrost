@@ -31,8 +31,7 @@ package enum PerformanceColours {
 }
 
 // The value of the panel in the UI state (ui-state.json, "performance"): {"detailsOpen": true}
-// while the Details row is open. The form is the form of the Electron app. The other fields of
-// the value stay.
+// while the Details row is open. The other fields of the value stay.
 package enum PerformanceDetails {
     static let key = "detailsOpen"
 

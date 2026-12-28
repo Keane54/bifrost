@@ -1,9 +1,8 @@
 # The debug bench
 
-The bench measures the frame rate, the missed frames, the memory and the CPU of the native app
-while chats stream. It uses the timeline and the measurement method of the prototype gate
-(`docs/archive/gates/integrated-prototype/RESULTS.md`). Phase 3b Task 5 uses it for the
-performance gates, and Task 6 compares the native app with the Electron app on the same timeline.
+The bench measures the frame rate, the missed frames, the memory and the CPU of the app while
+chats stream. It uses the timeline and the measurement method of the prototype gate
+(`docs/archive/gates/integrated-prototype/RESULTS.md`).
 
 ## Safety
 
@@ -101,7 +100,7 @@ The exit codes:
 
 1. One bench at a time: the run holds the lock `/tmp/bk-bench.lock`, a symbolic link whose
    target is the pid of the run. A lock whose pid is gone is taken over. A lock with no pid
-   counts as held. A bench of the Electron app must take the same lock.
+   counts as held.
 2. No build and no test runs: `xcodebuild`, `swift-build`, `swift-test`, `swift-frontend`,
    `swiftc`, `xctest`, `clang`, `ld`, `xctrace`, Stryker and vitest. The script waits for them.
 3. The screen is not locked.
