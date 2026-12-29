@@ -358,7 +358,6 @@ struct SettingsWindowTests {
         }
         prepare(s)
         s.window.refresh()
-        s.window.accent.isStrong = true
         s.answer.isHidden = true
         try await save(try #require(s.window.window.contentView), name)
     }

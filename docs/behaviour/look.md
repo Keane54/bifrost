@@ -42,7 +42,7 @@ aren't rebuilt keep the tokens above.
 | `page`, `sideBar`, `band`, `raised`, `field` | `#0a0a0a`, `#121212`, `#161616`, `#1f1f1f`, `#050505` | The page, a list or sheet beside it, a group's heading, a title strip or a button, where you type |
 | `hairline`, `rowLine`, `controlEdge` | White at 10, 6 and 17 % | Between surfaces, between rows, round a control |
 | `strong`, `text`, `second`, `faint` | White, `#d8d8d8`, `#9a9a9a`, `#848484` | Headings, text, the second line, line numbers and an empty field |
-| `accent`, `accentQuiet` | `#8fdcec`, and at 45 % | The stripe and the top line, with the keyboard and without |
+| `accent`, `accentQuiet` | `#8fdcec`, and at 45 % | The stripe, with the keyboard and without |
 | `selected`, `selectedQuiet`, `hover` | Accent at 15 %, white at 7 and 5 % | A selected row with the keyboard and without, the pointer |
 | `passed`, `failed`, `needsYou`, `asked`, `new`, `agent` | `#74c88e`, `#f5766d`, `#e2b93b`, `#5e9bec`, the accent, `#b5a3ee` | The states, what somebody asked of you, and what Huginn wrote |
 | `merged` | `#a371f7` | A pull request that has merged |

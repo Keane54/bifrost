@@ -38,7 +38,6 @@ package final class SettingsWindow: NSObject, NSWindowDelegate {
     package let window: SettingsNSWindow
     let sidebar: SettingsSidebar
     let content: SettingsContentController
-    let accent = SettingsAccentLine()
     // How the window comes to the screen. The shell gives it, since a test home shows none.
     private let present: @MainActor (NSWindow) -> Void
     private var follow: Task<Void, Never>?
@@ -86,7 +85,7 @@ package final class SettingsWindow: NSObject, NSWindowDelegate {
         // Bifrost is dark, whatever the Mac is.
         window.appearance = NSAppearance(named: .darkAqua)
         window.delegate = self
-        window.contentViewController = SettingsRootController(split, accent, dialogs?.layer)
+        window.contentViewController = SettingsRootController(split, dialogs?.layer)
         window.setContentSize(Self.firstSize)
         window.layoutIfNeeded()
         split.splitView.setPosition(212, ofDividerAt: 0)
@@ -161,9 +160,6 @@ package final class SettingsWindow: NSObject, NSWindowDelegate {
             seen.page, results: seen.results, query: seen.query, back: seen.back, style: style)
     }
 
-    package func windowDidBecomeKey(_ notification: Notification) { accent.isStrong = true }
-    package func windowDidResignKey(_ notification: Notification) { accent.isStrong = false }
-
     // MARK: - The end of the window
 
     // The model ends the edit and waits for the saves, and then it closes the window itself. A
@@ -176,15 +172,13 @@ package final class SettingsWindow: NSObject, NSWindowDelegate {
     package func windowWillClose(_ notification: Notification) { model.windowClosed() }
 }
 
-// The window's content, with the accent on top and the dialogs over all of it.
+// The window's content, with the dialogs over all of it.
 private final class SettingsRootController: NSViewController {
     private let split: NSSplitViewController
-    private let accent: NSView
     private let layer: NSView?
 
-    init(_ split: NSSplitViewController, _ accent: NSView, _ layer: NSView?) {
+    init(_ split: NSSplitViewController, _ layer: NSView?) {
         self.split = split
-        self.accent = accent
         self.layer = layer
         super.init(nibName: nil, bundle: nil)
     }
@@ -196,14 +190,6 @@ private final class SettingsRootController: NSViewController {
         view = NSView()
         addChild(split)
         view.fill(with: split.view)
-        accent.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(accent)
-        NSLayoutConstraint.activate([
-            accent.topAnchor.constraint(equalTo: view.topAnchor),
-            accent.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            accent.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            accent.heightAnchor.constraint(equalToConstant: 1),
-        ])
         if let layer { view.fill(with: layer) }
     }
 }

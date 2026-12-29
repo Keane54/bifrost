@@ -52,20 +52,6 @@ final class SettingsTitleStrip: SettingsSurface {
     override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
 }
 
-// The accent on top of the window: at full strength while the window has the keyboard.
-final class SettingsAccentLine: NSView {
-    var isStrong = false {
-        didSet { needsDisplay = true }
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        (isStrong ? Look.accent : Look.accentQuiet).nsColor.setFill()
-        bounds.fill()
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
 // The divider is the line between two surfaces.
 final class SettingsSplitView: NSSplitView {
     override var dividerColor: NSColor { Look.hairline.nsColor }

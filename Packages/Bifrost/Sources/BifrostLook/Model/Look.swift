@@ -39,8 +39,8 @@ package enum Look {
 
     // MARK: - Where you are
 
-    // The accent is at full strength where the keyboard is, and at 45 % where it isn't: the line
-    // on top of a window, and the stripe at the left of the selected row.
+    // The accent is at full strength where the keyboard is, and at 45 % where it isn't, as in the
+    // stripe at the left of the selected row.
     package static let accent = ThemeTokens.accent
     package static let accentQuiet = ThemeTokens.accent.opacity(0.45)
     package static let stripe = 2.0

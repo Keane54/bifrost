@@ -50,7 +50,6 @@ Settings has the look of every rebuilt window ("The rebuilt windows and panels" 
 font. `SettingsLook` has the sizes and the parts that all sections share, and `SettingsChrome`
 what's round the pages: the strip with the title, the search field and the rows of the sidebar.
 
-- The line on top of the window has the accent at full strength while the window has the keyboard.
 - Each group has a band from edge to edge with its name, and it stays at the top while its rows go
   by.
 - A setting that works at once has a switch. A check box is for choosing several of something, such
