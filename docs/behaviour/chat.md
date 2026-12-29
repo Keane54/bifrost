@@ -122,9 +122,11 @@ Several windows and other clients can show one session, but a session has only o
 the window you're using decides it. Every resize makes Claude Code redraw the whole screen, which
 is why Bifrost sends as few as it can.
 
-- Only the focused window sends a resize. Other windows take the session's size, or zoom the
-  terminal to fit their panel, never below 10 %. After a click on the canvas background no window
-  is focused, so none sends a resize until you click one (`docs/behaviour/windows.md`).
+- Only the focused window sends a resize, and so does one that had the focus and whose size the
+  session still has. A press on the line beside a session takes the focus from it, and the session
+  still has to follow its panel while you drag that line. It stops when another client gives the
+  session a size of its own.
+- Other windows take the session's size, or zoom the terminal to fit their panel, never below 10 %.
 - A window that isn't focused reads the session size once before its first open, so it opens at
   the size the session already has. A visible window waits until its panel has a size, so its
   attach opens at the right size.

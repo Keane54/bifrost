@@ -1,12 +1,15 @@
 // The size rule of the chat windows (docs/behaviour/chat.md, "The size"). Only the focused window
-// sends a resize. The other windows follow the session size or zoom. A size in points (the panel of
-// a terminal, or the grid of a terminal on the screen) is a CGSize.
+// sends a resize, and one whose size the session still has from when it was focused. The other
+// windows follow the session size or zoom. A size in points (the panel of a terminal, or the grid
+// of a terminal on the screen) is a CGSize.
 import BifrostSessions
 import CoreGraphics
 
 // The facts for one size decision. The times are instants of a monotonic clock.
 package struct SizeInput: Sendable, Equatable {
     package var focused, focusGained: Bool
+    // The session has its size from this window, also when the focus has gone somewhere else.
+    package var gaveSize: Bool
     // The size that fits the panel, and the size of the session. nil: not known.
     package var fit, session: TerminalSize?
     // The size that the terminal has now.
@@ -16,12 +19,13 @@ package struct SizeInput: Sendable, Equatable {
     package var now: ContinuousClock.Instant
 
     package init(
-        focused: Bool, focusGained: Bool, fit: TerminalSize?, session: TerminalSize?,
-        term: TerminalSize, lastSent: TerminalSize?, lastSentAt: ContinuousClock.Instant?,
-        now: ContinuousClock.Instant
+        focused: Bool, focusGained: Bool, gaveSize: Bool = false, fit: TerminalSize?,
+        session: TerminalSize?, term: TerminalSize, lastSent: TerminalSize?,
+        lastSentAt: ContinuousClock.Instant?, now: ContinuousClock.Instant
     ) {
         self.focused = focused
         self.focusGained = focusGained
+        self.gaveSize = gaveSize
         self.fit = fit
         self.session = session
         self.term = term
@@ -67,8 +71,10 @@ package enum SizeRule {
             && input.session != input.lastSent
         // An old read is not the session size. The session gets the sent size soon.
         let known = oldRead ? nil : input.session
-        if input.focused, let fit = input.fit {
-            if input.focusGained { return takeBack(fit, session: known, lastSent: input.lastSent) }
+        if input.focused || input.gaveSize, let fit = input.fit {
+            if input.focused, input.focusGained {
+                return takeBack(fit, session: known, lastSent: input.lastSent)
+            }
             if fit != input.lastSent { return SizeDecision(term: fit, send: fit) }
         }
         return SizeDecision(term: known ?? input.term, send: nil)

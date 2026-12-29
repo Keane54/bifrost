@@ -223,6 +223,36 @@ struct SizeSyncTests {
         #expect(size.takeEffects().contains(.scale(0.5, blocksPointer: false)))
     }
 
+    // A press in the Overview takes the focus from the session beside it, and so does one on the
+    // line between them, which then resizes the session.
+    @Test func aWindowThatLostTheFocusStillSendsItsNewFit() {
+        var size = attachedFocused()
+        size.setSessionSize(A, attached: true, now: at(2000))
+        size.setView(shownView, focusGained: false, attached: true, now: at(3000))
+        _ = size.takeEffects()
+
+        size.setPanel(panelPixels, fit: B, screen: smallScreen, attached: true, now: at(4000))
+        var effects = size.takeEffects()
+        expectEqual(effects.terminalResizes, [B])
+        expectEqual(effects.sends, [B])
+
+        // The session is slow, so it still has the old size when the panel changes again.
+        size.setPanel(panelPixels, fit: C, screen: smallScreen, attached: true, now: at(5000))
+        effects = size.takeEffects()
+        expectEqual(effects.terminalResizes, [C])
+        expectEqual(effects.sends, [C])
+    }
+
+    @Test func aWindowThatLostTheFocusLeavesTheSizeOfAnotherClientAlone() {
+        var size = attachedFocused()
+        size.setView(shownView, focusGained: false, attached: true, now: at(3000))
+        size.setSessionSize(C, attached: true, now: at(4000))
+        _ = size.takeEffects()
+
+        size.setPanel(panelPixels, fit: B, screen: smallScreen, attached: true, now: at(5000))
+        #expect(size.takeEffects().sends.isEmpty)
+    }
+
     @Test func theScaleNeverGoesAbove1() {
         var size = attachedUnfocused(screen: smallScreen)
         size.setPanel(panelPixels, fit: A, screen: smallScreen, attached: true, now: at(2000))

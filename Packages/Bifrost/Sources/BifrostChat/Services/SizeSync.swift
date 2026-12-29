@@ -38,6 +38,10 @@ package struct SizeSync: Sendable {
     private var term: TerminalSize?
     private var lastSent: TerminalSize?
     private var lastSentAt: ContinuousClock.Instant?
+    // True from the first fit that went to the session while the window was focused, until another
+    // client gives the session its own size. Then the panel still decides the size after a press
+    // beside the session took the focus, for example one on the line that resizes it.
+    private var gaveSize = false
     // True from a focus gain until a size decision with a known fit.
     private var focusGained = false
     // True from a focus gain until the window asks for the keyboard focus.
@@ -98,6 +102,7 @@ package struct SizeSync: Sendable {
         _ size: TerminalSize?, attached: Bool, now: ContinuousClock.Instant
     ) {
         session = Self.valid(size)
+        if let session, let lastSent, session != lastSent, !isOldRead(now) { gaveSize = false }
         update(attached: attached, now: now)
     }
 
@@ -135,6 +140,7 @@ package struct SizeSync: Sendable {
     // focused window, so the focus gain needs no other send.
     package mutating func open(at size: TerminalSize, now: ContinuousClock.Instant) {
         if currentFit != nil { focusGained = false }
+        gaveSize = view.focused
         resizeLocal(size)
         lastSent = size
         lastSentAt = now
@@ -168,8 +174,9 @@ package struct SizeSync: Sendable {
         let fit = currentFit
         let decision = SizeRule.decide(
             SizeInput(
-                focused: view.focused, focusGained: focusGained, fit: fit, session: session,
-                term: terminal, lastSent: lastSent, lastSentAt: lastSentAt, now: now))
+                focused: view.focused, focusGained: focusGained, gaveSize: gaveSize, fit: fit,
+                session: session, term: terminal, lastSent: lastSent, lastSentAt: lastSentAt,
+                now: now))
         // Only a known fit can go to the session. So a focus gain waits for a fit.
         if fit != nil { focusGained = false }
         resizeLocal(decision.term)
@@ -177,9 +184,15 @@ package struct SizeSync: Sendable {
         if let send = decision.send, attached {
             lastSent = send
             lastSentAt = now
+            gaveSize = true
             effects.append(.send(send, bump: decision.bump))
         }
         applyScale()
+    }
+
+    // A session size that comes this soon after a send is from before it.
+    private func isOldRead(_ now: ContinuousClock.Instant) -> Bool {
+        lastSentAt.map { $0.duration(to: now) <= SizeRule.sessionEcho } ?? false
     }
 
     private mutating func resizeLocal(_ size: TerminalSize) {
