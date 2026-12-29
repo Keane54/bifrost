@@ -10,7 +10,8 @@
 // The ticket source picker lists the servers of the last read (Find servers). The read starts a
 // short claude run, so only the button starts it. A new server saves with no tools: its
 // proposed read tools wait in the tools list until the user uses them (ToolProposalDraft). The
-// write tools of Ticket edits (Settings > Pull requests) belong to the old board too, so they go.
+// write tools of Ticket edits (Settings > Pull requests) belong to the old board too, so they go,
+// unless the ticket changes have a connection of their own.
 //
 // When the Daily update doesn't run (another copy of Bifrost holds it, or the app found no agent),
 // the line under the panel's row says why.
@@ -216,21 +217,23 @@ package struct DailyUpdateSection: View {
         } else {
             state.proposal = nil
         }
-        return setSource(DailySource(server: name))
+        let place = state.inventory?.server(named: name)?.place
+        return setSource(DailySource(server: name, place: place))
     }
 
     // A new board, with none of the old board's write tools. The row says so when there were any.
     private func setSource(_ source: DailySource) -> Task<Bool, Never>? {
-        let hadTools = !daily.ticketEdits.tools.isEmpty
-        let saving = commit(.source) { settings in
-            settings.source = source
-            settings.ticketEdits.tools = [:]
+        let edit = { (settings: inout DailySettings) in
+            settings.changeConnections { $0.source = source }
         }
-        guard let saving else { return nil }
+        var next = daily
+        edit(&next)
+        let hadTools = !daily.ticketEdits.tools.isEmpty && next.ticketEdits.tools.isEmpty
+        guard let saving = commit(.source, edit) else { return nil }
         let state = state
         return Task {
             let ok = await saving.value
-            if ok { state.sourceNote = hadTools ? DailyUpdateRows.editToolsGone : nil }
+            if ok { state.sourceNote = hadTools ? ConnectionsRows.toolsGone : nil }
             return ok
         }
     }

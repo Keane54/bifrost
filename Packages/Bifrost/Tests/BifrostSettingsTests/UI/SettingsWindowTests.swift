@@ -84,14 +84,14 @@ struct SettingsWindowTests {
         defer { s.close() }
         expectEqual(s.presented, 1)
         let table = s.window.sidebar.table
-        // Modules has no host here, so there are seven pages in two groups with one gap.
-        expectEqual(table.numberOfRows, 8)
+        // Modules has no host here, so there are eight pages in two groups with one gap.
+        expectEqual(table.numberOfRows, 9)
         expectEqual(table.selectedRow, 0)
         table.selectRowIndexes([1], byExtendingSelection: false)
         expectEqual(s.model.navigator.page, .appearance)
-        s.model.navigator.open(SettingsTarget(SettingsPage.dailyUpdate))
+        s.model.navigator.open(SettingsTarget(SettingsPage.connections))
         #expect(await waitUntil { table.selectedRow == table.numberOfRows - 1 })
-        expectEqual(s.model.navigator.page, .dailyUpdate)
+        expectEqual(s.model.navigator.page, .connections)
     }
 
     @Test func aSearchShowsResultsAndReturnOpensTheFirst() async throws {

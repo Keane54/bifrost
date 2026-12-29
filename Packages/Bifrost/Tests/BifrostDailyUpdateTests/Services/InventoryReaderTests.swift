@@ -20,6 +20,21 @@ struct InventoryReaderTests {
         expectEqual(home.printRuns, ["stream-json 1"])
     }
 
+    // Where the servers go is only asked for when it's needed. Without an answer the servers are
+    // there and have no place.
+    @Test func thePlacesComeFromTheListOfTheServers() async throws {
+        let home = try RunHome()
+        defer { home.finish() }
+        let reader = InventoryReader(claude: home.claude)
+        let without = try #require(await reader.read(in: home.folder.url, places: true))
+        expectEqual(without, inventory)
+        try home.write("fake-mcp-list.txt", listing)
+        let found = try #require(await reader.read(in: home.folder.url, places: true))
+        expectEqual(found, Inventory.adding(places: listing, to: inventory))
+        #expect(found.servers.allSatisfy { $0.place != nil })
+        expectEqual(home.calls.filter { $0 == "mcp list" }.count, 2)
+    }
+
     @Test func aProbeWithNoInitEventGivesNothing() async throws {
         let home = try RunHome()
         defer { home.finish() }

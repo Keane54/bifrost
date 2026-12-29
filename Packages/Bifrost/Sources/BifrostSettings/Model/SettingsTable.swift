@@ -8,13 +8,13 @@ import BifrostLayout
 // A page of Settings. The raw value is its ID, which the remembered page and the links use.
 package enum SettingsPage: String, Sendable, CaseIterable {
     case general, appearance, alerts, keyboard
-    case sessions, pullRequests = "pull-requests", dailyUpdate = "daily-update"
+    case sessions, pullRequests = "pull-requests", dailyUpdate = "daily-update", connections
     case modules
 
     // The pages as the sidebar has them: Bifrost itself, what you do with it, then what you added.
     package static let groups: [[SettingsPage]] = [
         [.general, .appearance, .alerts, .keyboard],
-        [.sessions, .pullRequests, .dailyUpdate],
+        [.sessions, .pullRequests, .dailyUpdate, .connections],
         [.modules],
     ]
 
@@ -27,6 +27,7 @@ package enum SettingsPage: String, Sendable, CaseIterable {
         case .sessions: "Sessions"
         case .pullRequests: "Pull requests"
         case .dailyUpdate: "Daily update"
+        case .connections: "Connections"
         case .modules: "Modules"
         }
     }
@@ -41,6 +42,7 @@ package enum SettingsPage: String, Sendable, CaseIterable {
         case .sessions: "terminal"
         case .pullRequests: "arrow.triangle.branch"
         case .dailyUpdate: "calendar"
+        case .connections: "cable.connector"
         case .modules: "puzzlepiece.extension"
         }
     }
@@ -55,6 +57,7 @@ package enum SettingsPage: String, Sendable, CaseIterable {
         case .sessions: "agents chats"
         case .pullRequests: "reviews github pr prs code review"
         case .dailyUpdate: "standup stand-up report summary status"
+        case .connections: "mcp servers connect agents jobs access"
         case .modules: "plugins extensions add-ons addons"
         }
     }
@@ -65,6 +68,7 @@ package enum SettingsRow: Hashable, Sendable {
     case general(GeneralRow)
     case reviews(ReviewsSettingsRow)
     case dailyUpdate(DailyUpdateRow)
+    case connections(ConnectionsRow)
     case modules(ModulesRow)
     case updates(UpdatesRow)
     // The parts that are more than one row each: the list of slash commands, the key editor, the
@@ -78,6 +82,7 @@ package enum SettingsRow: Hashable, Sendable {
         + [.slash, .keys]
         + ReviewsSettingsRow.allCases.map(SettingsRow.reviews) + [.explain]
         + DailyUpdateRow.allCases.map(SettingsRow.dailyUpdate)
+        + ConnectionsRow.allCases.map(SettingsRow.connections)
         + [.live, .skills]
         + ModulesRow.allCases.map(SettingsRow.modules)
         + UpdatesRow.allCases.map(SettingsRow.updates)
@@ -87,6 +92,7 @@ package enum SettingsRow: Hashable, Sendable {
         case .general(let row): row.rawValue
         case .reviews(let row): row.rawValue
         case .dailyUpdate(let row): row.rawValue
+        case .connections(let row): row.rawValue
         case .modules(let row): row.rawValue
         case .updates(let row): row.rawValue
         case .slash: "Slash commands"
@@ -105,6 +111,7 @@ package enum SettingsRow: Hashable, Sendable {
         case .general(let row): [.general(row)]
         case .reviews(let row): [row.row]
         case .dailyUpdate(let row): [SettingsRowID(.dailyUpdate, row.rawValue)]
+        case .connections(let row): [row.row]
         case .modules(.developerMode): [.modules(.developerMode), ModulesSection.loadedCapRow]
         case .modules(let row): [.modules(row)]
         case .updates(let row): [SettingsRowID(.updates, row.rawValue)]
@@ -201,6 +208,8 @@ package enum SettingsTable {
                 SettingsGroup("What goes in it", daily(content)),
                 SettingsGroup(DailyUpdateRow.areas.rawValue, daily([.areas])),
             ]
+        case .connections:
+            [SettingsGroup(ConnectionsRow.allCases.map(SettingsRow.connections))]
         case .modules:
             [
                 SettingsGroup("Installed", [.modules(.installed), .modules(.jobsInAll)]),
@@ -308,9 +317,15 @@ extension SettingsRow {
                 [.watchGitHub]
             }
         case .explain: [.watchGitHub]
-        case .dailyUpdate(.tools), .dailyUpdate(.you), .dailyUpdate(.doneStates): [.ticketSource]
+        case .dailyUpdate(.tools), .dailyUpdate(.you), .dailyUpdate(.doneStates),
+            .connections(.dailyUpdate):
+            [.ticketSource]
+        case .connections(.ticketPreparation), .connections(.ticketChanges):
+            [.watchGitHub, .ticketSource]
         case .general(.snap): [.panels]
-        case .general, .dailyUpdate, .modules, .updates, .slash, .keys, .live, .skills: []
+        case .general, .dailyUpdate, .connections, .modules, .updates, .slash, .keys, .live,
+            .skills:
+            []
         }
     }
 

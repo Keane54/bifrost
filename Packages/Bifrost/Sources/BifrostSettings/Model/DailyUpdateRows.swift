@@ -103,9 +103,6 @@ package enum DailyUpdateRows {
     package static let keepButton = "Keep"
     package static let discardButton = "Discard"
     package static let notSaved = "Not saved yet."
-    package static let editToolsGone =
-        "The tools for ticket edits belonged to the old source, so pick them again in Settings > "
-        + "Pull requests."
     package static let sourceHint = "An MCP server from your Claude Code setup."
     package static let noSource = "No ticket source"
     package static let findServersButton = "Find servers"
@@ -162,6 +159,8 @@ package enum DailyUpdateRows {
     package static let restReason = "Only one work area can take all other work."
     package static let youReason =
         "Your name, email or ID can have up to \(DailySettings.maxYou) characters."
+    package static let connectionsReason =
+        "\(ConnectionJob.dailyUpdate.most) connections at most."
     package static let toolsReason = "Choose up to 500 tools, all from the ticket source."
     package static let settingsReason = "Bifrost couldn't save these settings."
 
@@ -181,7 +180,7 @@ package enum DailyUpdateRows {
 
     // The text of a server that the user cannot choose.
     package static func notConnected(_ server: MCPServer) -> String {
-        "\(server.name) \(statusWords(server.status)). Connect it in Claude Code with /mcp first."
+        "\(server.name) \(statusWords(server.status)). Connect in Claude Code with /mcp first."
     }
 
     // MARK: - The check
@@ -224,6 +223,9 @@ package enum DailyUpdateRows {
         }
         if settings.areas.filter(\.takesRest).count > 1 { return restReason }
         if settings.source.tools.count > DailySettings.maxTools { return toolsReason }
+        if settings.jobConnections.contains(where: { $0.value.count > $0.key.most }) {
+            return connectionsReason
+        }
         return settings.isValid ? nil : settingsReason
     }
 

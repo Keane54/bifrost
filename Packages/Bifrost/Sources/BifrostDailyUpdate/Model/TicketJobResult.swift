@@ -32,8 +32,8 @@ package enum BoardWrite: Sendable, Equatable {
 package enum TicketJobFailure: Error, Sendable, Equatable {
     // The daily update has no ticket source.
     case noBoard
-    // The board's MCP server isn't connected. The value is its status, for example "not found".
-    case sourceUnavailable(String)
+    // The job's connection isn't there, isn't connected or isn't the one that was chosen.
+    case sourceUnavailable(ConnectionProblem)
     // The board has no read tool, or the field has no write tool that the board still has.
     case noTool
     // This Claude Code is older than ClaudeVersionCheck.mentionsMinimum, or its version couldn't
@@ -51,8 +51,10 @@ package enum TicketJobFailure: Error, Sendable, Equatable {
     package var message: String {
         switch self {
         case .noBoard: "There's no ticket source in Settings > Daily update."
-        case .sourceUnavailable(let status):
-            "Bifrost couldn't reach the board (\(status)), check its connection."
+        case .sourceUnavailable(let problem):
+            problem.text
+                ?? "Bifrost couldn't reach \(problem.name) (\(problem.status)), check the "
+                + "connection."
         case .noTool:
             "The board has no tool to read or update that field, check its tools in Settings > "
                 + "Pull requests > Ticket edits."

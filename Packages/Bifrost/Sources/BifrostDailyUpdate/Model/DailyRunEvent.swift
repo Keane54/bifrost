@@ -151,8 +151,9 @@ extension RunFailure {
 
     // The words of the failure with no detail in them.
     fileprivate var reason: String? {
-        if case .sourceUnavailable(let server, _) = self {
-            return FailureCode.sourceUnavailable.text(server: server)
+        if case .sourceUnavailable(let server, let status) = self {
+            let problem = server.map { ConnectionProblem($0, status ?? "") }
+            return problem?.text ?? FailureCode.sourceUnavailable.text(server: server)
         }
         return code?.text()
     }
@@ -176,6 +177,7 @@ extension MergedPRsError {
 // they lack.
 package struct DailyNotice: Sendable, Equatable, Codable {
     package enum Kind: String, Sendable, Codable {
+        // detail is the connection that it was for, and status what was wrong with it.
         case boardMissing = "board-missing"
         // detail is owner/name when it's only that one.
         case pullRequestsMissing = "pull-requests-missing"
@@ -190,20 +192,29 @@ package struct DailyNotice: Sendable, Equatable, Codable {
 
     package var kind: Kind
     package var detail: String?
+    package var status: String?
 
-    package init(_ kind: Kind, detail: String? = nil) {
+    package init(_ kind: Kind, detail: String? = nil, status: String? = nil) {
         self.kind = kind
         self.detail = detail
+        self.status = status
     }
 
     package var text: String {
         switch kind {
-        case .boardMissing: "Your board didn't answer, so the draft is written without it."
+        case .boardMissing: "\(boardProblem) Draft written without board data."
         case .pullRequestsMissing:
             detail.map { "GitHub didn't show \($0), so its reviews and merges are left out." }
                 ?? "GitHub didn't answer, so the draft doesn't say what's reviewed or merged."
         case .repoMissing: "Bifrost couldn't read \(detail ?? "a repository"), so it's left out."
         case .listCut: "There were too many pull requests, so the oldest are left out."
         }
+    }
+
+    private var boardProblem: String {
+        guard let detail else { return "No answer from the board." }
+        if let text = ConnectionProblem(detail, status ?? "").text { return text }
+        let words = status == "needs-auth" ? "needs sign-in" : status
+        return "No answer from \(detail)\(words.map { " (\($0))" } ?? "")."
     }
 }

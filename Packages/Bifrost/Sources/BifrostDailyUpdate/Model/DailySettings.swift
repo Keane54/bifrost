@@ -84,10 +84,13 @@ package struct DailySource: Sendable, Equatable, Codable {
     package var server: String?
     // The full tool names: mcp__<prefix>__<tool>.
     package var tools: [String]
+    // Where the server went when the user chose it, or nil for one from before (JobConnection).
+    package var place: String?
 
-    package init(server: String? = nil, tools: [String] = []) {
+    package init(server: String? = nil, tools: [String] = [], place: String? = nil) {
         self.server = server
         self.tools = tools
+        self.place = place
     }
 
     // The prefix of the tool names of a server, as Claude Code names the tools: each UTF-16 unit
@@ -115,20 +118,22 @@ package struct DailySource: Sendable, Equatable, Codable {
     }
 
     private enum Key: String, CodingKey {
-        case server, tools
+        case server, tools, place
     }
 
     package init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: Key.self)
         server = try container.decodeIfPresent(String.self, forKey: .server)
         tools = try container.decode([String].self, forKey: .tools)
+        place = try container.decodeIfPresent(String.self, forKey: .place)
     }
 
-    // The file has "server": null for no server.
+    // The file has "server": null for no server, and a place only when there is one.
     package func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: Key.self)
         try container.encode(server, forKey: .server)
         try container.encode(tools, forKey: .tools)
+        try container.encodeIfPresent(place, forKey: .place)
     }
 }
 
@@ -173,6 +178,8 @@ package struct DailySettings: Sendable, Equatable, Codable {
     package var areas: [WorkArea]
     // The fields that a ticket proposal may edit on the board, and their write tools.
     package var ticketEdits: TicketEdits
+    // The connections chosen for a job. A job that isn't in it has the ticket source.
+    package var jobConnections: [ConnectionJob: [JobConnection]] = [:]
     // The repositories to read. With none, a run is the one from before: merged PRs and the board.
     package var repos: [DailyRepo] = []
     // Other addresses that the user commits with, on top of each repository's own.
@@ -246,7 +253,7 @@ package struct DailySettings: Sendable, Equatable, Codable {
 extension DailySettings {
     private enum Key: String, CodingKey {
         case source, you, mergedPrs, draftTime, deadline, days, model, format, areas, ticketEdits
-        case repos, emails, doneStates, style, moreExamples
+        case repos, emails, doneStates, style, moreExamples, jobConnections
     }
 
     // The settings of a stored value. A value that is not an object gives nil. In an object, a bad
@@ -272,6 +279,8 @@ extension DailySettings {
         }
         if let format = object["format"]?.object { readFormat(format) }
         if let list = object["areas"]?.array { readAreas(list) }
+        if let chosen = object["jobConnections"] { readConnections(chosen) }
+        // After the connections, as the tools belong to the one for the changes.
         if let edits = object["ticketEdits"]?.object { readTicketEdits(edits) }
         for case let item? in (object["repos"]?.array ?? []).map(\.object) {
             guard let path = item["path"]?.string, Self.isRepoPath(path),
@@ -309,7 +318,7 @@ extension DailySettings {
 
     private static let knownKeys = [
         "source", "you", "mergedPrs", "draftTime", "deadline", "days", "model", "format", "areas",
-        "ticketEdits", "repos", "emails", "doneStates", "style", "moreExamples",
+        "ticketEdits", "repos", "emails", "doneStates", "style", "moreExamples", "jobConnections",
     ]
 
     private mutating func readSource(_ object: [String: JSONValue]) {
@@ -317,6 +326,7 @@ extension DailySettings {
             server.count <= Self.maxServer
         else { return }
         source.server = server
+        source.place = JobConnection.place(object["place"])
         // One bad tool drops the whole list: the run never gets a tool that was not checked.
         let prefix = DailySource.toolPrefix(of: server)
         if let list = object["tools"]?.array, list.count <= Self.maxTools {
@@ -328,6 +338,18 @@ extension DailySettings {
         }
     }
 
+    // A choice that can't be read stops its job, so what's in the file is never less than what a
+    // job goes by. When not even the names of the jobs can be read, that's all of them.
+    private mutating func readConnections(_ value: JSONValue) {
+        guard let map = value.object else {
+            for job in ConnectionJob.allCases { jobConnections[job] = [.unreadable] }
+            return
+        }
+        for job in ConnectionJob.allCases {
+            jobConnections[job] = map[job.rawValue].map { JobConnection.list($0, for: job) }
+        }
+    }
+
     // A bad list of fields keeps the default fields. The tools need the board, and one tool that
     // isn't a tool name of the board, or a key that isn't a field, drops them all, as a bad tool
     // drops the source's list: a ticket job never gets a tool that wasn't checked.
@@ -336,7 +358,7 @@ extension DailySettings {
             let fields = list.compactMap { $0.string.flatMap(BoardField.init(rawValue:)) }
             if fields.count == list.count { ticketEdits.fields = Set(fields) }
         }
-        guard let server = source.server, let map = object["tools"]?.object else { return }
+        guard let server = changesServer, let map = object["tools"]?.object else { return }
         let prefix = DailySource.toolPrefix(of: server)
         var tools: [BoardField: String] = [:]
         for (name, value) in map {
@@ -428,9 +450,17 @@ extension DailySettings {
             guard (1...Self.maxServer).contains(server.count),
                 source.tools.count <= Self.maxTools,
                 source.tools.allSatisfy({ Self.isToolName($0, prefix: prefix) }),
-                ticketEdits.tools.values.allSatisfy({ Self.isToolName($0, prefix: prefix) })
+                source.place.map(JobConnection.isPlace) != false
             else { return false }
         } else if !source.tools.isEmpty || !ticketEdits.tools.isEmpty {
+            return false
+        }
+        if let prefix = changesServer.map(DailySource.toolPrefix),
+            !ticketEdits.tools.values.allSatisfy({ Self.isToolName($0, prefix: prefix) })
+        {
+            return false
+        }
+        guard jobConnections.allSatisfy({ JobConnection.isValid($0.value, for: $0.key) }) else {
             return false
         }
         return areas.allSatisfy {
@@ -465,6 +495,11 @@ extension DailySettings {
         // A block keeps the form it had until the user changes the ticket edits, so a save of an
         // untouched block writes no new field.
         if ticketEdits != .defaults { try container.encode(ticketEdits, forKey: .ticketEdits) }
+        if !jobConnections.isEmpty {
+            let chosen = jobConnections.map { ($0.key.rawValue, $0.value) }
+            try container.encode(
+                Dictionary(uniqueKeysWithValues: chosen), forKey: .jobConnections)
+        }
         if !repos.isEmpty { try container.encode(repos, forKey: .repos) }
         if !emails.isEmpty { try container.encode(emails, forKey: .emails) }
         if !doneStates.isEmpty { try container.encode(doneStates, forKey: .doneStates) }

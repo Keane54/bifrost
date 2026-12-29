@@ -671,7 +671,11 @@ package final class DailyUpdateService {
                 return .skipped
             }
             var next = state
-            next.failRun(at: now(), code, detail: error.detail)
+            var other: String?
+            if case .sourceUnavailable(let server, _) = error, server != config.source.server {
+                other = server
+            }
+            next.failRun(at: now(), code, detail: error.detail, server: other)
             if case .notSealed(let version) = error { next.refusedAgent = version }
             update(next)
             return .failed
@@ -764,7 +768,8 @@ package final class DailyUpdateService {
         let run = state.lastRun
         var failure: DailyFailure?
         if let run, !run.ok, let code = run.failure {
-            failure = DailyFailure(code: code, detail: run.detail, server: config.source.server)
+            failure = DailyFailure(
+                code: code, detail: run.detail, server: run.server ?? config.source.server)
         }
         let status: DailyStatus
         if isRunning {

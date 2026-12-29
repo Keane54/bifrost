@@ -1204,6 +1204,11 @@ home, not a test home.
   draft should show bold in bold. Copy a draft, paste it into Slack, post it yourself, and click
   Mark as sent: the tab should say "Sent at" with the time, its marker should go, and the side bar
   dot should go once every area is sent.
+- [ ] In Settings > Connections, click Find servers and choose a claude.ai connector for the Daily
+  update beside your board, then refresh the update: the draft should come with no notice. Rename
+  that connector and refresh again: the panel should say "No answer from" with its name and "Draft
+  written without board data.", and after Find servers the row should say "not found" and which one
+  has the same address.
 - [ ] Change a draft in the panel, then Copy it and paste it into Slack: bold should come out bold
   and nothing else should change. Click Refresh: your draft should stay, with "There's a new
   draft." and Use new draft and Keep mine. Click Redo draft: the confirm dialog should ask first,

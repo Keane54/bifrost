@@ -33,8 +33,12 @@ package struct BoardInput: Sendable, Equatable, Encodable {
     // that weren't finished.
     package var tickets: [String]
     package var source: DailySource
+    // The other connections of the run, as in RunInput.
+    package var background: [DailySource] = []
 
-    private enum Key: String, CodingKey { case version, you, since, tickets, source }
+    private enum Key: String, CodingKey {
+        case version, you, since, tickets, source, background
+    }
 
     package func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: Key.self)
@@ -43,6 +47,7 @@ package struct BoardInput: Sendable, Equatable, Encodable {
         try container.encode(InputTime.text(since), forKey: .since)
         try container.encode(tickets, forKey: .tickets)
         try container.encode(source, forKey: .source)
+        if !background.isEmpty { try container.encode(background, forKey: .background) }
     }
 }
 

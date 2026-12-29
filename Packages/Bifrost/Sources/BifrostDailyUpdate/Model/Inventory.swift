@@ -1,4 +1,5 @@
 import BifrostFoundation
+import CryptoKit
 import Foundation
 
 // The MCP servers of the Claude Code of the user, from the first event of a probe run
@@ -14,6 +15,9 @@ package struct MCPServer: Sendable, Equatable {
     package var prefix: String
     // The full names of the tools: <prefix><tool>.
     package var tools: [String]
+    // A fingerprint of its address or its command (Inventory.adding(places:to:)), or nil when that
+    // wasn't read.
+    package var place: String?
 
     package init(name: String, status: String, tools: [String] = []) {
         self.name = name
@@ -68,6 +72,28 @@ package enum Inventory {
             }
         }
         return MCPInventory(servers: servers, tools: tools)
+    }
+
+    // The inventory with the place of each server, out of what "claude mcp list" prints. That's a
+    // line for each server with its name, its address or its command, and its status:
+    //   board: https://board.example.com/mcp (HTTP) - ✔ Connected
+    // It shows no header and no environment variable, but an argument of a command can hold a key,
+    // so only a digest of the address or the command leaves this function. A server with no such
+    // line, or with two, gets no place.
+    package static func adding(places text: String, to inventory: MCPInventory) -> MCPInventory {
+        let lines = text.split(whereSeparator: \.isNewline)
+        var inventory = inventory
+        for index in inventory.servers.indices {
+            let start = "\(inventory.servers[index].name): "
+            let own = lines.filter { $0.hasPrefix(start) }
+            guard own.count == 1, let line = own.first?.dropFirst(start.count),
+                let status = line.firstRange(of: #/ - [^\sA-Za-z0-9] /#),
+                status.lowerBound > line.startIndex
+            else { continue }
+            let digest = SHA256.hash(data: Data(line[..<status.lowerBound].utf8))
+            inventory.servers[index].place = digest.map { String(format: "%02x", $0) }.joined()
+        }
+        return inventory
     }
 
     // mcp__<name>__, with each character of the name that is not an ASCII letter, a digit, _ or -

@@ -137,7 +137,7 @@ extension SettingsRow {
             .reviews(.removeClones), .dailyUpdate(.areas), .dailyUpdate(.examples),
             .dailyUpdate(.format), .dailyUpdate(.tools):
             true
-        case .general, .reviews, .dailyUpdate, .modules, .updates: false
+        case .general, .reviews, .dailyUpdate, .connections, .modules, .updates: false
         }
     }
 }

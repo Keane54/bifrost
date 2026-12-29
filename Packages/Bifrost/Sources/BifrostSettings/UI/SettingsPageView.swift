@@ -144,6 +144,7 @@ struct SettingsRowView: View {
         case .modules(let module): ModulesSection(model: model).rowView(module).arrival(row)
         case .dailyUpdate:
             DailyUpdateSection(model: model).environment(\.settingsPage, dailyPage)
+        case .connections(let connection): ConnectionsSection(model: model).rowView(connection)
         case .slash: SlashSection(model: model).arrival(row)
         case .keys: KeyTableView(model: model).arrival(row)
         case .live: LiveSection(model: model).arrival(row)

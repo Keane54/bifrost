@@ -98,11 +98,12 @@ struct TicketJobRunnerTests {
         var settings = ticketSettings()
         settings.source = DailySource(server: "claude.ai Claude Docs", tools: docsTools)
         settings.ticketEdits.tools = [.criteria: "mcp__claude_ai_Claude_Docs__create"]
-        await #expect(throws: TicketJobFailure.sourceUnavailable("needs-auth")) {
+        let problem = ConnectionProblem("claude.ai Claude Docs", "needs-auth")
+        await #expect(throws: TicketJobFailure.sourceUnavailable(problem)) {
             try await runner.prepare(
                 { settings }, key: "PTF-0808", field: .criteria, change: change)
         }
-        await #expect(throws: TicketJobFailure.sourceUnavailable("needs-auth")) {
+        await #expect(throws: TicketJobFailure.sourceUnavailable(problem)) {
             try await runner.apply(
                 { settings }, key: "PTF-0808", field: .criteria, expected: current, new: new)
         }
@@ -121,6 +122,34 @@ struct TicketJobRunnerTests {
                 ticketSettings, key: "PTF-0808", field: .title, expected: current, new: new)
         }
         expectEqual(home.calls.filter { $0 == probe }.count, 2)
+    }
+
+    // The board has another address than when it was chosen, or nobody can say where it goes. The
+    // job then doesn't start, and it doesn't take another server for it.
+    @Test func aBoardThatWentElsewhereFailsBeforeTheRun() async throws {
+        let home = try RunHome()
+        defer { home.finish() }
+        try home.write("fake-daily-result.json", ticketOutput(prepared))
+        let runner = home.ticketRunner()
+        var settings = ticketSettings()
+        settings.source.place = try listedPlace("board")
+        let moved = listing.replacing("board.example.com", with: "other.example.com")
+        for (text, status) in [
+            ("", ConnectionProblem.unchecked), (moved, ConnectionProblem.changed),
+        ] {
+            try home.write("fake-mcp-list.txt", text)
+            let problem = ConnectionProblem("board", status)
+            await #expect(throws: TicketJobFailure.sourceUnavailable(problem)) {
+                try await runner.prepare(
+                    { settings }, key: "PTF-0808", field: .criteria, change: change)
+            }
+        }
+        #expect(home.runCalls.isEmpty)
+        try home.write("fake-mcp-list.txt", listing)
+        _ = try await runner.prepare(
+            { settings }, key: "PTF-0808", field: .criteria, change: change)
+        let run = try #require(home.runCalls.first)
+        #expect(run.contains(#""deniedMcpServers":[{"serverName":"plugin:slack:slack"}"#))
     }
 
     @Test func eachJobRunsInAPrivateFolderOfItsOwn() async throws {

@@ -38,12 +38,14 @@ package struct RunInput: Sendable, Equatable, Encodable {
     package var prs: [MergedPR]
     // The server of the board ("server": null with no board) and the tools that the run may call.
     package var source: DailySource
+    // The other connections of the run, for what a ticket is about. The file has no field for none.
+    package var background: [DailySource]
 
     // The input of a run at now: each area that is on, with its period (DailySchedule.since),
     // the format, the PRs, and the source with the tools that the run may call now.
     package init(
         settings: DailySettings, state: DailyState, now: Date, calendar: Calendar,
-        prs: [MergedPR], tools: [String]
+        prs: [MergedPR], tools: [String], background: [DailySource] = []
     ) {
         self.now = now
         timeZone = calendar.timeZone.identifier
@@ -59,6 +61,7 @@ package struct RunInput: Sendable, Equatable, Encodable {
         format = settings.format
         self.prs = prs
         source = DailySource(server: settings.source.server, tools: tools)
+        self.background = background
     }
 
     // The earliest start of the areas: the PRs merged after it go into the input. With no area,
@@ -76,7 +79,7 @@ package struct RunInput: Sendable, Equatable, Encodable {
     }
 
     private enum Key: String, CodingKey {
-        case version, now, timeZone, you, areas, format, prs, source
+        case version, now, timeZone, you, areas, format, prs, source, background
     }
 
     package func encode(to encoder: any Encoder) throws {
@@ -89,5 +92,6 @@ package struct RunInput: Sendable, Equatable, Encodable {
         try container.encode(format, forKey: .format)
         try container.encode(prs, forKey: .prs)
         try container.encode(source, forKey: .source)
+        if !background.isEmpty { try container.encode(background, forKey: .background) }
     }
 }

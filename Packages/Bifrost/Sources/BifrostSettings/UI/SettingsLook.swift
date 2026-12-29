@@ -218,13 +218,20 @@ struct SettingsMenu<Value: Hashable>: View {
         } label: {
             MenuFace(style: style, text: shown)
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        // The edge under the pointer reaches past the row, so the text lines up with the others.
-        .padding(.horizontal, style.points(-6))
-        .accessibilityLabel(label)
-        .accessibilityValue(shown)
+        .settingsMenuLook(style, label: label, value: shown)
+    }
+}
+
+extension View {
+    // A menu with MenuFace on it. The edge under the pointer reaches past the row, so the text
+    // lines up with the other rows.
+    func settingsMenuLook(_ style: PanelStyle, label: String, value: String) -> some View {
+        menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .padding(.horizontal, style.points(-6))
+            .accessibilityLabel(label)
+            .accessibilityValue(value)
     }
 }
 

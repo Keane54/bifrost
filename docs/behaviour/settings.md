@@ -63,8 +63,8 @@ what's round the pages: the strip with the title, the search field and the rows 
 
 ## Where each row lives
 
-There are eight sections, by what you'd come for: Bifrost itself, then what you do with it, then
-what you've added.
+There are nine sections, by what you'd come for: Bifrost itself, then what you do with it, then what
+you've added.
 
 | Section | What's in it |
 | --- | --- |
@@ -75,6 +75,7 @@ what you've added.
 | Sessions | Live details, the poll interval, account usage, the slash commands and the skills |
 | Pull requests | Watch GitHub, what Bifrost does by itself, its commits, the review requests, Huginn, and the copies on this Mac |
 | Daily update | When it comes, how it's written, what goes in it and the work areas |
+| Connections | The MCP servers that each job of Bifrost gets |
 | Modules | The installed modules and their daily cap, Slack and Developer mode |
 
 `SettingsTable` is the only place that says this. The sidebar, the search and the links all read
@@ -89,12 +90,13 @@ and the Settings gear of the side bar has its square ("The warning dot" in `live
 "Automatic work" starts with one sentence that adds up its four settings, such as "On your own pull
 requests, Bifrost fixes failed checks without asking." (`AutomaticWork`).
 
-This page covers the rows of Bifrost itself, the slash commands and Modules in full. The others
-have their own pages: the keys in `docs/behaviour/keys.md` ("Changing a key"), the pull requests in
+This page covers the rows of Bifrost itself, the slash commands and Modules in full. The others have
+their own pages: the keys in `docs/behaviour/keys.md` ("Changing a key"), the pull requests in
 `docs/behaviour/reviews.md` ("Settings > Pull requests"), the Daily update in
-`docs/behaviour/daily-update.md` ("Settings > Daily update"), Live details and the skills in
-`docs/behaviour/live.md` ("Live details in Settings") and `docs/behaviour/skills.md` ("Skills in
-Settings"), and the updates in `docs/behaviour/updates.md` ("Updates in Settings").
+`docs/behaviour/daily-update.md` ("Settings > Daily update") with the connections ("Connections"
+there), Live details and the skills in `docs/behaviour/live.md` ("Live details in Settings") and
+`docs/behaviour/skills.md` ("Skills in Settings"), and the updates in `docs/behaviour/updates.md`
+("Updates in Settings").
 
 ### The rows of Bifrost itself
 

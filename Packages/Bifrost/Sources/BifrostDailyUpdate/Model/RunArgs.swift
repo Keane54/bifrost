@@ -36,29 +36,66 @@ package enum RunArgs {
         case board = "bifrost-board"
     }
 
-    // The tools that the run may call: the chosen tools that the source has now, with no tool
-    // that has a write word, also when the user chose it (ToolProposal.mayCall).
-    package static func allowed(_ settings: DailySettings, inventory: MCPInventory) -> [String] {
-        guard let source = chosenServer(settings, inventory) else { return [] }
-        return settings.source.tools.filter {
-            source.tools.contains($0) && ToolProposal.mayCall($0, prefix: source.prefix)
+    // The connections of a job with the tools that it may call. On the ticket source those are the
+    // tools that the user ticked, and on any other one the tools whose names only read, as nobody
+    // ticks them. A tool with a write word is never one of them, also when the user ticked it
+    // (ToolProposal.mayCall).
+    package static func sources(
+        _ settings: DailySettings, _ job: ConnectionJob, inventory: MCPInventory
+    ) -> [DailySource] {
+        settings.connections(for: job).compactMap { connection in
+            guard let server = inventory.server(named: connection.name) else { return nil }
+            let tools =
+                server.name == settings.source.server
+                ? settings.source.tools.filter {
+                    server.tools.contains($0) && ToolProposal.mayCall($0, prefix: server.prefix)
+                } : ToolProposal.proposed(server)
+            return DailySource(server: server.name, tools: tools)
         }
+    }
+
+    // The tools that the job may call to read.
+    package static func allowed(
+        _ settings: DailySettings, _ job: ConnectionJob = .dailyUpdate, inventory: MCPInventory
+    ) -> [String] {
+        sources(settings, job, inventory: inventory).flatMap(\.tools)
     }
 
     // The deny list: each MCP tool of the probe by its full name, except the allowed tools. This
     // covers each other server, a tool that fits no server and a connector of claude.ai, with no
-    // trust in the name rule of a server. Then the rule of each server that is not the source
+    // trust in the name rule of a server. Then the rule of each server that the job doesn't have
     // (its prefix with no "__" at the end), for a tool that comes after the probe.
     package static func denied(
-        _ settings: DailySettings, inventory: MCPInventory, allowed: [String]
+        _ settings: DailySettings, _ job: ConnectionJob = .dailyUpdate, inventory: MCPInventory,
+        allowed: [String]
     ) -> [String] {
-        let source = chosenServer(settings, inventory)
         var deny = inventory.tools.filter { !allowed.contains($0) }
-        for server in inventory.servers where server.name != source?.name {
+        for server in others(settings, job, inventory) {
             let rule = rule(server)
             if !deny.contains(rule) { deny.append(rule) }
         }
         return deny
+    }
+
+    // The --settings of a job: no hooks, then the caller's own fields. Once the user chose the
+    // connections, Claude Code doesn't even start the other servers. Their names are enough for
+    // that, so Bifrost hands over no address and no key, and it works for a connector of claude.ai
+    // as well, which --strict-mcp-config can't load.
+    static func runSettings(
+        _ settings: DailySettings, _ job: ConnectionJob, inventory: MCPInventory,
+        fields: String = ""
+    ) -> String {
+        let isChosen = settings.isChosen(for: job)
+        let names = isChosen ? others(settings, job, inventory).map(\.name) : []
+        let block = names.isEmpty ? "" : #","deniedMcpServers":\#(serverNames(names))"#
+        return #"{"disableAllHooks":true\#(fields)\#(block)}"#
+    }
+
+    private static func serverNames(_ names: [String]) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        let data = try? encoder.encode(names.map { ["serverName": $0] })
+        return String(decoding: data ?? Data("[]".utf8), as: UTF8.self)
     }
 
     // The run of the drafts. input is the input file in folder. folder and skills are real paths
@@ -71,6 +108,7 @@ package enum RunArgs {
     ) -> [String] {
         let allowed = allowed(settings, inventory: inventory)
         let deny = denied(settings, inventory: inventory, allowed: allowed)
+        let own = runSettings(settings, .dailyUpdate, inventory: inventory)
         var args = [
             "-p", "--output-format", "json", noSession, "--tools", "Read,Skill",
             "--permission-mode", "dontAsk", "--plugin-dir", path(skills), "--add-dir", path(folder),
@@ -79,18 +117,18 @@ package enum RunArgs {
         args += allowed
         args += ["Skill", "Read(/\(path(folder))/**)", "Read(/\(path(skills))/**)"]
         if !deny.isEmpty { args += ["--disallowedTools"] + deny }
-        args += ["--settings", #"{"disableAllHooks":true}"#]
+        args += ["--settings", own]
         if settings.model != .standard { args += ["--model", settings.model.rawValue] }
         args.append(prompt(input: input, step))
         return args
     }
 
-    // The source of the settings in the inventory, or nil: no source, a source that the
-    // inventory does not have.
-    private static func chosenServer(_ settings: DailySettings, _ inventory: MCPInventory)
-        -> MCPServer?
-    {
-        inventory.server(named: settings.source.server)
+    // The servers of the inventory that the job doesn't have.
+    private static func others(
+        _ settings: DailySettings, _ job: ConnectionJob, _ inventory: MCPInventory
+    ) -> [MCPServer] {
+        let names = settings.connections(for: job).map(\.name)
+        return inventory.servers.filter { !names.contains($0.name) }
     }
 
     // The rule of a whole server: mcp__<name>.

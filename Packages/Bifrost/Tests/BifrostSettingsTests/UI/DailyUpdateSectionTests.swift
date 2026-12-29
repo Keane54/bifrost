@@ -375,7 +375,7 @@ struct DailyUpdateSectionTests {
             $0.dailyUpdate?.ticketEdits.tools = [.title: "mcp__board__update_item"]
         }
         await expectEqual(section.choose(server: "other")?.value, true)
-        expectEqual(p.model.dailyUpdate.sourceNote, DailyUpdateRows.editToolsGone)
+        expectEqual(p.model.dailyUpdate.sourceNote, ConnectionsRows.toolsGone)
         expectEqual(p.store.settings.dailyUpdate?.ticketEdits.tools, [:])
         // A new write tool makes that old news, and so does a close.
         let pick = ReviewsSection(model: p.model).choose(tool: "mcp__other__edit", for: .title)

@@ -248,7 +248,9 @@ struct DailyRunnerTests {
         settings.source = DailySource(server: "claude.ai Claude Docs", tools: docsTools)
         let result = try await home.runner().run(settings, state: .empty, now: now)
         expectEqual(result.areas.map(\.id), ["area-1"])
-        expectEqual(result.notices, [DailyNotice(.boardMissing)])
+        expectEqual(
+            result.notices,
+            [DailyNotice(.boardMissing, detail: "claude.ai Claude Docs", status: "needs-auth")])
         expectEqual(
             home.events,
             [

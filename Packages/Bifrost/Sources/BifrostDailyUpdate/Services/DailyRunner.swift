@@ -155,24 +155,28 @@ package final class DailyRunner {
         try stopIfCancelled()
         let found = try await mergedPRs(settings, state: state, now: now)
         let prs = found ?? []
-        let inventory = await InventoryReader(claude: claude).read(in: folder)
+        let inventory = await InventoryReader(claude: claude).read(
+            in: folder, places: server != nil && settings.isChosen(for: .dailyUpdate))
         try stopIfCancelled()
         guard let inventory else { throw .claudeFailed(Self.noServers) }
         var settings = settings
         var notices = found == nil ? [DailyNotice(.pullRequestsMissing)] : []
-        if let status = Inventory.problem(of: server, in: inventory) {
-            guard !prs.isEmpty else {
-                throw .sourceUnavailable(server: server, status: status)
-            }
-            report(.boardMissing(.sourceUnavailable(server: server, status: status)))
-            notices.append(DailyNotice(.boardMissing))
-            settings.source = DailySource()
+        let connections = settings.connections(for: .dailyUpdate)
+        if let problem = Inventory.problem(of: connections, in: inventory) {
+            let failure = RunFailure.sourceUnavailable(
+                server: problem.name, status: problem.status)
+            if prs.isEmpty { throw failure }
+            report(.boardMissing(failure))
+            notices.append(failure.boardNotice)
+            // Without a server the run has no connection at all, and not the rest of them.
+            settings.source = DailySource(place: settings.source.place)
         } else if server != nil {
             report(.boardRead)
         }
+        let sources = RunArgs.sources(settings, .dailyUpdate, inventory: inventory)
         let input = RunInput(
             settings: settings, state: state, now: now, calendar: calendar, prs: prs,
-            tools: RunArgs.allowed(settings, inventory: inventory))
+            tools: sources.first?.tools ?? [], background: Array(sources.dropFirst()))
         let file = folder.appending(path: "input.json", directoryHint: .notDirectory)
         do throws(FileError) {
             try await RunFolders.write(input, to: file)

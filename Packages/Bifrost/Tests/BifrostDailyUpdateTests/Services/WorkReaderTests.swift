@@ -136,6 +136,42 @@ struct WorkReaderTests {
         #expect(input.contains("SHOP-7") && !input.contains("basket"))
     }
 
+    // One of the chosen connections is off, so nothing reads the board, not even with the other
+    // one. The draft still comes from the repository and says which one it was.
+    @Test func aConnectionThatIsOffStopsTheReadOfTheBoard() async throws {
+        let home = try RunHome()
+        defer { home.finish() }
+        let shop = try ThrowawayRepo("shop", in: home.folder)
+        try shop.commit("Hold the basket", at: day(1, 12))
+        try home.write("fake-daily-result.json", reply("I looked at the board."))
+        try home.write("fake-mcp-list.txt", listing)
+        var settings = boardSettings()
+        settings.repos = [DailyRepo(path: shop.path)]
+        let docs = "claude.ai Claude Docs"
+        settings.jobConnections = [
+            .dailyUpdate: [JobConnection(name: docs, place: try listedPlace(docs))]
+        ]
+        let reading = try await read(home, settings)
+        expectEqual(reading.pieces.count, 1)
+        expectEqual(
+            reading.notices, [DailyNotice(.boardMissing, detail: docs, status: "needs-auth")])
+        #expect(home.runCalls.isEmpty)
+        // With one that works, the agent gets both, and is told which one the board is.
+        let slack = "plugin:slack:slack"
+        settings.jobConnections = [
+            .dailyUpdate: [JobConnection(name: slack, place: try listedPlace(slack))]
+        ]
+        _ = try await read(home, settings)
+        #expect(home.runCalls.count == 1)
+        let folder = try #require(home.runFolders.last)
+        let file = home.layout.runsFolder.appending(path: "\(folder)/input.json")
+        let input = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: file))
+        expectEqual(input.object?["source"]?.object?["server"], "board")
+        expectEqual(
+            input.object?["background"],
+            [["server": "plugin:slack:slack", "tools": [.string(slackTools[0])]]])
+    }
+
     // Any trouble with the board costs its facts and not the draft.
     @Test func aBoardThatFailsIsLeftOut() async throws {
         let home = try RunHome()

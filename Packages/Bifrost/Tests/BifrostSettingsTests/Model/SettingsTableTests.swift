@@ -37,7 +37,7 @@ struct SettingsTableTests {
             SettingsPage.groups.flatMap(\.self).map(\.title),
             [
                 "General", "Appearance", "Alerts", "Keyboard", "Sessions", "Pull requests",
-                "Daily update", "Modules",
+                "Daily update", "Connections", "Modules",
             ])
         expectEqual(SettingsPage.groups.flatMap(\.self), SettingsPage.allCases)
         for page in SettingsPage.allCases {

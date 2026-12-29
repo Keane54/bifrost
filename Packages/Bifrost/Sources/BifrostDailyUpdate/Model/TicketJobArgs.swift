@@ -19,8 +19,9 @@ package enum TicketJobArgs {
         settings: DailySettings, inventory: MCPInventory
     ) -> [String] {
         args(
-            output: ["json"], allowed: RunArgs.allowed(settings, inventory: inventory),
-            settings: settings, inventory: inventory)
+            output: ["json"],
+            allowed: RunArgs.allowed(settings, .ticketPreparation, inventory: inventory),
+            settings: settings, job: .ticketPreparation, inventory: inventory)
     }
 
     // The apply job: read the field again, and write the new text only when the field still
@@ -30,13 +31,13 @@ package enum TicketJobArgs {
     package static func apply(
         field: BoardField, settings: DailySettings, inventory: MCPInventory
     ) -> [String]? {
-        let reads = RunArgs.allowed(settings, inventory: inventory)
+        let reads = RunArgs.allowed(settings, .ticketChanges, inventory: inventory)
         guard !reads.isEmpty, let tool = writeTool(field, settings: settings, inventory: inventory)
         else { return nil }
         return args(
             output: ["stream-json", "--verbose"],
             allowed: reads.contains(tool) ? reads : reads + [tool], settings: settings,
-            inventory: inventory)
+            job: .ticketChanges, inventory: inventory)
     }
 
     // The write tool of a ticked field, when the board in the inventory still has it. A tool that
@@ -45,7 +46,7 @@ package enum TicketJobArgs {
         _ field: BoardField, settings: DailySettings, inventory: MCPInventory
     ) -> String? {
         guard let tool = settings.writeTool(for: field),
-            let board = inventory.server(named: settings.source.server), board.tools.contains(tool)
+            let board = inventory.server(named: settings.changesServer), board.tools.contains(tool)
         else { return nil }
         return tool
     }
@@ -116,20 +117,22 @@ package enum TicketJobArgs {
     // else's words, and an @path in them would have Claude Code read that file into the job.
     // ClaudeRunner.printEnvironment is what turns that off, and the deny rule is only a second
     // layer behind it. It names no MCP tool, so the board's tools aren't touched.
-    private static let settingsJSON =
-        #"{"disableAllHooks":true,"permissions":{"deny":["Read(//**)"]}}"#
+    private static let noReads = #","permissions":{"deny":["Read(//**)"]}"#
 
     // The flags of both jobs. With no allowed tool, the job has no allow list and the permission
     // mode refuses every call. output: the format, with the flag that stream-json needs.
     private static func args(
-        output: [String], allowed: [String], settings: DailySettings, inventory: MCPInventory
+        output: [String], allowed: [String], settings: DailySettings, job: ConnectionJob,
+        inventory: MCPInventory
     ) -> [String] {
-        let deny = RunArgs.denied(settings, inventory: inventory, allowed: allowed)
+        let deny = RunArgs.denied(settings, job, inventory: inventory, allowed: allowed)
         var args = ["-p", "--output-format"] + output
         args += [RunArgs.noSession, "--tools", "", "--permission-mode", "dontAsk"]
         if !allowed.isEmpty { args += ["--allowedTools"] + allowed }
         if !deny.isEmpty { args += ["--disallowedTools"] + deny }
-        args += ["--settings", settingsJSON]
+        args += [
+            "--settings", RunArgs.runSettings(settings, job, inventory: inventory, fields: noReads),
+        ]
         if settings.model != .standard { args += ["--model", settings.model.rawValue] }
         return args
     }

@@ -419,10 +419,10 @@ package struct ReviewsSection {
         daily.ticketEdits.fields.contains(field)
     }
 
-    // The choices of a field's write tool picker.
+    // The choices of a field's write tool picker: the tools of the connection for the changes.
     package func toolChoices(for field: BoardField) -> [RowChoice<String>] {
         ReviewsRows.toolChoices(
-            model.dailyUpdate.inventory, daily.source, saved: daily.ticketEdits.tools[field])
+            model.dailyUpdate.inventory, daily.changesServer, saved: daily.ticketEdits.tools[field])
     }
 
     // Read the servers, so the pickers list the board's tools. It's the read of Settings > Daily

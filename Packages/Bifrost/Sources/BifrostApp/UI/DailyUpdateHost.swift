@@ -360,12 +360,13 @@ package final class DailyUpdateHost {
 
     // MARK: - Settings
 
-    // Read the MCP servers for the ticket source of Settings > Daily update: the probe of the
-    // run, in the Daily update folder. It needs claude, and only reads: another copy of Bifrost
-    // that holds the Daily update does not stop it.
+    // Read the MCP servers for the ticket source and for Settings > Connections: the probe of the
+    // run, in the Daily update folder, with where each server goes. It needs claude, and only
+    // reads: another copy of Bifrost that holds the Daily update does not stop it.
     func readInventory() async -> InventoryRead {
         guard let claude = tools?.claude else { return .noClaude }
-        guard let inventory = await InventoryReader(claude: claude).read(in: layout.folder) else {
+        let reader = InventoryReader(claude: claude)
+        guard let inventory = await reader.read(in: layout.folder, places: true) else {
             return .failed
         }
         return .found(inventory)

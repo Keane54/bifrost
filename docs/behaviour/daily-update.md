@@ -20,7 +20,7 @@ written back on the next save.
 
 | Field | Meaning | Default |
 | --- | --- | --- |
-| `source` | The board: the name of one MCP server, and the read tools that the run may use (`mcp__<server>__<tool>`). One tool that doesn't belong to the server drops the whole list. | No server, no tools |
+| `source` | The board: the name of one MCP server, and the read tools that the run may use (`mcp__<server>__<tool>`). One tool that doesn't belong to the server drops the whole list. `place` is a fingerprint of where the server goes, or missing for a source that was chosen without one ("Connections" below). | No server, no tools |
 | `you` | Your name, email or ID on the board, up to 200 characters. | Empty |
 | `mergedPrs` | Whether the draft also lists the PRs you merged. | On |
 | `draftTime` | When the first reminder comes, as `HH:MM` on a 24-hour clock. | `09:30` |
@@ -40,6 +40,7 @@ keeps its form, and an older Bifrost keeps them for you:
 | `doneStates` | Up to ten states of your board that mean finished. |
 | `style` | How you write, up to 600 characters. |
 | `moreExamples` | The examples after the first three, 20 in all. The first three stay in `format`, where an older Bifrost looks for them. |
+| `jobConnections` | The MCP servers you chose for a job, by the name of the job, each with its `name` and its `place` ("Connections" below). |
 
 An area that is off is ignored. At most one area takes all the work that no other area claims: if
 a file has two, the first keeps the flag. An area with no name, a repeated ID or a place after the
@@ -81,8 +82,8 @@ the servers are read. A tool whose name has a write word stays unticked with the
 and a tool with neither kind of word says "May change things". The list shows each tool by its name
 after the server's prefix. Ticket edits in Settings > Pull requests use this board too, so a new
 ticket source, or none, also clears the write tools picked there (see "Ticket edits" in
-`reviews.md`). If there were any, a line under the row says so, until you pick a new write tool or
-close Settings.
+`reviews.md`), unless the ticket changes have a connection of their own. If there were any, a line
+under the row says so, until you pick a new write tool or close Settings.
 
 The format is a box of several lines for your template, where bold is `**text**`, and Add example
 adds up to 20 more boxes for earlier updates. Each box saves when you leave it, and Esc puts the
@@ -494,6 +495,70 @@ draft back as standard Markdown with the two stars, along with the same as HTML.
 one line and has at least one character inside. Everything else, including a single `*`, is plain
 text. The draft comes from Claude, so the panel never reads it as anything else.
 
+## Connections
+
+Bifrost has jobs of its own that use the MCP servers of your Claude Code setup: the daily update
+reads your board, and a ticket edit in Reviews reads a ticket and then changes it. Settings >
+Connections has a row for each, which shows the servers that the job really gets, and lets you
+choose others. Claude Code keeps the addresses, the keys and the sign-ins, and whatever a connection
+may do is decided where it's signed in, so there's nothing to look after here but the choice.
+
+| Row | Without a choice | What you can choose |
+| --- | --- | --- |
+| Daily update | The ticket source | Up to five more servers beside it, such as your notes |
+| Ticket preparation | The ticket source | Another server, for reading the ticket |
+| Ticket changes | The ticket source | Another server, for writing it |
+| PR reviews | None | Nothing: a review never gets a server |
+
+The last row, MCP servers, has the Find servers button, which is the same read as the one for the
+ticket source. A server that isn't connected can't be chosen, and nor can one that Claude Code gives
+no address for. Every job hangs on the ticket source, so without one none of them has a server and
+the rows say what they need.
+
+On the ticket source a job may call the tools you ticked. Nobody ticks the tools of another server,
+so there it gets the ones whose names only read (see "Which tools only read" below), and Ticket
+changes also gets the write tool picked for its field under Ticket edits. Those tools belong to the
+server that makes the changes, so they're cleared when that becomes another one. What the daily
+update reads beside your board only helps to say what a ticket is for and what's next: the skill
+takes no ticket, no state and no date from it.
+
+Once you've chosen something, a job starts only those servers. Its `--settings` get
+`deniedMcpServers` with the name of every other server that the probe found, on top of the lists of
+tools under "The Claude run". Names are all that takes, so Bifrost hands over no address and no key,
+and it works for a claude.ai connector as well, which has no configuration to hand over with
+`--strict-mcp-config`.
+
+### When a connection isn't right
+
+A server is known by its name and by where it goes. `claude mcp list` prints the address or the
+command of each, never a header or an environment variable, and Bifrost keeps only a SHA-256 of it,
+as an argument of a command can hold a key. The list is read beside the probe, for a job with
+something chosen and in Find servers. A ticket source from before has no fingerprint and goes by its
+name, until you choose something in Settings > Connections.
+
+A job doesn't start when one of its servers is missing, isn't connected, goes somewhere else than
+when you chose it, or can't be checked. It never goes on with the others, or with the ticket source
+in place of your choice. An entry in the settings file that can't be read counts as a server that
+isn't there, so a damaged file stops a job as well. The Event log says which server it was, and
+after Find servers the row does too:
+
+- "<server>: address or command changed." has Accept change, for when you made that change yourself.
+  The update of a plugin can be such a change too, as its command has the path of its folder.
+- "<server> not found." may only have a new name. The row then adds which other server has the same
+  address, and you choose it yourself, since two servers can share an address and have different
+  sign-ins.
+- "<server> not checked." is one that Claude Code gave no address for. Find servers reads it again.
+
+A new key for the same name and address isn't noticed, as Claude Code doesn't say so. For the daily
+update, it's the run that reads the servers that doesn't start. The draft still comes from your
+repositories and GitHub, for which no server is needed, and the panel says which one it was: "No
+answer from <server> (<status>). Draft written without board data." For one that changed or can't be
+checked, it sends you to Settings > Connections instead.
+
+`ConnectionJob` has the jobs, `DailySettings.connections(for:)` says what each gets, and
+`Inventory.problem(of:in:)` is the check. A new kind of job is a case of the first with a row in
+`ConnectionsRow`.
+
 ## The run
 
 A run is a short Claude Code session in print mode (`claude -p`) that reads your board, puts each
@@ -543,16 +608,17 @@ The small model, the short prompt and the permission mode keep a probe that miss
 and harmless, and the probe has a limit of 30 seconds. It comes after the PRs, so the tool list is
 as fresh as it can be.
 
-A tool belongs to the server whose prefix it starts with, which is the rule Claude Code uses to
-name the tools: `mcp__` plus the server name with each character other than a letter, a digit, `_`
-or `-` turned into `_`, plus `__`. For a claude.ai connector (a name that starts with
-`claude.ai `), each run of `_` then shrinks to one and a `_` at either end goes, so
-`claude.ai Atlassian (Jira)` gives `mcp__claude_ai_Atlassian_Jira__`. The probe keeps every MCP
-tool by its full name too, including one that fits no server, so the run never has to trust this
-rule to deny a tool. If the ticket source isn't connected, or the probe doesn't list it, the drafts
-are written from your merged PRs alone and the panel says "Your board didn't answer, so the draft is
-written without it." With no merged PRs either, the run fails with "Bifrost couldn't reach <server>
-(<status>). Check it in Claude Code with /mcp."
+A tool belongs to the server whose prefix it starts with, which is the rule Claude Code uses to name
+the tools: `mcp__` plus the server name with each character other than a letter, a digit, `_` or `-`
+turned into `_`, plus `__`. For a claude.ai connector (a name that starts with `claude.ai `), each
+run of `_` then shrinks to one and a `_` at either end goes, so `claude.ai Atlassian (Jira)` gives
+`mcp__claude_ai_Atlassian_Jira__`. The probe keeps every MCP tool by its full name too, including
+one that fits no server, so the run never has to trust this rule to deny a tool. When you've chosen
+connections, `claude mcp list` runs beside the probe, to see that they go where they did
+("Connections" above). If the ticket source isn't connected, or the probe doesn't list it, the
+drafts are written from your merged PRs alone and the panel says "No answer from <server>
+(<status>). Draft written without board data." With no merged PRs either, the run fails with
+"Bifrost couldn't reach <server> (<status>). Check it in Claude Code with /mcp."
 
 ### The input file
 
@@ -567,6 +633,7 @@ written without it." With no merged PRs either, the run fails with "Bifrost coul
 | `format` | The template and the examples. |
 | `prs` | The merged PRs: repository, number, title, link, merge time and description. |
 | `source` | The server of the board (`null` for none) and the tools the run may call. |
+| `background` | The other servers you chose for the daily update, each with the tools the run may call. It's missing when there are none. |
 
 Times are ISO 8601 text in UTC with milliseconds, for example `2026-11-18T09:30:00.000Z`. The
 period of an area starts at its last send, or at the start of the last due day when it has none.
@@ -585,7 +652,7 @@ Then Bifrost runs `claude -p` in the run folder, with no input on stdin and thes
 | `--add-dir` | The run folder |
 | `--allowedTools` | The allowed board tools, `Skill`, and `Read(//<run folder>/**)` and `Read(//<skills folder>/**)` |
 | `--disallowedTools` | Every other MCP tool of the probe by its full name, then the rule of each other server |
-| `--settings` | `{"disableAllHooks":true}` |
+| `--settings` | `{"disableAllHooks":true}`, with `deniedMcpServers` once you've chosen connections |
 | `--model` | The model of the settings, only when it isn't the Claude Code default |
 
 The run and the probe get the environment of every print run, which turns file mentions off
@@ -596,10 +663,11 @@ The prompt comes last: `/bifrost-daily-update bifrost-input=<path of input.json>
 real paths with no links, so the read rules match what Claude reads.
 
 The allowed board tools are the ones you picked that the source still has now, minus any tool whose
-name has a word that changes things. The run denies every other MCP tool that the probe listed, one
-by one by its full name: the rest of the source's tools, every tool of every other server, and any
-tool that fits no server. On top of that it denies each other server as a whole, with a rule
-such as `mcp__claude_ai_Claude_Docs`, in case a tool shows up after the probe.
+name has a word that changes things, and the reading tools of the other servers you chose. The run
+denies every other MCP tool that the probe listed, one by one by its full name: the rest of those
+servers' tools, every tool of every other server, and any tool that fits no server. On top of that
+it denies each other server as a whole, with a rule such as `mcp__claude_ai_Claude_Docs`, in case a
+tool shows up after the probe.
 
 ### Which tools only read
 

@@ -3575,11 +3575,13 @@ rows.
 
 A ticket proposal names a ticket's key, a field and the change the session wants, but the session
 can't see the board, so Bifrost does the reading and the writing itself with two short, locked
-`claude -p` jobs on the board the daily update already uses (`DailySettings.source`). Both work
-like the daily update's run (see "The run" in `daily-update.md`): no saved session, no hooks and no
-built-in tool, only the named board tools allowed by their full names, every other MCP tool the
-probe found denied by its full name, and a fixed prompt that ends with one line of JSON holding the
-values. The prompt goes in on stdin, as every program on the Mac can read the arguments of another.
+`claude -p` jobs on the board the daily update already uses (`DailySettings.source`). Each can have
+a connection of its own instead, one that only reads and one that may write, chosen in Settings >
+Connections ("Connections" in `daily-update.md`). Both work like the daily update's run (see "The
+run" in `daily-update.md`): no saved session, no hooks and no built-in tool, only the named board
+tools allowed by their full names, every other MCP tool the probe found denied by its full name, and
+a fixed prompt that ends with one line of JSON holding the values. The prompt goes in on stdin, as
+every program on the Mac can read the arguments of another.
 
 Those values are somebody else's words: the change came out of a review comment, and the texts are
 the ticket's own. Claude Code would open any file they name with an `@`, so both jobs run with file
@@ -3589,9 +3591,10 @@ Claude Code 2.1.299 or later (`ClaudeVersionCheck.mentionsMinimum`), and an olde
 switch without saying so. Each job therefore checks `claude --version` first, in its own folder, and
 on an older version, or one it can't read, it doesn't start and the Event log says why.
 
-The prepare job gets only the board's read tools, the same ones the daily update's run may call.
-Its JSON carries the key, the field and the change the session described, and it answers with the
-field's whole text now and its whole new text with the change made, writing nothing.
+The prepare job gets only read tools: on the ticket source the same ones the daily update's run may
+call, and on a connection of its own the ones whose names only read. Its JSON carries the key, the
+field and the change the session described, and it answers with the field's whole text now and its
+whole new text with the change made, writing nothing.
 
 The apply job gets those read tools plus the one write tool picked for its field, since it has to
 read the field again before it writes. Its JSON carries only the key, the field, the text the field
@@ -3611,10 +3614,10 @@ tool" in the meantime fails it before anything runs. Each job gets its own priva
 folder, and Bifrost keeps the ten newest, which is more than can run at once, as well as the folder
 of any job that's still running however old it is. Once the version of Claude Code is right, the job
 reads the MCP servers with the same probe as the daily update, so its deny list is fresh, and it
-fails before Claude starts when there's no board, the board isn't connected, the board has no read
-tool or the field has no write tool that the board still lists. A write tool with "delete" or
-"remove" in its name counts as no tool, even when the settings file names it. A job stops three
-minutes after its turn starts.
+fails before Claude starts when there's no board, its connection isn't there, isn't connected or
+goes somewhere else than when it was chosen, the board has no read tool or the field has no write
+tool that the board still lists. A write tool with "delete" or "remove" in its name counts as no
+tool, even when the settings file names it. A job stops three minutes after its turn starts.
 
 The answer sits between the lines `BIFROST-TICKET-RESULT-BEGIN` and `BIFROST-TICKET-RESULT-END` at
 the end of Claude's final reply, and Bifrost checks it strictly, since the board's text is text it
@@ -3635,11 +3638,11 @@ the form `{"fields": ["criteria", "description"], "tools": {"criteria": "mcp__<s
 The acceptance criteria and the description are ticked by default and the title isn't, and no field
 has a tool until you pick one (user decision, 2026-11-27). A list of fields with anything unknown in
 it keeps the default fields, and one tool that isn't a tool name of the board drops all of them, the
-same way a bad tool drops the board's own list. Choosing a new ticket source in Settings > Daily
-update, or none, clears the tools as well. A block whose ticket edits were never changed doesn't
-write the field at all, so it keeps the form it had. `TicketJobArgs`, `TicketJobResult` and
-`TicketJobRunner` in `BifrostDailyUpdate` hold the jobs, and `TicketJobArgsTests`,
-`TicketJobResultTests` and `TicketJobRunnerTests` cover them.
+same way a bad tool drops the board's own list. The tools belong to the connection for the ticket
+changes, so they're cleared when that becomes another one, as with a new ticket source or none. A
+block whose ticket edits were never changed doesn't write the field at all, so it keeps the form it
+had. `TicketJobArgs`, `TicketJobResult` and `TicketJobRunner` in `BifrostDailyUpdate` hold the jobs,
+and `TicketJobArgsTests`, `TicketJobResultTests` and `TicketJobRunnerTests` cover them.
 
 #### Checking the write
 
@@ -5107,18 +5110,18 @@ copy of Bifrost that's running Reviews.
 
 Ticket edits sets what a ticket proposal can change on your board, under the hint "Proposals can
 edit these fields of a ticket on your board." Each of the three fields has a check box and a Write
-tool picker, which offers "No tool" and the board's tools whose names have a write word (see "Which
-tools only read" in `daily-update.md`), each shown by its name after the server's prefix, leaving
-out any tool with "delete" or "remove" in its name. The list comes from the last read of your MCP
-servers, and the row has its own Find servers button for that, which runs the same read as the one
-in Settings > Daily update and shares its result, so until one of them has run the picker only shows
-"No tool" and the tool that's already saved. A proposal can only edit a field that's ticked and has
-a tool, and Bifrost lets the job use that one tool and no other that writes. If the tool can set
-more than the field, such as a status, it's only the job's instructions that keep it from that. A
-saved tool with "delete" or "remove" in its name counts as no tool, even if the settings file was
-edited by hand to name one. Each change saves straight away into the Daily update block, next to the
-board, and a tool that isn't one of the board's is refused on the row (see "Ticket edits" above for
-the file form).
+tool picker, which offers "No tool" and the tools of the connection for the ticket changes whose
+names have a write word (see "Which tools only read" and "Connections" in `daily-update.md`), each
+shown by its name after the server's prefix, leaving out any tool with "delete" or "remove" in its
+name. The list comes from the last read of your MCP servers, and the row has its own Find servers
+button for that, which runs the same read as the one in Settings > Daily update and shares its
+result, so until one of them has run the picker only shows "No tool" and the tool that's already
+saved. A proposal can only edit a field that's ticked and has a tool, and Bifrost lets the job use
+that one tool and no other that writes. If the tool can set more than the field, such as a status,
+it's only the job's instructions that keep it from that. A saved tool with "delete" or "remove" in
+its name counts as no tool, even if the settings file was edited by hand to name one. Each change
+saves straight away into the Daily update block, next to the board, and a tool that isn't one of the
+board's is refused on the row (see "Ticket edits" above for the file form).
 
 The ignore list works like the list of slash commands. Enter or Add saves the typed entry in its
 clean form, trimmed and in lower case, and closing Settings saves it too. An entry the list can't

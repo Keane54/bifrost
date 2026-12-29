@@ -43,11 +43,10 @@ struct ReviewsRowsTests {
                 MCPServer(name: "board", status: "connected", tools: reads + writes + never),
                 MCPServer(name: "other", status: "connected", tools: ["mcp__other__update_item"]),
             ], tools: reads + writes + never + ["mcp__other__update_item"])
-        let source = DailySource(server: "board", tools: reads)
-        expectEqual(ReviewsRows.writeTools(inventory, source), writes)
-        #expect(ReviewsRows.writeTools(nil, source).isEmpty)
-        #expect(ReviewsRows.writeTools(inventory, DailySource()).isEmpty)
-        let choices = ReviewsRows.toolChoices(inventory, source, saved: "mcp__board__set_text")
+        expectEqual(ReviewsRows.writeTools(inventory, "board"), writes)
+        #expect(ReviewsRows.writeTools(nil, "board").isEmpty)
+        #expect(ReviewsRows.writeTools(inventory, nil).isEmpty)
+        let choices = ReviewsRows.toolChoices(inventory, "board", saved: "mcp__board__set_text")
         expectEqual(choices.map(\.value), ["", "mcp__board__set_text"] + writes)
         expectEqual(
             choices.map(\.text),
@@ -56,10 +55,10 @@ struct ReviewsRowsTests {
                 "work_items_update",
             ])
         expectEqual(
-            ReviewsRows.toolChoices(inventory, source, saved: writes[1]).map(\.value),
+            ReviewsRows.toolChoices(inventory, "board", saved: writes[1]).map(\.value),
             [""] + writes)
         expectEqual(
-            ReviewsRows.toolChoices(nil, DailySource(), saved: nil).map(\.text), ["No tool"])
+            ReviewsRows.toolChoices(nil, nil, saved: nil).map(\.text), ["No tool"])
     }
 
     // The approved texts of the row (user, 2026-11-30).

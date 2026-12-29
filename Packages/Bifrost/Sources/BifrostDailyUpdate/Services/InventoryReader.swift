@@ -26,11 +26,27 @@ package struct InventoryReader: Sendable {
     }
 
     // The servers and the tools, or nil when the probe ended with no init event (claude failed,
-    // or the time limit came first).
-    @concurrent package func read(in folder: URL) async -> MCPInventory? {
+    // or the time limit came first). places reads where each server goes as well, with "claude mcp
+    // list" beside the probe, as the event doesn't say it. When that fails, the servers have no
+    // place, and a chosen one isn't used.
+    @concurrent package func read(in folder: URL, places: Bool = false) async -> MCPInventory? {
+        async let listing = places ? list(in: folder) : nil
         let line = await ProcessLines.firstLine(command(in: folder)) {
             Inventory.parseInit($0) != nil
         }
-        return line.flatMap(Inventory.parseInit)
+        guard let inventory = line.flatMap(Inventory.parseInit) else { return nil }
+        guard let text = await listing else { return inventory }
+        return Inventory.adding(places: text, to: inventory)
+    }
+
+    // The arguments of the list of the servers with their addresses.
+    package static let listArguments = ["mcp", "list"]
+
+    private func list(in folder: URL) async -> String? {
+        let result = await claude.run(
+            Self.listArguments, directory: folder.path(percentEncoded: false),
+            timeout: RunArgs.inventoryLimit, killSignal: .terminate, terminateGrace: Self.grace,
+            waitsForEnd: true)
+        return result.end == .exited(0) ? result.stdout : nil
     }
 }

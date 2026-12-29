@@ -111,8 +111,8 @@ struct TicketJobResultTests {
     // The texts name no provider (user rule for new texts).
     @Test func theFailureTextsNameNoProvider() {
         expectEqual(
-            TicketJobFailure.sourceUnavailable("needs-auth").message,
-            "Bifrost couldn't reach the board (needs-auth), check its connection.")
+            TicketJobFailure.sourceUnavailable(ConnectionProblem("board", "needs-auth")).message,
+            "Bifrost couldn't reach board (needs-auth), check the connection.")
         expectEqual(
             TicketJobFailure.badResult.message,
             "The ticket job's response didn't match the expected shape, so Bifrost ignored "
@@ -126,8 +126,8 @@ struct TicketJobResultTests {
                 + "Settings > Pull requests > Ticket edits.")
         expectEqual(TicketJobFailure.stopped.message, "Bifrost stopped the ticket job.")
         let all: [TicketJobFailure] = [
-            .noBoard, .sourceUnavailable("failed"), .noTool, .timeout, .badResult, .tooLong,
-            .claudeFailed(nil), .stopped,
+            .noBoard, .sourceUnavailable(ConnectionProblem("board", "failed")), .noTool, .timeout,
+            .badResult, .tooLong, .claudeFailed(nil), .stopped,
         ]
         #expect(!all.contains { $0.message.contains("Claude") })
     }

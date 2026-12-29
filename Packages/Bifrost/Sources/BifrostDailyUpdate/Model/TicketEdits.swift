@@ -67,11 +67,12 @@ package struct TicketEdits: Sendable, Equatable, Codable {
 }
 
 extension DailySettings {
-    // The write tool of a field on the board: nil with no board, when the field isn't ticked or
-    // has no tool, or when the tool deletes or removes things (TicketEdits.removes). Building a
-    // job and the Reviews check of what a proposal can edit both go through this.
+    // The write tool of a field, on the connection for the ticket changes: nil with no board, when
+    // the field isn't ticked or has no tool, or when the tool deletes or removes things
+    // (TicketEdits.removes). Building a job and the Reviews check of what a proposal can edit both
+    // go through this.
     package func writeTool(for field: BoardField) -> String? {
-        guard let server = source.server, let tool = ticketEdits.tool(for: field),
+        guard let server = changesServer, let tool = ticketEdits.tool(for: field),
             !TicketEdits.removes(tool, prefix: DailySource.toolPrefix(of: server))
         else { return nil }
         return tool

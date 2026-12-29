@@ -21,8 +21,9 @@ import Observation
 //    goes. A prepare that waits for the right version comes back at every poll, so the check is
 //    ahead of the probe, which starts all of the user's MCP servers.
 // 5. The probe of the MCP servers in that folder (InventoryReader), so the deny list is as new as
-//    it can be. A board that isn't connected fails before claude runs, and so does a board with
-//    no read tool, or no longer the field's write tool.
+//    it can be. A connection of the job that isn't connected, or isn't the one that was chosen,
+//    fails before claude runs, and so does a board with no read tool, or no longer the field's
+//    write tool.
 // 6. claude -p in the folder with TicketJobArgs and the prompt on stdin, then the check of its
 //    answer (TicketJobResult).
 // 7. For an apply job, the check of what it really sent to the board against the text the user
@@ -108,11 +109,13 @@ package final class TicketJobRunner {
             }
         }
 
-        // The board of the settings, when the job's field is set up on it.
-        func board(in settings: DailySettings) throws(TicketJobFailure) -> String {
-            guard let board = settings.source.server else { throw .noBoard }
+        // Which connections it gets.
+        var kind: ConnectionJob { isApply ? .ticketChanges : .ticketPreparation }
+
+        // Whether the settings have a board, with the job's field set up on it.
+        func check(_ settings: DailySettings) throws(TicketJobFailure) {
+            guard settings.source.server != nil else { throw .noBoard }
             guard settings.writeTool(for: field) != nil else { throw .noTool }
-            return board
         }
 
         // The arguments of the job, or nil when the board in the inventory doesn't give it the
@@ -120,7 +123,8 @@ package final class TicketJobRunner {
         func args(_ settings: DailySettings, _ inventory: MCPInventory) -> [String]? {
             switch self {
             case .prepare:
-                guard !RunArgs.allowed(settings, inventory: inventory).isEmpty else { return nil }
+                let reads = RunArgs.allowed(settings, kind, inventory: inventory)
+                guard !reads.isEmpty else { return nil }
                 return TicketJobArgs.prepare(settings: settings, inventory: inventory)
             case .apply(_, let field, _, _):
                 return TicketJobArgs.apply(field: field, settings: settings, inventory: inventory)
@@ -153,16 +157,15 @@ package final class TicketJobRunner {
         guard await takeTurn(apply: job.isApply) else { return JobEnd(failure: .stopped) }
         defer { endTurn() }
         let settings = read()
-        let board: String
         do throws(TicketJobFailure) {
-            board = try job.board(in: settings)
+            try job.check(settings)
         } catch {
             return JobEnd(failure: error)
         }
         let (clock, limit) = (clock, TicketJobArgs.limit)
         var end = await withTaskGroup(of: JobEnd?.self) { group in
             group.addTask {
-                await self.end(job, settings, board: board)
+                await self.end(job, settings)
             }
             // The limit gives nil, at its end or at a cancel.
             group.addTask {
@@ -183,10 +186,10 @@ package final class TicketJobRunner {
         return end
     }
 
-    private func end(_ job: Job, _ settings: DailySettings, board: String) async -> JobEnd {
+    private func end(_ job: Job, _ settings: DailySettings) async -> JobEnd {
         let result: ExecResult
         do throws(TicketJobFailure) {
-            result = try await claudeRun(job, settings, board: board)
+            result = try await claudeRun(job, settings)
         } catch {
             return JobEnd(failure: error)
         }
@@ -213,7 +216,7 @@ package final class TicketJobRunner {
         }
     }
 
-    private func claudeRun(_ job: Job, _ settings: DailySettings, board: String) async
+    private func claudeRun(_ job: Job, _ settings: DailySettings) async
         throws(TicketJobFailure) -> ExecResult
     {
         let folder: URL
@@ -239,11 +242,14 @@ package final class TicketJobRunner {
             await RunFolders.remove(folder)
             throw .claudeTooOld(version.version)
         }
-        let inventory = await InventoryReader(claude: claude).read(in: folder)
+        let inventory = await InventoryReader(claude: claude).read(
+            in: folder, places: settings.isChosen(for: job.kind))
         try stopIfCancelled()
         guard let inventory else { throw .claudeFailed(DailyRunner.noServers) }
-        if let status = Inventory.problem(of: board, in: inventory) {
-            throw .sourceUnavailable(status)
+        if let problem = Inventory.problem(
+            of: settings.connections(for: job.kind), in: inventory)
+        {
+            throw .sourceUnavailable(problem)
         }
         guard let args = job.args(settings, inventory) else { throw .noTool }
         return await claude.run(

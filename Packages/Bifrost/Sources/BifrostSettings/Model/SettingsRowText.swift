@@ -39,7 +39,9 @@ extension SettingsRow {
                 nil
             }
         case .updates(.auto): "With this off, Bifrost doesn't check for updates or download any."
-        case .dailyUpdate, .modules, .updates, .slash, .keys, .live, .skills, .explain: nil
+        case .dailyUpdate, .connections, .modules, .updates, .slash, .keys, .live, .skills,
+            .explain:
+            nil
         }
     }
 
@@ -83,6 +85,7 @@ extension SettingsRow {
                 case .slack: SlackRows.hint
                 default: nil
                 }
+            case .connections(let row): row.hint
             case .slash: SlashSection.intro
             case .keys: KeyTableView.intro
             case .explain: ReviewsSection.explainHint
@@ -99,6 +102,14 @@ extension SettingsRow {
         case .general(let row): Self.words(row)
         case .reviews(let row): Self.words(row)
         case .dailyUpdate(let row): Self.words(row)
+        case .connections(let row):
+            switch row {
+            case .dailyUpdate: "mcp server board notes background connection standup"
+            case .ticketPreparation: "mcp server board read ticket edits connection"
+            case .ticketChanges: "mcp server board write ticket edits connection permission"
+            case .reviews: "mcp server huginn connection access"
+            case .servers: "find servers connect sign in claude code tools"
+            }
         case .modules(let row):
             switch row {
             case .slack:

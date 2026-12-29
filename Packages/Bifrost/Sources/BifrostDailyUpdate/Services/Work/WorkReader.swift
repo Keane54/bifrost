@@ -56,7 +56,7 @@ struct WorkReader {
                 throw .stopped
             } catch {
                 report(.boardMissing(error))
-                reading.notices.append(DailyNotice(.boardMissing))
+                reading.notices.append(error.boardNotice)
             }
         }
         // Nothing could be read at all, so an empty day would be a lie.
@@ -133,22 +133,26 @@ struct WorkReader {
 
     // MARK: - The board
 
-    // A run of its own with the flags of the drafts from before: the tools the user picked and no
-    // other. It gives facts and writes nothing.
+    // A run of its own with the flags of the drafts from before: the connections of the daily
+    // update and no other. It gives facts and writes nothing. When one of them can't be used, it
+    // doesn't run with the rest.
     private func board(
         _ settings: DailySettings, tickets: [String], since: Date, folder: URL
     ) async throws(RunFailure) -> [BoardTicket] {
         let server = settings.source.server
-        let inventory = await InventoryReader(claude: claude).read(in: folder)
+        let inventory = await InventoryReader(claude: claude).read(
+            in: folder, places: settings.isChosen(for: .dailyUpdate))
         if Task.isCancelled { throw .stopped }
         guard let inventory else { throw .claudeFailed(DailyRunner.noServers) }
-        if let status = Inventory.problem(of: server, in: inventory) {
-            throw .sourceUnavailable(server: server, status: status)
+        let connections = settings.connections(for: .dailyUpdate)
+        if let problem = Inventory.problem(of: connections, in: inventory) {
+            throw .sourceUnavailable(server: problem.name, status: problem.status)
         }
+        let sources = RunArgs.sources(settings, .dailyUpdate, inventory: inventory)
         let input = BoardInput(
             you: settings.you, since: since, tickets: tickets,
-            source: DailySource(
-                server: server, tools: RunArgs.allowed(settings, inventory: inventory)))
+            source: sources.first ?? DailySource(server: server),
+            background: Array(sources.dropFirst()))
         let file = folder.appending(path: "input.json", directoryHint: .notDirectory)
         do throws(FileError) {
             try await RunFolders.write(input, to: file)

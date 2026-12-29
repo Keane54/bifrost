@@ -101,6 +101,9 @@
 # a real run with no such flag saves a session under ~/.claude/projects: with no flag, the fake
 # exits 1 with no answer.
 #
+# "mcp list" prints the file fake-mcp-list.txt of the test home: where each MCP server goes, with
+# one line a server. With no such file it exits 1.
+#
 # The plugin commands keep the plugin state in fake-plugins.json in the test home: an object with
 # the list "plugins" (id, enabled, scope, readFromFolder) and the list "marketplaces" (name,
 # source, path). With no file, both lists are empty. "plugin list --json" and "plugin marketplace
@@ -195,6 +198,14 @@ case "$#:$*" in
         ;;
     '2:agents --json' | '3:agents --json --all')
         print_agents
+        exit 0
+        ;;
+    '2:mcp list')
+        if [ ! -f "$home/fake-mcp-list.txt" ]; then
+            echo 'fake claude: no fake-mcp-list.txt' >&2
+            exit 1
+        fi
+        cat "$home/fake-mcp-list.txt"
         exit 0
         ;;
 esac

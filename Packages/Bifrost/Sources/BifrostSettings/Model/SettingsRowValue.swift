@@ -52,7 +52,7 @@ extension SettingsRow {
         case .dailyUpdate(let row): Self.value(row)
         case .modules(.developerMode): SettingsRowValue(\.developerMode, Self.onOff)
         case .updates(.auto): SettingsRowValue(\.autoUpdate, Self.onOff)
-        case .modules, .updates, .slash, .keys, .live, .skills, .explain: nil
+        case .connections, .modules, .updates, .slash, .keys, .live, .skills, .explain: nil
         }
     }
 
@@ -142,6 +142,8 @@ extension SettingsRow {
         case .dailyUpdate(.examples):
             return daily.allExamples != firstDaily.allExamples || daily.style != firstDaily.style
         case .dailyUpdate(.areas): return daily.areas != firstDaily.areas
+        case .connections(let row):
+            return row.job.map { daily.jobConnections[$0] != nil } ?? false
         default: return false
         }
     }

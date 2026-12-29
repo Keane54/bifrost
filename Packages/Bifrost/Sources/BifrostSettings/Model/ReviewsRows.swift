@@ -52,10 +52,8 @@ package enum ReviewsRows {
     // the order of the read. None before a read, or with no board. A tool whose name holds
     // "delete" or "remove" is never offered (TicketEdits.removes), since an edit only ever
     // changes a field, and the jobs and Reviews refuse a saved one the same way.
-    package static func writeTools(_ inventory: MCPInventory?, _ source: DailySource) -> [String] {
-        guard let server = source.server, let board = inventory?.server(named: server) else {
-            return []
-        }
+    package static func writeTools(_ inventory: MCPInventory?, _ server: String?) -> [String] {
+        guard let board = inventory?.server(named: server) else { return [] }
         return board.tools.filter { tool in
             ToolProposal.hasWriteWord(tool, prefix: board.prefix)
                 && !TicketEdits.removes(tool, prefix: board.prefix)
@@ -65,11 +63,11 @@ package enum ReviewsRows {
     // The choices of a field's picker: "No tool" (the value ""), then the saved tool when the last
     // read doesn't list it, then each write tool, each by its name after the board's prefix.
     package static func toolChoices(
-        _ inventory: MCPInventory?, _ source: DailySource, saved: String?
+        _ inventory: MCPInventory?, _ server: String?, saved: String?
     ) -> [RowChoice<String>] {
-        var tools = writeTools(inventory, source)
+        var tools = writeTools(inventory, server)
         if let saved, !tools.contains(saved) { tools.insert(saved, at: 0) }
-        let prefix = source.server.map(DailySource.toolPrefix(of:)) ?? ""
+        let prefix = server.map(DailySource.toolPrefix(of:)) ?? ""
         return [RowChoice("", noTool)]
             + tools.map { tool in
                 let short = !prefix.isEmpty && tool.hasPrefix(prefix)

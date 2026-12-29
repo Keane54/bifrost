@@ -40,6 +40,21 @@ let servers = [board, slack, docs]
 // What the probe of initLine gives: the three servers, and each MCP tool by its full name.
 let inventory = MCPInventory(servers: servers, tools: boardTools + slackTools + docsTools)
 
+// What "claude mcp list" prints for the three servers.
+let listing = """
+    Checking MCP server health…
+
+    board: https://board.example.com/mcp (HTTP) - ✔ Connected
+    plugin:slack:slack: https://slack.example.com/mcp (HTTP) - ✔ Connected
+    claude.ai Claude Docs: https://docs.example.com/mcp - ! Needs authentication
+
+    """
+
+// The place of a server in a listing.
+func listedPlace(_ name: String, in text: String = listing) throws -> String {
+    try #require(Inventory.adding(places: text, to: inventory).server(named: name)?.place)
+}
+
 // The init event of a probe with these servers ({"name", "status"}) and tools.
 func initEvent(servers: [(String, String)], tools: [String]) -> String {
     let event: JSONValue = [

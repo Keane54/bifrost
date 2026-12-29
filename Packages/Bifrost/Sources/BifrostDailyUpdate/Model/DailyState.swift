@@ -150,7 +150,7 @@ package enum FailureCode: String, Sendable, Codable, CaseIterable {
     case agentTooOld = "agent-too-old"
     case notSealed = "not-sealed"
 
-    // The text for the panel and the Event log. server is the name of the ticket source. detail is
+    // The text for the panel and the Event log. server is the name of the connection. detail is
     // the status of the server, or the short reason of a failed claude.
     package func text(detail: String? = nil, server: String? = nil) -> String {
         let place = "Settings > Daily update"
@@ -170,6 +170,7 @@ package enum FailureCode: String, Sendable, Codable, CaseIterable {
                 + "Update Claude Code, then refresh."
         case .sourceUnavailable:
             let name = server.flatMap { $0.isEmpty ? nil : $0 } ?? "the ticket source"
+            if let text = ConnectionProblem(name, detail ?? "").text { return text }
             let reason = detail.map { " (\($0))" } ?? ""
             return "Bifrost couldn't reach \(name)\(reason). Check it in Claude Code with /mcp."
         case .noUser:
@@ -195,16 +196,22 @@ package struct DailyRun: Sendable, Equatable, Codable {
     package var ok: Bool
     package var failure: FailureCode?
     package var detail: String?
+    // The connection that stopped it, when that isn't the ticket source.
+    package var server: String?
 
-    package init(at: Date, ok: Bool, failure: FailureCode? = nil, detail: String? = nil) {
+    package init(
+        at: Date, ok: Bool, failure: FailureCode? = nil, detail: String? = nil,
+        server: String? = nil
+    ) {
         self.at = at
         self.ok = ok
         self.failure = failure
         self.detail = detail
+        self.server = server
     }
 
     private enum Key: String, CodingKey {
-        case at, ok, failure, detail
+        case at, ok, failure, detail, server
     }
 
     package init(from decoder: any Decoder) throws {
@@ -217,6 +224,7 @@ package struct DailyRun: Sendable, Equatable, Codable {
         ok = try container.decode(Bool.self, forKey: .ok)
         failure = try? container.decode(FailureCode.self, forKey: .failure)
         detail = try? container.decode(String.self, forKey: .detail)
+        server = try? container.decode(String.self, forKey: .server)
     }
 
     package func encode(to encoder: any Encoder) throws {
@@ -225,6 +233,7 @@ package struct DailyRun: Sendable, Equatable, Codable {
         try container.encode(ok, forKey: .ok)
         try container.encodeIfPresent(failure, forKey: .failure)
         try container.encodeIfPresent(detail, forKey: .detail)
+        try container.encodeIfPresent(server, forKey: .server)
     }
 }
 
@@ -447,8 +456,10 @@ package struct DailyState: Sendable, Equatable, Codable {
     // Skip today for all areas.
     package mutating func setSkipped(_ skipped: Bool) { marks.skipped = skipped }
 
-    package mutating func failRun(at: Date, _ failure: FailureCode, detail: String? = nil) {
-        lastRun = DailyRun(at: at, ok: false, failure: failure, detail: detail)
+    package mutating func failRun(
+        at: Date, _ failure: FailureCode, detail: String? = nil, server: String? = nil
+    ) {
+        lastRun = DailyRun(at: at, ok: false, failure: failure, detail: detail, server: server)
         // With no draft of today, what the user sends is their own, and it covers all of it.
         readTo = readTo.filter { id, value in
             at.timeIntervalSince(areas[id]?.read ?? value) < Self.staleDraft
