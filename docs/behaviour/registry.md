@@ -121,16 +121,22 @@ can be missing, and one that isn't known isn't shown.
   gives no box, and you can dismiss it like any other error.
 - An agent has a branch only when it works in a worktree of its own.
 
-### What happened while you were away
+### What happened in a session
 
-When the Mac slept or its screen was dark for 30 minutes or more, the service gathers what
-finished, failed, stopped or asked in that time (`RegistryService.recent`), with one entry for each
-session. A session that's stopped at an open prompt was interrupted, though Claude Code says that
-its turn ended with an answer: that one has no text, and the session ends within a second. The list
-is there until the next time away that brings something up, and the Activity tab of Selected Item
-shows what's in it for its session. The
-events are in memory only, the newest 1,000 of this run, so what happened while Bifrost was closed
-isn't in it.
+The registry keeps what happens in every session while Bifrost runs: the end of a turn with its
+response, a question, an approval, an error, an interruption and the end of each agent
+(`ActivityHistory`). Selected Item lists it for its session ("What runs and what happened" in
+[actions](actions.md)), which it gets from `RegistryService.history(of:)`.
+
+A session that's stopped at an open prompt was interrupted, though Claude Code says that its turn
+ended with an answer: that one has no text, and the session ends within a second. A turn that ends
+while its agents still work isn't an event, as the session goes on by itself. The first 500
+characters of a response are kept.
+
+All of it is in memory only, the newest 1,000 of all sessions together, so what happened while
+Bifrost was closed isn't there. Only the agents of a turn that still runs are, as the mod names them
+with the time they ended. When a session is forgotten its events go too, and none of the text
+is ever in a log.
 
 ## Rows and identity
 

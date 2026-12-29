@@ -20,6 +20,10 @@ package enum GeneralRow: String, Sendable, CaseIterable {
     case font = "Terminal font"
     case displayMode = "Display mode"
     case layoutMode = "Layout"
+    // Of the Overview.
+    case overviewStyle = "Style"
+    case overviewPosition = "Position"
+    case overviewSize = "Size"
     case introduction = "Introduction"
 }
 

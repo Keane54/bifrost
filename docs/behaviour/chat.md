@@ -141,7 +141,7 @@ is why Bifrost sends as few as it can.
 - The focused window also takes the size back when you use it again after another client changed it:
   with a key, a press, or when Bifrost's window comes back to the front.
 - After a focus gain, the window gives the keyboard focus to its terminal once the press on the
-  frame has ended, unless a menu or a dialog has the focus.
+  frame has ended, unless a menu or a dialog has the focus, or a text field you've gone to by then.
 - A zoomed window puts a clear cover over its terminal, because a zoomed terminal would report
   the wrong cells for the mouse. The first click on such a window only focuses it, or takes the
   size back when the window has the focus already.

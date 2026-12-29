@@ -69,6 +69,8 @@ nonisolated package enum IconName: String, Sendable, CaseIterable {
     case refreshCw = "refresh-cw"
     // The loader of a Reviews row while its approval runs.
     case loader
+    // Puts a session with the tabs of an Overview.
+    case folder
     // The send button of the send box.
     case cornerDownLeft = "corner-down-left"
 }

@@ -37,20 +37,17 @@ private final class OverviewWindow {
         h.runner.attach(model, menu: menu)
         let (body, rows) = (body, h.list)
         await waitUntil {
-            body.rows.input?.rows.count == rows.rows.count
+            body.list.input?.rows.count == rows.rows.count
         }
         body.layoutSubtreeIfNeeded()
     }
 
-    var table: OverviewTable { body.rows.table }
+    var list: OverviewListView { body.list }
 
-    // A point in the row of the session, in the coordinates of the table.
+    // The middle of the row of the session, in the coordinates of the tiles.
     func point(_ session: String) throws -> NSPoint {
-        let place = body.rows.entries.firstIndex { entry in
-            if case .spot(.row(session), _) = entry { true } else { false }
-        }
-        let rect = table.rect(ofRow: try #require(place))
-        return NSPoint(x: rect.minX + 40, y: rect.midY)
+        let rect = try #require(list.rect(of: .row(session)))
+        return NSPoint(x: rect.midX, y: rect.midY)
     }
 }
 
@@ -339,20 +336,20 @@ struct RowMenuTests {
             driver.menu.close()
             overview.window.close()
         }
-        overview.table.send(.rightMouseDown, at: try overview.point(s1))
+        overview.list.mouse(.rightMouseDown, at: try overview.point(s1))
         #expect(driver.menu.isOpen)
         #expect(h.selection.selectedId == nil)
         // The app gives each press to the menu first (its event monitor). A nil result stops the
         // press.
-        let point = overview.table.convert(try overview.point(s2), to: nil)
+        let point = overview.list.convert(try overview.point(s2), to: nil)
         let press = try MenuDriver.mouse(.leftMouseDown, at: point, in: overview.window)
-        if let event = driver.menu.handleMouse(press) { overview.table.mouseDown(with: event) }
-        overview.table.mouseUp(
+        if let event = driver.menu.handleMouse(press) { overview.list.mouseDown(with: event) }
+        overview.list.mouseUp(
             with: try MenuDriver.mouse(.leftMouseUp, at: point, in: overview.window))
         #expect(!driver.menu.isOpen)
         #expect(h.selection.selectedId == nil)
-        overview.table.send(.leftMouseDown, at: try overview.point(s2))
-        overview.table.send(.leftMouseUp, at: try overview.point(s2))
+        overview.list.mouse(.leftMouseDown, at: try overview.point(s2))
+        overview.list.mouse(.leftMouseUp, at: try overview.point(s2))
         expectEqual(h.selection.selectedId, s2)
     }
 

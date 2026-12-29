@@ -125,8 +125,8 @@ sent the session a prompt.
 ## Dismissing
 
 You can dismiss a question, an approval or an error when you don't want to deal with it now: with
-the × or D on its row, from the row's menu or in Selected Item. It only tidies up. Nothing is
-answered, approved or stopped, and the session waits as long as it takes. The rule is in
+the × or D on its row, or from its card or its menu. It only tidies up. Nothing is answered,
+approved or stopped, and the session waits as long as it takes. The rule is in
 `BifrostSessions/Model/Activity/RegistryDismissing.swift`.
 
 - A dismissed session goes under Dismissed with its state in grey. It leaves the number on the Dock

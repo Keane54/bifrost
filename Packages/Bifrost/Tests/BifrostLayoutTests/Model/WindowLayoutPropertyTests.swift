@@ -81,11 +81,17 @@ private struct Source {
         }
         var memory: [PanelID: LayoutRect] = [:]
         for _ in 0...int(0...3) { memory[panel()] = rect() }
-        return LayoutSnapshot(frames: frames, memory: memory)
+        var inside: [PanelID: OverviewSessions] = [:]
+        for _ in 0...int(0...2) {
+            inside[panel()] = OverviewSessions(
+                tabs: [panel(), panel()], front: panel(), beside: [panel(), panel(), panel()],
+                tiles: TilesSize(width: 500))
+        }
+        return LayoutSnapshot(frames: frames, memory: memory, inside: inside)
     }
 
     mutating func action(_ layout: WindowLayout) -> WindowAction {
-        switch int(0...15) {
+        switch int(0...20) {
         case 0: .open(panel())
         case 1: .close(panel())
         case 2: .replace(panel(), with: panel())
@@ -101,6 +107,11 @@ private struct Source {
         case 12: .bounds(bounds())
         case 13: .dropFocus
         case 14: .show(panel())
+        case 15: .tab(panel(), in: chance(50) ? panel() : nil)
+        case 16: .beside(panel(), in: chance(50) ? panel() : nil)
+        case 17: .ownPanel(panel(), at: chance(50) ? rect() : nil)
+        case 18: .focusList(panel())
+        case 19: .sizeTiles(panel(), TilesSize(width: 420))
         default: .load(snapshot(layout))
         }
     }
@@ -137,6 +148,20 @@ private func shapeRule(_ layout: WindowLayout) -> String? {
             return "frame \(frame.id.text) has a rect that is not finite"
         }
     }
+    for (overview, sessions) in layout.inside {
+        if overview.kind != .overview { return "\(overview) has sessions" }
+        if sessions.beside.count > OverviewSessions.maxBeside { return "too many are beside" }
+        if sessions.tabs.isEmpty != (sessions.front == nil) { return "the front is wrong" }
+        if sessions.tabs.isEmpty, !sessions.beside.isEmpty { return "there's no tab" }
+        if let front = sessions.front, !sessions.tabs.contains(front) { return "front is no tab" }
+        if let focus = sessions.focus, !sessions.shown.contains(focus) {
+            return "the keyboard is in a session that doesn't show"
+        }
+        for panel in sessions.all {
+            if panel.kind != .chat { return "\(panel) is in an Overview" }
+            if !seen.insert(panel).inserted { return "panel \(panel) is in two places" }
+        }
+    }
     let bounds = layout.bounds
     if !(bounds.w.isFinite && bounds.h.isFinite && bounds.w >= 1 && bounds.h >= 1) {
         return "bounds are bad"
@@ -170,16 +195,21 @@ private func actionRule(
     if let rule = focusRule(before, action, changed, after) { return rule }
     switch action {
     case .open(let panel):
-        guard let frame = after.frame(of: panel), after.frames.last?.id == frame.id,
-            frame.active == panel, !frame.minimised
+        // On top itself, or the Overview that has it now.
+        guard let frame = after.frames.last, !frame.minimised,
+            frame.active == panel || after.inside[frame.active]?.shown.contains(panel) == true
         else { return "open did not show the panel on top" }
     case .close(let panel):
-        if after.frame(of: panel) != nil { return "close left the panel" }
-        if changed != (before.frame(of: panel) != nil) { return "close reported a wrong change" }
+        if place(of: panel, in: after) != nil { return "close left the panel" }
+        if changed != (place(of: panel, in: before) != nil) {
+            return "close reported a wrong change"
+        }
     case .replace(let panel, let other):
-        if panel == other || before.frame(of: panel) == nil {
+        if panel == other || place(of: panel, in: before) == nil {
             if changed { return "replace changed with no good panel" }
-        } else if after.frame(of: panel) != nil || after.frame(of: other) == nil {
+        } else if place(of: panel, in: after) != nil {
+            return "replace left the panel"
+        } else if before.frame(of: panel) != nil, !after.isOpen(other) {
             return "replace did not swap the panel"
         }
     case .closeActive:
@@ -244,10 +274,37 @@ private func actionRule(
         if after.frames != before.frames { return "dropFocus changed the frames" }
         if changed != before.hasFocus { return "dropFocus reported a wrong change" }
     case .show(let panel):
-        if after.frame(of: panel) == nil { return "show did not open the panel" }
+        if !after.isOpen(panel) { return "show did not open the panel" }
         if after.focusedFrame?.id != before.focusedFrame?.id { return "show moved the focus" }
+    case .tab(let chat, let overview):
+        if chat.kind != .chat { return changed ? "tab moved another panel" : nil }
+        guard overview == nil || overview?.kind == .overview else { return nil }
+        let holder = after.overview(with: chat)
+        if let holder, after.frames.last?.active == holder, after.focusedPanel == chat {
+            return nil
+        }
+        // With no Overview on the screen it has a panel of its own.
+        if overview == nil, after.focusedPanel == chat { return nil }
+        return "tab did not show the chat"
+    case .beside(let chat, _):
+        if chat.kind != .chat { return changed ? "beside moved another panel" : nil }
+        if after.focusedPanel != chat { return "beside did not show the chat" }
+    case .ownPanel(let chat, _):
+        if chat.kind != .chat { return changed ? "ownPanel moved another panel" : nil }
+        if after.frames.last?.active != chat { return "ownPanel did not open a panel" }
+    case .focusList(let overview):
+        if after.frames != before.frames { return "focusList changed the frames" }
+        if after.inside[overview]?.focus != nil { return "focusList left the keyboard" }
+    case .sizeTiles, .list:
+        if after.frames != before.frames { return "the tiles' size changed the frames" }
     }
     return nil
+}
+
+private enum Place: Equatable { case frame(FrameID), inside(PanelID) }
+
+private func place(of panel: PanelID, in layout: WindowLayout) -> Place? {
+    layout.frame(of: panel).map { .frame($0.id) } ?? layout.overview(with: panel).map(Place.inside)
 }
 
 // The focus of the frames: dropFocus takes it, an action that brings a frame to the front gives
@@ -263,13 +320,17 @@ private func focusRule(
         expected = before.focusedFrame != nil
     case .open:
         expected = true
+    case .tab(let chat, _), .beside(let chat, _), .ownPanel(let chat, _):
+        // They bring a frame to the front, unless there's nothing to open.
+        expected = before.hasFocus || chat.kind == .chat && after.focusedPanel == chat
     case .focus(let id):
         expected = frameOf(before, id).map { !$0.minimised } == true || before.hasFocus
     case .restore(let id):
         expected = frameOf(before, id) != nil || before.hasFocus
     case .stack, .unstack:
         expected = changed || before.hasFocus
-    case .close, .replace, .closeActive, .setRect, .activate, .minimise, .lock, .bounds, .load:
+    case .close, .replace, .closeActive, .setRect, .activate, .minimise, .lock, .bounds, .load,
+        .focusList, .sizeTiles, .list:
         expected = before.hasFocus
     }
     if after.hasFocus != expected { return "the focus is \(after.hasFocus) after \(action)" }
@@ -296,6 +357,10 @@ private func roundTripRule(_ layout: WindowLayout) -> String? {
         return "a snapshot and a load did not keep the shown layout"
     }
     if copy.memory != layout.memory { return "a snapshot and a load did not keep the memory" }
+    let kept = copy.inside.mapValues { [$0.tabs, $0.beside, $0.front.map { [$0] } ?? []] }
+    let had = layout.inside.filter { $0.value.tabs != [] }
+        .mapValues { [$0.tabs, $0.beside, $0.front.map { [$0] } ?? []] }
+    if kept.filter({ $0.value[0] != [] }) != had { return "a load lost a session inside" }
     return nil
 }
 

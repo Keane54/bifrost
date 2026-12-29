@@ -39,6 +39,7 @@ import BifrostKeyboard
 import BifrostLayout
 import BifrostSessions
 import Observation
+import SwiftUI
 
 // What the text of a draft or of a text field saves: an edit of the settings, or the reason why
 // the text is refused before a save starts.
@@ -65,6 +66,9 @@ package struct SettingsLinks {
     // file, and the shell makes the switch.
     package var layoutMode: @MainActor () -> LayoutMode
     package var requestLayoutMode: @MainActor (LayoutMode) -> Void
+    // The small Bifrost over the rows of Appearance, which shows the layout and the Overview as
+    // they're chosen. nil: there's none.
+    package var layoutPreview: (@MainActor (LayoutMode, Settings) -> AnyView)?
     // Find the installed apps for a Terminal app setting. It reads the file system, so the model
     // runs it on the blocking executor. nil: the app selects offer only Automatic.
     package var appFinder: (@Sendable (TerminalAppID?) -> GeneralApps)?
@@ -97,6 +101,7 @@ package struct SettingsLinks {
         requestDisplayMode: @escaping @MainActor (DisplayMode) -> Void = { _ in },
         layoutMode: @escaping @MainActor () -> LayoutMode = { .panels },
         requestLayoutMode: @escaping @MainActor (LayoutMode) -> Void = { _ in },
+        layoutPreview: (@MainActor (LayoutMode, Settings) -> AnyView)? = nil,
         appFinder: (@Sendable (TerminalAppID?) -> GeneralApps)? = nil,
         loginItemProblem: @escaping @MainActor () -> LoginItemError? = { nil },
         accountUsageProblem: @escaping @MainActor () -> AccountUsageProblem? = { nil },
@@ -113,6 +118,7 @@ package struct SettingsLinks {
         self.requestDisplayMode = requestDisplayMode
         self.layoutMode = layoutMode
         self.requestLayoutMode = requestLayoutMode
+        self.layoutPreview = layoutPreview
         self.appFinder = appFinder
         self.loginItemProblem = loginItemProblem
         self.accountUsageProblem = accountUsageProblem

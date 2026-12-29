@@ -40,13 +40,13 @@ private final class StartingOverview {
         h.runner.attach(model, menu: driver.menu)
     }
 
-    // Wait until the list has these headings and names.
+    // Wait until the tiles have these headings and names.
     func waitFor(_ shown: [String]) async {
-        await waitUntil { self.body.rows.shown() == shown }
+        await waitUntil { self.body.list.shown == shown }
     }
 
     func line(_ name: String) -> OverviewLine? {
-        body.rows.place(name).flatMap { body.rows.line(body.rows.entries[$0], now: 0) }
+        body.list.tilesScene.lines.values.first { $0.name == name }
     }
 
     func close() {
@@ -129,11 +129,8 @@ struct NewSessionDialogTests {
         let first = try #require(h.row(s1))
         await waitUntil { overview.line("bifrost-test-n") != nil }
         expectEqual(
-            overview.body.rows.entries,
-            [
-                .heading(.working), .spot(.start(1), in: .working), .gap(.idle), .heading(.idle),
-                .spot(.row(first.sessionId), in: .idle),
-            ])
+            overview.body.list.tilesScene.shown.tiles.map(\.spots),
+            [[.start(1)], [.row(first.sessionId)]])
         let line = try #require(overview.line("bifrost-test-n"))
         expectEqual(line.text, StartingSession.startingText)
         expectEqual(line.project, "p")
@@ -142,7 +139,7 @@ struct NewSessionDialogTests {
         gate.openAll()
         await waitUntil { h.row(newId) != nil }
         expectEqual(h.runner.starter.starting.map(\.shortId), ["4cb23c30"])
-        await waitUntil { overview.body.rows.input?.rows[newId] != nil }
+        await waitUntil { overview.body.list.input?.rows[newId] != nil }
         #expect(overview.line("bifrost-test-n") == nil)
         #expect(h.selection.selectedId == nil)
         #expect(!h.chatOpen(newId))

@@ -1,6 +1,6 @@
 // The model of Selected Item (docs/behaviour/actions.md, "The Selected Item panel"): the content
 // of the selected row as values, and the actions of its controls. The panel and the details of
-// each Overview share one, so a draft, the chosen tab and an error are the same in both.
+// each Overview share one, so a draft, the open lines and an error are the same in both.
 //
 // The tests read the values and call the actions, as SwiftUI takes no synthetic click in a window
 // that's never ordered front. The model reads the selected row by its ID at each change
@@ -19,18 +19,21 @@ package final class SelectedItemModel {
 
     @ObservationIgnored package let runner: ActionRunner
     @ObservationIgnored package let sendBox: SendBoxModel
-    // The Overviews give the sessions, what happened while the user was away, the keys, the time
-    // and the Bifrost menu of the window.
+    // The Overviews give the sessions with what happened in them, the keys, the time and the
+    // Bifrost menu of the window.
     @ObservationIgnored package let overviews: OverviewModel
     @ObservationIgnored package let look: PanelLook
 
-    // The tab somebody chose. It stays when they pick another session, and one that's empty there
-    // makes way for the first that isn't.
-    package var tab = SelectedItemTab.response
-    // The agents whose line is open and the picked one, for each session. They go when Bifrost
+    // The lines of agents that are open and the picked line, for each session. They go when Bifrost
     // quits.
-    private var open: [String: Set<String>] = [:]
-    private var picked: [String: String] = [:]
+    private var open: [String: Set<ActivityPart.Line.ID>] = [:]
+    private var picks: [String: ActivityPart.Line.ID] = [:]
+    // What happened in the session that shows. There can be a lot of it, so a change in another
+    // session doesn't work it out again.
+    @ObservationIgnored
+    private var happened: (past: ActivityPart.Past, lines: [ActivityPart.Line])?
+    // How often it was worked out, for a test.
+    @ObservationIgnored package private(set) var pastsMade = 0
 
     package init(runner: ActionRunner, overviews: OverviewModel, look: PanelLook) {
         self.runner = runner
@@ -68,56 +71,41 @@ package final class SelectedItemModel {
             .map(\.name)
     }
 
-    // MARK: - The Activity tab
+    // MARK: - The list
 
-    private func activity(_ row: SessionRow) -> ActivityPart {
-        let id = row.sessionId
+    // What runs in a session and what happened in it.
+    func activity(_ row: SessionRow) -> ActivityPart {
+        let (id, now) = (row.sessionId, overviews.nowMilliseconds)
+        let past = ActivityPart.Past(
+            row.activity, history: overviews.sessions.history(of: id),
+            hasCard: overviews.hasCard(id), now: now)
+        if happened?.past != past {
+            happened = (past, past.lines)
+            pastsMade += 1
+        }
         return ActivityPart(
-            row.activity, recent: overviews.sessions.recent, session: id, open: open[id] ?? [],
-            picked: picked[id], now: overviews.nowMilliseconds)
+            row.activity, happened: happened?.lines ?? [], open: open[id] ?? [], now: now)
     }
 
-    // The key of the tab: show it, or go back to the last response. The result is true when it
-    // shows, and nil when the session has no activity.
-    package func toggleActivity(_ sessionId: String) -> Bool? {
-        let rows = overviews.sessions.rows
-        guard let row = rows.first(where: { $0.sessionId == sessionId }), !activity(row).isEmpty
-        else { return nil }
-        tab = tab == .activity ? .response : .activity
-        return tab == .activity
-    }
+    // The line that the keyboard is on, once it has been in the list.
+    func picked(in session: String) -> ActivityPart.Line.ID? { picks[session] }
+    func pick(_ line: ActivityPart.Line.ID?, in session: String) { picks[session] = line }
 
     // A click on an agent's line, which opens or closes it.
-    package func toggleAgent(_ agent: String, _ sessionId: String) {
-        picked[sessionId] = agent
-        if open[sessionId]?.remove(agent) == nil { open[sessionId, default: []].insert(agent) }
-    }
-
-    package func stepAgent(by step: Int) {
-        guard let row = selection.selectedRow else { return }
-        picked[row.sessionId] = activity(row).step(by: step)
-    }
-
-    // Enter in the list does what a click does.
-    package func enterAgent() {
-        guard let row = selection.selectedRow, let agent = activity(row).picked else { return }
-        toggleAgent(agent, row.sessionId)
+    func toggle(_ line: ActivityPart.Line.ID, in session: String) {
+        picks[session] = line
+        if open[session]?.remove(line) == nil { open[session, default: []].insert(line) }
     }
 
     // MARK: - The actions
 
-    // A button of the header, on the session it was drawn for.
+    // A button of the header or the card, on the session it was drawn for.
     package func press(_ button: HeaderButton, _ sessionId: String) {
         press(button.action, sessionId)
     }
 
     package func press(_ action: ActionID, _ sessionId: String) {
         runner.run(action, sessionId)
-    }
-
-    // What the button for Dismiss, Restore or Mark as read says, with its key.
-    func markTip(_ mark: ActionID) -> String {
-        [mark.label, overviews.shownKey(.dismiss)].compactMap(\.self).joined(separator: "  ")
     }
 
     // The menu of the row, under its button. Send message and Run slash command go to the message

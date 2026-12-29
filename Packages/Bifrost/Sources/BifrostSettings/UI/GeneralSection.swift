@@ -83,8 +83,7 @@ package struct GeneralSection {
         case .animatedBackground:
             "Slowly shifting colours behind the panels. Turn it off to save battery."
         case .layoutMode:
-            "Fixed puts your sessions, the chat and Reviews in three set columns. Your panels, "
-                + "saved layouts and modules stay as they are."
+            "Fixed puts your sessions, the chat and Reviews in three set columns."
         default: nil
         }
     }
@@ -328,6 +327,7 @@ package struct GeneralSection {
                     model: model, label: label, value: model.links.layoutMode(),
                     choices: Self.layoutChoices, choose: { choose(layoutMode: $0) })
             }
+        case .overviewStyle, .overviewPosition, .overviewSize: overviewRow(row)
         case .introduction:
             IntroRow(model: model)
         }

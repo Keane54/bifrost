@@ -49,10 +49,12 @@ package enum RowMenuModel {
     ]
 
     // The entries of the menu of the row, in order. Dismiss or Mark as read, or what takes it back,
-    // comes first for a row that has one. Open shows while the chat window is closed,
-    // and Close window while it is open. The watch entries depend on the watch of the row. Take
-    // control shows only for an external row, and Resume only for a parked row. Each other entry
-    // shows for each row, and is off with its reason where it does not apply.
+    // comes first for a row that has one. Open shows while the chat window is closed, and Close
+    // window while it is open. With an Overview on the screen there are three ways to open it, and
+    // each of them also moves one that's open already, or goes to it. The watch entries depend on
+    // the watch of the row. Take control shows only for an external row, and Resume only for a
+    // parked row. Each other entry shows for each row, and is off with its reason where it does
+    // not apply.
     package static func entries(_ row: SessionRow, _ ctx: ActionContext) -> [RowMenuEntry] {
         func entry(_ id: ActionID) -> RowMenuEntry {
             let label = id.label
@@ -63,7 +65,11 @@ package enum RowMenuModel {
         let rowClass = ActionModel.rowClass(row)
         // nil is a separator.
         var ids: [ActionID?] = row.attentionAction.map { [$0] } ?? []
-        if !ctx.chatOpen { ids.append(.open) }
+        if ctx.hasOverview {
+            ids += [.open, .openBeside, .openPanel, nil]
+        } else if !ctx.chatOpen {
+            ids.append(.open)
+        }
         ids += [.sendMessage, .runSlash, .compact, .handOver, .interrupt, nil, .setPriority]
         ids += row.watch == nil ? [.watchAdd] : [.watchColour, .watchRemove]
         ids += [.rename, .showInfo, .copyId, .openProject, .openInTerminal, nil]

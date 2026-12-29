@@ -1,6 +1,6 @@
-// What Selected Item and the Overview's details show about a session, as plain values
-// (docs/behaviour/actions.md, "The Selected Item panel"). The view only lays them out, so the tests
-// read these.
+// What Selected Item, the details of an Overview and the card of a session show about it, as plain
+// values (docs/behaviour/actions.md, "The Selected Item panel"). The views only lay them out, so
+// the tests read these.
 import BifrostKeyboard
 import BifrostLook
 import BifrostSessions
@@ -11,15 +11,28 @@ package struct StatusMark: Equatable {
     package var text: String
 }
 
-// One row of the Info tab: the label, the value ("-" for no value) and the tooltip of the value.
-package struct FactRow: Identifiable, Equatable {
+// What's known about an agent besides its result: the label and the value.
+package struct FactRow: Identifiable, Equatable, Sendable {
     package var label: String
     package var value: String
-    package var tip: String?
-    package var colour: TokenColour?
-    // A second line in amber: the other sessions in the same folder.
-    package var warning: String?
     package var id: String { label }
+
+    package init(_ label: String, _ value: String) {
+        self.label = label
+        self.value = value
+    }
+}
+
+// The two lines under the header, and the one about its folder. What isn't known isn't there.
+package struct Facts: Equatable {
+    package var project: String?
+    // The tooltip of the project.
+    package var folder: String?
+    package var branch: String?
+    // The model, the priority, the cost and the start.
+    package var more: [String] = []
+    // The other sessions that work in the same folder.
+    package var sharing: String?
 }
 
 // The context in the header: the fill from 0 to 100, its colour (the band of the shown percent)
@@ -30,17 +43,7 @@ package struct ContextBar: Equatable {
     package var text: String
 }
 
-// The line under the name: the state, and how long it's been going.
-package struct StateLine: Equatable {
-    package var words: ActivityWords
-    // What runs, which is cut when there isn't room for it, and its time, which never is.
-    package var tool: String?
-    package var toolTime: ActivityWords.Piece?
-    // The age of the state while no tool has a time of its own.
-    package var age: String?
-}
-
-// A button in the header. The key is the one that does the same from the list.
+// A button in the header or in the card. The key is the one that does the same from the list.
 package struct HeaderButton: Equatable, Identifiable {
     package var action: ActionID
     package var title: String
@@ -50,11 +53,11 @@ package struct HeaderButton: Equatable, Identifiable {
     package var id: ActionID { action }
 }
 
-// What the session waits for, or what went wrong. It's under the header.
+// What the session waits for, or what went wrong.
 package enum PromptCard: Equatable {
     case questions([SessionQuestion])
-    // The label over the command, the file or the tool, and its text.
-    case approval(label: String, text: String)
+    // The command, the file or the tool, with a label over it when an agent asks.
+    case approval(label: String?, text: String)
     case error(String)
 
     // nil when only the wait is known, or when several calls wait and nothing says which one it's
@@ -65,12 +68,13 @@ package enum PromptCard: Equatable {
         switch activity.request {
         case .questions(let questions) where !questions.isEmpty: return .questions(questions)
         case .approval(let subject, let agent):
-            let from = agent.map { ", from \($0)" } ?? ""
-            switch subject {
-            case .command(let text): return .approval(label: "Command" + from, text: text)
-            case .file(let text): return .approval(label: "File" + from, text: text)
-            case .tool(let text): return .approval(label: "Tool" + from, text: text)
-            }
+            let kind =
+                switch subject {
+                case .command: "Command"
+                case .file: "File"
+                case .tool: "Tool"
+                }
+            return .approval(label: agent.map { "\(kind), from \($0)" }, text: subject.text)
         case .questions, .several, nil: return nil
         }
     }
@@ -84,28 +88,14 @@ package struct ResponseText: Equatable {
     package var isCut: Bool
 }
 
-package enum SelectedItemTab: CaseIterable {
-    case response, activity, info
-
-    package var title: String {
-        switch self {
-        case .response: "Last response"
-        case .activity: "Activity"
-        case .info: "Info"
-        }
-    }
-}
-
 package struct SelectedItemDetails: Equatable {
     package var sessionId: String
-    package var name: String
+    // The name, the sign and the age, from the same values as the tile.
+    package var line: OverviewLine
     package var nameTip: String
-    package var state: StateLine
-    // Dismissed, so what it says is grey until something new comes in.
-    package var isDismissed: Bool
-    // Dismiss, Restore or Mark as read, whichever fits the state. Mark as unread is only in the
-    // menu, as nothing here asks for it.
-    package var mark: ActionID?
+    // The state in a word or a few, and when nothing has been heard for a while, how long.
+    package var state: String
+    package var quiet: ActivityWords.Piece?
     package var status: StatusMark?
     package var main: HeaderButton
     // Interrupt while the session works, or Hand over once its context is nearly full.
@@ -113,11 +103,23 @@ package struct SelectedItemDetails: Equatable {
     // nil while the percent isn't known.
     package var context: ContextBar?
     package var card: PromptCard?
+    // What runs now.
+    package var tool: String?
     package var response: ResponseText?
-    // How old the response is, when that's not what the state says.
-    package var responseAge: String?
+    // The response is older than what the state says.
+    package var isResponseOlder: Bool
+    package var facts: Facts
     package var activity: ActivityPart
-    package var facts: [FactRow]
+
+    // The card shows the response. A question in ordinary words is the end of one, so the rest of
+    // it is there with that, and nothing else that asks has it.
+    package var cardHasResponse: Bool {
+        switch card {
+        case nil: true
+        case .questions(let questions): questions.allSatisfy(\.choices.isEmpty)
+        case .approval, .error: false
+        }
+    }
 
     // The details of the row at the time now, with the context of the runner and the texts of the
     // status. key gives the key of a slot as it shows, and sharing has the names of the other
@@ -127,13 +129,14 @@ package struct SelectedItemDetails: Equatable {
         key: (KeySlot) -> String? = { _ in nil }, sharing: [String] = [],
         activity: ActivityPart = ActivityPart()
     ) -> SelectedItemDetails {
-        let (doing, state) = (row.activity, stateLine(row, now: now))
+        let doing = row.activity
+        let words = ActivityWords.of(row, now: now)
+        let isWorking = doing.state == .working
         let percent = row.usage?.contextPercent
-        let age = doing.respondedAt.map { ActivityWords.length($0, now) }
+        func age(_ since: Int?) -> String? { since.map { ActivityWords.length($0, now) } }
         return SelectedItemDetails(
-            sessionId: row.sessionId, name: row.name, nameTip: aliasTip(row), state: state,
-            isDismissed: row.isDismissed,
-            mark: row.attentionAction == .markUnread ? nil : row.attentionAction,
+            sessionId: row.sessionId, line: OverviewLine(row, now: now), nameTip: aliasTip(row),
+            state: words.state, quiet: isWorking && doing.tool == nil ? words.rest.last : nil,
             status: texts.kind.map { StatusMark(kind: $0, text: texts.text) },
             main: main(row, ctx, key), next: next(row, ctx, key),
             context: percent.map {
@@ -142,53 +145,24 @@ package struct SelectedItemDetails: Equatable {
                     colour: bandColour(OverviewFormat.shownContextBand($0)),
                     text: OverviewFormat.percent($0))
             },
-            card: .of(doing),
+            card: .of(doing), tool: isWorking ? doing.tool?.text : nil,
             response: doing.lastResponse.map {
                 ResponseText(text: $0, at: doing.respondedAt, isCut: doing.isResponseCut)
             },
-            responseAge: age == state.age ? nil : age, activity: activity,
-            facts: facts(row, now: now, sharing: sharing))
+            isResponseOlder: doing.respondedAt != nil && age(doing.respondedAt) != age(doing.since),
+            facts: facts(row, now: now, sharing: sharing), activity: activity)
     }
 
-    // The tab that shows: the chosen one, or the first one that has something.
-    package func tab(_ chosen: SelectedItemTab) -> SelectedItemTab {
-        has(chosen) ? chosen : SelectedItemTab.allCases.first(where: has) ?? .info
-    }
-
-    package func has(_ tab: SelectedItemTab) -> Bool {
-        switch tab {
-        case .response: response != nil
-        case .activity: !activity.isEmpty
-        case .info: true
-        }
-    }
-
-    // MARK: - The header
-
-    private static func stateLine(_ row: SessionRow, now: Int) -> StateLine {
-        let activity = row.activity
-        let words = ActivityWords.of(row, now: now)
-        if activity.state == .working, let time = words.rest.last {
-            return StateLine(words: words, tool: activity.tool?.text, toolTime: time)
-        }
-        return StateLine(words: words, age: activity.since.map { ActivityWords.length($0, now) })
-    }
+    // MARK: - The buttons
 
     private static func main(
         _ row: SessionRow, _ ctx: ActionContext, _ key: (KeySlot) -> String?
     ) -> HeaderButton {
         func shown(_ slot: String) -> String? { KeySlot(slot).flatMap(key) }
-        switch ActionModel.rowClass(row) {
-        case .parked: return button(.resume, row, ctx, shown("resume:mod"))
-        case .external: return button(.openInTerminal, row, ctx, shown("open-in-terminal:key"))
-        case .owned:
-            let isChoice =
-                if case .questions(let questions)? = PromptCard.of(row.activity) {
-                    questions.contains { !$0.choices.isEmpty }
-                } else { false }
-            return button(
-                .open, title: isChoice ? "Answer" : nil, row, ctx,
-                shown("open:key2") ?? shown("open:key"))
+        return switch ActionModel.rowClass(row) {
+        case .parked: button(.resume, row, ctx, shown("resume:mod"))
+        case .external: button(.openInTerminal, row, ctx, shown("open-in-terminal:key"))
+        case .owned: button(.open, row, ctx, shown("open:key2") ?? shown("open:key"))
         }
     }
 
@@ -204,42 +178,27 @@ package struct SelectedItemDetails: Equatable {
     }
 
     private static func button(
-        _ action: ActionID, title: String? = nil, _ row: SessionRow, _ ctx: ActionContext,
-        _ key: String?
+        _ action: ActionID, _ row: SessionRow, _ ctx: ActionContext, _ key: String?
     ) -> HeaderButton {
         let state = ActionModel.state(action, row, ctx)
         return HeaderButton(
-            action: action, title: title ?? action.label, key: key,
+            action: action, title: action.label, key: key,
             reason: state.enabled ? nil : state.reason)
     }
 
-    // MARK: - Info
+    // MARK: - The facts
 
-    private static func facts(_ row: SessionRow, now: Int, sharing: [String]) -> [FactRow] {
-        var facts = [
-            FactRow(
-                label: "Project", value: orDash(OverviewFormat.projectLabel(row.cwd)),
-                tip: row.cwd.isEmpty ? nil : row.cwd),
-            FactRow(
-                label: "Branch", value: orDash(row.branch),
-                warning: sharing.isEmpty
-                    ? nil : "Same folder as \(sharing.joined(separator: ", "))"),
-        ]
-        if row.kind == .external {
-            let app = row.terminalApp.flatMap { $0.isEmpty ? nil : " (\($0))" } ?? ""
-            facts.append(FactRow(label: "Kind", value: "External" + app))
-        }
-        facts += [
-            FactRow(
-                label: "Priority", value: orDash(row.priority.map { "\($0.rawValue)" }),
-                colour: row.priority.map { ThemeTokens.priority($0.rawValue) }),
-            FactRow(label: "Model", value: orDash(row.model)),
-            FactRow(label: "Cost", value: orDash(OverviewFormat.cost(row.usage?.costUsd))),
-            FactRow(
-                label: "Started",
-                value: row.startedAt > 0 ? TimeText.when(row.startedAt, now: now) : "-"),
-        ]
-        return facts
+    private static func facts(_ row: SessionRow, now: Int, sharing: [String]) -> Facts {
+        func known(_ text: String?) -> String? { text?.isEmpty == false ? text : nil }
+        return Facts(
+            project: known(OverviewFormat.projectName(row.cwd)), folder: known(row.cwd),
+            branch: known(row.branch),
+            more: [
+                known(row.model), row.priority.map { "Priority \($0.rawValue)" },
+                known(OverviewFormat.cost(row.usage?.costUsd)),
+                row.startedAt > 0 ? "Started \(TimeText.when(row.startedAt, now: now))" : nil,
+            ].compactMap(\.self),
+            sharing: sharing.isEmpty ? nil : "Same folder as \(sharing.joined(separator: ", "))")
     }
 
     // The fill colour of each band of the context bar, and the strong text colour with no band.
@@ -250,12 +209,6 @@ package struct SelectedItemDetails: Equatable {
         case .high: ThemeTokens.ctxHigh
         case nil: ThemeTokens.textStrong
         }
-    }
-
-    // An empty value shows "-".
-    private static func orDash(_ text: String?) -> String {
-        guard let text, !text.isEmpty else { return "-" }
-        return text
     }
 }
 

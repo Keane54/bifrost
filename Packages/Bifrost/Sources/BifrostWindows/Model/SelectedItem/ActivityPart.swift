@@ -1,82 +1,159 @@
-// What the Activity tab of Selected Item shows (docs/behaviour/actions.md, "The Activity tab"): the
-// agents of the session, what it runs in the background, and what happened while the user was away.
+// The list of Selected Item (docs/behaviour/actions.md, "What runs and what happened"): what the
+// session runs now, and under it what happened in it since Bifrost started, newest first.
 import BifrostSessions
+import Foundation
 
 package struct ActivityPart: Equatable {
-    // One agent, with the agents it started below it, one step in.
-    package struct Agent: Equatable, Identifiable {
-        package var id: String
-        package var task: String
-        package var words: ActivityWords
-        // What it's doing or how it ended, and since when or for how long.
-        package var line: String
-        package var depth: Int
-        // What shows once the line is open.
-        package var result: String?
-        package var facts: [FactRow]
-        package var isOpen: Bool
+    package struct Line: Equatable, Identifiable {
+        package enum ID: Hashable, Sendable {
+            // The same one while the agent runs and once it has ended.
+            case agent(String)
+            // Two of the same command can run at once.
+            case command(String, copy: Int)
+            case event(Int)
+        }
+
+        package enum Sign: Equatable, Sendable {
+            case state(ActivityWords.Sign)
+            case newResponse
+            // An agent that did what it was asked.
+            case done
+            case command
+        }
+
+        // What shows once the line of an agent is open.
+        package struct More: Equatable, Sendable {
+            package var result: String?
+            package var facts: [FactRow]
+        }
+
+        package var id: ID
+        // How long it has run, or when it happened. The time of a command isn't known.
+        package var time = ""
+        // The whole time of something that wasn't today.
+        package var timeTip = ""
+        package var sign: Sign
+        // The task or the command, or the state of what happened.
+        package var title: String
+        package var isRed = false
+        // What the agent's doing, or what was said or asked.
+        package var text: String?
+        // True for something that happened, which is in words and not in code.
+        package var isEvent = false
+        // How many agents are above this one.
+        package var depth = 0
+        // Only the line of an agent opens.
+        package var more: More?
+        package var isOpen = false
     }
 
-    // One thing that happened while the user was away.
-    package struct Event: Equatable, Identifiable {
-        package var id: Int
-        package var time: String
-        package var text: String
-        package var kind: String
-        package var isRed: Bool
-    }
-
-    package var agents: [Agent] = []
-    // The one with the stripe while the list has the keyboard.
-    package var picked: String?
-    package var background: [String] = []
-    // How long the user was away: "4h".
-    package var away = ""
-    package var events: [Event] = []
-    // What runs now, for the number on the tab.
-    package var running = 0
+    package var running: [Line] = []
+    package var happened: [Line] = []
 
     package init() {}
 
-    package var isEmpty: Bool { agents.isEmpty && background.isEmpty && events.isEmpty }
+    package var isEmpty: Bool { running.isEmpty && happened.isEmpty }
+    package var lines: [Line] { running + happened }
 
+    // history has the newest first. While the card of the session shows, hasCard is true, and what
+    // it has in full isn't here as well.
     package init(
-        _ activity: SessionActivity, recent: RecentActivity? = nil, session: String = "",
-        open: Set<String> = [], picked: String? = nil, now: Int
+        _ activity: SessionActivity, history: [SessionEvent] = [], hasCard: Bool = false,
+        open: Set<Line.ID> = [], now: Int
     ) {
-        agents = Self.agents(activity, open: open, now: now)
-        self.picked = agents.contains { $0.id == picked } ? picked : agents.first?.id
-        background = activity.background
-        running = activity.runningAgents.count + activity.background.count
-        guard let recent, let own = recent.sessions.first(where: { $0.id == session }) else {
-            return
+        let past = Past(activity, history: history, hasCard: hasCard, now: now)
+        self.init(activity, happened: past.lines, open: open, now: now)
+    }
+
+    // happened has the lines of Past, which there can be a thousand of.
+    package init(
+        _ activity: SessionActivity, happened: [Line], open: Set<Line.ID> = [], now: Int
+    ) {
+        let tasks = Self.tasks(activity.agents)
+        running = Self.agents(activity, now: now).map { agent, depth in
+            Self.line(agent, depth: depth, tasks: tasks, now: now)
         }
-        away = Self.length(recent.away)
-        events = own.events.map { event in
-            Event(
-                id: event.id, time: TimeText.clockOrDay(event.at, now: now),
-                text: event.agent ?? event.text ?? "", kind: Self.word(event),
-                isRed: event.kind == .failed || event.kind == .error)
+        var copies: [String: Int] = [:]
+        running += activity.background.map { command in
+            copies[command, default: 0] += 1
+            return Line(
+                id: .command(command, copy: copies[command] ?? 1), sign: .command, title: command)
+        }
+        self.happened = happened
+        guard !open.isEmpty else { return }
+        for index in running.indices { running[index].isOpen = open.contains(running[index].id) }
+        for index in happened.indices where happened[index].more != nil {
+            self.happened[index].isOpen = open.contains(happened[index].id)
         }
     }
 
-    // The agent that many steps from the picked one, or the nearest end.
-    package func step(by step: Int) -> String? {
-        guard !agents.isEmpty else { return nil }
-        let index = agents.firstIndex { $0.id == picked } ?? 0
-        return agents[min(max(index + step, 0), agents.count - 1)].id
+    // Everything that the lines of what happened come from. They're only other ones when this is.
+    package struct Past: Equatable {
+        private let events: [SessionEvent]
+        private let agents: [SessionAgent]
+        private let inCard: SessionEvent.ID?
+        // The times only depend on the day.
+        private let today: Int
+
+        package init(
+            _ activity: SessionActivity, history: [SessionEvent], hasCard: Bool, now: Int
+        ) {
+            events = history
+            agents = activity.agents
+            inCard = hasCard ? ActivityPart.inTheCard(activity, history) : nil
+            let time = Date(timeIntervalSince1970: Double(now) / 1000)
+            today = Calendar.current.startOfDay(for: time).millisecondsSince1970
+        }
+
+        package var lines: [Line] {
+            let tasks = ActivityPart.tasks(agents)
+            // An agent that was woken again has more than one end, and only its last one is the
+            // agent.
+            var known = Set(agents.filter { !$0.state.ended }.map(\.id))
+            return events.filter { $0.id != inCard }.map { event in
+                let isLast = event.agent.map { known.insert($0.id).inserted } ?? false
+                return ActivityPart.line(event, isLast: isLast, agents, tasks: tasks, now: today)
+            }
+        }
     }
 
-    // MARK: - The agents
+    // These lines for as long as somebody's at the ones in old: those stay in their order with
+    // what they say now, also the ones that have ended, and only new ones come in above them.
+    package func holding(_ old: ActivityPart) -> ActivityPart {
+        let new = Dictionary(lines.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let known = Set(old.lines.map(\.id))
+        var held = self
+        held.running =
+            running.filter { !known.contains($0.id) } + old.running.map { new[$0.id] ?? $0 }
+        held.happened =
+            happened.filter { !known.contains($0.id) } + old.happened.map { new[$0.id] ?? $0 }
+        return held
+    }
 
+    // The one that the keyboard is on: the picked one, or the first. When the picked one has gone
+    // it's the next that was under it in old, or else over it.
+    package func picked(_ id: Line.ID?, after old: ActivityPart = ActivityPart()) -> Line.ID? {
+        let there = Set(lines.map(\.id))
+        if let id, there.contains(id) { return id }
+        let before = old.lines.map(\.id)
+        let place = before.firstIndex { $0 == id } ?? before.endIndex
+        let near = place == before.endIndex ? [] : before[place...] + before[..<place].reversed()
+        return near.first(where: there.contains) ?? lines.first?.id
+    }
+
+    // The line that many steps from there, or the nearest end.
+    package func step(from id: Line.ID?, by step: Int) -> Line.ID? {
+        guard !isEmpty else { return nil }
+        let index = lines.firstIndex { $0.id == picked(id) } ?? 0
+        return lines[min(max(index + step, 0), lines.count - 1)].id
+    }
+
+    // MARK: - What runs
+
+    // An agent is under the one that started it, one step in.
     private static func agents(
-        _ activity: SessionActivity, open: Set<String>, now: Int
-    ) -> [Agent] {
-        let tasks = Dictionary(
-            activity.agents.map { ($0.id, task($0)) }, uniquingKeysWith: { first, _ in first })
-        func line(_ agent: SessionAgent, depth: Int) -> Agent {
-            Self.agent(agent, depth: depth, tasks: tasks, isOpen: open.contains(agent.id), now: now)
-        }
+        _ activity: SessionActivity, now: Int
+    ) -> [(agent: SessionAgent, depth: Int)] {
         // What needs somebody first, then the longest run. All of them grow at the same pace, so
         // the lines stay where they are.
         let running = activity.runningAgents.sorted { one, two in
@@ -88,22 +165,18 @@ package struct ActivityPart: Equatable {
         let children = Dictionary(grouping: running) { agent in
             agent.parent.flatMap { ids.contains($0) ? $0 : nil }
         }
-        var lines: [Agent] = []
+        var lines: [(SessionAgent, Int)] = []
         var seen: Set<String> = []
         func add(_ agents: [SessionAgent], depth: Int) {
             for agent in agents where seen.insert(agent.id).inserted {
-                lines.append(line(agent, depth: depth))
+                lines.append((agent, depth))
                 add(children[agent.id] ?? [], depth: depth + 1)
             }
         }
         add(children[nil] ?? [], depth: 0)
         // Two that name each other as the parent have nobody above them, and still show.
         add(running, depth: 0)
-        let ended = activity.endedAgents.sorted { one, two in
-            if (one.state == .failed) != (two.state == .failed) { return one.state == .failed }
-            return (one.endedAt ?? 0) > (two.endedAt ?? 0)
-        }
-        return lines + ended.map { line($0, depth: 0) }
+        return lines
     }
 
     // One that went quiet is inactive here as well, as its line says.
@@ -112,46 +185,102 @@ package struct ActivityPart: Equatable {
         return ActivityWords.isInactive(agent, now: now) ? 1 : 2
     }
 
+    private static func tasks(_ agents: [SessionAgent]) -> [String: String] {
+        Dictionary(agents.map { ($0.id, task($0)) }, uniquingKeysWith: { first, _ in first })
+    }
+
     private static func task(_ agent: SessionAgent) -> String {
         [agent.task, agent.type].compactMap(\.self).first { !$0.isEmpty } ?? "Agent"
     }
 
-    private static func agent(
-        _ agent: SessionAgent, depth: Int, tasks: [String: String], isOpen: Bool, now: Int
-    ) -> Agent {
+    private static func line(
+        _ agent: SessionAgent, depth: Int, tasks: [String: String], now: Int
+    ) -> Line {
+        let words = ActivityWords.of(agent, now: now)
+        let ran = agent.runTime(now: now).map { Int($0.components.seconds) * 1000 }
+        let isQuiet = agent.state == .approval || ActivityWords.isInactive(agent, now: now)
+        return Line(
+            id: .agent(agent.id), time: ran.map { OverviewFormat.age(now - $0, now: now) } ?? "",
+            sign: .state(words.sign), title: task(agent),
+            text: isQuiet ? words.text : agent.tool?.text ?? words.state, depth: depth,
+            more: more(agent, tasks: tasks))
+    }
+
+    private static func more(_ agent: SessionAgent, tasks: [String: String]) -> Line.More {
         let facts = [
             ("Started by", agent.parent.flatMap { tasks[$0] }), ("Type", agent.type),
             ("Branch", agent.branch),
         ]
-        let words = ActivityWords.of(agent, now: now)
-        let isRunning = agent.state == .working || agent.state == .approval
-        let time = agent.runTime(now: now).map { ", " + ActivityWords.length($0) } ?? ""
-        return Agent(
-            id: agent.id, task: task(agent), words: words,
-            line: isRunning && !ActivityWords.isInactive(agent, now: now)
-                ? (agent.tool?.text ?? words.state) + time : words.text,
-            depth: depth, result: agent.result,
-            facts: facts.compactMap { label, value in
-                value.map { FactRow(label: label, value: $0) }
-            }, isOpen: isOpen)
+        return Line.More(
+            result: agent.result,
+            facts: facts.compactMap { label, value in value.map { FactRow(label, $0) } })
     }
 
-    // MARK: - While the user was away
+    // MARK: - What happened
 
-    private static func word(_ event: RecentActivity.Event) -> String {
+    // The newest of the session itself, when that's what its card is about. A session that works
+    // has gone on since.
+    private static func inTheCard(
+        _ activity: SessionActivity, _ history: [SessionEvent]
+    ) -> SessionEvent.ID? {
+        let kind: SessionEvent.Kind? =
+            switch activity.state {
+            case .question: .question
+            case .approval: .approval
+            case .error: .error
+            case .finished: .finished
+            case .interrupted: .interrupted
+            case .working, .waitingForAgents, .parked, nil: nil
+            }
+        let newest = history.first { $0.agent == nil }
+        return newest?.kind == kind ? newest?.id : nil
+    }
+
+    private static func line(
+        _ event: SessionEvent, isLast: Bool, _ agents: [SessionAgent], tasks: [String: String],
+        now: Int
+    ) -> Line {
+        // Its branch is only known in the session itself.
+        let agent = event.agent.map { ended in
+            agents.first { $0.id == ended.id && $0.endedAt == ended.endedAt } ?? ended
+        }
+        let when = TimeText.when(event.at, now: now)
+        let time = TimeText.clockOrDate(event.at, now: now)
+        return Line(
+            id: agent.flatMap { isLast ? .agent($0.id) : nil } ?? .event(event.id), time: time,
+            timeTip: when == time ? "" : when, sign: sign(event), title: state(event),
+            isRed: event.kind == .failed || event.kind == .error,
+            text: agent.map(task) ?? text(event), isEvent: true,
+            more: agent.map { more($0, tasks: tasks) })
+    }
+
+    private static func sign(_ event: SessionEvent) -> Line.Sign {
         switch event.kind {
-        case .finished: event.agent == nil ? "New response" : "Finished"
-        case .failed: "Failed"
+        case .finished: event.agent == nil ? .newResponse : .done
+        case .failed, .error: .state(.error)
+        case .interrupted: .state(.interrupted)
+        case .question, .approval: .state(.asks)
+        }
+    }
+
+    private static func state(_ event: SessionEvent) -> String {
+        let isAgent = event.agent != nil
+        return switch event.kind {
+        case .finished: isAgent ? "Agent finished" : SessionGroup.newResponseState
+        case .failed: "Agent failed"
         case .error: "Error"
-        case .interrupted: "Interrupted"
+        case .interrupted: isAgent ? "Agent interrupted" : "Interrupted"
         case .question: "Question"
         case .approval: "Requires approval"
         }
     }
 
-    // "4h", or "45m" for less than an hour.
-    private static func length(_ span: RecentActivity.Span) -> String {
-        let minutes = Int(span.length.components.seconds / 60)
-        return minutes < 60 ? "\(minutes)m" : "\((minutes + 30) / 60)h"
+    // On one line, without the marks of its Markdown.
+    private static func text(_ event: SessionEvent) -> String? {
+        let text = event.text.map {
+            event.kind == .finished || event.kind == .interrupted
+                ? OverviewLine.start(of: $0) : OverviewLine.oneLine($0)
+        }
+        return text?.isEmpty == true ? nil : text
     }
 }

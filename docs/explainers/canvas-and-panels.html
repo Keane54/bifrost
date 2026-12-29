@@ -238,7 +238,7 @@ always in this order:</p>
 a chat or Show Info ID, the session ID can be written in upper or lower case.</p>
 <div class="scroll"><table class="stack">
   <tr><th>Panel ID</th><th>Kind</th><th>Default size</th><th>What it shows now</th></tr>
-  <tr><td><code>overview:1</code> to <code>overview:99</code></td><td>Overview</td><td>760 × 360</td><td>The Overview: its list of sessions, its keys and its error line (<code>OverviewPanels</code>)</td></tr>
+  <tr><td><code>overview:1</code> to <code>overview:99</code></td><td>Overview</td><td>760 × 360</td><td>The Overview: its tiles or folder tabs, the sessions open next to them, its details and its error line (<code>OverviewPanels</code>)</td></tr>
   <tr><td><code>chat:&lt;session ID&gt;</code></td><td>Chat</td><td>720 × 480</td><td>A live terminal (<code>ChatTerminals</code>)</td></tr>
   <tr><td><code>show-info:&lt;session ID&gt;</code></td><td>Show Info</td><td>460 × 560</td><td>The details of the session and the pull request of its branch (<code>ShowInfoPanels</code>)</td></tr>
   <tr><td><code>module:&lt;module&gt;:&lt;panel&gt;</code></td><td>Module</td><td>560 × 420</td><td>A placeholder for now (<code>LaterPanel</code>)</td></tr>
@@ -257,8 +257,9 @@ a chat or Show Info ID, the session ID can be written in upper or lower case.</p
   terminal keeps its state and focus through all of it.</p></div>
   <div class="card c"><h3>Chat panels</h3><p>You open a session's chat by double-clicking it in an
   <a class="g" href="#g-overview">Overview</a>, which works for any <a class="g" href="#g-owned">owned session</a> that
-  isn't <a class="g" href="#g-parked">parked</a>. If the chat is already open, the double-click brings it to the front
-  instead. A chat keeps its terminal for half an hour in a back tab or a minimised <a class="g" href="#g-frame">frame</a>
+  isn't <a class="g" href="#g-parked">parked</a>. It becomes a tab in the Overview, next to the tiles, and from there
+  you can drag it beside the tabs or out to a panel of its own. If the chat is already open, the double-click brings it
+  to the front instead. A chat keeps its terminal for half an hour in a back tab or a minimised <a class="g" href="#g-frame">frame</a>
   (<code>ChatTerminals.sync</code> takes care of this), and its title follows the session's name.</p></div>
   <div class="card c"><h3>The session panels read one list</h3><p>The Event log, the Watchlist and Show Info all read
   the session rows from the one session list, so none of them keeps a copy that could fall behind. Each body follows
@@ -303,7 +304,8 @@ every edge case.</p>
   nothing snaps or stacks onto it while it's hidden. A frame you've locked from its Panel menu can't be moved or
   resized, and it won't give up any of its tabs, either by tearing one out or by stacking onto another frame. When
   the frame shows an <a class="g" href="#g-overview">Overview</a>, the same menu also shows
-  its details and restores what you've dismissed (<code>FrameMenu</code>).</p></div>
+  its details and restores what you've dismissed (<code>FrameMenu</code>). With folder tabs there's no title bar, so the
+  menu opens with a right-click between the tabs and has Minimise and Close too.</p></div>
   <div class="card"><h3>Blur</h3><p>A frame only gets the backdrop blur while it overlaps a visible frame below it, so
   a frame over nothing but the background has none. The graphics card has to redo every blur each time the animated
   background redraws, which means the fewer frames that blur, the less it costs.</p></div>
@@ -548,9 +550,8 @@ bottom-left.</p>
     760 × 360.</li>
     <li>Show the window, apply the saved display mode, then start the services.</li></ol></div>
   <div class="card g"><h3>What each file holds</h3><p><code>ui-state.json</code> holds a snapshot of the current
-  layout and up to 20 named layouts. It also carries data for features that aren't built yet (what each Overview remembers,
-  the history of recent folders, models and slash commands, and the Performance panel's state), which Bifrost keeps
-  exactly as it found it.
+  layout and up to 20 named layouts, with the sessions open in each Overview. It also has what each Overview remembers,
+  the recent folders, models and slash commands, and a state for the Performance panel, which it keeps as it found it.
   <code>window-state.json</code> holds the display mode and the window's bounds.</p>
   <p>Because Bifrost restores the window itself, macOS's own window restoration is switched off
   (<code>isRestorable = false</code>). Closing the window detaches its chats, and clicking the Dock icon brings the
@@ -618,8 +619,8 @@ which lives in <code>App/Bifrost/</code> at the top of the repository.</p>
   default Interface scale of 100%, one unit is one point, the unit macOS uses to measure the screen.</dd>
   <dt id="g-main-actor">Main actor</dt><dd>In Swift, the context that runs on the main thread, which is where all the
   UI code runs.</dd>
-  <dt id="g-overview">Overview</dt><dd>A panel that lists your Claude Code sessions. You can have up to 99 of them
-  open, and each remembers its own folds.</dd>
+  <dt id="g-overview">Overview</dt><dd>A panel that shows your Claude Code sessions by what they need, as tiles
+  or as folder tabs, and holds the ones you've opened. You can have up to 99 of them open.</dd>
   <dt id="g-owned">Owned session</dt><dd>A session that Claude Code's background service runs, which means Bifrost can
   attach a terminal to it.</dd>
   <dt id="g-panel">Panel</dt><dd>Anything you can open on the canvas, such as an Overview, a chat or Settings. A panel

@@ -203,7 +203,7 @@ zones:
 | --- | --- |
 | Modal | A dialog, a sheet, an alert, a menu, a list box, a view in another window such as a popover, or the key recorder. No Bifrost shortcut acts here. |
 | Chat | The terminal of a chat window. |
-| Send box | The send box of the Selected Item panel. |
+| Send box | A send box, in Selected Item, the details or a card. When one goes by itself while you type, the focus stays in this zone until you click or press Esc. |
 | Text | A text field or a text view. |
 | Control | A button, a tab, a check box or another control, including the side bar. |
 | Other | Anywhere else, including the window itself. |
@@ -222,8 +222,8 @@ Each kind of shortcut then has its own rule:
 - Escape has a rule of its own, described below.
 
 When the focus moves into a chat window, Bifrost selects that chat's session, so the session
-shortcuts act on it. It only does this when the session has a row in the session list, even one in a
-folded group, and isn't selected already.
+shortcuts act on it. It only does this when the session has a row in the session list and isn't
+selected already.
 When the focus moves to the key recorder, Bifrost forgets any held hold keys.
 
 ### Who may move the keyboard
@@ -250,7 +250,7 @@ The window key filter sees every key event before any view does. It runs the Bif
 first, then, in a chat window, the chat input (the dictation hold key, stopping a dictation, and
 Shift+Enter), and only then lets the views have the event. A key that acts as a shortcut never
 reaches a view. Holding a key goes on through the rows and the tabs, and any other command runs
-once however long you hold its key.
+once however long you hold its key. So holding Cmd+W closes one panel and not the next one too.
 
 Two slots, Close Panel and Toggle Fullscreen, live in the menu bar. macOS offers a key to the menu
 before the window, so the menu gets those two keys first. The Window menu shows the key of Open PR
@@ -297,20 +297,23 @@ still moves the focus through the window.
 Every slot runs a command now:
 
 - Close Panel and Toggle Fullscreen.
-- The previous and next tab of the top frame, which wrap around.
+- The previous and next tab of the top frame, which wrap around. In an Overview with sessions in it
+  they go through the tabs of those.
 - Load layout 1 to 9, which loads the saved layout at that place in the side bar, and Save
   layout, which opens the Layouts popover.
 - Focus Overview, which picks the focused Overview (described below), else the top Overview in
   the side bar, else opens a new one, and then gives that Overview's rows the keyboard focus.
 - Select row 1 to 9, and the previous and next row, which stop at the ends. With no row selected,
-  next picks the first row and previous picks the last. These keys work on the rows of the focused
-  Overview in the order you see them. Select row 1 to 9 counts the sessions of the groups that
-  aren't folded. The previous and next row go through the headings of the folded groups
-  too. In the Fixed layout, Select row 1 to 9 picks a session of the sessions column instead,
+  next picks the first row and previous picks the last. These keys go through the rows of the
+  Overview tile by tile, in the order you see them, also the ones behind "3 more". Select row 1 to 9
+  counts only sessions. In the Fixed layout it picks a session of the sessions column instead,
   counted from the top through all its groups, and shows its chat as a click does. The previous
   and next row keys do nothing there.
 - Open, which opens the chat of the selected row when it's an owned session that isn't parked,
-  and the O hold click, which does the same for the row you click.
+  and the O hold click, which does the same for the row you click. Open beside, on Option+Return,
+  puts the chat beside the tabs of the Overview instead
+  ([windows](windows.md#sessions-in-the-overview)). It came later than the others, so a key you
+  already use for something else stays with that.
 - The session keys: Send message, Run slash command, Interrupt, Rename, Show Info, Copy session
   ID, Open project, Open in terminal, Take control, Resume, Set priority, Stop and Delete. Each
   one hands its session action to the action runner (`docs/behaviour/actions.md`), which reads
@@ -323,14 +326,15 @@ Every slot runs a command now:
 - The hold clicks of O, M, I, J, X and 1 to 5, which run Open, Send message, Show Info, Open in
   terminal, Interrupt and Set priority on the row you click. The click itself doesn't select the
   row, but Send message then selects it, because its send box belongs to the selected row.
-- Next alert, Show agents or activity, and Dismiss, on N, E and D by default. The first goes to the
-  next thing that needs you, and the second opens the Activity tab of the selected session. Dismiss
-  also marks a new response as read, and restores what you've dismissed
+- Next alert, Show agents or activity, and Dismiss, on N, E and D by default. The first shows the
+  card of the next thing that needs you, and the second goes into the list of what the selected
+  session runs and what has happened in it, which closes the card. Dismiss also marks a new response
+  as read, and restores what you've dismissed
   ([overview](overview.md#dismissing-and-marking-as-read)). There's a button for each of them, so
   nobody needs the key. They came after the others, so if you already use one of these keys for
   something else, that stays and the new one is Off. They do nothing in the Fixed layout, and the
-  same goes for Show or hide details, on Shift+I, which does what the Details button of the focused
-  Overview does.
+  same goes for Show or hide details, on Shift+I, which does what Details in the Panel menu of the
+  focused Overview does.
 - Cmd+Z in the rows of an Overview takes back the last dismissing or marking as read. It's Undo of
   the Edit menu, so it isn't in the key table.
 - Next alert from anywhere, on Cmd+Shift+N, which came later too. It opens the chat of the next
@@ -358,8 +362,6 @@ A session key acts on the selected row. When the focus moves into a chat window,
 selects that chat's session (see "Where a shortcut can act"), so a key you press in a chat acts
 on its session, and if you then select another row, the key follows the selection. With no row
 selected, or with a selected session that's no longer in the list, a session key does nothing.
-The same goes when an Overview's rows have the focus and that Overview doesn't show the session, in
-a group that's open or in its details. Its key line doesn't offer the keys then.
 While a dialog is open, such as the confirmation of Stop or Delete, no session key acts, so a
 second press of Backspace can't open a second dialog or stop anything.
 

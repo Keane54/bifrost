@@ -428,6 +428,7 @@ struct TestPortMessageTests {
     // value goes is a bad value too.
     @Test func eachNewOpTakesOnlyItsKeys() throws {
         let module = try #require(PanelID("module:slack-demo:main"))
+        let panel = try #require(PanelID(chat))
         let rect = LayoutRect(x: 0, y: 16, w: 900, h: 600.5)
         let good: [(String, TestPortRequest)] = [
             (#"{"op":"settings-section","section":"modules"}"#, .settingsSection("modules")),
@@ -436,6 +437,9 @@ struct TestPortMessageTests {
                 .settingsSection("daily-update")
             ),
             (#"{"op":"window-size","w":1440,"h":900}"#, .windowSize(width: 1440, height: 900)),
+            (#"{"op":"move","panel":"\#(chat)","to":"tab"}"#, .move(panel, .tab)),
+            (#"{"op":"move","panel":"\#(chat)","to":"beside"}"#, .move(panel, .beside)),
+            (#"{"op":"move","panel":"\#(chat)","to":"panel"}"#, .move(panel, .panel)),
             (
                 #"{"op":"frame","panel":"module:slack-demo:main","x":0,"y":16,"w":900,"h":600.5}"#,
                 .frame(module, rect)
@@ -482,6 +486,8 @@ struct TestPortMessageTests {
             #"{"op":"settings-section","section":"heimdall"}"#,
             #"{"op":"settings-section","section":null}"#,
             #"{"op":"frame","panel":"nope","x":0,"y":0,"w":10,"h":10}"#,
+            #"{"op":"move","panel":"overview:1","to":"tab"}"#,
+            #"{"op":"move","panel":"\#(chat)","to":"window"}"#,
             #"{"op":"frame","panel":"settings","x":-1,"y":0,"w":10,"h":10}"#,
             #"{"op":"frame","panel":"settings","x":0,"y":0,"w":0,"h":10}"#,
             #"{"op":"frame","panel":"settings","x":0,"y":0,"w":10,"h":100001}"#,

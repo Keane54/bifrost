@@ -13,6 +13,7 @@ extension KeySlot {
         case .selectNext: "Select the next row"
         case .focusOverview: "Move focus to the Overview"
         case .open: "Open"
+        case .openBeside: "Open beside"
         case .sendMessage: "Send message"
         case .runSlash: "Run slash command"
         case .interrupt: "Interrupt"

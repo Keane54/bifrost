@@ -114,7 +114,7 @@ struct NewSessionTrustTests {
         expectEqual(row.refused?.path, s.project)
         #expect(OverviewLine(row).text.contains(s.project))
         expectEqual(FixedSessionGroups.groups([], starting: [row]).map(\.group), [.attention])
-        expectEqual(OverviewList(rows: [], starting: [row]).spots, [.trust])
+        expectEqual(OverviewTiles(rows: [], starting: [row]).spots, [.trust])
         #expect(h.runner.messages.error == nil)
         expectEqual(h.calls.claudeRuns.count, 1)
         // A quit now would bring the prompt back.

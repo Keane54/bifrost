@@ -32,9 +32,6 @@ package struct ActivityWords: Sendable, Equatable {
     package var tone: Tone
     package var rest: [Piece] = []
 
-    // The state where there's room for less: "3 agents".
-    package var shortState: String?
-
     // All of it as one line, for a tooltip or a screen reader.
     package var text: String { state + rest.map(\.text).joined() }
 
@@ -68,9 +65,7 @@ package struct ActivityWords: Sendable, Equatable {
             let count = activity.runningAgents.count { $0.state != .inactive }
             guard count > 0 else { return words(.working, "Working...") }
             let agents = "\(count) agent\(count == 1 ? "" : "s")"
-            var waits = words(.waiting, "Waiting for \(agents)")
-            waits.shortState = agents
-            return waits
+            return words(.waiting, "Waiting for \(agents)")
         case .question:
             guard case .questions(let questions)? = activity.request, questions.count > 1 else {
                 return words(.asks, "Question")

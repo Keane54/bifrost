@@ -1,5 +1,5 @@
 // The sign before a state, 14 units square: the turning icon for work in progress, and a small
-// drawing for the rest. Nothing has a tick, as nobody here knows whether the work is right.
+// drawing for the rest. What asks is yellow and an error is red, wherever it shows.
 import AppKit
 import BifrostLook
 import SwiftUI
@@ -9,10 +9,12 @@ struct ActivitySign: View {
     let style: PanelStyle
     // One that somebody dismissed has the outline of its sign, in grey.
     var isDismissed = false
+    // In the tiles it stands still.
+    var turns = true
 
     var body: some View {
         Group {
-            if sign == .working {
+            if sign == .working, turns {
                 TurningSign(size: style.points(Self.side), colour: Look.text)
             } else {
                 Canvas { context, size in
@@ -35,7 +37,15 @@ struct ActivitySign: View {
         let red = GraphicsContext.Shading.color(Look.failed.color)
         let mark = isDismissed ? quiet : GraphicsContext.Shading.color(Look.page.color)
         switch sign {
-        case .working: break
+        case .working:
+            for ray in 0..<8 {
+                var turned = context
+                turned.translateBy(x: 7, y: 7)
+                turned.rotate(by: .degrees(Double(ray) * 45))
+                turned.stroke(
+                    Self.path([(0, -5.5), (0, -3.3)]),
+                    with: .color(SoftLook.text.opacity(0.7).color), style: line)
+            }
         case .waiting:
             context.stroke(edge, with: quiet, style: line)
             context.stroke(Self.path([(7, 4.2), (7, 7), (9, 8.6)]), with: quiet, style: line)
@@ -43,7 +53,7 @@ struct ActivitySign: View {
             if isDismissed {
                 context.stroke(edge, with: quiet, style: line)
             } else {
-                context.fill(whole, with: red)
+                context.fill(whole, with: .color(Look.needsYou.color))
             }
             var hook = Path()
             hook.move(to: CGPoint(x: 5.3, y: 5.3))
@@ -64,7 +74,6 @@ struct ActivitySign: View {
             context.stroke(Self.path([(4.8, 4.8), (9.2, 9.2)]), with: mark, style: line)
             context.stroke(Self.path([(9.2, 4.8), (4.8, 9.2)]), with: mark, style: line)
         case .finished:
-            context.stroke(edge, with: quiet, style: line)
             context.stroke(Self.path([(4.7, 7), (9.3, 7)]), with: quiet, style: line)
         case .interrupted:
             context.fill(Path(CGRect(x: 3, y: 3, width: 8, height: 8)), with: quiet)

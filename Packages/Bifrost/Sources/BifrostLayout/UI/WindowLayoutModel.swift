@@ -33,11 +33,15 @@ public final class WindowLayoutModel {
         case dragStarted
         // The drag ended. A release applied its rect or its stack first.
         case dragEnded
+        // Somebody opened a session that was open already, so its edge shows where it is.
+        case wentTo(PanelID)
     }
 
     public private(set) var layout: WindowLayout
     // What the canvas draws during a drag, or nil when no drag runs.
     package private(set) var drag: DragView?
+    // Where a session that's dragged goes, while it isn't in a frame of its own that moves along.
+    package private(set) var sessionDrag: SessionDrag?
     // The snap distance of the next drag, in layout units (the Snap distance setting). A drag
     // keeps the value of its start.
     package var snapDistance = Geometry.snapDistance
@@ -67,12 +71,15 @@ public final class WindowLayoutModel {
     }
 
     // True when the session's chat is open as the window shows it: the router's chat while a
-    // router owns the window, else a chat panel in a frame. The row menu's Open and Close window
-    // read it.
+    // router owns the window, else a chat with a panel of its own or in an Overview. The row menu's
+    // Open and Close window read it.
     package func chatShown(_ session: SessionID) -> Bool {
         if let router { return router.shownChat == session }
-        return layout.frame(of: .chat(session)) != nil
+        return layout.isOpen(.chat(session))
     }
+
+    // True when sessions can open in an Overview, or beside each other there.
+    package var hasOverview: Bool { router == nil && layout.lastOverview != nil }
 
     // Apply the action to the layout. An action that changes nothing sends no change. A drag
     // ends when its frame closes, goes to the side bar or becomes locked. The end is a cancel,
@@ -80,11 +87,14 @@ public final class WindowLayoutModel {
     public func apply(_ action: WindowAction) {
         if intercept?(action) == true { return }
         if let router, router.route(action) { return }
+        let wentTo = layout.place(from: action)
         var next = layout
-        guard next.apply(action) else { return }
-        layout = next
-        onChange?(.layout)
-        if let core, !canDrag(core.frame) { endDrag(at: nil) }
+        if next.apply(action) {
+            layout = next
+            onChange?(.layout)
+            if let core, !canDrag(core.frame) { endDrag(at: nil) }
+        }
+        if let wentTo { onChange?(.wentTo(wentTo)) }
     }
 
     // Start a drag at a point in layout units, in the coordinates of the canvas. The result is
@@ -127,8 +137,24 @@ public final class WindowLayoutModel {
         case .nothing: break
         case .setRect(let id, let rect): apply(.setRect(id, rect))
         case .stack(let id, let target): apply(.stack(id, onto: target))
+        case .drop(let drop): apply(drop.action)
         }
         onChange?(.dragEnded)
+    }
+
+    // A session on its way out of a list, a tab or a title. Nothing changes until it's released.
+    package func dragSession(_ chat: PanelID, to point: LayoutPoint) {
+        guard core == nil else { return }
+        let next = SessionDrag(chat: chat, point: point, drop: layout.drop(of: chat, at: point))
+        if next != sessionDrag { sessionDrag = next }
+    }
+
+    // A release does what the outline showed. A cancel, and a release where there was none, does
+    // nothing.
+    package func endSessionDrag(cancelled: Bool = false) {
+        guard let drag = sessionDrag else { return }
+        sessionDrag = nil
+        if !cancelled, let drop = drag.drop { apply(drop.action) }
     }
 
     private func canDrag(_ id: FrameID) -> Bool {
@@ -155,6 +181,7 @@ extension WindowLayoutModel {
         case .layout: store.change { $0.current = layout.snapshot }
         case .dragStarted: store.holdSaves(true)
         case .dragEnded: store.holdSaves(false)
+        case .wentTo: break
         }
     }
 }

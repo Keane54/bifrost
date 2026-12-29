@@ -39,6 +39,10 @@ package struct KeySinks {
     var settingsOnTop: () -> Bool
     // Somebody looked at the chat of the session.
     var look: (String) -> Void
+    // The keyboard or a press went to the view.
+    var went: (NSView) -> Void
+    // Somebody pressed a key, wherever the keyboard is, and not to hold it for a click.
+    var typed: () -> Void
 
     // The Esc of the send box moves the focus of the window, so the commands get the window.
     init(commands: KeyCommands, window: NSWindow) {
@@ -47,18 +51,23 @@ package struct KeySinks {
         escape = { [weak window] in commands.escape($0, in: window) }
         settingsOnTop = { commands.settingsOnTop }
         look = { commands.look($0) }
+        went = { commands.went(to: $0) }
+        typed = { commands.typed() }
     }
 
     package init(
         run: @escaping (KeySlot) -> Void, hold: @escaping (KeySlot, String) -> Void,
         escape: @escaping (EscapeIntent) -> Void, settingsOnTop: @escaping () -> Bool,
-        look: @escaping (String) -> Void = { _ in }
+        look: @escaping (String) -> Void = { _ in },
+        went: @escaping (NSView) -> Void = { _ in }, typed: @escaping () -> Void = {}
     ) {
         self.run = run
         self.hold = hold
         self.escape = escape
         self.settingsOnTop = settingsOnTop
         self.look = look
+        self.went = went
+        self.typed = typed
     }
 }
 
@@ -113,9 +122,15 @@ public final class WindowKeyFilter: WindowEventFilter {
 
     // True when the filter took the event: the views must not get it.
     package func filter(_ event: NSEvent) -> Bool {
+        let isTaken = take(event)
+        if event.type == .keyDown, !isHolding { sinks.typed() }
+        return isTaken
+    }
+
+    private func take(_ event: NSEvent) -> Bool {
         // The window gives each event. Only the key events need the focus.
         guard [.keyDown, .keyUp, .flagsChanged].contains(event.type) else {
-            lookWithMouse(event)
+            mouse(event)
             return false
         }
         if let recorder { return recorder.take(event) }
@@ -182,14 +197,20 @@ public final class WindowKeyFilter: WindowEventFilter {
 
     // A click or a scroll in a chat is a look at it, whatever has the keyboard. A scroll that only
     // runs on by itself isn't, and neither are two fingers that rest on the trackpad.
-    private func lookWithMouse(_ event: NSEvent) {
+    private func mouse(_ event: NSEvent) {
+        let isPress: Bool
         switch event.type {
-        case .leftMouseDown, .rightMouseDown, .otherMouseDown: break
-        case .scrollWheel where event.momentumPhase.isEmpty && event.scrollingDeltaY != 0: break
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown: isPress = true
+        case .scrollWheel where event.momentumPhase.isEmpty && event.scrollingDeltaY != 0:
+            isPress = false
         default: return
         }
-        guard let content = window?.contentView, let around = content.superview else { return }
-        var view = content.hitTest(around.convert(event.locationInWindow, from: nil))
+        guard let window, let content = window.contentView, let around = content.superview,
+            let hit = content.hitTest(around.convert(event.locationInWindow, from: nil))
+        else { return }
+        // The first click on a window that isn't in front only brings it there.
+        if isPress, window.isKeyWindow { sinks.went(hit) }
+        var view: NSView? = hit
         while let under = view {
             if let chat = under as? any ChatKeyTarget { return sinks.look(chat.sessionId) }
             view = under.superview
@@ -199,7 +220,9 @@ public final class WindowKeyFilter: WindowEventFilter {
     // A key equivalent, before the views and the main menu get it. Only the key recorder takes
     // one, while it records. Each other key equivalent goes on.
     package func keyEquivalent(_ event: NSEvent) -> Bool {
-        recorder?.take(event) ?? false
+        // The main menu can take this one, and then filter(_:) never sees it.
+        if event.type == .keyDown, event.modifierFlags.contains(.command) { sinks.typed() }
+        return recorder?.take(event) ?? false
     }
 
     // The key recorder while it records, or nil. It has the focus while it records.
@@ -236,6 +259,7 @@ public final class WindowKeyFilter: WindowEventFilter {
 
     // An open Bifrost menu took a key down (BifrostWindow.sendEvent).
     package func menuTookKey(_ event: NSEvent) {
+        sinks.typed()
         guard event.type == .keyDown, !event.isARepeat else { return }
         pressZones[KeyCode(rawValue: event.keyCode)] = .modal
     }
@@ -244,7 +268,8 @@ public final class WindowKeyFilter: WindowEventFilter {
 
     // A new first responder. The chat that loses the focus stops a hold of dictation, and the chat
     // that gets it warms the speech engine and is looked at. A focus in a chat window selects its
-    // session, when the session has a row in the session list.
+    // session, when the session has a row in the session list. A field anywhere else in an Overview
+    // takes the keyboard from the session that's open there (CanvasView.went).
     package func focusChanged(from before: NSResponder?, to after: NSResponder?) {
         let old = KeyFocus(before, in: window)
         let new = KeyFocus(after, in: window)
@@ -258,6 +283,7 @@ public final class WindowKeyFilter: WindowEventFilter {
         let select = layer.focus(
             new.target, selectedId: selection.selectedId, rows: selection.listIds)
         if let select { selection.selectedId = select }
+        if let view = after as? NSView { sinks.went(view) }
     }
 
     // The window became the key window (true) or stopped being it (false). At a blur no key up

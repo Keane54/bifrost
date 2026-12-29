@@ -20,7 +20,7 @@ final class TitleBarView: NSView {
     static let height = Geometry.titleHeight
     static let leadingSpace = 4.0, trailingSpace = 12.0, spacing = 4.0
     // The side of a button, of the lock glyph and of the image of the Panel menu button.
-    static let buttonSize = 24.0, lockSize = 12.0, iconSize = 16.0
+    static let buttonSize = 24.0, lockSize = 12.0, iconSize = 16.0, folderSize = 13.0
     // The space between the edge of a tab (or of the title) and its text.
     static let textInset = 8.0
     // The size of the title text and of the glyphs of the buttons, and the height of a line.
@@ -58,6 +58,12 @@ final class TitleBarView: NSView {
     // is hidden, as then it's in the Panel menu (actionsInMenu).
     private(set) var actionButtons: [TitleActionButton] = []
     let lockView = NSImageView()
+    // Only on a session with a panel of its own, while an Overview could have it.
+    let moveButton: TitleButton = {
+        let button = TitleButton(label: "Move to Overview")
+        button.isHidden = true
+        return button
+    }()
     // The Panel menu opens at the press of its button.
     let menuButton: TitleButton = {
         let button = TitleButton(label: "Panel menu")
@@ -130,7 +136,7 @@ final class TitleBarView: NSView {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
-    var buttons: [TitleButton] { [menuButton, minimiseButton, closeButton] }
+    var buttons: [TitleButton] { [moveButton, menuButton, minimiseButton, closeButton] }
 
     // The title of a frame with one panel, or nil for a stack.
     var titleLabel: NSTextField? { title.isHidden ? nil : title.label }
@@ -190,6 +196,13 @@ final class TitleBarView: NSView {
         if badgesChanged { showBadges(content.badges) }
         showActions(content.actions)
         lockView.isHidden = !locked
+        fitParts()
+    }
+
+    // Whether the session can go back to an Overview.
+    func setMoves(_ moves: Bool) {
+        guard moveButton.isHidden == moves else { return }
+        moveButton.isHidden = !moves
         fitParts()
     }
 
@@ -278,7 +291,7 @@ final class TitleBarView: NSView {
         }
         widths += actionButtons.suffix(actions).map(\.intrinsicContentSize.width)
         if !lockView.isHidden { widths.append(points(Self.lockSize)) }
-        widths += buttons.map { _ in points(Self.buttonSize) }
+        widths += buttons.filter { !$0.isHidden }.map { _ in points(Self.buttonSize) }
         return points(Self.leadingSpace + Self.trailingSpace) + widths.reduce(0, +)
             + CGFloat(widths.count - 1) * points(Self.spacing)
     }
@@ -312,7 +325,7 @@ final class TitleBarView: NSView {
         parts += badgeViews as [NSView]
         parts += shownActions as [NSView]
         if !lockView.isHidden { parts.append(lockView) }
-        return parts + buttons
+        return parts + buttons.filter { !$0.isHidden }
     }
 
     // MARK: - The look
@@ -341,6 +354,7 @@ final class TitleBarView: NSView {
         for tab in tabViews { tab.apply(style) }
         tabStrip.tabsChanged()
         let glyphFont = Fonts.ui(points(Self.glyphSize), weight: .regular)
+        moveButton.showImage(Icons.image(.folder), size: points(Self.folderSize))
         menuButton.showImage(Icons.image(.ellipsisVertical), size: points(Self.iconSize))
         minimiseButton.showGlyph("\u{2212}", font: glyphFont)
         closeButton.showGlyph("\u{00D7}", font: glyphFont)
@@ -360,7 +374,7 @@ final class TitleBarView: NSView {
 
     // The button at a point in the coordinates of the title bar: an action or one of the three.
     func button(at p: CGPoint) -> NSButton? {
-        let all: [NSButton] = actionButtons + [menuButton, minimiseButton, closeButton]
+        let all: [NSButton] = actionButtons + buttons
         return all.first {
             !$0.isHiddenOrHasHiddenAncestor && convert($0.bounds, from: $0).contains(p)
         }

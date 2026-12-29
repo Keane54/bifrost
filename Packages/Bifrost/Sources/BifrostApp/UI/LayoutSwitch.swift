@@ -56,10 +56,11 @@ final class LayoutSwitch {
     // True while Fixed has the window.
     var isFixed: Bool { layout.router === fixed }
 
-    // The panel with the focus: the focused frame's active panel in Panels, or nil after a click
+    // The panel with the focus: the focused frame's active panel in Panels or the session in its
+    // Overview that has the keyboard, or nil after a click
     // on the canvas's background, and the front tab in Fixed, or nil while the chat is in front.
     var focusedPanel: PanelID? {
-        isFixed ? fixed.topPanel : layout.layout.focusedFrame?.active
+        isFixed ? fixed.topPanel : layout.layout.focusedPanel
     }
 
     // Switch the window between the panels and the Fixed layout, and keep the choice in
@@ -107,7 +108,7 @@ final class LayoutSwitch {
         let tabs = fixed.opened.filter { $0 != front } + (front.map { [$0] } ?? [])
         layout.router = nil
         // The front tab opens even when a frame holds it, which brings that frame to the top.
-        for panel in tabs where panel == front || layout.layout.frame(of: panel) == nil {
+        for panel in tabs where panel == front || !layout.layout.isOpen(panel) {
             layout.apply(.open(panel))
         }
         fixed.closeAll()
@@ -118,7 +119,7 @@ final class LayoutSwitch {
         canvas.isSuspended = false
         chatInFront = nil
         syncChats()
-        if case .chat(let session) = layout.layout.focusedFrame?.active { focusChat(session) }
+        if case .chat(let session) = layout.layout.focusedPanel { focusChat(session) }
         tellFocus()
     }
 

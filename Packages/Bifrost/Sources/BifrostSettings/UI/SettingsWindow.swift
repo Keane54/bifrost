@@ -31,6 +31,8 @@ package struct SettingsDialogs {
 package final class SettingsWindow: NSObject, NSWindowDelegate {
     // The sidebar and a row with its control under its label still fit beside each other.
     package static let minSize = NSSize(width: 600, height: 400)
+    // Until somebody makes it another size. The small Bifrost of Appearance has all its room then.
+    static let firstSize = NSSize(width: 960, height: 742)
 
     package let model: SettingsModel
     package let window: SettingsNSWindow
@@ -51,7 +53,7 @@ package final class SettingsWindow: NSObject, NSWindowDelegate {
         sidebar = SettingsSidebar(model: model)
         content = SettingsContentController(model: model)
         window = SettingsNSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 860, height: 620),
+            contentRect: NSRect(origin: .zero, size: Self.firstSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
         super.init()
@@ -85,7 +87,7 @@ package final class SettingsWindow: NSObject, NSWindowDelegate {
         window.appearance = NSAppearance(named: .darkAqua)
         window.delegate = self
         window.contentViewController = SettingsRootController(split, accent, dialogs?.layer)
-        window.setContentSize(NSSize(width: 860, height: 620))
+        window.setContentSize(Self.firstSize)
         window.layoutIfNeeded()
         split.splitView.setPosition(212, ofDividerAt: 0)
         // The name brings the divider back to where somebody left it.

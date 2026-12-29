@@ -72,9 +72,9 @@ package enum KeyTable {
     // A new command has to say where it goes, as the switch has no default.
     private static func part(_ command: KeyCommand) -> Part {
         switch command {
-        case .newSession, .open, .sendMessage, .runSlash, .interrupt, .rename, .showInfo, .copyId,
-            .openProject, .openInTerminal, .takeControl, .resume, .resumeAll, .setPriority, .stop,
-            .delete, .showAgents, .dismiss:
+        case .newSession, .open, .openBeside, .sendMessage, .runSlash, .interrupt, .rename,
+            .showInfo, .copyId, .openProject, .openInTerminal, .takeControl, .resume, .resumeAll,
+            .setPriority, .stop, .delete, .showAgents, .dismiss:
             .sessions
         case .selectRow, .selectPrev, .selectNext, .focusOverview, .prevStackTab, .nextStackTab,
             .nextAlert, .toggleDetails, .escape:

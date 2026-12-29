@@ -1,7 +1,8 @@
 import BifrostSessions
 
-// The groups of the sessions column: the ones of an Overview (OverviewList), without the pull
-// requests. The user approved the line under a name on 26 December 2026.
+// The groups of the sessions column: every session under the one that says what it needs, as in
+// the tiles of an Overview (OverviewTiles). The user approved the line under a name on
+// 26 December 2026.
 
 // A line of a group: a session of the list, or a New session start that isn't listed yet.
 package enum FixedItem: Sendable, Equatable {
@@ -20,20 +21,25 @@ package struct FixedSessionGroup: Sendable, Equatable {
 }
 
 package enum FixedSessionGroups {
-    // Each group has its rows in the order the Overview has them in.
+    // The longest wait and the newest response come first, and the others keep the order of rows.
+    // A start leads its group, as the user has just made it.
     package static func groups(_ rows: [SessionRow], starting: [StartingSession])
         -> [FixedSessionGroup]
     {
-        func item(_ spot: OverviewSpot) -> FixedItem? {
-            switch spot {
-            case .row(let id): rows.first { $0.sessionId == id }.map(FixedItem.row)
-            case .trust: starting.first { $0.refused != nil }.map(FixedItem.starting)
-            case .start(let id): starting.first { $0.id == id }.map(FixedItem.starting)
-            case .group, .pulls: nil
+        let starts = StartingSession.shown(starting, rows: rows)
+        return SessionGroup.allCases.compactMap { group in
+            var inGroup = rows.filter { $0.group == group }
+            var first: [StartingSession] = []
+            switch group {
+            case .attention:
+                inGroup = inGroup.longestWaitFirst
+                first = starts.filter { $0.refused != nil }
+            case .newResponse: inGroup = inGroup.newestFirst
+            case .working: first = starts.filter { $0.refused == nil }
+            case .error, .idle, .dismissed, .parked: break
             }
-        }
-        return OverviewList(rows: rows, starting: starting).sections.map {
-            FixedSessionGroup(group: $0.group, items: $0.spots.compactMap(item))
+            let items = first.map(FixedItem.starting) + inGroup.map(FixedItem.row)
+            return items.isEmpty ? nil : FixedSessionGroup(group: group, items: items)
         }
     }
 

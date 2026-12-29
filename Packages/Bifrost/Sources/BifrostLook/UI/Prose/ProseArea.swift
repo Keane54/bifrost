@@ -336,6 +336,8 @@ struct ProseLetters {
     private let isQuiet: Bool
     private let panel: CanvasMetrics?
     private var metrics: CanvasMetrics { panel ?? Self.page }
+    // Behind code. What's on the canvas is lighter than the page of a window.
+    private var ground: TokenColour { panel == nil ? Look.raised : SoftLook.raised }
     // What the paragraphs are in when a table is wider than what you see, so that they aren't.
     private var page: NSTextBlock?
     private var lines: [Int: NSTextBlock] = [:]
@@ -395,7 +397,7 @@ struct ProseLetters {
                 isQuiet ? Look.second.nsColor : Look.strong.nsColor)
         case .code(let language):
             let box = NSTextBlock()
-            box.backgroundColor = Look.raised.nsColor
+            box.backgroundColor = ground.nsColor
             box.setWidth(Size.codePadding, type: .absoluteValueType, for: .padding)
             box.setContentWidth(100, type: .percentageValueType)
             style.textBlocks = around + (indent > 0 ? [inset(indent)] : []) + [box]
@@ -602,7 +604,7 @@ struct ProseLetters {
         let isBold = piece.styles.contains(.bold)
         if piece.styles.contains(.code) {
             font = self.font(.code, isBold ? .semibold : nil)
-            all[.backgroundColor] = Look.raised.nsColor
+            all[.backgroundColor] = ground.nsColor
         } else if isBold {
             font = .systemFont(ofSize: font.pointSize, weight: .semibold)
         }

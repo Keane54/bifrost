@@ -16,6 +16,20 @@ package struct SettingsPageView: View {
     private var navigator: SettingsNavigator { model.navigator }
 
     package var body: some View {
+        if page == .appearance, let preview = model.links.layoutPreview {
+            // Over the rows, so it stays in view while they scroll. They keep half of the room.
+            GeometryReader { room in
+                VStack(spacing: 0) {
+                    LayoutPreviewBox(model: model, room: room.size.height / 2, preview: preview)
+                    rows
+                }
+            }
+        } else {
+            rows
+        }
+    }
+
+    private var rows: some View {
         ScrollViewReader { scroller in
             ScrollView(.vertical) { SettingsPageContent(model: model, page: page) }
                 .onChange(of: navigator.arrivals, initial: true) { arrive(scroller) }

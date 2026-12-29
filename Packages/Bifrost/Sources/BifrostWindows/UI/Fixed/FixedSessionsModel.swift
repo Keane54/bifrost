@@ -100,12 +100,7 @@ package final class FixedSessionsModel {
     package func line(_ item: FixedItem) -> FixedSessionLine {
         switch item {
         case .row(let row):
-            let app = row.kind == .external ? row.terminalApp : nil
-            return FixedSessionLine(
-                id: row.sessionId, sessionId: row.sessionId, name: row.name,
-                subtitle: FixedSessionGroups.subtitle(row, now: now().millisecondsSince1970),
-                dot: Self.dot(row),
-                app: app?.isEmpty == false ? app : nil)
+            return Self.line(row, now: now().millisecondsSince1970)
         case .starting(let start):
             return FixedSessionLine(
                 id: "starting-\(start.id)", sessionId: nil, name: start.name,
@@ -114,6 +109,14 @@ package final class FixedSessionsModel {
                     : StartingSession.trustText,
                 dot: start.refused == nil ? ThemeTokens.textDim : ThemeTokens.boxRed, app: nil)
         }
+    }
+
+    package static func line(_ row: SessionRow, now: Int) -> FixedSessionLine {
+        let app = row.kind == .external ? row.terminalApp : nil
+        return FixedSessionLine(
+            id: row.sessionId, sessionId: row.sessionId, name: row.name,
+            subtitle: FixedSessionGroups.subtitle(row, now: now), dot: dot(row),
+            app: app?.isEmpty == false ? app : nil)
     }
 
     // The colour of a session's state dot, here and in the chat header, by what it needs.

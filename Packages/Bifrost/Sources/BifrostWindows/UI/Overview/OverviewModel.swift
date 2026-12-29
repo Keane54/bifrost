@@ -1,4 +1,4 @@
-// The model of the Overview panels (docs/behaviour/overview.md): what each remembers, the list
+// The model of the Overview panels (docs/behaviour/overview.md): what each remembers, the tiles
 // they all show, and the actions of a row. All Overview panels share one model, so they share the
 // selection (SelectionModel) and the rows of the session list. The Watchlist panel uses the same
 // model for the rows, the selection, the icons of the terminal apps and the actions of a row
@@ -12,9 +12,27 @@ import AppKit
 import BifrostFoundation
 import BifrostKeyboard
 import BifrostLayout
+import BifrostLook
 import BifrostSessions
 import Foundation
 import Observation
+
+// What the card is about, and the Overview that shows it.
+package struct OverviewCard: Equatable, Sendable {
+    package enum Subject: Hashable, Sendable {
+        case spot(OverviewSpot)
+        // Everything behind a folder tab.
+        case list(OverviewTarget)
+    }
+
+    package var subject: Subject
+    package var panel: PanelID
+
+    package var spot: OverviewSpot? { if case .spot(let spot) = subject { spot } else { nil } }
+    package var list: OverviewTarget? {
+        if case .list(let target) = subject { target } else { nil }
+    }
+}
 
 @MainActor
 @Observable
@@ -40,6 +58,8 @@ package final class OverviewModel {
     // The Bifrost menu of the window, for the three dots of Selected Item. The canvas sets it when
     // it gets the model.
     @ObservationIgnored package weak var menu: BifrostMenu?
+    // The canvas, for a session that's dragged out of the tiles. It sets this itself too.
+    @ObservationIgnored weak var canvas: CanvasView?
     // The icon of the app that shows a row (SessionIconRules.holder), or nil. The shell gives
     // it at the init. The Watchlist reads it during its observation, so a new closure, a new icon
     // or a new app of a row shows at once.
@@ -55,16 +75,18 @@ package final class OverviewModel {
     @ObservationIgnored package var closeActionError: () -> Void = {}
 
     // The part that shows the selected session, for the details of each Overview
-    // (OverviewDetails). It comes with the action runner, and until then there's no Details button.
+    // (OverviewDetails). It comes with the action runner, and until then they never show.
     package var selectedItem: () -> SelectedItemPanels? = { nil }
-    // Show the agents of a session and go into their list, or hide them. The same part sets it.
+    // Go into the list of what a session runs, or back to the rows. The same part sets it.
     @ObservationIgnored package var showAgents: (_ sessionId: String) -> Void = { _ in }
     // Go to the terminal of a session that runs outside Bifrost. The action runner gives it.
     @ObservationIgnored package var openTerminal: (String) -> Void = { _ in }
-    // The keys of now, for the line at the bottom. The app sets them at each change.
+    // The keys of now, for the card and the tooltips. The app sets them at each change.
     package var keys = KeyMap.defaults
-    // Run the command of a key, for the buttons at the bottom. The key commands give it.
+    // Run the command of a key, for a button that does the same. The key commands give it.
     @ObservationIgnored package var run: (KeySlot) -> Void = { _ in }
+    // Live tiles or folder tabs. The app sets it at each change of the settings.
+    package var overviewLook = OverviewLook()
     // The pull requests that need the user, and the window they open in. The app gives both, and
     // sets the first only when it changed, as counting them on every read would cost too much.
     package var pulls: PullsWaiting? {
@@ -77,12 +99,21 @@ package final class OverviewModel {
     @ObservationIgnored package var openPulls: () -> Void = {}
     private var dismissedPulls: PullsWaiting?
 
-    // Counts what somebody did in the list: a key, a click that dismisses or folds. A list under
-    // the pointer keeps its rows where they are until this goes up.
+    // Counts what somebody did in the tiles, such as a click that dismisses. Tiles that stay still
+    // for the pointer or a card show once what's there now when this goes up.
     package private(set) var settled = 0
 
-    // Something that's selected and isn't a row.
+    // Something that's selected and isn't a session.
     private var chosen: OverviewSpot?
+    // The card somebody opened. card says whether it still shows.
+    private var opened: OverviewCard?
+    // Whether that was about something that needs attention. Once it's answered the card is done.
+    private var openedAsks = false
+    // The field in the card and the session it's there for, while it shows.
+    var cardField: (session: String, box: SendBoxView)?
+    // Called when somebody selects something, or opens or closes a card, so that all of it is drawn
+    // in the same frame. What changes by itself is seen a turn of the run loop later.
+    @ObservationIgnored var onChoice: () -> Void = {}
     // The row of the last single click. A selection by anything else clears it.
     @ObservationIgnored var clickedRow: String?
     // The last alert that was dealt with and the ones after it, as they were then. It can be gone
@@ -128,74 +159,36 @@ package final class OverviewModel {
         store.change { $0.updateOverview(panel, change) }
     }
 
-    // MARK: - The list
+    // MARK: - The tiles
 
-    package func list(_ panel: PanelID) -> OverviewList { list(folded: config(panel).folded) }
-
-    private func list(folded: Set<SessionGroup> = []) -> OverviewList {
-        OverviewList(
+    package var tiles: OverviewTiles {
+        OverviewTiles(
             rows: sessions.rows.byName, starting: starting(), pulls: pulls,
-            arePullsDismissed: arePullsDismissed, folded: folded)
+            arePullsDismissed: arePullsDismissed)
     }
 
     package var arePullsDismissed: Bool { dismissedPulls != nil }
 
     // How many sessions and starts can't go on without the user, for the dot of the Overview
-    // button and the number on the Dock icon. They're the ones under Needs attention, without the
-    // pull requests.
+    // button and the number on the Dock icon. A session that failed isn't one of them.
     package var blocked: Int {
-        list().sections.first { $0.group == .attention }?.spots.count { $0 != .pulls } ?? 0
+        let starts = StartingSession.shown(starting(), rows: sessions.rows)
+        return sessions.rows.count { $0.group == .attention }
+            + starts.count { $0.refused != nil }
     }
 
-    // Somebody did something, so a list under the pointer shows what's there now.
+    // Somebody did something, so tiles under the pointer show what's there now.
     package func settle() { settled += 1 }
-
-    // Left folds the group of what's selected.
-    package func fold(_ panel: PanelID) {
-        let list = list(panel)
-        guard let spot = selectedSpot, list.spots.contains(spot), let group = list.group(of: spot)
-        else { return }
-        setFolded(true, group, in: panel)
-    }
-
-    // Right opens the group whose heading is selected.
-    package func unfold(_ panel: PanelID) {
-        if case .group(let group)? = selectedSpot { setFolded(false, group, in: panel) }
-    }
-
-    package func toggleFold(_ panel: PanelID, _ group: SessionGroup) {
-        setFolded(!config(panel).folded.contains(group), group, in: panel)
-    }
-
-    // The selection goes to the heading when its row gets hidden, and back to the first row.
-    private func setFolded(_ isFolded: Bool, _ group: SessionGroup, in panel: PanelID) {
-        settle()
-        let old = selectedSpot
-        edit(panel) {
-            if isFolded { $0.folded.insert(group) } else { $0.folded.remove(group) }
-        }
-        let list = list(panel)
-        if isFolded, let old, old.session != nil || old == .pulls, list.group(of: old) == group {
-            choose(.group(group))
-        } else if !isFolded, old == .group(group), let first = list.first(in: group) {
-            choose(first)
-        }
-    }
 
     // MARK: - The selection
 
-    // What's selected: a session, or something else in the list. That goes with what it stands
+    // What's selected: a session, or something else in the tiles. That goes with what it stands
     // for, and another selection of a session wins from it.
     package var selectedSpot: OverviewSpot? {
-        if let chosen, chosen.session == selection.selectedId, isThere(chosen) { return chosen }
-        return selection.selectedId.map(OverviewSpot.row)
-    }
-
-    private func isThere(_ spot: OverviewSpot) -> Bool {
-        switch spot {
-        case .group(let group): list().sections.contains { $0.group == group }
-        case .trust, .start, .row, .pulls: list().group(of: spot) != nil
+        if let chosen, chosen.session == selection.selectedId, tiles.kind(of: chosen) != nil {
+            return chosen
         }
+        return selection.selectedId.map(OverviewSpot.row)
     }
 
     package func select(_ spot: OverviewSpot) {
@@ -204,19 +197,19 @@ package final class OverviewModel {
         choose(spot)
     }
 
+    // An open card goes along.
     private func choose(_ spot: OverviewSpot?) {
         if case .row = spot { chosen = nil } else { chosen = spot }
         selection.selectedId = spot?.session
+        if let opened { showCard(of: spot, in: opened.panel) }
+        onChoice()
     }
 
-    // What the arrow keys go through.
-    package func spots(_ panel: PanelID) -> [OverviewSpot] { list(panel).spots }
-
-    // Open what the row is about: the trust panel, the pull requests, the group or the session.
-    package func open(_ spot: OverviewSpot, in panel: PanelID? = nil) {
+    // Open what the row is about: the trust panel, the pull requests or the session.
+    package func open(_ spot: OverviewSpot) {
         settle()
+        closeCard()
         switch spot {
-        case .group(let group): if let panel { setFolded(false, group, in: panel) }
         case .trust: layout.apply(.open(.trust))
         case .pulls: openPulls()
         case .start: break
@@ -230,25 +223,104 @@ package final class OverviewModel {
         sessions.rows.first { $0.sessionId == selection.selectedId }
     }
 
-    // True when the Overview shows what's selected, in its list or in its details.
-    package func showsSelection(_ panel: PanelID) -> Bool {
-        guard let spot = selectedSpot else { return false }
-        return detailsInView == panel || spots(panel).contains(spot)
+    // What a row says now, or nil for one that isn't there.
+    package func line(_ spot: OverviewSpot) -> OverviewLine? {
+        OverviewLine(
+            spot, row: { id in sessions.rows.first { $0.sessionId == id } }, starting: starting(),
+            pulls: pulls, arePullsDismissed: arePullsDismissed, now: nowMilliseconds)
+    }
+
+    // What a session says now, or nil while the list doesn't have it.
+    func line(of sessionId: String) -> OverviewLine? {
+        sessions.rows.first { $0.sessionId == sessionId }
+            .map { OverviewLine($0, now: nowMilliseconds) }
+    }
+
+    // The menu of its row, somewhere else than on the row.
+    func showMenu(of sessionId: String, at point: NSPoint, in view: NSView) {
+        guard let row = sessions.rows.first(where: { $0.sessionId == sessionId }) else { return }
+        closeCard()
+        showRowMenu(row, point, view)
+    }
+
+    // The panel that a row can become when it's dragged: only a session of ours that runs has one.
+    func chat(of row: SessionRow?) -> PanelID? {
+        guard let row, row.isOwnedAndNotParked else { return nil }
+        return SessionID(row.sessionId).map(PanelID.chat)
+    }
+
+    // MARK: - The card
+
+    // The card that shows, or nil. One of a session goes with the selection, and Fixed has no
+    // Overview.
+    package var card: OverviewCard? {
+        guard let opened, layout.router == nil else { return nil }
+        switch opened.subject {
+        case .spot(let spot):
+            guard spot == selectedSpot, let kind = tiles.kind(of: spot) else { return nil }
+            let isDone = openedAsks && kind != .attention
+            return !isDone || spot.session.map(keepsField) == true ? opened : nil
+        case .list(.problem): return overviewLook.style == .tabs && problem != nil ? opened : nil
+        case .list(.heading(let kind)), .list(.more(let kind)), .list(.all(let kind)):
+            return overviewLook.style == .tabs && tiles[kind] != nil ? opened : nil
+        case .list(.spot): return nil
+        }
+    }
+
+    // While somebody writes in the card's field, or has something there that they haven't sent, the
+    // card stays with it, also when the session goes on by itself.
+    func keepsField(of session: String) -> Bool {
+        guard let cardField, cardField.session == session else { return false }
+        let box = cardField.box
+        return !box.model.isSending(session)
+            && (box.look.isWriting || !box.model.draft(session).isEmpty)
+    }
+
+    // The field never goes while the keyboard is in it, not even once the message is on its way.
+    func showsField(of session: String) -> Bool {
+        guard let cardField, cardField.session == session else { return false }
+        return cardField.box.look.hasKeys || keepsField(of: session)
+    }
+
+    func hasCard(_ session: String) -> Bool { card?.spot == .row(session) }
+
+    // True until somebody closes the card, also when it has gone by itself.
+    var isCardOpen: Bool { opened != nil }
+
+    // The card with everything behind a folder tab.
+    package func showList(_ target: OverviewTarget, in panel: PanelID) {
+        opened = OverviewCard(subject: .list(target), panel: panel)
+        openedAsks = false
+        onChoice()
+    }
+
+    // Show what's selected in the card of the Overview.
+    package func showCard(in panel: PanelID) {
+        guard let spot = selectedSpot else { return }
+        showCard(of: spot, in: panel)
+        onChoice()
+    }
+
+    private func showCard(of spot: OverviewSpot?, in panel: PanelID) {
+        let kind = spot.flatMap(tiles.kind(of:))
+        opened = kind == nil ? nil : spot.map { OverviewCard(subject: .spot($0), panel: panel) }
+        openedAsks = kind == .attention
+    }
+
+    package func closeCard() {
+        guard opened != nil else { return }
+        opened = nil
+        onChoice()
     }
 
     // MARK: - Dismissing and reading
 
     // The key for it: dismiss or read what's selected, or restore it.
-    package func dismiss(in panel: PanelID?) {
-        switch selectedSpot {
-        case .group, nil: break
-        case .trust, .start, .row, .pulls:
-            // Mark as unread is only in the menus, so a second D doesn't undo the first.
-            guard let spot = selectedSpot, let action = attentionAction(spot),
-                action != .markUnread
-            else { return }
-            mark(spot, in: panel)
-        }
+    package func dismissSelected() {
+        // Mark as unread is only in the menus, so a second D doesn't undo the first.
+        guard let spot = selectedSpot, let action = attentionAction(spot), action != .markUnread
+        else { return }
+        mark(spot)
     }
 
     // What the user can do about something that asks for them: Dismiss, Restore, Mark as read or
@@ -257,7 +329,7 @@ package final class OverviewModel {
         switch spot {
         case .row(let id): sessions.rows.first { $0.sessionId == id }?.attentionAction
         case .pulls: arePullsDismissed ? .restore : .dismiss
-        case .group, .trust, .start: nil
+        case .trust, .start: nil
         }
     }
 
@@ -267,28 +339,33 @@ package final class OverviewModel {
             .joined(separator: "  ")
     }
 
-    // Do it from the list. When it was selected, what's next in its group is selected after it, so
-    // the same key goes on with that.
-    package func mark(_ spot: OverviewSpot, in panel: PanelID?) {
+    // Do it from the tiles. When it was selected, what's next in its tile is selected after it, so
+    // the same key goes on with that. An open card goes to the next one that needs attention, and
+    // closes after anything else.
+    package func mark(_ spot: OverviewSpot) {
         guard let action = attentionAction(spot) else { return }
-        let next = panel.flatMap { list($0).neighbour(of: spot) }
+        let next = tiles.neighbour(of: spot)
         let wasSelected = selectedSpot == spot
+        let stays = tiles.kind(of: spot) == .attention
         let isDone =
             switch spot {
             case .pulls: markPulls(action)
             case .row(let id): mark(action, [id])
-            case .group, .trust, .start: false
+            case .trust, .start: false
             }
-        guard isDone, wasSelected, let panel else { return }
-        if let next { choose(next) } else if !spots(panel).contains(spot) { choose(nil) }
+        guard isDone, wasSelected else { return }
+        if !stays { closeCard() }
+        choose(next)
     }
 
-    package func markAllRead() {
-        mark(.markRead, sessions.rows.filter { $0.group == .newResponse }.map(\.sessionId))
+    // The new responses that a list shows. One that came in while the list stayed still isn't one
+    // of them, as nobody has seen it there.
+    package func markAllRead(_ shown: [OverviewSpot]) {
+        mark(.markRead, shown.compactMap(\.session))
     }
 
     package var dismissedCount: Int {
-        list().sections.first { $0.group == .dismissed }?.spots.count ?? 0
+        tiles[.dismissed]?.count ?? 0
     }
 
     package func restoreAll() {
@@ -310,10 +387,9 @@ package final class OverviewModel {
 
     private func markPulls(_ action: ActionID) -> Bool {
         let old = pulls
-        guard let old, old.text != nil, (action == .restore) == arePullsDismissed else {
+        guard let old, old.count > 0, (action == .restore) == arePullsDismissed else {
             return false
         }
-        remember(.pulls)
         dismissedPulls = action == .dismiss ? old : nil
         did(Marked(action: action, what: .pulls(old)), as: action)
         return true
@@ -345,7 +421,7 @@ package final class OverviewModel {
         switch last.what {
         case .pulls(let old):
             // Not when one has come that nobody dismissed.
-            guard let pulls, pulls.text != nil, (back == .restore) == arePullsDismissed,
+            guard let pulls, pulls.count > 0, (back == .restore) == arePullsDismissed,
                 back == .restore || !pulls.hasNews(since: old)
             else { return nil }
             dismissedPulls = back == .dismiss ? pulls : nil
@@ -430,7 +506,7 @@ package final class OverviewModel {
     package static let noAlerts = "No alerts"
 
     private func remember(_ spot: OverviewSpot) {
-        let alerts = list().alerts
+        let alerts = tiles.alerts
         if let place = alerts.firstIndex(of: spot) { trail = Array(alerts[place...]) }
     }
 
@@ -440,7 +516,7 @@ package final class OverviewModel {
     private func alertAfterSelected(
         where fits: (OverviewSpot) -> Bool = { _ in true }
     ) -> OverviewSpot? {
-        let alerts = list().alerts
+        let alerts = tiles.alerts
         let fitting = alerts.filter(fits)
         guard let selected = selectedSpot else { return fitting.first }
         let order = trail.first == selected && !alerts.contains(selected) ? trail : alerts
@@ -463,59 +539,29 @@ package final class OverviewModel {
         return next
     }
 
-    // Select the next thing that needs the user, and open its group when it's folded.
-    package func selectNextAlert(_ panel: PanelID?) {
+    // Select the next thing that needs the user.
+    package func selectNextAlert() {
         guard let next = alertAfterSelected() else { return show(Self.noAlerts) }
-        guard next != selectedSpot else { return show("No other alerts") }
+        if next == selectedSpot, card != nil { return show("No other alerts") }
         go(to: next)
-        guard let panel, let group = list().group(of: next),
-            config(panel).folded.contains(group)
-        else { return }
-        edit(panel) { $0.folded.remove(group) }
     }
-
-    // True when Next alert has somewhere else to go.
-    package var hasOtherAlert: Bool { list().alerts.contains { $0 != selectedSpot } }
 
     private func go(to alert: OverviewSpot) {
         remember(alert)
         select(alert)
     }
 
-    // MARK: - The line at the bottom
+    // MARK: - The notice
 
     private func show(_ text: String) {
         noticeUndoes = false
         notice.show(text, id: 0, untilHidden: false)
     }
 
-    // The text that takes the place of the keys at the bottom for a while, or nil.
+    // What shows at the bottom for a few seconds, or nil.
     package var noticeText: String? { notice.text }
     // True when Undo takes back what it says.
     package var noticeHasUndo: Bool { notice.text != nil && noticeUndoes && canUndo }
-
-    // What the keys at the bottom are about.
-    package func hintSubject(_ panel: PanelID) -> KeyHints.Subject {
-        guard showsSelection(panel), let spot = selectedSpot else {
-            return list(panel).sections.isEmpty && sessions.loaded ? .empty : .none
-        }
-        switch spot {
-        case .trust, .pulls: return .line(open: "Open", mark: attentionAction(spot))
-        case .group: return .heading
-        case .start: return .none
-        case .row(let session):
-            guard let row = sessions.rows.first(where: { $0.sessionId == session }) else {
-                return .none
-            }
-            let canMessage =
-                row.isOwnedAndNotParked && row.shortId != nil && !row.alert.blocksPrompt
-            return .line(
-                open: row.canOpen ? row.openLabel : nil, mark: attentionAction(spot),
-                canInterrupt: row.isOwnedAndNotParked && row.state == .working,
-                canMessage: canMessage,
-                canResume: row.state == .parked && row.group == .parked)
-        }
-    }
 
     // MARK: - The rows
 
@@ -525,18 +571,35 @@ package final class OverviewModel {
     package var unseenActionNotice: String? { showsActions ? actionNotice() : nil }
     package var unseenActionError: String? { showsActions ? actionError() : nil }
 
+    // What went wrong with the session list or with an action, or a notice of one. The notice is
+    // here and not in the note, as it can be long, and one about a Delete or a Hand over stays for
+    // minutes.
+    package var problem: OverviewProblem? {
+        let list: String? =
+            switch sessions.status {
+            case .failed: OverviewProblem.failed(updatedAt: sessions.updatedAt)
+            case .claudeNotFound: AgentListError.claudeNotFound.message
+            case .starting, .ready: nil
+            }
+        let error = unseenActionError
+        let lines = [list, unseenActionNotice, error].compactMap(\.self)
+        guard !lines.isEmpty else { return nil }
+        return OverviewProblem(
+            text: lines.joined(separator: "\n"), isError: list != nil || error != nil,
+            closes: error != nil)
+    }
+
+    // No panel in view shows them already.
     private var showsActions: Bool {
         let frame = layout.layout.frame(of: .selectedItem)
         return (frame == nil || frame?.active != .selectedItem || frame?.minimised == true)
             && detailsInView == nil
     }
 
-    // The sessions whose chat is in a frame, also in a tab that is not active.
+    // The sessions whose chat is open, also in a tab that isn't active.
     package var openChats: Set<SessionID> {
         var sessions = Set<SessionID>()
-        for frame in layout.layout.frames {
-            for case .chat(let session) in frame.panels { sessions.insert(session) }
-        }
+        for case .chat(let session) in layout.layout.openPanels { sessions.insert(session) }
         return sessions
     }
 

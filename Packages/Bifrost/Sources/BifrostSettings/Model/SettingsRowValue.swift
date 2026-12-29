@@ -80,6 +80,18 @@ extension SettingsRow {
         case .animatedBackground: SettingsRowValue(\.animatedBackground, onOff)
         case .scale: SettingsRowValue(\.interfaceScale, GeneralSection.scaleText)
         case .font: SettingsRowValue(\.terminalFont) { "\($0.family), \($0.size) pt" }
+        case .overviewStyle:
+            SettingsRowValue(\.overview.style) { value in
+                GeneralSection.text(of: value, in: GeneralSection.styleChoices)
+            }
+        case .overviewPosition:
+            SettingsRowValue(\.overview.position) { value in
+                GeneralSection.text(of: value, in: GeneralSection.positionChoices)
+            }
+        case .overviewSize:
+            SettingsRowValue(\.overview.size) { value in
+                GeneralSection.text(of: value, in: GeneralSection.sizeChoices)
+            }
         // The window and ui-state.json keep these two, not the settings file.
         case .displayMode, .layoutMode, .introduction: nil
         }

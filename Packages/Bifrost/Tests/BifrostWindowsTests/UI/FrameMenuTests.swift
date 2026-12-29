@@ -115,6 +115,30 @@ struct FrameMenuTests {
         try expectEqual(p.driver.root.list.state.rows, [lock])
     }
 
+    // With folder tabs there are no buttons, so a right-click between the tabs has what those do.
+    // There's no room for the details then.
+    @Test func theStripOfFolderTabsHasTheMenu() async throws {
+        let p = Parts()
+        defer { p.close() }
+        try await p.addOverview()
+        let look = OverviewLook(style: .tabs)
+        p.overviews?.overviewLook = look
+        p.fixture.model.apply(.list(look.list))
+        let id = try #require(p.overviewFrame)
+        let point = p.fixture.canvas.convert(NSPoint(x: 400, y: 466), to: nil)
+        let event = try #require(
+            NSEvent.mouseEvent(
+                with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0,
+                windowNumber: p.fixture.window.windowNumber, context: nil, eventNumber: 0,
+                clickCount: 1, pressure: 1))
+        p.fixture.view(id).rightMouseDown(with: event)
+        try expectEqual(
+            p.driver.root.list.state.rows, FrameMenu.rows(locked: false, hasButtons: true))
+        // After Lock and a line.
+        try p.driver.click(p.driver.row(2))
+        expectEqual(p.fixture.frame(id)?.minimised, true)
+    }
+
     // It's only there while something is dismissed, and it brings back all of it at once.
     @Test func restoreDismissedBringsThemBack() async throws {
         let p = Parts()

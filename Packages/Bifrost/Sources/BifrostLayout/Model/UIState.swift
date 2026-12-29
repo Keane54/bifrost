@@ -178,14 +178,15 @@ extension UIState: Codable {
 
 extension LayoutSnapshot: Codable {
     private enum Key: String, CodingKey {
-        case frames, memory
+        case frames, memory, inside
     }
 
     // The decode refuses a value that is not an object. A frames value that is not a list gives
     // no frames, and a memory value that is not an object gives no memory. A bad frame goes, and
     // the other frames stay in z-order. A memory entry needs a panel ID and a good rect. A panel
     // that Bifrost no longer has goes the way a bad one does, such as the Proposals panel of 2.0
-    // (answer) and the Overview Settings panel of 2.2 (overview-settings:1).
+    // (answer) and the Overview Settings panel of 2.2 (overview-settings:1). The sessions inside
+    // an Overview are under its panel ID, and a key that isn't one goes alone.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: Key.self)
         let frames = (try? container.decode([Lenient<SavedFrame>].self, forKey: .frames)) ?? []
@@ -196,7 +197,17 @@ extension LayoutSnapshot: Codable {
             guard let id = PanelID(key), let rect = item.decoded, rect.isGoodSaved else { continue }
             memory[id] = rect
         }
-        self.init(frames: frames.compactMap(\.decoded), memory: memory)
+        let saved = try? container.decode(
+            [String: Lenient<OverviewSessions>].self, forKey: .inside)
+        let sessions = saved ?? [:]
+        var inside: [PanelID: OverviewSessions] = [:]
+        for (key, item) in sessions {
+            guard let id = PanelID(key), id.kind == .overview, let good = item.decoded else {
+                continue
+            }
+            inside[id] = good
+        }
+        self.init(frames: frames.compactMap(\.decoded), memory: memory, inside: inside)
     }
 
     // The frames in z-order, and the memory as an object keyed by panel ID. A JSON object has no
@@ -209,6 +220,43 @@ extension LayoutSnapshot: Codable {
         // Two IDs that no parse gives can have one text. The save keeps one of them and goes on.
         let object = Dictionary(entries, uniquingKeysWith: { first, _ in first })
         try container.encode(object, forKey: .memory)
+        // No key while there's nothing in one, so the file is as it was before.
+        guard !inside.isEmpty else { return }
+        let sessions = inside.map { ($0.key.text, $0.value) }
+        try container.encode(
+            Dictionary(sessions, uniquingKeysWith: { first, _ in first }), forKey: .inside)
+    }
+}
+
+extension OverviewSessions: Codable {
+    private enum Key: String, CodingKey {
+        case tabs, active, beside, tilesWidth, tilesHeight
+    }
+
+    // A session with no good ID goes alone, and so does a size that isn't a number above 0.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: Key.self)
+        func chats(_ key: Key) -> [PanelID] {
+            let items = try? container.decode([Lenient<PanelID>].self, forKey: key)
+            return (items ?? []).compactMap(\.decoded)
+        }
+        func size(_ key: Key) -> Double? {
+            let value = try? container.decode(Double.self, forKey: key)
+            return value.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        }
+        self.init(
+            tabs: chats(.tabs), front: try? container.decode(PanelID.self, forKey: .active),
+            beside: chats(.beside),
+            tiles: TilesSize(width: size(.tilesWidth), height: size(.tilesHeight)))
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: Key.self)
+        if !tabs.isEmpty { try container.encode(tabs, forKey: .tabs) }
+        try container.encodeIfPresent(front, forKey: .active)
+        if !beside.isEmpty { try container.encode(beside, forKey: .beside) }
+        try container.encodeIfPresent(tiles.width, forKey: .tilesWidth)
+        try container.encodeIfPresent(tiles.height, forKey: .tilesHeight)
     }
 }
 

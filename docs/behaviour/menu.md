@@ -145,6 +145,8 @@ button again while the menu is open closes it.
   A frame has no opacity control.
 - The menu of an Overview also has the check box Details above Lock, and "Restore dismissed" at the
   top while something is dismissed, with how many there are ([overview](overview.md)).
+- An Overview with folder tabs has no title bar, so there a right-click between the tabs opens the
+  menu at the pointer. It has Minimise and Close at the bottom, and no Details.
 - When the title bar hasn't room for the active panel's actions, each one that doesn't fit is a row
   at the top of the menu, in the title bar's order, with a separator under the last, and with the
   same label as the button, such as "Update", "Refresh" or "Refresh · 1 waiting" for a module

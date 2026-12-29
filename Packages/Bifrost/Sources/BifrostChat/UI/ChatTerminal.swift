@@ -876,8 +876,9 @@ public final class ChatTerminal {
         case .scale(let scale, let blocksPointer):
             body.setScale(scale, blocksPointer: blocksPointer)
         case .focusTerminal:
-            // The press of the frame ends first.
-            Task { [weak self] in self?.takeFocus() }
+            // The press of the frame ends first, and that can be one in a text field.
+            let left = fieldWithKeyboard
+            Task { [weak self] in self?.takeFocus(from: left) }
         }
     }
 
@@ -888,11 +889,19 @@ public final class ChatTerminal {
         if next.isValid { pty?.resize(next) }
     }
 
-    // Give the keyboard focus to the terminal, unless a dialog of the window has it.
-    private func takeFocus() {
+    // Give the keyboard to the terminal, unless a dialog of the window has it or a text field that
+    // somebody has gone to since. left is the field that had it when the chat came to the front.
+    private func takeFocus(from left: AnyObject?) {
         guard !isClosed, shown.focused, shown.takesKeys, let window = view.window else { return }
         guard KeyFocus(window.firstResponder, in: window).zone != .modal else { return }
+        guard fieldWithKeyboard.map({ $0 === left }) ?? true else { return }
         window.makeFirstResponder(view)
+    }
+
+    // The text fields of a window all have the same editor, so for those it's the field itself.
+    private var fieldWithKeyboard: AnyObject? {
+        guard let text = view.window?.firstResponder as? NSText else { return nil }
+        return text.isFieldEditor ? text.delegate : text
     }
 
     // MARK: - The view
@@ -971,6 +980,16 @@ public final class ChatTerminal {
         }
     }
 }
+
+#if DEBUG
+    extension ChatTerminal {
+        // The first line with text that the terminal shows now, for the state of the test port.
+        public var firstLine: String {
+            let rows = view.visibleRowsText(0..<view.terminalDimensions.rows)
+            return rows.first { !ScreenRow(text: $0, wrapped: false).isBlank } ?? ""
+        }
+    }
+#endif
 
 // MARK: - DictationChat
 

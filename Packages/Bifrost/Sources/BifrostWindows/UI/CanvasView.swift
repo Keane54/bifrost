@@ -29,6 +29,8 @@
 // rects on again. The owner of the window tells the canvas of the loss of the key state
 // (windowResignedKey).
 import AppKit
+import BifrostFoundation
+import BifrostKeyboard
 import BifrostLayout
 import BifrostLook
 import BifrostSettings
@@ -88,7 +90,21 @@ public final class CanvasView: NSView {
     // The model of the Overviews, for the Overview items of the Panel menu. With no model, the
     // Panel menu of an Overview has only Lock. The app sets it.
     package var overviews: OverviewModel? {
-        didSet { overviews?.menu = bifrostMenu }
+        didSet {
+            overviews?.menu = bifrostMenu
+            overviews?.canvas = self
+        }
+    }
+    // The card of a session in an Overview: above the frames and under the dialogs. The app sets
+    // it.
+    package var cardLayer: NSView? {
+        didSet {
+            oldValue?.removeFromSuperview()
+            guard let cardLayer else { return }
+            cardLayer.frame = bounds
+            cardLayer.autoresizingMask = [.width, .height]
+            addSubview(cardLayer, positioned: .above, relativeTo: outline)
+        }
     }
     // The overlay of the dialogs (DialogHost.view): above the frames and the marks, over the
     // whole canvas. nil until the app sets it.
@@ -116,6 +132,18 @@ public final class CanvasView: NSView {
     private var shownLabels: [PanelID: PanelLabel] = [:]
     // The voice level of each chat panel that listens.
     private var dictation: [PanelID: Double] = [:]
+    // The session that's dragged, until it's released or Esc.
+    private var carried: PanelID?
+    private var escapes: Any?
+    private lazy var dragView: SessionDragView = {
+        let view = SessionDragView(
+            model: model,
+            head: { [weak self] in self?.head($0) ?? SessionHead(panel: $0, name: "") },
+            look: menuLook)
+        view.frame = bounds
+        view.autoresizingMask = [.width, .height]
+        return view
+    }()
     // The window whose cursor rects a drag turned off.
     private weak var heldCursorRects: NSWindow?
 
@@ -145,6 +173,7 @@ public final class CanvasView: NSView {
 
     isolated deinit {
         releaseCursorRects()
+        watchEscape(false)
         labelsFollow?.cancel()
     }
 
@@ -154,6 +183,7 @@ public final class CanvasView: NSView {
         case .layout: sync(animated: true)
         case .dragStarted: holdCursorRects()
         case .dragEnded: dragEnded()
+        case .wentTo(let panel): flash(panel)
         }
     }
 
@@ -185,7 +215,9 @@ public final class CanvasView: NSView {
 
     private func applyDictation() {
         for frame in model.layout.shownFrames {
-            frameViews[frame.id]?.setDictation(dictation[frame.active])
+            let inside = model.layout.inside[frame.active]?.shown ?? []
+            let level = ([frame.active] + inside).lazy.compactMap { self.dictation[$0] }.first
+            frameViews[frame.id]?.setDictation(level)
         }
     }
 
@@ -195,16 +227,31 @@ public final class CanvasView: NSView {
     // are not observable calls it.
     public func reloadTitles() {
         let layout = model.layout
-        let shown = layout.shownFrames
-        shownLabels = currentLabels(shown)
+        shownLabels = currentLabels(layout)
+        update(layout.shownFrames, of: layout, animated: false)
+    }
+
+    // Show the labels of now in the frames, and which of them has the focus.
+    private func update(_ frames: [LayoutFrame], of layout: WindowLayout, animated: Bool) {
         let titles = shownLabels.mapValues(\.title)
         let badges = shownLabels.mapValues(\.badges)
         let actions = shownLabels.mapValues(\.actions)
+        let heads = shownLabels.compactMapValues(\.head)
         let focused = layout.focusedFrame?.id
-        for frame in shown {
+        for frame in frames {
+            var overview: InsideOverview?
+            if frame.active.kind == .overview {
+                let sessions = layout.inside[frame.active] ?? OverviewSessions()
+                overview = InsideOverview(
+                    list: layout.list, sessions: sessions,
+                    heads: heads.filter { sessions.contains($0.key) },
+                    isStack: frame.panels.count > 1)
+            }
             frameViews[frame.id]?.update(
-                frame, titles: titles, badges: badges, actions: actions,
-                top: frame.id == focused, animated: false)
+                frame, titles: titles, badges: badges, actions: actions, overview: overview,
+                top: frame.id == focused, animated: animated)
+            frameViews[frame.id]?.titleBar.setMoves(
+                frame.active.kind == .chat && layout.lastOverview != nil)
         }
     }
 
@@ -214,7 +261,7 @@ public final class CanvasView: NSView {
     // the shown label reloads the titles.
     private func followLabels() {
         let changes = Observations { [weak self] in
-            self.map { $0.currentLabels($0.model.layout.shownFrames) }
+            self.map { $0.currentLabels($0.model.layout) }
         }
         labelsFollow = Task { [weak self] in
             for await labels in changes {
@@ -224,22 +271,41 @@ public final class CanvasView: NSView {
         }
     }
 
-    // The title, the badges and the actions of each panel of the frames.
-    private func currentLabels(_ frames: [LayoutFrame]) -> [PanelID: PanelLabel] {
+    // The title, the badges and the actions of each panel of the frames that show, and the header
+    // of each session inside an Overview.
+    private func currentLabels(_ layout: WindowLayout) -> [PanelID: PanelLabel] {
         var labels: [PanelID: PanelLabel] = [:]
-        for panel in frames.flatMap(\.panels) {
-            labels[panel] = PanelLabel(
-                title: bodies.title(for: panel), badges: bodies.titleBadges(for: panel),
-                actions: bodies.titleActions(for: panel).map(ActionLabel.init))
+        for frame in layout.shownFrames {
+            for panel in frame.panels {
+                labels[panel] = PanelLabel(
+                    title: bodies.title(for: panel), badges: bodies.titleBadges(for: panel),
+                    actions: bodies.titleActions(for: panel).map(ActionLabel.init))
+            }
+            for panel in layout.inside[frame.active]?.all ?? [] {
+                let head = head(panel)
+                labels[panel] = PanelLabel(title: head.name, badges: [], actions: [], head: head)
+            }
         }
         return labels
     }
+
+    private func head(_ panel: PanelID) -> SessionHead {
+        var head = SessionHead(panel: panel, name: bodies.title(for: panel))
+        if case .chat(let session) = panel, let line = overviews?.line(of: session.text) {
+            head.project = line.project
+            head.sign = line.sign
+            head.isDismissed = line.isDismissed
+        }
+        return head
+    }
+
 
     // MARK: - The bounds
 
     override public func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         marks.frame = bounds
+        cardLayer?.frame = bounds
         dialogLayer?.frame = bounds
         updateBounds()
     }
@@ -273,23 +339,18 @@ public final class CanvasView: NSView {
         for frame in shown where frameViews[frame.id] == nil {
             addSubview(makeView(frame.id), positioned: .below, relativeTo: marks)
         }
-        let focused = layout.focusedFrame?.id
         var ordered: [NSView] = []
-        shownLabels = currentLabels(shown)
-        let titles = shownLabels.mapValues(\.title)
-        let badges = shownLabels.mapValues(\.badges)
-        let actions = shownLabels.mapValues(\.actions)
+        shownLabels = currentLabels(layout)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        update(shown, of: layout, animated: animated)
         for frame in shown {
             guard let view = frameViews[frame.id] else { continue }
-            view.update(
-                frame, titles: titles, badges: badges, actions: actions,
-                top: frame.id == focused, animated: animated)
             let rect = model.drag.flatMap { $0.frame == frame.id ? $0.live : nil } ?? frame.rect
             let target = aligned(rect)
             if view.frame != target { view.frame = target }
             view.show(body: body(for: frame.active))
+            view.panes.show(bodies: body(for:))
             ordered.append(view)
         }
         CATransaction.commit()
@@ -304,7 +365,9 @@ public final class CanvasView: NSView {
             frameViews[view.id] = nil
         }
         // Reorder the subviews without a remove: the setter keeps the views that stay.
-        let wanted = ordered + [marks, outline] + (dialogLayer.map { [$0] } ?? [])
+        let drag = dragView.superview === self ? dragView : nil
+        let wanted =
+            ordered + [drag, marks, outline, cardLayer, dialogLayer].compactMap(\.self)
         if subviews != wanted { subviews = wanted }
         updateBlur()
         applyDictation()
@@ -375,7 +438,7 @@ public final class CanvasView: NSView {
     }
 
     private func releaseBodies(of layout: WindowLayout) {
-        let panels = Set(layout.frames.flatMap(\.panels))
+        let panels = Set(layout.openPanels)
         let gone = bodyViews.filter { !panels.contains($0.key) }
         for (panel, view) in gone.sorted(by: { $0.key < $1.key }) {
             view.removeFromSuperview()
@@ -410,8 +473,39 @@ public final class CanvasView: NSView {
         model.apply(.focus(id))
     }
 
+    // The keyboard or a press went to the view. Anywhere in an Overview but in one of its sessions,
+    // that takes the keyboard from the session that had it there. The panel that has the keyboard
+    // is also the one in front, so Close Panel closes that one.
+    func went(to view: NSView) {
+        guard let overview = overview(around: view),
+            let frame = model.layout.frame(of: overview)
+        else { return }
+        model.apply(.focusList(overview))
+        if model.layout.focusedFrame?.id != frame.id { focus(frame.id) }
+    }
+
+    // The Overview that the view belongs to, with its bars and its card, or nil for a view in one
+    // of its sessions or somewhere else.
+    private func overview(around view: NSView) -> PanelID? {
+        var next: NSView? = view
+        while let around = next, around !== self {
+            if around is SessionPane { return nil }
+            if around === cardLayer { return overviews?.card?.panel ?? model.layout.lastOverview }
+            if let frame = around as? FrameView {
+                let active = model.layout.frames.first { $0.id == frame.id }?.active
+                return active?.kind == .overview ? active : nil
+            }
+            next = around.superview
+        }
+        return nil
+    }
+
     func beginDrag(_ id: FrameID, mode: DragMode, event: NSEvent) -> Bool {
-        model.beginDrag(frame: id, mode: mode, at: point(event))
+        // The title of a session can go back into an Overview.
+        if model.layout.frames.first(where: { $0.id == id })?.active.kind == .chat {
+            showDragView()
+        }
+        return model.beginDrag(frame: id, mode: mode, at: point(event))
     }
 
     func dragged(_ event: NSEvent) {
@@ -446,7 +540,7 @@ public final class CanvasView: NSView {
         }
         marks.show(drag.marks, bounds: layout.bounds, metrics: metrics)
         let bar = drag.dropTarget.flatMap { id in
-            layout.shownFrames.first { $0.id == id }.map { Geometry.titleBar($0.rect) }
+            layout.shownFrames.first { $0.id == id }.map { layout.titleBar(of: $0) }
         }
         outline.show(bar.map(aligned), metrics: metrics)
         CATransaction.commit()
@@ -481,6 +575,65 @@ public final class CanvasView: NSView {
         heldCursorRects = nil
         window.enableCursorRects()
         window.resetCursorRects()
+    }
+
+    // MARK: - A session that's dragged
+
+    private func showDragView() {
+        guard dragView.superview == nil else { return }
+        dragView.frame = bounds
+        addSubview(dragView, positioned: .below, relativeTo: marks)
+    }
+
+    func pickUp(_ chat: PanelID) {
+        showDragView()
+        // The row under the pointer can be in the card, so that only closes after the drag.
+        cardLayer?.alphaValue = 0
+        carried = chat
+        watchEscape(true)
+    }
+
+    func carry(to event: NSEvent) {
+        if let carried { model.dragSession(carried, to: point(event)) }
+    }
+
+    func putDown() { dropCarried(cancelled: false) }
+
+    private func dropCarried(cancelled: Bool) {
+        guard carried != nil else { return }
+        carried = nil
+        overviews?.closeCard()
+        cardLayer?.alphaValue = 1
+        watchEscape(false)
+        model.endSessionDrag(cancelled: cancelled)
+    }
+
+    // The keyboard can be in a chat during a drag, and Esc would stop its session there.
+    private func watchEscape(_ isOn: Bool) {
+        if isOn, escapes == nil {
+            escapes = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, carried != nil,
+                    KeyEvent(event, isComposing: false)?.key == .named(.escape)
+                else { return event }
+                dropCarried(cancelled: true)
+                return nil
+            }
+        } else if !isOn, let escapes {
+            NSEvent.removeMonitor(escapes)
+            self.escapes = nil
+        }
+    }
+
+    // It was open already, so its edge lights up for a moment and shows where.
+    private func flash(_ panel: PanelID) {
+        guard !isSuspended,
+            let rect = model.layout.shownFrames.lazy
+                .compactMap({ self.frameViews[$0.id]?.rect(of: panel, active: $0.active) }).first
+        else { return }
+        let light = FlashView(frame: rect)
+        light.layer?.borderWidth = metrics.points(1)
+        addSubview(light, positioned: .below, relativeTo: marks)
+        Task { await light.fade() }
     }
 
     // MARK: - A press on the background
@@ -543,13 +696,34 @@ public final class CanvasView: NSView {
     // Overview items, and the menu of a frame whose title bar hasn't room for its actions has
     // those actions, asked for again each time the menu reads them.
     func showMenu(for id: FrameID, from button: NSView) {
+        guard let window = button.window else { return }
+        let rect = window.convertToScreen(button.convert(button.bounds, to: nil))
+        showMenu(for: id, at: .below(rect, rightEdge: true), in: window)
+    }
+
+    // The same at the pointer, for an Overview with folder tabs. That has no title bar, so the menu
+    // has what its buttons do too.
+    func showMenu(for id: FrameID, at event: NSEvent) {
+        guard let window = event.window else { return }
+        let point = window.convertPoint(toScreen: event.locationInWindow)
+        showMenu(
+            for: id, at: .point(point), in: window,
+            minimise: { [weak self] in self?.model.apply(.minimise(id)) },
+            close: { [weak self] in self?.closeActive(of: id) })
+    }
+
+    private func showMenu(
+        for id: FrameID, at place: BifrostMenu.Placement, in window: NSWindow,
+        minimise: (() -> Void)? = nil, close: (() -> Void)? = nil
+    ) {
         guard let frame = model.layout.frames.first(where: { $0.id == id }) else { return }
         let layout = model
         FrameMenu.show(
-            on: bifrostMenu, below: button,
+            on: bifrostMenu, at: place, in: window,
             locked: { layout.layout.frames.first { $0.id == id }?.locked ?? false },
             setLocked: { layout.apply(.lock(id, $0)) }, overview: overviewItems(frame.active),
-            actions: { [weak self] in self?.actionsInMenu(of: id) ?? [] })
+            actions: { [weak self] in self?.actionsInMenu(of: id) ?? [] }, minimise: minimise,
+            close: close)
     }
 
     // The actions of the frame's active panel that its title bar hasn't room for, as the bodies
@@ -573,8 +747,16 @@ public final class CanvasView: NSView {
         guard panel.kind == .overview, let overviews else { return nil }
         return OverviewMenuItems(
             dismissed: { overviews.dismissedCount }, restore: { overviews.restoreAll() },
-            showsDetails: { overviews.config(panel).showsDetails },
+            showsDetails: {
+                overviews.overviewLook.style == .tabs ? nil : overviews.showsDetails(panel)
+            },
             toggleDetails: { overviews.toggleDetails(panel) })
+    }
+
+    // A session with a panel of its own goes back to the tabs of the Overview.
+    func moveActive(of id: FrameID) {
+        guard let frame = model.layout.frames.first(where: { $0.id == id }) else { return }
+        model.apply(.tab(frame.active))
     }
 
     // Close closes the active panel of the frame.
@@ -600,4 +782,31 @@ private struct PanelLabel: Equatable {
     var title: String
     var badges: [String]
     var actions: [ActionLabel]
+    // For a session inside an Overview.
+    var head: SessionHead?
+}
+
+// The light on a session that was open already.
+private final class FlashView: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.borderColor = Look.accent.cgColor
+        layer?.backgroundColor = Look.accent.opacity(0.08).cgColor
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func isAccessibilityElement() -> Bool { false }
+
+    func fade() async {
+        await NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.9
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animator().alphaValue = 0
+        }
+        removeFromSuperview()
+    }
 }

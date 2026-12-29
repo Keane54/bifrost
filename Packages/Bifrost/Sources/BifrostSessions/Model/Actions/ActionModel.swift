@@ -6,6 +6,9 @@
 package enum ActionID: String, Sendable, CaseIterable {
     case newSession = "new-session"
     case open
+    // Beside the tabs of the Overview, and in a panel outside it.
+    case openBeside = "open-beside"
+    case openPanel = "open-panel"
     case sendMessage = "send-message"
     case runSlash = "run-slash"
     case compact
@@ -42,6 +45,8 @@ package enum ActionID: String, Sendable, CaseIterable {
         switch self {
         case .newSession: "New session"
         case .open: "Open"
+        case .openBeside: "Open beside"
+        case .openPanel: "Open in own panel"
         case .sendMessage: "Send message"
         case .runSlash: "Run slash command"
         case .compact: "Compact"
@@ -72,7 +77,9 @@ package enum ActionID: String, Sendable, CaseIterable {
     // The row classes that the action is for. nil means each class.
     fileprivate var rowClasses: Set<RowClass>? {
         switch self {
-        case .open, .sendMessage, .runSlash, .compact, .handOver, .interrupt, .stop: [.owned]
+        case .open, .openBeside, .openPanel, .sendMessage, .runSlash, .compact, .handOver,
+            .interrupt, .stop:
+            [.owned]
         case .resume: [.parked]
         case .takeControl: [.external]
         case .openInTerminal: [.owned, .external]
@@ -90,6 +97,8 @@ package enum RowClass: String, Sendable {
 // What the state of an action depends on, other than the row.
 package struct ActionContext: Sendable, Equatable {
     package var chatOpen: Bool
+    // True while an Overview is on the screen, which can have the session in it.
+    package var hasOverview: Bool
     // True when another row uses the worktree of the row (folderSharer). Delete then keeps the
     // folder, but Delete stays on.
     package var folderShared: Bool
@@ -101,10 +110,11 @@ package struct ActionContext: Sendable, Equatable {
     package var slashRecent: [String]
 
     package init(
-        chatOpen: Bool, folderShared: Bool, apps: [ProjectApp], running: Bool,
-        slashFavourites: [String], slashRecent: [String]
+        chatOpen: Bool, hasOverview: Bool = false, folderShared: Bool, apps: [ProjectApp],
+        running: Bool, slashFavourites: [String], slashRecent: [String]
     ) {
         self.chatOpen = chatOpen
+        self.hasOverview = hasOverview
         self.folderShared = folderShared
         self.apps = apps
         self.running = running

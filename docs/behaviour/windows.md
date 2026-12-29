@@ -3,8 +3,8 @@
 Bifrost's interface is one main window, with a side bar on the left and a canvas for everything
 else. On the canvas, frames can overlap or snap together, and each frame shows a panel, such as a
 chat or the session list, or several panels stacked as tabs. This page covers the rules of the
-frames and the layout, how dragging, snapping and stacking work, how the main window is shown,
-and the side bar.
+frames and the layout, how dragging, snapping and stacking work, the sessions that are open in an
+Overview, how the main window is shown, and the side bar.
 
 The layout rules are in `BifrostLayout`, which covers the layout itself, its geometry, hit tests,
 drags and the UI state. `BifrostWindows/Model` holds the display mode, the window state and the
@@ -51,7 +51,8 @@ that a panel opens again where the user left it.
   keys that work on the top frame, such as Close Panel and the previous and next tab, still act
   on it, even without its focus look.
 - A panel that opens by itself while you type leaves the focus where it is (`WindowAction.show`): a
-  chat opens just below the frame you're in, and any other panel lies on top of it. Until you click
+  chat gets a tab behind the one in front in an Overview, or without one a frame just below the one
+  you're in, and any other panel lies on top of it. Until you click
   that panel, Close Panel and the tab keys act on the frame you're typing in
   (`docs/behaviour/keys.md`, "Who may move the keyboard").
 - This also works on the click that brings Bifrost back from another app, but only on the
@@ -102,6 +103,73 @@ These rules decide how a frame follows the pointer and where it lands when the u
   one, which made some drags miss frames (`CanvasView`, `disableCursorRects`).
 - A frame keeps its backdrop blur only while it overlaps a lower frame that's showing. Rects that
   only touch don't overlap, and during a drag the live rect of the dragged frame counts.
+
+## Sessions in the Overview
+
+A session you open gets its place in the Overview, next to the tiles, so the list and the chats are
+one panel and you don't have to arrange anything. It has a tab there, and up to two others can be
+beside the tabs. You can also give a session a frame of its own, which is an ordinary panel you can
+snap and stack. A session is in one of these places at a time (`OverviewSessions`, and
+`WindowLayout` for what an action does).
+
+| | Not open yet | A tab, or beside the tabs | In a panel of its own |
+| --- | --- | --- | --- |
+| Open (Return or a double-click) | A new tab | Goes to it | Goes to it, and it stays outside |
+| Open beside (Option+Return) | Beside the tabs | Beside the tabs | Beside the tabs, and its panel closes |
+| Open in own panel (the menu of its row) | A panel | A panel | Goes to it |
+
+- Opening one session never closes another or takes its place. A third one beside the tabs puts the
+  first of them back with the tabs.
+- There's always a tab. In an Overview with no other session open there's nothing to be beside, so
+  Open beside gives a tab too, and when the last tab goes, one from beside becomes the tab. The size
+  of the Overview has nothing to do with it: in a small one they share the little room there is.
+- Going to a session brings it to the front, and its edge lights up for a moment so you see where it
+  was.
+- A session opens in the Overview that was on top last, and with no Overview on the screen it gets a
+  panel of its own. New session, a notification and the menu bar follow the same rules. The Fixed
+  layout has its own column for the chat, so nothing here is about that.
+- The sessions belong to the Overview and not to its frame, so they go along when it's stacked,
+  minimised or torn out of a stack. Closing the Overview only takes them off the screen: they keep
+  running, and they're back when it opens again.
+
+### Where everything goes
+
+`OverviewRoom` shares out the panel. With no session open, the tiles have all of it.
+
+- The tiles are at the right, 640 units wide, and the sessions have the rest. When the panel is less
+  than 680 wide the tiles are above the sessions instead, with 48 % of the height.
+- You can drag the line between them, and each Overview remembers where it was, for beside and for
+  above. A session always keeps 300 units of width or 200 of height, and the tiles 360 or 220. In a
+  panel too small for that, each has half.
+- The tab in front and the sessions beside it share their room equally. They're next to each other
+  when that's wide enough, and otherwise below each other.
+- The tabs are level with the title bar of the Overview. Each is as wide as its name needs, up to
+  230 units, and when they don't all fit each gives up the same share, so all of them stay in view.
+  The × under the pointer closes one.
+- A session beside the tabs has its name above it, with the project and two buttons: the folder
+  moves it to the tabs, and the × closes it. In a panel of its own, the folder in the title bar puts
+  it back in the Overview.
+- The previous and next tab keys go through the tabs of the Overview when it's the top panel, and
+  Close Panel closes the session in it that has the keyboard, or else the Overview.
+- The keyboard is in one of the sessions or somewhere else in the Overview, never in both. A click
+  next to the sessions, so on the tiles, the details, a card, a bar or the line between them, takes
+  it from the session that had it, and so does going to a field there with Tab or a shortcut. What
+  you type then can't end up in the session, and Close Panel closes the Overview. If another panel
+  was in front, the Overview comes to the front with the field you're in (`CanvasView.went`).
+
+### Dragging a session
+
+You can drag a session from its row in the list, its tab or the title above it, and a panel of its
+own by its title bar (`SessionDrop`). It starts 7 units from the press, and the name goes along with
+the pointer. An outline shows where the session lands, with "Tab", "Beside" or "Own panel" in it:
+
+- on the tabs of an Overview, or anywhere in one with no session open, it gets a tab;
+- on an open session it goes beside the tabs;
+- outside the Overview it gets a panel of its own, near the pointer;
+- anywhere else, such as on the tiles, nothing changes, and the same goes for Esc.
+
+Only a session that Bifrost runs and that isn't parked can be dragged, as the others have no chat to
+show.
 
 ## The main window
 
@@ -216,7 +284,7 @@ title bars, fonts and transparency.
 
 - The left column lists the sessions. New session sits at the top and a Settings button at the
   bottom, with the same warning dot as the side bar's. The sessions come in groups, so the ones that
-  need you are always first. They're the ones of an [Overview](overview.md#the-groups), without the
+  need you are always first. They're the ones of an [Overview](overview.md#the-tiles), without the
   pull requests, and nothing folds here. Each header shows the group's name in capitals and a count,
   and a group with nothing in it doesn't show. The rows in a group have the order they have in the
   Overview. Under Needs attention, Working and Dismissed, the line under a name says what the

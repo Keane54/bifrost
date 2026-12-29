@@ -12,9 +12,12 @@ package final class FakeRowSource: SessionRowSource {
     package private(set) var error: AgentListError?
     package private(set) var loaded = false
     package var updatedAt: Int?
-    package var recent: RecentActivity?
+    // What happened in each session, newest first.
+    package var history: [String: [SessionEvent]] = [:]
 
     package init() {}
+
+    package func history(of sessionId: String) -> [SessionEvent] { history[sessionId] ?? [] }
 
     // What somebody dismissed, opened or marked, with the same outcome as in the registry.
     package func dismiss(_ sessionId: String) -> Bool {

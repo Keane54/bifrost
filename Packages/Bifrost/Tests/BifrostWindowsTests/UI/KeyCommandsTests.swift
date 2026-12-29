@@ -332,7 +332,7 @@ struct KeyCommandsTests {
         expectEqual(p.selection.selectedId, Self.s1)
         // N only selects.
         p.run("next-alert:key")
-        expectEqual(p.overviews.model.selectedSpot, .pulls)
+        expectEqual(p.overviews.model.selectedSpot, .row(Self.s2))
         expectEqual(p.opened.count, 3)
     }
 
@@ -423,7 +423,7 @@ struct KeyCommandsTests {
         // overview:1 is the active Overview of the highest frame that shows.
         c.run("focus-overview:mod")
         expectEqual(c.layout.layout.topFrame?.id, one)
-        let rowsOne = try #require(c.rows(1))
+        let rowsOne = try #require(c.list(1))
         #expect(c.window.firstResponder === rowsOne)
         // No Overview is the active panel of a frame that shows: the top Overview of the side
         // bar comes back. overview:2 is a back tab of the frame of Settings, which shows, and
@@ -436,67 +436,52 @@ struct KeyCommandsTests {
         expectEqual(c.layout.layout.topFrame?.id, settings)
         expectEqual(c.layout.layout.topFrame?.active, .overview(2))
         expectEqual(c.layout.layout.frame(of: .overview(1))?.minimised, true)
-        let rowsTwo = try #require(c.rows(2))
+        let rowsTwo = try #require(c.list(2))
         #expect(c.window.firstResponder === rowsTwo)
         // With no Overview in a frame, a new overview:1 opens, and its rows get the focus.
         c.layout.apply(.close(.overview(1)))
         c.layout.apply(.close(.overview(2)))
         c.run("focus-overview:mod")
         expectEqual(c.layout.layout.topFrame?.active, .overview(1))
-        #expect(c.window.firstResponder === c.rows(1))
+        #expect(c.window.firstResponder === c.list(1))
     }
 
-    // The row keys go through the list of the focused Overview, in its order: the Overview whose
-    // rows are the first responder, else the active Overview of the highest frame that shows.
-    @Test func theRowKeysUseTheRowsOfTheFocusedOverview() async throws {
+    // The row keys go through the tiles, from one on to the next. The Overviews all have the same
+    // sessions, so it doesn't matter which one has the keyboard.
+    @Test func theRowKeysGoThroughTheTiles() async throws {
         let c = try await OverviewCanvas(rows: Self.named)
         defer { c.close() }
-        c.open("overview:1")
-        let two = c.open("overview:2")
-        // Overview 2 has its rows folded away, so there's only the heading to go to.
-        c.model.toggleFold(.overview(2), .idle)
-        c.run("select-next:key")
-        expectEqual(c.model.selectedSpot, .group(.idle))
         c.run("select-row.1:mod")
         #expect(c.selection.selectedId == nil)
-        // The rows of overview:1 have the focus: the keys use overview:1, also below overview:2.
-        let rowsOne = try #require(c.rows(1))
-        rowsOne.focus()
-        c.layout.apply(.focus(two))
-        #expect(c.window.firstResponder === rowsOne)
+        c.open("overview:1")
         c.run("select-row.3:mod")
         expectEqual(c.selection.selectedId, Self.s3)
         c.run("select-next:key")
         expectEqual(c.selection.selectedId, Self.s3)
+        c.run("select-prev:key")
+        expectEqual(c.selection.selectedId, Self.s2)
         c.run("select-row.1:mod")
         expectEqual(c.selection.selectedId, Self.s1)
-        c.run("select-next:key")
-        expectEqual(c.selection.selectedId, Self.s2)
     }
 
-    // With the keyboard in an Overview, the session keys leave a session alone that's in a folded
-    // group, and the line at the bottom offers none of them. Without it, as in a chat, they act on
-    // the selection all the same.
-    @Test func theSessionKeysNeedTheirRowInTheFocusedOverview() async throws {
-        let c = try await OverviewCanvas(rows: Self.named)
+    // N shows what's next in its card, and Esc puts that away again before it opens Settings.
+    @Test func nShowsTheNextOneInItsCard() async throws {
+        var asking = Self.named[0]
+        asking.activity = SessionActivity(state: .question, since: 9)
+        (asking.state, asking.alert) = (.needsYou, .red(.prompt, since: 9))
+        let c = try await OverviewCanvas(rows: [asking, Self.named[1]])
         defer { c.close() }
         c.open("overview:1")
-        let one = PanelID.overview(1)
-        let rows = try #require(c.rows(1))
-        rows.focus()
-        let chat = panel("chat:\(Self.s1)")
-        c.selection.selectedId = Self.s1
-        c.run("open:key")
-        #expect(c.layout.layout.frame(of: chat) != nil)
-        c.layout.apply(.close(chat))
-        c.model.edit(one) { $0.folded.insert(.idle) }
-        #expect(c.window.firstResponder === rows)
-        c.run("open:key")
-        #expect(c.layout.layout.frame(of: chat) == nil)
-        #expect(!c.model.showsSelection(one))
-        _ = c.window.makeFirstResponder(nil)
-        c.run("open:key")
-        #expect(c.layout.layout.frame(of: chat) != nil)
+        c.run("next-alert:key")
+        expectEqual(
+            c.model.card, OverviewCard(subject: .spot(.row(Self.s1)), panel: .overview(1)))
+        #expect(c.window.firstResponder === c.list(1))
+        await waitUntil { c.panels.card.card != nil }
+        c.send("Escape")
+        #expect(c.model.card == nil)
+        #expect(!c.commands.settingsOnTop)
+        c.send("Escape")
+        #expect(c.commands.settingsOnTop)
     }
 
     // Esc reads Settings on the top frame. A minimised Settings is not on top.

@@ -356,10 +356,12 @@ one. What opens can depend on the default apps of your Mac.
   menu open: once Resume all has finished, they should turn on by themselves.
 - [ ] Select a `bifrost-test-` row and look at the Selected Item panel. The header should show the
   name (resting on it gives the local and the Claude Code names), the state in its colour and the
-  context, the last response should be drawn as Markdown, and Info should have the project, the
-  branch, the model and the cost. Press Tab around the window: none of the panel's buttons should
-  take the focus, only the send box. Click the three dots: the row menu should open just below them,
-  lined up with their right edge.
+  context, and under it should be the project, the branch, the model and the cost, always in the
+  same place. Under those is what the session runs and what has happened in it. Scroll that list
+  while the session works: the lines you're reading should stay where they are when a new one comes
+  in. Press Tab around the window: none of the panel's buttons should take the focus, only the send
+  box. Click the three dots: the row menu should open just below them, lined up with their right
+  edge.
 - [ ] Type a draft in the send box of one `bifrost-test-` row, select another row and come back: the
   draft should still be there, and also after you close the panel and open it again. Shift+Enter
   should add a line, and Enter should send the draft, as should Option+Enter. Cmd+Enter should open
@@ -404,18 +406,26 @@ one. What opens can depend on the default apps of your Mac.
   the top: the arrow keys and Cmd+1 should still act on the first one, the one whose rows you
   clicked. Click into a chat and press Cmd+0: the Overview should come to the top with its rows
   focused.
-- [ ] Make an Overview about 370 wide and then as wide as the window, at Interface scales of 90, 100
-  and 150 %. The text, the signs and the context bars should be sharp and in line, and the heading
-  of the group you're in should stay at the top while you scroll. The scroll bar should be the
-  system one and follow your "Show scroll bars" setting.
-- [ ] Rest the pointer on a working session in the middle of the list and wait until another one
-  finishes. Nothing should move until you take the pointer away, and then the finished one should be
-  under New responses.
+- [ ] Drag an Overview from about 370 wide to as wide as the window and back, at Interface scales of
+  90, 100 and 150 %. The tiles should follow the edge without a hitch, with sharp text and no gaps.
+  Click the heading of a tile with more sessions than fit: it should grow while the others fade, and
+  its scroll bar should follow your "Show scroll bars" setting.
+- [ ] Rest the pointer on a working session and wait until another one finishes. Nothing should move
+  until you take the pointer away, and then the finished one should slide to New responses. Do it
+  again and have the other one ask you something: that should be in Needs attention straight away.
+  With a card open it should too, and the card shouldn't move.
 - [ ] Let a `bifrost-test-` session ask you something, then press D on its row. It should go under
   Dismissed, and the red dot, the number on the Dock icon and the notification should go. Cmd+Z
   should bring all but the notification back, without a sound. Dismiss it again, answer it in its
   chat and have it ask something else: that should show under Needs attention with a notification
   and a sound.
+- [ ] Open two `bifrost-test-` sessions from the tiles: both should be tabs next to them. Drag the
+  tab that's behind onto the open chat, so the two are beside each other, then out of the Overview
+  for a panel of its own, and put it back with the folder in its title bar. The chat should keep its
+  text and its place all the way, and what you type should go to the session you dropped last. Quit
+  Bifrost Dev and start it again: both should be where they were.
+- [ ] Drag the line between the chats and the tiles from one end to the other. Neither should
+  flicker, and Claude Code should have the new width once you let go.
 - [ ] Select a session that runs in a Warp tab (start one with `claude` if there's none). Its icon
   in Selected Item should be the Warp icon, and resting on it should say Warp. Then start a
   `bifrost-test-` background session with New session and run `claude attach <its short ID>` in
@@ -957,6 +967,16 @@ tests can't: how the tabs look, and what real GitHub does.
   should list only your installed terminals after Automatic, and "Default app for "Open project""
   should never offer Finder. Switch Display mode to Borderless and back, then use View > Fullscreen:
   the row should follow the window.
+- [ ] In Settings > Appearance, try both layouts, both styles of the Overview, and for folder tabs
+  both positions and sizes. The small Bifrost above the rows should show each choice at once, and so
+  should the main window behind it, with your open sessions as they were. Every few seconds one
+  thing should move in the small one. Scroll the rows and make the window as small as it goes: the
+  small Bifrost should stay above them with room for both.
+- [ ] With folder tabs, let two `bifrost-test-` sessions ask something. Each should get a tab in its
+  colour, after the others. Click one, then a category such as Working: the card and the list should
+  hang from their tab, and close with another click. Double-click a session in the list, and drag
+  another one out of it onto the chats. Move the panel by the space between the tabs, and
+  right-click there: Minimise and Close should be in the menu.
 - [ ] In Settings > Sessions, type a new slash command and close the window without pressing Add.
   Open it again: the command should be in the list. Then type /compact and close: the window should
   stay and show why, and closing it again should work, with your text still there the next time.
@@ -1071,8 +1091,9 @@ Start with `bifrost-test-` sessions on haiku before you act on a real session. T
 the usable result of each part of phase 4. Most of them point back to the detailed lines above,
 which hold the exact texts and steps.
 
-- [ ] The Overview: the groups and their folds, dismissing, marking as read and Undo, Next alert,
-  the details, and a second Overview from New Overview.
+- [ ] The Overview: the tiles and a large one, the card, dismissing, marking as read and Undo, Next
+  alert, the details, sessions in tabs, beside each other and in a panel of their own, and a second
+  Overview from New Overview.
 - [ ] The session actions, first on `bifrost-test-` sessions: New session (in a folder and in a
   worktree), Send message, Run slash command (a favourite and Other...), Compact, Interrupt (the
   key and the button), Rename (local and in Claude Code), Set priority, the watchlist items, Show

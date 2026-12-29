@@ -228,7 +228,7 @@ View items that change how the window is shown.
 
 ## The Overview
 
-The Overview is Bifrost's list of sessions. With no saved layout, the window opens with the
+The Overview shows all of your sessions. With no saved layout, the window opens with the
 default layout, which has the Overview at the top left and the Selected Item to its right, and
 otherwise the saved layout decides which panels show. The shell builds one model that every Overview
 shares, so they all read the rows from the one session list and share the selection.
@@ -243,9 +243,13 @@ Automated tests drive the app through a test port, which only Debug builds have.
   code, and only a development app with a test home starts it.
 - A request is one JSON line, and the parse is strict: an extra field or a bad value isn't a
   request. The port logs no request and no answer, because a request can hold text for a session.
-- Besides the frames, the chats and the window, the state gives the groups of each Overview, with
-  their rows in the order they show and whether they're folded. With these, the smoke test checks
-  from the outside that a start opens the files it finds.
+- Besides the frames, the chats and the window, the state gives the tiles of each Overview, with
+  their rows in their order. With these, the smoke test checks from the outside that a start opens
+  the files it finds.
+- The state's `inside` gives the sessions in each Overview, and each chat has the first line that
+  shows in it. A `move` request moves an open chat to a tab, beside the tabs or to a panel of its
+  own, as dropping it there would. That's how the smoke test checks that a chat keeps its attach,
+  its text and the keyboard on the way.
 - The state also gives the saved settings, as settings.json has them, and the key of each item in
   the app's menu. A `setting` request changes the settings with a patch, which is an object of
   settings.json fields with their new values, in one edit of the settings store (`SettingsPatch`).

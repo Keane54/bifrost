@@ -69,7 +69,7 @@ you've added.
 | Section | What's in it |
 | --- | --- |
 | General | Start at login, the two apps that open things, the introduction and the updates |
-| Appearance | The layout, the display mode and the snap distance, the text, and the background |
+| Appearance | The layout, the display mode and the snap distance, how the Overview shows your sessions, the text, and the background, under [a small Bifrost](#the-small-bifrost) that shows what you've chosen |
 | Alerts | The macOS notification, the sound, the row flash of the Reviews panel and the escalation time |
 | Keyboard | The table of the keys (`docs/behaviour/keys.md`) |
 | Sessions | Live details, the poll interval, account usage, the slash commands and the skills |
@@ -111,6 +111,9 @@ The label is the one thing that names a row, and `GeneralRow` holds each one exa
 | Layout | Appearance | Panels or Fixed, with a hint |
 | Display mode | Appearance | Window, Borderless or Fullscreen |
 | Snap distance | Appearance | Pixels from 0 to 32 |
+| Style | Appearance | Live tiles or Folder tabs, for every Overview ("Folder tabs" in `docs/behaviour/overview.md`) |
+| Position | Appearance | Top or Side, for folder tabs |
+| Size | Appearance | Standard or Compact, for folder tabs, with the hint "Compact shows only the signs." |
 | Interface scale | Appearance | A menu from 80% to 150%, in steps of 10 |
 | Terminal font | Appearance | The family as a text field with a menu of common families beside it, and the size in points from 9 to 24 |
 | Panel transparency | Appearance | A menu from "0% (solid)" to 50%, in steps of 5 |
@@ -139,11 +142,33 @@ A few rows need more than their control to explain them:
   green button. Picking a mode in the row changes the window the same way the View menu does.
 - Layout picks the view mode of the main window, and unlike Display mode it is a setting of the
   app, saved in ui-state.json. The hint under it says "Fixed puts your sessions, the chat and
-  Reviews in three set columns. Your panels, saved layouts and modules stay as they are." The
-  change applies at once ("The fixed layout" in `docs/behaviour/windows.md`).
+  Reviews in three set columns." The change applies at once, and your panels, saved layouts and
+  modules stay as they are ("The fixed layout" in `docs/behaviour/windows.md`).
+- Fixed has no Overview, so its three rows are dimmed there, as Snap distance is. With live tiles
+  only Position and Size are, as those two are about folder tabs.
 - When a change of the login item fails, the reason stays under the Start at login row until a
   later change works (see "Start at login" below). If macOS is waiting for your approval, the row
   also has an "Open System Settings" button, which opens Login Items & Extensions.
+
+### The small Bifrost
+
+Above the rows of Appearance there's a small Bifrost that always shows what you've chosen: Panels
+with an Overview in its style, position and size, or the three columns of Fixed. It stays in view
+while the rows scroll, so you can try a choice and see what it does without going back to the main
+window, where it works at once too. In a low window it gives up some of its height, so the rows
+always have half of the room, and in a narrow one it leaves the chat out, so you can still see the
+tiles.
+
+Every 2.6 seconds something happens in it, so you also see what moves: a question comes in, another
+one is answered, a response comes in, somebody reads one, and an idle session goes back to work.
+After a choice it waits again, so you see that first. It all stops while Appearance isn't on the
+screen, and it takes no clicks and no keys.
+
+`LayoutPreview` draws it at two thirds of the Interface scale. The tiles, the folder tabs and the
+tabs of the sessions are the same views as in the main window with the same calculations, and the
+sessions in the columns of Fixed are its own lines. The chat, Reviews, Usage and Service status are
+only drawn. Its sessions are made up (`PreviewSessions`), so yours are never in it. The shell hands
+it to Settings (`SettingsLinks.layoutPreview`), as the views of the panels belong to another part.
 
 ## Finding a setting
 

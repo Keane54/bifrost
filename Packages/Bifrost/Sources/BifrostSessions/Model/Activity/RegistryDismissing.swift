@@ -135,7 +135,7 @@ extension SessionRegistry {
     package mutating func markUnread(_ rowId: String) -> Bool {
         guard let s = sessions[rowId], row(s).attentionAction == .markUnread else { return false }
         let since = s.look?.since ?? row(s).activity.since ?? row(s).lastActivity
-        // Not through setMachine, which would tell the recent activity of a second end.
+        // Not through setMachine, which would note a second end.
         sessions[rowId]?.machine = MachineState(
             .needsYou, box: .yellow(since: since, confirmed: true),
             lastMessage: s.machine.lastMessage)

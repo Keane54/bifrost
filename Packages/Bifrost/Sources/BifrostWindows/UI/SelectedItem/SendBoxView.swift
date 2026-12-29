@@ -12,6 +12,8 @@
 // - The box is off while Send message is off, and read-only while a send of its session runs.
 // - A change of the session, or a box that goes off, takes the focus from the field at once. The
 //   box itself gets it, not the window, where the rest of what's being typed would be commands.
+//   When the box goes because its session has ended, the window keeps the keyboard out of the way
+//   for the same reason (BifrostWindow.rest).
 //   Before each change of the text and each key, the box reads the selection of now, so a key
 //   never types into the draft of another session (for example after Take control selected it),
 //   also before the next turn of Observations.
@@ -28,6 +30,9 @@ import BifrostSessions
 package final class SendBoxLook {
     package fileprivate(set) var height = 0.0
     package fileprivate(set) var hasKeys = false
+    // Somebody went to the field, or typed there since the last send. It stays on while the box
+    // holds the keyboard because sending went off.
+    package fileprivate(set) var isWriting = false
 }
 
 @MainActor
@@ -152,6 +157,19 @@ package final class SendBoxView: NSView {
     override package var acceptsFirstResponder: Bool { true }
     override package var canBecomeKeyView: Bool { false }
 
+    override package func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        look.isWriting = false
+        return true
+    }
+
+    override package func viewWillMove(toWindow new: NSWindow?) {
+        super.viewWillMove(toWindow: new)
+        guard new == nil, let window = window as? BifrostWindow else { return }
+        let isHolding = window.firstResponder === self
+        if isHolding || (hasFocus && selected() != sessionId) { window.rest() }
+    }
+
     // MARK: - The follow
 
     override package func viewDidMoveToWindow() {
@@ -190,7 +208,11 @@ package final class SendBoxView: NSView {
         } else if field.string != state.draft {
             field.show(state.draft)
         }
-        if !state.enabled && hasFocus { window?.makeFirstResponder(self) }
+        if !state.enabled && hasFocus {
+            let isWriting = look.isWriting
+            window?.makeFirstResponder(self)
+            look.isWriting = isWriting
+        }
         field.isEnabled = state.enabled
         field.isEditable = state.enabled && !state.sending
         field.isSelectable = state.enabled
@@ -245,6 +267,7 @@ package final class SendBoxView: NSView {
     func textChanged() {
         guard let sessionId else { return }
         model.setDraft(sessionId, field.string)
+        if hasFocus, !look.isWriting { look.isWriting = true }
         measure()
     }
 
@@ -252,10 +275,12 @@ package final class SendBoxView: NSView {
     func send(for id: String? = nil) {
         guard sessionStays(), let sessionId, id ?? sessionId == sessionId else { return }
         model.startSubmit(sessionId)
+        if model.isSending(sessionId) { look.isWriting = false }
     }
 
     func focusChanged(_ hasKeys: Bool) {
         look.hasKeys = hasKeys
+        look.isWriting = hasKeys
     }
 
     // The field fills the box at least, so a click anywhere in the box puts the caret in it.

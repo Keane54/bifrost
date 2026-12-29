@@ -9,15 +9,21 @@ package enum DragMode: Sendable, Equatable { case move, resize(FrameEdge), tab(P
 
 // What the canvas draws during the drag. live is the raw rect of the frame (nil before the first
 // step: the frame then shows its own rect). marks are the snap marks of a release here.
-// dropTarget is the frame whose title bar would get the frame as a stack.
+// dropTarget is the frame whose title bar would get the frame as a stack, and drop is where in an
+// Overview a session's own panel would go.
 package struct DragView: Sendable, Equatable {
     package var frame: FrameID
     package var live: LayoutRect?
     package var marks: [SnapMark]
     package var dropTarget: FrameID?
+    package var drop: SessionDrop?
 
-    package init(frame: FrameID, live: LayoutRect?, marks: [SnapMark], dropTarget: FrameID?) {
+    package init(
+        frame: FrameID, live: LayoutRect?, marks: [SnapMark], dropTarget: FrameID?,
+        drop: SessionDrop? = nil
+    ) {
         self.frame = frame
+        self.drop = drop
         self.live = live
         self.marks = marks
         self.dropTarget = dropTarget
@@ -27,6 +33,7 @@ package struct DragView: Sendable, Equatable {
 // The action that the end of a drag gives to the layout.
 package enum DragEnd: Sendable, Equatable {
     case nothing, setRect(FrameID, LayoutRect), stack(FrameID, onto: FrameID)
+    case drop(SessionDrop)
 }
 
 // The phase of a drag.
@@ -145,6 +152,7 @@ package struct FrameDrag: Sendable {
         release.last = p
         if !release.farEnough { release.farEnough = Hit.movedToStack(from: down, to: p) }
         if let target = release.stackTarget(in: layout) { return .stack(frame, onto: target) }
+        if let drop = release.drop(in: layout) { return .drop(drop) }
         return .setRect(frame, release.place(in: layout).snapped)
     }
 
@@ -192,7 +200,17 @@ package struct FrameDrag: Sendable {
     // ask only after the frame moved.
     private func stackTarget(in layout: WindowLayout) -> FrameID? {
         guard edge == nil, farEnough else { return nil }
-        return Hit.titleBarAt(layout.shownFrames, last, excluding: frame)?.id
+        return Hit.titleBarAt(
+            layout.shownFrames, last, excluding: frame, titleBar: layout.titleBar(of:))?.id
+    }
+
+    // Where in an Overview the session goes whose own panel this is. A stack stays a stack.
+    private func drop(in layout: WindowLayout) -> SessionDrop? {
+        guard edge == nil, farEnough,
+            let panels = layout.frames.first(where: { $0.id == frame })?.panels,
+            panels.count == 1, let chat = panels.first, chat.kind == .chat
+        else { return nil }
+        return layout.drop(of: chat, at: last, moving: frame)
     }
 
     // One step at the raw rect, with the marks of the snap. A drop on a title bar stacks the
@@ -200,12 +218,13 @@ package struct FrameDrag: Sendable {
     private mutating func draw(in layout: WindowLayout) {
         let (raw, snapped) = place(in: layout)
         let target = stackTarget(in: layout)
+        let drop = target == nil ? drop(in: layout) : nil
         let marks =
-            target == nil
+            target == nil && drop == nil
             ? Geometry.snapMarks(raw: raw, snapped: snapped, others: others, bounds: layout.bounds)
             : []
         phase = .moving(drawn: raw)
-        view = DragView(frame: frame, live: raw, marks: marks, dropTarget: target)
+        view = DragView(frame: frame, live: raw, marks: marks, dropTarget: target, drop: drop)
     }
 
     // The tab went more than Hit.tearDistance from the title bar. It leaves the stack as a new
@@ -219,7 +238,9 @@ package struct FrameDrag: Sendable {
             return
         }
         let sourceRect = Geometry.shownRect(source.rect, bounds: layout.bounds)
-        guard Hit.tornOut(bar: Geometry.titleBar(sourceRect), last) else { return }
+        var shown = source
+        shown.rect = sourceRect
+        guard Hit.tornOut(bar: layout.titleBar(of: shown), last) else { return }
         // The new frame gets the saved size of the panel, or else the size of the stack.
         let rect = Hit.tearOutRect(
             at: last, saved: layout.memory[panel], stack: sourceRect, bounds: layout.bounds)

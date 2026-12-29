@@ -56,10 +56,11 @@ private final class BodyHostView: NSView {
     override func isAccessibilityElement() -> Bool { false }
 }
 
-// The pointer down on any part of a frame brings the frame to the front. The recognizer sees each
-// press in the frame, also in a body that takes the press, and lets the press go on to the view.
+// The pointer down on any part of a frame brings the frame to the front, and on a session inside an
+// Overview it gives that one the keyboard. The recognizer sees each press, also in a body that
+// takes the press, and lets the press go on to the view.
 @MainActor
-private final class FocusPress: NSGestureRecognizer {
+final class FocusPress: NSGestureRecognizer {
     private let pressed: () -> Void
 
     init(_ pressed: @escaping () -> Void) {
@@ -137,6 +138,14 @@ private struct LookChange {
     }
 }
 
+// What a frame needs to know about the Overview that's its active panel, to share out its room.
+struct InsideOverview: Equatable {
+    var list: OverviewList
+    var sessions: OverviewSessions
+    var heads: [PanelID: SessionHead]
+    var isStack: Bool
+}
+
 final class FrameView: NSView {
     // The sizes in layout units: the width of the border.
     static let border = 1.0
@@ -149,7 +158,7 @@ final class FrameView: NSView {
     static let lookChange = 0.25
 
     let id: FrameID
-    weak var canvas: CanvasView?
+    weak var canvas: CanvasView? { didSet { panes.canvas = canvas } }
     let titleBar = TitleBarView()
 
     private let glow = PassView()
@@ -160,6 +169,9 @@ final class FrameView: NSView {
     private var blurKind: BlurKind?
     private let fill = PassView()
     private let bodyHost = BodyHostView()
+    // The sessions inside, when an Overview is the active panel.
+    let panes = SessionPanes()
+    private var overview: InsideOverview?
     private let edgeView = PassView()
     private let topLine = PassView()
     // The green look of dictation: the shadow above the top edge, the glow and the edge inside
@@ -184,6 +196,7 @@ final class FrameView: NSView {
     // The body view that the frame shows: the body of the active panel.
     private(set) var shownBody: NSView?
     private(set) var isTop = false
+    private var isFocusInside = false
     // True while Heimdall's panel is the active tab.
     private(set) var isHeimdall = false
     private(set) var blurShows = false
@@ -213,6 +226,7 @@ final class FrameView: NSView {
         addSubview(fill)
         bodyHost.clipsToBounds = true
         addSubview(bodyHost)
+        addSubview(panes)
         titleBar.frameView = self
         addSubview(titleBar)
         edgeView.wantsLayer = true
@@ -237,6 +251,7 @@ final class FrameView: NSView {
         setBlurKind(kind)
 
         for button in titleBar.buttons { button.target = self }
+        titleBar.moveButton.action = #selector(moveClicked)
         titleBar.menuButton.action = #selector(menuClicked)
         titleBar.minimiseButton.action = #selector(minimiseClicked)
         titleBar.closeButton.action = #selector(closeClicked)
@@ -261,7 +276,8 @@ final class FrameView: NSView {
     // title of the active panel.
     func update(
         _ frame: LayoutFrame, titles: [PanelID: String], badges: [PanelID: [String]] = [:],
-        actions: [PanelID: [ActionLabel]] = [:], top: Bool, animated: Bool
+        actions: [PanelID: [ActionLabel]] = [:], overview: InsideOverview? = nil, top: Bool,
+        animated: Bool
     ) {
         if isHidden != frame.minimised { isHidden = frame.minimised }
         title = titles[frame.active] ?? frame.active.text
@@ -272,7 +288,17 @@ final class FrameView: NSView {
         titleBar.update(
             panels: frame.panels, active: frame.active, titles: titles, badges: badges,
             actions: actions, locked: frame.locked)
-        setLook(top: top, heimdall: frame.active == .heimdall, animated: animated)
+        if overview != self.overview {
+            self.overview = overview
+            needsLayout = true
+        }
+        let focus = top ? overview?.sessions.focus : nil
+        panes.show(
+            overview?.sessions ?? OverviewSessions(), of: frame.active,
+            heads: overview?.heads ?? [:], focus: focus, metrics: metrics)
+        setLook(
+            top: top, inside: focus != nil, heimdall: frame.active == .heimdall,
+            animated: animated)
     }
 
     // The scale, the panel transparency and the kind of the blur.
@@ -300,9 +326,17 @@ final class FrameView: NSView {
         shownBody = body
     }
 
+    // Where a panel of this frame is on the canvas, or nil when it doesn't show.
+    func rect(of panel: PanelID, active: PanelID) -> CGRect? {
+        guard !isHidden else { return nil }
+        if panel == active { return frame }
+        return panes.rect(of: panel).map { panes.convert($0, to: superview) }
+    }
+
     // Remove each body that the frame does not show now: the body of a tab that is not active.
     // The body is not released.
     func removeOtherBodies() {
+        panes.removeOtherBodies()
         for view in bodyHost.subviews where view !== shownBody { view.removeFromSuperview() }
     }
 
@@ -310,9 +344,11 @@ final class FrameView: NSView {
     // full accent top line and the glow. Heimdall's look keeps its purple line and border either
     // way, and its glow is purple.
     // The change takes 250 ms, ease-out.
-    private func setLook(top: Bool, heimdall: Bool, animated: Bool) {
-        guard top != isTop || heimdall != isHeimdall else { return }
+    // With the keyboard in a session inside, that one has the bright line.
+    private func setLook(top: Bool, inside: Bool, heimdall: Bool, animated: Bool) {
+        guard top != isTop || inside != isFocusInside || heimdall != isHeimdall else { return }
         isTop = top
+        isFocusInside = inside
         isHeimdall = heimdall
         // The level moves the look at once, so no change animates while the chat listens.
         paint(animated: animated && !isDictating)
@@ -320,7 +356,7 @@ final class FrameView: NSView {
 
     private func paint(animated: Bool) {
         var accent = ThemeTokens.accent
-        accent.a = isTop ? 1 : 0.35
+        accent.a = isTop && !isFocusInside ? 1 : 0.35
         var strong = ThemeTokens.textStrong
         strong.a = 0.3
         let fillColour =
@@ -498,16 +534,35 @@ final class FrameView: NSView {
             softness: metrics.points(Self.glowSoftness))
         blur?.view.frame = bounds
         fill.frame = bounds
-        titleBar.frame = CGRect(
-            x: border, y: border, width: max(0, w - border * 2), height: title)
-        bodyHost.frame = CGRect(
+        let bar = CGRect(x: border, y: border, width: max(0, w - border * 2), height: title)
+        let body = CGRect(
             x: border, y: border + title, width: max(0, w - border * 2),
             height: max(0, h - title - border * 2))
+        let room = room
+        titleBar.isHidden = room?.hasTitleBar == false
+        titleBar.frame = room.map { aligned($0.titleBar) } ?? bar
+        bodyHost.frame = room.map { aligned($0.listBody) } ?? body
+        panes.frame = bounds
+        panes.place(room, align: aligned)
         edgeView.frame = bounds
         edgeView.layer?.borderWidth = border
         topLine.frame = CGRect(x: 0, y: 0, width: w, height: border)
         if isDictating { layoutDictation(DictationLook.of(level: dictationLevel)) }
         CATransaction.commit()
+    }
+
+    // How the frame is shared out between the list of an Overview and the sessions in it, or nil
+    // for any other panel.
+    private var room: OverviewRoom? {
+        guard let overview else { return nil }
+        let unit = metrics.points(1)
+        return OverviewRoom(
+            LayoutSize(w: Double(bounds.width / unit), h: Double(bounds.height / unit)),
+            list: overview.list, sessions: overview.sessions, isStack: overview.isStack)
+    }
+
+    private func aligned(_ rect: LayoutRect) -> CGRect {
+        backingAlignedRect(metrics.points(rect), options: .alignAllEdgesNearest)
     }
 
     // MARK: - Input
@@ -542,7 +597,9 @@ final class FrameView: NSView {
         guard !isHidden, let superview else { return nil }
         let p = convert(point, from: superview)
         guard bounds.contains(p), !isCovered(at: point) else { return nil }
-        if let button = titleBar.button(at: titleBar.convert(p, from: self)) { return button }
+        if !titleBar.isHidden, let button = titleBar.button(at: titleBar.convert(p, from: self)) {
+            return button
+        }
         if edge(at: p) != nil { return self }
         let hit = super.hitTest(point)
         if let view = blur?.view, let hit, hit === view || hit.isDescendant(of: view) {
@@ -572,10 +629,23 @@ final class FrameView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         focus()
-        guard let canvas, let edge = edge(at: convert(event.locationInWindow, from: nil)) else {
-            return
+        let point = convert(event.locationInWindow, from: nil)
+        if let edge = edge(at: point) {
+            _ = canvas?.beginDrag(id, mode: .resize(edge), event: event)
+        } else if isOnStrip(point) {
+            if event.modifierFlags.contains(.control) {
+                canvas?.showMenu(for: id, at: event)
+            } else if !locked {
+                _ = canvas?.beginDrag(id, mode: .move, event: event)
+            }
         }
-        _ = canvas.beginDrag(id, mode: .resize(edge), event: event)
+    }
+
+    // Folder tabs take the place of the title bar, so what's between them moves the frame and has
+    // its menu.
+    private func isOnStrip(_ point: NSPoint) -> Bool {
+        guard let room, !room.hasTitleBar else { return false }
+        return aligned(room.titleBar).contains(point)
     }
 
     override func mouseDragged(with event: NSEvent) { canvas?.dragged(event) }
@@ -587,6 +657,10 @@ final class FrameView: NSView {
     // frames swapped until the main thread ran out of stack.
     override func rightMouseDown(with event: NSEvent) {
         focus()
+        if isOnStrip(convert(event.locationInWindow, from: nil)) {
+            canvas?.showMenu(for: id, at: event)
+            return
+        }
         nextResponder?.rightMouseDown(with: event)
     }
 
@@ -658,6 +732,8 @@ final class FrameView: NSView {
         return areas
     }
 
+    @objc private func moveClicked() { canvas?.moveActive(of: id) }
+
     @objc private func menuClicked() {
         canvas?.showMenu(for: id, from: titleBar.menuButton)
     }
@@ -673,7 +749,8 @@ final class FrameView: NSView {
     override func accessibilityLabel() -> String? { title }
 
     override func accessibilityChildren() -> [Any]? {
-        titleBar.accessibilityParts + (shownBody.map { [$0] } ?? [])
+        (titleBar.isHidden ? [] : titleBar.accessibilityParts) + (shownBody.map { [$0] } ?? [])
+            + (panes.accessibilityChildren() ?? [])
     }
 
     override func accessibilityPerformRaise() -> Bool {

@@ -1,16 +1,17 @@
 // The view of the selected session (docs/behaviour/actions.md, "The Selected Item panel"), in the
-// Selected Item panel and in the details of an Overview. From the top:
-// 1. the header, with the name, the state, the context and the main button, and under it an error
-//    of the actions with its close button;
-// 2. the question, the approval or the error, which scrolls in itself when it's long;
-// 3. the tabs Last response, Activity and Info. What's in the tab scrolls, and the rest stays;
+// Selected Item panel and in the details of an Overview. The card of the session has what it asks
+// or said, and this has the rest. From the top:
+// 1. the header, with the name, the state and the context;
+// 2. the facts: where it works, on what model and since when, and an error of the actions under
+//    them with its close button;
+// 3. the list of what runs and what happened, which scrolls;
 // 4. the send box.
 // In a very low panel all of it scrolls. With no selected row it says "No session selected.", with
 // the notice line and the error line at the bottom.
 //
 // SelectedItemModel gives the content as values (SelectedItemDetails) and runs the actions. No
 // SwiftUI control of the view is focusable (the section "The UI" of the architecture design). The
-// AppKit send box, the list of agents and the text of a response take the focus.
+// AppKit send box and the list take the focus.
 import AppKit
 import BifrostLook
 import BifrostSessions
@@ -20,7 +21,6 @@ import SwiftUI
 enum DetailsSize {
     static let side = 14.0
     static let sign = 14.0
-    static let label = 92.0
     // Below this height all of it scrolls.
     static let low = 260.0
 }
@@ -29,8 +29,8 @@ package struct SelectedItemView: View {
     let model: SelectedItemModel
     // The body keeps these, so the focus and what somebody reads stay while the content changes.
     let sendBox: SendBoxView
-    let agents: AgentsFocusView
-    let reader: ResponseReader
+    let focus: ListFocusView
+    let reader: ListReader
 
     package var body: some View {
         let style = PanelStyle(
@@ -59,7 +59,7 @@ package struct SelectedItemView: View {
             case .details(let details):
                 DetailsView(
                     details: details, style: style, size: size, model: model, sendBox: sendBox,
-                    agents: agents, reader: reader)
+                    focus: focus, reader: reader)
             }
         }
         .font(style.font(.name))
@@ -76,141 +76,142 @@ private struct DetailsView: View {
     let size: CGSize
     let model: SelectedItemModel
     let sendBox: SendBoxView
-    let agents: AgentsFocusView
-    let reader: ResponseReader
+    let focus: ListFocusView
+    let reader: ListReader
 
-    var body: some View {
-        parts
-            .onChange(of: shown(details.response), initial: true) {
-                if reader.take(details.response, of: details.sessionId) { reader.toTop() }
-            }
-    }
-
-    @ViewBuilder private var parts: some View {
-        let response = reader.response(details.response, of: details.sessionId)
-        let tab = details.tab(model.tab)
-        VStack(spacing: 0) {
-            if size.height < style.points(DetailsSize.low) {
-                scrolling {
-                    above(tab, response, isLow: true)
-                    content(tab, response)
-                    message
-                }
-            } else {
-                above(tab, response, isLow: false)
-                scrolling { content(tab, response) }.id(tab)
-                message
-            }
-        }
-    }
-
-    // What a response is known by.
     private struct Shown: Equatable {
         var session: String
-        var at: Int?
+        var list: ActivityPart
+        var hasKeys: Bool
     }
 
     private struct Above: Equatable {
+        var session: String
         var height: Double
-        var shown: Shown
     }
 
-    private func shown(_ response: ResponseText?) -> Shown {
-        Shown(session: details.sessionId, at: response?.at)
-    }
+    private var session: String { details.sessionId }
 
-    // What's above the content of the tab. When a question comes or goes this gets higher or lower,
-    // and the lines somebody's reading stay where they are on the screen.
-    private func above(
-        _ tab: SelectedItemTab, _ response: ResponseText?, isLow: Bool
-    ) -> some View {
-        let shown = shown(response)
-        return VStack(spacing: 0) {
-            top
-            if let card = details.card {
-                let box = PromptCardView(card: card, isGrey: details.isDismissed, style: style)
-                if isLow {
-                    box
-                } else {
-                    // As high as it is, up to its most, and what's in the tab has the rest.
-                    ScrollView(.vertical) { box }
-                        .scrollBounceBehavior(.basedOnSize)
-                        .frame(maxHeight: mostCard)
-                        .fixedSize(horizontal: false, vertical: true)
+    var body: some View {
+        let list = reader.list(details.activity, of: session)
+        let hasKeys = focus.state.hasKeys
+        let picked = hasKeys ? list.picked(model.picked(in: session)) : nil
+        let lines = ActivityList(list: list, picked: picked, style: style, reader: reader) {
+            model.toggle($0, in: session)
+        }
+        VStack(spacing: 0) {
+            if size.height < style.points(DetailsSize.low) {
+                scrolling(to: picked) {
+                    above
+                    lines
+                    message
                 }
+            } else {
+                above
+                scrolling(to: picked) { lines }
+                message
             }
-            tabs(tab, response)
         }
-        .onGeometryChange(for: Above.self) {
-            Above(height: $0.size.height, shown: shown)
-        } action: { old, new in
-            if old.shown == new.shown { reader.keep(new.height - old.height) }
+        .background { ListFocusSlot(view: focus) }
+        .onChange(
+            of: Shown(session: session, list: list, hasKeys: hasKeys), initial: true
+        ) { old, new in
+            reader.show(new.list, of: new.session)
+            focus.keepPick(after: old.list)
         }
     }
 
-    // The rest of a panel that's just high enough has the header, the tabs, the send box and one
-    // line of the response.
-    private var mostCard: Double { min(size.height * 0.4, size.height - style.points(190)) }
+    // When an error comes or goes this gets higher or lower, and the lines somebody's reading stay
+    // where they are on the screen.
+    private var above: some View {
+        VStack(spacing: 0) {
+            SelectedItemHeader(details: details, style: style, width: size.width, model: model)
+            FactsView(facts: details.facts, style: style)
+            if let status = details.status, status.kind == .error {
+                ErrorPart(text: status.text, style: style, close: model.closeErrors)
+            }
+        }
+        .onGeometryChange(for: Above.self) { [session] in
+            Above(session: session, height: $0.size.height)
+        } action: { old, new in
+            if old.session == new.session { reader.keep(new.height - old.height) }
+        }
+    }
 
-    private func scrolling(@ViewBuilder _ content: () -> some View) -> some View {
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 0, content: content)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background { ScrolledView(reader: reader) }
+    private func scrolling(
+        to picked: ActivityPart.Line.ID?, @ViewBuilder _ content: () -> some View
+    ) -> some View {
+        let content = content()
+        return ScrollViewReader { scroll in
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 0) { content }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .coordinateSpace(.named(ListReader.space))
+                    .background { ScrolledView { reader.scrolled = $0 } }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .onScrollGeometryChange(for: Double.self) {
+                $0.contentOffset.y + $0.contentInsets.top
+            } action: { _, offset in
+                reader.offset = offset
+            }
+            .onHover { reader.isPointed = $0 }
+            .onDisappear { (reader.offset, reader.isPointed) = (0, false) }
+            .onChange(of: focus.state.moves) {
+                if let picked { scroll.scrollTo(picked) }
+            }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .onScrollGeometryChange(for: Double.self) {
-            $0.contentOffset.y + $0.contentInsets.top
-        } action: { _, offset in
-            reader.offset = offset
-        }
-        .onDisappear { reader.offset = 0 }
+        // Another session starts at the top of its own.
+        .id(session)
         .frame(maxHeight: .infinity)
     }
 
-    // MARK: - The parts
-
-    @ViewBuilder private var top: some View {
-        SelectedItemHeader(details: details, style: style, width: size.width, model: model)
-        if let status = details.status, status.kind == .error {
-            ErrorPart(text: status.text, style: style, close: model.closeErrors)
-        }
-    }
-
-    private func tabs(_ tab: SelectedItemTab, _ response: ResponseText?) -> some View {
-        SelectedItemTabs(
-            details: details, tab: tab, isNarrow: size.width <= style.points(330),
-            hasNew: tab == .response && response?.at != details.response?.at, style: style,
-            choose: { model.tab = $0 },
-            showNew: {
-                reader.showNewest(details.response)
-                reader.toTop()
-            })
-    }
-
-    @ViewBuilder
-    private func content(_ tab: SelectedItemTab, _ response: ResponseText?) -> some View {
-        switch tab {
-        case .response:
-            if let response {
-                ResponseView(response: response, style: style) {
-                    model.press(details.main, details.sessionId)
-                }
-                .equatable()
-                .padding(.horizontal, style.points(DetailsSize.side))
-                .padding(.top, style.points(12))
-                .padding(.bottom, style.points(16))
-            }
-        case .activity:
-            ActivityTab(part: details.activity, style: style, focus: agents) {
-                model.toggleAgent($0, details.sessionId)
-            }
-        case .info: InfoTab(facts: details.facts, style: style)
-        }
-    }
-
     private var message: some View {
-        MessageView(sessionId: details.sessionId, box: sendBox, style: style)
+        MessageView(sessionId: session, box: sendBox, style: style)
+    }
+}
+
+// MARK: - The facts
+
+// Always in the same place, so you find them without reading.
+private struct FactsView: View {
+    let facts: Facts
+    let style: PanelStyle
+
+    var body: some View {
+        if facts != Facts() {
+            VStack(alignment: .leading, spacing: 0) {
+                if facts.project != nil || facts.branch != nil {
+                    HStack(spacing: style.points(14)) {
+                        if let project = facts.project {
+                            line(project, tip: facts.folder)
+                                .foregroundStyle(SoftLook.strong.color)
+                                .layoutPriority(1)
+                        }
+                        if let branch = facts.branch { line(branch, tip: branch) }
+                    }
+                }
+                if !facts.more.isEmpty {
+                    let more = facts.more.joined(separator: "  ")
+                    line(more, tip: more)
+                }
+                if let sharing = facts.sharing {
+                    line(sharing, tip: sharing).foregroundStyle(Look.needsYou.color)
+                }
+            }
+            .foregroundStyle(SoftLook.second.color)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, style.points(DetailsSize.side))
+            .padding(.top, style.points(9))
+            .padding(.bottom, style.points(10))
+            .overlay(alignment: .bottom) { HairLine() }
+        }
+    }
+
+    private func line(_ text: String, tip: String?) -> some View {
+        Text(verbatim: text).lineLimit(1)
+            .frame(height: style.points(18))
+            .background(TipAnchor(text: tip ?? "", side: .top))
     }
 }
 
@@ -235,7 +236,7 @@ private struct ErrorPart: View {
         .padding(.bottom, style.points(8))
         .background(SoftLook.sideBar.color)
         .overlay(alignment: .leading) { Look.failed.color.frame(width: style.points(2)) }
-        .overlay(alignment: .top) { HairLine() }
+        .overlay(alignment: .bottom) { HairLine() }
     }
 }
 
@@ -258,135 +259,6 @@ struct IconButton: View {
             .focusable(false)
             .background(TipAnchor(text: tip, side: .top))
             .accessibilityLabel(label)
-    }
-}
-
-// MARK: - The tabs
-
-private struct SelectedItemTabs: View {
-    let details: SelectedItemDetails
-    let tab: SelectedItemTab
-    let isNarrow: Bool
-    let hasNew: Bool
-    let style: PanelStyle
-    let choose: (SelectedItemTab) -> Void
-    let showNew: () -> Void
-
-    var body: some View {
-        HStack(spacing: style.points(isNarrow ? 12 : 16)) {
-            ForEach(SelectedItemTab.allCases, id: \.self) { one in
-                let running = one == .activity ? details.activity.running : 0
-                Button {
-                    choose(one)
-                } label: {
-                    HStack(spacing: style.points(6)) {
-                        Text(one.title)
-                        if running > 0 {
-                            Text("(\(running))").font(style.font(.second))
-                                .foregroundStyle(SoftLook.faint.color)
-                        }
-                    }
-                }
-                .buttonStyle(TabStyle(isOn: one == tab, style: style))
-                .disabled(!details.has(one))
-                .focusable(false)
-                .accessibilityAddTraits(one == tab ? .isSelected : [])
-            }
-            Spacer(minLength: 0)
-            if hasNew {
-                Button("New response", action: showNew)
-                    .buttonStyle(LookButtonStyle(style: style, small: true))
-                    .focusable(false)
-                    .padding(.trailing, style.points(4))
-            } else if tab == .response, !isNarrow, let age = details.responseAge {
-                Text(age).font(style.font(.second)).foregroundStyle(SoftLook.faint.color)
-                    .fixedSize()
-                    .padding(.trailing, style.points(8))
-            }
-        }
-        .padding(.leading, style.points(DetailsSize.side))
-        .padding(.trailing, style.points(6))
-        .frame(height: style.points(34))
-        .background(SoftLook.sideBar.color)
-        .overlay(alignment: .top) { HairLine() }
-        .overlay(alignment: .bottom) { HairLine() }
-    }
-
-    private struct TabStyle: ButtonStyle {
-        let isOn: Bool
-        let style: PanelStyle
-
-        func makeBody(configuration: Configuration) -> some View {
-            Face(configuration: configuration, isOn: isOn, style: style)
-        }
-
-        private struct Face: View {
-            let configuration: Configuration
-            let isOn: Bool
-            let style: PanelStyle
-            @Environment(\.isEnabled) private var isEnabled
-            @State private var isPointed = false
-
-            var body: some View {
-                configuration.label
-                    .font(style.font(.name, weight: .medium))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .foregroundStyle(colour.color)
-                    .frame(maxHeight: .infinity)
-                    .overlay(alignment: .bottom) {
-                        if isOn {
-                            Look.accent.color.frame(height: style.points(Look.stripe))
-                                .accessibilityHidden(true)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                    .onHover { isPointed = $0 }
-            }
-
-            private var colour: TokenColour {
-                guard isEnabled else { return .rgb(0x6a, 0x6a, 0x6a) }
-                return isOn || isPointed ? SoftLook.strong : SoftLook.second
-            }
-        }
-    }
-}
-
-// MARK: - Info
-
-private struct InfoTab: View {
-    let facts: [FactRow]
-    let style: PanelStyle
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: style.points(8)) {
-            ForEach(facts) { fact in FactLine(fact: fact, style: style) }
-        }
-        .padding(.horizontal, style.points(DetailsSize.side))
-        .padding(.top, style.points(16))
-        .padding(.bottom, style.points(16))
-    }
-}
-
-struct FactLine: View {
-    let fact: FactRow
-    let style: PanelStyle
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: style.points(10)) {
-            Text(fact.label)
-                .foregroundStyle(SoftLook.faint.color)
-                .frame(width: style.points(DetailsSize.label), alignment: .leading)
-            VStack(alignment: .leading, spacing: style.points(3)) {
-                Text(verbatim: fact.value)
-                    .foregroundStyle((fact.colour ?? SoftLook.text).color)
-                    .background(fact.tip.map { TipAnchor(text: $0, side: .top) })
-                if let warning = fact.warning {
-                    Text(verbatim: warning).foregroundStyle(Look.needsYou.color)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
     }
 }
 

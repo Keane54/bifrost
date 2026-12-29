@@ -36,10 +36,11 @@ package enum Hit {
     // The top frame that shows and whose title bar contains p. If the body of a higher frame
     // covers p, the result is nil.
     package static func titleBarAt(
-        _ frames: [LayoutFrame], _ p: LayoutPoint, excluding: FrameID
+        _ frames: [LayoutFrame], _ p: LayoutPoint, excluding: FrameID,
+        titleBar: (LayoutFrame) -> LayoutRect = { Geometry.titleBar($0.rect) }
     ) -> LayoutFrame? {
         guard let frame = frameAt(frames, p, excluding: excluding),
-            Geometry.contains(Geometry.titleBar(frame.rect), p)
+            Geometry.contains(titleBar(frame), p)
         else { return nil }
         return frame
     }

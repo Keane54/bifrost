@@ -62,6 +62,8 @@ public struct Settings: Sendable, Equatable {
     public var interfaceScale = 100
     // The colour fields of the background move slowly. false pauses them.
     public var animatedBackground = true
+    // Live tiles or folder tabs, and where and how large the tabs are.
+    package var overview = OverviewLook()
     // Check for updates automatically. Off stops all checks and downloads.
     public var autoUpdate = true
     package var slashCommands = ["/compact", "/clear", "/context"]
@@ -132,6 +134,7 @@ extension Settings: Codable {
         case version, accountUsage, terminalApp, projectApp, escalationMinutes, rowFlash
         case notifications, redBoxSound, startAtLogin, pollSeconds, snapDistance
         case panelTransparency, interfaceScale, animatedBackground, autoUpdate, slashCommands
+        case overviewStyle, overviewPosition, overviewSize
         case reviewsWatch, reviewsAutoFix, reviewsResolveConflicts, reviewsPushMerges, reviewsFixCI
         case reviewsTeamRequests, reviewsMaxSessions, reviewsPauseMinutes, reviewsPollMinutes
         case reviewsRequestModel, reviewsReviewModel, reviewsSignedCommits, reviewsAICoAuthor
@@ -162,6 +165,9 @@ extension Settings: Codable {
         try container.encode(panelTransparency, forKey: .panelTransparency)
         try container.encode(interfaceScale, forKey: .interfaceScale)
         try container.encode(animatedBackground, forKey: .animatedBackground)
+        try container.encode(overview.style, forKey: .overviewStyle)
+        try container.encode(overview.position, forKey: .overviewPosition)
+        try container.encode(overview.size, forKey: .overviewSize)
         try container.encode(autoUpdate, forKey: .autoUpdate)
         try container.encode(slashCommands, forKey: .slashCommands)
         try container.encode(reviewsWatch, forKey: .reviewsWatch)
@@ -249,6 +255,9 @@ package struct StoredSettings: Sendable, Equatable, Decodable {
         fields.read(
             .interfaceScale, \.interfaceScale, where: CanvasMetrics.scaleChoices.contains)
         fields.read(.animatedBackground, \.animatedBackground)
+        fields.read(.overviewStyle, \.overview.style)
+        fields.read(.overviewPosition, \.overview.position)
+        fields.read(.overviewSize, \.overview.size)
         fields.read(.autoUpdate, \.autoUpdate)
         fields.read(.slashCommands, \.slashCommands, as: [Lenient<String>].self) { items in
             kept(items, limit: SettingsText.maxSlashCommands) {

@@ -49,7 +49,7 @@ struct ChatIdTests {
             frame(1, ["overview:1", chat(a), chat(b)], chat(a)),
             frame(2, [chat(c)], chat(c), minimised: true),
         ]
-        expectEqual(ChatViews.openChatIds(frames).map(\.text), [a, b, c])
+        expectEqual(ChatViews.openChatIds(layout(frames)).map(\.text), [a, b, c])
     }
 }
 

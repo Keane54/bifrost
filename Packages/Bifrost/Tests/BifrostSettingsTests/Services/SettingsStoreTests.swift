@@ -140,6 +140,9 @@ private let storeSettings = """
         "open:mod" : "Mod+K"
       },
       "notifications" : true,
+      "overviewPosition" : "top",
+      "overviewSize" : "standard",
+      "overviewStyle" : "tiles",
       "panelTransparency" : 15,
       "pollSeconds" : 2,
       "projectApp" : null,
@@ -602,6 +605,9 @@ struct SettingsStoreTests {
         fields["pollSeconds"] = 10
         // The settings that the file did not have get their defaults.
         fields["developerMode"] = false
+        fields["overviewPosition"] = "top"
+        fields["overviewSize"] = "standard"
+        fields["overviewStyle"] = "tiles"
         fields["reviewsAICoAuthor"] = false
         fields["reviewsButtonOpensWindow"] = true
         fields["reviewsFixCI"] = false

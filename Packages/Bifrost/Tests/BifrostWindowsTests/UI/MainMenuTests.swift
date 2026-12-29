@@ -246,6 +246,25 @@ struct MainMenuTests {
         expectEqual(target.actions, custom.map(\.1))
     }
 
+    // Holding Cmd+W closes one panel, not one after the other until the Overview goes too.
+    @Test func aHeldKeyClosesOnePanelAndGoesOnZooming() throws {
+        let menu = MainMenu.build(
+            MenuModel.make(appName: "Bifrost Dev", keys: .defaults), target: Target())
+        func key(isRepeat: Bool) throws -> NSEvent {
+            try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                    windowNumber: 0, context: nil, characters: "w",
+                    charactersIgnoringModifiers: "w", isARepeat: isRepeat, keyCode: 13))
+        }
+        let close = try #require(allItems(menu).first { $0.title == "Close Panel" })
+        expectEqual(MainMenu.action(of: close, event: nil), .closePanel)
+        expectEqual(MainMenu.action(of: close, event: try key(isRepeat: false)), .closePanel)
+        #expect(MainMenu.action(of: close, event: try key(isRepeat: true)) == nil)
+        let zoom = try #require(allItems(menu).first { $0.title == "Zoom In" })
+        expectEqual(MainMenu.action(of: zoom, event: try key(isRepeat: true)), .zoom(.zoomIn))
+    }
+
     // The menu builds only for a key change. Each update of the View menu (AppKit runs one when
     // the menu opens and before a key of the menu acts) asks the target, so the check mark
     // follows the display mode.

@@ -74,10 +74,10 @@ struct UIStateValuesStoreTests {
         defer { folder.remove() }
         let file = folder.url.appending(path: "ui-state.json")
         let store = await openStore(file)
-        store.change { $0.updateOverview(one) { $0.folded = [.error] } }
+        store.change { $0.updateOverview(one) { $0.showsDetails = true } }
         await store.saveNow()
         var expected = OverviewConfig.standard
-        expected.folded = [.error]
+        expected.showsDetails = true
         await expectEqual(openStore(file).state.overviewConfig(one), expected)
     }
 
@@ -110,11 +110,7 @@ struct UIStateValuesStoreTests {
         let history = History.parse(savedHistoryJSON).rememberingSlash("/review")
             .remembering(cwd: "/c", model: .haiku, mode: nil)
         store.change {
-            $0.updateOverview(two) { config in
-                config.folded = [.idle, .parked]
-                config.showsDetails = true
-            }
-            $0.updateOverview(three) { $0.folded = [] }
+            $0.updateOverview(two) { $0.showsDetails = true }
             $0.dialogHistory = history
         }
         await store.saveNow()
@@ -122,9 +118,8 @@ struct UIStateValuesStoreTests {
         let after = await openStore(file).state
         expectEqual(after, store.state)
         expectEqual(after.overviewConfig(two), store.state.overviewConfig(two))
-        expectEqual(after.overviewConfig(two).folded, [.idle, .parked])
+        #expect(after.overviewConfig(two).showsDetails)
         expectEqual(after.overviews[two]?.object?["future"], true)
-        expectEqual(after.overviewConfig(three).folded, [])
         expectEqual(after.dialogHistory, history)
         expectEqual(after.dialogHistory.unknown.values, ["future": 1])
     }

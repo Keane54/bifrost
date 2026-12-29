@@ -30,7 +30,7 @@ package enum NotifiedOpen: Sendable {
 }
 
 package enum RunPlan: Sendable, Equatable {
-    case none, openChat, closeChat
+    case none, openChat, openBeside, openPanel, closeChat
     case showInfo(SessionID)
     // The Selected Item panel opens, and its send box takes the focus. With slash, the box
     // starts with "/".
@@ -56,6 +56,8 @@ package enum RunPlan: Sendable, Equatable {
         guard let row, ActionModel.state(id, row, ctx).enabled else { return .none }
         switch id {
         case .open: return .openChat
+        case .openBeside: return .openBeside
+        case .openPanel: return .openPanel
         case .closeWindow: return .closeChat
         case .sendMessage: return .focusSend(slash: false)
         case .runSlash:

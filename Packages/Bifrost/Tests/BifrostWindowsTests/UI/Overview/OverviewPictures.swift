@@ -1,4 +1,5 @@
 import AppKit
+import BifrostChatTestSupport
 import BifrostSessions
 import BifrostTestSupport
 import Testing
@@ -7,194 +8,229 @@ import Testing
 @testable import BifrostLook
 @testable import BifrostWindows
 
-// Pictures of a list for somebody to look at, in .build/pictures of the package. They only run with
-// BIFROST_PICTURES=1, and compare nothing.
+// Pictures of an Overview for somebody to look at, in .build/pictures of the package. They only run
+// with BIFROST_PICTURES=1, and compare nothing.
 @Suite(
     "Overview pictures", .serialized, .testTimeLimit, .tags(.window),
     .enabled(if: ProcessInfo.processInfo.environment["BIFROST_PICTURES"] == "1"))
 @MainActor
 struct OverviewPictures {
-    private static let now = TestWallClock().milliseconds
-
-    // A busy afternoon in a made-up web shop: something in every group.
-    static var busy: [SessionRow] {
-        func activity(
-            _ state: SessionActivity.State, _ minutes: Int, response: String? = nil,
-            tool: String? = nil, request: SessionRequest? = nil, problem: String? = nil
-        ) -> SessionActivity {
-            let since = now - minutes * 60_000
-            return SessionActivity(
-                state: state, since: since, lastActivityAt: since,
-                tool: tool.map { ToolRun($0, since: since, isCommand: true) }, request: request,
-                problem: problem, lastResponse: response)
-        }
-        let rate = "Rates now come from the courier, and the old table is gone. The tests pass."
-        let question = SessionQuestion(
-            "Shall I remove the old check now, or keep both for a week?",
-            choices: ["Remove", "Keep"])
-        let all: [(String, String, Double, SessionActivity)] = [
-            (
-                "gift-cards", "checkout-api", 58,
-                activity(.question, 14, request: .questions([question]))
-            ),
-            (
-                "vat-report", "warehouse-sync", 47,
-                activity(
-                    .approval, 3,
-                    request: .approval(
-                        .command("psql \"$LEDGER_URL\" -f migrations/0042_fix.sql"), agent: nil))
-            ),
-            (
-                "ledger", "checkout-api", 34,
-                activity(
-                    .error, 190, problem: "The connection closed before the response was complete.")
-            ),
-            (
-                "api-errors", "storefront", 34,
-                activity(
-                    .finished, 18,
-                    response:
-                        "The storefront got a **500** because two services name the same field.")
-            ),
-            (
-                "spring-release", "platform-config", 82,
-                activity(.finished, 70, response: "## Ready\n\n- The banner\n- The prices")
-            ),
-            ("courier-rates", "storefront", 34, activity(.finished, 80, response: rate)),
-            ("basket", "checkout-api", 22, activity(.working, 2, tool: "npm test -- basket")),
-            ("card-brand", "platform-config", 9, activity(.working, 1, tool: "git rebase main")),
-            ("csv-import", "warehouse-sync", 33, activity(.working, 3, tool: "npm test -- csv")),
-            ("e2e", "storefront", 83, activity(.working, 34, tool: "npm run e2e")),
-            ("stock-count", "warehouse-sync", 41, .testAgents(now: now)),
-            ("search-copy", "storefront", 34, SessionActivity()),
-            ("a-rather-long-session-name", "a-rather-long-project-name", 12, SessionActivity()),
-            ("old-prices", "storefront", 0, SessionActivity(state: .parked)),
-        ]
-        return all.enumerated().map { number, item in
-            let (name, project, context, activity) = item
-            var row = overviewRow(number, name, activity, cwd: "/work/demo/\(project)")
-            if activity.state == nil { row.activity.lastActivityAt = now - 26 * 3_600_000 }
-            row.lastActivity = activity.since ?? now - 26 * 3_600_000
-            row.usage = context == 0 ? nil : LiveUsage(contextPercent: context)
-            row.branch = "feat/\(name)"
-            if name == "courier-rates" { row.watch = RowWatch(colour: .amber, order: 0) }
-            if name == "search-copy" { row.isDismissed = false }
-            return row
-        }
-    }
-
-    // Without Live details most rows have few words, and the names are the long part.
-    static var quiet: [SessionRow] {
-        let approval = SessionActivity.State.approval
-        let all: [(String, String, Double, SessionActivity.State?, Int, WatchColour?)] = [
-            ("Collection points in the checkout", "storefront-app", 71, approval, 4, .amber),
-            ("Which address lookup to keep", "storefront", 12, .question, 4, nil),
-            ("Stock test fails on Mondays", "warehouse-sync", 22, .question, 2, nil),
-            ("Nightly export runs out of memory", "platform-config", 54, .error, 4, .red),
-            ("Refund retries", "checkout-api", 38, .finished, 3, .green),
-            ("Count the stock", "warehouse-sync-jobs", 46, .finished, 4, nil),
-            ("Browser tests before the release", "storefront", 17, .working, 4, nil),
-            ("Reading the old invoices", "checkout-api-refunds", 9, .working, 4, nil),
-            ("Tidy the old invoices", "checkout-api", 29, nil, 4, nil),
-            ("Old prices", "storefront", 0, .parked, 4, nil),
-        ]
-        return all.enumerated().map { number, item in
-            let (name, project, context, state, minutes, watch) = item
-            let since = now - minutes * 60_000
-            let activity = SessionActivity(state: state, since: since, lastActivityAt: since)
-            var row = overviewRow(number, name, activity, cwd: "/work/demo/\(project)")
-            row.usage = context == 0 ? nil : LiveUsage(contextPercent: context)
-            row.watch = watch.map { RowWatch(colour: $0, order: number) }
-            return row
-        }
+    // After the longest movement, as the picture would else be of its start.
+    private func save(_ p: OverviewParts, _ name: String) async throws {
+        try await Task.sleep(for: .seconds(0.8))
+        try save(p.body, name)
     }
 
     // On the black of the frame, so it shows where a panel has no ground of its own.
-    private func save(_ p: OverviewParts, _ name: String) throws {
-        p.body.layoutSubtreeIfNeeded()
+    private func save(_ view: NSView, _ name: String) throws {
+        view.layoutSubtreeIfNeeded()
         let ground = ThemeTokens.panelFocus(transparency: 0).nsColor
-        let image = try #require(Snapshot.image(of: p.body, background: ground))
+        let image = try #require(Snapshot.image(of: view, background: ground))
         let folder = try Repo.root().appending(path: ".build/pictures")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Snapshot.png(image)?.write(to: folder.appending(path: "\(name).png"))
     }
 
-    private func parts(_ rows: [SessionRow], _ width: CGFloat) async throws -> OverviewParts {
-        let p = try await OverviewParts(rows: rows, size: NSSize(width: width, height: 740))
-        p.rows.focus()
-        return p
+    private func parts(_ rows: [SessionRow], _ size: NSSize) async throws -> OverviewParts {
+        try await OverviewParts(rows: rows, size: size) { model in
+            guard rows.contains(where: { $0.group == .attention }) else { return }
+            model.pulls = PullsWaiting(
+                toReview: Set((0..<9).map(String.init)), failedChecks: ["a", "b"])
+        }
     }
 
-    private nonisolated static let widths = [370, 560, 685, 880]
+    // The small one, and as large as the tiles are in the design.
+    private nonisolated static let sizes = [
+        NSSize(width: 330, height: 620), NSSize(width: 429, height: 740),
+        NSSize(width: 639, height: 740), NSSize(width: 859, height: 740),
+        NSSize(width: 1290, height: 740),
+    ]
 
-    // The pointer on a row of each kind that has buttons.
-    @Test(arguments: widths)
-    func fewWords(_ width: Int) async throws {
-        let p = try await parts(Self.quiet, CGFloat(width))
-        p.model.pulls = PullsWaiting(
-            toReview: Set((0..<9).map(String.init)), failedChecks: ["a", "b"])
-        await p.settle()
-        try save(p, "quiet-\(width)")
-        p.click("Stock test fails on Mondays")
-        await p.settle()
-        for (name, picture) in [
-            ("Collection points in the checkout", "approval"),
-            ("Which address lookup to keep", "question"), ("Pull requests", "pulls"),
-            ("Nightly export runs out of memory", "error"), ("Refund retries", "response"),
+    @Test(arguments: sizes)
+    func tiles(_ size: NSSize) async throws {
+        for (name, rows) in [
+            ("busy", DemoSessions.busy), ("quiet", DemoSessions.quiet),
+            ("forty", DemoSessions.forty), ("one", [DemoSessions.busy[0]]), ("none", []),
         ] {
-            p.hover(name)
-            try save(p, "quiet-\(width)-\(picture)")
+            try save(try await parts(rows, size).body, "tiles-\(name)-\(Int(size.width))")
         }
-        p.hover(nil)
-        p.model.mark(.dismiss, [Self.quiet[0].sessionId, Self.quiet[2].sessionId])
-        p.model.mark(.pulls, in: OverviewParts.panelID)
-        p.model.toggleFold(OverviewParts.panelID, .dismissed)
-        #expect(p.window.makeFirstResponder(nil))
-        await p.settle()
-        p.hover("Collection points in the checkout")
-        try save(p, "quiet-\(width)-dismissed")
     }
 
-    @Test(arguments: widths)
-    func pictures(_ width: Int) async throws {
-        let size = CGFloat(width)
-        var p = try await parts(Self.busy, size)
-        p.model.pulls = PullsWaiting(toReview: ["a", "b", "c"], failedChecks: ["d"])
-        p.model.starting = {
-            [StartingSession(id: 1, name: "postage-rules", cwd: "/work/demo/storefront")]
+    @Test func aLargeTile() async throws {
+        for (name, rows) in [("busy", DemoSessions.busy), ("forty", DemoSessions.forty)] {
+            for kind in [TileKind.attention, .newResponse, .working, .pulls] {
+                let p = try await parts(rows, NSSize(width: 639, height: 740))
+                p.list.toggleLarge(kind)
+                try await save(p, "large-\(name)-\(kind.rawValue)")
+            }
         }
-        p.click("gift-cards")
-        await p.settle()
-        try save(p, "overview-\(width)-busy")
-        // Under the pointer, first a question and then a response.
-        p.hover("vat-report")
-        try save(p, "overview-\(width)-pointer")
-        p.hover("api-errors")
-        try save(p, "overview-\(width)-response")
-        p.hover("New responses")
-        try save(p, "overview-\(width)-heading")
+    }
+
+    // The pointer on a row and on a heading, a selection, and what was just done.
+    @Test func inUse() async throws {
+        let p = try await parts(DemoSessions.busy, NSSize(width: 639, height: 740))
+        p.hover("VAT report")
+        try await save(p, "use-row")
+        p.hover("Working")
+        try await save(p, "use-heading")
         p.hover(nil)
-        // One dismissed, with its group open, and the note at the bottom.
-        p.send("d")
-        p.model.mark(.pulls, in: OverviewParts.panelID)
-        p.model.toggleFold(OverviewParts.panelID, .dismissed)
-        p.model.toggleFold(OverviewParts.panelID, .working)
-        p.model.toggleFold(OverviewParts.panelID, .parked)
+        p.model.select(.row(DemoSessions.id("Refund retries")))
         await p.settle()
-        p.rows.scrollView.contentView.scroll(to: NSPoint(x: 0, y: 200))
-        try save(p, "overview-\(width)-dismissed")
-        p = try await parts([], size)
-        try save(p, "overview-\(width)-empty")
-        p = try await parts([Self.busy[6]], size)
-        try save(p, "overview-\(width)-one")
-        let forty = (0..<40).map { number in
-            var row = Self.busy[number % 14]
-            row.sessionId = overviewRow(number).sessionId
-            row.name += " \(number)"
+        try await save(p, "use-selected")
+        p.list.focus()
+        try await save(p, "use-keyboard")
+        p.model.dismissSelected()
+        p.model.mark(.pulls(.review))
+        await p.settle()
+        await waitUntil { !p.body.note.isHidden }
+        try await save(p, "use-dismissed")
+    }
+
+    @Test func theCard() async throws {
+        for name in [
+            "Gift cards at checkout", "VAT report", "Refund retries", "Nightly export",
+            "Courier rates", "Basket totals", "Web shop upgrade",
+        ] {
+            try await card(name, style: .tiles)
+        }
+        try await card("Refund retries", style: .tabs)
+        try await card("Courier rates", style: .tabs)
+    }
+
+    // A question and an error while a card is open, and another response while somebody reads one.
+    @Test func whatComesInUnderACard() async throws {
+        for style in [OverviewStyle.tiles, .tabs] {
+            try await card("Basket totals", style: style, as: "under-a-card") { p in
+                let rows = Self.talking.map { row in
+                    let activity: SessionActivity
+                    switch row.name {
+                    case "Stock count": activity = .testTwoQuestions(now: DetailsParts.now)
+                    case "Card brands": activity = .testError(now: DetailsParts.now)
+                    default: return row
+                    }
+                    var asks = overviewRow(1, row.name, activity, cwd: row.cwd)
+                    asks.sessionId = row.sessionId
+                    return asks
+                }
+                p.source.apply(rows: rows, error: nil)
+            }
+        }
+        try await card("Courier rates", style: .tiles, as: "newer-response") { p in
+            let scroll = Self.scroll(in: p.overviews.card)
+            scroll?.contentView.scroll(to: NSPoint(x: 0, y: 120))
+            scroll.map { $0.reflectScrolledClipView($0.contentView) }
+            var rows = p.source.rows
+            for index in rows.indices where rows[index].name == "Courier rates" {
+                rows[index].activity.lastResponse = "The migration has run on staging."
+                rows[index].activity.respondedAt = DetailsParts.now
+                rows[index].activity.since = DetailsParts.now
+            }
+            p.source.apply(rows: rows, error: nil)
+        }
+    }
+
+    private static func scroll(in view: NSView) -> NSScrollView? {
+        view as? NSScrollView ?? view.subviews.lazy.compactMap(scroll).first
+    }
+
+    // Beside Selected Item, as somebody has them both open.
+    private func card(
+        _ name: String, style: OverviewStyle, as file: String? = nil,
+        then change: (DetailsParts) -> Void = { _ in }
+    ) async throws {
+        let p = try await DetailsParts(Self.talking, size: NSSize(width: 760, height: 660))
+        defer { p.close() }
+        p.overviews.model.overviewLook = OverviewLook(style: style)
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 1192, height: 660))
+        p.window.setContentSize(content.frame.size)
+        p.window.contentView = content
+        p.window.actsAsKey = true
+        let panel = try #require(p.part.body(for: .selectedItem))
+        panel.frame = NSRect(x: 772, y: 0, width: 420, height: 660)
+        let card = p.overviews.card
+        card.frame = content.bounds
+        for view in [p.overview, panel, card] { content.addSubview(view) }
+        p.overview.frame = NSRect(x: 0, y: 0, width: 760, height: 660)
+        p.source.history = [DemoSessions.id(name): Self.earlier]
+        p.h.selection.selectedId = DemoSessions.id(name)
+        await waitUntil { !p.overview.list.isHidden && p.overview.list.input != nil }
+        p.overviews.model.showCard(in: p.overview.panel)
+        await waitUntil {
+            card.layoutSubtreeIfNeeded()
+            return (card.card?.height ?? 0) > 0
+        }
+        try await Task.sleep(for: .seconds(0.8))
+        let kind = style == .tabs ? "tab" : "card"
+        if file != nil {
+            change(p)
+            try await Task.sleep(for: .seconds(0.8))
+        }
+        try save(content, "\(kind)-\(file ?? name.lowercased().replacing(" ", with: "-"))")
+    }
+
+    // Some of them have said something.
+    private static var talking: [SessionRow] {
+        DemoSessions.busy.map { row in
+            var row = row
+            let since = row.activity.since ?? row.lastActivity
+            row.branch = row.name.lowercased().replacing(" ", with: "-")
+            row.startedAt = DetailsParts.now - 160 * 60_000
+            switch row.name {
+            case "Gift cards at checkout":
+                row.activity.lastResponse =
+                    "The new voucher check is on the branch, next to the old one. Both give the "
+                    + "same answer for every order of last month."
+                row.activity.respondedAt = since
+            case "Basket totals":
+                row.activity.lastResponse =
+                    "Each voucher is rounded by itself. I'll round once, at the end."
+                row.activity.respondedAt = since - 18 * 60_000
+            case "Courier rates":
+                row.activity.lastResponse = longResponse
+                row.activity.respondedAt = since
+                row.activity.isResponseCut = true
+            default: break
+            }
             return row
         }
-        p = try await parts(forty, size)
-        p.rows.scrollView.contentView.scroll(to: NSPoint(x: 0, y: 500))
-        try save(p, "overview-\(width)-forty")
     }
+
+    // What happened in the one that's selected.
+    private static var earlier: [SessionEvent] {
+        let agent = SessionAgent(id: "a", state: .finished, task: "Look for the old callers")
+        return [
+            SessionEvent(id: 3, at: DetailsParts.now - 48 * 60_000, kind: .finished, agent: agent),
+            SessionEvent(
+                id: 2, at: DetailsParts.now - 61 * 60_000, kind: .approval, text: "npm install"),
+            SessionEvent(
+                id: 1, at: DetailsParts.now - 75 * 60_000, kind: .finished,
+                text: "The plan has four steps."),
+        ]
+    }
+
+    private static let longResponse = """
+        Rates now come from the courier, and the old table is gone.
+
+        - The basket asks for a rate once an address is there.
+        - A courier that doesn't answer in two seconds gives the rate of yesterday.
+        - An order that's older than a week keeps the rate it had.
+
+        ```ts
+        const rate = await courier.rate(basket, address, { within: 2_000 })
+          ?? yesterday.rate(address.region)
+        ```
+
+        | Region | Before | Now |
+        |---|---|---|
+        | North | 4.95 | 4.60 |
+        | South | 4.95 | 5.10 |
+
+        All 214 tests pass. `rates.ts` has the new code, and the migration still has to run on \
+        staging. What I'd do next:
+
+        1. Run the migration on staging, and look at one order of each region.
+        2. Take the old table out of the nightly export.
+        3. Tell the warehouse that a parcel over 20 kg has a rate of its own now, as the old table \
+        never had one and somebody added it by hand.
+        """
 }

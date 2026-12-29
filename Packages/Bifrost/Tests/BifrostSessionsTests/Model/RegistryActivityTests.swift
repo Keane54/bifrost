@@ -395,7 +395,7 @@ struct RegistryActivityTests {
         let isLost = job == .working || job == .failed
         expectEqual(r.activity.state, (isLost ? .error : .parked))
         expectEqual(r.rows().first?.alert, SessionAlert.none)
-        expectEqual((r.recent(night, asleep: []) != nil), isLost)
+        expectEqual(r.history.events(of: "s1").map(\.kind), isLost ? [.error] : [])
         let wasDismissed = r.dismiss("s1", at: 9000)
         r.applyAllAgents([gone(job)], complete: true)
         #expect(wasDismissed == isLost && r.rows().first?.group == (isLost ? .dismissed : .parked))
@@ -451,15 +451,16 @@ struct RegistryActivityTests {
         expectEqual(r.activity.agents.map(\.branch), ["feat/one", nil])
     }
 
-    // MARK: - The recent activity
+    // MARK: - What happened
 
-    private let night = RecentActivity.Span(from: 1500, to: 9000)
-
-    @Test func theRecentActivityHasWhatEndedAndWhatAsks() {
+    @Test func theHistoryHasWhatEndedAndWhatAsks() {
         var r = working()
-        r.doing(LiveDoing(turn: 1000, agents: [agent("a"), agent("b")]), 1600)
+        r.doing(LiveDoing(turn: 1000, agents: [agent("a"), agent("b"), agent("c")]), 1600)
         // The end of an agent counts once, however many lines have it.
-        let ended = [agent("a", .finished, end: 2000), agent("b", .failed, end: 2500)]
+        let ended = [
+            agent("a", .finished, end: 2000), agent("b", .failed, end: 2500),
+            agent("c", .stopped, end: 2550),
+        ]
         for at in [2600, 2700] { r.doing(LiveDoing(turn: 1000, agents: ended), at) }
         r.applyEvents(
             [event(.stop, 3000, LiveDoing(end: .init(at: 3000), agents: ended), answer: "Done.")],
@@ -467,28 +468,39 @@ struct RegistryActivityTests {
         r.applyEvents([event(.userPromptSubmit, 4000, LiveDoing(turn: 4000))], now: 4000)
         r.doing(
             LiveDoing(
-                status: .waiting, waitingFor: "input needed", turn: 4000,
-                request: .questions([SessionQuestion("Which one?")]), undecided: 1), 5000)
-        let events = r.recent(night, asleep: [])?.sessions.first?.events ?? []
-        expectEqual(events.map(\.kind), [.finished, .failed, .finished, .question])
-        expectEqual(events.map(\.agent), ["Task a", "Task b", nil, nil])
-        expectEqual(events.map(\.text), [nil, nil, "Done.", "Which one?"])
-        #expect(r.recent(.init(from: 1200, to: 1500), asleep: []) == nil)
+                status: .waiting, waitingFor: "permission prompt", turn: 4000,
+                request: .approval(.command("make all"), agent: nil), undecided: 1), 5000)
+        let events = r.history.events(of: "s1")
+        expectEqual(events.map(\.kind), [.approval, .finished, .interrupted, .failed, .finished])
+        expectEqual(events.map(\.agent?.id), [nil, nil, "c", "b", "a"])
+        expectEqual(events.map(\.text), ["make all", "Done.", nil, nil, nil])
+        #expect(r.history.events(of: "s2").isEmpty)
     }
 
     @Test func aTurnThatEndsWhileAgentsWorkIsNoEvent() {
         var r = working()
         r.applyEvents(
             [event(.stop, 3000, LiveDoing(end: .init(at: 3000), agents: [agent("a")]))], now: 3000)
-        #expect(r.recent(night, asleep: []) == nil)
+        #expect(r.history.events(of: "s1").isEmpty)
     }
 
-    @Test func aForgottenSessionLeavesTheRecentActivity() {
+    @Test func aForgottenSessionLeavesTheHistory() {
         var r = working()
         r.applyEvents([event(.stop, 3000, LiveDoing(end: .init(at: 3000)))], now: 3000)
+        #expect(!r.history.events(of: "s1").isEmpty)
         r.applyAgents([], sampledAt: 4000)
         r.forget("s1")
-        #expect(r.recent(night, asleep: []) == nil)
+        #expect(r.history.events(of: "s1").isEmpty)
+    }
+
+    // The newest thousand of all sessions together, and never in a file.
+    @Test func theHistoryHasAnEnd() {
+        var history = ActivityHistory()
+        history.add("s1", at: 0, .finished)
+        for at in 1...ActivityHistory.maxEvents { history.add("s2", at: at, .finished) }
+        #expect(history.events(of: "s1").isEmpty)
+        expectEqual(history.events(of: "s2").first?.at, ActivityHistory.maxEvents)
+        expectEqual(history.events(of: "s2").last?.at, 1)
     }
 
     // MARK: - Many sessions
@@ -520,38 +532,5 @@ struct RegistryActivityTests {
             }
         }
         #expect(time < .seconds(4), "\(time)")
-    }
-}
-
-@Suite("the time away")
-struct AwayTimeTests {
-    private let half = 30 * 60 * 1000
-
-    @Test func onlyHalfAnHourOrMoreCounts() {
-        var away = AwayTime()
-        #expect(away.hear(.screenDark, at: 1000) == nil)
-        #expect(away.hear(.screenOn, at: 1000 + half - 1) == nil)
-        #expect(away.hear(.screenDark, at: 5000) == nil)
-        let found = away.hear(.screenOn, at: 5000 + half)
-        #expect(found?.away == .init(from: 5000, to: 5000 + half) && found?.asleep == [])
-    }
-
-    // The screen goes dark, the Mac sleeps, wakes for a moment in the dark, sleeps again, and then
-    // the user comes back. The two notices of a wake come in either order.
-    @Test(arguments: [false, true]) func aNightIsOneTimeAway(isScreenFirst: Bool) {
-        var away = AwayTime()
-        _ = away.hear(.screenDark, at: 0)
-        _ = away.hear(.sleep, at: 1000)
-        #expect(away.hear(.wake, at: 5 * half) == nil)
-        _ = away.hear(.sleep, at: 6 * half)
-        let order: [AwayTime.Notice] = isScreenFirst ? [.screenOn, .wake] : [.wake, .screenOn]
-        let found = order.compactMap { away.hear($0, at: 10 * half) }
-        expectEqual(found.count, 1)
-        expectEqual(found.first?.away, .init(from: 0, to: 10 * half))
-        expectEqual(
-            found.first?.asleep,
-            [
-                .init(from: 1000, to: 5 * half), .init(from: 6 * half, to: 10 * half),
-            ])
     }
 }

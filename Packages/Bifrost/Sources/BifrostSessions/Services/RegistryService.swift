@@ -92,8 +92,8 @@ package final class RegistryService {
     package private(set) var knowsTerminals = false
     // True once an --all list was read. Until then the rows can lack a stopped session.
     package private(set) var knowsStopped = false
-    // What happened while the user was away, until they dismiss it.
-    package private(set) var recent: RecentActivity?
+    // What happened in the sessions since Bifrost started.
+    private var history = ActivityHistory()
     // The newest rate limits of all sessions.
     package private(set) var usage: UsageSnapshot?
     // The number of rows that are live and not parked.
@@ -145,7 +145,6 @@ package final class RegistryService {
     @ObservationIgnored private var windowVisible = true
     // The time of the last good list. The error is what a view watches, so this one tells nobody.
     @ObservationIgnored package private(set) var updatedAt: Int?
-    @ObservationIgnored private var away = AwayTime()
     @ObservationIgnored private var tableRead: Task<Void, Never>?
     @ObservationIgnored private var save: Task<Void, Never>?
     // The store of the last good save, or the store at the start. A store that differs needs a
@@ -488,6 +487,7 @@ package final class RegistryService {
         changes += 1
         saveStore()
         rows = registry.rows()
+        if history != registry.history { history = registry.history }
         usage = registry.usage()
         liveCount = registry.liveCount()
         for wait in rowWaits where wait.ended(rows) { removeWait(wait.id) }
@@ -660,12 +660,8 @@ package final class RegistryService {
     // End the live flag of each row. The usage stays.
     package func clearLive() { apply { $0.clearLive() } }
 
-    // The Mac or its screen went to sleep or woke. A time away that was long enough brings up what
-    // happened in it. One with nothing in it leaves what the one before it brought.
-    package func hear(_ notice: AwayTime.Notice) {
-        guard phase != .stopped, let (span, asleep) = away.hear(notice, at: nowMs()) else { return }
-        if let found = registry.recent(span, asleep: asleep) { recent = found }
-    }
+    // What happened in a session, newest first.
+    package func history(of sessionId: String) -> [SessionEvent] { history.events(of: sessionId) }
 
     package func dismiss(_ sessionId: String) -> Bool {
         let at = nowMs()

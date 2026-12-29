@@ -134,12 +134,13 @@ struct EarlierFilesTests {
             file: files.support("ui-state.json"), clock: ManualClock(), log: log)
         let overview = try #require(PanelID("overview:1"))
         // The tabs of an Overview do nothing any more, and they're still there after a change.
-        expectEqual(ui.state.overviewConfig(overview).folded, OverviewConfig.standard.folded)
+        let tabs = try #require(ui.state.overviews[overview]?.object?["tabs"])
         expectEqual(ui.state.dialogHistory.recentDirs.count, 2)
         ui.change {
             _ = $0.saveLayout("Later", LayoutSnapshot(frames: [], memory: [:]))
-            $0.updateOverview(overview) { $0.folded = [.idle] }
+            $0.updateOverview(overview) { $0.showsDetails.toggle() }
         }
+        expectEqual(ui.state.overviews[overview]?.object?["tabs"], tabs)
         await ui.saveNow()
 
         let window = await WindowStateStore.open(

@@ -15,17 +15,19 @@ struct OverviewSnapshotTests {
     private let snapshot = Snapshot(bundle: .module, target: "BifrostWindowsTests")
     private let ground = ThemeTokens.panel(transparency: 0).nsColor
 
-    // One of each kind, with a selected question, a watched session, the pull requests and a start.
+    // Something in every tile, with a selected question, a watched session and a start.
     @Test(arguments: [OverviewParts.narrow, OverviewParts.wide])
-    func theListMatchesItsSnapshot(_ size: NSSize) async throws {
+    func theTilesMatchTheirSnapshot(_ size: NSSize) async throws {
         let p = try await OverviewParts(
-            rows: OverviewPictures.busy, size: NSSize(width: size.width, height: 640))
-        p.model.pulls = PullsWaiting(toReview: ["a", "b"], failedChecks: ["c"])
-        p.model.starting = {
-            [StartingSession(id: 1, name: "postage-rules", cwd: "/work/demo/storefront")]
+            rows: DemoSessions.busy, size: NSSize(width: size.width, height: 640)
+        ) { model in
+            model.pulls = PullsWaiting(toReview: ["a", "b"], failedChecks: ["c"])
+            model.starting = {
+                [StartingSession(id: 1, name: "Postage rules", cwd: "/work/demo/storefront")]
+            }
         }
-        p.rows.focus()
-        p.click("gift-cards")
+        p.list.focus()
+        p.model.select(.row(DemoSessions.id("Gift cards at checkout")))
         await p.settle()
         snapshot.check(p.body, named: "overview-\(Int(size.width))", background: ground)
     }

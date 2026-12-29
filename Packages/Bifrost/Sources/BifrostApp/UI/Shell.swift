@@ -14,6 +14,7 @@ import BifrostSessions
 import BifrostSettings
 import BifrostWindows
 import Heimdall
+import SwiftUI
 
 // The main window of the app and the parts that it joins: the window and its display modes, the
 // canvas and the side bar, the panel bodies (the chat terminals, the Overview panels, the Overview
@@ -312,7 +313,6 @@ public final class Shell {
     private var dockFollow: Task<Void, Never>?
     private var motionFollow: Task<Void, Never>?
     private var activeFollow: Task<Void, Never>?
-    private var awayFollows: [Task<Void, Never>] = []
     private var settingsOpen: Task<Void, Never>?
     private var liveAttach: Task<Void, Never>?
     private var ptysAttached = false
@@ -529,6 +529,7 @@ public final class Shell {
         canvas = CanvasView(
             model: layout, bodies: bodies, settings: CanvasSettings(blur: .backdrop))
         canvas.overviews = overviews
+        canvas.cardLayer = overviewPanels.card
         canvas.dialogLayer = dialogs.view
         // The dots of the side bar: a session that waits for the user on Overview, the warning of
         // the live model on Settings, the attention of the watcher on Reviews, a recent rise of the
@@ -622,7 +623,6 @@ public final class Shell {
         dockFollow?.cancel()
         motionFollow?.cancel()
         activeFollow?.cancel()
-        for follow in awayFollows { follow.cancel() }
         settingsOpen?.cancel()
         liveAttach?.cancel()
     }
@@ -711,9 +711,6 @@ public final class Shell {
             named: NSApplication.didBecomeActiveNotification)
         activeFollow = Task { [installedApps] in
             for await _ in active { await installedApps.findAgain() }
-        }
-        awayFollows = AwayNotices.follow(NSWorkspace.shared.notificationCenter) { [weak self] in
-            self?.services.registry?.hear($0)
         }
         // The settings of now first, then each change, until the store opens. If the services
         // stop before it does, it never will, so the module hub hears Developer mode is off and a
@@ -1037,7 +1034,7 @@ public final class Shell {
     private var mainChats: MainChats {
         guard layoutSwitch.isFixed else {
             return MainChats(
-                open: ChatViews.openChatIds(layout.layout.frames),
+                open: ChatViews.openChatIds(layout.layout),
                 views: ChatViews.views(layout.layout))
         }
         let fixed = layoutSwitch.fixed
@@ -1255,6 +1252,8 @@ public final class Shell {
         content.sideBarWidth = metrics.points(SideBarView.width)
         look.interfaceScale = settings.interfaceScale
         look.panelTransparency = settings.panelTransparency
+        overviews.overviewLook = settings.overview
+        layout.apply(.list(settings.overview.list))
         layoutSwitch.view?.applyLook()
         chats.setFont(settings.terminalFont, metrics: metrics)
         if motion == nil {
@@ -1335,6 +1334,13 @@ public final class Shell {
             // body it came from.
             requestLayoutMode: { [weak self] mode in
                 Task { @MainActor [weak self] in self?.layoutSwitch.set(mode) }
+            },
+            layoutPreview: { mode, settings in
+                AnyView(
+                    LayoutPreview(
+                        LayoutChoice(
+                            mode: mode, overview: settings.overview,
+                            metrics: CanvasMetrics(interfaceScale: settings.interfaceScale))))
             },
             appFinder: {
                 GeneralApps.find(home: home, terminal: $0, exists: ProjectApps.fileExists)

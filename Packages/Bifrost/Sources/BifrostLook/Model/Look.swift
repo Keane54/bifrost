@@ -87,6 +87,10 @@ package enum SoftLook {
     package static let raised = TokenColour.rgb(0x27, 0x27, 0x27)
     package static let raisedMore = TokenColour.rgb(0x32, 0x32, 0x32)
     package static let field = TokenColour.rgb(0x0f, 0x0f, 0x0f)
+    // A tile of an Overview that can wait.
+    package static let quietTile = TokenColour.rgb(0x17, 0x17, 0x17)
+    // The edge of a folder tab that can wait.
+    package static let quietEdge = TokenColour.rgb(0x6d, 0x6d, 0x6d)
     // Between two pull requests in the list, which have to be told apart at a glance.
     package static let listLine = TokenColour.rgb(0x38, 0x38, 0x38)
     // Between two groups of it.

@@ -101,8 +101,8 @@ struct IconsTests {
     // the side bar, the copy and close buttons of Show Info, the check mark and the submenu arrow
     // of the Bifrost menu, the New session and the Resume all buttons of the side bar, then the
     // action buttons of the Selected Item panel, the notice of extra usage, then the page button of
-    // Service status, the Refresh button of the Reviews panel, the loader of an approval and the
-    // Send button of Selected Item.
+    // Service status, the Refresh button of the Reviews panel, the loader of an approval, the
+    // folder that puts a chat back into the Overview and the Send button of Selected Item.
     @Test func theNamesAreTheLucideFileNames() {
         expectEqual(
             IconName.allCases.map(\.rawValue),
@@ -115,7 +115,7 @@ struct IconsTests {
                 "chevron-down", "list-plus", "copy", "x", "check", "chevron-right",
                 "square-plus", "rotate-ccw", "shrink", "arrow-right-left", "hand", "app-window",
                 "slash", "power", "eye-off", "circle-alert", "external-link", "refresh-cw",
-                "loader", "corner-down-left",
+                "loader", "folder", "corner-down-left",
             ])
     }
 }

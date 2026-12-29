@@ -3,13 +3,15 @@
 // development app with a test home. The smoke test drives the app with it.
 //
 // - state: the frames of the layout (ID, panels, active panel, rect, minimised, locked), the chats
-//   (session, attached, ended, blocked, note, Metal renderer), the count of the opens and the
-//   closes of the microphone of the speech engine (the fake engine in a test home), the window
+//   (session, attached, ended, blocked, note, Metal renderer, and text: the first line that shows
+//   in it), the sessions in each Overview (inside: the tabs and the ones beside them), the count of
+//   the opens and the closes of the microphone of the speech engine (the fake engine in a test
+//   home), the window
 //   (visible: no other window covers all of it; main: on the main display; space: on the active
 //   space; background: the phase of the background motion) and the last bench run (name, status,
 //   phase, reason, and check: true when a failed check of the display or of the window gave no
-//   result), or null. It also gives the Overview panels of the layout (panel, and the groups
-//   from top to bottom with their rows, each with its ID and name, and folded), the saved
+//   result), or null. It also gives the Overview panels of the layout (panel, and the tiles
+//   in their order with their rows, each with its ID and name), the saved
 //   settings (the fields of settings.json), or null before the settings store opens, the key of
 //   each item of the menu of the app by its title (menuKeys), the Event log (the count of entries
 //   and the texts of the newest 5), the Usage HUD (the bars and the source line, with no token),
@@ -27,6 +29,7 @@
 //   (selected), the notice line and the error line of the action runner (notice, error), whether a
 //   dialog shows (dialog), and the IDs of the rows with an action that did not end (running).
 // - open: open the panel, or bring its frame to the front.
+// - move: move an open chat between the Overview and a panel of its own (ShellTestPort.moveChat).
 // - type and key: synthetic key events of a US keyboard through the window, so the window key
 //   filter gets them first, as it gets the keys of a person. They go to the focused chat. With no
 //   focused chat the port sends no key. The key "interrupt" (Cmd+.) is a Bifrost key of the window:
@@ -115,6 +118,8 @@ final class TestPortHandler {
         case .open(let panel):
             shell.layout.apply(.open(panel))
             return ["ok": true]
+        case .move(let chat, let place):
+            return answer(port.moveChat(chat, to: place))
         case .type(let text):
             return type(text)
         case .key(let key):
@@ -195,11 +200,13 @@ final class TestPortHandler {
             ]
         }
         let chats = shell.chats.sessionIds.compactMap { id -> JSONValue? in
-            guard let state = shell.chats.terminal(id)?.state else { return nil }
+            guard let terminal = shell.chats.terminal(id) else { return nil }
+            let state = terminal.state
             return [
                 "session": .string(id), "attached": .bool(state.attached),
                 "ended": .bool(state.ended), "blocked": .bool(state.blocked),
                 "note": state.note.map(JSONValue.string) ?? .null, "metal": .bool(state.metal),
+                "text": .string(terminal.firstLine),
             ]
         }
         let dictation = shell.dictation
@@ -207,7 +214,8 @@ final class TestPortHandler {
             "opens": .int(dictation.microphoneOpens), "closes": .int(dictation.microphoneCloses),
         ]
         let fields: [String: JSONValue] = [
-            "frames": .array(frames), "chats": .array(chats), "microphone": microphone,
+            "frames": .array(frames), "inside": port.insideState, "chats": .array(chats),
+            "microphone": microphone,
             "window": windowState(), "bench": benchState(), "overviews": port.overviewsState,
             "settings": port.settingsState, "menuKeys": menuKeys(),
             "events": port.eventsState, "usage": port.usageState,

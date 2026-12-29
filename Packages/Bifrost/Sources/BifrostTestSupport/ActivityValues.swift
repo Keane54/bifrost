@@ -3,9 +3,9 @@ import BifrostSessions
 // Made-up activity for the tests and pictures of the views: one of each state, the agents of a
 // long evening and a morning after. All times count back from now, which a test gives.
 
-extension SessionActivity {
-    private static func ago(_ minutes: Int, _ now: Int) -> Int { now - minutes * 60_000 }
+private func ago(_ minutes: Int, _ now: Int) -> Int { now - minutes * 60_000 }
 
+extension SessionActivity {
     package static func testWorking(now: Int) -> SessionActivity {
         SessionActivity(
             state: .working, since: ago(6, now), lastActivityAt: ago(2, now),
@@ -143,35 +143,24 @@ extension SessionActivity {
     }
 }
 
-extension RecentActivity {
-    // Four hours away, with half an hour of sleep and three sessions.
-    package static func test(now: Int) -> RecentActivity {
-        let ago = { (minutes: Int) in now - minutes * 60_000 }
-        return RecentActivity(
-            away: Span(from: ago(240), to: now), asleep: [Span(from: ago(77), to: ago(47))],
-            sessions: [
-                Session(
-                    id: "stock-count", name: "stock-count",
-                    events: [
-                        Event(id: 1, at: ago(234), kind: .finished, agent: "Stock of the shop"),
-                        Event(id: 2, at: ago(148), kind: .finished, agent: "Prices of last year"),
-                        Event(id: 3, at: ago(111), kind: .failed, agent: "Check of the scanner"),
-                        Event(
-                            id: 6, at: ago(5), kind: .question,
-                            text: "Which warehouse should be counted first?"),
-                    ]),
-                Session(
-                    id: "vat-report", name: "vat-report",
-                    events: [
-                        Event(id: 5, at: ago(83), kind: .error, text: "Connection lost.")
-                    ]),
-                Session(
-                    id: "search-copy", name: "search-copy",
-                    events: [
-                        Event(
-                            id: 4, at: ago(171), kind: .finished,
-                            text: "The empty search page now suggests three categories.")
-                    ]),
-            ])
+extension [SessionEvent] {
+    // What happened in the session of testAgents, newest first: its two agents that ended, its
+    // two turns and an approval.
+    package static func test(now: Int) -> [SessionEvent] {
+        let agents = SessionActivity.testAgents(now: now).endedAgents
+        func ended(_ id: Int, _ agent: String, _ kind: SessionEvent.Kind) -> SessionEvent {
+            let agent = agents.first { $0.id == agent }
+            return SessionEvent(id: id, at: agent?.endedAt ?? now, kind: kind, agent: agent)
+        }
+        return [
+            ended(6, "prices", .finished),
+            SessionEvent(
+                id: 5, at: ago(22, now), kind: .finished,
+                text: "The first two warehouses are counted.\n\nThe third one is next."),
+            ended(4, "scanner", .failed), ended(3, "shop", .finished),
+            SessionEvent(id: 2, at: ago(51, now), kind: .approval, text: "npm run count -- north"),
+            SessionEvent(
+                id: 1, at: ago(26 * 60, now), kind: .finished, text: "The plan has four steps."),
+        ]
     }
 }

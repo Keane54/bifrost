@@ -25,6 +25,12 @@ package enum TimeText {
         sameDay(ms, now, zone: zone) ? clock(ms, zone: zone) : dayClock(ms, zone: zone)
     }
 
+    // The clock on the day of now, else the date: "5 Nov". A line of Selected Item has room for
+    // no more.
+    package static func clockOrDate(_ ms: Int, now: Int, zone: TimeZone = .current) -> String {
+        sameDay(ms, now, zone: zone) ? clock(ms, zone: zone) : format(ms, .date, zone)
+    }
+
     // 09:07:03.045. The milliseconds come from the Int, so no rounding of a Double changes them.
     package static func clockMs(_ ms: Int, zone: TimeZone = .current) -> String {
         let millisecond = String(((ms % 1000) + 1000) % 1000)
@@ -76,6 +82,7 @@ package enum TimeText {
         case dayClock = "EEE HH:mm"
         case clockSeconds = "HH:mm:ss"
         case dayDateClock = "EEE d MMM HH:mm"
+        case date = "d MMM"
     }
 
     private struct Key: Hashable {

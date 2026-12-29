@@ -108,6 +108,12 @@ package enum ApprovalSubject: Sendable, Equatable {
     case file(String)
     // Any other tool, by its name.
     case tool(String)
+
+    package var text: String {
+        switch self {
+        case .command(let text), .file(let text), .tool(let text): text
+        }
+    }
 }
 
 // An agent of a session.

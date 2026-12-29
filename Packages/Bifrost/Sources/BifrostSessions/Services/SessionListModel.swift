@@ -25,8 +25,8 @@ package protocol SessionRowSource: AnyObject, Observable {
     var loaded: Bool { get }
     // The time of the last list that had no error, in milliseconds since 1970.
     var updatedAt: Int? { get }
-    // What happened while the user was away, or nil when there's nothing to show.
-    var recent: RecentActivity? { get }
+    // What happened in a session since Bifrost started, newest first.
+    func history(of sessionId: String) -> [SessionEvent]
     // Put aside the question, the approval or the error of a session, and take that back. Each of
     // these four gives false when there was nothing to do.
     func dismiss(_ sessionId: String) -> Bool
@@ -38,7 +38,7 @@ package protocol SessionRowSource: AnyObject, Observable {
 
 extension SessionRowSource {
     package var updatedAt: Int? { nil }
-    package var recent: RecentActivity? { nil }
+    package func history(of sessionId: String) -> [SessionEvent] { [] }
 }
 
 extension RegistryService: SessionRowSource {}
@@ -75,10 +75,10 @@ public final class SessionListModel {
     // The time of the last list that had no error, for the line under the list when one fails.
     package var updatedAt: Int? { source?.updatedAt }
 
-    // What happened while the user was away, or nil when there's nothing to show.
-    package var recent: RecentActivity? {
-        guard !claudeNotFound, let source, source.loaded else { return nil }
-        return source.recent
+    // What happened in a session since Bifrost started, newest first.
+    package func history(of sessionId: String) -> [SessionEvent] {
+        guard !claudeNotFound, let source, source.loaded else { return [] }
+        return source.history(of: sessionId)
     }
 
     package func dismiss(_ sessionId: String) -> Bool { source?.dismiss(sessionId) ?? false }

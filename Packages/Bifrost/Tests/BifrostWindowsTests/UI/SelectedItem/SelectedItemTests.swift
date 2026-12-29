@@ -38,7 +38,8 @@ private func details(
             chatOpen: false, folderShared: false,
             apps: [ProjectApp(id: .finder, label: "Finder")], running: false, slashFavourites: [],
             slashRecent: []),
-        status: status, now: now, key: { KeyHints.shown($0, in: .defaults) }, sharing: sharing,
+        status: status, now: now,
+        key: { KeyMap.defaults[$0].chord?.shown.replacing(" ", with: "") }, sharing: sharing,
         activity: activity)
 }
 
@@ -98,27 +99,36 @@ private final class PanelParts {
 @Suite("the Selected Item panel", .serialized, .testTimeLimit, .tags(.window))
 @MainActor
 struct SelectedItemTests {
-    // Without the plugin only the word of the session list shows, with no time and nothing made up.
+    // Without the plugin only the word of the session list shows, and nothing is made up.
     @Test func withoutThePluginOnlyTheStateShows() {
         let plain = details(row())
-        expectEqual(plain.name, "fix-a")
-        expectEqual(plain.state, StateLine(words: ActivityWords.of(row(), now: now)))
+        expectEqual(plain.line.name, "fix-a")
+        expectEqual(plain.state, ActivityWords.of(row(), now: now).state)
+        #expect(plain.quiet == nil && plain.activity.isEmpty)
         #expect(plain.card == nil && plain.response == nil && plain.context == nil)
-        #expect(!plain.has(.response) && !plain.has(.activity) && plain.has(.info))
-        expectEqual(details(row(state: .working)).state.words.text, "Working...")
+        expectEqual(details(row(state: .working)).state, "Working...")
     }
 
-    // What runs can be cut and its time can't. Any other state has the age of the state.
-    @Test func theStateLine() {
-        let working = details(row(state: .working) { $0.activity = .testWorking(now: now) }).state
-        expectEqual(working.tool, "npm test -- basket")
-        expectEqual(working.toolTime?.text, "2 min")
-        #expect(working.age == nil)
-        let quiet = details(row(state: .working) { $0.activity = .testQuiet(now: now) }).state
-        #expect(quiet.tool == nil)
-        expectEqual(quiet.toolTime?.text, "last activity 34 min ago")
-        let finished = details(row { $0.activity = .testFinished(now: now) }).state
-        expectEqual(finished.age, "6 min")
+    // The header says the same as the tile and the card of the session.
+    @Test(arguments: SessionActivity.testAll(now: now))
+    func theHeaderIsTheTileOfTheSession(_ activity: SessionActivity) {
+        let row = row(state: .needsYou) { $0.activity = activity }
+        let shown = details(row)
+        expectEqual(shown.line, OverviewLine(row, now: now))
+        expectEqual(shown.state, ActivityWords.of(row, now: now).state)
+    }
+
+    // One that works and hasn't been heard of for a while says how long.
+    @Test func aSessionThatWentQuietSaysSo() {
+        func shown(_ activity: SessionActivity) -> SelectedItemDetails {
+            details(row(state: .working) { $0.activity = activity })
+        }
+        expectEqual(shown(.testQuiet(now: now)).quiet?.text, "last activity 34 min ago")
+        #expect(shown(.testLongTool(now: now)).quiet == nil)
+        expectEqual(shown(.testLongTool(now: now)).tool, "npm run e2e")
+        // The tile has the tool with its 34 minutes, and here it's the state that has an age.
+        expectEqual(shown(.testLongTool(now: now)).line.stateAge, "52 min")
+        #expect(shown(.testAgents(now: now)).quiet == nil)
     }
 
     // MARK: - The buttons
@@ -136,12 +146,7 @@ struct SelectedItemTests {
             ).main
         }
         expectEqual(main(.idle), HeaderButton(action: .open, title: "Open", key: "↵"))
-        expectEqual(main(.needsYou, .testQuestion(now: now)).title, "Answer")
-        // One in ordinary words is answered in the send box, so the button opens the session.
-        let words = SessionActivity(
-            state: .question, request: .questions([SessionQuestion("Shall I go on?")]))
-        expectEqual(main(.needsYou, words).title, "Open")
-        expectEqual(main(.needsYou, .testApproval(now: now)).title, "Open")
+        expectEqual(main(.needsYou, .testQuestion(now: now)).title, "Open")
         let parked = main(.parked)
         expectEqual(parked.action, .resume)
         expectEqual(parked.title, "Resume")
@@ -188,62 +193,6 @@ struct SelectedItemTests {
         #expect(p.h.chatOpen(s1) && !p.h.chatOpen(s2))
     }
 
-    // MARK: - Dismissing and reading
-
-    // The header has the one that fits, by the same rule as the Overview. Mark as unread is only in
-    // the menu.
-    @Test func theHeaderHasWhatCanBeDone() {
-        func mark(_ activity: SessionActivity, change: (inout SessionRow) -> Void = { _ in })
-            -> ActionID?
-        {
-            details(
-                row(state: .needsYou) {
-                    $0.activity = activity
-                    change(&$0)
-                }
-            ).mark
-        }
-        expectEqual(mark(.testApproval(now: now)), .dismiss)
-        expectEqual(mark(.testTwoQuestions(now: now)), .dismiss)
-        expectEqual(mark(.testError(now: now)), .dismiss)
-        expectEqual(mark(.testError(now: now)) { $0.isDismissed = true }, .restore)
-        expectEqual(mark(.testFinished(now: now)), .markRead)
-        let read = row {
-            $0.activity = .testFinished(now: now)
-            $0.readSince = now
-        }
-        expectEqual(read.attentionAction, .markUnread)
-        #expect(details(read).mark == nil)
-        #expect(details(row(state: .working)).mark == nil)
-    }
-
-    // It's done to the session it was drawn for, also when the selection has just moved on, and a
-    // press that comes late does nothing to what came in since.
-    @Test func aMarkIsForItsOwnSession() async throws {
-        let entries = [s1, s2].map { id in
-            Entry.running(id, status: .waiting, waitingFor: "permission prompt")
-        }
-        let p = try await PanelParts(active: entries)
-        defer { p.close() }
-        p.h.runner.attach(p.overviews, menu: MenuDriver().menu)
-        p.h.selection.selectedId = s1
-        let drawn = try p.details()
-        expectEqual(drawn.mark, .dismiss)
-        p.h.selection.selectedId = s2
-        p.model.press(.dismiss, drawn.sessionId)
-        #expect(p.h.row(s1)?.isDismissed == true && p.h.row(s2)?.isDismissed == false)
-        expectEqual(p.h.selection.selectedId, s2)
-        p.h.selection.selectedId = s1
-        #expect(try p.details().isDismissed)
-        expectEqual(try p.details().mark, .restore)
-        // Marking as read hides no prompt.
-        p.model.press(.markRead, s2)
-        #expect(p.h.row(s2)?.asks == true && p.h.row(s2)?.isDismissed == false)
-        p.model.press(.restore, s1)
-        #expect(p.h.row(s1)?.isDismissed == false)
-        #expect(p.model.markTip(.dismiss).hasPrefix("Dismiss"))
-    }
-
     // MARK: - What the session waits for
 
     // The card shows a command only when it's the only one that waits. With several, or with
@@ -268,85 +217,50 @@ struct SelectedItemTests {
         }
     }
 
-    // MARK: - The tabs
-
-    // The chosen tab stays for every session that has something in it.
-    @Test func theTabThatShows() {
-        let plain = details(row { $0.activity = .testFinished(now: now) })
-        expectEqual(plain.tab(.response), .response)
-        expectEqual(plain.tab(.activity), .response)
-        expectEqual(details(row()).tab(.response), .info)
-        let busy = SessionActivity.testAgents(now: now)
-        let part = ActivityPart(busy, now: now)
-        expectEqual(details(row { $0.activity = busy }, activity: part).tab(.activity), .activity)
-        var silent = busy
-        silent.lastResponse = nil
-        expectEqual(details(row { $0.activity = silent }, activity: part).tab(.response), .activity)
-    }
-
-    // The response of the turn before stays while a session works, with its own age.
-    @Test func theAgeOfTheResponse() {
+    // The response of the turn before stays while a session works, and the card says how old it is.
+    @Test func aResponseCanBeOlderThanTheState() {
         var activity = SessionActivity.testFinished(now: now)
         activity.respondedAt = activity.since
-        #expect(details(row { $0.activity = activity }).responseAge == nil)
+        #expect(!details(row { $0.activity = activity }).isResponseOlder)
         activity = .testWorking(now: now)
         activity.respondedAt = now - 37 * 60_000
-        expectEqual(details(row(state: .working) { $0.activity = activity }).responseAge, "37 min")
+        #expect(details(row(state: .working) { $0.activity = activity }).isResponseOlder)
     }
 
-    // A response that comes in while somebody's reading waits for them. Another session never does.
-    @Test func aNewResponseWaitsForTheReader() {
-        let reader = ResponseReader()
-        let one = ResponseText(text: "One.", at: 1, isCut: false)
-        let two = ResponseText(text: "Two.", at: 2, isCut: false)
-        func shows(_ text: ResponseText?, _ session: String = s1) -> ResponseText? {
-            reader.response(text, of: session)
-        }
-        #expect(reader.take(one, of: s1))
-        // Nobody scrolled, so the new one shows at once.
-        #expect(reader.take(two, of: s1))
-        reader.offset = 200
-        let three = ResponseText(text: "Three.", at: 3, isCut: false)
-        #expect(!reader.take(three, of: s1))
-        expectEqual(shows(three), two)
-        reader.showNewest(three)
-        expectEqual(shows(three), three)
-        // The answered question goes back into the same response, which only gets longer.
-        let longer = ResponseText(text: "Three. Shall I?", at: 3, isCut: false)
-        expectEqual(shows(longer), longer)
-        expectEqual(shows(one, s2), one)
-        #expect(reader.take(one, of: s2))
-        // Text that's selected is being read as well.
-        reader.offset = 0
-        reader.hasSelection = { true }
-        #expect(!reader.take(two, of: s2))
-        expectEqual(shows(two, s2), one)
-    }
+    // MARK: - The list
 
-    // The key opens the tab and goes into its list, and goes back to the last response again. A
-    // session with no activity has nothing to open.
-    @Test func theKeyOfTheActivity() async throws {
+    // The key goes into the list and back. A session with nothing in its list has nothing to go to.
+    @Test func theKeyOfTheList() async throws {
         let p = try await PanelParts()
         defer { p.close() }
         let source = FakeRowSource()
         p.h.list.read(from: source)
         source.apply(rows: [row { $0.activity = .testAgents(now: now) }], error: nil)
         p.h.selection.selectedId = s1
+        let panel = try p.panel()
         p.part.toggleActivity(s1)
-        expectEqual(p.model.tab, .activity)
-        let first = try p.details().activity
-        p.model.stepAgent(by: 1)
-        p.model.enterAgent()
-        let second = try p.details().activity
-        expectEqual(second.picked, first.agents[1].id)
-        expectEqual(second.agents.filter(\.isOpen).map(\.id), [first.agents[1].id])
-        p.model.enterAgent()
-        #expect(try p.details().activity.agents.allSatisfy { !$0.isOpen })
+        #expect(p.window.firstResponder === panel.list)
         p.part.toggleActivity(s1)
-        expectEqual(p.model.tab, .response)
+        #expect(p.window.firstResponder !== panel.list)
         source.apply(rows: [row()], error: nil)
         p.part.toggleActivity(s1)
-        expectEqual(p.model.tab, .response)
+        #expect(p.window.firstResponder !== panel.list)
+    }
+
+    // A line opens for its own session, and a second click closes it.
+    @Test func aClickOpensAnAgent() async throws {
+        let p = try await PanelParts()
+        defer { p.close() }
+        let source = FakeRowSource()
+        p.h.list.read(from: source)
+        source.apply(rows: [row { $0.activity = .testAgents(now: now) }], error: nil)
+        p.h.selection.selectedId = s1
+        p.model.toggle(.agent("north"), in: s1)
+        expectEqual(try p.details().activity.lines.filter(\.isOpen).map(\.id), [.agent("north")])
+        p.model.toggle(.agent("north"), in: s1)
+        #expect(try p.details().activity.lines.allSatisfy { !$0.isOpen })
+        p.model.toggle(.agent("north"), in: s2)
+        #expect(try p.details().activity.lines.allSatisfy { !$0.isOpen })
     }
 
     // MARK: - The context and the facts
@@ -362,33 +276,32 @@ struct SelectedItemTests {
         #expect(details(row { $0.usage = usage(nil) }).context == nil)
     }
 
-    // An external session has a row for where it runs, and "-" stands for no value.
+    // Only what's known is there, always in the same order.
     @Test func theFactsOfASession() {
         let shown = details(
             row {
                 $0.branch = "fix/a"
                 $0.usage = usage(50)
                 $0.priority = .p3
-                $0.startedAt = 0
-            }, sharing: ["fix-b", "docs"])
-        expectEqual(
-            shown.facts,
-            [
-                FactRow(label: "Project", value: "code/app", tip: "/Users/me/code/app"),
-                FactRow(label: "Branch", value: "fix/a", warning: "Same folder as fix-b, docs"),
-                FactRow(label: "Priority", value: "3", colour: ThemeTokens.priority(3)),
-                FactRow(label: "Model", value: "Opus 4.1"),
-                FactRow(label: "Cost", value: OverviewFormat.cost(1.5)),
-                FactRow(label: "Started", value: "-"),
-            ])
-        let external = details(
-            row {
-                $0.kind = .external
-                $0.terminalApp = "Ghostty"
-            }
+                $0.startedAt = now
+            }, sharing: ["fix-b", "docs"]
         ).facts
-        #expect(external.contains { $0.label == "Kind" && $0.value == "External (Ghostty)" })
-        expectEqual(details(row { $0.cwd = "" }).facts[0], FactRow(label: "Project", value: "-"))
+        expectEqual(
+            shown,
+            Facts(
+                project: "app", folder: "/Users/me/code/app", branch: "fix/a",
+                more: [
+                    "Opus 4.1", "Priority 3", OverviewFormat.cost(1.5),
+                    "Started \(TimeText.when(now, now: now))",
+                ],
+                sharing: "Same folder as fix-b, docs"))
+        let nothing = details(
+            row {
+                $0.cwd = ""
+                $0.branch = ""
+                $0.startedAt = 0
+            })
+        expectEqual(nothing.facts, Facts())
     }
 
     @Test func theNameTooltipIsTheAliasTip() {
@@ -511,7 +424,9 @@ struct SelectedItemTests {
             views += view.subviews
         }
         #expect(all.count > 1)
-        #expect(all.allSatisfy { !$0.acceptsFirstResponder && !$0.canBecomeKeyView })
+        #expect(all.allSatisfy { !$0.canBecomeKeyView })
+        // The key of the list goes into it, and Tab doesn't.
+        #expect(all.filter { $0.acceptsFirstResponder } == [panel.list])
         #expect(panel.sendBox.isDescendant(of: host))
     }
 

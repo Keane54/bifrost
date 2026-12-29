@@ -1,7 +1,7 @@
 import Foundation
 
 // What the registry makes of the lines that say what a session does: the state of a row with its
-// facts (SessionActivity), and the events of the recent activity.
+// facts (SessionActivity), and what happened in it (SessionEvent).
 
 // The newest doing line of a session.
 struct DoingLine: Sendable {
@@ -214,12 +214,11 @@ extension SessionRegistry {
         }
     }
 
-    // MARK: - The recent activity
+    // MARK: - What happened
 
     // Note a box that's new. A turn that ends while its agents work on isn't the end of the work.
     mutating func noteBox(_ rowId: String, from old: MachineState.Box) {
         guard let s = sessions[rowId], let since = s.machine.box.since else { return }
-        let name = shownName(s)
         switch (old, s.machine.box) {
         case (.yellow, .yellow), (.red(.prompt, _, _), .red(.prompt, _, _)),
             (.red(.error, _, _), .red(.error, _, _)), (_, .red(.escalated, _, _)), (_, .none),
@@ -229,27 +228,27 @@ extension SessionRegistry {
             // The last line, as that's the one that asks.
             let question = liveOf(rowId) ? s.response?.question : nil
             let lines = question?.split(whereSeparator: \.isNewline)
-            history.addQuestion(
-                rowId, name: name, at: since, text: lines?.last.map(String.init))
+            history.addQuestion(rowId, at: since, text: lines?.last.map(String.init))
         case (_, .yellow):
             let activity = activityOf(s)
             guard activity.state == .finished else { return }
-            history.add(rowId, name: name, at: since, .finished, text: activity.lastResponse)
+            let text = ActivityText.prose(
+                activity.lastResponse, max: ActivityHistory.responseMax)
+            history.add(rowId, at: since, .finished, text: text)
         case (_, .red(.error, _, _)):
-            history.add(rowId, name: name, at: since, .error, text: s.problem)
+            history.add(rowId, at: since, .error, text: s.problem)
         case (_, .red(.prompt, _, _)):
             let activity = activityOf(s)
-            var text: String?
-            var agent: String?
-            switch activity.request {
-            case .questions(let questions): text = questions.first?.text
-            case .approval(_, let asking): agent = asking
-            case .several, nil: break
-            }
+            let text: String? =
+                switch activity.request {
+                case .questions(let questions): questions.first?.text
+                case .approval(let subject, _): subject.text
+                case .several, nil: nil
+                }
             if activity.state == .question {
-                history.add(rowId, name: name, at: since, .question, text: text)
+                history.add(rowId, at: since, .question, text: text)
             } else if activity.state == .approval {
-                history.add(rowId, name: name, at: since, .approval, agent: agent)
+                history.add(rowId, at: since, .approval, text: text)
             }
         }
     }
@@ -257,23 +256,20 @@ extension SessionRegistry {
     // Note the agents that ended since the last line. With no last line, as after a start of
     // Bifrost, the ends still have their own times.
     private mutating func noteAgents(_ rowId: String, from old: LiveDoing?, to new: LiveDoing) {
-        guard let s = sessions[rowId] else { return }
+        guard sessions[rowId] != nil else { return }
         let before = Dictionary(
             (old?.agents ?? []).map { ($0.id, $0.endedAt) }, uniquingKeysWith: { $1 })
         for agent in new.agents {
             guard let end = agent.endedAt, before[agent.id] != .some(end) else { continue }
-            guard agent.state == .finished || agent.state == .failed else { continue }
-            history.add(
-                rowId, name: shownName(s), at: end,
-                agent.state == .failed ? .failed : .finished, agent: agent.task ?? "Agent")
+            let kind: SessionEvent.Kind? =
+                switch agent.state {
+                case .finished: .finished
+                case .failed: .failed
+                case .stopped: .interrupted
+                case .working, .approval, .inactive: nil
+                }
+            if let kind { history.add(rowId, at: end, kind, agent: agent) }
         }
-    }
-
-    // What happened in a time away, or nil for nothing.
-    package func recent(
-        _ away: RecentActivity.Span, asleep: [RecentActivity.Span]
-    ) -> RecentActivity? {
-        history.recent(away, asleep: asleep, names: sessions.mapValues(shownName))
     }
 
     // MARK: - A session that ended by itself
@@ -295,8 +291,7 @@ extension SessionRegistry {
         switch job {
         case .working, .blocked, .failed:
             sessions[rowId]?.lost?.isConfirmed = true
-            history.add(
-                rowId, name: shownName(s), at: lost.at, .error, text: Self.endedUnexpectedly)
+            history.add(rowId, at: lost.at, .error, text: Self.endedUnexpectedly)
         case .stopped, .done: sessions[rowId]?.lost = nil
         case nil: break
         }

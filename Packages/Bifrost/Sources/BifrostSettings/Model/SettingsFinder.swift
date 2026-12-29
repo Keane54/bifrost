@@ -349,6 +349,7 @@ package enum SettingsEntries {
     private static func words(_ command: KeyCommand) -> String {
         switch command {
         case .open: "chat"
+        case .openBeside: "chat split"
         case .sendMessage: "chat reply"
         case .interrupt: "cancel pause"
         case .stop: "end quit"

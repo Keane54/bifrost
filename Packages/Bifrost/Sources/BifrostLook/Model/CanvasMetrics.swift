@@ -20,6 +20,10 @@ nonisolated public struct CanvasMetrics: Sendable, Equatable {
         self.interfaceScale = min(max(interfaceScale, low), high)
     }
 
+    // The same at about two thirds of the size, for the small Bifrost in Settings.
+    package var small: CanvasMetrics { CanvasMetrics(small: interfaceScale * 67 / 100) }
+    private init(small percent: Int) { interfaceScale = percent }
+
     // The points of one layout unit.
     package var scale: Double { Double(interfaceScale) / 100 }
 

@@ -200,7 +200,7 @@ public final class ChatTerminals: PanelBodiesPart {
     // if the window shows. loaded is false until the first session list comes.
     public func sync(layout: WindowLayout, loaded: Bool) {
         sync(
-            open: ChatViews.openChatIds(layout.frames), views: ChatViews.views(layout),
+            open: ChatViews.openChatIds(layout), views: ChatViews.views(layout),
             loaded: loaded)
     }
 

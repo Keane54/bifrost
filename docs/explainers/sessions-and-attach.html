@@ -253,18 +253,18 @@ with it. Rows come in two kinds. <a class="g" href="#g-owned">Owned</a> rows are
 Code's own service runs, and these are the ones Bifrost can attach to.
 <a class="g" href="#g-external">External</a> rows are sessions running in a terminal somewhere else, so Bifrost
 can show their status but can't attach to them.</p>
-<p>Each row also has a state, which decides the heading it's under in the Overview, and sometimes a box, which
+<p>Each row also has a state, which decides its tile in the Overview, and sometimes a box, which
 tells you a session wants your attention. A session that has ended is <a class="g" href="#g-parked">parked</a>,
 and its row stays in the list.</p>
 <div class="scroll"><table>
-  <tr><th>State (heading)</th><th>What puts a row there</th><th>Box</th></tr>
+  <tr><th>State (tile)</th><th>What puts a row there</th><th>Box</th></tr>
   <tr><td><code>working</code> (Working)</td><td>You sent a prompt, a tool finished, or the list reports the
     session as <code>busy</code></td><td>None</td></tr>
   <tr><td rowspan="2"><code>needsYou</code> (Needs attention, or New responses once a turn ended)</td><td>A permission request, an <code>AskUserQuestion</code>,
     or a <code>permission_prompt</code> notification</td><td>Red (<code>prompt</code>)</td></tr>
   <tr><td>The turn ended and the session is waiting for you</td><td>Yellow, turning red (<code>escalated</code>)
     after 10 minutes. The time is a setting, and 0 turns it off. A PR session never gets a yellow box.</td></tr>
-  <tr><td><code>error</code> (Errors)</td><td>A <code>StopFailure</code> event</td><td>Red
+  <tr><td><code>error</code> (Needs attention)</td><td>A <code>StopFailure</code> event</td><td>Red
     (<code>error</code>)</td></tr>
   <tr><td><code>idle</code> (Idle)</td><td>You stopped the turn yourself, or the list went idle after the session
     was working</td><td>None, and no alert</td></tr>

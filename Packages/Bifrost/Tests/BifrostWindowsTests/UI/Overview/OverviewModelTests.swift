@@ -40,10 +40,8 @@ struct OverviewModelTests {
         let store = await openStore(file)
         let (model, _) = model(store)
         model.edit(Self.one) { $0.showsDetails = true }
-        model.toggleFold(Self.one, .idle)
         var expected = OverviewConfig.standard
         expected.showsDetails = true
-        expected.folded.insert(.idle)
         expectEqual(model.config(Self.one), expected)
         expectEqual(model.config(Self.two), .standard)
         model.edit(Self.two) { _ in }
@@ -68,9 +66,9 @@ struct OverviewModelTests {
         } onChange: {
             changes.withLock { $0 += 1 }
         }
-        store.change { $0.overviews[Self.one] = ["folded": ["idle"]] }
+        store.change { $0.overviews[Self.one] = ["details": true] }
         expectEqual(changes.withLock { $0 }, 1)
-        expectEqual(model.config(Self.one).folded, [.idle])
+        #expect(model.config(Self.one).showsDetails)
     }
 
     // The default open action opens the chat of an owned session that is not parked. Another row
@@ -122,10 +120,10 @@ struct OverviewModelTests {
             await openStore(folder.url.appending(path: "ui-state.json")), rows: source)
         var seen: [String] = []
         for _ in 0..<5 {
-            if opens { _ = model.nextAlertToOpen() } else { model.selectNextAlert(Self.one) }
+            if opens { _ = model.nextAlertToOpen() } else { model.selectNextAlert() }
             let session = try #require(model.selection.selectedId)
             seen.append(session)
-            // In a chat it's the row that's selected, whatever line is above the table.
+            // In a chat it's the row that's selected.
             if opens { model.select(.row(session)) }
             source.apply(rows: rows(looked: Set(seen).subtracting(["x", "y"])), error: nil)
         }
@@ -168,21 +166,25 @@ struct OverviewModelTests {
             await openStore(folder.url.appending(path: "ui-state.json")), rows: source)
         var groups: [SessionGroup] { source.rows.map(\.group) }
         model.select(.row("q"))
-        model.dismiss(in: nil)
+        model.dismissSelected()
         expectEqual(groups, [.dismissed, .newResponse, .newResponse])
         expectEqual(model.noticeText, "Dismissed q")
         expectEqual(model.blocked, 0)
-        // A second D on it takes it back.
-        model.dismiss(in: nil)
+        // It was the last one, so another D does nothing. On the dismissed one it takes it back.
+        model.dismissSelected()
+        expectEqual(groups, [.dismissed, .newResponse, .newResponse])
+        model.select(.row("q"))
+        model.dismissSelected()
         expectEqual(groups, [.attention, .newResponse, .newResponse])
         expectEqual(model.blocked, 1)
-        model.dismiss(in: nil)
+        model.select(.row("q"))
+        model.dismissSelected()
         model.mark(.markRead, ["q", "a", "b"])
         expectEqual(groups, [.dismissed, .idle, .idle])
         expectEqual(model.noticeText, "Marked 2 as read")
         // It never undoes itself with a second D.
         model.select(.row("a"))
-        model.dismiss(in: nil)
+        model.dismissSelected()
         expectEqual(groups, [.dismissed, .idle, .idle])
         model.undoMark()
         expectEqual(groups, [.dismissed, .newResponse, .newResponse])
@@ -246,7 +248,7 @@ struct OverviewModelTests {
         model.starting = { [start] }
         expectEqual(model.blocked, 2)
         model.select(.trust)
-        model.dismiss(in: Self.one)
+        model.dismissSelected()
         expectEqual(model.blocked, 2)
         #expect(model.attentionAction(.trust) == nil)
     }
@@ -260,10 +262,10 @@ struct OverviewModelTests {
         let (model, _) = model(
             await openStore(folder.url.appending(path: "ui-state.json")), rows: source)
         model.mark(.dismiss, ["q"])
-        expectEqual(model.list(Self.one).sections.map(\.group), [.dismissed])
-        #expect(!model.hasOtherAlert)
+        expectEqual(model.tiles.tiles.map(\.kind), [.dismissed])
+        #expect(model.tiles.alerts.isEmpty)
         source.apply(rows: [Self.alert("q", .question, since: 50)], error: nil)
-        expectEqual(model.list(Self.one).sections.map(\.group), [.attention])
+        expectEqual(model.tiles.tiles.map(\.kind), [.attention])
         expectEqual(model.blocked, 1)
     }
 
@@ -274,25 +276,25 @@ struct OverviewModelTests {
         defer { folder.remove() }
         let (model, _) = model(await openStore(folder.url.appending(path: "ui-state.json")))
         model.pulls = PullsWaiting(toReview: ["a", "b"], failedChecks: ["c"])
-        model.select(.pulls)
-        model.dismiss(in: Self.one)
+        model.select(.pulls(.failedChecks))
+        model.dismissSelected()
         #expect(model.arePullsDismissed)
-        // Its group has nothing else, and Dismissed is folded, so nothing is selected.
+        // They all went at once, so there's nothing to go on to.
         #expect(model.selectedSpot == nil)
         model.undoMark()
         #expect(!model.arePullsDismissed)
-        model.mark(.pulls, in: Self.one)
+        model.mark(.pulls(.review))
         model.pulls = PullsWaiting(toReview: ["a"])
         #expect(model.arePullsDismissed)
         // B went and came back, and that's new too.
         model.pulls = PullsWaiting(toReview: ["a", "b"])
         #expect(!model.arePullsDismissed)
-        model.mark(.pulls, in: Self.one)
+        model.mark(.pulls(.review))
         model.pulls = PullsWaiting(toReview: ["a"], failedChecks: ["a"])
         #expect(!model.arePullsDismissed)
         // An Undo from before that leaves it as it is.
-        model.mark(.pulls, in: Self.one)
-        model.mark(.pulls, in: Self.one)
+        model.mark(.pulls(.review))
+        model.mark(.pulls(.review))
         model.pulls = PullsWaiting(toReview: ["a", "z"], failedChecks: ["a"])
         model.undoMark()
         #expect(!model.arePullsDismissed)
@@ -311,13 +313,13 @@ struct OverviewModelTests {
         let (model, _) = model(
             await openStore(folder.url.appending(path: "ui-state.json")), rows: source)
         var groups: [SessionGroup] { source.rows.map(\.group) }
-        model.markAllRead()
+        model.markAllRead(model.tiles[.newResponse]?.spots ?? [])
         expectEqual(groups, [.attention, .idle, .idle])
         model.undoMark()
         expectEqual(groups, [.attention, .newResponse, .newResponse])
         model.mark(.dismiss, ["q"])
         model.pulls = PullsWaiting(toReview: ["one"])
-        model.mark(.pulls, in: nil)
+        model.mark(.pulls(.review))
         expectEqual(model.dismissedCount, 2)
         model.restoreAll()
         expectEqual(model.dismissedCount, 0)
@@ -338,27 +340,77 @@ struct OverviewModelTests {
         expectEqual(model.attentionAction(.row("a")), .markUnread)
         // It's only in the menus, so D leaves it as it is.
         model.select(.row("a"))
-        model.dismiss(in: Self.one)
+        model.dismissSelected()
         expectEqual(source.rows[0].group, .idle)
-        model.mark(.row("a"), in: nil)
+        model.mark(.row("a"))
         expectEqual(source.rows[0].group, .newResponse)
         expectEqual(source.rows[0].alert.since, 30)
         expectEqual(model.blocked, 0)
     }
 
-    // A message to a busy session gets there once the session reads it.
-    @Test func aWorkingSessionTakesAMessage() async throws {
+    // MARK: - The card
+
+    // It's about what's selected. In Needs attention it goes on to the next one, so somebody can
+    // answer them one after the other, and it closes with the last.
+    @Test func theCardGoesOnToTheNextOne() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
         let source = FakeRowSource()
-        source.apply(rows: [SessionRow.test(state: .working)], error: nil)
+        source.apply(
+            rows: [
+                Self.alert("q", .question, since: 10), Self.alert("p", .approval, since: 20),
+                Self.alert("a", .finished, since: 30), Self.alert("b", .finished, since: 40),
+            ], error: nil)
         let (model, _) = model(
             await openStore(folder.url.appending(path: "ui-state.json")), rows: source)
-        model.select(.row("s1"))
-        expectEqual(
-            model.hintSubject(Self.one),
-            .line(
-                open: "Open", mark: nil, canInterrupt: true, canMessage: true, canResume: false))
+        // Nothing's selected, so there's nothing to show.
+        model.showCard(in: Self.one)
+        #expect(model.card == nil)
+        model.select(.row("q"))
+        model.showCard(in: Self.one)
+        expectEqual(model.card, OverviewCard(subject: .spot(.row("q")), panel: Self.one))
+        model.dismissSelected()
+        expectEqual(model.card?.spot, .row("p"))
+        model.dismissSelected()
+        #expect(model.card == nil)
+        // A response that's read is dealt with, and the selection still goes on.
+        model.select(.row("b"))
+        model.showCard(in: Self.one)
+        model.dismissSelected()
+        #expect(model.card == nil)
+        expectEqual(model.selectedSpot, .row("a"))
+        // The selection takes an open card along, and so does the next alert.
+        source.apply(rows: [Self.alert("q", .question, since: 90)] + source.rows, error: nil)
+        model.showCard(in: Self.one)
+        model.selectNextAlert()
+        expectEqual(model.card?.spot, .row("q"))
+        // Something else that selects a session takes it from under the card.
+        model.selection.selectedId = "a"
+        #expect(model.card == nil)
+    }
+
+    // The card has what there is to read, also beside Selected Item. Details that open take its
+    // place, and they stay when another card comes.
+    @Test func theCardShowsBesideSelectedItemAndTheDetails() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let source = FakeRowSource()
+        source.apply(rows: [Self.alert("q", .question, since: 10)], error: nil)
+        let (model, layout) = model(
+            await openStore(folder.url.appending(path: "ui-state.json")), rows: source)
+        layout.apply(.open(.selectedItem))
+        model.select(.row("q"))
+        model.showCard(in: Self.one)
+        #expect(model.card != nil)
+        layout.apply(.close(.selectedItem))
+        #expect(model.card != nil)
+        model.toggleDetails(Self.one)
+        #expect(model.card == nil && model.config(Self.one).showsDetails)
+        model.showCard(in: Self.one)
+        #expect(model.card != nil && model.config(Self.one).showsDetails)
+        // It opens the session, and then there's no more use for the card.
+        model.open(.row("q"))
+        #expect(model.card == nil)
     }
 
     private static func alert(

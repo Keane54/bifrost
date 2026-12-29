@@ -1,6 +1,6 @@
-// The header of Selected Item (docs/behaviour/actions.md, "The header"): the name with the buttons,
-// and under it the state with the context at the right. It never scrolls, except in a panel that's
-// too low for anything else.
+// The header of Selected Item (docs/behaviour/actions.md, "The header"): the name with Interrupt or
+// Hand over and the menu, and under it the state with the context at the right. It never scrolls,
+// except in a panel that's too low for anything else.
 import BifrostLook
 import BifrostSessions
 import SwiftUI
@@ -14,15 +14,13 @@ struct SelectedItemHeader: View {
     // In layout units. Up to here there's no room for the word, and up to the second not for the
     // bar and the keys either.
     private static let noLabel = 440.0
-    // From here on Mark as read is there in words.
-    private static let words = 480.0
     private static let narrow = 330.0
     private var isNarrow: Bool { width <= style.points(Self.narrow) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: style.points(3)) {
             HStack(spacing: style.points(8)) {
-                Text(verbatim: details.name)
+                Text(verbatim: details.line.name)
                     .font(style.font(.heading))
                     .foregroundStyle(SoftLook.strong.color)
                     .lineLimit(1)
@@ -30,8 +28,7 @@ struct SelectedItemHeader: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 HStack(spacing: style.points(8)) {
-                    if let next = details.next { button(next, isMain: false) }
-                    button(details.main, isMain: true)
+                    if let next = details.next { button(next) }
                     MoreButton(style: style) { model.more(details.sessionId, from: $0) }
                         .padding(.trailing, style.points(-6))
                 }
@@ -39,15 +36,7 @@ struct SelectedItemHeader: View {
             }
             .frame(height: style.points(24))
             HStack(spacing: style.points(8)) {
-                HStack(spacing: style.points(3)) {
-                    StateView(details: details, style: style)
-                    if let mark = details.mark {
-                        MarkButton(
-                            mark: mark, tip: model.markTip(mark),
-                            hasWords: width >= style.points(Self.words), style: style
-                        ) { model.press(mark, details.sessionId) }
-                    }
-                }
+                StateView(details: details, style: style)
                 Spacer(minLength: 0)
                 if let status = details.status, status.kind != .error {
                     NoticeIcon(text: status.text, style: style)
@@ -65,11 +54,12 @@ struct SelectedItemHeader: View {
         .padding(.horizontal, style.points(DetailsSize.side))
         .padding(.top, style.points(10))
         .padding(.bottom, style.points(9))
+        .overlay(alignment: .bottom) { HairLine() }
         .onChange(of: details.status?.text) { _, text in Self.say(text) }
     }
 
     @ViewBuilder
-    private func button(_ button: HeaderButton, isMain: Bool) -> some View {
+    private func button(_ button: HeaderButton) -> some View {
         let label = Button {
             model.press(button, details.sessionId)
         } label: {
@@ -82,7 +72,7 @@ struct SelectedItemHeader: View {
         if button.action == .handOver {
             label.buttonStyle(HandOverStyle(style: style))
         } else {
-            label.buttonStyle(LookButtonStyle(style: style, main: isMain, small: true))
+            label.buttonStyle(LookButtonStyle(style: style, small: true))
         }
     }
 
@@ -182,84 +172,26 @@ private struct MoreButton: View {
 
 // MARK: - The state
 
-// What to do about the state without opening the session: a cross for Dismiss, a tick for Mark as
-// read where there's no room for the words, and Restore for what was dismissed.
-private struct MarkButton: View {
-    let mark: ActionID
-    let tip: String
-    let hasWords: Bool
-    let style: PanelStyle
-    let press: @MainActor () -> Void
-
-    var body: some View {
-        if mark == .restore || (mark == .markRead && hasWords) {
-            Button(mark.label, action: press)
-                .buttonStyle(QuietLink())
-                .fixedSize()
-                .focusable(false)
-                .padding(.leading, style.points(5))
-                .background(TipAnchor(text: tip, side: .top))
-        } else {
-            IconButton(
-                icon: mark == .markRead ? .check : .x, label: mark.label, tip: tip, style: style,
-                action: press)
-        }
-    }
-}
-
 private struct StateView: View {
     let details: SelectedItemDetails
     let style: PanelStyle
 
-    private var state: StateLine { details.state }
-    // A new response, which has the same sign and colour as in the Overview.
-    private var isNew: Bool { details.mark == .markRead }
-
-    private var colour: Color {
-        isNew
-            ? Look.new.color
-            : details.isDismissed ? SoftLook.second.color : state.words.colour
-    }
-
     var body: some View {
+        let line = details.line
         HStack(spacing: style.points(8)) {
-            if isNew {
-                Look.new.color.frame(width: style.points(7), height: style.points(7))
-                    .frame(width: style.points(DetailsSize.sign))
-                    .accessibilityHidden(true)
+            TileSign(sign: line.sign, isDismissed: line.isDismissed, style: style, turns: true)
+            Text(details.state).lineLimit(1).layoutPriority(1)
+                .foregroundStyle((line.isDismissed ? SoftLook.second : SoftLook.strong).color)
+            if let quiet = details.quiet {
+                Text(quiet.text).lineLimit(1)
+                    .foregroundStyle(
+                        (quiet.style == .amber ? Look.needsYou : SoftLook.second).color)
             } else {
-                ActivitySign(
-                    sign: state.words.sign, style: style, isDismissed: details.isDismissed)
-            }
-            HStack(spacing: 0) {
-                Text(state.words.state).foregroundStyle(colour).fixedSize()
-                if let tool = state.tool {
-                    Text(verbatim: ", \(tool)").foregroundStyle(SoftLook.second.color)
-                        .lineLimit(1).truncationMode(.tail)
-                }
-                if let time = state.toolTime {
-                    Text(", \(time.text)").fixedSize()
-                        .foregroundStyle(
-                            (time.style == .amber ? Look.needsYou : SoftLook.second).color)
-                }
-            }
-            if let age = state.age {
-                Text(age).foregroundStyle(SoftLook.faint.color).fixedSize()
+                Text(line.stateAge).foregroundStyle(SoftLook.faint.color).fixedSize()
+                    .layoutPriority(2)
             }
         }
         .accessibilityElement(children: .combine)
-    }
-}
-
-extension ActivityWords {
-    // The colour of the state in Selected Item.
-    @MainActor var colour: Color {
-        switch tone {
-        case .red: Look.failed.color
-        case .new: Look.new.color
-        case .active: SoftLook.strong.color
-        case .dim, .parked: SoftLook.second.color
-        }
     }
 }
 

@@ -1,10 +1,9 @@
-// The details of an Overview (docs/behaviour/overview.md, "Details"): the button at the right end
-// of the line at the bottom, and the selected session beside the rows, or under them when the panel
-// is narrow.
-// It's the same view as the Selected Item panel. Each Overview remembers whether they're open.
+// The details of an Overview (docs/behaviour/overview.md, "Details"): the selected session beside
+// the tiles, or under them when the panel is narrow. It's the same view as the Selected Item panel.
+// Each Overview remembers whether they're open.
 //
-// The Overview's body asks for its place at the end of each layout (place(keys:rows:)). Everything
-// else is here.
+// The Overview's body asks for its place at the end of each layout (place(rows:)). Everything else
+// is here.
 import AppKit
 import BifrostKeyboard
 import BifrostLayout
@@ -38,7 +37,6 @@ package final class OverviewDetails {
     private let model: OverviewModel
     private let look: PanelLook
     private let leave: () -> Void
-    package let button: PassiveHostingView<DetailsButton>
     private let edge = NSView()
     package private(set) var details: SelectedItemPanel?
     private var following: Task<Void, Never>?
@@ -48,8 +46,6 @@ package final class OverviewDetails {
         var hasPart: Bool
         var isOpen: Bool
         var scale: Int
-        var key: String?
-        var hasSessions: Bool
     }
 
     // leave gives the keyboard back to the rows.
@@ -62,12 +58,9 @@ package final class OverviewDetails {
         self.model = model
         self.look = look
         self.leave = leave
-        button = PassiveHostingView(
-            rootView: DetailsButton(model: model, panel: panel, look: look, refocus: leave))
         edge.wantsLayer = true
         edge.layer?.backgroundColor = Look.hairline.cgColor
         edge.setAccessibilityElement(false)
-        body.addSubview(button)
         body.addSubview(edge)
         follow()
     }
@@ -79,29 +72,21 @@ package final class OverviewDetails {
         let changes = Observations {
             let part = model.selectedItem()
             return Shown(
-                hasPart: part != nil, isOpen: model.config(panel).showsDetails,
-                scale: look.interfaceScale, key: model.shownKey(.toggleDetails),
-                hasSessions: !model.sessions.rows.isEmpty)
+                hasPart: part != nil, isOpen: model.showsDetails(panel),
+                scale: look.interfaceScale)
         }
         following = Task { [weak self] in
             for await _ in changes { self?.body?.needsLayout = true }
         }
     }
 
-    // Put the button in the line at the bottom, and take the details' place from the rows. Without
-    // a session there's nothing to show, so there's no button either.
-    func place(keys: KeyHintLine, rows: NSView) {
+    // Take the details' place from the rows.
+    func place(rows: NSView) {
         let part = model.selectedItem()
-        button.isHidden = part == nil || model.sessions.rows.isEmpty
-        let isBeside = DetailsSplit(rows.frame, metrics: look.metrics).isBeside
-        if button.rootView.isBeside != isBeside { button.rootView.isBeside = isBeside }
-        let isOpen = part != nil && model.config(panel).showsDetails
+        let isOpen = part != nil && model.showsDetails(panel)
         edge.isHidden = !isOpen
-        let width = button.fittingSize.width.rounded(.up)
-        keys.room = button.isHidden ? 0 : width
-        button.frame = keys.frame.divided(atDistance: width, from: .maxXEdge).slice
         guard let part else { return close() }
-        guard isOpen else { return close() }
+        guard isOpen else { return close(isTheirs: !model.config(panel).showsDetails) }
         let details = self.details ?? part.details(for: panel, leave: leave)
         if self.details == nil {
             self.details = details
@@ -117,80 +102,44 @@ package final class OverviewDetails {
             ).slice
     }
 
-    // The keyboard goes back to the rows, or it would be nowhere.
-    private func close() {
+    // The keyboard goes back to the rows, or it would be nowhere. When it's the switch to folder
+    // tabs that closes them, somebody may still be typing, so then it rests.
+    private func close(isTheirs: Bool = true) {
         guard let details else { return }
         let focus = details.window?.firstResponder as? NSView
-        if focus?.isDescendant(of: details) == true { leave() }
+        if focus?.isDescendant(of: details) == true {
+            if isTheirs { leave() } else { (details.window as? BifrostWindow)?.rest() }
+        }
         details.removeFromSuperview()
         self.details = nil
     }
 }
 
-// The button that shows the details or hides them. Its picture says where they go.
-package struct DetailsButton: View {
-    let model: OverviewModel
-    let panel: PanelID
-    let look: PanelLook
-    let refocus: () -> Void
-    var isBeside = false
-
-    package var body: some View {
-        let style = PanelStyle(look: look)
-        let isOpen = model.config(panel).showsDetails
-        let key = model.shownKey(.toggleDetails)
-        Button {
-            model.toggleDetails(panel)
-            refocus()
-        } label: {
-            PanelsGlyph(isBeside: isBeside)
-                .stroke(lineWidth: style.points(1))
-                .frame(width: style.points(12), height: style.points(11))
-                .frame(width: style.points(24), height: style.points(20))
-        }
-        .buttonStyle(
-            IconButtonStyle(
-                style: style, colour: (isOpen ? Look.accent : SoftLook.second).color,
-                hoverColour: (isOpen ? Look.accent : SoftLook.strong).color,
-                hoverFill: SoftLook.raisedMore.color)
-        )
-        .background(TipAnchor(text: key.map { "Details  \($0)" } ?? "Details", side: .top))
-        .padding(.horizontal, style.points(5))
-        .frame(maxHeight: .infinity)
-        .focusable(false)
-        .accessibilityLabel("Details")
-        .accessibilityAddTraits(isOpen ? .isSelected : [])
-    }
-}
-
-// A panel with a line where the details start.
-private struct PanelsGlyph: Shape {
-    let isBeside: Bool
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path(rect)
-        let line = isBeside ? rect.minX + rect.width * 0.66 : rect.minY + rect.height * 0.6
-        path.move(
-            to: isBeside ? CGPoint(x: line, y: rect.minY) : CGPoint(x: rect.minX, y: line))
-        path.addLine(
-            to: isBeside ? CGPoint(x: line, y: rect.maxY) : CGPoint(x: rect.maxX, y: line))
-        return path
-    }
-}
-
 extension OverviewModel {
     // The key of a slot as a button shows it, or nil when it's Off.
-    package func shownKey(_ slot: KeySlot) -> String? { KeyHints.shown(slot, in: keys) }
+    package func shownKey(_ slot: KeySlot) -> String? {
+        keys[slot].chord?.shown.replacing(" ", with: "")
+    }
 
+    // Folder tabs have no room for the details, so there it's the card of what's selected. Details
+    // that open take the place of a card.
     package func toggleDetails(_ panel: PanelID) {
-        edit(panel) { $0.showsDetails.toggle() }
+        guard overviewLook.style == .tabs else {
+            if !config(panel).showsDetails { closeCard() }
+            return edit(panel) { $0.showsDetails.toggle() }
+        }
+        if card == nil { showCard(in: panel) } else { closeCard() }
+    }
+
+    package func showsDetails(_ panel: PanelID) -> Bool {
+        overviewLook.style == .tiles && config(panel).showsDetails
     }
 
     // The Overview in front whose details show, or nil. Fixed has no Overview in view.
     package var detailsInView: PanelID? {
         guard layout.router == nil, selectedItem() != nil else { return nil }
         return layout.layout.frames.last {
-            !$0.minimised && $0.active.kind == .overview && config($0.active).showsDetails
+            !$0.minimised && $0.active.kind == .overview && showsDetails($0.active)
         }?.active
     }
 }

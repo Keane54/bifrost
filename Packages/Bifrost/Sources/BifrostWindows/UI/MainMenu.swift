@@ -65,6 +65,18 @@ public enum MainMenu {
         (item.representedObject as? MenuAction)?.action
     }
 
+    // The action to run for an item somebody chose, or nil for none. Holding Cmd+W down closes one
+    // panel and Fullscreen changes once, as with every other command (KeyCommand.repeats), where
+    // the menu would go on for as long as the key is down. Zoom does go on.
+    public static func action(of item: NSMenuItem, event: NSEvent?) -> MenuItemModel.Action? {
+        guard let action = action(of: item) else { return nil }
+        let isHeld = event?.type == .keyDown && event?.isARepeat == true
+        switch action {
+        case .closePanel, .toggleFullScreen: return isHeld ? nil : action
+        default: return action
+        }
+    }
+
     // Gives an item of build its check mark and its title for the window in front, and gives true
     // when the item can act. AppKit asks the target to validate the items each time that the menu
     // opens and before a key of the menu acts, so the menu does not build again for a new state. A

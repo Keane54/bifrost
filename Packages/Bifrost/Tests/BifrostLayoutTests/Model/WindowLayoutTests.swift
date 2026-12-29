@@ -298,7 +298,7 @@ struct WindowLayoutTests {
     // A panel that comes by itself leaves the focus with the frame somebody types in: a chat opens
     // below it, and any other panel on top, until a click or an open moves the focus.
     @Test func aPanelThatComesByItselfLeavesTheFocus() {
-        let typed = run([open("overview:1"), open("event-log")])
+        let typed = run([open("watchlist"), open("event-log")])
         let below = run([.show(panel(chat))], from: typed)
         expectEqual(below.frames.map(\.id), [frameID(1), frameID(3), frameID(2)])
         expectEqual(below.focusedFrame?.id, frameID(2))

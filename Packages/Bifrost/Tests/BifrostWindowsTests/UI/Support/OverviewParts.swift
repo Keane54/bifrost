@@ -58,7 +58,11 @@ final class OverviewParts {
     let filter: WindowKeyFilter
     let sinks = OverviewSinks()
 
-    init(rows: [SessionRow], size: NSSize = OverviewParts.narrow) async throws {
+    // prepare changes the model before anything shows, so nothing of it comes in with a movement.
+    init(
+        rows: [SessionRow], size: NSSize = OverviewParts.narrow,
+        prepare: (OverviewModel) -> Void = { _ in }
+    ) async throws {
         UITestApp.prepare()
         folder = try TemporaryFolder()
         store = await UIStateStore.open(
@@ -90,6 +94,7 @@ final class OverviewParts {
         sinks.filter = filter
         model.open = { sinks.opened.append($0) }
         model.showRowMenu = { row, point, view in sinks.menus.append((row.name, point, view)) }
+        prepare(model)
         source.apply(rows: rows, error: nil)
         layout.apply(.open(Self.panelID))
         body.frame = content.bounds
@@ -100,8 +105,7 @@ final class OverviewParts {
 
     deinit { folder.remove() }
 
-    var rows: OverviewRowsView { body.rows }
-    var table: OverviewTable { body.rows.table }
+    var list: OverviewListView { body.list }
     var config: OverviewConfig { model.config(Self.panelID) }
     var now: Int { wall.milliseconds }
 
@@ -110,78 +114,50 @@ final class OverviewParts {
         await settle()
     }
 
-    // Wait until the list has the values of the model now.
+    // Wait until the tiles have the values of the model now.
     func settle(sourceLocation: SourceLocation = #_sourceLocation) async {
         await waitUntil(sourceLocation: sourceLocation) { [self] in
-            body.rows.input == OverviewInput(model: model, panel: Self.panelID, look: look)
+            list.input == OverviewInput(model: model, panel: Self.panelID, look: look)
         }
         body.layoutSubtreeIfNeeded()
     }
 
     // MARK: - What it shows
 
-    var shown: [String] { rows.shown(now: now) }
+    var shown: [String] { list.shown }
 
-    // The name of the selected row, or its heading.
-    var selected: String? {
-        guard let spot = model.selectedSpot else { return nil }
-        if case .group(let group) = spot { return "> \(group.title)" }
-        let entry = rows.entries.first { if case .spot(spot, _) = $0 { true } else { false } }
-        return entry.flatMap { rows.line($0, now: now) }?.name
-    }
+    // The name of the selected row.
+    var selected: String? { model.selectedSpot.flatMap(model.line)?.name }
 
     func line(_ name: String) -> OverviewLine? {
-        place(name).flatMap { rows.line(rows.entries[$0], now: now) }
+        list.tilesScene.lines.values.first { $0.name == name }
     }
 
-    func place(_ name: String) -> Int? { rows.place(name) }
-
-    func look(_ name: String) -> OverviewRowLook? {
-        place(name).flatMap {
-            table.rowView(atRow: $0, makeIfNecessary: false) as? OverviewRowView
-        }?
-        .look
-    }
-
-    // Where a row is drawn now, in the coordinates of the list, or nil when it's scrolled away.
-    func frame(_ name: String) -> NSRect? {
-        body.layoutSubtreeIfNeeded()
-        return place(name).flatMap { table.rowView(atRow: $0, makeIfNecessary: false) }
-            .map { rows.convert($0.bounds, from: $0) }
-            .flatMap { $0.intersects(rows.bounds) ? $0 : nil }
-    }
+    // Where a row or a heading is in the tiles, or nil when it isn't there or scrolled away.
+    func frame(_ name: String) -> NSRect? { list.frame(name) }
 
     // MARK: - The pointer and the keys
 
-    func point(_ name: String, sourceLocation: SourceLocation = #_sourceLocation) -> NSPoint {
-        rows.point(name, sourceLocation: sourceLocation)
-    }
-
     func mouse(
         _ type: NSEvent.EventType, _ name: String, clicks: Int = 1,
-        flags: NSEvent.ModifierFlags = []
+        flags: NSEvent.ModifierFlags = [], sourceLocation: SourceLocation = #_sourceLocation
     ) {
-        table.send(type, at: point(name), clicks: clicks, flags: flags)
+        list.mouse(type, name, clicks: clicks, flags: flags, sourceLocation: sourceLocation)
     }
 
-    func click(_ name: String) {
-        mouse(.leftMouseDown, name)
-        mouse(.leftMouseUp, name)
+    func click(_ name: String) { list.click(name) }
+
+    // So long after a click that it can't become a double-click any more.
+    func endClick() async {
+        clock.advance(by: OverviewListView.secondClickTime)
+        await waitUntil { [self] in !list.isClicking }
     }
 
-    func doubleClick(_ name: String) { table.doubleClick(at: point(name)) }
+    func doubleClick(_ name: String) { list.doubleClick(name) }
 
-    // The pointer moves over the middle of the row, or leaves the list (nil).
+    // The pointer moves over the middle of the row, or leaves the tiles (nil).
     func hover(_ name: String?) {
-        let place = name.map { point($0) } ?? NSPoint(x: -50, y: -50)
-        guard
-            let event = NSEvent.mouseEvent(
-                with: .mouseMoved, location: table.convert(place, to: nil), modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0,
-                pressure: 0)
-        else { return }
-        if name == nil { table.mouseExited(with: event) } else { table.mouseMoved(with: event) }
+        if let name { mouse(.mouseMoved, name) } else { list.hover(at: nil) }
     }
 
     func send(_ id: String, _ mods: Set<USKeyboard.Mod> = [], down: Bool = true) {
@@ -191,39 +167,78 @@ final class OverviewParts {
         else { return }
         window.sendEvent(event)
     }
-
-    // How far the list is scrolled.
-    var scrolled: CGFloat { rows.scrollView.contentView.bounds.minY }
 }
 
-extension OverviewRowsView {
-    // From top to bottom: "# Idle" for a heading, "> Idle" for a folded one, and the name of a row.
-    func shown(now: Int = 0) -> [String] {
-        entries.compactMap { entry in
-            switch entry {
-            case .gap: nil
-            case .heading(let group): (isFolded(group) ? "> " : "# ") + group.title
-            case .spot: line(entry, now: now)?.name
-            }
+extension OverviewListView {
+    // Tile by tile, from top to bottom: "# Idle" for a heading, the name of a row, and "3 more".
+    var shown: [String] {
+        tilesScene.layout.tiles.flatMap { tile in
+            ["# \(tile.kind.title)"]
+                + tilesScene.layout.rows.filter { $0.kind == tile.kind }.map(name)
         }
     }
 
-    // The place of the row with the name, or of the heading with the title.
-    func place(_ name: String) -> Int? {
-        entries.firstIndex { entry in
-            if case .heading(let group) = entry { return group.title == name }
-            return line(entry, now: 0)?.name == name
+    func frame(_ name: String) -> NSRect? {
+        layoutSubtreeIfNeeded()
+        let layout = tilesScene.layout
+        if let tile = layout.tiles.first(where: { $0.kind.title == name }) {
+            var rect = tile.rect
+            rect.h = min(rect.h, 30)
+            return tilesScene.metrics.points(rect)
+        }
+        guard let row = layout.rows.first(where: { self.name($0) == name }) else { return nil }
+        var rect = row.rect
+        if layout.scroll != nil { rect.y -= tilesScene.offset }
+        let frame = tilesScene.metrics.points(rect)
+        return frame.intersects(bounds) ? frame : nil
+    }
+
+    // On the middle of a row or a heading.
+    func mouse(
+        _ type: NSEvent.EventType, _ name: String, clicks: Int = 1,
+        flags: NSEvent.ModifierFlags = [], sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+        guard let frame = frame(name) else {
+            Issue.record("There's no \(name) in \(shown).", sourceLocation: sourceLocation)
+            return
+        }
+        mouse(type, at: NSPoint(x: frame.midX, y: frame.midY), clicks: clicks, flags: flags)
+    }
+
+    func mouse(
+        _ type: NSEvent.EventType, at point: NSPoint, clicks: Int = 1,
+        flags: NSEvent.ModifierFlags = []
+    ) {
+        guard
+            let event = NSEvent.mouseEvent(
+                with: type, location: convert(point, to: nil), modifierFlags: flags,
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window?.windowNumber ?? 0, context: nil, eventNumber: 0,
+                clickCount: clicks, pressure: 0)
+        else { return }
+        switch type {
+        case .leftMouseDown: mouseDown(with: event)
+        case .leftMouseUp: mouseUp(with: event)
+        case .rightMouseDown: rightMouseDown(with: event)
+        default: mouseMoved(with: event)
         }
     }
 
-    // The middle of the row, in the coordinates of the table.
-    func point(_ name: String, sourceLocation: SourceLocation = #_sourceLocation) -> NSPoint {
-        guard let place = place(name) else {
-            Issue.record("There's no \(name) in \(shown()).", sourceLocation: sourceLocation)
-            return .zero
+    func click(_ name: String, clicks: Int = 1) {
+        mouse(.leftMouseDown, name, clicks: clicks)
+        mouse(.leftMouseUp, name, clicks: clicks)
+    }
+
+    func doubleClick(_ name: String) {
+        click(name)
+        click(name, clicks: 2)
+    }
+
+    private func name(_ row: TileLayout.Row) -> String {
+        switch row.content {
+        case .spot(let spot): tilesScene.lines[spot]?.name ?? ""
+        case .more(let count): "\(count) more"
         }
-        let rect = table.rect(ofRow: place)
-        return NSPoint(x: rect.midX, y: rect.midY)
     }
 }
 

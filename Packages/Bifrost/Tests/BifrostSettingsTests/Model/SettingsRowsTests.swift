@@ -16,7 +16,7 @@ struct SettingsRowsTests {
                 "Row flash", "macOS notification", "Sound for red alerts", "Start at login",
                 "Account usage from Anthropic", "Poll interval", "Snap distance",
                 "Panel transparency", "Animated background", "Interface scale", "Terminal font",
-                "Display mode", "Layout", "Introduction",
+                "Display mode", "Layout", "Style", "Position", "Size", "Introduction",
             ])
     }
 }

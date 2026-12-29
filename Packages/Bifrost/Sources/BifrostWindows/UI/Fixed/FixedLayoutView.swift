@@ -178,16 +178,17 @@ package final class FixedLayoutView: NSView {
         }
     }
 
-    // A body that leaves: the canvas gets it while a frame still holds its panel, else it's let
-    // go. A closed trust tab says no to its question, and so does Heimdall's. A frame of the hidden
-    // layout with the panel closes too, or the question would stay open where nobody can see it.
+    // A body that leaves: the canvas gets it while the panel layout still has its panel open, else
+    // it's let go. A closed trust tab says no to its question, and so does Heimdall's. A frame of
+    // the hidden layout with the panel closes too, or the question would stay open where nobody can
+    // see it.
     private func letGo(_ panel: PanelID, _ view: NSView) {
         if view.isDescendant(of: self) { view.removeFromSuperview() }
         if [.trust, .heimdall].contains(panel), !tornDown { windowLayout.apply(.close(panel)) }
-        if windowLayout.layout.frame(of: panel) == nil {
-            bodies.releaseBody(for: panel)
-        } else {
+        if windowLayout.layout.isOpen(panel) {
             handBack(panel, view)
+        } else {
+            bodies.releaseBody(for: panel)
         }
     }
 

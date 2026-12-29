@@ -58,7 +58,7 @@ public final class KeyCommands {
             if slot == .openNextAlert { openNextAlert() }
             return
         }
-        // A key ends the hold of a list under the pointer.
+        // A button with the command of a key ends the hold of a list, as the key does.
         overviews.model.settle()
         switch slot.command {
         // The menu gets the keys of the two menu slots first. The debug test port can give them
@@ -77,8 +77,9 @@ public final class KeyCommands {
         case .nextAlert where slot == .openNextAlert: openNextAlert()
         case .nextAlert: nextAlert()
         case .showAgents: showAgents()
-        case .dismiss: if keySpot != nil { overviews.model.dismiss(in: focused) }
+        case .dismiss: overviews.model.dismissSelected()
         case .open: openSelected()
+        case .openBeside: openSelected(beside: true)
         case .interrupt, .sendMessage, .runSlash, .rename, .showInfo, .copyId, .openProject,
             .openInTerminal, .takeControl, .resume, .setPriority, .stop, .delete:
             if let id = keySession { runSessionKey(slot.command, on: id) }
@@ -109,14 +110,21 @@ public final class KeyCommands {
     }
 
     // The intent of Esc. In the send box, Esc gives up the focus of the send box: the window
-    // becomes the first responder, so the focus is in the other zone and the draft stays. Else
-    // Esc opens Settings and brings it to the front, or closes it when it is the active panel of
+    // becomes the first responder, so the focus is in the other zone and the draft stays. From the
+    // box in a card it goes back to the rows, and the next Esc closes the card. Else Esc opens
+    // Settings and brings it to the front, or closes it when it is the active panel of
     // the top frame.
     package func escape(_ intent: EscapeIntent, in window: NSWindow? = nil) {
         switch intent {
         case .none: break
-        case .leaveSendBox: _ = window?.makeFirstResponder(nil)
-        case .openSettings: openSettings()
+        case .leaveSendBox:
+            if let card = overviews.model.card {
+                overviews.focusRows(card.panel)
+            } else {
+                _ = window?.makeFirstResponder(nil)
+            }
+        case .openSettings:
+            if overviews.model.card != nil { overviews.model.closeCard() } else { openSettings() }
         case .closeSettings: layout.apply(.close(.settings))
         }
     }
@@ -132,10 +140,10 @@ public final class KeyCommands {
         case .focusOverview, .selectRow, .selectPrev, .selectNext, .nextStackTab, .prevStackTab,
             .loadLayout, .saveLayout, .nextAlert, .showAgents, .dismiss, .toggleDetails:
             true
-        case .newSession, .open, .sendMessage, .runSlash, .interrupt, .rename, .showInfo, .copyId,
-            .openProject, .openInTerminal, .takeControl, .resume, .resumeAll, .setPriority,
-            .closePanel, .stop, .delete, .eventLog, .usageHud, .openReviewWindow, .settings,
-            .toggleFullscreen, .escape, .dictation:
+        case .newSession, .open, .openBeside, .sendMessage, .runSlash, .interrupt, .rename,
+            .showInfo, .copyId, .openProject, .openInTerminal, .takeControl, .resume, .resumeAll,
+            .setPriority, .closePanel, .stop, .delete, .eventLog, .usageHud, .openReviewWindow,
+            .settings, .toggleFullscreen, .escape, .dictation:
             false
         }
     }
@@ -146,13 +154,15 @@ public final class KeyCommands {
         layout.apply(.open(.settings))
     }
 
-    // The panel after or before the active panel of the top frame. It wraps (stepStack).
+    // The tab after or before the one in front, in the top frame or among the sessions of its
+    // Overview when that has any. It wraps.
     private func stepStack(by step: Int) {
-        guard let frame = layout.layout.topFrame, frame.panels.count > 1,
-            let index = frame.panels.firstIndex(of: frame.active)
-        else { return }
-        let count = frame.panels.count
-        layout.apply(.activate(frame.panels[(index + step + count) % count]))
+        guard let frame = layout.layout.topFrame else { return }
+        let sessions = layout.layout.inside[frame.active]
+        let (tabs, front) =
+            sessions?.front.map { (sessions?.tabs ?? [], $0) } ?? (frame.panels, frame.active)
+        guard tabs.count > 1, let index = tabs.firstIndex(of: front) else { return }
+        layout.apply(.activate(tabs[(index + step + tabs.count) % tabs.count]))
     }
 
     // load-layout.<n> loads the named layout at index n - 1.
@@ -186,11 +196,11 @@ public final class KeyCommands {
 
     // MARK: - The row commands
 
-    // select-row.<n> selects the n-th session of the focused Overview that isn't in a folded group.
-    // With no Overview, the row keys do nothing.
+    // select-row.<n> selects the n-th session of the tiles. With no Overview, the row keys do
+    // nothing.
     private func selectRow(_ number: Int) {
-        guard let focused else { return }
-        let rows = overviews.model.list(focused).spots.filter { $0.session != nil }
+        guard focused != nil else { return }
+        let rows = overviews.model.tiles.spots.filter { $0.session != nil }
         if rows.indices.contains(number - 1) { overviews.model.select(rows[number - 1]) }
     }
 
@@ -202,13 +212,13 @@ public final class KeyCommands {
         fixedSessions.click(fixedSessions.sessionIds[number - 1])
     }
 
-    // The next or the previous row, or the heading of a folded group. A step past the first or the
+    // The next or the previous row, from one tile on to the next. A step past the first or the
     // last one does nothing. With no selection, the next one is the first and the previous one is
     // the last.
     private func stepRow(by step: Int) {
-        guard let focused else { return }
+        guard focused != nil else { return }
         let model = overviews.model
-        let spots = model.spots(focused)
+        let spots = model.tiles.spots
         guard let first = spots.first, let last = spots.last else { return }
         guard let selected = model.selectedSpot, let index = spots.firstIndex(of: selected) else {
             model.select(step > 0 ? first : last)
@@ -218,10 +228,12 @@ public final class KeyCommands {
         if spots.indices.contains(next) { model.select(spots[next]) }
     }
 
-    // The next thing that needs the user, with the keyboard in the rows, so Return opens it.
+    // The next thing that needs the user, in a card, with the keyboard in the rows, so Return opens
+    // it.
     private func nextAlert() {
         guard let panel = focused else { return }
-        overviews.model.selectNextAlert(panel)
+        overviews.model.selectNextAlert()
+        overviews.model.showCard(in: panel)
         overviews.focusRows(panel)
     }
 
@@ -241,10 +253,20 @@ public final class KeyCommands {
         }
     }
 
+    // Somebody pressed a key, so the lists don't have to stay still for a click any more.
+    func typed() { overviews.letGo() }
+
+    // The keyboard or a press went to the view. In Selected Item and in the details somebody goes
+    // on from there, so the card doesn't stay in the way.
+    func went(to view: NSView) {
+        if SelectedItemPanel.around(view) != nil { overviews.model.closeCard() }
+        overviews.model.canvas?.went(to: view)
+    }
+
     // Somebody looked at the chat of the session.
     func look(_ session: String) { overviews.model.look(session) }
 
-    // The Activity tab of a session.
+    // Into the list of what a session runs and what happened in it.
     private func showAgents() {
         let model = overviews.model
         if case .row(let session)? = model.selectedSpot { model.showAgents(session) }
@@ -252,28 +274,28 @@ public final class KeyCommands {
 
     // Open the chat of a row, or the terminal of one outside Bifrost. A parked row has neither.
     private func open(_ id: String) {
+        overviews.model.closeCard()
         if selection.ownedIds.contains(id) { openChat(id) } else { overviews.model.open(.row(id)) }
     }
 
-    // What the keys act on: a session, or a folder to trust, the pull requests or a folded group.
-    // With the keyboard in an Overview, that Overview has to show it, as a key on something in a
-    // folded group would dismiss what nobody can see.
-    private var keySpot: OverviewSpot? {
-        if let panel = overviews.focusedPanel, !overviews.model.showsSelection(panel) { return nil }
-        return overviews.model.selectedSpot
-    }
-
-    private func openSelected() {
-        if let id = keySession { return open(id) }
-        if let spot = keySpot, spot.session == nil { overviews.model.open(spot, in: focused) }
+    // beside puts it beside the open sessions of the Overview, which only a session of ours has.
+    private func openSelected(beside: Bool = false) {
+        if let id = keySession {
+            guard beside, selection.ownedIds.contains(id) else { return open(id) }
+            overviews.model.closeCard()
+            return runSessionKey(.openBeside, on: id)
+        }
+        if let spot = overviews.model.selectedSpot, spot.session == nil {
+            overviews.model.open(spot)
+        }
     }
 
     // MARK: - The session keys
 
     // The session that the session keys act on: the selected one, when it has a row.
     private var keySession: String? {
-        guard let id = keySpot?.session, selection.hasSelectedRow else { return nil }
-        return id
+        guard selection.hasSelectedRow else { return nil }
+        return overviews.model.selectedSpot?.session
     }
 
     // Run the action of a session key on the session of a row. The runner plans the action for
@@ -300,6 +322,7 @@ public final class KeyCommands {
     ) -> KeyAction? {
         let id: ActionID
         switch command {
+        case .openBeside: id = .openBeside
         case .sendMessage: id = .sendMessage
         case .runSlash: id = .runSlash
         case .interrupt: id = .interrupt

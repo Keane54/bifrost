@@ -25,10 +25,12 @@ package enum FixedRouting {
         case .open(let panel): open(panel)
         case .show(let panel): show(panel)
         case .close(let panel): opened.contains(panel) ? .closeInMiddle(panel) : .passThrough
-        case .replace, .bounds: .passThrough
+        // A session has only one place here, the middle.
+        case .tab(let chat, _), .beside(let chat, _), .ownPanel(let chat, _): open(chat)
+        case .replace, .bounds, .list: .passThrough
         case .closeActive: .closeFront
         case .load, .focus, .setRect, .stack, .unstack, .activate, .minimise, .restore, .lock,
-            .dropFocus:
+            .dropFocus, .focusList, .sizeTiles:
             .drop
         }
     }

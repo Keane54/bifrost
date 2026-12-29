@@ -19,6 +19,8 @@
 #   helper into the session, the microphone of the fake engine opens one time and closes, and a
 #   tap of 50 ms adds one space;
 # - refuse a send while that text is still in the prompt, and type nothing of it;
+# - move the chat out of the Overview to a panel of its own and back in: it's the same attach, with
+#   its text and the keyboard;
 # - list a new session in registry.json;
 # - own Live details and the skills through the test port, with no plugin of the fake claude at
 #   the start, so the start rule does not listen: Install of Live details runs the plugin
@@ -58,8 +60,8 @@
 #   fake-daily-result.json, Refresh fills the tab of the area, and Mark as sent clears its marker;
 # - give a level of the Performance monitor in the state of the test port: the monitor of a test
 #   home has no network reader and no GitHub points, so it makes no request;
-# - quit through the test port, keep the chat panel of the new session (and not the chat of the
-#   deleted session) and the tabs that an older Bifrost saved for the Overview in ui-state.json,
+# - quit through the test port, keep the chat of the new session in the Overview (and not the one of
+#   the deleted session) and the tabs that an older Bifrost saved for the Overview in ui-state.json,
 #   and keep a window-state.json.
 # The app never runs the real claude, never attaches to a real session, and it never uses the
 # real home for its data. The real ~/.claude and ~/.bifrost stay as they were: the test sandbox
@@ -362,10 +364,11 @@ hex() {
 attached() { grep -q -F "FAKE ATTACH $short_id" "$home/attach.log" 2>/dev/null; }
 # hello, then ESC CR (Shift+Enter of a chat window).
 typed() { hex "$input" | grep -q 68656c6c6f1b0d; }
-# The chat of the state of the test port. The keys of the answer are in order: attached, blocked,
-# ended, metal, note and session.
+# The chat of the state of the test port, with the text of the attach in its first line. The keys of
+# the answer are in order: attached, blocked, ended, metal, note, session and text.
 pattern='\{"attached":true,"blocked":false,"ended":false,"metal":(true|false),'
-pattern="$pattern"'"note":(null|"[^"]*"),"session":"'"$fixture_session"'"\}'
+pattern="$pattern"'"note":(null|"[^"]*"),"session":"'"$fixture_session"'",'
+pattern="$pattern"'"text":"FAKE ATTACH '"$short_id"'"\}'
 chat_attached() { request '{"op":"state"}' | grep -q -E "$pattern"; }
 
 # Phases 2 and 3 rule: the debug test port listens only in the test home, with mode 0600. The
@@ -376,19 +379,19 @@ wait_until 15 "the first answer of the test port at $port" port_answers
 mode=$(stat -f %Lp "$port") || fail "cannot read the mode of $port"
 [ "$mode" = 600 ] || fail "the mode of $port is $mode, not 600"
 
-# The groups of the saved Overview in the state of the test port. The fixture row has the saved
-# local name. The keys of a group are in order: folded, group and rows.
+# The tiles of the saved Overview in the state of the test port. The fixture row has the saved local
+# name. The keys of a tile are in order: rows and tile.
 row() { printf '{"id":"%s","name":"%s"}' "$1" "$2"; }
 alpha_row=$(row "$fixture_session" "$local_name")
 beta_row=$(row "$beta_session" smoke-beta)
 gamma_row=$(row "$gamma_session" smoke-gamma)
 overview_shows() {
-    expected="{\"folded\":false,\"group\":\"working\",\"rows\":[$beta_row]},"
-    expected="$expected{\"folded\":false,\"group\":\"idle\",\"rows\":[$gamma_row,$alpha_row]}"
+    expected="{\"rows\":[$beta_row],\"tile\":\"working\"},"
+    expected="$expected{\"rows\":[$gamma_row,$alpha_row],\"tile\":\"idle\"}"
     request '{"op":"state"}' | grep -q -F "$expected"
 }
-wait_until 15 "the three sessions of the saved Overview in their groups" overview_shows
-echo "the Overview shows the sessions in their groups with the saved local name"
+wait_until 15 "the three sessions of the saved Overview in their tiles" overview_shows
+echo "the Overview shows the sessions in their tiles with the saved local name"
 
 # The rows of the fixtures have the pids 99991, 99992 and 99993. A chat that is not focused reads
 # the terminal size of the pid of its row (with the process APIs of macOS). The size reader must
@@ -458,6 +461,43 @@ answer=$(request '{"op":"key","key":"enter"}')
 only_enter() { [ "$(hex "$input")" = "${before}0d" ]; }
 wait_until 10 "only CR after the refused send in $input" only_enter
 echo "a send with unsent text in the chat was refused, and Enter sent that text"
+
+# The chat goes out of the Overview to a panel of its own, back in beside the tabs, and to a tab
+# again. All the way it's the same attach with its text still there, and the keys go on to it.
+# Another session is open as well, as the only one in an Overview is always its tab.
+other="chat:$gamma_session"
+in_tab="\"tabs\":[\"$other\",\"$chat\"]"
+in_beside="\"beside\":[\"$chat\"]"
+in_panel="\"panels\":[\"$chat\"]"
+chat_is_in() { request '{"op":"state"}' | grep -q -F "$1"; }
+answer=$(request "{\"op\":\"open\",\"panel\":\"$other\"}")
+[ "$answer" = '{"ok":true}' ] || fail "the test port gave \"$answer\" for the open of $other"
+wait_until 10 "both chats as tabs of the Overview" chat_is_in "\"tabs\":[\"$chat\",\"$other\"]"
+for place in panel beside tab; do
+    before=$(hex "$input")
+    answer=$(request "{\"op\":\"move\",\"panel\":\"$chat\",\"to\":\"$place\"}")
+    [ "$answer" = '{"ok":true}' ] || fail "the test port gave \"$answer\" for the move to $place"
+    case "$place" in
+        panel) where=$in_panel ;;
+        beside) where=$in_beside ;;
+        tab) where=$in_tab ;;
+    esac
+    wait_until 10 "$where in the state of the test port" chat_is_in "$where"
+    chat_attached ||
+        fail "the chat lost its attach or its text at $place: $(request '{"op":"state"}')"
+    answer=$(request '{"op":"type","text":"m"}')
+    [ "$answer" = '{"ok":true}' ] || fail "the test port gave \"$answer\" for a key at $place"
+    one_key() { [ "$(hex "$input")" = "${before}6d" ]; }
+    wait_until 10 "the key that was typed at $place in $input" one_key
+done
+[ "$(grep -c -F "FAKE ATTACH $short_id" "$home/attach.log")" = 1 ] ||
+    fail "a move of the chat started another attach"
+# The prompt is empty again for the send further down.
+before=$(hex "$input")
+answer=$(request '{"op":"key","key":"enter"}')
+[ "$answer" = '{"ok":true}' ] || fail "the test port gave \"$answer\" for Enter after the moves"
+wait_until 10 "only CR after the moves in $input" only_enter
+echo "the chat moved out of the Overview and back with its attach, its text and the keyboard"
 
 # A new background session with a pid. The pid is the pid of this script, so it is a process
 # that runs. The app only reads the process table. The session of the fixture stays in the list,
@@ -1009,17 +1049,20 @@ is_running && fail "the app did not quit in 10 s after the quit of the test port
 stop_app
 echo "the app quit through the test port"
 
+# The chats are in the Overview (current.inside), not in frames of their own.
+inside=$(/usr/bin/plutil -extract current.inside json -o - "$ui_state" 2>/dev/null) ||
+    fail "ui-state.json has no current.inside"
+case "$inside" in
+    *"\"chat:$started_session\""*) ;;
+    *) fail "current.inside of ui-state.json has no chat:$started_session: $inside" ;;
+esac
 frames=$(/usr/bin/plutil -extract current.frames json -o - "$ui_state" 2>/dev/null) ||
     fail "ui-state.json has no current.frames"
-case "$frames" in
-    *"\"chat:$started_session\""*) ;;
-    *) fail "current.frames of ui-state.json has no chat:$started_session: $frames" ;;
-esac
-case "$frames" in
-    *"\"$chat\""*) fail "current.frames of ui-state.json has the deleted $chat: $frames" ;;
+case "$frames$inside" in
+    *"\"$chat\""*) fail "ui-state.json has the deleted $chat: $frames $inside" ;;
 esac
 [ -f "$window_state" ] || fail "no window-state.json at $window_state"
-echo "ui-state.json keeps the chat panel of the new session, and window-state.json exists"
+echo "ui-state.json keeps the chat of the new session in the Overview, and window-state.json exists"
 
 # The tab that an older Bifrost saved for the Overview is as it was, so that one still has it.
 overview_value() {

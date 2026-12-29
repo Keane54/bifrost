@@ -266,10 +266,10 @@ package final class ActionsHarness {
 
     package func row(_ id: String) -> SessionRow? { deps.row(id) }
 
-    // True while the chat of the session is in a frame.
+    // True while the chat of the session is open, with a panel of its own or in an Overview.
     package func chatOpen(_ id: String) -> Bool {
         guard let session = SessionID(id) else { return false }
-        return layout.layout.frame(of: .chat(session)) != nil
+        return layout.layout.isOpen(.chat(session))
     }
 
     // Wait for the end of the last run of the runner that does its work later, within a limit

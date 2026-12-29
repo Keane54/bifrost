@@ -23,6 +23,12 @@ package struct TokenColour: Sendable, Equatable {
     package func opacity(_ alpha: Double) -> TokenColour {
         TokenColour(r: r, g: g, b: b, a: alpha)
     }
+
+    // With a share of another colour in it, from 0 to 1.
+    package func mixed(with other: TokenColour, _ share: Double) -> TokenColour {
+        func mix(_ one: Double, _ two: Double) -> Double { one + (two - one) * share }
+        return TokenColour(r: mix(r, other.r), g: mix(g, other.g), b: mix(b, other.b), a: a)
+    }
 }
 
 package enum ThemeTokens {

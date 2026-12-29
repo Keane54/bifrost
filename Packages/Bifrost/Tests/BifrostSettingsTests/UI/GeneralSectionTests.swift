@@ -371,8 +371,7 @@ struct GeneralSectionTests {
         expectEqual(GeneralSection.layoutChoices.map(\.value), [.panels, .fixed])
         expectEqual(
             GeneralSection.hint(.layoutMode),
-            "Fixed puts your sessions, the chat and Reviews in three set columns. Your "
-                + "panels, saved layouts and modules stay as they are.")
+            "Fixed puts your sessions, the chat and Reviews in three set columns.")
         expectEqual(p.model.links.layoutMode(), .panels)
         let links = LinkValues()
         p.model.links.requestLayoutMode = { links.layouts.append($0) }
@@ -380,6 +379,28 @@ struct GeneralSectionTests {
         section.choose(layoutMode: .fixed)
         expectEqual(links.layouts, [.fixed])
         expectEqual(p.store.settings, before)
+    }
+
+    // MARK: - The Overview
+
+    // Each choice saves, and what only counts for folder tabs in Panels says so elsewhere.
+    @Test func theRowsOfTheOverviewSaveAndSayWhatTheyNeed() async throws {
+        let p = try await SettingsParts()
+        let section = GeneralSection(model: p.model)
+        let style = SettingsRow.general(.overviewStyle)
+        let size = SettingsRow.general(.overviewSize)
+        #expect(p.model.unmet(style) == nil)
+        expectEqual(p.model.unmet(size), .folderTabs)
+        #expect(await section.choose(.tabs, for: .overviewStyle, \.overview.style).value)
+        #expect(await section.choose(.side, for: .overviewPosition, \.overview.position).value)
+        #expect(await section.choose(.compact, for: .overviewSize, \.overview.size).value)
+        expectEqual(
+            p.store.settings.overview,
+            OverviewLook(style: .tabs, position: .side, size: .compact))
+        #expect(p.model.unmet(size) == nil && p.model.isChanged(size))
+        p.model.links.layoutMode = { .fixed }
+        expectEqual(p.model.unmet(style), .panels)
+        expectEqual(p.model.unmet(size), .panels)
     }
 
     // MARK: - Helpers

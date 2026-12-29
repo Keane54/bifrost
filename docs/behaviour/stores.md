@@ -170,6 +170,13 @@ what the Event log shows.
   dialog history (`history`) and the raw state of the Performance panel (`performance`). The
   configs and the history follow their own rules, which `docs/behaviour/windows.md` describes. A
   version other than the whole number 1 gives the empty state, but its unknown fields are kept.
+- A layout has its frames in z-order (`frames`), the places of closed panels (`memory`) and the
+  sessions in each Overview (`inside`), by the panel ID of the Overview: the `tabs`, which of them
+  is `active`, those `beside` them, and `tilesWidth` and `tilesHeight` once somebody has dragged the
+  line. The key is left out while there's nothing in it. A session that isn't a good ID, or is in
+  two places, goes on its own, and a frame wins over an Overview. A Bifrost from before 2.3 doesn't
+  know the key: its Overview opens without the sessions, which run on, and its next save leaves the
+  key out. In a layout it saved every chat is in a frame, and that's where it stays.
 - `layoutMode` is `"fixed"` when the window shows the fixed layout, and the key is left out for
   Panels. `fixedRightFolded` is `true` when the user has folded the right column, and is left out
   otherwise. Anything else in either key reads as the default, so a bad value never stops the

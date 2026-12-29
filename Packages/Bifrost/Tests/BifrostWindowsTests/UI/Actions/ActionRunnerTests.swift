@@ -432,6 +432,26 @@ struct ActionRunnerTests {
         expectEqual(opened, shown == nil)
     }
 
+    // With an Overview on the screen a session opens in it, beside another there or in a panel of
+    // its own.
+    @Test func aSessionOpensInTheOverview() async throws {
+        let h = try await ActionsHarness(active: [Entry.running(s1), Entry.running(s2)])
+        #expect(!h.runner.context(s1).hasOverview)
+        h.layout.apply(.open(.overview(1)))
+        #expect(h.runner.context(s1).hasOverview)
+        let chats = [s1, s2].compactMap { SessionID($0).map(PanelID.chat) }
+        h.runner.run(.open, s1)
+        h.runner.run(.openBeside, s2)
+        let inside = try #require(h.layout.layout.inside[.overview(1)])
+        expectEqual(inside.tabs, [chats[0]])
+        expectEqual(inside.beside, [chats[1]])
+        #expect(h.runner.context(s2).chatOpen)
+        h.runner.run(.openPanel, s1)
+        expectEqual(h.layout.layout.frame(of: chats[0])?.panels, [chats[0]])
+        h.runner.run(.closeWindow, s2)
+        #expect(!h.layout.layout.isOpen(chats[1]))
+    }
+
     // The session went while its send failed, so only the name from before can say which it was.
     @Test func aFailedSendNamesASessionThatWent() async throws {
         let h = try await ActionsHarness(active: [Entry.running(s1), Entry.running(s2)])

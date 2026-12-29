@@ -45,7 +45,8 @@ final class OverviewCanvas {
     let commands: KeyCommands
     let filter: WindowKeyFilter
 
-    init(rows: [SessionRow]) async throws {
+    // parts gives the bodies of the other panels.
+    init(rows: [SessionRow], parts: [any PanelBodiesPart] = []) async throws {
         UITestApp.prepare()
         folder = try TemporaryFolder()
         store = await UIStateStore.open(
@@ -59,9 +60,10 @@ final class OverviewCanvas {
             filter: { keyFilter })
         let sessions = sessions
         let bodies = PanelBodiesHub(
-            parts: [panels], look: PanelLook(), rows: { sessions.rows })
+            parts: [panels] + parts, look: PanelLook(), rows: { sessions.rows })
         canvas = CanvasView(model: layout, bodies: bodies, settings: CanvasSettings())
         canvas.overviews = panels.model
+        canvas.cardLayer = panels.card
         window = SnapshotBifrostWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled],
             backing: .buffered, defer: false)
@@ -110,9 +112,9 @@ final class OverviewCanvas {
         }
     }
 
-    // The rows view of the Overview with the number.
-    func rows(_ number: Int) -> OverviewRowsView? {
-        (panels.body(for: .overview(number)) as? OverviewPanel)?.rows
+    // The tiles of the Overview with the number.
+    func list(_ number: Int) -> OverviewListView? {
+        (panels.body(for: .overview(number)) as? OverviewPanel)?.list
     }
 
     func frameView(_ id: FrameID) -> FrameView? { canvas.frameView(id) }

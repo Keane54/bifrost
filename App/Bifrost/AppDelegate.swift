@@ -384,7 +384,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     /// An item of the Bifrost actions of the menu.
     func runMenuItem(_ sender: NSMenuItem) {
-        guard let action = MainMenu.action(of: sender) else { return }
+        let event = NSApplication.shared.currentEvent
+        guard let action = MainMenu.action(of: sender, event: event) else { return }
         runMenuAction(action)
     }
 

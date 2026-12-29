@@ -4,6 +4,7 @@
 // parts of the code (SettingsSection) are only where a row is drawn and saved.
 import BifrostDailyUpdate
 import BifrostLayout
+import BifrostLook
 
 // A page of Settings. The raw value is its ID, which the remembered page and the links use.
 package enum SettingsPage: String, Sendable, CaseIterable {
@@ -173,6 +174,8 @@ package enum SettingsTable {
         case .appearance:
             [
                 SettingsGroup("Layout", general(.layoutMode, .displayMode, .snap)),
+                SettingsGroup(
+                    "Overview", general(.overviewStyle, .overviewPosition, .overviewSize)),
                 SettingsGroup("Text", general(.scale, .font)),
                 SettingsGroup("Background", general(.transparency, .animatedBackground)),
             ]
@@ -272,7 +275,7 @@ package enum SettingsTable {
 
 // Something else that has to be set before a row does anything.
 package enum SettingsNeed: Sendable, CaseIterable {
-    case watchGitHub, resolveConflicts, ticketSource, panels
+    case watchGitHub, resolveConflicts, ticketSource, panels, folderTabs
 
     // The row that gives it, which the link opens.
     package var row: SettingsRow {
@@ -281,6 +284,7 @@ package enum SettingsNeed: Sendable, CaseIterable {
         case .resolveConflicts: .reviews(.resolveConflicts)
         case .ticketSource: .dailyUpdate(.source)
         case .panels: .general(.layoutMode)
+        case .folderTabs: .general(.overviewStyle)
         }
     }
 
@@ -289,6 +293,7 @@ package enum SettingsNeed: Sendable, CaseIterable {
         case .watchGitHub, .resolveConflicts: "Needs \(row.name)"
         case .ticketSource: "Needs a ticket source"
         case .panels: "Only used in the Panels layout"
+        case .folderTabs: "Only used for folder tabs"
         }
     }
 
@@ -298,6 +303,7 @@ package enum SettingsNeed: Sendable, CaseIterable {
         case .resolveConflicts: settings.reviewsResolveConflicts
         case .ticketSource: settings.dailyUpdate?.source.server != nil
         case .panels: layout == .panels
+        case .folderTabs: settings.overview.style == .tabs
         }
     }
 }
@@ -322,7 +328,8 @@ extension SettingsRow {
             [.ticketSource]
         case .connections(.ticketPreparation), .connections(.ticketChanges):
             [.watchGitHub, .ticketSource]
-        case .general(.snap): [.panels]
+        case .general(.snap), .general(.overviewStyle): [.panels]
+        case .general(.overviewPosition), .general(.overviewSize): [.panels, .folderTabs]
         case .general, .dailyUpdate, .connections, .modules, .updates, .slash, .keys, .live,
             .skills:
             []

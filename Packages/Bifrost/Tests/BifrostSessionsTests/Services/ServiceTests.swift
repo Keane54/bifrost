@@ -453,20 +453,19 @@ struct RegistryPollTests {
         #expect(!String(describing: h.deps.saves).contains("Renamed."))
     }
 
-    @Test func theRecentActivityStaysUntilThereIsNewer() async {
+    // What happened is in the list of the session in the same turn, and it stays when the session
+    // goes on.
+    @Test func theHistoryOfASessionFollows() async {
         let h = await ready()
-        h.service.hear(.screenDark)
+        #expect(h.service.history(of: "s1").isEmpty)
         h.service.pushLive(
             .state(HookEvent(.stop, "s1", at: epoch + 1000, lastAssistantMessage: "Done.")))
-        await h.run(for: .seconds(1860), step: .seconds(60))
-        h.service.hear(.screenOn)
-        expectEqual(h.service.recent?.sessions.map(\.id), ["s1"])
-        expectEqual(h.service.recent?.sessions.first?.events.map(\.text), ["Done."])
-        // A quiet second time away doesn't take the first one's news.
-        h.service.hear(.screenDark)
-        await h.run(for: .seconds(1860), step: .seconds(60))
-        h.service.hear(.screenOn)
-        #expect(h.service.recent != nil)
+        expectEqual(h.service.history(of: "s1").map(\.text), ["Done."])
+        h.service.pushLive(.state(HookEvent(.userPromptSubmit, "s1", at: epoch + 2000)))
+        h.service.pushLive(
+            .state(HookEvent(.stop, "s1", at: epoch + 3000, lastAssistantMessage: "Again.")))
+        expectEqual(h.service.history(of: "s1").map(\.text), ["Again.", "Done."])
+        #expect(h.service.history(of: "s2").isEmpty)
     }
 
     @Test func aFailedFullPollKeepsTheLastFullList() async {

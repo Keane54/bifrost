@@ -9,7 +9,8 @@
 package enum KeyCommand: Hashable, Sendable {
     case newSession
     case selectRow(Int)
-    case selectPrev, selectNext, focusOverview, open, sendMessage, runSlash, interrupt, rename
+    case selectPrev, selectNext, focusOverview, open, openBeside, sendMessage, runSlash
+    case interrupt, rename
     case showInfo, copyId, openProject, openInTerminal, takeControl, resume, resumeAll
     case nextAlert, showAgents, dismiss
     case setPriority(Int)
@@ -91,6 +92,8 @@ package struct KeySlot: Hashable, Sendable, CustomStringConvertible {
     package static let openNextAlert = KeySlot(.nextAlert, .mod, "Mod+Shift+N")
     package static let showAgents = KeySlot(.showAgents, .key, "E")
     package static let dismiss = KeySlot(.dismiss, .key, "D")
+    // Open, but beside the sessions that are open in the Overview.
+    package static let openBeside = KeySlot(.openBeside, .key, "Alt+Enter")
     // The details of the selected session in an Overview. I alone is Show Info.
     package static let toggleDetails = KeySlot(.toggleDetails, .key, "Shift+I")
     // Hold the key in a chat window to speak (docs/behaviour/keys.md, "The dictation hold key").
@@ -100,7 +103,7 @@ package struct KeySlot: Hashable, Sendable, CustomStringConvertible {
     // The slots that came later than the rest. Whoever gave the default key of one to something
     // else before it existed keeps it there, and the slot is Off until they pick a key for it.
     static let late = [
-        openReviewWindow, nextAlert, openNextAlert, showAgents, dismiss, toggleDetails,
+        openReviewWindow, nextAlert, openNextAlert, showAgents, dismiss, toggleDetails, openBeside,
     ]
 
     // The slots of the three tables, in the order of the tables, then the dictation slot.
@@ -149,6 +152,7 @@ package struct KeySlot: Hashable, Sendable, CustomStringConvertible {
                 KeySlot(.selectNext, .key, "ArrowDown"),
                 KeySlot(.open, .key, "O"),
                 KeySlot(.open, .key2, "Enter"),
+                openBeside,
                 KeySlot(.sendMessage, .key, "M"),
                 KeySlot(.runSlash, .key, "/"),
                 KeySlot(.interrupt, .key, "X"),
@@ -196,6 +200,7 @@ extension KeyCommand {
         case .selectNext: "select-next"
         case .focusOverview: "focus-overview"
         case .open: "open"
+        case .openBeside: "open-beside"
         case .sendMessage: "send-message"
         case .runSlash: "run-slash"
         case .interrupt: "interrupt"

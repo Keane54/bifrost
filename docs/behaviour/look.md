@@ -69,12 +69,11 @@ colour never says something alone, there's always a word or a sign with it.
 
 ### The headings of a list
 
-The groups in the list of the PR Workspace and in the Overview have the same heading
-(`GroupHeading`, with `HeadingTint` behind it): the name, how many there are and a chevron that says
-whether it's folded. It's 36 high in the PR Workspace, and 28 in the Overview, where a row is only
-26. The colour of the group is an edge at the left and a fade over the rest, which
-is stronger for what's waiting for you. The heading of the group you're in stays at the top of the
-list, so it's filled, and between two groups there's one dark line.
+The groups in the list of the PR Workspace have a heading (`GroupHeading`, with `HeadingTint` behind
+it) with the name, how many there are and a chevron that says whether it's folded. The colour of the
+group is an edge at the left and a fade over the rest, which is stronger for what's waiting for you.
+The heading of the group you're in stays at the top of the list, so it's filled, and between two
+groups there's one dark line.
 
 ### Buttons
 
@@ -82,6 +81,18 @@ A button (`LookButton`, or `LookButtonStyle` in SwiftUI) is square and 26 high, 
 an edge and the fill of `raised`, which is a little lighter under the pointer (`raisedMore`). The
 one to press has an edge and a tint in the accent, and there's at most one in a view. In a
 panel a `LookButton` gets the panel's metrics, so it follows the Interface scale.
+
+## Movement
+
+When a list or the tiles of the Overview change, you see where everything goes (`Movement`). What
+stays slides to its new place, and what goes fades out where it was, in 0.13 s. What's new fades in
+once the others have made room for it. A row takes 0.26 s to get to its new place and a tile, which
+is larger, 0.34 s. They're fast at first and slow at the end, so it's clear at once where something
+is going.
+
+Only a change of what's there moves. When you make the panel larger or change the Interface scale,
+everything is in its new place straight away, and with reduced motion in macOS it always is. What
+you open with a click, such as a menu or the card of a session, is just there.
 
 ## The animated background
 

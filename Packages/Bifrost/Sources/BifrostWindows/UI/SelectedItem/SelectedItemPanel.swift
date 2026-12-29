@@ -53,44 +53,44 @@ package final class SelectedItemPanels: PanelBodiesPart {
         model.overviews.detailsInView.flatMap { details[$0]?.body } ?? panel
     }
 
-    // The key of the activity: show the tab and go into its list, or go back to the last response.
-    // The details show it when they're open, and otherwise the panel comes to the front.
+    // The key of the activity: go into the list, or from there back to the rows. The details take
+    // it when they're open, and otherwise the panel comes to the front. It does nothing when the
+    // session has nothing in its list.
     package func toggleActivity(_ sessionId: String) {
-        guard let shows = model.toggleActivity(sessionId) else { return }
+        if let shown, shown.list.state.hasKeys { return shown.leaveList() }
+        let row = model.overviews.sessions.rows.first { $0.sessionId == sessionId }
+        guard let row, !model.activity(row).isEmpty else { return }
         model.selection.selectedId = sessionId
-        guard shows else {
-            shown?.leaveAgents()
-            return
-        }
         if model.overviews.detailsInView == nil {
             model.overviews.layout.apply(.open(.selectedItem))
         }
-        shown?.focusAgents()
+        // What it shows goes into the list, and the keyboard starts at the top of that.
+        model.overviews.closeCard()
+        shown?.focusList()
     }
 }
 
 // The body: the host of the view, and what the view holds that has to stay while its content
-// changes: the send box with its focus, the keyboard of the list and what somebody's reading.
+// changes: the send box with its focus, the keyboard of the list and the lines somebody's at.
 @MainActor
 package final class SelectedItemPanel: NSView {
     package let host: SelectedItemHost
     package let sendBox: SendBoxView
-    let agents: AgentsFocusView
-    let reader = ResponseReader()
+    let list: ListFocusView
+    let reader = ListReader()
     private let leave: (() -> Void)?
 
     package init(model: SelectedItemModel, leave: (() -> Void)? = nil) {
         let selection = model.selection
         self.leave = leave
         sendBox = SendBoxView(model: model.sendBox) { selection.selectedRow?.sessionId }
-        agents = AgentsFocusView(model: model)
+        list = ListFocusView(model: model, reader: reader)
         host = SelectedItemHost(
             rootView: SelectedItemView(
-                model: model, sendBox: sendBox, agents: agents, reader: reader))
+                model: model, sendBox: sendBox, focus: list, reader: reader))
         host.sizingOptions = []
         super.init(frame: .zero)
-        agents.leave = { [weak self] in self?.leaveAgents() }
-        reader.hasSelection = { [weak self] in self?.hasSelection ?? false }
+        list.leave = { [weak self] in self?.leaveList() }
         host.autoresizingMask = [.width, .height]
         addSubview(host)
     }
@@ -111,14 +111,6 @@ package final class SelectedItemPanel: NSView {
         sequence(first: view) { $0?.superview }.lazy.compactMap { $0 as? SelectedItemPanel }.first
     }
 
-    // Something in the response is selected, as only that text view here isn't for typing.
-    private var hasSelection: Bool {
-        guard let text = window?.firstResponder as? NSTextView, !text.isEditable else {
-            return false
-        }
-        return text.isDescendant(of: self) && text.selectedRange().length > 0
-    }
-
     // Focus the send box for the session. The selection changed just before the call, and the
     // view shows the box only for a selected row, so the host first lays out the view of now: then
     // the box is in the window.
@@ -127,20 +119,19 @@ package final class SelectedItemPanel: NSView {
         sendBox.takeFocus(for: id, slash: slash)
     }
 
-    // The tab has just opened, so the host lays it out first here too.
-    func focusAgents() {
+    // The panel can have just opened, so the host lays the view out first here too.
+    func focusList() {
         host.layoutSubtreeIfNeeded()
-        guard agents.window != nil else { return }
-        window?.makeFirstResponder(agents)
+        guard list.window != nil else { return }
+        window?.makeFirstResponder(list)
     }
 
     // Back to the rows, or to the window when there are none beside it.
-    func leaveAgents() {
+    func leaveList() {
         if let leave { leave() } else { _ = window?.makeFirstResponder(nil) }
     }
 }
 
 // The host of the SwiftUI part. It never takes the first responder, and it is not in the Tab loop
-// of the window. The send box, the list of agents and the text of a response take the focus
-// themselves.
+// of the window. The send box and the list take the focus themselves.
 package typealias SelectedItemHost = PassiveHostingView<SelectedItemView>

@@ -310,7 +310,9 @@ struct TitleBadgeTests {
         let bar = view.titleBar
         let badge = try #require(bar.badgeViews.first)
         let title = try #require(bar.titleLabel)
-        let expected: [NSView] = [title, badge, bar.lockView] + bar.buttons
+        let expected: [NSView] = [
+            title, badge, bar.lockView, bar.menuButton, bar.minimiseButton, bar.closeButton,
+        ]
         expectEqual(bar.accessibilityParts, expected)
         #expect(badge.isAccessibilityElement())
         expectEqual(badge.accessibilityRole(), .staticText)

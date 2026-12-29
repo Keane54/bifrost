@@ -196,7 +196,7 @@ struct TitleActionTests {
         var parts: [NSView] = [try #require(bar.titleLabel)]
         parts += bar.badgeViews as [NSView]
         parts += [action, bar.lockView]
-        parts += bar.buttons as [NSView]
+        parts += [bar.menuButton, bar.minimiseButton, bar.closeButton]
         expectEqual(bar.accessibilityParts, parts)
         expectEqual(action.accessibilityRole(), .button)
         expectEqual(action.accessibilityLabel(), "Refresh")
@@ -358,7 +358,7 @@ struct TitleActionTests {
         var parts: [NSView] = [try #require(bar.titleLabel)]
         parts += bar.badgeViews as [NSView]
         parts += [bar.lockView]
-        parts += bar.buttons as [NSView]
+        parts += [bar.menuButton, bar.minimiseButton, bar.closeButton]
         expectEqual(bar.accessibilityParts, parts)
 
         f.model.apply(.lock(id, false))
@@ -458,7 +458,7 @@ struct TitleActionTests {
         var parts: [NSView] = [try #require(bar.titleLabel)]
         parts += bar.badgeViews as [NSView]
         parts += [update, refresh, bar.lockView]
-        parts += bar.buttons as [NSView]
+        parts += [bar.menuButton, bar.minimiseButton, bar.closeButton]
         expectEqual(bar.accessibilityParts, parts)
         let centre = f.canvas.convert(
             NSPoint(x: update.bounds.midX, y: update.bounds.midY), from: update)

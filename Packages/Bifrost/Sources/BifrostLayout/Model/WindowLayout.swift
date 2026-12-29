@@ -55,15 +55,20 @@ package struct SavedFrame: Sendable, Equatable {
     }
 }
 
-// A saved layout: the frames in z-order and the memory.
+// A saved layout: the frames in z-order, the memory, and the sessions inside each Overview.
 public struct LayoutSnapshot: Sendable, Equatable {
     package var frames: [SavedFrame]
     package var memory: [PanelID: LayoutRect]
+    package var inside: [PanelID: OverviewSessions]
 
     // A file with more places of sessions than the layout keeps gives only that many. It doesn't
     // say which are the newest.
-    package init(frames: [SavedFrame], memory: [PanelID: LayoutRect]) {
+    package init(
+        frames: [SavedFrame], memory: [PanelID: LayoutRect],
+        inside: [PanelID: OverviewSessions] = [:]
+    ) {
         self.frames = frames
+        self.inside = inside
         let extra = memory.keys.filter(\.isOfSession).count - WindowLayout.maxSessionPlaces
         guard extra > 0 else {
             self.memory = memory
@@ -88,6 +93,17 @@ public enum WindowAction: Sendable, Equatable {
     case show(PanelID)
     // A click on the background of the canvas: no frame has the focus now.
     case dropFocus
+    // Make a chat a tab of an Overview, put it beside the tabs there, or give it a panel of its
+    // own, wherever it is now. Without an Overview it goes to the one used last, and without a
+    // rect to where its panel was before.
+    case tab(PanelID, in: PanelID? = nil), beside(PanelID, in: PanelID? = nil)
+    case ownPanel(PanelID, at: LayoutRect? = nil)
+    // A click on the list of an Overview: the keyboard leaves the session that had it in there.
+    case focusList(PanelID)
+    // How large the tiles of an Overview are next to its sessions.
+    case sizeTiles(PanelID, TilesSize)
+    // What the Overviews list all sessions with (Settings, Appearance).
+    case list(OverviewList)
 }
 
 public struct WindowLayout: Sendable, Equatable {
@@ -100,11 +116,16 @@ public struct WindowLayout: Sendable, Equatable {
 
     // In z-order: the last frame is on top.
     public private(set) var frames: [LayoutFrame] = []
+    // The sessions inside each Overview, also of one that's closed, as they come back with it. A
+    // chat is in one place at a time: a frame, or one Overview.
+    package private(set) var inside: [PanelID: OverviewSessions] = [:]
     // The rect of each panel when it left a frame. A panel that opens again gets this rect.
     package private(set) var memory: [PanelID: LayoutRect] = [:]
     // The chats and Show Info panels in the memory, the newest last.
     private var sessionPlaces: [PanelID] = []
     package private(set) var bounds: LayoutSize
+    // It isn't saved here, as it's a setting.
+    package private(set) var list = OverviewList.tiles
     package private(set) var nextFrame = 1
     // False after a click on the background of the canvas (dropFocus): the frames keep their
     // z-order, but no frame has the focus. An action that brings a frame to the front (focus,
@@ -140,7 +161,19 @@ public struct WindowLayout: Sendable, Equatable {
         case .load(let snapshot): load(snapshot)
         case .show(let panel): show(panel)
         case .dropFocus: dropFocus()
+        case .tab(let chat, let overview): putInside(chat, overview) { $0.addTab(chat) }
+        case .beside(let chat, let overview): putBeside(chat, overview)
+        case .ownPanel(let chat, let rect): openOwnPanel(chat, at: rect)
+        case .focusList(let overview): change(overview) { $0.dropFocus() }
+        case .sizeTiles(let overview, let size): change(overview) { $0.tiles = size }
+        case .list(let list): set(list)
         }
+    }
+
+    private mutating func set(_ new: OverviewList) -> Bool {
+        guard new != list else { return false }
+        list = new
+        return true
     }
 
     // The top frame that shows (not minimised). While a panel that came by itself lies over the
@@ -159,6 +192,59 @@ public struct WindowLayout: Sendable, Equatable {
         frames.first { $0.panels.contains(panel) }
     }
 
+    // The panel with the focus: the active one of the frame that has it, or the session in it that
+    // the keyboard is in when that's an Overview.
+    package var focusedPanel: PanelID? {
+        focusedFrame.map { inside[$0.active]?.focus ?? $0.active }
+    }
+
+    // The Overview that has the chat, open or closed.
+    package func overview(with chat: PanelID) -> PanelID? {
+        inside.first { $0.value.contains(chat) }?.key
+    }
+
+    // True when the panel has a frame, or is in an Overview that has one.
+    package func isOpen(_ panel: PanelID) -> Bool {
+        frame(of: panel) != nil || overview(with: panel).flatMap(frame(of:)) != nil
+    }
+
+    // The chat that an action only goes to, as it's on the screen already in a panel of its own or
+    // beside the tabs. A tab comes to the front, which is enough to see where it is.
+    func place(from action: WindowAction) -> PanelID? {
+        switch action {
+        case .open(let chat) where chat.kind == .chat:
+            isOpen(chat) && (frame(of: chat) != nil || isBeside(chat)) ? chat : nil
+        case .beside(let chat, _): isOpen(chat) && isBeside(chat) ? chat : nil
+        case .ownPanel(let chat, _): frame(of: chat) != nil ? chat : nil
+        default: nil
+        }
+    }
+
+    private func isBeside(_ chat: PanelID) -> Bool {
+        inside.values.contains { $0.beside.contains(chat) }
+    }
+
+    // The Overview where a chat opens that has no panel of its own: the one it's in, or the one
+    // used last. nil while no Overview is on the screen.
+    package func overview(toOpen chat: PanelID) -> PanelID? {
+        if let overview = overview(with: chat), frame(of: overview) != nil { return overview }
+        return lastOverview
+    }
+
+    // The Overview used last that's on the screen, maybe behind another tab of its frame.
+    package var lastOverview: PanelID? {
+        for frame in frames.reversed() where !frame.minimised {
+            if frame.active.kind == .overview { return frame.active }
+            if let tab = frame.panels.first(where: { $0.kind == .overview }) { return tab }
+        }
+        return nil
+    }
+
+    // Each open panel once: those of the frames, and after an Overview the sessions in it.
+    package var openPanels: [PanelID] {
+        frames.flatMap(\.panels).flatMap { [$0] + (inside[$0]?.all ?? []) }
+    }
+
     // The frames as the screen shows them, with each rect inside the current bounds.
     package var shownFrames: [LayoutFrame] {
         frames.map { frame in
@@ -168,15 +254,35 @@ public struct WindowLayout: Sendable, Equatable {
         }
     }
 
+    // How the frame is shared out when an Overview is its active panel, else nil.
+    package func room(of frame: LayoutFrame) -> OverviewRoom? {
+        guard frame.active.kind == .overview else { return nil }
+        return OverviewRoom(
+            LayoutSize(w: frame.rect.w, h: frame.rect.h), list: list,
+            sessions: inside[frame.active] ?? OverviewSessions(), isStack: frame.panels.count > 1)
+    }
+
+    // The part of the frame that moves it, on the canvas.
+    package func titleBar(of frame: LayoutFrame) -> LayoutRect {
+        // With only the tiles in it an Overview has the title bar of any other panel.
+        guard let room = room(of: frame), room.tabs != nil || !room.hasTitleBar else {
+            return Geometry.titleBar(frame.rect)
+        }
+        return room.titleBar.moved(by: frame.rect)
+    }
+
     // The layout to save: the frames with no IDs, and the memory. The rects are the rects that
     // the user set, not the shown rects.
     package var snapshot: LayoutSnapshot {
-        LayoutSnapshot(
+        // Which session has the keyboard isn't saved, so a click in one is no change to save.
+        var inside = inside
+        for overview in inside.keys { inside[overview]?.dropFocus() }
+        return LayoutSnapshot(
             frames: frames.map {
                 SavedFrame(
                     panels: $0.panels, active: $0.active, rect: $0.rect, minimised: $0.minimised,
                     locked: $0.locked)
-            }, memory: memory)
+            }, memory: memory, inside: inside)
     }
 
     private func index(of id: FrameID) -> Int? { frames.firstIndex { $0.id == id } }
@@ -214,7 +320,23 @@ public struct WindowLayout: Sendable, Equatable {
         return true
     }
 
+    // A chat goes to where it is, or it becomes a tab of the Overview. Any other panel, and a chat
+    // with no Overview on the screen, has a frame.
     private mutating func open(_ panel: PanelID) -> Bool {
+        guard panel.kind == .chat, index(holding: panel) == nil,
+            let overview = overview(toOpen: panel)
+        else {
+            let left = leaveInside(panel)
+            return openFrame(panel) || left
+        }
+        if inside[overview]?.contains(panel) == true {
+            let raised = openFrame(overview)
+            return change(overview) { $0.go(to: panel) } || raised
+        }
+        return putInside(panel, overview) { $0.addTab(panel) }
+    }
+
+    private mutating func openFrame(_ panel: PanelID) -> Bool {
         let gained = takeFocus()
         if let i = index(holding: panel) {
             var frame = frames[i]
@@ -244,19 +366,28 @@ public struct WindowLayout: Sendable, Equatable {
     // behind the active tab. With no focus in the frames, none of them gets it.
     private mutating func show(_ panel: PanelID) -> Bool {
         let before = self
+        // With an Overview on the screen it's a tab there, behind the one in front.
+        if panel.kind == .chat, index(holding: panel) == nil,
+            let overview = overview(toOpen: panel)
+        {
+            if inside[overview]?.contains(panel) == true { return false }
+            _ = leaveInside(panel)
+            return change(overview) { $0.addTab(panel, behind: true) }
+        }
+        _ = leaveInside(panel)
         guard let holder = focusedFrame else {
-            _ = open(panel)
+            _ = openFrame(panel)
             hasFocus = false
             return self != before
         }
         if holder.panels.contains(panel) { return false }
         if panel.kind == .chat {
             guard index(holding: panel) == nil else { return false }
-            _ = open(panel)
+            _ = openFrame(panel)
             let frame = frames.removeLast()
             frames.insert(frame, at: index(of: holder.id) ?? frames.count)
         } else {
-            _ = open(panel)
+            _ = openFrame(panel)
         }
         keeper = holder.id
         return self != before
@@ -279,11 +410,12 @@ public struct WindowLayout: Sendable, Equatable {
 
     private mutating func closeActive() -> Bool {
         guard let top = topFrame else { return false }
-        return close(top.active)
+        return close(inside[top.active]?.focus ?? top.active)
     }
 
+    // An Overview keeps its sessions, so they're back when it opens again.
     private mutating func close(_ panel: PanelID) -> Bool {
-        guard let i = index(holding: panel) else { return false }
+        guard let i = index(holding: panel) else { return leaveInside(panel) }
         let frame = frames[i]
         remember(panel, at: frame.rect)
         if let rest = frame.without(panel) { frames[i] = rest } else { frames.remove(at: i) }
@@ -293,8 +425,15 @@ public struct WindowLayout: Sendable, Equatable {
     // Puts the other panel in the place of the panel. The frame keeps its ID, rect and z-order.
     // When the other panel has a frame already, only the panel closes.
     private mutating func replace(_ panel: PanelID, with other: PanelID) -> Bool {
-        guard panel != other, let i = index(holding: panel) else { return false }
-        if index(holding: other) != nil { return close(panel) }
+        guard panel != other else { return false }
+        if let overview = overview(with: panel) {
+            if isOpen(other) || other.kind != .chat { return close(panel) }
+            _ = leaveInside(other)
+            return change(overview) { $0.replace(panel, with: other) }
+        }
+        guard let i = index(holding: panel) else { return false }
+        if isOpen(other) { return close(panel) }
+        _ = leaveInside(other)
         var frame = frames[i]
         frame.panels = frame.panels.map { $0 == panel ? other : $0 }
         if frame.active == panel { frame.active = other }
@@ -361,10 +500,70 @@ public struct WindowLayout: Sendable, Equatable {
         return true
     }
 
+    // Bring a tab to the front, of a frame or in an Overview. There it has the keyboard then.
     private mutating func activate(_ panel: PanelID) -> Bool {
+        if let overview = overview(with: panel) { return change(overview) { $0.go(to: panel) } }
         guard let i = index(holding: panel), frames[i].active != panel else { return false }
         frames[i].active = panel
         return true
+    }
+
+    // MARK: - The sessions inside an Overview
+
+    // Change the sessions of one Overview. True when that changed something.
+    private mutating func change(
+        _ overview: PanelID, _ step: (inout OverviewSessions) -> Void
+    ) -> Bool {
+        guard overview.kind == .overview else { return false }
+        let old = inside[overview] ?? OverviewSessions()
+        var new = old
+        step(&new)
+        guard new != old else { return false }
+        inside[overview] = new
+        return true
+    }
+
+    private mutating func leaveInside(_ panel: PanelID) -> Bool {
+        guard let overview = overview(with: panel) else { return false }
+        return change(overview) { $0.remove(panel) }
+    }
+
+    // Take the chat out of where it is, and give it its place in the Overview, which comes to the
+    // front. Its own panel closes, and opens there again if it gets one again. With no Overview on
+    // the screen it opens as it does then.
+    private mutating func putInside(
+        _ chat: PanelID, _ wanted: PanelID?, _ place: (inout OverviewSessions) -> Void
+    ) -> Bool {
+        guard chat.kind == .chat else { return false }
+        guard let overview = wanted ?? overview(toOpen: chat), overview.kind == .overview else {
+            return open(chat)
+        }
+        let before = self
+        if index(holding: chat) != nil { _ = close(chat) }
+        if self.overview(with: chat) != overview { _ = leaveInside(chat) }
+        _ = openFrame(overview)
+        _ = change(overview, place)
+        return self != before
+    }
+
+    // One that's beside the tabs already keeps its place there.
+    private mutating func putBeside(_ chat: PanelID, _ overview: PanelID?) -> Bool {
+        if let holder = self.overview(with: chat), overview == nil || overview == holder,
+            inside[holder]?.beside.contains(chat) == true
+        {
+            return open(chat)
+        }
+        return putInside(chat, overview) { $0.addBeside(chat) }
+    }
+
+    // One that has a panel already comes to the front, and moves there when there's a rect.
+    private mutating func openOwnPanel(_ chat: PanelID, at rect: LayoutRect?) -> Bool {
+        guard chat.kind == .chat else { return false }
+        let before = self
+        _ = leaveInside(chat)
+        if index(holding: chat) == nil, let rect, rect.isFinite { remember(chat, at: rect) }
+        _ = openFrame(chat)
+        return self != before
     }
 
     private mutating func minimise(_ id: FrameID) -> Bool {
@@ -431,6 +630,15 @@ public struct WindowLayout: Sendable, Equatable {
             number += 1
         }
         frames = loaded
+        // A chat that has a frame isn't in an Overview too, and none is in two of them.
+        inside = [:]
+        for (overview, sessions) in snapshot.inside.sorted(by: { $0.key < $1.key }) {
+            guard overview.kind == .overview else { continue }
+            var good = sessions
+            for chat in good.all where !seen.insert(chat).inserted { good.remove(chat) }
+            good.dropFocus()
+            if good != OverviewSessions() { inside[overview] = good }
+        }
         memory = snapshot.memory
         sessionPlaces = memory.keys.filter(\.isOfSession).sorted()
         nextFrame = number

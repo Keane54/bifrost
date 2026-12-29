@@ -1,6 +1,5 @@
-// What the two lists of sessions share, the Overview and the Watchlist: the table that sends each
-// pointer event of its rows to its owner, and the click rule of a row with the hold keys (D8). The
-// Watchlist's reload, icons and selection are here too.
+// The table of the Watchlist, which sends each pointer event of its rows to its owner, and the
+// click rule of a session with the hold keys (D8), which the tiles of an Overview have too.
 import AppKit
 import BifrostLook
 import BifrostSessions
@@ -97,14 +96,18 @@ extension OverviewModel {
     // unless its press claimed a hold key; then the hold command runs on the row and the
     // selection stays (D8). The second click of a double-click also selects the row and opens it,
     // except during a hold, or when the rows moved between the clicks and it's on another row. A
-    // row that left the session list gets no click.
-    package func rowClicked(_ id: String, clicks: Int, filter: WindowKeyFilter?) {
-        guard sessions.rows.contains(where: { $0.sessionId == id }) else { return }
+    // row that left the session list gets no click. The result is false when a hold command took
+    // the click.
+    @discardableResult
+    package func rowClicked(_ id: String, clicks: Int, filter: WindowKeyFilter?) -> Bool {
+        guard sessions.rows.contains(where: { $0.sessionId == id }) else { return false }
         let isSameRow = clickedRow == id
-        if filter?.rowClick(id) != true { select(.row(id)) }
+        let isHeld = filter?.rowClick(id) == true
+        if !isHeld { select(.row(id)) }
         if clicks == 1 { clickedRow = id }
-        guard clicks == 2, isSameRow, filter?.isHolding != true else { return }
+        guard clicks == 2, isSameRow, filter?.isHolding != true else { return !isHeld }
         select(.row(id))
         open(.row(id))
+        return true
     }
 }

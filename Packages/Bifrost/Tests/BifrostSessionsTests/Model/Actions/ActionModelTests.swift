@@ -52,6 +52,8 @@ struct ActionLabelTests {
     static let titles: [ActionID: String] = [
         .newSession: "New session",
         .open: "Open",
+        .openBeside: "Open beside",
+        .openPanel: "Open in own panel",
         .sendMessage: "Send message",
         .runSlash: "Run slash command",
         .compact: "Compact",
@@ -131,6 +133,8 @@ struct ActionStateTests {
     static let byClass: [ActionID: (owned: String?, external: String?, parked: String?)] = [
         .newSession: (nil, nil, nil),
         .open: (nil, ActionReasons.external, ActionReasons.parked),
+        .openBeside: (nil, ActionReasons.external, ActionReasons.parked),
+        .openPanel: (nil, ActionReasons.external, ActionReasons.parked),
         .sendMessage: (nil, ActionReasons.external, ActionReasons.parked),
         .runSlash: (nil, ActionReasons.external, ActionReasons.parked),
         .compact: (nil, ActionReasons.external, ActionReasons.parked),

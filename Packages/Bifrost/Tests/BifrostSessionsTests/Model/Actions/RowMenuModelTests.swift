@@ -11,10 +11,11 @@ private let external = SessionRow.test(sessionId: "e", shortId: nil, kind: .exte
 private let parked = SessionRow.test(sessionId: "p", state: .parked)
 
 private func context(
-    chatOpen: Bool = true, slashFavourites: [String] = [], slashRecent: [String] = []
+    chatOpen: Bool = true, hasOverview: Bool = false, slashFavourites: [String] = [],
+    slashRecent: [String] = []
 ) -> ActionContext {
     ActionContext(
-        chatOpen: chatOpen, folderShared: false,
+        chatOpen: chatOpen, hasOverview: hasOverview, folderShared: false,
         apps: [ProjectApp(id: .finder, label: "Finder"), ProjectApp(id: .warp, label: "Warp")],
         running: false, slashFavourites: slashFavourites, slashRecent: slashRecent)
 }
@@ -101,6 +102,24 @@ struct RowMenuModelTests {
         let open = RowMenuModel.entries(owned, context(chatOpen: true))
         #expect(entry(.open, in: open) == nil)
         #expect(entry(.closeWindow, in: open) != nil)
+    }
+
+    // One that's open already can still go beside the others or to a panel of its own.
+    @Test(arguments: [true, false])
+    func withAnOverviewThereAreThreeWaysToOpenIt(chatOpen: Bool) {
+        let menu = RowMenuModel.entries(owned, context(chatOpen: chatOpen, hasOverview: true))
+        expectEqual(Array(actions(menu).prefix(4)), [.open, .openBeside, .openPanel, nil])
+        expectEqual(entry(.closeWindow, in: menu) != nil, chatOpen)
+        // One that runs somewhere else has no window here.
+        for row in [external, parked] {
+            guard case .item(_, _, let state)? = entry(
+                .openBeside, in: RowMenuModel.entries(row, context(hasOverview: true)))
+            else {
+                Issue.record("There's no Open beside.")
+                continue
+            }
+            #expect(!state.enabled)
+        }
     }
 
     @Test func takeControlIsOnlyForAnExternalRowAndResumeOnlyForAParkedRow() {

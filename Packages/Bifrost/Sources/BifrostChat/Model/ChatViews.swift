@@ -25,29 +25,25 @@ package struct ChatView: Sendable, Equatable {
 }
 
 package enum ChatViews {
-    // The session IDs of all chat panels, also in back tabs and in minimised frames. Each ID is
-    // in the list one time, in the order of the frames and of their tabs.
-    package static func openChatIds(_ frames: [LayoutFrame]) -> [SessionID] {
-        var ids: [SessionID] = []
-        for frame in frames {
-            for panel in frame.panels {
-                if case .chat(let id) = panel, !ids.contains(id) { ids.append(id) }
-            }
-        }
-        return ids
+    // The session IDs of all open chats, also behind a tab and in minimised frames, in the order of
+    // the frames and of their tabs. The ones inside an Overview come with it.
+    package static func openChatIds(_ layout: WindowLayout) -> [SessionID] {
+        layout.openPanels.compactMap { if case .chat(let id) = $0 { id } else { nil } }
     }
 
-    // The view of each chat panel of the layout, by session ID.
+    // The view of each open chat of the layout, by session ID.
     package static func views(_ layout: WindowLayout) -> [String: ChatView] {
-        let focused = layout.focusedFrame?.id
+        let focused = layout.focusedPanel
+        var shown: Set<PanelID> = []
+        for frame in layout.frames where !frame.minimised {
+            shown.insert(frame.active)
+            shown.formUnion(layout.inside[frame.active]?.shown ?? [])
+        }
         var views: [String: ChatView] = [:]
-        for frame in layout.frames {
-            for panel in frame.panels {
-                guard case .chat(let session) = panel else { continue }
-                let visible = !frame.minimised && frame.active == panel
-                views[session.text] = ChatView(
-                    visible: visible, focused: visible && frame.id == focused)
-            }
+        for panel in layout.openPanels {
+            guard case .chat(let session) = panel else { continue }
+            views[session.text] = ChatView(
+                visible: shown.contains(panel), focused: panel == focused)
         }
         return views
     }

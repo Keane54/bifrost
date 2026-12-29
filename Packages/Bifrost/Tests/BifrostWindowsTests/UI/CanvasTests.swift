@@ -852,7 +852,7 @@ struct CanvasTests {
 
     // MARK: - The Overviews
 
-    // Each Overview panel of the canvas shows the Overview, with its own rows view. A
+    // Each Overview panel of the canvas shows the Overview, with its own tiles. A
     // double-click on a row runs the open action: the chat of an owned row opens on top, and an
     // external row opens nothing.
     @Test func aDoubleClickOnAnOverviewRowOpensItsChat() async throws {
@@ -866,19 +866,19 @@ struct CanvasTests {
         let one = c.open("overview:1")
         c.open("overview:2")
         #expect(c.frameView(one)?.shownBody is OverviewPanel)
-        let rows = try #require(c.rows(2))
-        #expect(rows !== c.rows(1))
-        // Alpha is the first row under the heading Idle, and beta the second.
-        await waitUntil { rows.table.numberOfRows == 3 }
-        rows.layoutSubtreeIfNeeded()
+        let tiles = try #require(c.list(2))
+        #expect(tiles !== c.list(1))
+        await waitUntil { tiles.frame("beta") != nil }
         let layout = c.layout.layout
-        rows.table.doubleClick(at: rowPoint(rows.table, row: 2))
+        tiles.doubleClick("beta")
         expectEqual(c.selection.selectedId, external)
         expectEqual(c.layout.layout, layout)
-        rows.table.doubleClick(at: rowPoint(rows.table, row: 1))
+        tiles.doubleClick("alpha")
         expectEqual(c.selection.selectedId, owned)
         let chat = try #require(SessionID(owned))
-        expectEqual(c.layout.layout.topFrame?.active, .chat(chat))
+        expectEqual(c.layout.layout.focusedPanel, .chat(chat))
+        // It's a tab in the Overview where it was clicked.
+        expectEqual(c.layout.layout.overview(with: .chat(chat)), .overview(2))
     }
 
     @Test
@@ -895,13 +895,6 @@ struct CanvasTests {
         #expect(PanelKind.allCases.allSatisfy { $0.icon == icons[$0] })
         expectEqual(Set(PanelKind.allCases.map(\.icon)).count, 15)
     }
-}
-
-// A point 40 units into the row, in the coordinates of the table.
-@MainActor
-private func rowPoint(_ table: NSTableView, row: Int) -> NSPoint {
-    let rect = table.rect(ofRow: row)
-    return NSPoint(x: rect.minX + 40, y: rect.midY)
 }
 
 // The two inner control points of a timing function.

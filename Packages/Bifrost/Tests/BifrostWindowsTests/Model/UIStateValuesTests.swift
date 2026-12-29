@@ -17,7 +17,7 @@ private let three = panel("overview:3")
 // The saved values of the tests of the typed views of the UI state (UIStateValuesTests and
 // UIStateValuesStoreTests).
 
-// A saved config with a folded group and a field that this app does not know.
+// A saved config with fields that this app does not know.
 func savedOverviewConfig(_ group: SessionGroup) -> JSONValue {
     ["folded": [.string(group.rawValue)], "future": true]
 }
@@ -109,10 +109,10 @@ struct UIStateValuesTests {
             "overview:3": messyConfig,
         ])
         var s = saved
-        s.updateOverview(one) { $0.folded = [.idle] }
+        s.updateOverview(one) { $0.showsDetails = false }
         s.updateOverview(two) { $0.showsDetails = false }
         s.updateOverview(three) { _ in }
-        s.updateOverview(panel("overview:4")) { $0.folded = OverviewConfig.standard.folded }
+        s.updateOverview(panel("overview:4")) { $0.showsDetails = false }
         expectEqual(s, saved)
     }
 

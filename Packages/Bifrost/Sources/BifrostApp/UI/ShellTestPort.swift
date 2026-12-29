@@ -56,24 +56,21 @@ public final class ShellTestPort {
     // MARK: - The test port
 
     // The Overview panels of the layout for the state of the test port, in the order of the
-    // frames: for each panel, its ID and its groups from top to bottom, each with the ID and the
-    // name of its sessions.
+    // frames: for each panel, its ID and its tiles in their order, each with the ID and the name of
+    // its sessions.
     public var overviewsState: JSONValue {
         let panels = shell.layout.layout.frames.flatMap(\.panels).filter { $0.kind == .overview }
         let names = Dictionary(
             shell.services.sessions.rows.map { ($0.sessionId, $0.name) }) { first, _ in first }
         return .array(
             panels.map { panel in
-                let groups = shell.overviews.list(panel).sections.map { section -> JSONValue in
-                    let rows = section.spots.compactMap(\.session).map { id -> JSONValue in
+                let tiles = shell.overviews.tiles.tiles.map { tile -> JSONValue in
+                    let rows = tile.spots.compactMap(\.session).map { id -> JSONValue in
                         ["id": .string(id), "name": .string(names[id] ?? "")]
                     }
-                    return [
-                        "folded": .bool(section.isFolded), "group": .string(section.group.rawValue),
-                        "rows": .array(rows),
-                    ]
+                    return ["rows": .array(rows), "tile": .string(tile.kind.rawValue)]
                 }
-                return ["groups": .array(groups), "panel": .string(panel.text)]
+                return ["panel": .string(panel.text), "tiles": .array(tiles)]
             })
     }
 
@@ -284,6 +281,31 @@ public final class ShellTestPort {
             NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height),
             display: true)
         return nil
+    }
+
+    // Moves an open chat to a tab of the Overview, beside its tabs or to a panel of its own, as
+    // dropping it there does. nil once it's done, else why not.
+    public func moveChat(_ panel: PanelID, to place: TestPlace) -> String? {
+        guard shell.layout.layout.isOpen(panel) else { return "the chat isn't open" }
+        switch place {
+        case .tab: shell.layout.apply(.tab(panel))
+        case .beside: shell.layout.apply(.beside(panel))
+        case .panel: shell.layout.apply(.ownPanel(panel))
+        }
+        return nil
+    }
+
+    // The sessions in each Overview: its tabs and the ones beside them.
+    public var insideState: JSONValue {
+        let inside = shell.layout.layout.inside.sorted { $0.key.text < $1.key.text }
+        return .array(
+            inside.map { overview, sessions in
+                [
+                    "panel": .string(overview.text),
+                    "tabs": .array(sessions.tabs.map { .string($0.text) }),
+                    "beside": .array(sessions.beside.map { .string($0.text) }),
+                ]
+            })
     }
 
     // Moves and sizes the frame that holds the panel, as a drag would, for the screenshot copy.

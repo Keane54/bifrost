@@ -1,5 +1,5 @@
 // The details of an Overview (docs/behaviour/overview.md, "Details") and the agents of a session in
-// them, on a list of made-up rows. The windows are never ordered front.
+// them, on made-up rows. The windows are never ordered front.
 import AppKit
 import BifrostChatTestSupport
 import BifrostKeyboard
@@ -14,7 +14,7 @@ import Testing
 
 // An Overview and Selected Item with one runner, as the app has them.
 @MainActor
-private final class DetailsParts {
+final class DetailsParts {
     nonisolated static let now = 1_800_000_000_000
 
     let h: ActionsHarness
@@ -27,7 +27,25 @@ private final class DetailsParts {
     private let panel = PanelID.overview(1)
 
     init(_ rows: [SessionRow], size: NSSize = NSSize(width: 1100, height: 560)) async throws {
-        h = try await ActionsHarness(active: rows.map { Entry.running($0.sessionId) })
+        // A question with choices and an approval are a prompt for the session list too, and aren't
+        // answered here.
+        let entries = rows.map { row in
+            if row.state == .parked { return Entry.stopped(row.sessionId) }
+            let asks =
+                switch row.activity.request {
+                case .questions(let asked): asked.contains { !$0.choices.isEmpty }
+                case .approval, .several: true
+                case nil: false
+                }
+            var entry = Entry.running(
+                row.sessionId, status: asks ? .waiting : .idle,
+                waitingFor: asks ? "permission prompt" : nil)
+            // One in ordinary words, which is answered here.
+            if row.activity.state == .question, !asks { entry.jobState = .blocked }
+            return entry
+        }
+        h = try await ActionsHarness(
+            active: zip(rows, entries).filter { $0.0.state != .parked }.map(\.1), all: entries)
         h.list.read(from: source)
         source.apply(rows: rows, error: nil)
         let model = OverviewModel(
@@ -91,22 +109,22 @@ private func stock() -> SessionRow {
 @Suite("the details of an Overview", .serialized, .testTimeLimit, .tags(.window))
 @MainActor
 struct OverviewDetailsTests {
-    // Closed at first. The key opens them beside the rows and closes them again, and the rows get
+    // Closed at first. The key opens them beside the tiles and closes them again, and the rows get
     // their width back.
     @Test func theKeyOpensAndClosesThem() async throws {
         let p = try await DetailsParts([stock()])
         defer { p.close() }
         #expect(p.pane == nil)
         expectEqual(p.overviews.model.shownKey(.toggleDetails), "⇧I")
-        let width = p.overview.rows.frame.width
+        let width = p.overview.list.frame.width
         await p.toggle()
         let pane = try #require(p.pane)
         expectEqual(pane.frame.width, DetailsSplit.width)
-        expectEqual(p.overview.rows.frame.width, width - DetailsSplit.width)
-        expectEqual(pane.frame.height, p.overview.rows.frame.height)
+        expectEqual(p.overview.list.frame.width, width - DetailsSplit.width)
+        expectEqual(pane.frame.height, p.overview.list.frame.height)
         await p.toggle()
         #expect(p.pane == nil)
-        expectEqual(p.overview.rows.frame.width, width)
+        expectEqual(p.overview.list.frame.width, width)
     }
 
     @Test func inANarrowPanelTheyGoUnderTheRows() async throws {
@@ -114,8 +132,8 @@ struct OverviewDetailsTests {
         defer { p.close() }
         await p.toggle()
         let pane = try #require(p.pane)
-        expectEqual(pane.frame.width, p.overview.rows.frame.width)
-        let rows = p.overview.rows.convert(p.overview.rows.bounds, to: nil)
+        expectEqual(pane.frame.width, p.overview.list.frame.width)
+        let rows = p.overview.list.convert(p.overview.list.bounds, to: nil)
         let details = pane.convert(pane.bounds, to: nil)
         #expect(rows.minY >= details.maxY)
         #expect(rows.height > details.height)
@@ -131,7 +149,7 @@ struct OverviewDetailsTests {
         #expect(p.h.layout.layout.frame(of: .selectedItem) == nil)
         // Closing them never leaves the keyboard in a box that's gone.
         await p.toggle()
-        #expect(p.window.firstResponder === p.overview.rows)
+        #expect(p.window.firstResponder === p.overview.list)
         p.h.runner.run(.sendMessage, s1)
         #expect(p.h.layout.layout.frame(of: .selectedItem) != nil)
     }
@@ -170,45 +188,43 @@ struct OverviewDetailsTests {
         let model = p.overviews.model
         model.actionError = { messages.error }
         model.actionNotice = { messages.notice }
-        func line() -> String? {
-            OverviewPanelState(model: model, panel: .overview(1), look: p.h.look).error
-        }
-        expectEqual(line(), "Resumed 1 session.\n\(error)")
+        expectEqual(model.problem?.text, "Resumed 1 session.\n\(error)")
         await p.toggle()
-        #expect(line() == nil)
+        #expect(model.problem == nil)
     }
 
-    // MARK: - The activity
+    // MARK: - The list
 
-    // The key of the list shows the activity and gives the agents the keyboard. The arrows move
-    // through them, Esc goes back to the rows, and the key again shows the last response.
-    @Test func theKeyboardGoesIntoTheAgentsAndBack() async throws {
+    // The key of the rows goes into the list of the details. The arrows move through it, Esc goes
+    // back to the rows, and so does the key again.
+    @Test func theKeyboardGoesIntoTheListAndBack() async throws {
         let p = try await DetailsParts([stock()])
         defer { p.close() }
         await p.toggle()
         let pane = try #require(p.pane)
+        await waitUntil {
+            pane.layoutSubtreeIfNeeded()
+            return !pane.reader.shown.isEmpty
+        }
         p.overviews.model.showAgents(s1)
-        expectEqual(p.model.tab, .activity)
-        #expect(p.window.firstResponder === pane.agents)
+        #expect(p.window.firstResponder === pane.list)
         func press(_ id: String) throws {
             let event = try #require(
                 USKeyboard.keyEvent(
                     down: true, id: id, mods: [], isRepeat: false, window: p.window))
-            pane.agents.keyDown(with: event)
+            pane.list.keyDown(with: event)
         }
-        func activity() throws -> ActivityPart {
-            guard case .details(let details) = p.model.content else { throw HarnessError.noDialog }
-            return details.activity
-        }
-        try expectEqual(activity().picked, "outlet")
         try press("ArrowDown")
-        try expectEqual(activity().picked, "north")
+        expectEqual(p.model.picked(in: s1), .agent("north"))
         try press("Enter")
-        try expectEqual(activity().agents.filter(\.isOpen).map(\.id), ["north"])
+        guard case .details(let details) = p.model.content else { throw HarnessError.noDialog }
+        expectEqual(details.activity.lines.filter(\.isOpen).map(\.id), [.agent("north")])
         try press("Escape")
-        #expect(p.window.firstResponder === p.overview.rows)
+        #expect(p.window.firstResponder === p.overview.list)
         p.overviews.model.showAgents(s1)
-        expectEqual(p.model.tab, .response)
+        #expect(p.window.firstResponder === pane.list)
+        p.overviews.model.showAgents(s1)
+        #expect(p.window.firstResponder === p.overview.list)
         #expect(p.h.layout.layout.frame(of: .selectedItem) == nil)
     }
 
@@ -218,7 +234,6 @@ struct OverviewDetailsTests {
         row.activity.agents = many(15)
         let p = try await DetailsParts([row], size: NSSize(width: 1100, height: 420))
         defer { p.close() }
-        p.model.tab = .activity
         await p.toggle()
         let pane = try #require(p.pane)
         let scroll = try #require(firstScroll(in: pane))
@@ -263,7 +278,6 @@ struct OverviewDetailsTests {
             let p = try await DetailsParts(rows, size: size)
             defer { p.close() }
             await p.toggle()
-            p.model.tab = .activity
             try await Task.sleep(for: .milliseconds(300))
             try save(p.overview, name)
         }
@@ -276,7 +290,7 @@ struct OverviewDetailsTests {
             defer { p.close() }
             p.overviews.model.pulls = PullsWaiting(toReview: ["a", "b"], failedChecks: ["c"])
             await p.toggle()
-            p.overview.rows.focus()
+            p.overview.list.focus()
             try await Task.sleep(for: .milliseconds(300))
             try save(p.overview, name)
         }

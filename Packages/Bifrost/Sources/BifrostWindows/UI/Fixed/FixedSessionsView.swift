@@ -72,17 +72,7 @@ package struct FixedSessionsView: View {
         return ScrollView(.vertical) {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(groups, id: \.group) { group in
-                    // The approved mockup has the titles in capitals with a little letter
-                    // spacing, so they're drawn that way and the texts themselves stay as they are.
-                    Text(FixedSessionGroups.title(group))
-                        .font(style.font(11))
-                        .tracking(style.points(11 * 0.07))
-                        .textCase(.uppercase)
-                        .foregroundStyle(style.dim)
-                        .lineLimit(1)
-                        .padding(.horizontal, style.points(10))
-                        .padding(.top, style.points(8))
-                        .padding(.bottom, style.points(4))
+                    SessionGroupTitle(group: group, style: style)
                     ForEach(group.items.map { model.line($0) }) { line in
                         SessionLine(line: line, selected: model.isPicked(line), style: style) {
                             if let id = line.sessionId { model.click(id) }
@@ -109,12 +99,31 @@ package struct FixedSessionsView: View {
     }
 }
 
+// The approved mockup has the titles in capitals with a little letter spacing, so they're drawn
+// that way and the texts themselves stay as they are.
+struct SessionGroupTitle: View {
+    let group: FixedSessionGroup
+    let style: PanelStyle
+
+    var body: some View {
+        Text(FixedSessionGroups.title(group))
+            .font(style.font(11))
+            .tracking(style.points(11 * 0.07))
+            .textCase(.uppercase)
+            .foregroundStyle(style.dim)
+            .lineLimit(1)
+            .padding(.horizontal, style.points(10))
+            .padding(.top, style.points(8))
+            .padding(.bottom, style.points(4))
+    }
+}
+
 // One line: a session's row is a button that picks it, a start is only its look.
-private struct SessionLine: View {
+struct SessionLine: View {
     let line: FixedSessionLine
     let selected: Bool
     let style: PanelStyle
-    let click: () -> Void
+    var click: () -> Void = {}
 
     var body: some View {
         if line.sessionId == nil {

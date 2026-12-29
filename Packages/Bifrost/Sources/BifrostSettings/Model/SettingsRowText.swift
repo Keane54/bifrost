@@ -19,8 +19,9 @@ extension SettingsRow {
             case .escalation: "How long a new response waits before the sound plays."
             case .poll: "How often sessions are checked."
             case .introduction: "Takes you through the setup again. Your settings stay."
+            case .overviewSize: "Compact shows only the signs."
             case .accountUsage, .animatedBackground, .displayMode, .layoutMode, .startAtLogin,
-                .snap, .transparency, .redBoxSound:
+                .snap, .transparency, .redBoxSound, .overviewStyle, .overviewPosition:
                 nil
             }
         case .reviews(let row):
@@ -164,6 +165,9 @@ extension SettingsRow {
                 + "monaco"
         case .displayMode: "full screen fullscreen maximise border title bar window"
         case .layoutMode: "arrange columns window mode view"
+        case .overviewStyle: "overview sessions list groups cards look view layout"
+        case .overviewPosition: "overview folder tabs strip edge right orientation"
+        case .overviewSize: "overview folder tabs strip small narrow icons names"
         case .introduction: "setup set up welcome tour first run help onboarding guide"
         }
     }
@@ -240,6 +244,9 @@ extension SettingsRow {
             case .projectApp: [GeneralSection.autoProject]
             case .displayMode: GeneralSection.displayChoices.map(\.text)
             case .layoutMode: GeneralSection.layoutChoices.map(\.text)
+            case .overviewStyle: GeneralSection.styleChoices.map(\.text)
+            case .overviewPosition: GeneralSection.positionChoices.map(\.text)
+            case .overviewSize: GeneralSection.sizeChoices.map(\.text)
             case .font: GeneralSection.fontFamilies
             case .poll: Settings.pollChoices.map(GeneralSection.pollText)
             case .scale: CanvasMetrics.scaleChoices.map(GeneralSection.scaleText)

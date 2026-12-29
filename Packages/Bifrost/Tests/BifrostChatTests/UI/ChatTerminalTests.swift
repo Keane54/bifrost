@@ -507,6 +507,28 @@ struct ChatTerminalTests {
         await chat.close()
     }
 
+    // The chat takes the keyboard a moment after its frame comes to the front. A field that
+    // somebody has clicked by then keeps it, and so does one it has gone to in the meantime.
+    @Test func aChatTakesNoKeyboardFromAFieldThatWasJustClicked() async throws {
+        let chat = try ChatFixture(fakePTY: true)
+        let terminal = try await attached(chat)
+        await waitUntil { chat.window.firstResponder === terminal.view }
+        let other = chat.openPanel(panel("watchlist"), at: rect(700, 0, 300, 300))
+        let field = NSTextView(frame: NSRect(x: 0, y: 0, width: 60, height: 20))
+        terminal.body.addSubview(field)
+        let frame = try #require(chat.model.layout.frame(of: chat.panel()))
+        chat.model.apply(.focus(frame.id))
+        #expect(chat.window.makeFirstResponder(field))
+        // The chat's own turn comes first.
+        await Task {}.value
+        #expect(chat.window.firstResponder === field)
+        // A field that had it before is what somebody left for the chat.
+        chat.model.apply(.focus(other))
+        chat.model.apply(.focus(frame.id))
+        await waitUntil { chat.window.firstResponder === terminal.view }
+        await chat.close()
+    }
+
     // A press on the background of the canvas takes the keyboard from the chat. The window gets
     // it, so Esc is the Esc of the window (it opens Settings) and does not go to the session. A
     // press on the chat panel then gives the keyboard to the terminal again.

@@ -82,6 +82,16 @@ public class BifrostWindow: NSWindow {
     // The key downs and the clicks so far, for KeyboardHold.
     private(set) var presses = 0
 
+    private lazy var keyRest = KeyRest()
+
+    // What somebody was typing in has gone by itself. What they still type does nothing, until
+    // they click or press Esc, as it would be commands otherwise.
+    package func rest() {
+        guard let contentView else { return }
+        if keyRest.superview !== contentView { contentView.addSubview(keyRest) }
+        _ = makeFirstResponder(keyRest)
+    }
+
     // A borderless window can be the key window too (the Borderless mode).
     override public var canBecomeKey: Bool { true }
     override public var canBecomeMain: Bool { true }
@@ -153,4 +163,20 @@ public class BifrostWindow: NSWindow {
         super.resignKey()
         filter?.keyWindowChanged(false)
     }
+}
+
+// Has the keyboard and does nothing with it. For the key filter it's a send box, where only Esc and
+// the keys with Cmd act.
+private final class KeyRest: NSView {
+    init() {
+        super.init(frame: .zero)
+        identifier = FocusMark.sendBox
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var acceptsFirstResponder: Bool { true }
+    override var canBecomeKeyView: Bool { false }
+    override func isAccessibilityElement() -> Bool { false }
 }

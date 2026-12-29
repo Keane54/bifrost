@@ -330,7 +330,7 @@ public final class BenchRunner {
     }
 
     private func open(_ panel: PanelID, at rect: LayoutRect, in layout: WindowLayoutModel) {
-        layout.apply(.open(panel))
+        layout.apply(panel.kind == .chat ? .ownPanel(panel) : .open(panel))
         if let frame = layout.layout.frame(of: panel) {
             layout.apply(.setRect(frame.id, rect))
         }

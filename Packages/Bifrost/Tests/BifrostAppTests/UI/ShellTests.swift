@@ -352,7 +352,7 @@ struct ShellTests {
         try await withShell { scope in
             let shell = scope.shell
             let id = try #require(SessionID(FakeClaude.alpha.sessionId))
-            shell.layout.apply(.open(.chat(id)))
+            shell.layout.apply(.ownPanel(.chat(id)))
             let frame = try #require(shell.layout.layout.frame(of: .chat(id)))
             let view = try #require(shell.canvas.frameView(frame.id))
             let terminal = try #require(shell.chats.terminal(id.text))
@@ -367,30 +367,26 @@ struct ShellTests {
         }
     }
 
-    // The test port gives the groups of each open Overview, with their rows in the order of the
-    // list.
-    @Test func theTestPortShowsTheGroupsOfAnOpenOverview() async throws {
+    // The test port gives the tiles of each open Overview, with their rows in their order.
+    @Test func theTestPortShowsTheTilesOfAnOpenOverview() async throws {
         try await withShell { scope in
             let agents = [FakeClaude.gamma, FakeClaude.alpha, FakeClaude.beta]
             try scope.fake.setAgents(agents)
             await scope.services.start()
             await waitUntil { scope.services.sessions.rows.count == 3 }
-            func group(_ name: String, _ agents: [FakeClaude.Agent], folded: Bool) -> JSONValue {
+            func tile(_ name: String, _ agents: [FakeClaude.Agent]) -> JSONValue {
                 let rows = agents.map { agent -> JSONValue in
                     ["id": .string(agent.sessionId), "name": .string(agent.name)]
                 }
-                return ["group": .string(name), "folded": .bool(folded), "rows": .array(rows)]
+                return ["tile": .string(name), "rows": .array(rows)]
             }
-            func state(folded: Bool) -> JSONValue {
-                let groups = [
-                    group("working", [FakeClaude.beta, FakeClaude.gamma], folded: folded),
-                    group("idle", [FakeClaude.alpha], folded: false),
-                ]
-                return .array([["panel": "overview:1", "groups": .array(groups)]])
-            }
-            expectEqual(scope.port.overviewsState, state(folded: false))
-            scope.shell.overviews.toggleFold(.overview(1), .working)
-            expectEqual(scope.port.overviewsState, state(folded: true))
+            let tiles = [
+                tile("working", [FakeClaude.beta, FakeClaude.gamma]),
+                tile("idle", [FakeClaude.alpha]),
+            ]
+            expectEqual(
+                scope.port.overviewsState,
+                .array([["panel": "overview:1", "tiles": .array(tiles)]]))
         }
     }
 
@@ -461,6 +457,73 @@ struct ShellTests {
             let key = await scope.port.changeSettings(["keys": ["close-panel:mod": "Mod+Shift+K"]])
             #expect(key == nil)
             expectEqual(store.settings.keys, ["close-panel:mod": "Mod+Shift+K"])
+        }
+    }
+
+    // The small Bifrost in Settings has what's chosen, and rests while another page shows.
+    @Test func theSmallBifrostShowsWhatIsChosen() async throws {
+        try await withShell { scope in
+            let shell = scope.shell
+            await scope.services.start()
+            await waitUntil { shell.settingsModel != nil }
+            shell.openSettings(SettingsTarget(SettingsPage.appearance), from: nil)
+            let content = try #require(shell.settingsWindow?.window.contentView)
+            content.layoutSubtreeIfNeeded()
+            await waitUntil {
+                firstView(LayoutPreviewView.self, in: content)?.timer.isRunning == true
+            }
+            let preview = try #require(firstView(LayoutPreviewView.self, in: content))
+            let look = OverviewLook(style: .tabs, position: .side)
+            try await scope.services.settings?.edit { $0.overview = look }
+            await waitUntil { preview.scene.choice.overview == look }
+            shell.settingsModel?.links.requestLayoutMode(.fixed)
+            await waitUntil { preview.scene.choice.mode == .fixed }
+            shell.settingsModel?.navigator.pick(.alerts)
+            await waitUntil { !preview.timer.isRunning }
+        }
+    }
+
+    // What Appearance looks like with each choice, in .build/pictures, for somebody to look at.
+    // Taking a picture takes the view out of its window, so each has a window of its own.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BIFROST_PICTURES"] == "1"))
+    func picturesOfAppearance() async throws {
+        let tabs = TabsPosition.allCases.flatMap { position in
+            TabsSize.allCases.map { OverviewLook(style: .tabs, position: position, size: $0) }
+        }
+        var choices = tabs.map {
+            ("\($0.position.rawValue)-\($0.size.rawValue)", LayoutMode.panels, $0)
+        }
+        choices += [("tiles", .panels, OverviewLook()), ("fixed", .fixed, OverviewLook())]
+        // The same in the smallest window.
+        choices += choices.map { ("small-\($0.0)", $0.1, $0.2) }
+        for (name, mode, look) in choices {
+            try await withShell(layoutMode: mode) { scope in
+                let folder = try TemporaryFolder()
+                defer { folder.remove() }
+                let store = await SettingsStore.open(
+                    file: folder.url.appending(path: "settings.json"))
+                try await store.edit { $0.overview = look }
+                let model = SettingsModel(store: store, links: scope.shell.settingsLinks())
+                let settings = SettingsWindow(model: model, remembers: false) { _ in }
+                defer { settings.window.close() }
+                model.open()
+                model.navigator.pick(.appearance)
+                settings.refresh()
+                if name.hasPrefix("small") {
+                    settings.window.setContentSize(SettingsWindow.minSize)
+                }
+                let view = try #require(settings.window.contentView)
+                view.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .seconds(1))
+                view.layoutSubtreeIfNeeded()
+                let image = try #require(
+                    Snapshot.image(of: view, background: ThemeTokens.bg.nsColor))
+                let pictures = try Repo.root().appending(path: ".build/pictures")
+                try FileManager.default.createDirectory(
+                    at: pictures, withIntermediateDirectories: true)
+                try Snapshot.png(image)?.write(
+                    to: pictures.appending(path: "appearance-\(name).png"))
+            }
         }
     }
 
@@ -940,7 +1003,7 @@ struct ShellTests {
             let chat = PanelID.chat(try #require(SessionID(FakeClaude.alpha.sessionId)))
             scope.shell.layout.apply(.open(chat))
             let shown = scope.shell.layout.layout.snapshot
-            #expect(shown.frames.contains { $0.panels.contains(chat) })
+            expectEqual(shown.inside[.overview(1)]?.tabs, [chat])
             await withCheckedContinuation { done in scope.shell.quit { done.resume() } }
             let saved = await UIStateStore.open(
                 file: scope.plan.uiStateFile, clock: ManualClock(), log: Recorder<StoreEvent>())
@@ -1126,7 +1189,7 @@ struct ShellTests {
             await waitUntil { runner.row(FakeClaude.alpha.sessionId) != nil }
             shell.overviews.open(FakeClaude.alpha.sessionId)
             let alpha = try #require(SessionID(FakeClaude.alpha.sessionId))
-            #expect(shell.layout.layout.frame(of: .chat(alpha)) != nil)
+            #expect(shell.layout.layout.isOpen(.chat(alpha)))
             await waitUntil { !FileManager.default.fileExists(atPath: old) }
             let store = try #require(scope.services.settings)
             _ = try await store.edit { $0.slashCommands = ["/review"] }
@@ -1143,9 +1206,9 @@ struct ShellTests {
             let shell = scope.shell
             let alpha = try #require(SessionID(FakeClaude.alpha.sessionId))
             shell.alerts.open(alpha.text)
-            #expect(shell.layout.layout.frame(of: .chat(alpha)) == nil)
+            #expect(!shell.layout.layout.isOpen(.chat(alpha)))
             await scope.services.start()
-            await waitUntil { shell.layout.layout.frame(of: .chat(alpha)) != nil }
+            await waitUntil { shell.layout.layout.isOpen(.chat(alpha)) }
             #expect(shell.runner != nil)
             expectEqual(shell.selection.selectedId, alpha.text)
             var overviewOpens: [String] = []
@@ -1153,7 +1216,7 @@ struct ShellTests {
             shell.layout.apply(.close(.chat(alpha)))
             shell.selection.selectedId = nil
             shell.alerts.open(alpha.text)
-            #expect(shell.layout.layout.frame(of: .chat(alpha)) != nil)
+            #expect(shell.layout.layout.isOpen(.chat(alpha)))
             expectEqual(shell.selection.selectedId, alpha.text)
             #expect(overviewOpens.isEmpty)
             // A session that left the list: the click opens and selects nothing.
@@ -1219,8 +1282,8 @@ struct ShellTests {
             await waitUntil { scope.services.sessions.rows.count == 2 }
             let alpha = try #require(SessionID(FakeClaude.alpha.sessionId))
             let beta = try #require(SessionID(FakeClaude.beta.sessionId))
-            shell.layout.apply(.open(.chat(alpha)))
-            shell.layout.apply(.open(.chat(beta)))
+            shell.layout.apply(.ownPanel(.chat(alpha)))
+            shell.layout.apply(.ownPanel(.chat(beta)))
             shell.selection.selectedId = alpha.text
             let snapshot = shell.layout.layout.snapshot
             let alphaFrame = try #require(shell.layout.layout.frame(of: .chat(alpha)))
@@ -2178,4 +2241,162 @@ extension ShellTests {
             shell.detach()
         }
     }
+}
+
+// How somebody gets to the send box in the details of an Overview.
+enum WayToTheField: CaseIterable { case press, tab, key }
+
+// One session is open in the Overview and has the keyboard, and another one is in the details next
+// to it.
+@MainActor
+private struct SessionAndDetails {
+    static let open = FakeClaude.alpha.sessionId
+    static let answered = FakeClaude.gamma.sessionId
+
+    let shell: Shell
+    let window: BifrostWindow
+    let chat: PanelID
+    let overview: PanelID
+    let box: SendBoxView
+
+    init(_ scope: ShellScope) async throws {
+        let shell = scope.shell
+        let window = shell.window.window
+        window.actsAsKey = true
+        try scope.fake.setAgents([FakeClaude.alpha, FakeClaude.gamma])
+        await scope.services.start()
+        await waitUntil {
+            shell.runner != nil
+                && shell.selection.ownedIds.isSuperset(of: [Self.open, Self.answered])
+        }
+        // It has a send box as well, and shows from the start.
+        shell.layout.apply(.close(.selectedItem))
+        shell.layout.openChat(Self.open)
+        (self.shell, self.window) = (shell, window)
+        chat = .chat(try #require(SessionID(Self.open)))
+        overview = try #require(shell.layout.layout.overview(with: chat))
+        await waitUntil { shell.chats.focusedSession == Self.open }
+        shell.overviews.toggleDetails(overview)
+        shell.selection.selectedId = Self.answered
+        await waitUntil {
+            shell.canvas.layoutSubtreeIfNeeded()
+            return firstView(SendBoxView.self, in: shell.canvas)?.sessionId == Self.answered
+        }
+        box = try #require(firstView(SendBoxView.self, in: shell.canvas))
+    }
+
+    var hasKeyboard: Bool {
+        shell.chats.focusedSession == Self.open
+            && window.firstResponder === shell.chats.terminal(Self.open)?.view
+    }
+
+    // The keyboard is in the field and the session doesn't think that it has it.
+    var isInField: Bool { box.hasFocus && shell.chats.focusedSession == nil }
+
+    func send(_ id: String, _ mods: Set<USKeyboard.Mod> = []) throws {
+        for down in [true, false] {
+            let event = USKeyboard.keyEvent(
+                down: down, id: id, mods: mods, isRepeat: false, window: window)
+            UITestApp.send(try #require(event), to: window)
+        }
+    }
+}
+
+// The keyboard in an Overview that has a session open (docs/behaviour/windows.md, "Sessions in the
+// Overview"): what's typed next to the session never goes to it.
+extension ShellTests {
+    @Test(arguments: WayToTheField.allCases, [false, true])
+    func aFieldBesideAnOpenSessionGetsTheLetters(
+        _ way: WayToTheField, fromAnotherPanel: Bool
+    ) async throws {
+        try await withShell { scope in
+            let s = try await SessionAndDetails(scope)
+            let shell = s.shell
+            await waitUntil { s.hasKeyboard }
+            if fromAnotherPanel {
+                shell.layout.apply(.open(.eventLog))
+                await waitUntil { !s.hasKeyboard }
+            }
+            switch way {
+            case .press: try press(s.box.field, in: s.window)
+            case .tab: #expect(s.window.makeFirstResponder(s.box.field))
+            case .key: try s.send("m", [.meta, .shift])
+            }
+            #expect(s.box.hasFocus)
+            // The chat takes the keyboard in a turn of its own, so it gets a few.
+            try await Task.sleep(for: .milliseconds(100))
+            for letter in ["h", "i"] { try s.send(letter) }
+            expectEqual(shell.runner?.unsent.message(SessionAndDetails.answered), "hi")
+            #expect(s.isInField)
+            if fromAnotherPanel {
+                // Nor does it come back to the session once the other panel has gone.
+                shell.layout.apply(.close(.eventLog))
+                try await Task.sleep(for: .milliseconds(100))
+                #expect(s.isInField)
+            }
+            // The field belongs to the Overview, so that's what closes, with the session in it.
+            shell.commands.run(.closePanel)
+            #expect(shell.layout.layout.frame(of: s.overview) == nil)
+            expectEqual(shell.layout.layout.overview(with: s.chat), s.overview)
+        }
+    }
+
+    // The tiles, the details, the line beside them and the title bar are the Overview. The session
+    // itself keeps the keyboard.
+    @Test func aPressBesideTheSessionTakesTheKeyboardFromIt() async throws {
+        try await withShell { scope in
+            let s = try await SessionAndDetails(scope)
+            let (shell, canvas) = (s.shell, s.shell.canvas)
+            let frame = try #require(shell.layout.layout.frame(of: s.overview))
+            let view = try #require(canvas.frameView(frame.id))
+            let terminal = try #require(shell.chats.terminal(SessionAndDetails.open)).view
+            await waitUntil { s.hasKeyboard }
+            try windowSeesPress(on: terminal, in: s.window)
+            #expect(s.hasKeyboard)
+            for part in [
+                firstView(OverviewListView.self, in: view),
+                firstView(SelectedItemPanel.self, in: view), view.panes.line, view.titleBar,
+            ].compactMap(\.self) as [NSView] {
+                shell.layout.apply(.activate(s.chat))
+                await waitUntil { s.hasKeyboard }
+                try windowSeesPress(on: part, in: s.window)
+                #expect(shell.chats.focusedSession == nil, "\(type(of: part))")
+                #expect(s.window.firstResponder !== terminal, "\(type(of: part))")
+            }
+        }
+    }
+}
+
+// The window looks at a press before any view gets it. The rest of the way is press(_:in:).
+@MainActor
+@discardableResult
+private func windowSeesPress(on view: NSView, in window: NSWindow) throws -> NSEvent {
+    let middle = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+    let event = try #require(
+        NSEvent.mouseEvent(
+            with: .leftMouseDown, location: middle, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+            pressure: 1))
+    window.sendEvent(event)
+    return event
+}
+
+// A press as AppKit gives it: the window first, then the recognisers of the view and of what it's
+// in, and then the view, which takes the keyboard. (A text view waits for the release there.)
+@MainActor
+private func press(_ field: NSView, in window: NSWindow) throws {
+    field.scrollToVisible(field.bounds)
+    let event = try windowSeesPress(on: field, in: window)
+    var view: NSView? = field
+    while let under = view {
+        for recogniser in under.gestureRecognizers { recogniser.mouseDown(with: event) }
+        view = under.superview
+    }
+    #expect(window.makeFirstResponder(field))
+}
+
+@MainActor
+private func firstView<Kind: NSView>(_ kind: Kind.Type, in view: NSView) -> Kind? {
+    if let found = view as? Kind { return found }
+    return view.subviews.lazy.compactMap { firstView(kind, in: $0) }.first
 }

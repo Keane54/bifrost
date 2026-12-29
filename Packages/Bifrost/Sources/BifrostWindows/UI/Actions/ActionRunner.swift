@@ -167,7 +167,7 @@ package final class ActionRunner {
         // not a frame of the hidden panel layout.
         let shown = SessionID(sessionId).map(layout.chatShown) ?? false
         return ActionContext(
-            chatOpen: shown, folderShared: shared ?? false,
+            chatOpen: shown, hasOverview: layout.hasOverview, folderShared: shared ?? false,
             apps: installedApps().map(\.app), running: isRunning(sessionId),
             slashFavourites: settings.slashCommands, slashRecent: history.recentSlash)
     }
@@ -202,6 +202,10 @@ package final class ActionRunner {
             break
         case .openChat:
             layout.openChat(sessionId)
+        case .openBeside:
+            if let session = SessionID(sessionId) { layout.apply(.beside(.chat(session))) }
+        case .openPanel:
+            if let session = SessionID(sessionId) { layout.apply(.ownPanel(.chat(session))) }
         case .closeChat:
             if let session = SessionID(sessionId) { layout.apply(.close(.chat(session))) }
         case .showInfo(let session):
@@ -579,11 +583,11 @@ package final class ActionRunner {
 
     // MARK: - The chat and the history
 
-    // True when a frame of the panel layout holds the session's chat, also while Fixed hides it,
-    // so a hand-over replaces the chat in its frame.
+    // True when the panel layout has the session's chat open, also while Fixed hides it, so a
+    // hand-over replaces the chat where it is.
     private func chatOpen(_ sessionId: String) -> Bool {
         guard let session = SessionID(sessionId) else { return false }
-        return layout.layout.frame(of: .chat(session)) != nil
+        return layout.layout.isOpen(.chat(session))
     }
 
     // Close the chat of a session that a Delete removed, and clear its selection, its failed send

@@ -174,17 +174,12 @@ struct JobStateTests {
         var t = Trial(live: true)
         t.starts(1000)
         t.ends(5000, "All done here.\nShould the tests go too?")
-        let away = RecentActivity.Span(from: 0, to: 9000)
-        let kinds = { (r: SessionRegistry) in
-            r.recent(away, asleep: [])?.sessions.first?.events.map(\.kind) ?? []
-        }
-        expectEqual(kinds(t.registry), [.finished])
+        expectEqual(t.registry.history.events(of: "s1").map(\.kind), [.finished])
         t.list(5300, .idle, .blocked)
         t.list(7300, .idle, .blocked)
-        expectEqual(kinds(t.registry), [.question])
-        expectEqual(
-            t.registry.recent(away, asleep: [])?.sessions.first?.events.first?.text,
-            "Should the tests go too?")
+        let events = t.registry.history.events(of: "s1")
+        expectEqual(events.map(\.kind), [.question])
+        expectEqual(events.first?.text, "Should the tests go too?")
     }
 
     // MARK: - A command that somebody left running
@@ -271,9 +266,8 @@ struct JobStateTests {
         t.list(4000, .waiting, .blocked, waitingFor: "permission prompt")
         t.ends(5000, answer)
         t.registry.applyEvents([ev(.sessionEnd, "s1", 5000 + after)], now: 5000 + after)
-        let recent = t.registry.recent(.init(from: 4500, to: 90_000), asleep: [])
         expectEqual(
-            recent?.sessions.first?.events.map(\.kind), [isStopped ? .interrupted : .finished])
+            t.registry.history.events(of: "s1").first?.kind, isStopped ? .interrupted : .finished)
         expectEqual(t.state, .parked)
     }
 }

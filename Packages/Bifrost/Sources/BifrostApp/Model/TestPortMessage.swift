@@ -11,6 +11,8 @@
 //   the session list, the state of the session actions, the release notes dialog, the Daily update
 //   and the level of the Performance monitor with its number of reasons.
 // - {"op":"open","panel":"<panel ID>"}: open the panel, or bring its frame to the front.
+// - {"op":"move","panel":"<chat panel ID>","to":"tab" | "beside" | "panel"}: move a chat, as a drop
+//   does: to a tab of the Overview, beside its tabs, or to a panel of its own.
 // - {"op":"type","text":"<text>"}: type the text (printable ASCII) with the keys of a US keyboard,
 //   through the key filter of the window.
 // - {"op":"key","key":"enter" | "shift-enter" | "escape" | "interrupt"}: one key through the key
@@ -92,7 +94,8 @@ import Foundation
 import Heimdall
 
 public enum TestPortRequest: Sendable, Equatable {
-    case state, open(PanelID), type(String), key(TestKey), hold(ms: Int), bench(TestBench), quit
+    case state, open(PanelID), move(PanelID, TestPlace), type(String), key(TestKey)
+    case hold(ms: Int), bench(TestBench), quit
     case setting([String: JSONValue])
     // An action of Live details, or of the skills.
     case live(LiveAction), skills(LiveAction)
@@ -140,6 +143,11 @@ public enum TestHeimdallAction: Sendable, Equatable {
     case tick([String])
 }
 
+// Where a chat goes with a move of the test port. The raw value is in the request.
+public enum TestPlace: String, Sendable, Equatable {
+    case tab, beside, panel
+}
+
 // Connect Slack or Disconnect, as the buttons in Settings > Modules do. The raw value is the
 // action in the request.
 public enum TestSlackAction: String, Sendable, Equatable {
@@ -164,7 +172,7 @@ private enum Field: String, CodingKey {
     case op, panel, text, key, ms, plan, chats, name, patch, action, session
     case blur, background, list, minimised, streaming, metal, scrollback
     case id, confirm, folder, area, pr
-    case section, w, h, x, y, names, tab
+    case section, w, h, x, y, names, tab, to
 }
 
 // The run of an action of the test port: a session action on a session, or a global action, with
@@ -205,7 +213,7 @@ public struct TestAction: Sendable, Equatable {
 extension TestPortRequest: Decodable {
     // The forms, by the value of "op".
     private enum Op: String, Decodable {
-        case state, open, type, key, hold, bench, quit, setting, live, skills, resume
+        case state, open, move, type, key, hold, bench, quit, setting, live, skills, resume
         case action, send, releaseNotes, daily, reviews, frame, heimdall, slack
         case settingsSection = "settings-section", windowSize = "window-size"
         case moduleInstall = "module-install", reviewWindow = "review-window"
@@ -215,6 +223,7 @@ extension TestPortRequest: Decodable {
             switch self {
             case .state, .quit, .releaseNotes: ([.op], [])
             case .open: ([.op, .panel], [])
+            case .move: ([.op, .panel, .to], [])
             case .setting: ([.op, .patch], [])
             case .live, .skills: ([.op, .action], [])
             case .resume: ([.op, .session], [])
@@ -268,6 +277,12 @@ extension TestPortRequest: Decodable {
                 throw Self.bad(fields, "a panel ID")
             }
             self = .open(panel)
+        case .move:
+            guard let panel = PanelID(try fields.decode(String.self, forKey: .panel)),
+                panel.kind == .chat,
+                let place = TestPlace(rawValue: try fields.decode(String.self, forKey: .to))
+            else { throw Self.bad(fields, "the panel ID of a chat and a place") }
+            self = .move(panel, place)
         case .type:
             let text = try fields.decode(String.self, forKey: .text)
             guard TestPortMessage.isPrintableASCII(text) else {

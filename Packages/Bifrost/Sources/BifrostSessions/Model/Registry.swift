@@ -1199,7 +1199,7 @@ package struct SessionRegistry: Sendable {
         if !isOwnWork || !hasOpenPrompt(rowId) { setMachine(rowId, machine.onHookEvent(ev)) }
         if ev.name == .stopFailure { history.explainError(rowId, s.problem) }
         if ev.name == .turnAborted {
-            history.add(rowId, name: shownName(s), at: ev.at, .interrupted)
+            history.add(rowId, at: ev.at, .interrupted)
         }
     }
 
