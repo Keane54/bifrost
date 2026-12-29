@@ -296,7 +296,8 @@ struct PollAnswerTests {
             first.viewerReviews,
             [ViewerOpinion(state: .approved, commit: "aaaa111", submittedAt: submitted)])
         expectEqual(first.approvals, 2)
-        #expect(first.decisions.isEmpty)
+        // The list asks who still wants changes (PullRequest.changeRequestOnHead).
+        expectEqual(first.changeRequest(besides: "viewer-a")?.author.login, "user-y")
     }
 
     @Test func aFieldOfTheWrongTypeReadsAsMissingAndTheRestStays() throws {
@@ -1169,9 +1170,10 @@ struct PollAnswerTests {
             "reviewed: search(query: $reviewed, type: ISSUE, first: 50)",
             "closed: search(query: $closed, type: ISSUE, first: 30)",
             "number title updatedAt state mergedAt closedAt headRefOid baseRefName baseRefOid",
-            "latestOpinionatedReviews(first: 20) { nodes { author { login } state submittedAt",
+            "latestOpinionatedReviews(first: 20) { nodes { id author { login __typename }",
             "latestReviews(first: 20) { nodes { author { login } state submittedAt commit { oid",
             "recentCommits: commits(last: 20) { nodes { commit { oid } } }",
+            "reviewRequests(first: ",
         ] {
             #expect(query.text.contains(part), "\(part)")
         }
@@ -1210,6 +1212,36 @@ struct PollAnswerTests {
         // A change request, with one commit pushed after it.
         let asked = try reviewed(answer.reviewed, 306)
         #expect(asked.yours?.verdict == .requestChanges && asked.since == .count(1))
+    }
+
+    // Somebody else wants changes in the newest commit, and hasn't been asked to look again.
+    @Test(arguments: ["User", "Bot", "asked again", "older commit"])
+    func aReviewedPRSaysWhoElseWantsChanges(_ what: String) throws {
+        let data = try FixtureFiles.edited("poll-reviewed") { root in
+            editPR(&root, list: "reviewed", number: 306) { node in
+                node["latestOpinionatedReviews"] = [
+                    "nodes": [
+                        [
+                            "id": "PRR_b", "state": "CHANGES_REQUESTED",
+                            "submittedAt": "2026-12-06T07:00:00Z",
+                            "author": [
+                                "login": "user-b", "__typename": what == "Bot" ? "Bot" : "User",
+                            ],
+                            "commit": [
+                                "oid": what == "older commit" ? oid(306, 1) : node["headRefOid"]
+                            ],
+                        ] as [String: Any]
+                    ]
+                ]
+                guard what == "asked again" else { return }
+                node["reviewRequests"] = [
+                    "nodes": [["requestedReviewer": ["__typename": "User", "login": "user-b"]]]
+                ]
+            }
+        }
+        let changes = try reviewed(decoded(data).reviewed, 306).changes
+        let time = try time("2026-12-06T07:00:00Z")
+        expectEqual(changes, what == "User" ? ChangesWanted(by: "user-b", at: time) : nil)
     }
 
     // Bifrost works out from it what a review on github.com was about, and a PR lacks nothing else

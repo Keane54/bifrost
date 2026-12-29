@@ -125,6 +125,18 @@ private struct PRQueueRules {
         if row.asks { reasons.insert(PRReason(RowText.asks.text, about: .input), at: 1) }
         // What a draft's checks say is for its author.
         let isDraft = pr?.isDraft == true
+        var theirs: PRReason?
+        if let pr, let changes = pr.changeRequestOnHead(besides: viewer) {
+            let reason = Self.changes(changes.author.login, changes.submittedAt)
+            // Being asked by name after that is about you, and so is a question of the agent's.
+            let isAskedSince =
+                pr.isDirectRequest && pr.requestedAt > changes.submittedAt ?? .distantPast
+            if again, !isAskedSince, !row.asks, !isDraft {
+                theirs = reason
+            } else {
+                reasons.append(reason)
+            }
+        }
         if let pr, pr.ci == .failing, !isDraft { reasons.append(failed(pr)) }
         switch state {
         case .draftReady where !row.pendingOnGitHub, .reviewed:
@@ -141,6 +153,10 @@ private struct PRQueueRules {
         // One that waits for your answer doesn't go on by itself.
         let isWorking = (state == .reviewing || state == .queued) && !row.asks
         // It's its author's move, whatever else there is to say about it.
+        if let theirs {
+            return waits(
+                row, .changes, theirs, others: reasons, isWorking: isWorking, actions: actions)
+        }
         if isDraft {
             return self.made(
                 row, .drafts, Self.notReady, others: reasons,
@@ -356,6 +372,12 @@ private struct PRQueueRules {
             var commits = PRReason(
                 "New commits since your review", step: .reReview, about: .commits)
             commits.short = "New commits"
+            // Unless somebody has looked at it since, and wants more of the author first.
+            if let changes = mark?.changes {
+                return waits(
+                    row, .changes, Self.changes(changes.by, changes.at), others: [commits, asked],
+                    actions: [.clear])
+            }
             var made = made(row, .forReview, commits, others: [asked], actions: [.clear])
             let seen = max(opened[row.id] ?? .distantPast, mark?.reviewedAt ?? .distantPast)
             made.isNew = mark.map { $0.updatedAt > seen } ?? false
@@ -400,11 +422,16 @@ private struct PRQueueRules {
         return made
     }
 
+    private static func changes(_ login: String, _ time: Date?) -> PRReason {
+        PRReason("Changes requested by \(login)", at: time, icon: .failed)
+    }
+
     private func waits(
-        _ row: ReviewRow, _ wait: PRWait, _ reason: PRReason, for detail: String? = nil,
-        isWorking: Bool = false, actions: [PRQueueRow.Action] = []
+        _ row: ReviewRow, _ wait: PRWait, _ reason: PRReason, others: [PRReason] = [],
+        for detail: String? = nil, isWorking: Bool = false, actions: [PRQueueRow.Action] = []
     ) -> PRQueueRow {
-        var made = made(row, .waiting, reason, isWorking: isWorking, actions: actions)
+        var made = made(
+            row, .waiting, reason, others: others, isWorking: isWorking, actions: actions)
         (made.wait, made.waitsFor) = (wait, detail)
         return made
     }

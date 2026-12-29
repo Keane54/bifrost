@@ -59,6 +59,7 @@ package struct ReviewedMark: Sendable, Equatable, StoredValue {
     // Your approval or change request was dismissed (YourReview.isDismissed). The verdict is a
     // comment then, as a Bifrost that doesn't know this field shows it.
     package var isDismissed = false
+    package var changes: ChangesWanted?
 
     package init(
         title: String, author: String, verdict: ReviewVerdict, reviewedAt: Date, updatedAt: Date,
@@ -106,6 +107,9 @@ package struct ReviewedMark: Sendable, Equatable, StoredValue {
             title: title, author: author, verdict: verdict, reviewedAt: reviewedAt,
             updatedAt: updatedAt, since: since, closure: closure, closedAt: closedAt,
             isDismissed: object["dismissed"] == .bool(true))
+        if let by = object["changesBy"]?.string, let at = object["changesAt"]?.time {
+            changes = ChangesWanted(by: by, at: at)
+        }
     }
 
     package var stored: JSONValue {
@@ -122,6 +126,9 @@ package struct ReviewedMark: Sendable, Equatable, StoredValue {
         if let closure { fields["closure"] = .string(closure.rawValue) }
         if let closedAt { fields["closedAt"] = .time(closedAt) }
         if isDismissed { fields["dismissed"] = .bool(true) }
+        if let changes {
+            (fields["changesBy"], fields["changesAt"]) = (.string(changes.by), .time(changes.at))
+        }
         return .object(fields)
     }
 
@@ -133,6 +140,7 @@ package struct ReviewedMark: Sendable, Equatable, StoredValue {
         updatedAt = pr.updatedAt
         closure = pr.closure
         closedAt = pr.closedAt
+        changes = pr.changes
     }
 }
 

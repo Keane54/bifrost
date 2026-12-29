@@ -278,10 +278,13 @@ struct PRQueueTests {
     @Test(arguments: [CommitsSince.none, .count(2), .unknown])
     func requestedChangesComeBackWithNewCommits(_ since: CommitsSince) throws {
         var state = R.turnedOn()
+        var changes: ChangesWanted?
         func row(_ verdict: ReviewVerdict) throws -> PRQueueRow {
-            state.reviewed[try R.key("o/r#1")] = ReviewedMark(
+            var mark = ReviewedMark(
                 title: "A", author: "user-a", verdict: verdict, reviewedAt: R.at(-60),
                 updatedAt: R.at(-10), since: since)
+            mark.changes = changes
+            state.reviewed[try R.key("o/r#1")] = mark
             let made = PRQueue.make(
                 PRQueueFacts(
                     toReview: [], mine: [],
@@ -300,7 +303,49 @@ struct PRQueueTests {
             state.noteOpened(asked.id, now: R.at(-5))
             try expectEqual(row(.requestChanges).isNew, false)
         }
+        changes = ChangesWanted(by: "user-b", at: R.at(-5))
+        #expect(try row(.requestChanges).group == .waiting)
         #expect(try row(.approve).group == .reviewed && row(.comment).group == .reviewed)
+    }
+
+    // Somebody else wants changes in the newest commit. Once you've reviewed it that's the author's
+    // move, until they push or ask you again. Before that you're still asked for the first time.
+    @Test func changesSomebodyElseWantsAreTheAuthorsMove() throws {
+        let yours = ViewerOpinion(
+            state: .changesRequested, commit: R.base, submittedAt: R.at(-600))
+        func row(
+            _ who: Author = R.person("user-b"), on commit: String = R.head, before: Bool = true,
+            askedAt: Double = -90, asked: [String] = [], draft: Bool = false,
+            isReviewing: Bool = false
+        ) throws -> PRQueueRow {
+            var changes = try R.review("r1", by: who, .changesRequested, at: R.at(-60))
+            changes.commit = commit
+            var pr = try R.pull(
+                "o/r#1", requestedAt: R.at(askedAt), viewerReviews: before ? [yours] : [],
+                decisions: [changes], draft: draft)
+            pr.requestedUsers += asked
+            var state = R.turnedOn()
+            if isReviewing {
+                state.prs[pr.key, default: PRState()].round = ActiveRound(
+                    phase: .running, startedAt: R.at(-5), at: R.at(-6), kind: .review)
+            }
+            return try #require(queue(R.answer(toReview: [pr]), state).rows.first)
+        }
+        let waiting = try row()
+        #expect(waiting.group == .waiting && waiting.wait == .changes)
+        expectEqual(waiting.reason.text, "Changes requested by user-b")
+        // A review you start there all the same shows.
+        let reviewing = try row(isReviewing: true)
+        #expect(reviewing.group == .waiting && reviewing.isWorking && !waiting.isWorking)
+        // It comes back with a push, when you're asked again, and when they have to look again.
+        #expect(try row(on: R.base).group == .forReview)
+        #expect(try row(askedAt: -30).group == .forReview)
+        #expect(try row(asked: ["User-B"]).group == .forReview)
+        #expect(try row(R.copilot).group == .forReview)
+        #expect(try row(draft: true).group == .drafts)
+        let first = try row(before: false)
+        #expect(first.group == .forReview && first.step == .review)
+        #expect(first.others.map(\.text).contains(waiting.reason.text))
     }
 
     // The window reads one of these ahead again when any of it changes.

@@ -39,7 +39,7 @@ Every pull request you can do something about is in the list once, in the first 
 | For review | Your review is asked for, or your team's, or there are new commits since you asked for changes |
 | Requires attention | One of your own has a conflict, a failed check, requested changes, an open comment, or something from Huginn that waits for you, or it's behind its target and nothing else is waited for |
 | Ready to merge | One of your own that GitHub lets you merge now |
-| Waiting | It's somebody else's move |
+| Waiting | It's somebody else's move, also when another reviewer wants changes on one you've reviewed |
 | Drafts | A draft that needs nothing from you yet, your own or one you're asked to review |
 | Reviewed | You've approved it or commented on it |
 | Snoozed | You've put it off until later |
@@ -72,6 +72,13 @@ Every pull request you can do something about is in the list once, in the first 
 - When GitHub blocks one of your own and doesn't say why, its row says "Blocked on GitHub".
 - One you asked for changes on comes back to For review with "New commits" once there are any. One
   you approved or only commented on stays in Reviewed.
+- When somebody else has asked for changes in the newest commit of one you've reviewed before, it's
+  the author's move, so it's in Waiting with "Changes requested by" and who that was. It comes back
+  with the next push, when you're asked by name after that, or when that reviewer is asked to look
+  again. When you haven't reviewed it yet it stays in For review, and that's one of its other
+  reasons. A bot's requested changes don't count, a draft stays in Drafts, and one where Huginn asks
+  you something stays in For review. `PullRequest.changeRequestOnHead` decides it, by the rule that
+  the row of the merge and your own pull requests go by too.
 - One of your own is always listed as yours, also when a team you're in is asked to review it.
 - A row has three parts. On top are the repository and the number, with the age at the right. Then
   comes the title, in two lines at most. The last line has who wrote it, unless you did, and the

@@ -116,7 +116,7 @@ package enum PollQuery {
     private static let opinions = """
         latestOpinionatedReviews(first: \(opinionsLimit)) {
           pageInfo { hasNextPage }
-          nodes { id \(author) state submittedAt commit { oid } }
+          nodes { \(opinion) }
         }
         """
 
@@ -144,19 +144,23 @@ package enum PollQuery {
         }
         """
 
-    // A review in either list of a reviewed PR. Your reviews are read by your login, so no ID.
+    private static let opinion = "id \(author) state submittedAt commit { oid }"
+
+    // One of the latest reviews of a reviewed PR. Yours are read by your login, so no ID.
     private static let yourReview = "author { login } state submittedAt commit { oid }"
 
     // The fields of a PR you've reviewed, open or closed: its row, both lists of reviews, as a
-    // comment-only review never shows in latestOpinionatedReviews, and its newest commits, to
-    // count the ones after your review.
+    // comment-only review never shows in latestOpinionatedReviews, its newest commits, to count the
+    // ones after your review, and who's asked, as somebody who has to look again doesn't stand in
+    // your way (ReviewedPR.changes).
     private static let reviewed = """
         number title updatedAt state mergedAt closedAt headRefOid baseRefName baseRefOid
         repository { name owner { login } }
         author { login }
-        latestOpinionatedReviews(first: \(opinionsLimit)) { nodes { \(yourReview) } }
+        latestOpinionatedReviews(first: \(opinionsLimit)) { nodes { \(opinion) } }
         latestReviews(first: \(latestReviewsLimit)) { nodes { \(yourReview) } }
         recentCommits: commits(last: \(recentCommitsLimit)) { nodes { commit { oid } } }
+        reviewRequests(first: \(requestsLimit)) { nodes { \(reviewer) } }
         """
 
     private static let text = """

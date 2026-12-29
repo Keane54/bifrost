@@ -490,7 +490,7 @@ extension PullRequestWire {
             requestedUsers: users, requestedTeams: teams, isDirectRequest: isDirect,
             requestedAt: requested ?? created,
             reviews: (reviews?.nodes ?? []).compactMap(\.review),
-            decisions: isToReview ? [] : opinions.compactMap(\.review),
+            decisions: opinions.compactMap(\.review),
             threads: threadList, comments: (comments?.nodes ?? []).compactMap(\.comment),
             // The rollup state counts the checks that the query does not read. A failed rollup
             // with no failed check in the first page gives one failed check, and so does a test
@@ -566,13 +566,23 @@ extension PullRequestWire {
             default: nil
             }
         let commits = recentCommits?.nodes?.map { $0.decoded?.commit?.oid }
-        return ReviewedPR(
+        let changes = headRefOid.flatMap { head in
+            (latestOpinionatedReviews?.nodes ?? []).compactMap(\.review).changeRequest(
+                besides: viewer,
+                asked: (reviewRequests?.nodes ?? []).compactMap { $0.requestedReviewer?.user },
+                head: head)
+        }
+        var pr = ReviewedPR(
             key: key, title: title ?? "", author: author?.login ?? "ghost",
             updatedAt: Self.date(updatedAt) ?? Self.never, closure: closure,
             closedAt: closure == nil ? nil : Self.date(mergedAt) ?? Self.date(closedAt),
             yours: yours,
             since: CommitsSince(after: yours, head: headRefOid, commits: commits),
             target: PRTarget(baseRefName, baseRefOid), head: headRefOid, recentCommits: commits)
+        pr.changes = changes.flatMap { one in
+            one.submittedAt.map { ChangesWanted(by: one.author.login, at: $0) }
+        }
+        return pr
     }
 
     // The merge state, or nil when GitHub gave none or a value that Bifrost does not know.

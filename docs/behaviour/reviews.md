@@ -575,8 +575,9 @@ without dropping the PR.
 | Review requests and request events | 50 and the newest 50 | Not marked |
 
 A For review PR reads no reviews, threads or comments. It reads the latest opinion of each reviewer,
-which gives your own last review (for the Approve button) and the count of other approvals, and the
-commit its target is on.
+which gives your own last review (for the Approve button), the count of other approvals and who
+still wants changes, and the commit its target is on. A PR you've reviewed reads the last of those
+too, with who's asked for a review, and its mark keeps it (`ReviewedMark.changes`).
 
 GitHub only says whether a check is required together with the number of its PR, which a search
 can't give. So when a check of a For review PR has failed, the poll asks for that in one more call

@@ -26,6 +26,12 @@ package struct YourReview: Sendable, Equatable {
     package var isDismissed = false
 }
 
+// Somebody besides you who has asked for changes in the newest commit.
+package struct ChangesWanted: Sendable, Equatable {
+    package var by: String
+    package var at: Date
+}
+
 package struct ReviewedPR: Sendable, Equatable {
     package var key: PRKey
     package var title: String, author: String
@@ -42,6 +48,7 @@ package struct ReviewedPR: Sendable, Equatable {
     // The head and the newest commits, oldest first, to count again from another review.
     var head: String?
     var recentCommits: [String?]?
+    var changes: ChangesWanted?
     // True while yours may only be a reply or a single remark (OutsideReviews.told).
     var isUnsure = false
 }

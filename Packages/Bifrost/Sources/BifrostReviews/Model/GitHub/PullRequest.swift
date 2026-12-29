@@ -1,5 +1,5 @@
 // One pull request as a poll reads it from GitHub (docs/behaviour/reviews.md, "The GitHub data").
-// A For review PR carries no reviews, decisions, threads or comments: those lists are empty.
+// A For review PR carries no reviews, threads or comments: those lists are empty.
 import BifrostFoundation
 import Foundation
 
