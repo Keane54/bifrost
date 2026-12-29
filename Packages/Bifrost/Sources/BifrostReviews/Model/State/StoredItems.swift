@@ -513,11 +513,14 @@ package struct QueueEntry: Sendable, Equatable, StoredValue {
     package var pr: PRKey
     package var kind: PRSessionKind
     package var at: Date
+    // Full re-review: the round reads everything again.
+    package var isFull: Bool
 
-    package init(pr: PRKey, kind: PRSessionKind, at: Date) {
+    package init(pr: PRKey, kind: PRSessionKind, at: Date, isFull: Bool = false) {
         self.pr = pr
         self.kind = kind
         self.at = at
+        self.isFull = isFull
     }
 
     package init?(stored value: JSONValue, dropped _: inout DroppedFields) {
@@ -525,11 +528,15 @@ package struct QueueEntry: Sendable, Equatable, StoredValue {
             let kind = fields["kind"]?.string.flatMap(PRSessionKind.init(rawValue:)),
             let at = fields["at"]?.time
         else { return nil }
-        self.init(pr: pr, kind: kind, at: at)
+        self.init(pr: pr, kind: kind, at: at, isFull: fields["full"] == true)
     }
 
     package var stored: JSONValue {
-        ["key": .string(pr.text), "kind": .string(kind.rawValue), "at": .time(at)]
+        var fields: [String: JSONValue] = [
+            "key": .string(pr.text), "kind": .string(kind.rawValue), "at": .time(at),
+        ]
+        if isFull { fields["full"] = true }
+        return .object(fields)
     }
 }
 

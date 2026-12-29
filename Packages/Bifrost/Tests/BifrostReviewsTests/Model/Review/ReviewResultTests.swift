@@ -586,16 +586,24 @@ struct ReviewResultTests {
         input.pr = try D.pr("example-org/api#7")
         input.headSHA = try D.commit(String(repeating: "a", count: 40))
         input.round = "0f8a2c1e-5b7d-4c3a-9e21-6d4b8f0a1c2e"
+        let link = "https://github.com/example-org/api/pull/7#discussion_r101"
+        input.discussion.comments = [
+            Discussion.Comment(
+                url: link,
+                said: Discussion.Remark(
+                    author: "user-b", by: .other, isNew: false, body: "It stops at the first."))
+        ]
         let outcome = try ReviewResult.check(example, input: input).get()
         #expect(outcome.recommendation == .comment && outcome.summary == "")
         #expect(!outcome.note.isEmpty)
-        expectEqual(outcome.findings.map(\.kind), [.minor, .minor])
-        expectEqual(outcome.findings.map(\.onDiff), [true, true])
+        expectEqual(outcome.findings.map(\.kind), [.minor, .minor, .minor])
+        expectEqual(outcome.findings.map(\.onDiff), [true, true, true])
+        expectEqual(outcome.findings.map(\.raised?.login), [nil, nil, "user-b"])
         #expect(outcome.reason.first?.isLowercase == true && outcome.reason.last != ".")
         let names = [
             "version", "pr", "headSha", "round", "recommendation", "why", "note", "summary",
             "findings", "kind", "path", "line", "side", "startLine", "startSide", "body", "bug",
-            "minor", "nit", "earlier", "rule",
+            "minor", "nit", "earlier", "rule", "thread",
         ]
         for name in names {
             #expect(mode.contains("`\(name)`"), "\(name)")
@@ -606,7 +614,12 @@ struct ReviewResultTests {
     // lines of the diff as Bifrost really writes them, so the agent copies a place that's there.
     @Test func theModeFileSaysWhatEachPartOfTheInputMeans() throws {
         let mode = try reviewModeFile()
-        for name in ["earlier.findings", "rules", "checks", "files.fullDiff", "files.sinceDiff"] {
+        let names = [
+            "review.kind", "review.note", "review.lastRound", "review.hasNewerCommits",
+            "earlier.findings", "draft", "discussion", "rules", "checks", "files.fullDiff",
+            "files.sinceDiff", "files.discussion",
+        ]
+        for name in names {
             #expect(mode.contains("- `\(name)`: "), "\(name)")
         }
         for state in ["open", "dismissed", "draft", "sent"] {

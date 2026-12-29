@@ -1,7 +1,7 @@
-// The reads of a review round on GitHub (docs/behaviour/reviews.md, "Review rounds"). Each read
-// is a GitHubQuery: a GraphQL query with its values in variables, never in the text. The context
-// read pages through the reviews of the viewer, and the threads read pages through the threads
-// of the PR, at most maxPages pages each. The decode is in ReviewAnswer.
+// The reads of a review round on GitHub (docs/behaviour/reviews.md, "Review rounds"). Each read is
+// a GitHubQuery: a GraphQL query with its values in variables, never in the text. The context read
+// pages through the reviews of the viewer, at most maxPages pages. The decode is in ReviewAnswer.
+// What everybody said is read by RequestQueries.full.
 import BifrostFoundation
 import Foundation
 
@@ -9,7 +9,6 @@ import Foundation
 package enum ReviewQueries {
     package static let maxPages = 10
     package static let contextName = "reviewContext"
-    package static let threadsName = "reviewThreads"
 
     // The PR, its pending reviews, and the reviews of the viewer. Page 1 reads the PR fields;
     // the later pages read only the reviews.
@@ -47,25 +46,7 @@ package enum ReviewQueries {
         }
         """
 
-    static let threadsText = """
-        query ReviewThreads($owner: String!, $repo: String!, $number: Int!, $after: String) {
-          repository(owner: $owner, name: $repo) {
-            pullRequest(number: $number) {
-              reviewThreads(first: 50, after: $after) {
-                pageInfo { hasNextPage endCursor }
-                nodes {
-                  isResolved isOutdated path line
-                  first: comments(first: 1) { nodes { author { login } body url } }
-                  comments(last: 29) { totalCount nodes { author { login } body url } }
-                }
-              }
-            }
-          }
-        }
-        """
-
-    // The context of a review of the PR for the viewer. The threads of the viewer are read only
-    // when the viewer has a submitted review.
+    // The context of a review of the PR for the viewer.
     package static func context(
         _ pr: PRKey, viewer: String, on github: GitHubClient
     ) async throws(GitHubError) -> ReviewContext {
@@ -92,36 +73,8 @@ package enum ReviewQueries {
         }
         guard var context = head else { throw .badAnswer }
         context.reviews = reviews
-        if reviews.contains(where: { $0.state != .pending }) {
-            let threads = try await threadsOfViewer(pr, viewer: viewer, on: github)
-            context.threads = threads.threads
-            truncated = truncated || threads.truncated
-        }
         context.truncated = truncated
         return context
-    }
-
-    private static func threadsOfViewer(
-        _ pr: PRKey, viewer: String, on github: GitHubClient
-    ) async throws(GitHubError) -> (threads: [ViewerThread], truncated: Bool) {
-        var threads: [ViewerThread] = []
-        var isCut = false
-        var after: String?
-        for page in 1...maxPages {
-            let query = GitHubQuery(
-                name: threadsName, text: threadsText,
-                variables: variables(pr).merging([
-                    "after": after.map(GraphQLValue.string) ?? .null
-                ]) { first, _ in first })
-            let answer = try ReviewAnswer.threadsPage(await github.read(query), viewer: viewer)
-                .get()
-            threads += answer.threads
-            isCut = isCut || answer.isCut
-            after = answer.next
-            if after == nil { return (threads, isCut) }
-            if page == maxPages { return (threads, true) }
-        }
-        return (threads, isCut)
     }
 
     private static func variables(_ pr: PRKey) -> [String: GraphQLValue] {

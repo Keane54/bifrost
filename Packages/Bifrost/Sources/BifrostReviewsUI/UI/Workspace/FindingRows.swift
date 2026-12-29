@@ -20,18 +20,15 @@ struct FindingsView: View {
         }
     }
 
-    // What became of the findings, and which commit they're about when neither the card nor the
-    // heading says that there are newer ones.
+    // What became of the findings, and which commit they're about when there are newer ones.
     @ViewBuilder private func says(_ run: ReviewRun?, _ work: AgentWork?) -> some View {
         let findings = page.findings
         let isDone = run?.findings.isEmpty == false && findings.open.isEmpty
-        let saysCommits =
-            work?.icon == .commit && (work?.needsYou != nil || work?.whyOff == nil)
         let lines: [String] =
             run == nil
             ? (work?.icon == .waiting ? [work?.line] : []).compactMap(\.self)
             : [
-                saysCommits ? nil : findings.says,
+                findings.says,
                 isDone ? AgentReviewText.done(areInDraft: findings.areInDraft) : nil,
             ].compactMap(\.self)
         if !lines.isEmpty {
@@ -260,6 +257,7 @@ struct FindingRow: View {
         let place = findings.place(saved)
         let at = AgentReviewText.place(place)
         let kind = AgentReviewText.kind(saved.finding.kind)
+        let standing = page.standing(saved)
         // A box you're typing in stays.
         let isOpen =
             hasBox || !page.talkFolds.isFolded(.finding(saved.id), usually: !isFirst)
@@ -276,9 +274,11 @@ struct FindingRow: View {
                 if words.title != nil {
                     RowPlace(text: at, path: place?.path ?? "")
                 }
+                if let standing { SmallText(standing).fixedSize() }
                 KindText(kind: saved.finding.kind)
             }
-            .accessibilityLabel([words.title, at, kind].compactMap(\.self).joined(separator: ", "))
+            .accessibilityLabel(
+                [words.title, at, standing, kind].compactMap(\.self).joined(separator: ", "))
             // Not on the whole of it, as a scroll view doesn't find that.
             .id(FindingsView.box(saved.id))
             if isOpen { inside(words.text).inRow(Look.agent) }
@@ -292,8 +292,9 @@ struct FindingRow: View {
             if spot == .changed {
                 Text("Outdated")
             } else if spot == .lost {
-                Text("Written on \(findings.run?.commit.short ?? "")")
+                Text("Written on \(findings.commit(of: saved))")
             }
+            RaisedLink(saved: saved, page: page)
             if !hasBox {
                 Prose(text)
                 if saved.finding.kind == .bug, let rule = findings.rule(over: saved) {

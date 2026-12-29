@@ -409,6 +409,10 @@ struct NoteView: View {
     @ViewBuilder private func about(_ note: DraftNote, _ author: DraftAuthor) -> some View {
         let place = note.anchor.place
         let isPlaced = writing.isPlaced(note)
+        if let saved = page.findings.saved(for: note), let standing = page.standing(saved) {
+            SmallText(standing)
+            RaisedLink(saved: saved, page: page)
+        }
         if !isPlaced {
             Text(writing.hasMoved ? "Outdated" : "Written on \(note.anchor.commit.short)")
             Text(verbatim: note.anchor.text).font(WritingLook.code)

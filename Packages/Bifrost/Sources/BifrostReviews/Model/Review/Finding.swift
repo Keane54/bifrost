@@ -30,6 +30,26 @@ package struct FindingPlace: Sendable, Hashable {
     }
 }
 
+// The point is on GitHub already: the link of the conversation, review or comment that has it, and
+// who wrote that.
+package struct RaisedPoint: Sendable, Equatable {
+    package var url: String
+    package var login: String
+
+    package init(url: String, login: String) {
+        self.url = url
+        self.login = login
+    }
+
+    init?(_ value: JSONValue) {
+        guard let url = value.object?["url"]?.string, let login = value.object?["by"]?.string
+        else { return nil }
+        self.init(url: url, login: login)
+    }
+
+    var json: JSONValue { ["url": .string(url), "by": .string(login)] }
+}
+
 package struct Finding: Sendable, Equatable, StoredValue {
     package var kind: FindingKind
     // nil for a finding on the whole PR (a missing goal, an earlier point of a re-review).
@@ -43,10 +63,12 @@ package struct Finding: Sendable, Equatable, StoredValue {
     // SavedFinding.
     package var earlier: String?
     package var rule: String?
+    // Somebody has made the point already. Like those two, it's only here in the result.
+    package var raised: RaisedPoint?
 
     package init(
         kind: FindingKind, place: FindingPlace?, body: String, onDiff: Bool,
-        earlier: String? = nil, rule: String? = nil
+        earlier: String? = nil, rule: String? = nil, raised: RaisedPoint? = nil
     ) {
         self.kind = kind
         self.place = place
@@ -54,6 +76,7 @@ package struct Finding: Sendable, Equatable, StoredValue {
         self.onDiff = onDiff
         self.earlier = earlier
         self.rule = rule
+        self.raised = raised
     }
 
     // The line comment of the finding when the diff shows its place. Else nil: GitHub refuses a

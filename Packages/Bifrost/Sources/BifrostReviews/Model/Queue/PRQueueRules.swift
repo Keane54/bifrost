@@ -85,6 +85,7 @@ private struct PRQueueRules {
     private func request(_ row: ReviewRow, _ state: ToReviewState) -> PRQueueRow {
         let pr = pulls[row.id]
         var actions: [PRQueueRow.Action] = row.reviewable ? [.review] : []
+        if row.reviewable, row.seenBefore != nil { actions.append(.fullReview) }
         if state == .queued || state == .trustNeeded { actions.append(.cancelReview) }
         if row.flash { actions.append(.snooze) }
         let yours = pr?.viewerReviews.compactMap(\.submittedAt).max()

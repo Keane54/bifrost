@@ -293,6 +293,15 @@ package enum RowState: Sendable, Equatable {
 package struct ReviewRow: Sendable, Equatable, Identifiable {
     package var id: PRKey
     package var state: RowState
+    package enum SeenBefore: Sendable, Equatable {
+        case newest, older
+
+        // Huginn's last round and your reviews. When Huginn has never read it, yours count.
+        init?(huginns: String?, yours: [String?], head: String) {
+            if huginns == nil, yours.isEmpty { return nil }
+            self = huginns.map { $0 == head } ?? yours.contains(head) ? .newest : .older
+        }
+    }
     // Line 1. repo is the name of the repository, without the owner. dot is the colour of
     // Claude's result before the repository (For review). tag follows the title: "team" for a team
     // request (For review), or the cross of failed checks (My PRs).
@@ -337,6 +346,8 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     // For review: the CI state of the PR, or nil when the PR has no checks. Failing CI stops the
     // flash of a new request (flash).
     package var ci: CIState?
+    // For review: what a review would start from, or nil when it's the first.
+    package var seenBefore: SeenBefore?
     // For review: failed checks are why no review can start (PullRequest.checksStopReview).
     package var isStoppedByChecks = false
     // For review: GitHub couldn't give the checks (Rollup.unread).

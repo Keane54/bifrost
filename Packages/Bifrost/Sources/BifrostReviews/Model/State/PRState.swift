@@ -119,6 +119,8 @@ package struct ActiveRound: Sendable, Equatable, StoredValue {
     // The run that an update of its findings goes into (ReviewRounds.updateFindings). nil for a
     // round of its own.
     package var updates: String?
+    // Review rounds: you asked for all of it again (QueueEntry.isFull).
+    package var isFull = false
 
     package init(
         phase: RoundPhase, startedAt: Date, at: Date, headSHA: CommitID? = nil,
@@ -168,6 +170,7 @@ package struct ActiveRound: Sendable, Equatable, StoredValue {
             updates: object.read("updates", &dropped, \.string))
         askedAt = object.read("askedAt", &dropped, \.time)
         branch = object.read("branch", &dropped, \.string)
+        isFull = object.flag("full", &dropped)
     }
 
     package var stored: JSONValue {
@@ -187,6 +190,7 @@ package struct ActiveRound: Sendable, Equatable, StoredValue {
         if let base { fields["base"] = base.json }
         if let askedAt { fields["askedAt"] = .time(askedAt) }
         if let updates { fields["updates"] = .string(updates) }
+        if isFull { fields["full"] = true }
         return .object(fields)
     }
 }

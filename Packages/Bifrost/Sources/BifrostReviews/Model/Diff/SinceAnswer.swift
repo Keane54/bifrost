@@ -67,6 +67,28 @@ extension SavedReview {
     }
 }
 
+extension SavedReview {
+    // What Huginn's last finished round read. An update of the findings keeps the commit and the
+    // time of its run, so it doesn't move this one.
+    package var lastRound: ReviewedVersion? {
+        runs.max { $0.at < $1.at }.map {
+            ReviewedVersion(commit: $0.commit, base: $0.base, at: $0.at)
+        }
+    }
+
+    // From when Huginn knows what everybody said, or nil when it has never read this PR. A run that
+    // doesn't say knows nothing of it.
+    var discussionReadAt: Date? {
+        runs.isEmpty ? nil : runs.compactMap(\.readAt).max() ?? .distantPast
+    }
+
+    // When you last reviewed it, whether or not that one can be compared.
+    func lastReviewTime(with onGitHub: ViewerReview?) -> Date? {
+        [newestReview?.at, unreadReview, onGitHub.map { $0.submittedAt ?? .distantFuture }]
+            .compactMap(\.self).max()
+    }
+}
+
 struct SinceAnswer: Equatable {
     // The step of the rule that answered, 1 to 6. The seventh is about single files (notSeparated).
     var step: Int

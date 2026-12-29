@@ -94,7 +94,7 @@ package enum ReviewResult {
     ]
     private static let findingKeys: Set = [
         "kind", "path", "line", "side", "startLine", "startSide", "body", "earlier",
-        "rule",
+        "rule", "thread",
     ]
     private static let findingNeeds = ["kind", "body"]
     private static let placeKeys = ["path", "line", "side", "startLine", "startSide"]
@@ -155,13 +155,16 @@ package enum ReviewResult {
         }
         var findings: [Finding] = []
         for (index, item) in items.enumerated() {
-            findings.append(input.named(try finding(item, number: index + 1, diff: input.diff)))
+            let one = try finding(item, number: index + 1, diff: input.diff)
+            findings.append(input.named(one, thread: item.object?["thread"]?.string))
         }
         if recommendation != .requestChanges && findings.contains(where: input.asksForChanges) {
             throw ResultRefusal(
                 "a finding is a bug, but the recommendation is \(name(recommendation))")
         }
-        if recommendation != .approve && summary.isEmpty && !findings.aboveNits {
+        // What somebody has said already isn't sent again, so it's no text for the author.
+        let isText = findings.filter { $0.raised == nil }.aboveNits
+        if recommendation != .approve && summary.isEmpty && !isText {
             throw ResultRefusal("a \(name(recommendation)) recommendation has no text")
         }
         return try fitsGitHub(
@@ -319,7 +322,7 @@ package enum ReviewResult {
     // whole PR), and a body with no control character other than a line break or a tab. onDiff is
     // true when a hunk of the diff of the round shows the place. A null in the place is as if it
     // weren't there, as the agent can copy it from an earlier finding (EarlierFinding.json).
-    // Whatever earlier and rule hold never refuses the file: one that isn't an ID is no ID.
+    // Whatever earlier, rule and thread hold never refuses the file: one that isn't known is none.
     private static func finding(_ value: JSONValue, number n: Int, diff: [DiffFile])
         throws(ResultRefusal) -> Finding
     {

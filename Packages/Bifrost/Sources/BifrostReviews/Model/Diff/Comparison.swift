@@ -74,6 +74,14 @@ package enum TargetChange: Sendable, Equatable {
     case renamed(from: String, sameDiff: Bool)
     case rewritten
     case unknown
+
+    // With nothing pushed, the diff is still the one it was.
+    var hasSameDiff: Bool {
+        switch self {
+        case .same, .renamed(_, sameDiff: true): true
+        case .renamed, .rewritten, .unknown: false
+        }
+    }
 }
 
 package enum FileKind: Sendable, Equatable {

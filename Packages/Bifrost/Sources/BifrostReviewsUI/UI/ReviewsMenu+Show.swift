@@ -9,9 +9,10 @@ import BifrostWindows
 
 extension ReviewsMenu {
     package static func rows(
-        _ items: [ReviewsMenuItem], isOn: (ReviewsMenuItem) -> Bool = { _ in true }
+        _ items: [ReviewsMenuItem], of row: ReviewRow? = nil,
+        isOn: (ReviewsMenuItem) -> Bool = { _ in true }
     ) -> [MenuRow] {
-        items.map { .item(MenuItemSpec(id: $0.rawValue, label: $0.label, enabled: isOn($0))) }
+        items.map { .item(MenuItemSpec(id: $0.rawValue, label: label($0, row), enabled: isOn($0))) }
     }
 
     // Show the menu of the row of the PR at the placement over the window. The menu follows the

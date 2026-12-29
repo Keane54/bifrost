@@ -385,7 +385,7 @@ struct ReviewRowActions: View {
                     .tip(live ? status.tip : nil)
             }
             ForEach(ReviewsMenu.buttons(row), id: \.self) { item in
-                Button(item.label) {
+                Button(ReviewsMenu.label(item, row)) {
                     if item == .approve {
                         model.approve(row.id, click: UserClick())
                     } else {

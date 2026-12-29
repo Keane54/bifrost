@@ -1067,11 +1067,11 @@ Feedback and `FindingViews.swift` in the code, with the rules in `ReviewFindings
 - In Feedback they're under a heading with what Huginn suggests, "Huginn: Request changes", and how
   many are left to look at. While Huginn is at work, or can't start, the heading says that too. All
   of it is only there to read: it never picks anything in the sheet.
-- When there are newer commits, the card says so, or the heading does. With something else to say
-  there, such as "Waiting for checks", a line under the heading has the commit it was about.
+- When there are newer commits, the card says so, with Review changes, or the heading does. A line
+  under the heading has the commit that the findings are about.
 - Without a review the heading is there when Huginn has something to say or to offer that isn't in
   its card (see "Huginn's card").
-- The menu at the ··· has what Huginn can do now, such as Open session, Review again, Stop or
+- The menu at the ··· has what Huginn can do now, such as Open session, Review, Stop or
   Cancel, and then **Dismissed**, **Rules** and **Unused** with how many there are. Each of those
   three opens under the findings and has a tick while it's open, and the same item closes it. It's
   the only one on the page, so with it there Huginn's card has none.
@@ -1092,7 +1092,10 @@ Feedback and `FindingViews.swift` in the code, with the rules in `ReviewFindings
   panel, and only you see it.
 - **Edit** lets you change the words first. The box has Add to draft and Cancel. Your words are kept
   with the finding, so they're still there after a restart, and Cancel puts Huginn's back. When
-  Huginn reviews again meanwhile, they stay with the review they were about.
+  Huginn reviews again they come along, and the finding says "Withdrawn" when Huginn doesn't say it
+  any more.
+- When somebody has made the point on GitHub already it says "Raised by" and who that was, and Open
+  conversation goes there. A comment in your draft says both of these too, and stays as it is.
 - One about the whole pull request is only in Feedback, and so is Huginn's summary. They have the
   same buttons. GitHub has one text for the whole pull request, the summary of the review, so
   everything you add goes in there, one after the other, and Your draft has it as one comment,
@@ -1142,8 +1145,8 @@ stands. `AgentWork.needsYou` decides that and `HuginnCard.swift` draws it.
 
 | When | It says | Its button |
 |---|---|---|
-| There's no review yet and one can start | Huginn, Not reviewed | Start review |
-| Huginn hasn't seen the newest commits | Huginn, 3 commits not reviewed | Review again |
+| There's no review yet and one can start | Huginn, Not reviewed | Review |
+| Huginn hasn't seen the newest commits | Huginn, 3 commits not reviewed | Review changes |
 | One question | Huginn, Question, with the question under it | The answers |
 | Several questions | Huginn, 2 questions | Answer |
 | A question in the session | Huginn, Question | Open session |
@@ -1405,11 +1408,12 @@ drag it to is kept as well, one for each place. `SessionSplit` has the places an
 - The line under it says what a message is for: it's included in the review or the fixes while
   Huginn works, a reply lets a review go on that waits for your answer, and after a review you can
   ask about a finding or correct it.
-- **Update findings** is in a box there once you've talked with Huginn after its review, as the
-  findings don't include that yet. It asks Huginn for them again and keeps what you've done to
-  them, and what's new comes in without a tick, as `docs/behaviour/reviews.md`, "Review rounds",
-  describes. It's off while Huginn is busy, and when it didn't work the box says so and you can
-  try again.
+- **Update findings** is in a box there once you've talked with Huginn after its review, or somebody
+  has written on GitHub since, as the findings don't include that yet. It asks Huginn for them again
+  and keeps what you've done to them, and what's new comes in without a tick, as
+  `docs/behaviour/reviews.md`, "Review rounds", describes. Afterwards the box says what came of it,
+  such as "1 new, 2 changed" or "No changes". It's off while Huginn is busy, and when it didn't work
+  or can't start the box says why.
 - **Discuss** on a finding opens the session with the finding's title and place in the prompt, for
   you to finish and send. It doesn't do that while Huginn waits for an answer, as the text would
   be taken for one, and says so.

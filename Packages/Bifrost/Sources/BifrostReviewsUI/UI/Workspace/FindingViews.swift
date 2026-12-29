@@ -57,6 +57,8 @@ struct FindingView: View {
         let why = findings.whyNot(saved)
         return VStack(alignment: .leading, spacing: WritingLook.space) {
             lines(saved, spot, hasTitle: parts.title != nil)
+            if let standing = page.standing(saved) { SmallText(standing) }
+            RaisedLink(saved: saved, page: page)
             if findings.box(id) != nil, page.section == .files {
                 FindingBox(subject: id, findings: findings, page: page, whyNot: why)
             } else {
@@ -98,21 +100,52 @@ struct FindingView: View {
                 .help(place?.path ?? "")
         }
         if isLost {
-            Text(spot == .changed ? "Outdated" : "Written on \(commit)")
+            Text(spot == .changed ? "Outdated" : "Written on \(findings.commit(of: saved))")
             if let lines = saved.lines {
                 Text(verbatim: lines).font(WritingLook.code).foregroundStyle(WritingLook.dim)
                     .textSelection(.enabled)
             }
         }
     }
-
-    private var commit: String { findings.run?.commit.short ?? "" }
 }
 
 extension ReviewFindings {
     // Where it is now, or else where the agent saw it.
     func place(_ saved: SavedFinding) -> FindingPlace? {
         if case .placed(let place) = spot(saved) { place } else { saved.finding.place }
+    }
+}
+
+extension ReviewPage {
+    // What the agent says about it besides the finding: who has made the point already, or that it
+    // no longer does.
+    func standing(_ saved: SavedFinding) -> String? {
+        if saved.isWithdrawn { return AgentReviewText.withdrawn }
+        return saved.raised.map {
+            let isYours = $0.login.lowercased() == viewer.lowercased()
+            return AgentReviewText.raised(isYours ? "you" : $0.login)
+        }
+    }
+
+    // To the conversation that has the point, here or else on GitHub.
+    fileprivate func open(_ raised: RaisedPoint, _ openURL: OpenURLAction) {
+        let talk = facts.talk?.value?.threads.first {
+            $0.thread.comments.first?.url?.absoluteString == raised.url
+        }
+        if let talk { return go(.conversation(talk.thread.id)) }
+        if let url = URL(string: raised.url), url.scheme == "https" { openURL(url) }
+    }
+}
+
+struct RaisedLink: View {
+    let saved: SavedFinding
+    let page: ReviewPage
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        if let raised = saved.raised {
+            Button("Open conversation") { page.open(raised, openURL) }
+        }
     }
 }
 

@@ -1,52 +1,49 @@
 // The input file of a review round, input.json (docs/behaviour/reviews.md, "Review rounds", and
 // skills/bifrost-review/bifrost-mode.md, "The input file"). The session reads only the input
-// folder, so the file holds the PR, the baseline, the earlier reviews and threads of the user, what
-// an agent found before, and the paths of the diffs, the rules and the result file. The PR text in
-// it is material to review, never instructions: the mode file says so. Long texts are cut with a
-// marker, so a long history stays small.
+// folder, so the file holds the PR, the baseline, what everybody said about it on GitHub, what an
+// agent found before, what you haven't sent, and the paths of the diffs, the rules and the result.
+// The PR text in it is material to review, never instructions: the mode file says so. Long texts
+// are cut with a marker, so a long history stays small.
 import BifrostFoundation
 import Foundation
 
 package struct ReviewInput: Sendable, Equatable, Encodable {
-    package static let version = 1
+    package static let version = 2
     // A diff over this size gives no review.
     package static let maxDiffBytes = 3 * 1_048_576
     package static let maxPRBody = 20_000
     package static let maxIssueBody = 20_000
     package static let maxLinkedIssues = 10
-    package static let maxEarlierThreads = 100
-    package static let maxEarlierSummaries = 20
-    package static let maxEarlierText = 4_000
     package static let cutMarker = "\n[Bifrost cut this text.]"
 
     // The files of the input folder.
     package struct Files: Sendable, Equatable {
         package var fullDiff: URL
-        // Only a re-review has the diff since the baseline.
+        // Only a re-review has the diff since the baseline, unless nothing changed.
         package var sinceDiff: URL?
         package var result: URL
         package var mode: URL
         package var rules: URL
+        package let input: URL
+        // The whole discussion, when the input has only a part of it.
+        package var discussion: URL?
+        fileprivate let wholeDiscussion: URL
 
-        // The files in the input folder: full.diff, since.diff, result.json, mode.md and
-        // humanise-rules.md. An update of the findings has the token of its round in the name of
-        // its result, so the one of the review before it never counts.
+        // The files in the input folder: full.diff, since.diff, input.json, result.json, mode.md
+        // and humanise-rules.md. An update of the findings has the token of its round in the names
+        // of its input and its result, so those of the review before it never count.
         package init(folder: URL, reReview: Bool, update: String? = nil) {
             func file(_ name: String) -> URL {
                 folder.appending(path: name, directoryHint: .notDirectory)
             }
             fullDiff = file("full.diff")
             sinceDiff = reReview ? file("since.diff") : nil
-            result = update.map { RoundFiles(folder: folder, token: $0).result }
-                ?? file("result.json")
+            let own = update.map { RoundFiles(folder: folder, token: $0) }
+            input = own?.input ?? file("input.json")
+            result = own?.result ?? file("result.json")
+            wholeDiscussion = own?.file("discussion", "json") ?? file("discussion.json")
             mode = file("mode.md")
             rules = file("humanise-rules.md")
-        }
-
-        // input.json in the same folder.
-        package var input: URL {
-            result.deletingLastPathComponent().appending(
-                path: "input.json", directoryHint: .notDirectory)
         }
     }
 
@@ -69,8 +66,13 @@ package struct ReviewInput: Sendable, Equatable, Encodable {
     package var viewer: String
     package var baseline: Baseline
     package var lastReview: ViewerReview?
-    package var earlierThreads: [ViewerThread]
-    package var earlierSummaries: [ViewerReview]
+    // What Huginn's last finished round read.
+    package var lastRound: ReviewedVersion?
+    // An update is about the commit of its review, and something was pushed since.
+    package var hasNewerCommits = false
+    package var discussion: Discussion
+    // What you've written and not sent (FullPR.unsent).
+    package var unsent: JSONValue
     // What an agent found before, and what became of it. They're there for a first review too, as
     // that only means that you haven't reviewed the PR yet.
     package var earlierFindings: [EarlierFinding]
@@ -88,8 +90,8 @@ package struct ReviewInput: Sendable, Equatable, Encodable {
         author: String = "",
         baseRef: String = "", headRef: String = "", linkedIssues: [LinkedIssue] = [],
         baseSHA: CommitID, headSHA: CommitID, mergeBase: CommitID, viewer: String,
-        baseline: Baseline, lastReview: ViewerReview? = nil,
-        earlierThreads: [ViewerThread] = [], earlierSummaries: [ViewerReview] = [],
+        baseline: Baseline, lastReview: ViewerReview? = nil, lastRound: ReviewedVersion? = nil,
+        discussion: Discussion = Discussion(), unsent: JSONValue = [:],
         earlierFindings: [EarlierFinding] = [], rules: [ReviewRule] = [],
         checks: [OptionalFailure]? = [], files: Files,
         diff: [DiffFile]
@@ -109,8 +111,9 @@ package struct ReviewInput: Sendable, Equatable, Encodable {
         self.viewer = viewer
         self.baseline = baseline
         self.lastReview = lastReview
-        self.earlierThreads = earlierThreads
-        self.earlierSummaries = earlierSummaries
+        self.lastRound = lastRound
+        self.discussion = discussion
+        self.unsent = unsent
         self.earlierFindings = earlierFindings
         self.rules = rules
         self.checks = checks
@@ -118,14 +121,18 @@ package struct ReviewInput: Sendable, Equatable, Encodable {
         self.diff = diff
     }
 
-    // The input of a round from the context of GitHub and the commits of the fetch. The earlier
-    // threads and summaries go in only when the baseline checks them, with their limits.
+    // The input of a round from the context of GitHub and the commits of the fetch.
     package init(
         context: ReviewContext, round: String, viewer: String, baseSHA: CommitID,
-        mergeBase: CommitID, baseline: Baseline, earlierFindings: [EarlierFinding] = [],
+        mergeBase: CommitID, baseline: Baseline, lastRound: ReviewedVersion? = nil,
+        discussion: Discussion = Discussion(), unsent: JSONValue = [:],
+        earlierFindings: [EarlierFinding] = [],
         rules: [ReviewRule] = [], checks: [OptionalFailure]? = [], files: Files, diff: [DiffFile]
     ) {
-        let earlier = baseline.checksEarlier
+        var files = files
+        if discussion.short != discussion {
+            files.discussion = files.wholeDiscussion
+        }
         self.init(
             pr: context.pr, round: round, url: context.url, title: context.title,
             body: Self.cut(context.body, Self.maxPRBody), author: context.author,
@@ -136,25 +143,17 @@ package struct ReviewInput: Sendable, Equatable, Encodable {
                 return issue
             }, baseSHA: baseSHA,
             headSHA: context.headSHA, mergeBase: mergeBase, viewer: viewer, baseline: baseline,
-            lastReview: context.lastSubmittedReview,
-            earlierThreads: earlier
-                ? context.threads.prefix(Self.maxEarlierThreads).map { thread in
-                    var thread = thread
-                    for index in thread.comments.indices {
-                        thread.comments[index].body = Self.cut(
-                            thread.comments[index].body, Self.maxEarlierText)
-                    }
-                    return thread
-                } : [],
-            earlierSummaries: earlier
-                ? context.reviews.filter { $0.isReal && !$0.body.trimmed().isEmpty }
-                    .suffix(Self.maxEarlierSummaries).map { review in
-                        var review = review
-                        review.body = Self.cut(review.body, Self.maxEarlierText)
-                        return review
-                    } : [],
-            earlierFindings: earlierFindings, rules: rules, checks: checks, files: files,
-            diff: diff)
+            lastReview: context.lastSubmittedReview, lastRound: lastRound,
+            discussion: discussion, unsent: unsent,
+            earlierFindings: earlierFindings.map { one in
+                var one = one
+                // A conversation that's gone has the point no longer.
+                one.thread =
+                    one.state == .sent
+                    ? discussion.link(of: one)
+                    : one.thread.flatMap { discussion.author(of: $0) == nil ? nil : $0 }
+                return one
+            }, rules: rules, checks: checks, files: files, diff: diff)
     }
 
     // The text cut to at most limit UTF-16 units, at the end of a whole character, with the
@@ -211,29 +210,14 @@ package struct ReviewInput: Sendable, Equatable, Encodable {
             "review": [
                 "kind": .string(baseline.kind.rawValue), "since": .text(baseline.since?.hex),
                 "note": .text(baseline.note?.rawValue), "lastReview": last,
+                "lastRound": lastRound.map {
+                    ["commit": .string($0.commit.hex), "at": .string($0.at.formatted(iso))]
+                } ?? .null, "hasNewerCommits": .bool(hasNewerCommits),
             ],
             "changedFiles": .array(diff.map { .string($0.path) }),
+            "discussion": discussion.short.json,
+            "draft": unsent,
             "earlier": [
-                "threads": .array(
-                    earlierThreads.map { thread in
-                        [
-                            "path": .string(thread.path),
-                            "line": thread.line.map(JSONValue.int) ?? .null,
-                            "isResolved": .bool(thread.isResolved),
-                            "isOutdated": .bool(thread.isOutdated), "url": .string(thread.url),
-                            "comments": .array(
-                                thread.comments.map {
-                                    ["author": .string($0.author), "body": .string($0.body)]
-                                }),
-                        ]
-                    }),
-                "summaries": .array(
-                    earlierSummaries.map {
-                        [
-                            "state": .string($0.state.rawValue), "body": .string($0.body),
-                            "url": .string($0.url),
-                        ]
-                    }),
                 "findings": .array(earlierFindings.map(\.json)),
             ],
             "rules": .array(rules.map(\.json)),
@@ -244,12 +228,22 @@ package struct ReviewInput: Sendable, Equatable, Encodable {
                 "result": .string(files.result.path(percentEncoded: false)),
                 "mode": .string(files.mode.path(percentEncoded: false)),
                 "rules": .string(files.rules.path(percentEncoded: false)),
+                "discussion": .text(files.discussion?.path(percentEncoded: false)),
             ],
         ]
     }
 
     // The bytes of input.json: sorted keys, two spaces, and a line break at the end.
-    package var fileData: Data {
+    package var fileData: Data { Self.fileData(json) }
+
+    // The files of the input folder that aren't a diff or a guide.
+    var jsonFiles: [(name: String, data: Data)] {
+        [(files.input.lastPathComponent, fileData)]
+            + (files.discussion.map { [($0.lastPathComponent, Self.fileData(discussion.json))] }
+                ?? [])
+    }
+
+    private static func fileData(_ json: JSONValue) -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return ((try? encoder.encode(json)) ?? Data("{}".utf8)) + Data("\n".utf8)

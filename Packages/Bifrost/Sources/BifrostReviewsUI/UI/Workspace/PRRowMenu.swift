@@ -28,7 +28,7 @@ enum PRRowMenu {
         for action in row.actions {
             let name = title(action, until: now.addingTimeInterval(links.list().snooze))
             // There's no agent in a build that only reads, and it says so rather than do nothing.
-            let isOff = links.readsOnly && action == .review
+            let isOff = links.readsOnly && [.review, .fullReview].contains(action)
             menu.addItem(
                 .running(isOff ? "\(name) (off in this version)" : name, isOn: !isOff) {
                     links.run(command(action, row.id))
@@ -40,6 +40,7 @@ enum PRRowMenu {
     private static func title(_ action: PRQueueRow.Action, until end: Date) -> String {
         switch action {
         case .review: "Review with Huginn"
+        case .fullReview: ReviewsMenuItem.fullReview.label
         case .cancelReview: "Cancel Huginn\u{2019}s review"
         case .snooze: "Snooze until \(end.formatted(date: .omitted, time: .shortened))"
         case .endSnooze: "Unsnooze"
@@ -50,6 +51,7 @@ enum PRRowMenu {
     private static func command(_ action: PRQueueRow.Action, _ pr: PRKey) -> ReviewsCommand {
         switch action {
         case .review: .review(pr)
+        case .fullReview: .fullReview(pr)
         case .cancelReview: .cancelReview(pr)
         case .snooze: .pause(pr)
         case .endSnooze: .endPause(pr)

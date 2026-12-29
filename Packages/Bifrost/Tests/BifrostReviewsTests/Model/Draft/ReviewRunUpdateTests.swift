@@ -51,8 +51,9 @@ struct ReviewRunUpdateTests {
         #expect(read.updated(with: try run("last", [])).findings.isEmpty)
     }
 
-    // Each of these is something you did, so it stays when the agent leaves the finding out. The
-    // agent's same words for it aren't there twice, and other words are one more, without a tick.
+    // Each of these is something you did, so it stays when the agent leaves the finding out, and
+    // one that you could still send says so. The agent's same words for it aren't there twice, and
+    // other words are one more, without a tick.
     @Test(arguments: ["edit", "dismiss", "untick", "draft", "sent"])
     func whatYouDidStays(_ what: String) throws {
         var old = try run("old", [bug, nit])
@@ -65,7 +66,10 @@ struct ReviewRunUpdateTests {
         default: old.findings[0].state = .submitted
         }
         let yours = old.findings[0]
-        expectEqual(old.updated(with: try run("new", [])).findings, [yours])
+        let left = try #require(old.updated(with: try run("new", [])).findings.first)
+        expectEqual(left.isWithdrawn, !["dismiss", "sent"].contains(what))
+        #expect(left.id == yours.id && left.finding == yours.finding)
+        #expect(left.state == yours.state && left.edited == yours.edited)
         let other = ReviewData.finding(.bug, line: 4, body: "It can be nil.", onDiff: true)
         let moved = ReviewData.finding(.bug, line: 7, body: "One too many.", onDiff: true)
         // The nit is on the same line, and it's still itself.
@@ -74,6 +78,22 @@ struct ReviewRunUpdateTests {
         #expect(new.findings[0] == old.findings[1] && new.findings[1] == yours)
         #expect(new.findings.suffix(2).allSatisfy { $0.state == .open })
         expectEqual(new.editedSummary, "Mine.")
+    }
+
+    // It says what came of it, also after a restart. What you've dismissed isn't gone.
+    @Test func anUpdateSaysWhatChanged() throws {
+        var old = try run("old", [bug, nit, minor])
+        #expect(old.change == nil)
+        expectEqual(old.updated(with: try run("same", [bug, nit, minor])).change, FindingsChange())
+        let reworded = ReviewData.finding(.bug, line: 4, body: "Off by two.", onDiff: true)
+        var again = reworded
+        again.earlier = "old-0"
+        let other = ReviewData.finding(.nit, line: 12, body: "Another one.", onDiff: true)
+        let new = old.updated(with: try run("new", [again, nit, other]))
+        expectEqual(new.change, FindingsChange(new: 1, changed: 1, gone: 1))
+        expectEqual(ReviewRun(new.json)?.change, new.change)
+        old.findings[2].state = .dismissed
+        expectEqual(old.updated(with: try run("last", [bug, nit])).change, FindingsChange())
     }
 
     @Test func theTimeOfAnUpdateIsInTheFile() throws {

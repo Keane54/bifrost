@@ -68,6 +68,12 @@ package struct CloneReader: Sendable {
         }
     }
 
+    // Since a version that's given, which can be one that only Huginn has read.
+    @concurrent func compare(_ pr: PRNow, since seen: ReviewedVersion) async throws -> Comparison {
+        guard end != nil else { return try await limited.compare(pr, since: seen) }
+        return try await since(seen, pr, compare(pr, .all, saved: SavedReview()))
+    }
+
     // What a push of Bifrost's own changes: its one commit or its merge against the head it goes
     // on.
     @concurrent package func compare(from: CommitID, to: CommitID) async throws -> Comparison {

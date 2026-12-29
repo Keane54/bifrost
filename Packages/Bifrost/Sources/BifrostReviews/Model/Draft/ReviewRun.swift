@@ -41,8 +41,8 @@ package struct SavedFinding: Sendable, Equatable, Identifiable {
         }
     }
 
-    package let id: String
-    // The finding as the agent wrote it, with its place on the commit of the run.
+    package fileprivate(set) var id: String
+    // The finding as the agent wrote it, with its place on the commit of the run, or of its origin.
     package let finding: Finding
     // The text of its lines on that commit, or nil when the diff of the round didn't show them.
     package let lines: String?
@@ -50,26 +50,43 @@ package struct SavedFinding: Sendable, Equatable, Identifiable {
     package internal(set) var earlier: String?
     // The rule of the repository that covers it (ReviewRules), or nil.
     package internal(set) var rule: String?
+    // Somebody has made the point on GitHub already.
+    package fileprivate(set) var raised: RaisedPoint?
+    // The agent doesn't say it any more, and it's only here as you've edited it or have it in your
+    // draft.
+    package fileprivate(set) var isWithdrawn = false
+    // What the lines of one like that are on, as it's from an older run.
+    package fileprivate(set) var origin: Origin?
     // Your text in place of the agent's, or nil.
     package var edited: String?
     package var state: State {
         didSet { movedToSummary = false }
     }
+    package struct Origin: Sendable, Equatable {
+        package var commit: CommitID
+        package var base: CommitID?
+    }
+
+    package func origin(in run: ReviewRun) -> Origin {
+        origin ?? Origin(commit: run.commit, base: run.base?.mergeBases.first)
+    }
+
     // It has lines, but it went into the summary, as GitHub takes no comment there.
     fileprivate(set) var movedToSummary = false
     // How it was before you did anything with it.
     fileprivate var start: State
     fileprivate var unknown = UnknownFields()
 
-    // The bug and minor findings start in the review, the nits don't.
+    // The bug and minor findings start in the review. The nits don't, and neither does what
+    // somebody has said already.
     package init(id: String, _ finding: Finding, lines: String? = nil) {
         self.id = id
-        (earlier, rule) = (finding.earlier, finding.rule)
+        (earlier, rule, raised) = (finding.earlier, finding.rule, finding.raised)
         var finding = finding
-        (finding.earlier, finding.rule) = (nil, nil)
+        (finding.earlier, finding.rule, finding.raised) = (nil, nil, nil)
         self.finding = finding
         self.lines = lines
-        start = Self.start(finding)
+        start = raised == nil ? Self.start(finding) : .open
         state = start
     }
 
@@ -93,9 +110,39 @@ package struct SavedFinding: Sendable, Equatable, Identifiable {
     func goingOn(from old: SavedFinding?) -> SavedFinding {
         var one = self
         one.earlier = old?.id
-        if let old { (one.start, one.state, one.edited) = (old.start, old.state, old.edited) }
+        guard let old else { return one }
+        one.edited = old.edited
+        // Once somebody else says it, or no longer does, it starts anew, unless you chose already.
+        if (old.raised == nil) == (raised == nil) || old.isTouched {
+            (one.start, one.state) = (old.start, old.state)
+        }
         return one
     }
+
+    // This one, which is one that you sent.
+    func again(_ sent: SavedFinding) -> SavedFinding {
+        var one = self
+        one.earlier = sent.id
+        return one
+    }
+
+    // What the agent says about yours now. The rest of it is yours.
+    fileprivate func now(_ raised: RaisedPoint?, isWithdrawn: Bool) -> SavedFinding {
+        var one = self
+        (one.raised, one.isWithdrawn) = (raised, isWithdrawn)
+        return one
+    }
+
+    // The same finding in a newer run, which doesn't have it.
+    func withdrawn(as id: String, from run: ReviewRun) -> SavedFinding {
+        var one = now(raised, isWithdrawn: true)
+        one.origin = origin(in: run)
+        (one.id, one.earlier) = (id, self.id)
+        return one
+    }
+
+    // It's neither dismissed nor on its way to GitHub.
+    package var isOpen: Bool { state == .open || state == .included }
 
     // A rule put it with the dismissed ones and you've left it there.
     package var isByRule: Bool { state == .dismissed && start == .dismissed }
@@ -166,8 +213,13 @@ package struct ReviewRun: Sendable, Equatable, Identifiable {
     // didn't have it.
     package let base: ReviewedBase?
     package let at: Date
+    // From when the agent knows what everybody said on GitHub. nil: nobody noted it, as in a run of
+    // before 2.3.1, which only ever got your own conversations.
+    package private(set) var readAt: Date?
     // When its findings last changed after a talk with the agent, or nil.
     package private(set) var updatedAt: Date?
+    // What that did to them.
+    package private(set) var change: FindingsChange?
     package let verdict: Recommendation
     package let reason: String
     package let note: String
@@ -185,9 +237,10 @@ package struct ReviewRun: Sendable, Equatable, Identifiable {
     // The result of a round on the commit. diff is the text of the diff of the round.
     package init(
         _ outcome: ReviewOutcome, id: String, commit: CommitID, at: Date, diff: String,
-        base: ReviewedBase? = nil
+        base: ReviewedBase? = nil, readAt: Date? = nil
     ) {
         self.id = id
+        self.readAt = readAt
         self.commit = commit
         self.base = base
         self.at = at
@@ -253,15 +306,37 @@ package struct ReviewRun: Sendable, Equatable, Identifiable {
         }
         let unseen = zip(new.findings, old).filter { $1 == nil && !isYours($0.finding) }
         let added = sorted(unseen.map { $0.0.starting(.open) })
+        var change = FindingsChange(new: added.count, isOtherVerdict: verdict != new.verdict)
+        for (one, old) in zip(new.findings, old) {
+            guard let old else { continue }
+            let isSaidAnew = !old.isTouched && old.finding != one.finding
+            if isSaidAnew || old.raised != one.raised || old.isWithdrawn { change.changed += 1 }
+        }
+        change.gone = rest.count {
+            $0.state != .dismissed && $0.state != .submitted && !$0.isWithdrawn
+        }
         let said = zip(new.findings, old).compactMap { one, old -> SavedFinding? in
             guard let old else { return added.first { $0.id == one.id } }
-            if old.isTouched { return old }
+            if old.origin != nil {
+                // It came along from an older run, and now it has lines in this one. A comment of
+                // your draft can know it by its ID.
+                var next = one.goingOn(from: old)
+                (next.id, next.earlier) = (old.id, old.earlier)
+                return next
+            }
+            if old.isTouched { return old.now(one.raised, isWithdrawn: false) }
             var next = old.finding == one.finding ? old : one.starting(old.state)
-            (next.earlier, next.rule) = (old.earlier, one.rule)
+            if (old.raised == nil) != (one.raised == nil) { next = one.starting(one.start) }
+            (next.earlier, next.rule, next.raised) = (old.earlier, one.rule, one.raised)
             return next
         }
         var run = ReviewRun(self, new)
-        run.findings = said + rest.filter(\.isTouched)
+        run.change = change
+        run.findings =
+            said
+            + rest.filter(\.isTouched).map {
+                $0.isOpen || $0.state == .drafted ? $0.now($0.raised, isWithdrawn: true) : $0
+            }
         return run
     }
 
@@ -272,6 +347,7 @@ package struct ReviewRun: Sendable, Equatable, Identifiable {
         base = old.base
         at = old.at
         updatedAt = new.at
+        readAt = new.readAt ?? old.readAt
         verdict = new.verdict
         reason = new.reason
         note = new.note
@@ -341,6 +417,12 @@ package struct ReviewRun: Sendable, Equatable, Identifiable {
         findings[at].edited = text
     }
 
+    // What the agent says now about one that's in your draft.
+    mutating func say(_ finding: String, _ raised: RaisedPoint?, isWithdrawn: Bool) {
+        guard let at = findings.firstIndex(where: { $0.id == finding }) else { return }
+        findings[at] = findings[at].now(raised, isWithdrawn: isWithdrawn)
+    }
+
     package var isSummaryTaken: Bool { summaryState == .drafted || summaryState == .submitted }
 
     package mutating func markSummary(_ state: SavedFinding.State) { summaryState = state }
@@ -408,6 +490,8 @@ extension ReviewRun {
         self.id = id
         self.commit = commit
         updatedAt = fields["updatedAt"]?.time
+        change = fields["change"].flatMap(FindingsChange.init)
+        readAt = fields["readAt"]?.time
         base = fields["base"].flatMap(ReviewedBase.init)
         self.at = at
         self.verdict = verdict
@@ -422,6 +506,8 @@ extension ReviewRun {
         // A base that doesn't read stays in the file as it is.
         if base != nil { known.insert("base") }
         if updatedAt != nil { known.insert("updatedAt") }
+        if readAt != nil { known.insert("readAt") }
+        if change != nil { known.insert("change") }
         unknown = UnknownFields(fields, known: known)
     }
 
@@ -437,6 +523,8 @@ extension ReviewRun {
         if summaryState != .open { fields["summaryState"] = .string(summaryState.name) }
         if let base { fields["base"] = base.json }
         if let updatedAt { fields["updatedAt"] = .time(updatedAt) }
+        if let readAt { fields["readAt"] = .time(readAt) }
+        if let change { fields["change"] = change.json }
         return .object(unknown.merged(with: fields))
     }
 }
@@ -469,6 +557,16 @@ extension SavedFinding {
         }
         if earlier != nil { known.insert("earlier") }
         if rule != nil { known.insert("rule") }
+        raised = fields["raised"].flatMap(RaisedPoint.init)
+        if raised != nil { known.insert("raised") }
+        if fields["withdrawn"] == true {
+            isWithdrawn = true
+            known.insert("withdrawn")
+        }
+        if let from = fields["origin"]?.object, let commit = from["commit"]?.commitID {
+            origin = Origin(commit: commit, base: from["base"]?.commitID)
+            known.insert("origin")
+        }
         start = Self.start(finding)
         if let saved = fields["start"]?.string.map(State.init),
             saved == .open || saved == .included || saved == .dismissed
@@ -488,6 +586,13 @@ extension SavedFinding {
         if let earlier { fields["earlier"] = .string(earlier) }
         if let rule { fields["rule"] = .string(rule) }
         if movedToSummary { fields["movedToSummary"] = true }
+        if let raised { fields["raised"] = raised.json }
+        if isWithdrawn { fields["withdrawn"] = true }
+        if let origin {
+            fields["origin"] = [
+                "commit": .string(origin.commit.hex), "base": .text(origin.base?.hex),
+            ]
+        }
         if start != Self.start(finding) { fields["start"] = .string(start.name) }
         return .object(unknown.merged(with: fields))
     }

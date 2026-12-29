@@ -474,6 +474,16 @@ struct ToReviewRulesTests {
         #expect(ended.allSatisfy { $0.due.isEmpty && $0.waits == false })
     }
 
+    // A review starts from what Huginn has read. Yours only count when it has read nothing.
+    @Test func whatAReviewWouldStartFrom() {
+        typealias Seen = ReviewRow.SeenBefore
+        expectEqual(Seen(huginns: nil, yours: [], head: "b"), nil)
+        expectEqual(Seen(huginns: "a", yours: ["b"], head: "b"), .older)
+        expectEqual(Seen(huginns: "b", yours: ["a"], head: "b"), .newest)
+        expectEqual(Seen(huginns: nil, yours: ["a"], head: "b"), .older)
+        expectEqual(Seen(huginns: nil, yours: ["a", "b"], head: "b"), .newest)
+    }
+
     // A review that the user submits on GitHub can show while the search still lists the PR, as a
     // team request. With team requests on, the row is a "You ..." state and the wait clears with
     // no notification. With team requests off, the PR has no row, the wait stays and no notice

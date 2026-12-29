@@ -176,9 +176,8 @@ package final class ReviewFindings {
         guard let place = saved.finding.place else { return .whole }
         guard let run, let bases = files.comparison?.bases, let base = bases.base.mergeBases.first
         else { return .looking }
-        if run.commit == bases.head,
-            place.side == .right || run.base?.mergeBases.first == base
-        {
+        let origin = saved.origin(in: run)
+        if origin.commit == bases.head, place.side == .right || origin.base == base {
             return .placed(place)
         }
         return anchor(saved) == nil ? .lost : finder.spot(saved.id)
@@ -188,10 +187,21 @@ package final class ReviewFindings {
     private func anchor(_ saved: SavedFinding) -> Anchor? {
         guard let run, let place = saved.finding.place, let lines = saved.lines else { return nil }
         // A new line is one of the commit, whatever that was compared with.
+        let origin = saved.origin(in: run)
         let base =
-            run.base?.mergeBases.first
+            origin.base
             ?? (place.side == .right ? files.comparison?.bases.base.mergeBases.first : nil)
-        return base.map { Anchor(commit: run.commit, base: $0, place: place, text: lines) }
+        return base.map { Anchor(commit: origin.commit, base: $0, place: place, text: lines) }
+    }
+
+    func commit(of saved: SavedFinding) -> String {
+        run.map { saved.origin(in: $0).commit.short } ?? ""
+    }
+
+    // What the agent says now about the one that a comment of yours was made from.
+    func saved(for note: DraftNote) -> SavedFinding? {
+        guard let id = note.finding, let pr = files.pr else { return nil }
+        return links.saved(pr).runs.lazy.flatMap(\.findings).first { $0.id == id }
     }
 
     private struct Placed: Sendable, Equatable {

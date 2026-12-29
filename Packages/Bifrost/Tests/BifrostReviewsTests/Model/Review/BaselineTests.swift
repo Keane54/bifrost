@@ -15,45 +15,79 @@ struct BaselineTests {
             commit: hex.flatMap(CommitID.init))
     }
 
+    private func version(_ hex: String, at seconds: Double = 0) throws -> ReviewedVersion {
+        ReviewedVersion(
+            commit: try ReviewData.commit(hex),
+            base: ReviewedBase(branch: "main", mergeBases: [try ReviewData.commit()]),
+            at: Date(timeIntervalSince1970: seconds))
+    }
+
     private func known(_ hex: String, at seconds: Double = 0) throws -> LastReview {
-        .known(
-            ReviewedVersion(
-                commit: try ReviewData.commit(hex),
-                base: ReviewedBase(branch: "main", mergeBases: [try ReviewData.commit()]),
-                at: Date(timeIntervalSince1970: seconds)))
+        .known(try version(hex, at: seconds))
     }
 
-    @Test func noReviewGivesAFirstReview() throws {
+    private func time(_ seconds: Double) -> Date { Date(timeIntervalSince1970: seconds) }
+
+    // The newer of your last review and Huginn's last round is where the next one starts.
+    @Test func aRoundStartsFromTheNewerMark() throws {
         let head = try ReviewData.commit()
-        for isCompared in [true, false] {
-            let baseline = Baseline.of(.none, head: head, isCompared: isCompared)
-            #expect(baseline == Baseline(kind: .first) && !baseline.checksEarlier)
+        let yours = try known(ReviewData.oldHex, at: 10)
+        for (at, start) in [(5.0, ReviewData.oldHex), (20, ReviewData.baseHex)] {
+            let huginns = try version(ReviewData.baseHex, at: at)
+            let found = Baseline.start(yours, at: time(10), huginns: huginns, head: head)
+            expectEqual(found?.commit.hex, start)
         }
+        let alone = Baseline.start(yours, at: time(10), huginns: nil, head: head)
+        expectEqual(alone?.commit.hex, ReviewData.oldHex)
+        #expect(Baseline.start(.none, at: nil, huginns: nil, head: head) == nil)
     }
 
-    @Test func theHeadGivesTheFullDiffUnchanged() throws {
-        let last = try known(ReviewData.headHex)
-        let baseline = Baseline.of(last, head: try ReviewData.commit(), isCompared: false)
-        expectEqual(baseline, Baseline(kind: .first, note: .unchanged))
-    }
-
-    // What the window can compare is a re-review since that commit.
-    @Test func aComparisonGivesAReReview() throws {
-        let last = try known(ReviewData.oldHex)
-        let baseline = Baseline.of(last, head: try ReviewData.commit(), isCompared: true)
-        let old = try ReviewData.commit(ReviewData.oldHex)
-        expectEqual(baseline, Baseline(kind: .reReview, since: old))
-        #expect(baseline.checksEarlier)
-    }
-
-    // When it can't be compared, it's the full diff with the earlier threads and summaries.
-    @Test func whatCantBeComparedGivesTheFullDiff() throws {
+    // Huginn's older one could hide what was changed since and then taken back.
+    @Test func aReviewWithNoBaseGivesEverythingOnce() throws {
         let head = try ReviewData.commit()
-        for last in [LastReview.unknown, try known(ReviewData.oldHex)] {
-            let baseline = Baseline.of(last, head: head, isCompared: false)
-            expectEqual(baseline, Baseline(kind: .first, note: .notCompared))
-            #expect(baseline.checksEarlier)
+        let before = try version(ReviewData.oldHex, at: 5)
+        #expect(Baseline.start(.unknown, at: time(10), huginns: before, head: head) == nil)
+        let after = try version(ReviewData.oldHex, at: 20)
+        expectEqual(Baseline.start(.unknown, at: time(10), huginns: after, head: head), after)
+        expectEqual(
+            Baseline.whole(.unknown, huginns: before, head: head),
+            Baseline(kind: .full, note: .notCompared))
+    }
+
+    // What you've read says nothing about what Huginn has.
+    @Test func yourReviewOfTheHeadHidesNothingFromHuginn() throws {
+        let head = try ReviewData.commit()
+        let yours = try known(ReviewData.headHex, at: 10)
+        let huginns = try version(ReviewData.oldHex, at: 5)
+        expectEqual(Baseline.start(yours, at: time(10), huginns: huginns, head: head), huginns)
+        #expect(Baseline.start(yours, at: time(10), huginns: nil, head: head) == nil)
+        expectEqual(
+            Baseline.whole(yours, huginns: nil, head: head), Baseline(kind: .full, note: .notRead))
+        expectEqual(Baseline.whole(.none, huginns: nil, head: head), Baseline(kind: .first))
+    }
+
+    // Neither a round nor an update of its findings is a review of yours, and only a round is one
+    // of Huginn's.
+    @Test func noMarkMovesTheOther() throws {
+        let base = ReviewedBase(branch: "main", mergeBases: [try ReviewData.commit()])
+        func run(_ hex: String, at seconds: Double) throws -> ReviewRun {
+            ReviewRun(
+                ReviewOutcome(
+                    recommendation: .approve, reason: "", note: "", summary: "", findings: []),
+                id: hex, commit: try ReviewData.commit(hex), at: time(seconds), diff: "",
+                base: base)
         }
+        var saved = SavedReview()
+        saved.lastReview = try version(ReviewData.oldHex, at: 10)
+        let yours = saved.reviewed
+        saved.add(try run(ReviewData.headHex, at: 20))
+        expectEqual(saved.reviewed, yours)
+        let huginns = saved.lastRound
+        expectEqual(huginns?.commit.hex, ReviewData.headHex)
+        saved.update(ReviewData.headHex, with: try run(ReviewData.baseHex, at: 30))
+        expectEqual(saved.lastRound, huginns)
+        saved.lastReview = try version(ReviewData.baseHex, at: 40)
+        expectEqual(saved.lastRound, huginns)
     }
 
     // A review on GitHub that's newer than the saved one is your last one, also on the same commit

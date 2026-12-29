@@ -203,6 +203,9 @@ enum ToReviewRules {
             ci: pr.ci, checksNote: note, next: state.prs[pr.key]?.next ?? .again,
             isDraft: pr.isDraft)
         row.asks = asks
+        row.seenBefore = ReviewRow.SeenBefore(
+            huginns: state.prs[pr.key]?.recommendation?.headSHA.hex,
+            yours: pr.viewerReviews.map(\.commit), head: pr.headSHA)
         row.isStoppedByChecks = pr.checksStopReview
         row.hasUnreadChecks = pr.ci == nil && pr.checks.rollup == .unread
         row.failsOnlyOptional = pr.failsOnlyOptional

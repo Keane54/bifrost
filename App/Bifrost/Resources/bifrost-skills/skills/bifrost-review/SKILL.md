@@ -17,7 +17,7 @@ arguments is the path of the input file. The path can hold spaces. Read `mode.md
 that file, and obey it.
 
 `mode.md` replaces sections 1, 8, 9 and 10 and the reference file. It also changes section 2: it
-gives the check of the earlier threads and summaries in its own words. It also replaces section 6,
+says in its own words what to review and what to do with what was said before. It also replaces section 6,
 and it says when a style point of section 4 can be a nit. Sections 3, 4, 5 and 7 and the rules that
 always apply still apply, with two changes:
 

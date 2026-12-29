@@ -12,7 +12,7 @@ package enum AgentText {
     static let reviewLine = "Carries out the review in a separate worktree."
     static let review = "Huginn review"
     static let reviewWithAgent = "Review with Huginn"
-    static let reviewAgain = "Review again"
+    static let reviewChanges = "Review changes"
     static let reviewing = "Reviewing"
     static let updating = "Updating findings"
     static let updatingShort = "Updating"
@@ -220,7 +220,25 @@ package enum AgentText {
     static let listening = "Listening"
     static let update = "Update findings"
     static let notInFindings = "Findings don\u{2019}t include this conversation yet."
-    static let notUpdated = "The findings couldn\u{2019}t be updated. Try again."
+    static let newOnGitHub = "New comments on GitHub"
+    static let notUpdated = "The findings couldn\u{2019}t be updated."
+
+    static func says(_ update: FindingsUpdate, hasNews: Bool) -> String {
+        if update.hasFailed {
+            return [notUpdated, update.why ?? "Try again."].joined(separator: " ")
+        }
+        if !update.canStart, let why = update.why { return why }
+        if update.hasTalked { return notInFindings }
+        return hasNews ? newOnGitHub : changed(update.change ?? FindingsChange())
+    }
+
+    // "No changes", or "1 new, 2 changed, 1 gone".
+    static func changed(_ change: FindingsChange) -> String {
+        let parts = [(change.new, "new"), (change.changed, "changed"), (change.gone, "gone")]
+            .filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }
+        if !parts.isEmpty { return parts.joined(separator: ", ") }
+        return change.isOtherVerdict ? "Suggestion changed" : "No changes"
+    }
     static let discussTip = "Opens the session with this finding in the prompt"
 
     static func sessionTitle(isYours: Bool) -> String { isYours ? "Session" : "Review session" }
@@ -273,7 +291,7 @@ package enum AgentText {
         case .trust: "Trust"
         case .item(let item):
             switch item {
-            case .review: naming.isAgain ? reviewAgain : "Start review"
+            case .review: naming.hasNewCommits ? reviewChanges : item.label
             case .cancelReview, .cancel: "Cancel"
             case .stopSession: "Stop"
             // With no comments the agent looks again at what stopped the last round.

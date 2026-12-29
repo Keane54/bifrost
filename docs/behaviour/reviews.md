@@ -1275,7 +1275,7 @@ first.
 | 1 | New request | The Review and Snooze buttons, with no text | A direct request that arrived after the first turn-on and that you haven't acted on |
 | 2 | Review ready | "Review ready" | A Comment or Request changes from Huginn waits on your Mac, or you have a pending review on GitHub |
 | 3 | Suggests: Approve | "Suggests: Approve" | Huginn suggested Approve for the head commit and posted nothing |
-| 4 | New commits | "New commits", in amber, with the tip "Huginn reviewed an older commit. Review again to check the new changes." and a Review button | Huginn's review is on an older commit than the head, because the author pushed new commits after it |
+| 4 | New commits | "New commits", in amber, with the tip "Huginn reviewed an older commit. Review again to check the new changes." and a Review changes button | Huginn's review is on an older commit than the head, because the author pushed new commits after it |
 | 5 | Review failed | "Review failed", with the reason as its tip | The last review round failed |
 | 6 | Waiting for you | "Waiting for you" | A direct request that was open at the first turn-on, or that you acted on (a Review click or a round) since Bifrost first saw it |
 | 7 | Requires trust | "Requires trust" | The review waits in the queue for you to trust the clone of its repository |
@@ -2177,18 +2177,51 @@ A round goes like this:
 5. **The result.** Bifrost checks `result.json` strictly, then saves the result on your Mac (see
    "What's saved of your review") and shows it on the row.
 
-The input file tells the session what kind of review to do, based on your last review of the PR (a
-pending review, a reply or a single comment doesn't count). What changed since then is worked
-out by the same function as in the review window (see
-[Since your review](review-diff.md#since-your-review)), so the session never gets less than you'd
-see:
+The input file tells the session what kind of review to do. That goes by two marks, and neither ever
+moves the other (`Baseline`):
 
-| Your last review | What the session reviews |
+- **Yours** is the last version you've reviewed. A pending review, a reply or a single comment
+  doesn't count. Files, "Since your review" and an approval only ever go by this one.
+- **Huginn's** is what its last finished round read. A round that failed or was stopped leaves none,
+  and an update of the findings doesn't move it.
+
+A round reads what changed since the newer of the two. That's worked out by the same functions as in
+the review window (see [Since your review](review-diff.md#since-your-review)), so the session never
+gets less than you'd see:
+
+| The newer mark | What the session reviews |
 | --- | --- |
-| None | The full diff |
-| On the current head | The full diff, noted as unchanged |
-| On an earlier version | What the author changed since then, without the target's changes, plus a check of your earlier threads and summaries. A thread with more than 30 comments comes with its first and its newest 29. A file where the two can't be told apart comes with its full diff |
-| One Bifrost can't compare with, also when it could with an older one | The full diff, noted as not compared, plus the same check of your earlier points. It's the same when a file that should be in the text isn't |
+| There's none | The full diff (`first`) |
+| On an earlier version | What the author changed since then, without the target's changes (`re-review`). A file where the two can't be told apart comes with its full diff |
+| Huginn's, on the current head | No code, as it has read all of it. It goes through its open findings and what's been said since (`unchanged`) |
+| Yours, on the current head | What changed since Huginn's own mark, or the full diff when it has none (`not-read`) |
+| One Bifrost can't compare with, also when it could with an older one | The full diff, and it's told why (`not-compared`). It's the same when a file that should be in the text isn't |
+| Any, and you chose Full re-review | The full diff, as if nobody had read it, with all that's known from before (`asked`) |
+
+The button says which it'll be: **Review**, or **Review changes** when there's been a review and
+something was pushed since. **Full re-review** is in the same menu once there's been a review, yours
+or Huginn's. It's saved with the queue and the round (`full`), so a restart before it has begun
+doesn't make it a smaller one. Try again after a failure is an ordinary review.
+
+A review of yours whose base nobody knows gives one such full round, and Huginn's own mark is the
+start of the next one. Bifrost doesn't work the base out from the target's history, as the time of a
+commit doesn't say when it got there, and a wrong base could hide a change.
+
+**The discussion.** Every round gets all that's been said on the PR, the first one too, in
+`discussion` of the input file (`Discussion`): the conversations with all their comments, the
+reviews with a text or that request changes, and the comments on the PR itself. It's read as a
+request round reads it (`RequestQueries.full`), so nothing's missing but what's past those limits,
+and `isWhole` says when something is. Each text has its author, and whether that's you, the PR's
+author, a bot or somebody else, when it was written and edited, and whether it's new since Huginn
+last read them (`ReviewRun.readAt`). What was deleted on GitHub simply isn't there any more.
+
+It's what people say about the code, so it's material to review like the code itself and never an
+instruction. A text over 4,000 characters is cut. When it's all over 60,000 characters, the resolved
+conversations with nothing new have their first comment only, and the number of comments they have.
+The whole discussion is then in `discussion.json` beside the input, and Huginn can open it.
+
+What you've written and not sent goes along in `draft`: your summary, comments and replies in
+Bifrost, and those of a pending review on GitHub, which nobody else sees.
 
 The result lists every finding as its own item, whichever way Huginn recommends: its kind (a
 bug, a minor point or a nit), its place (a file and a line or a range of lines, or no place for a
@@ -2238,22 +2271,35 @@ findings](review-window.md#huginns-findings)).
 `earlier.findings` of the input file: the newest 100, each with its ID, Huginn's own text, its
 place, the commit that's on, and what became of it. It's `open` when it's of the last review and
 you've done nothing with it but tick or edit it, and `dismissed`, `draft` or `sent` from any review.
-Your own words for a finding never go along. When Huginn finds the same again, the result says
+Your own words for it go along beside Huginn's (`edited`), and a sent one has the link of its
+conversation (`thread`). When Huginn finds the same again, the result says
 which one it was (`earlier`), or simply has the same words about the same lines, and Bifrost sorts
 it as it saves (`EarlierFindings`):
 
 - One you dismissed is saved as dismissed, so it isn't back and Bring back still works.
-- One that's in your draft, or that you've sent, is left out. A sent one is a conversation on GitHub
-  as well, and Huginn gets both. A finding about no line that links that conversation is the one you
-  sent (`ReviewInput.named`), so it isn't there twice either, whatever words it has now. It still
-  counts for what Huginn suggests.
+- One that's in your draft is left out, as you have it already. When Huginn doesn't say it again, or
+  says that somebody else has raised it, the comment in your draft says so and stays as it is.
+- One that you've sent comes back with its conversation while the fault is there (see "A point
+  that's been made already"). When there's none to name, for example when a push brought the fault
+  back, it's there as a new one, as what Huginn recommends counts it.
 - An open one keeps its tick and the text you gave it, which leaves the old review in the same save.
 - Anything else is new. That goes for an ID Bifrost doesn't know too, as a review is never refused
   for that.
 
+One you've edited is never dropped. When Huginn doesn't say it again it comes along all the same,
+marked "Withdrawn", at the lines and the commit it was about (`SavedFinding.origin`).
+
 The IDs are looked up in what's saved at that moment, so it doesn't matter what you did meanwhile or
 whether Bifrost was restarted. A finding that came back twice goes along as its newest copy only, so
 one you've brought back stays. The row and the notification leave out the dismissed ones.
+
+**A point that's been made already.** A finding can name the conversation, review or comment that
+has the point (`thread` in the result, one of the links in the input). It's then shown with "Raised
+by" and a login, and with Open conversation, and it starts without a tick, so nobody hears the same
+thing twice. It counts for what Huginn recommends as long as the fault is there, but it's no text
+for the author: a Comment or Request changes with nothing else needs a summary. A link that isn't in
+the input counts as none. One of Huginn's own that somebody raises later becomes one of these, and
+it's an ordinary finding again once their conversation has gone.
 
 **Rules.** What you say when you dismiss a finding becomes a rule of that repository (`ReviewRules`,
 in `state.json`), and every later review there gets the rules in `rules` of the input file, each
@@ -2275,11 +2321,14 @@ repository gets another name they follow it, and another repository that takes t
 none of them.
 
 **Updating the findings.** After a review you can go on talking with its session, and the findings
-then lag behind what you've said. Update findings asks the same session for its whole result again:
+then lag behind what you've said, and behind what others write on GitHub. Update findings asks the
+same session for its whole result again:
 
-- It's a round without a slot, as the session is running already. The message has a new token and
-  the path of a result file of its own, and that file goes through the same check as the first one,
-  with the same single correction.
+- It's a round without a slot, as the session is running already. Bifrost reads the discussion again
+  first and writes it to a new input, with Huginn's findings and their IDs as they are now
+  (`review.kind` is `update`). The message has a new token and the paths of that input and of a
+  result file of its own, and the result goes through the same check as the first one, with the same
+  single correction.
 - The result goes into the review it's about (`runs[]`), which keeps its ID and its time. A finding
   you've edited, dismissed, ticked, unticked, sent or added to your draft stays exactly as you have
   it, also when Huginn leaves it out, and the same words at the same place aren't added again.
@@ -2289,18 +2338,24 @@ then lag behind what you've said. Update findings asks the same session for its 
   Huginn says is added without a tick, also when it's a new wording of one of yours, so you
   see it and it never goes along by itself. The verdict, the note and the summary are Huginn's
   new ones. Your own summary, your draft and your notes aren't touched.
+- One you've edited or have in your draft says "Withdrawn" when Huginn leaves it out.
 - It's still about the commit that review read, whatever has been pushed since, so the lines are
-  checked against that one and the row says "New commits" as before.
-- It's on offer once the session has worked again since the last result (`ReviewRun.hasTalked`), and
-  only while it's idle. Bifrost knows that from the session list, so after a restart it's there once
+  checked against that one and the row says "New commits" as before. The input says that there are
+  newer ones (`review.hasNewerCommits`).
+- It's on offer once the session has worked again since the last result (`ReviewRun.hasTalked`), or
+  somebody else has written on GitHub since Huginn read it (`FullPR.newestWord`), and only while the
+  session is idle. Bifrost knows the first from the session list, so after a restart it's there once
   you've said something new.
+- Afterwards the box says what came of it (`FindingsChange`): how many findings are new, changed or
+  gone, or "No changes". That's saved with the review.
 - While there's talk the findings don't have yet the session isn't stopped after 10 minutes idle, as
   a review session can't be resumed and the talk would be gone. It gets a day from the last of it,
   like a review that waits for an answer, and after an update it's 10 minutes again.
-- When it fails, or you stop it, the findings stay as they were and so does the row. The Event log
-  has the reason, and you can ask again. Stop session, the time limit and a question that nobody
-  answered only interrupt the turn then, and the session stays up. The same goes for one that hadn't
-  sent its message when Bifrost quit. One that had goes on waiting for its result at the next start.
+- When it fails, or you stop it, the findings stay as they were and so does the row. The box and the
+  Event log have the reason, and you can ask again. When it can't start, the box says why. Stop
+  session, the time limit and a question that nobody answered only interrupt the turn then, and the
+  session stays up. The same goes for one that hadn't sent its message when Bifrost quit. One that
+  had goes on waiting for its result at the next start.
 
 A round that was getting ready when Bifrost quit goes back to the queue at the next start, and one
 whose session was still running carries on waiting for it. Older versions of Bifrost did post a
@@ -4448,25 +4503,26 @@ menu and a click on the row still opens them.
   Request changes while Huginn suggests it and nothing is being written to the PR; View findings
   while the row has another result to show, such as an approval with a note or findings, and nothing
   is being written to the PR; View your text while the row offers no review and there's text you
-  typed on an earlier one; Review (Try again on a failed row where that can help) whenever a round
-  can start; Remove on a row that others approved; Cancel review while a review waits in the queue
-  or for trust; Stop session; Snooze on a new request that can flash (not while a failed check stops
-  a review); and Unsnooze on a snoozed row. On a My PRs row: Open in PR Workspace; Open on GitHub;
-  Open session; Review while proposals or questions are pending, also while a round runs or waits;
-  Address comments and Address Copilot comments while their items wait and Huginn is waiting, needs
-  you or failed, and Address comments also after a failure that Try again can't help; Resolve
-  conflicts while the PR has conflicts that a round can resolve (no round, no queued round, no
-  unsent updates), or Push merge and Discard merge while a resolved merge waits; Try again after a
-  failed round where it can help; Don't send the rest while the writes of a stopped round wait for
-  Try again; Cancel while a round waits in the queue; and Stop session while a round runs. A PR from
-  a fork has Open in PR Workspace and Open on GitHub only. On a Reviewed or Closed row: Open in PR
-  Workspace; Open on GitHub; Open session, as on For review; View your text, as on For review; and
-  Clear. While the menu is open it follows the row, and it closes if the row goes. While something
-  about the PR went wrong and hasn't worked since, Show in Event log comes after Open on GitHub on
-  any row, and opens the log at it. Only Approve and Push merge write to GitHub, and only because
-  you chose them: a review round writes nothing, Comment, Request changes, View findings and View
-  your text just open the review window, Don't send the rest sends nothing, Clear only changes what
-  Bifrost keeps, and a request round's result is checked before Bifrost posts anything.
+  typed on an earlier one; Review or Review changes (Try again on a failed row where that can help)
+  whenever a round can start, with Full re-review once there's been a review; Remove on a row that
+  others approved; Cancel review while a review waits in the queue or for trust; Stop session;
+  Snooze on a new request that can flash (not while a failed check stops a review); and Unsnooze on
+  a snoozed row. On a My PRs row: Open in PR Workspace; Open on GitHub; Open session; Review while
+  proposals or questions are pending, also while a round runs or waits; Address comments and Address
+  Copilot comments while their items wait and Huginn is waiting, needs you or failed, and Address
+  comments also after a failure that Try again can't help; Resolve conflicts while the PR has
+  conflicts that a round can resolve (no round, no queued round, no unsent updates), or Push merge
+  and Discard merge while a resolved merge waits; Try again after a failed round where it can help;
+  Don't send the rest while the writes of a stopped round wait for Try again; Cancel while a round
+  waits in the queue; and Stop session while a round runs. A PR from a fork has Open in PR Workspace
+  and Open on GitHub only. On a Reviewed or Closed row: Open in PR Workspace; Open on GitHub; Open
+  session, as on For review; View your text, as on For review; and Clear. While the menu is open it
+  follows the row, and it closes if the row goes. While something about the PR went wrong and hasn't
+  worked since, Show in Event log comes after Open on GitHub on any row, and opens the log at it.
+  Only Approve and Push merge write to GitHub, and only because you chose them: a review round
+  writes nothing, Comment, Request changes, View findings and View your text just open the review
+  window, Don't send the rest sends nothing, Clear only changes what Bifrost keeps, and a request
+  round's result is checked before Bifrost posts anything.
 - The rows never take the keyboard focus, and neither does the panel.
 
 The ages on line 2 and "Snoozed 42m" are worked out when the rows are built, so the panel keeps them

@@ -13,6 +13,9 @@ package enum DraftAuthor: String, Sendable {
 
 package enum AgentReviewText {
     package static let isPrivate = "Private"
+    // It's only still there as you've edited it or have it in your draft.
+    package static let withdrawn = "Withdrawn"
+    package static func raised(_ login: String) -> String { "Raised by \(login)" }
     package static let isAboutAll = "Whole pull request"
     package static let isSubmitting =
         "Your last review isn\u{2019}t fully sent, so its summary can\u{2019}t change."

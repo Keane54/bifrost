@@ -26,6 +26,8 @@ package enum ReviewsMenuItem: String, Sendable, CaseIterable {
     // Open the review window on what the user wrote, when the row offers no review.
     case seeText = "see-text"
     case review
+    // The same, but it reads everything again.
+    case fullReview = "full-review"
     case tryAgain = "try-again"
     case remove
     case cancelReview = "cancel-review"
@@ -59,6 +61,7 @@ package enum ReviewsMenuItem: String, Sendable, CaseIterable {
         case .seeReview: "View findings"
         case .seeText: "View your text"
         case .review: "Review"
+        case .fullReview: "Full re-review"
         case .tryAgain: "Try again"
         case .remove: "Remove"
         case .cancelReview: "Cancel review"
@@ -81,14 +84,20 @@ package enum ReviewsMenuItem: String, Sendable, CaseIterable {
 
 @MainActor
 package enum ReviewsMenu {
+    // Review only reads what's new when there's been one before, so its name says that.
+    package static func label(_ item: ReviewsMenuItem, _ row: ReviewRow?) -> String {
+        item == .review && row?.seenBefore == .older ? AgentText.reviewChanges : item.label
+    }
+
     // The items of the row, in their order: Open in PR Workspace and Open on GitHub for each row;
     // Open session while the PR has a session that is not parked; Approve while the row offers it
     // and CI doesn't run; Comment or Request changes while the row offers Claude's review; View
     // findings while the row has another result to show; View your text while there's text the user
     // typed and the row offers no review; Review (Try again on a failed row where that can help)
-    // while a round can start; Remove for a row that others approved; Cancel review for a review
-    // that waits; Stop session; Snooze for a new request and Unsnooze for a paused row. A My PRs
-    // row has its own items (mineItems), and so do Reviewed and Closed rows (keptItems).
+    // while a round can start, and Full re-review once there's been one; Remove for a row that
+    // others approved; Cancel review for a review that waits; Stop session; Snooze for a new
+    // request and Unsnooze for a paused row. A My PRs row has its own items (mineItems), and so do
+    // Reviewed and Closed rows (keptItems).
     package static func items(
         _ row: ReviewRow, hasSession: Bool, hasText: Bool = false
     ) -> [ReviewsMenuItem] {
@@ -111,6 +120,7 @@ package enum ReviewsMenu {
             } else {
                 items.append(.review)
             }
+            if row.seenBefore != nil { items.append(.fullReview) }
         }
         switch state {
         case .approvedByOthers: items.append(.remove)

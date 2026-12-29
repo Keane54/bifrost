@@ -112,9 +112,9 @@ struct FindingRowsTests {
         #expect(host.element(note) != nil)
     }
 
-    // The card says that there are newer commits, and the heading does when there's no card.
-    // Something else can stand there, and then a line under it does.
-    @Test func anOlderCommitIsSaidOnce() async throws {
+    // The card says that there are newer commits and has the button for them. The findings say
+    // which commit they're about themselves, with the card and without.
+    @Test func theFindingsSayWhichCommitTheyAreAbout() async throws {
         workspace.head.read.head = try #require(CommitID(String(repeating: "c", count: 40)))
         let line = "Huginn reviewed aaaaaaa, an older commit."
         workspace.source.agent = AgentFacts(row: try AgentWorkTests.row(.toReview(.newCommits)))
@@ -124,12 +124,29 @@ struct FindingRowsTests {
         defer { window.close() }
         let host = try #require(window.contentView)
         await waitUntil { host.element("3 findings") != nil }
-        #expect(host.element(line) == nil && page.agentWork?.needsYou != nil)
+        #expect(host.element(line) != nil)
+        expectEqual(page.agentWork?.needsYou?.buttons.first, .item(.review))
         workspace.source.agent = AgentFacts(
             row: try AgentWorkTests.row(.toReview(.newCommits)) {
                 ($0.reviewable, $0.isStoppedByChecks) = (false, true)
             })
         await waitUntil { host.element("Waiting for checks") != nil }
         #expect(host.element(line) != nil && page.agentWork?.needsYou == nil)
+    }
+
+    // What somebody has said already names them, and leads to where they said it.
+    @Test func aRaisedOneNamesWhoSaidIt() throws {
+        page.open(try Workspace.key(1))
+        var saved = try #require(page.findings.run?.findings.first)
+        #expect(page.standing(saved) == nil)
+        var finding = saved.finding
+        let link = "https://github.com/o/r/pull/1#issuecomment-1"
+        finding.raised = RaisedPoint(url: link, login: "sam")
+        saved = SavedFinding(id: "R", finding)
+        #expect(page.standing(saved)?.contains("sam") == true)
+        let window = hosted(
+            FindingRow(saved: saved, isFirst: true, page: page), NSSize(width: 800, height: 400))
+        defer { window.close() }
+        #expect(window.contentView?.element("Open conversation") != nil)
     }
 }

@@ -471,7 +471,7 @@ package final class ReviewsPanelModel {
     // The same as the menu has them, with the ones that can't act now greyed out.
     package func menuRows(_ pr: PRKey) -> [MenuRow]? {
         guard let row = row(pr), let items = menuItems(pr) else { return nil }
-        return ReviewsMenu.rows(items) { isEnabled($0, row) }
+        return ReviewsMenu.rows(items, of: row) { isEnabled($0, row) }
     }
 
     // True while there's text the user typed for the PR and the row offers no review to show it.
@@ -655,8 +655,8 @@ package final class ReviewsPanelModel {
         case .answerClaude: links.openReview(pr, .proposals)
         case .discardChanges: discard(pr)
         // Those are commands.
-        case .review, .tryAgain, .remove, .cancelReview, .stopSession, .pause, .endPause,
-            .handleNow, .handleCopilot, .resolveNow, .pushMerge, .discardMerge, .cancel,
+        case .review, .fullReview, .tryAgain, .remove, .cancelReview, .stopSession, .pause,
+            .endPause, .handleNow, .handleCopilot, .resolveNow, .pushMerge, .discardMerge, .cancel,
             .dropUpdates, .clear:
             break
         }

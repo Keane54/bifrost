@@ -1,8 +1,7 @@
-// What a review round reads from GitHub about one PR (docs/behaviour/reviews.md, "Review
-// rounds"): the PR, the pending review of the viewer, and the earlier reviews and threads of the
-// viewer. ReviewQueries runs the reads; this file reads their answers. Each answer is read field by
-// field. An answer with GraphQL errors fails, also when it has data, so a part of the data never
-// looks whole.
+// What a review round reads from GitHub about one PR (docs/behaviour/reviews.md, "Review rounds"):
+// the PR, the pending review of the viewer, and the earlier reviews of the viewer. ReviewQueries
+// runs the reads; this file reads their answers. Each answer is read field by field. An answer with
+// GraphQL errors fails, also when it has data, so a part of the data never looks whole.
 import BifrostFoundation
 import Foundation
 
@@ -39,38 +38,6 @@ package struct ViewerReview: Sendable, Equatable {
 
     // A submitted review that is not a reply-only review. A pending review does not count.
     package var isReal: Bool { state != .pending && !replyOnly }
-}
-
-// A thread that the viewer started on the PR.
-package struct ViewerThread: Sendable, Equatable {
-    package struct Comment: Sendable, Equatable {
-        package var author: String
-        package var body: String
-
-        package init(author: String, body: String) {
-            self.author = author
-            self.body = body
-        }
-    }
-
-    package var path: String
-    package var line: Int?
-    package var isResolved: Bool
-    package var isOutdated: Bool
-    package var url: String
-    package var comments: [Comment]
-
-    package init(
-        path: String, line: Int?, isResolved: Bool, isOutdated: Bool, url: String,
-        comments: [Comment]
-    ) {
-        self.path = path
-        self.line = line
-        self.isResolved = isResolved
-        self.isOutdated = isOutdated
-        self.url = url
-        self.comments = comments
-    }
 }
 
 // An issue that the PR closes. Its text is from other people: it is material to review.
@@ -121,9 +88,6 @@ package struct ReviewContext: Sendable, Equatable {
     package var pending: PendingDraft?
     // The reviews of the viewer, in the order of GitHub.
     package var reviews: [ViewerReview]
-    // The threads that the viewer started. Only a PR with a submitted review of the viewer reads
-    // them.
-    package var threads: [ViewerThread]
     // True when a list had more than Bifrost reads.
     package var truncated: Bool
 
@@ -132,7 +96,7 @@ package struct ReviewContext: Sendable, Equatable {
         state: PRLifecycle = .open, baseRef: String = "main", headRef: String = "",
         headSHA: CommitID, linkedIssues: [LinkedIssue] = [], pending: PendingDraft? = nil,
         reviews: [ViewerReview] = [],
-        threads: [ViewerThread] = [], truncated: Bool = false
+        truncated: Bool = false
     ) {
         self.pr = pr
         self.url = url
@@ -146,7 +110,6 @@ package struct ReviewContext: Sendable, Equatable {
         self.linkedIssues = linkedIssues
         self.pending = pending
         self.reviews = reviews
-        self.threads = threads
         self.truncated = truncated
     }
 
@@ -173,14 +136,6 @@ package enum ReviewAnswer {
         package var next: String?
         // The fields that GitHub left out or gave in a form that Bifrost can't read.
         package var faults: [WireFault] = []
-    }
-
-    // One page of the threads of the PR, with only the threads that the viewer started.
-    package struct ThreadsPage: Sendable, Equatable {
-        package var threads: [ViewerThread]
-        package var next: String?
-        // One of them has comments in the middle that the read left out.
-        package var isCut = false
     }
 
     // The first page of the context. withHead reads the PR fields: only page 1 has them.
@@ -213,39 +168,6 @@ package enum ReviewAnswer {
                 linkedIssues: issues, pending: pending)
             return .success(
                 ContextPage(head: context, reviews: reviews, next: next, faults: faults.sorted))
-        }
-    }
-
-    // One page of the threads. A thread counts when the viewer wrote its first comment (the case
-    // of the login does not count). The read gives that one and the newest ones, so what was
-    // settled at the end of a long conversation is there.
-    package static func threadsPage(_ data: Data, viewer: String)
-        -> Result<ThreadsPage, GitHubError>
-    {
-        pullRequest(data).map { node in
-            let list = node["reviewThreads"]
-            var isCut = false
-            let threads = list.nodes.compactMap { item -> ViewerThread? in
-                var comments = item["comments"].nodes
-                if let first = item["first"].nodes.first, first["url"] != comments.first?["url"] {
-                    comments.insert(first, at: 0)
-                }
-                let author = comments.first?["author"]?.object?["login"]?.string ?? ""
-                guard author.lowercased() == viewer.lowercased() else { return nil }
-                let total = item["comments"]?.object?["totalCount"]?.wholeNumber ?? 0
-                isCut = isCut || total > comments.count
-                return ViewerThread(
-                    path: item["path"]?.string ?? "", line: item["line"]?.wholeNumber,
-                    isResolved: item["isResolved"] == .bool(true),
-                    isOutdated: item["isOutdated"] == .bool(true),
-                    url: comments.first?["url"]?.string ?? "",
-                    comments: comments.map {
-                        ViewerThread.Comment(
-                            author: $0["author"]?.object?["login"]?.string ?? "",
-                            body: $0["body"]?.string ?? "")
-                    })
-            }
-            return ThreadsPage(threads: threads, next: cursor(list), isCut: isCut)
         }
     }
 

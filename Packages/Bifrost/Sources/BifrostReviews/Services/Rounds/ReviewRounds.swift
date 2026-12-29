@@ -144,9 +144,9 @@ package final class ReviewRounds {
     let skills: URL
     let userHome: URL
     let now: () -> Date
-    // The PRs whose last update of the findings didn't work, until you ask again. The findings are
-    // as they were.
-    private(set) var failedUpdates: Set<PRKey> = []
+    // The PRs whose last update of the findings didn't work, until you ask again, and why. The
+    // findings are as they were.
+    private var failedUpdates: [PRKey: String] = [:]
     // The clock of the wait between two GitHub writes.
     private let clock: any Clock<Duration>
     let turns: PRTurns
@@ -248,7 +248,7 @@ package final class ReviewRounds {
                 // as they were. You can ask for it again.
                 if round.updates != nil, round.phase == .preparing || round.stoppedByUser {
                     state.prs[pr]?.round = nil
-                    if !round.stoppedByUser { failedUpdates.insert(pr) }
+                    if !round.stoppedByUser { failedUpdates[pr] = "" }
                     continue
                 }
                 var next = prState
@@ -267,7 +267,8 @@ package final class ReviewRounds {
                 func requeue() {
                     next.round = nil
                     if !state.queue.contains(where: { $0.pr == pr && $0.kind == kind }) {
-                        state.queue.append(QueueEntry(pr: pr, kind: kind, at: round.at))
+                        state.queue.append(
+                            QueueEntry(pr: pr, kind: kind, at: round.at, isFull: round.isFull))
                     }
                 }
                 switch (kind, round.phase) {
@@ -820,8 +821,9 @@ package final class ReviewRounds {
     // MARK: - The clicks
 
     // Review, or Try again: queue a review round of a PR of the last poll that has no round and
-    // no entry. A PR with a failed check that has to pass gets no review.
-    package func review(_ pr: PRKey) async {
+    // no entry. A PR with a failed check that has to pass gets no review. isFull: Full re-review,
+    // which reads everything again.
+    package func review(_ pr: PRKey, isFull: Bool = false) async {
         guard !removing, let polled = answer()?.toReview.first(where: { $0.key == pr }),
             !polled.checksStopReview
         else { return }
@@ -840,19 +842,29 @@ package final class ReviewRounds {
             prState.actedAt = time
             prState.lastError = nil
             state.prs[pr] = prState
-            state.queue.append(QueueEntry(pr: pr, kind: .review, at: time))
+            state.queue.append(QueueEntry(pr: pr, kind: .review, at: time, isFull: isFull))
         }
         changed()
         queue.add(QueuedJob(pr: pr, kind: .review, since: time, rank: .asked))
     }
 
-    // The findings of the PR's review can be asked for again: you've talked with the agent since,
-    // or the last time failed. nil: there's nothing to update.
+    // How the findings of the PR's last review stand, while its session is there to ask for them
+    // again. nil: there's nothing to update.
     package func findingsUpdate(of pr: PRKey) -> FindingsUpdate? {
         guard let (run, row) = updatable(pr) else { return nil }
-        let hasFailed = failedUpdates.contains(pr)
-        guard hasFailed || run.hasTalked(row) else { return nil }
-        return FindingsUpdate(canStart: PRSessions.isFree(row), hasFailed: hasFailed)
+        let (failure, held) = (failedUpdates[pr], whyNoUpdate(pr, row))
+        return FindingsUpdate(
+            canStart: held == nil, hasTalked: run.hasTalked(row), hasFailed: failure != nil,
+            why: held ?? failure.flatMap { $0.isEmpty ? nil : $0 }, change: run.change,
+            readAt: run.readAt)
+    }
+
+    private func whyNoUpdate(_ pr: PRKey, _ session: SessionRow) -> String? {
+        if !PRSessions.isFree(session) { return "Huginn is busy." }
+        guard queue.runningJob(of: pr) == nil, !isHeldUp(pr) else {
+            return "Another action is running on this pull request."
+        }
+        return nil
     }
 
     // The run of the PR's last review and the session that wrote it, while nothing else goes on.
@@ -868,11 +880,12 @@ package final class ReviewRounds {
     // Update findings: ask the session of the review for them again. It takes no slot of its own,
     // as that session is running already.
     package func updateFindings(_ pr: PRKey) async {
-        guard let (run, row) = updatable(pr), PRSessions.isFree(row),
-            queue.runningJob(of: pr) == nil, !isHeldUp(pr)
-        else { return }
+        guard let (run, row) = updatable(pr), whyNoUpdate(pr, row) == nil else {
+            // The box says why (findingsUpdate).
+            return changed()
+        }
         let time = now()
-        failedUpdates.remove(pr)
+        failedUpdates[pr] = nil
         await store.update { state in
             guard state.prs[pr]?.round == nil else { return }
             state.prs[pr]?.round = ActiveRound(
@@ -1043,16 +1056,18 @@ package final class ReviewRounds {
         }
         let time = now()
         await store.update { state in
+            let isFull = state.queue.contains { $0.pr == pr && $0.kind == .review && $0.isFull }
             state.queue.removeAll { $0.pr == pr && $0.kind == .review }
             var prState = state.prs[pr] ?? PRState()
             prState.round = ActiveRound(
                 phase: .preparing, startedAt: time, at: job.since, kind: .review)
+            prState.round?.isFull = isFull
             state.prs[pr] = prState
         }
         // The user acts on the request again, so a review result that Bifrost keeps for the PR
         // ends.
         reviewStarted(pr)
-        failedUpdates.remove(pr)
+        failedUpdates[pr] = nil
         changed()
         let round = makeRound(pr)
         await settle(job, round) { () async throws(ReviewRound.Stop) in try await round.start() }
@@ -1124,7 +1139,9 @@ package final class ReviewRounds {
             // The review is still good, so nothing on its row changes.
             record?.text = "Updating the findings of \(pr.text) failed."
             record?.next = nil
-            if failure != .stopped { failedUpdates.insert(pr) }
+            if failure != .stopped {
+                failedUpdates[pr] = failure.whyNotUpdated ?? record?.why ?? ""
+            }
         }
         logFailure(record)
         await store.update { state in
@@ -1148,13 +1165,15 @@ package final class ReviewRounds {
     // and waits until the repository is trusted. Its conflict counts as not tried, for a Cancel.
     func waitForTrust(_ job: QueuedJob, refused: Bool) async {
         await store.update { state in
+            let isFull = state.prs[job.pr]?.round?.isFull ?? false
             state.prs[job.pr]?.round = nil
             if job.kind == .conflict {
                 let mark = state.prs[job.pr]?.conflict
                 state.prs[job.pr]?.conflict = ConflictRule.withoutWorking(mark)
             }
             if !state.queue.contains(where: { $0.pr == job.pr && $0.kind == job.kind }) {
-                state.queue.append(QueueEntry(pr: job.pr, kind: job.kind, at: job.since))
+                state.queue.append(
+                    QueueEntry(pr: job.pr, kind: job.kind, at: job.since, isFull: isFull))
                 state.queue.sort { $0.at < $1.at }
             }
         }

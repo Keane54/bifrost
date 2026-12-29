@@ -88,9 +88,9 @@ struct ReviewRunAgainTests {
                 [.open, .open], [.open, .open], [.open, .open], [.dismissed, .open],
                 [.draft, .open], [.sent, .open],
             ])
-        // Never your own words.
+        // Your own words are beside the agent's.
         let one = try #require(try review(.edit).earlierFindings.first)
-        #expect(one.id == "one-0" && one.finding == bug)
+        #expect(one.id == "one-0" && one.finding == bug && one.edited == "My words.")
         expectEqual(one.commit, try ReviewData.commit(ReviewData.oldHex))
     }
 
@@ -157,13 +157,29 @@ struct ReviewRunAgainTests {
         expectEqual(saved.earlierTexts(besides: saved.runs.last), [])
     }
 
-    @Test(arguments: [true, false])
-    func whatIsInYourDraftOrSentIsntThereTwice(_ isSent: Bool) throws {
-        var saved = try review(isSent ? .sent : .draft)
+    @Test func whatIsInYourDraftIsntThereTwice() throws {
+        var saved = try review(.draft)
         let before = saved
         saved.add(try run("two", [again(bug, "one-0"), nit], moved: 1))
         expectEqual(saved.runs.last?.findings.map(\.finding), [nit])
         #expect(saved.runs.first == before.runs.first && saved.draft == before.draft)
+    }
+
+    // The fault is back after a fix, or the conversation can't be found. The verdict counts it, so
+    // it has to be there. An update of the findings goes the same way.
+    @Test(arguments: ["one-0", nil])
+    func oneYouSentIsThereWithoutItsConversationToo(_ id: String?) throws {
+        var saved = try review(.sent)
+        saved.add(try run("two", [again(bug, id)], moved: 1))
+        let two = try #require(saved.runs.last?.findings.first)
+        #expect(two.finding.body == bug.body && two.earlier == "one-0" && two.raised == nil)
+        expectEqual(two.state, .included)
+
+        var updated = try review(.sent)
+        updated.add(try run("two", [nit], moved: 1))
+        updated.update("two", with: try run("update", [nit, again(bug, id)], moved: 1))
+        expectEqual(updated.runs.last?.findings.map(\.earlier), [nil, "one-0"])
+        expectEqual(updated.runs.last?.change?.new, 1)
     }
 
     // Today's instructions don't know the IDs. The same words about the same code are enough, also
@@ -176,29 +192,53 @@ struct ReviewRunAgainTests {
         expectEqual(saved.runs.last?.findings.map(\.earlier), ["one-0", nil])
     }
 
-    // A sent one is a conversation on GitHub too, and the agent gets both. One that it gives again
-    // from there is about no line and links the conversation, whatever words it has now. Another
-    // conversation, or a problem beside this one, is still a finding.
-    @Test(arguments: [bug.body, "My words."])
-    func oneFromItsConversationIsntThereTwice(_ sent: String) throws {
-        var saved = try review(.sent)
-        let link = "https://github.com/owner/repo/pull/1#discussion_r1"
-        func talk(_ link: String, _ line: Int?, _ text: String) -> ViewerThread {
-            ViewerThread(
-                path: "src/a.swift", line: line, isResolved: false, isOutdated: line == nil,
-                url: link, comments: [ViewerThread.Comment(author: "user-v", body: text)])
-        }
-        var input = try ReviewData.input()
-        input.earlierFindings = saved.earlierFindings
-        // GitHub has no line for it once a push has changed the code.
-        input.earlierThreads = [
-            talk(link, sent == Self.bug.body ? nil : 11, sent), talk(link + "2", 40, "Yours."),
+    // MARK: - What somebody has said already
+
+    private let link = "https://github.com/owner/repo/pull/1#discussion_r1"
+
+    private func raised(_ finding: Finding, by login: String = "user-b") -> Finding {
+        var new = finding
+        new.raised = RaisedPoint(url: link, login: login)
+        return new
+    }
+
+    private func talk(_ by: Discussion.Who, _ line: Int?, _ text: String) -> Discussion {
+        var discussion = Discussion()
+        discussion.threads = [
+            Discussion.Talk(
+                url: link, path: "src/a.swift", line: line, isResolved: false,
+                isOutdated: line == nil, commentCount: 1,
+                comments: [
+                    Discussion.Remark(
+                        author: by == .user ? "user-v" : "user-b", by: by, isNew: false, body: text)
+                ])
         ]
+        return discussion
+    }
+
+    // A sent one is a conversation on GitHub too. While the fault is there it comes back with that,
+    // whatever words it has now, and without a tick, so nobody sends it twice.
+    @Test(arguments: [bug.body, "My words."])
+    func oneYouSentComesBackWithItsConversation(_ sent: String) throws {
+        var saved = try review(.sent)
+        var input = try ReviewData.input()
+        // GitHub has no line for it once a push has changed the code.
+        input.discussion = talk(.user, sent == Self.bug.body ? nil : 11, sent)
+        input.earlierFindings = saved.earlierFindings.map {
+            var one = $0
+            if one.state == .sent { one.thread = input.discussion.link(of: one) }
+            return one
+        }
+        expectEqual(input.earlierFindings.first?.thread, link)
+        func item(_ kind: String, _ body: String, _ thread: String?) -> JSONValue {
+            var fields = ReviewData.item(kind, line: 11, body: body).object ?? [:]
+            if let thread { fields["thread"] = .string(thread) }
+            return .object(fields)
+        }
         let result = ReviewData.resultV2 {
             $0["findings"] = [
-                ReviewData.item("bug", body: "The count is still one too high: \(link)."),
-                ReviewData.item("minor", body: "Nobody answered \(link)2"),
-                ReviewData.item("minor", line: 11, body: "A new one, unlike \(link)"),
+                item("bug", "Still one too many.", link), item("minor", "Another.", link + "2"),
+                item("minor", "A new one.", nil),
             ]
         }
         let outcome = try ReviewResult.check(result, input: input).get()
@@ -207,10 +247,94 @@ struct ReviewRunAgainTests {
             ReviewRun(
                 outcome, id: "two", commit: try ReviewData.commit(),
                 at: Date(timeIntervalSince1970: 2_000), diff: diff(1)))
-        expectEqual(
-            saved.runs.last?.findings.map(\.finding.body),
-            ["Nobody answered \(link)2", "A new one, unlike \(link)"])
-        expectEqual(saved.runs.last?.verdict, .requestChanges)
+        let two = try #require(saved.runs.last)
+        // A link that nobody knows is none.
+        expectEqual(two.findings.map(\.raised?.login), ["user-v", nil, nil])
+        expectEqual(two.findings.map(\.state), [.open, .included, .included])
+        expectEqual(two.verdict, .requestChanges)
+        let pr = try ReviewData.pr()
+        expectEqual(SavedReview.read(ReviewData.json(saved.json(pr))), .review(saved))
+    }
+
+    // What isn't sent is nothing the author can read.
+    @Test func whatIsRaisedIsNoTextForTheAuthor() throws {
+        var input = try ReviewData.input()
+        input.discussion = talk(.other, 11, "It never stops.")
+        func result(_ thread: String?, _ summary: String) -> Data {
+            var fields = ReviewData.item("bug", line: 11, body: "No end.").object ?? [:]
+            if let thread { fields["thread"] = .string(thread) }
+            return ReviewData.resultV2 {
+                $0["findings"] = [.object(fields)]
+                $0["summary"] = .string(summary)
+            }
+        }
+        #expect(ReviewResult.check(result(link, ""), input: input).refusal != nil)
+        let told = result(link, "The retry has to stop.")
+        #expect(ReviewResult.check(told, input: input).refusal == nil)
+        #expect(ReviewResult.check(result(nil, ""), input: input).refusal == nil)
+    }
+
+    // One of the agent's own that somebody raises loses its tick, and has it again once their
+    // conversation has gone. Your edit is a choice of yours, so then nothing moves.
+    @Test(arguments: [false, true])
+    func oneThatIsRaisedLaterStaysInSight(_ isEdited: Bool) throws {
+        var saved = try review(isEdited ? .edit : .nothing)
+        saved.add(try run("two", [raised(again(bug, "one-0"))], moved: 1))
+        let two = try #require(saved.runs.last?.findings.first)
+        #expect(two.raised?.login == "user-b" && two.edited == (isEdited ? "My words." : nil))
+        expectEqual(two.state, isEdited ? .included : .open)
+        expectEqual(saved.earlierFindings.first?.thread, link)
+        saved.update("two", with: try run("update", [again(bug, "two-0")], moved: 1))
+        let after = try #require(saved.runs.last?.findings.first)
+        #expect(after.raised == nil && after.state == .included)
+    }
+
+    // MARK: - What the agent doesn't say any more
+
+    // One you've edited comes along at the lines it was about, and says that it was withdrawn.
+    @Test func oneYouEditedIsNeverDropped() throws {
+        var saved = try review(.edit)
+        saved.add(try run("two", [nit], moved: 1))
+        let kept = try #require(saved.runs.last?.findings.last)
+        #expect(kept.isWithdrawn && kept.edited == "My words." && kept.earlier == "one-0")
+        expectEqual(kept.origin?.commit, try ReviewData.commit(ReviewData.oldHex))
+        expectEqual(saved.earlierTexts(besides: saved.runs.last), [])
+        let commits = [try ReviewData.commit(), kept.origin?.commit]
+        expectEqual(saved.earlierFindings.map(\.commit), commits)
+        let pr = try ReviewData.pr()
+        expectEqual(SavedReview.read(ReviewData.json(saved.json(pr))), .review(saved))
+        // And once more, until the agent says it again.
+        saved.add(try run("three", [nit], moved: 1))
+        expectEqual(saved.runs.last?.findings.last?.origin, kept.origin)
+        let id = try #require(saved.runs.last?.findings.last?.id)
+        saved.add(try run("four", [again(bug, id)], moved: 1))
+        let back = try #require(saved.runs.last?.findings.first)
+        #expect(!back.isWithdrawn && back.origin == nil && back.edited == "My words.")
+    }
+
+    // It came along, it's in your draft, and then an update has the agent say it again.
+    @Test func oneThatCameAlongStaysTheOneInYourDraft() throws {
+        var saved = try review(.edit)
+        saved.add(try run("two", [nit], moved: 1))
+        let kept = try #require(saved.runs.last?.findings.last?.id)
+        let note = try comment(kept)
+        saved.changeDraft { $0.comments = [note] }
+        saved.update("two", with: try run("update", [nit, again(bug, kept)], moved: 1))
+        let after = try #require(saved.runs.last?.findings.last)
+        #expect(after.id == kept && !after.isWithdrawn && after.edited == "My words.")
+        expectEqual(saved.earlierFindings.first { $0.id == kept }?.state, .draft)
+        expectEqual(saved.draft.comments, [note])
+    }
+
+    @Test func oneInYourDraftSaysWhatBecameOfIt() throws {
+        var saved = try review(.draft)
+        let draft = saved.draft
+        func one() -> SavedFinding? { saved.runs.first?.findings.first }
+        saved.add(try run("two", [nit], moved: 1))
+        #expect(one()?.isWithdrawn == true)
+        saved.add(try run("three", [raised(again(bug, "one-0"))], moved: 1))
+        #expect(one()?.isWithdrawn == false && one()?.raised?.login == "user-b")
+        #expect(saved.runs.last?.findings.isEmpty == true && saved.draft == draft)
     }
 
     // The one that's named is that one, whatever else has its words.

@@ -97,10 +97,18 @@ extension ReviewPage {
 
     // MARK: - Update findings
 
-    // nil: you haven't talked with the agent since it wrote them.
+    // nil: there's nothing the findings don't have yet, and nothing to say about the last update.
     var findingsUpdate: FindingsUpdate? {
-        guard let pr, session != nil, !links.readsOnly else { return nil }
-        return links.agent(pr)?.update
+        guard let pr, session != nil, !links.readsOnly, let update = links.agent(pr)?.update,
+            update.hasFailed || update.hasTalked || update.change != nil || hasNews(since: update)
+        else { return nil }
+        return update
+    }
+
+    // Somebody else has written on GitHub since the agent read it.
+    func hasNews(since update: FindingsUpdate) -> Bool {
+        guard let read = update.readAt, let talk = facts.talk?.value else { return false }
+        return talk.newestWord(besides: viewer).map { $0 > read } ?? false
     }
 
     func updateFindings() {

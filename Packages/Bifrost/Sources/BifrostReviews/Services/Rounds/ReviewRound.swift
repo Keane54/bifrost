@@ -26,9 +26,10 @@
 //    it on the row.
 // A round whose session ran when Bifrost started goes on at step 4 (resume).
 //
-// An update of the findings (update) is steps 4 and 5 alone, in the session of the review: a
-// message asks for the whole result again, with a token and a file of its own, and it goes into the
-// run it's about. Its commit is the one of that review, whatever has been pushed since.
+// An update of the findings (update) is steps 4 and 5 alone, in the session of the review: GitHub
+// is read again, and a message asks for the whole result, with a token and files of its own. It
+// goes into the run it's about. Its commit is the one of that review, whatever has been pushed
+// since.
 //
 // A question of the agent doesn't end the round. It waits for your answer without a slot, for at
 // most a day.
@@ -125,7 +126,9 @@ final class ReviewRound {
             throw .waitForTrust(refused: false)
         }
         try checkHalt()
-        let context = try await read(viewer: viewer)
+        let context = try await github { () async throws(GitHubError) in
+            try await ReviewQueries.context(pr, viewer: viewer, on: parts.github)
+        }
         guard context.state == .open else { throw .failed(.prClosed) }
         guard let base = BranchName(context.baseRef) else { throw .failed(.badBase) }
         let (pr, repos) = (pr, repos)
@@ -215,7 +218,16 @@ final class ReviewRound {
     func update(_ round: ActiveRound) async throws(Stop) -> Ended {
         guard let id = round.sessionID?.text else { throw .failed(.noResult) }
         let token = UUID().uuidString.lowercased()
-        let input = try await input(of: round, token: token)
+        guard let viewer = viewer() else { throw .failed(.readFailed(.notLoggedIn)) }
+        let context = try await github { () async throws(GitHubError) in
+            try await ReviewQueries.context(pr, viewer: viewer, on: parts.github)
+        }
+        let input = try await input(of: round, token: token, context: context)
+        do throws(RepoError) {
+            try await repos.copies.writeInput(pr, input.jsonFiles)
+        } catch {
+            throw .failed(.inputFailed(StepReason(error.message)))
+        }
         guard let row = sessions.anyRow(id: id) else { throw .failed(.sessionEnded) }
         let startedAt = sessions.time
         let time = parts.now()
@@ -241,8 +253,10 @@ final class ReviewRound {
 
     // What the result of a round of the state is checked against. The diff comes from the clone and
     // never from the input folder, which the session can change. The round's baseSHA is the merge
-    // base that it started with.
-    private func input(of round: ActiveRound, token: String?) async throws(Stop) -> ReviewInput {
+    // base that it started with. context: GitHub was just read for it, so it has to be whole.
+    private func input(
+        of round: ActiveRound, token: String?, context: ReviewContext? = nil
+    ) async throws(Stop) -> ReviewInput {
         guard let token, let head = round.headSHA, let mergeBase = round.baseSHA,
             let viewer = viewer()
         else { throw .failed(.noResult) }
@@ -252,12 +266,32 @@ final class ReviewRound {
         }
         guard let text else { throw .failed(.tooLarge) }
         let folder = repos.layout.inputFolder(pr.repo, number: pr.number)
-        return ReviewInput(
-            pr: pr, round: token, baseSHA: mergeBase, headSHA: head, mergeBase: mergeBase,
-            viewer: viewer, baseline: Baseline(kind: .first),
+        let saved = store.files[pr]
+        var full: FullPR?
+        do {
+            full = try await github { () async throws(GitHubError) in
+                try await RequestQueries.full(pr, client: parts.github)
+            }
+        } catch {
+            // For a round that goes on it's only for the links in the result. Without it a point
+            // is simply not one that's been made before.
+            if context != nil || Task.isCancelled { throw error }
+        }
+        var about = context ?? ReviewContext(pr: pr, headSHA: head)
+        about.headSHA = head
+        let isUpdate = round.updates != nil
+        var input = ReviewInput(
+            context: about, round: token, viewer: viewer, baseSHA: mergeBase, mergeBase: mergeBase,
+            baseline: Baseline(kind: isUpdate ? .update : .first), lastRound: saved.lastRound,
+            discussion: full.map { Discussion($0, viewer: viewer, read: saved.discussionReadAt) }
+                ?? Discussion(),
+            unsent: full?.unsent(saved.draft) ?? [:], earlierFindings: saved.earlierFindings,
+            rules: store.state.rules[pr.repo], checks: nil,
             files: ReviewInput.Files(
-                folder: folder, reReview: false, update: round.updates == nil ? nil : token),
+                folder: folder, reReview: false, update: isUpdate ? token : nil),
             diff: DiffLines.parse(text))
+        input.hasNewerCommits = context.map { $0.headSHA != head } ?? false
+        return input
     }
 
     // Steps 4 and 5: the end of the turn, the check of the result and its save. The worktree stays
@@ -364,7 +398,7 @@ final class ReviewRound {
         let diff = try? await repos.git.diff(pr.repo, from: input.mergeBase, to: head)
         let run = ReviewRun(
             outcome, id: input.round, commit: head, at: time,
-            diff: (diff ?? nil) ?? "", base: base)
+            diff: (diff ?? nil) ?? "", base: base, readAt: round.at)
         let id = round.updates ?? run.id
         let rules = Set(store.state.rules[pr.repo].map(\.id))
         let isSaved = await store.files.save(pr) {
@@ -381,7 +415,8 @@ final class ReviewRound {
         let mark = RecommendationMark(
             value: saved.verdict, why: saved.reason, headSHA: saved.commit, reviewID: nil,
             at: saved.at, note: saved.note,
-            findings: saved.findings.filter { $0.state != .dismissed }.map(\.finding),
+            findings: saved.findings.filter { $0.state != .dismissed && !$0.isWithdrawn }
+                .map(\.finding),
             target: saved.base?.branch,
             approvesWithText: saved.verdict == .approve && !saved.summary.trimmed().isEmpty)
         await store.update { state in
@@ -398,16 +433,18 @@ final class ReviewRound {
 
     // MARK: - The parts of the steps
 
-    private func read(viewer: String) async throws(Stop) -> ReviewContext {
-        let context: ReviewContext
+    private func github<Value>(_ read: () async throws(GitHubError) -> Value) async throws(Stop)
+        -> Value
+    {
+        let value: Value
         do throws(GitHubError) {
-            context = try await ReviewQueries.context(pr, viewer: viewer, on: parts.github)
+            value = try await read()
         } catch {
             try checkHalt()
             throw .failed(.readFailed(error))
         }
         try checkHalt()
-        return context
+        return value
     }
 
     // A git step of the repo store. A failure keeps its reason for the row and the Event log.
@@ -425,22 +462,23 @@ final class ReviewRound {
         return value
     }
 
-    // What changed since your last review, as the review window would show it. nil when there's no
-    // review, nothing was pushed, or it can't be told, and the agent then gets the full diff.
+    // What changed since the version, as the review window would show it. It's empty when nothing
+    // did, and nil when that can't be told, so the agent then gets the full diff.
     private func sinceDiff(
-        _ last: LastReview, _ saved: SavedReview, _ context: ReviewContext, _ fetched: FetchedPR
+        _ seen: ReviewedVersion, _ context: ReviewContext, _ fetched: FetchedPR
     ) async -> String? {
-        guard case .known(let seen) = last, seen.commit != fetched.head else { return nil }
         let reader = CloneReader(git: repos.git, repo: pr.repo)
         let now = PRNow(
             key: pr, head: fetched.head, target: context.baseRef, tip: fetched.base)
         do {
-            let comparison = try await reader.compare(now, .sinceReview, saved: saved)
+            let comparison = try await reader.compare(now, since: seen)
             guard comparison.scope == .sinceReview,
                 let text = try await reader.text(of: comparison),
                 text.utf8.count <= ReviewInput.maxDiffBytes
             else { return nil }
-            return text
+            // With nothing pushed, the target can still have changed what's in the diff.
+            let isTold = text.isEmpty && seen.commit == fetched.head
+            return isTold && !comparison.target.hasSameDiff ? nil : text
         } catch {
             Self.logger.error("\(error.localizedDescription, privacy: .private)")
             return nil
@@ -452,16 +490,35 @@ final class ReviewRound {
         context: ReviewContext, fetched: FetchedPR, viewer: String, token: String
     ) async throws(Stop) -> ReviewInput {
         let (pr, repos) = (pr, repos)
+        let full = try await github { () async throws(GitHubError) in
+            try await RequestQueries.full(pr, client: parts.github)
+        }
         // Read once, as a poll can bring a newer review while git works.
         let saved = parts.store.files[pr]
-        let last = saved.reviewed.with(context.lastSubmittedReview)
-        let since = await sinceDiff(last, saved, context, fetched)
+        let (last, lastRound) = (
+            saved.reviewed.with(context.lastSubmittedReview), saved.lastRound
+        )
+        var since: String?
+        var baseline = Baseline.whole(last, huginns: lastRound, head: fetched.head)
+        if parts.store.state.prs[pr]?.round?.isFull == true {
+            baseline = Baseline(kind: .full, note: .asked)
+        } else if let start = Baseline.start(
+            last, at: saved.lastReviewTime(with: context.lastSubmittedReview),
+            huginns: lastRound, head: fetched.head),
+            let text = await sinceDiff(start, context, fetched)
+        {
+            baseline = Baseline(kind: .reReview, since: start.commit)
+            if text.isEmpty, start.commit == fetched.head {
+                baseline.note = .unchanged
+            } else {
+                since = text
+            }
+        }
         try checkHalt()
-        let baseline = Baseline.of(last, head: fetched.head, isCompared: since != nil)
-        let full = try await git { () async throws(RepoError) in
+        let diff = try await git { () async throws(RepoError) in
             try await repos.git.diff(pr.repo, from: fetched.mergeBase, to: fetched.head)
         }
-        guard let full, full.utf8.count <= ReviewInput.maxDiffBytes else {
+        guard let diff, diff.utf8.count <= ReviewInput.maxDiffBytes else {
             throw .failed(.tooLarge)
         }
         let folder = try await git { () async throws(RepoError) in
@@ -476,11 +533,12 @@ final class ReviewRound {
         try checkHalt()
         let input = ReviewInput(
             context: context, round: token, viewer: viewer, baseSHA: fetched.base,
-            mergeBase: fetched.mergeBase, baseline: baseline,
-            earlierFindings: saved.earlierFindings, rules: store.state.rules[pr.repo],
-            checks: checks,
+            mergeBase: fetched.mergeBase, baseline: baseline, lastRound: lastRound,
+            discussion: Discussion(full, viewer: viewer, read: saved.discussionReadAt),
+            unsent: full.unsent(saved.draft), earlierFindings: saved.earlierFindings,
+            rules: store.state.rules[pr.repo], checks: checks,
             files: ReviewInput.Files(folder: folder, reReview: since != nil),
-            diff: DiffLines.parse(full))
+            diff: DiffLines.parse(diff))
         let skills = parts.skills
         let rules = await BlockingExecutor.run { () -> (mode: Data, rules: Data)? in
             guard
@@ -495,9 +553,10 @@ final class ReviewRound {
         }
         guard let rules else { throw .failed(.skillsMissing) }
         var files: [(name: String, data: Data)] = [
-            ("full.diff", Data(DiffLines.numbered(full).utf8)), ("mode.md", rules.mode),
-            ("humanise-rules.md", rules.rules), ("input.json", input.fileData),
+            ("full.diff", Data(DiffLines.numbered(diff).utf8)), ("mode.md", rules.mode),
+            ("humanise-rules.md", rules.rules),
         ]
+        files += input.jsonFiles
         if let since { files.append(("since.diff", Data(DiffLines.numbered(since).utf8))) }
         do throws(RepoError) {
             try await repos.copies.writeInput(pr, files)

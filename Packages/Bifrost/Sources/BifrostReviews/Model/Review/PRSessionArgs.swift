@@ -58,12 +58,13 @@ package enum PRSessionArgs {
     // names every file, as a long conversation can have pushed the first instructions out.
     package static func update(_ files: ReviewInput.Files, token: String) -> String {
         """
-        Update your review with what's been said here since you wrote it. Write the whole result \
-        again: every finding that still stands, any new ones, and the recommendation, the summary \
-        and the note that go with them now. Leave the text of a finding that hasn't changed \
-        exactly as it was. The rules are in \(files.mode.plainPath) and the pull request is in \
-        \(files.input.plainPath), but this time `round` is \(token) and the result file is \
-        \(files.result.plainPath). Then say in a line or two what's different.
+        Update your review with what's been said since you wrote it, here and on GitHub. \
+        \(files.input.plainPath) has the discussion as it is now, and your findings with their \
+        IDs. Write the whole result again: every finding that still stands, any new ones, and the \
+        recommendation, the summary and the note that go with them now. Leave the text of a \
+        finding that hasn't changed exactly as it was. The rules are in \(files.mode.plainPath). \
+        This time `round` is \(token) and the result file is \(files.result.plainPath). Then say \
+        in a line or two what's different.
         """
     }
 

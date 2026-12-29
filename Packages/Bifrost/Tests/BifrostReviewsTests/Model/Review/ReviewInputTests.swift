@@ -11,7 +11,7 @@ private typealias D = ReviewData
 
 @Suite("the input file of a review round", .testTimeLimit)
 struct ReviewInputTests {
-    private func context(threads: [ViewerThread] = []) throws -> ReviewContext {
+    private func context() throws -> ReviewContext {
         var context = ReviewContext(
             pr: try D.pr(), url: "https://github.com/Owner-A/Repo-A/pull/7", title: "Retry",
             body: "This adds a retry.", author: "user-d", baseRef: "main", headRef: "feat/retry",
@@ -24,25 +24,20 @@ struct ReviewInputTests {
                 commit: try D.commit(D.oldHex)),
             ViewerReview(state: .commented, body: "  ", commit: try D.commit(D.oldHex)),
         ]
-        context.threads = threads
         return context
     }
 
-    // A re-review names the commit of the last review and the diff since it, and lists the
-    // earlier threads and summaries of the user. A missing value is null.
-    @Test func aReReviewHoldsTheBaselineAndTheEarlierPoints() throws {
-        let thread = ViewerThread(
-            path: "src/a.swift", line: nil, isResolved: true, isOutdated: false,
-            url: "https://github.com/Owner-A/Repo-A/pull/7#discussion_r1",
-            comments: [ViewerThread.Comment(author: "user-v", body: "Why?")])
+    // A re-review names the commit of the last review and the diff since it. A missing
+    // value is null.
+    @Test func aReReviewHoldsTheBaseline() throws {
         let folder = URL(filePath: "/io/7", directoryHint: .isDirectory)
         let input = ReviewInput(
-            context: try context(threads: [thread]), round: "t-1", viewer: "user-v",
+            context: try context(), round: "t-1", viewer: "user-v",
             baseSHA: try D.commit(D.baseHex), mergeBase: try D.commit(D.baseHex),
             baseline: Baseline(kind: .reReview, since: try D.commit(D.oldHex)),
             files: ReviewInput.Files(folder: folder, reReview: true), diff: D.diff)
         let json = input.json
-        expectEqual(json.object?["version"], 1)
+        expectEqual(json.object?["version"], 2)
         expectEqual(json.object?["round"], "t-1")
         expectEqual(json.object?["viewer"], "user-v")
         let pr = try #require(json.object?["pr"]?.object)
@@ -56,10 +51,6 @@ struct ReviewInputTests {
         expectEqual(
             review["lastReview"]?.object?["submittedAt"], "2026-11-10T12:00:00.000Z")
         expectEqual(json.object?["changedFiles"], ["src/a.swift", "img/logo.png"])
-        let earlier = try #require(json.object?["earlier"]?.object)
-        expectEqual(earlier["threads"]?.array?.first?.object?["line"], .null)
-        // Only a real review with text is an earlier summary.
-        expectEqual(earlier["summaries"]?.array?.count, 1)
         let files = try #require(json.object?["files"]?.object)
         expectEqual(files["sinceDiff"], "/io/7/since.diff")
         expectEqual(files["result"], "/io/7/result.json")
@@ -70,16 +61,17 @@ struct ReviewInputTests {
     // that isn't there is null.
     @Test func whatWasFoundBeforeGoesAlong() throws {
         let commit = try D.commit(D.oldHex)
-        func item(_ id: String, _ state: EarlierFinding.State, _ finding: Finding) -> EarlierFinding
-        {
-            EarlierFinding(id: id, state: state, finding: finding, commit: commit)
+        func item(
+            _ id: String, _ state: EarlierFinding.State, _ finding: Finding, _ edited: String? = nil
+        ) -> EarlierFinding {
+            EarlierFinding(id: id, state: state, finding: finding, commit: commit, edited: edited)
         }
         let input = ReviewInput(
             context: try context(), round: D.token, viewer: "user-v",
             baseSHA: try D.commit(D.baseHex), mergeBase: try D.commit(D.baseHex),
             baseline: Baseline(kind: .first),
             earlierFindings: [
-                item("a", .open, D.finding(.bug, line: 12, startLine: 11, body: "One.")),
+                item("a", .open, D.finding(.bug, line: 12, startLine: 11, body: "One."), "My one."),
                 item("b", .dismissed, D.finding(.nit, line: 12, side: .left, body: "Two.")),
                 item("c", .sent, D.finding(.minor, body: "Three.")),
             ],
@@ -96,17 +88,18 @@ struct ReviewInputTests {
                 [
                     "id": "a", "state": "open", "kind": "bug", "path": "src/a.swift",
                     "startLine": 11, "line": 12, "side": "RIGHT", "commit": .string(D.oldHex),
-                    "body": "One.",
+                    "body": "One.", "edited": "My one.", "thread": .null,
                 ],
                 [
                     "id": "b", "state": "dismissed", "kind": "nit", "path": "src/a.swift",
                     "startLine": .null, "line": 12, "side": "LEFT", "commit": .string(D.oldHex),
-                    "body": "Two.",
+                    "body": "Two.", "edited": .null, "thread": .null,
                 ],
                 [
                     "id": "c", "state": "sent", "kind": "minor", "path": .null,
                     "startLine": .null, "line": .null, "side": .null,
-                    "commit": .string(D.oldHex), "body": "Three.",
+                    "commit": .string(D.oldHex), "body": "Three.", "edited": .null,
+                    "thread": .null,
                 ],
             ])
         expectEqual(
@@ -123,8 +116,7 @@ struct ReviewInputTests {
                 folder: URL(filePath: "/io/7", directoryHint: .isDirectory), reReview: false),
             diff: D.diff)
         let earlier = try #require(input.json.object?["earlier"]?.object)
-        expectEqual(earlier["threads"], [])
-        #expect(earlier["summaries"] == [] && earlier["findings"] == [])
+        expectEqual(earlier["findings"], [])
         expectEqual(input.json.object?["checks"], [])
         expectEqual(input.json.object?["files"]?.object?["sinceDiff"], .null)
         expectEqual(input.json.object?["review"]?.object?["since"], .null)

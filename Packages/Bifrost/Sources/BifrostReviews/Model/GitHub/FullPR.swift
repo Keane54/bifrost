@@ -127,6 +127,16 @@ package struct FullPR: Sendable, Equatable {
         return request(of: id).map { [$0.comment.changedAt] } ?? []
     }
 
+    // When somebody other than you last wrote or edited anything on it.
+    package func newestWord(besides viewer: String) -> Date? {
+        let said = (threads.flatMap(\.thread.comments) + comments)
+            .map { ($0.author.login, Optional($0.changedAt)) }
+        let decided = reviews.filter { !$0.body.trimmed().isEmpty || $0.state == .changesRequested }
+            .map { ($0.author.login, [$0.submittedAt, $0.editedAt].compactMap(\.self).max()) }
+        return (said + decided).filter { $0.0.lowercased() != viewer.lowercased() }
+            .compactMap(\.1).max()
+    }
+
     // The newest GitHub time of the comments of an item, or nil when GitHub no longer has it.
     package func newestTime(of id: NodeID) -> Date? {
         times(of: id).max()

@@ -1,5 +1,5 @@
 // The reads of a review round (docs/behaviour/reviews.md, "Review rounds"): the pages of the
-// context and of the threads, on the sample answers of Fixtures/. Each read is a query with its
+// context, on the sample answers of Fixtures/. Each read is a query with its
 // values in variables; no test reaches GitHub.
 import BifrostFoundation
 import BifrostTestSupport
@@ -48,29 +48,19 @@ struct ReviewQueriesTests {
         return try (file.object?["pages"]?.array ?? []).map { try encoder.encode($0) }
     }
 
-    private let threads = Data(
-        """
-        {"data":{"repository":{"pullRequest":{"reviewThreads":{
-          "pageInfo":{"hasNextPage":false,"endCursor":null},
-          "nodes":[{"isResolved":false,"isOutdated":false,"path":"a.swift","line":3,
-            "comments":{"nodes":[{"author":{"login":"user-v"},"body":"Why?","url":"u1"}]}}]
-        }}}}}
-        """.utf8)
-
-    // A re-review reads the pages of the reviews of the viewer with its cursor, and the threads,
-    // because the viewer has a submitted review. Page 1 reads the PR fields; page 2 does not.
-    @Test func theContextReadsEachPageAndTheThreads() async throws {
+    // A re-review reads the pages of the reviews of the viewer with its cursor. Page 1 reads the PR
+    // fields; page 2 does not.
+    @Test func theContextReadsEachPage() async throws {
         let github = PagedGitHub(pages: [
-            ReviewQueries.contextName: try rereviewPages(), ReviewQueries.threadsName: [threads],
+            ReviewQueries.contextName: try rereviewPages()
         ])
         let context = try await ReviewQueries.context(
             try ReviewData.pr(), viewer: "user-v", on: GitHubClient(access: github))
         expectEqual(context.reviews.map(\.state), [.approved, .commented, .changesRequested])
         expectEqual(context.pending?.id, (try ReviewData.node("PRR_mine")))
-        expectEqual(context.threads.map(\.url), ["u1"])
         #expect(!context.truncated)
         let names = github.queries.map(\.name)
-        expectEqual(names, ["reviewContext", "reviewContext", "reviewThreads"])
+        expectEqual(names, ["reviewContext", "reviewContext"])
         expectEqual(github.queries[0].variables["head"], .bool(true))
         expectEqual(github.queries[0].variables["after"], .null)
         expectEqual(github.queries[1].variables["head"], .bool(false))
@@ -81,17 +71,6 @@ struct ReviewQueriesTests {
             #expect(query.isRead)
             #expect(!query.text.contains("user-v") && !query.text.contains("Repo-A"))
         }
-    }
-
-    // A first review with no submitted review of the viewer reads no threads.
-    @Test func aFirstReviewReadsNoThreads() async throws {
-        let github = PagedGitHub(pages: [
-            ReviewQueries.contextName: [try FixtureFiles.data("context-first")]
-        ])
-        let context = try await ReviewQueries.context(
-            try ReviewData.pr(), viewer: "user-v", on: GitHubClient(access: github))
-        #expect(context.threads.isEmpty)
-        expectEqual(github.queries.map(\.name), ["reviewContext"])
     }
 
     // A bad field of the linked issues goes to the log of the client one time in the run: a

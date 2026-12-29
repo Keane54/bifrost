@@ -185,6 +185,21 @@ package enum RoundFailure: Error, Sendable, Equatable {
         }
     }
 
+    // Why the findings couldn't be updated, for the box that offers it, where the
+    // Event log has no words for that.
+    var whyNotUpdated: String? {
+        switch self {
+        case .noResult: "Huginn didn't write a new result."
+        case .sessionNeedsYou: "The session needs something from you."
+        case .sessionEnded: "The session has ended."
+        case .sessionFailed: "The session ran into an error."
+        case .timeout: "Huginn took more than 30 minutes."
+        case .startFailed(let why): why.words ?? "The session didn't take the message."
+        case .inputFailed(let why): why.words ?? "Bifrost couldn't write the input."
+        default: nil
+        }
+    }
+
     package func message(for kind: PRSessionKind) -> String {
         let next = next(for: kind).ending(for: kind)
         // A conflict round keeps its failures in its mark (ConflictFailure), and a CI round in its

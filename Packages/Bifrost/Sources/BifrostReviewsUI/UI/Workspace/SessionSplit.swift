@@ -318,7 +318,7 @@ struct SessionFoot: View {
     }
 }
 
-// The findings are from before what you've said here.
+// What the findings don't have yet, or what came of the last update.
 private struct UpdateBox: View {
     let update: FindingsUpdate
     let page: ReviewPage
@@ -353,9 +353,10 @@ private struct UpdateBox: View {
     }
 
     private var words: some View {
-        Text(update.hasFailed ? AgentText.notUpdated : AgentText.notInFindings)
+        Text(AgentText.says(update, hasNews: page.hasNews(since: update)))
             .font(QueueLook.font(.note))
             .foregroundStyle((update.hasFailed ? Look.needsYou : SoftLook.text).color)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var button: some View {

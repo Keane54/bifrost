@@ -98,7 +98,8 @@ private final class RoundFixture {
             try text.write(toFile: file, atomically: false, encoding: .utf8)
         }
         github = FakeGitHub(answers: [
-            ReviewQueries.contextName: .success(Self.context(head: head, pending: pending))
+            ReviewQueries.contextName: .success(Self.context(head: head, pending: pending)),
+            RequestQueries.contextName: .success(Self.everything(head: head)),
         ])
         let notices = notices
         setup = RepoSetup(
@@ -163,6 +164,28 @@ private final class RoundFixture {
         repos.folder.remove()
     }
 
+    // The full read of the same PR, with what everybody said on it.
+    static func everything(
+        head: CommitID, threads: [JSONValue] = [], reviews: [JSONValue] = [],
+        comments: [JSONValue] = []
+    ) -> Data {
+        func list(_ nodes: [JSONValue]) -> JSONValue {
+            ["nodes": .array(nodes), "pageInfo": ["hasNextPage": false, "endCursor": .null]]
+        }
+        return ReviewData.json([
+            "data": [
+                "repository": [
+                    "pullRequest": [
+                        "state": "OPEN", "author": ["login": "user-a"], "isCrossRepository": false,
+                        "headRefOid": .string(head.hex), "latestOpinionatedReviews": list([]),
+                        "reviewRequests": list([]), "pending": list([]), "reviews": list(reviews),
+                        "reviewThreads": list(threads), "comments": list(comments),
+                    ]
+                ]
+            ]
+        ])
+    }
+
     // The answer of the context read: the PR at the head, with its pending reviews.
     static func context(head: CommitID, pending: JSONValue, reviews: JSONValue = []) -> Data {
         ReviewData.json([
@@ -220,8 +243,8 @@ private final class RoundFixture {
     }
 
     // The click on Review, and the task of its round.
-    func review() async throws -> Task<Void, Never> {
-        await rounds.review(pr)
+    func review(isFull: Bool = false) async throws -> Task<Void, Never> {
+        await rounds.review(pr, isFull: isFull)
         return try #require(rounds.queue.task(of: pr))
     }
 
@@ -319,8 +342,8 @@ private final class RoundFixture {
     }
 
     // The next review of the pull request, up to where its session works.
-    func reviewAgain() async throws -> Task<Void, Never> {
-        let round = try await review()
+    func reviewAgain(isFull: Bool = false) async throws -> Task<Void, Never> {
+        let round = try await review(isFull: isFull)
         await waitUntil { self.deps.calls.claudeRuns.count { $0.first == "--bg" } == 2 }
         await sessionWorks()
         return round
@@ -520,6 +543,48 @@ extension ReviewRoundTests.Rounds {
         await f.end()
     }
 
+    // Huginn's last round is a start of its own, and one it can't start from is no secret.
+    @Test(arguments: ["pushed", "same", "no base", "only yours"])
+    func aRoundStartsFromHuginnsOwn(_ mark: String) async throws {
+        let f = try await RoundFixture()
+        let work = f.repos.root + "/work/" + f.pr.repo.key
+        let read = await ProcessRunner().run(
+            Command(
+                testGit, ["-C", work, "rev-parse", "HEAD~1"], environment: f.repos.env,
+                timeout: .seconds(30)))
+        let start = try #require(CommitID(read.stdout.trimmed()))
+        let base = ReviewedBase(branch: "main", mergeBases: [start])
+        let run = ReviewRun.of(
+            RecommendationMark(
+                value: .approve, why: "Why.", headSHA: mark == "same" ? f.head : start,
+                reviewID: nil, at: Rows.at(-200), note: ""), base: mark == "no base" ? nil : base)
+        let yours = ReviewedVersion(commit: f.head, base: base, at: Rows.at(-300))
+        let saved = await f.store.files.save(f.pr) {
+            if mark == "only yours" { $0.lastReview = yours } else { $0.keep(run) }
+        }
+        #expect(saved)
+        _ = try await f.review()
+        await f.sessionWorks()
+        let input = try JSONDecoder().decode(
+            JSONValue.self, from: Data(contentsOf: URL(filePath: f.input + "/input.json")))
+        let review = input.object?["review"]?.object
+        let (kind, note, since): (JSONValue, JSONValue, JSONValue) =
+            switch mark {
+            case "pushed": ("re-review", .null, .string(start.hex))
+            case "same": ("re-review", "unchanged", .string(f.head.hex))
+            case "no base": ("full", "not-compared", .null)
+            default: ("full", "not-read", .null)
+            }
+        expectEqual(review?["kind"], kind)
+        expectEqual(review?["note"], note)
+        expectEqual(review?["since"], since)
+        #expect((review?["lastRound"] == .null) == (mark == "only yours"))
+        let hasDiff = FileManager.default.fileExists(atPath: f.input + "/since.diff")
+        expectEqual(hasDiff, mark == "pushed")
+        #expect((input.object?["files"]?.object?["sinceDiff"] == .null) == !hasDiff)
+        await f.end()
+    }
+
     // You reviewed a timeout of 10 in Bifrost and one of 30 on GitHub, and now it's 10 again. The
     // agent gets the full diff and hears that it can't be compared, also when no poll has told of
     // the review on GitHub yet. An older review would hide that the change was taken back.
@@ -577,26 +642,12 @@ extension ReviewRoundTests.Rounds {
                         "comments": ["nodes": []],
                     ]
                 ]))
-        // With a review of yours there, the round reads your threads as well.
-        f.github.answers[ReviewQueries.threadsName] = .success(
-            ReviewData.json([
-                "data": [
-                    "repository": [
-                        "pullRequest": [
-                            "reviewThreads": [
-                                "nodes": [],
-                                "pageInfo": ["hasNextPage": false, "endCursor": .null],
-                            ]
-                        ]
-                    ]
-                ]
-            ]))
         _ = try await f.review()
         await f.sessionWorks()
         let input = try JSONDecoder().decode(
             JSONValue.self, from: Data(contentsOf: URL(filePath: f.input + "/input.json")))
         let review = input.object?["review"]?.object
-        #expect(review?["kind"] == "first" && review?["note"] == "not-compared")
+        #expect(review?["kind"] == "full" && review?["note"] == "not-compared")
         expectEqual(review?["since"], .null)
         #expect(!FileManager.default.fileExists(atPath: f.input + "/since.diff"))
         let full = try String(contentsOfFile: f.input + "/full.diff", encoding: .utf8)
@@ -1614,7 +1665,21 @@ extension ReviewRoundTests.Talks {
         try await f.reviewed()
         let before = try #require(f.run)
         try await f.push()
+        let pushed = String(repeating: "e", count: 40)
+        f.github.answers[ReviewQueries.contextName] = .success(
+            RoundFixture.context(head: try ReviewData.commit(pushed), pending: []))
         let round = try await f.update()
+        let token = try #require(f.round?.token)
+        let folder = URL(filePath: f.input, directoryHint: .isDirectory)
+        let file = RoundFiles(folder: folder, token: token).input
+        let given = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: file)).object
+        let about = given?["review"]?.object
+        expectEqual(about?["kind"]?.string, "update")
+        expectEqual(about?["hasNewerCommits"], true)
+        expectEqual(given?["round"]?.string, token)
+        expectEqual(
+            given?["earlier"]?.object?["findings"]?.array?.map { $0.object?["id"]?.string },
+            before.findings.map(\.id))
         try await f.answerUpdate([
             ReviewData.item("minor", line: 11, body: "Use `<` here, not `<=`."),
             ReviewData.item("minor", line: 11, body: "The limit has no test."),
@@ -1623,6 +1688,7 @@ extension ReviewRoundTests.Talks {
         let run = try #require(f.run)
         #expect(f.store.files[f.pr].runs.count == 1 && run.id == before.id)
         #expect(run.commit == f.head && run.verdict == .approve && run.at == before.at)
+        #expect(run.change?.new == 2 && run.change?.isOtherVerdict == true)
         expectEqual(
             run.findings.map(\.current.body),
             [
@@ -1708,6 +1774,28 @@ extension ReviewRoundTests.Talks {
         await f.end()
     }
 
+    // Full re-review reads everything, and still knows what was found before. The queue and the
+    // round say so in the file too, for a restart before it has begun.
+    @Test func aFullReviewReadsEverythingAgain() async throws {
+        let f = try await RoundFixture()
+        try await f.reviewed()
+        let first = try #require(f.run)
+        _ = try await f.reviewAgain(isFull: true)
+        let file = URL(filePath: f.input + "/input.json")
+        let given = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: file)).object
+        expectEqual(given?["review"]?.object?["kind"], "full")
+        expectEqual(given?["review"]?.object?["note"], "asked")
+        expectEqual(
+            given?["earlier"]?.object?["findings"]?.array?.map { $0.object?["id"]?.string },
+            first.findings.map(\.id))
+        var dropped = DroppedFields()
+        let round = try #require(f.round)
+        expectEqual(ActiveRound(stored: round.stored, dropped: &dropped)?.isFull, true)
+        let entry = QueueEntry(pr: f.pr, kind: .review, at: round.at, isFull: true)
+        expectEqual(QueueEntry(stored: entry.stored, dropped: &dropped), entry)
+        await f.end()
+    }
+
     // Bifrost quits before the message went (true), or while the agent works on it. After a restart
     // the findings are all there as you had them, and you can ask again.
     @Test(arguments: [true, false])
@@ -1733,8 +1821,8 @@ extension ReviewRoundTests.Talks {
         }
         #expect(f.round == nil && f.store.state.prs[f.pr]?.lastError == nil)
         expectEqual(f.run, before)
-        expectEqual(
-            f.rounds.findingsUpdate(of: f.pr), FindingsUpdate(canStart: true, hasFailed: true))
+        let after = try #require(f.rounds.findingsUpdate(of: f.pr))
+        #expect(after.canStart && after.hasFailed)
         let again = try await f.update()
         try await f.answerUpdate([])
         await ended(again)
@@ -1753,7 +1841,8 @@ extension ReviewRoundTests.Talks {
         await ended(round)
         #expect(f.run == before && f.round == nil)
         #expect(f.store.state.prs[f.pr]?.lastError == nil)
-        expectEqual(f.rounds.findingsUpdate(of: f.pr)?.hasFailed, true)
+        let after = try #require(f.rounds.findingsUpdate(of: f.pr))
+        #expect(after.hasFailed && after.why != nil)
         expectEqual(f.events.values.last?.hasPrefix("Updating the findings of \(f.pr.text)"), true)
         await f.end()
     }

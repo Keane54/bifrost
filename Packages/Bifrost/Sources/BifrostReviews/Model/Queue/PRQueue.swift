@@ -168,7 +168,7 @@ package struct PRQueueRow: Sendable, Hashable, Identifiable {
 
     // What the row's own menu offers, apart from opening it on GitHub.
     package enum Action: Sendable, Hashable {
-        case review, cancelReview, snooze, endSnooze, clear
+        case review, fullReview, cancelReview, snooze, endSnooze, clear
     }
 
     package var id: PRKey

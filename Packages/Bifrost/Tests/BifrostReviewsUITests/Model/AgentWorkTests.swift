@@ -78,7 +78,7 @@ struct AgentWorkTests {
         var work = try #require(AgentWork.make(known))
         #expect(work.title == "Huginn review" && work.label == "Review with Huginn")
         expectEqual(work.line, "Carries out the review in a separate worktree.")
-        #expect(names(work) == ["Start review"] && active(work) == ["Start review"])
+        #expect(names(work) == ["Review"] && active(work) == ["Review"])
         // The panel's menu has no Review while the checks fail, and the button says why.
         known.facts.row?.reviewable = false
         known.facts.row?.isStoppedByChecks = true
@@ -145,9 +145,9 @@ struct AgentWorkTests {
         expectEqual(work.title, "Suggests: Request changes")
         expectEqual(work.line, "It loses a row. 3 findings to check.")
         expectEqual(work.label, "3 findings")
-        expectEqual(names(work), ["View findings", "Open session", "Review again"])
+        expectEqual(names(work), ["View findings", "Open session", "Review"])
         // The same list as ever, without the findings the button is about.
-        expectEqual(menu(work), ["Review again", "Open session", "Stop session"])
+        expectEqual(menu(work), ["Review", "Open session", "Stop session"])
         expectEqual(active(work), menu(work))
         known.findings = 0
         work = try #require(AgentWork.make(known))
@@ -158,15 +158,29 @@ struct AgentWorkTests {
 
         known.head = try Self.commit("c")
         work = try #require(AgentWork.make(known))
-        #expect(work.title == "New commits since last review" && work.label == "Review again")
+        #expect(work.title == "New commits since last review" && work.label == "Review changes")
         expectEqual(work.line, "Latest commits not reviewed.")
-        expectEqual(names(work), ["Review again", "View findings", "Open session"])
+        expectEqual(names(work), ["Review changes", "View findings", "Open session"])
         known.newCommits = 2
         // Findings that have been updated are still about the commit the agent read.
         known.facts.update = FindingsUpdate(canStart: true)
         expectEqual(
             AgentWork.make(known)?.line,
             "Latest 2 commits not reviewed.")
+    }
+
+    // Everything again is on offer whenever there's been a review, Huginn's or yours. The first one
+    // only says that it's about what's new when something is.
+    @Test func everythingCanBeReadAgain() throws {
+        func offered(_ seen: ReviewRow.SeenBefore?) throws -> [String] {
+            let row = try Self.row(.toReview(.waitingForYou)) { $0.seenBefore = seen }
+            let work = try #require(AgentWork.make(known(row)))
+            #expect(!work.buttons.contains(.item(.fullReview)))
+            return Array(menu(work).prefix(2))
+        }
+        expectEqual(try offered(nil).contains("Full re-review"), false)
+        expectEqual(try offered(.newest), ["Review", "Full re-review"])
+        expectEqual(try offered(.older), ["Review changes", "Full re-review"])
     }
 
     // Review stays there with the reason, and a click in the bar still does what it can.
@@ -182,17 +196,17 @@ struct AgentWorkTests {
             return try #require(AgentWork.make(known))
         }
         var last = try work(.toReview(.newCommits))
-        #expect(names(last) == ["Review again"] && !last.acts(.item(.review)))
+        #expect(names(last) == ["Review changes"] && !last.acts(.item(.review)))
         #expect(last.whyOff == checks && last.trouble == checks)
         last = try work(.toReview(.draftReady), hasRun: true)
-        #expect(names(last) == ["View findings", "Review again"] && last.acts(.findings))
+        #expect(names(last) == ["View findings", "Review changes"] && last.acts(.findings))
         last = try work(.toReview(.failed("It ran out of time.")))
         #expect(last.line == "It ran out of time." && last.trouble == checks)
-        #expect(names(last) == ["Review again"] && !last.acts(.item(.review)))
+        #expect(names(last) == ["Review"] && !last.acts(.item(.review)))
         // Nobody has asked you since your review.
         last = try work(.reviewed(.comment), hasRun: true)
         expectEqual(last.trouble, "Huginn can review this again once a review is requested.")
-        #expect(names(last) == ["View findings", "Review again"] && !last.acts(.item(.review)))
+        #expect(names(last) == ["View findings", "Review changes"] && !last.acts(.item(.review)))
     }
 
     // You've gone on talking to it after the round.
@@ -204,7 +218,7 @@ struct AgentWorkTests {
         var work = try #require(AgentWork.make(known))
         #expect(work.title == "Question" && work.icon == .needsYou)
         #expect(names(work) == ["Open session", "View findings"] && work.says.isEmpty)
-        #expect(active(work).contains("Review again") && !work.naming.isWorking)
+        #expect(active(work).contains("Review") && !work.naming.isWorking)
         known.facts.row = try Self.row(.reviewed(.comment))
         expectEqual(AgentWork.make(known)?.title, "Question")
         let failed = try Self.row(.mine(.comments, .error("No")))
@@ -226,7 +240,7 @@ struct AgentWorkTests {
         work = try #require(
             AgentWork.make(
                 known(try Self.row(.toReview(.failed("No"))) { $0.next = .afterChange })))
-        expectEqual(work.label, "Review again")
+        expectEqual(work.label, "Review")
         // It stopped to ask. A click on "Question" must not start another one.
         let asked = RoundFailure.blocked.message(for: .review)
         work = try #require(AgentWork.make(known(try Self.row(.toReview(.failed(asked))))))
@@ -402,11 +416,11 @@ struct AgentWorkTests {
     @Test func theCardOffersAReview() throws {
         var known = known(try Self.row(.toReview(.waitingForYou)))
         var (need, names) = try card(known)
-        #expect(need.title == "Huginn" && need.line == "Not reviewed" && names == ["Start review"])
+        #expect(need.title == "Huginn" && need.line == "Not reviewed" && names == ["Review"])
         known.facts.row = try Self.row(.toReview(.newCommits))
         known.newCommits = 3
         (need, names) = try card(known)
-        #expect(need.line == "3 commits not reviewed" && names == ["Review again"])
+        #expect(need.line == "3 commits not reviewed" && names == ["Review changes"])
         known.newCommits = nil
         try expectEqual(card(known).need.line, "New commits not reviewed")
         // Nobody can start one, so there's nothing for you to do.

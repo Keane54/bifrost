@@ -84,8 +84,8 @@ package struct AgentWork: Sendable, Equatable {
     // What the names of the buttons depend on.
     package struct Naming: Sendable, Equatable {
         package var isYours = false
-        // There's been a review already.
-        package var isAgain = false
+        // There's been a review already, and something was pushed since.
+        package var hasNewCommits = false
         package var ready = Ready()
         // How many can go in one go.
         package var applyAll = 0
@@ -212,8 +212,8 @@ package struct AgentWork: Sendable, Equatable {
 
     // The agent's part of the panel's menu.
     private static let items: [ReviewsMenuItem] = [
-        .review, .tryAgain, .handleNow, .handleCopilot, .resolveNow, .openSession, .cancelReview,
-        .cancel, .stopSession,
+        .review, .tryAgain, .fullReview, .handleNow, .handleCopilot, .resolveNow, .openSession,
+        .cancelReview, .cancel, .stopSession,
     ]
 
     // nil: there's nothing to say and nothing to offer.
@@ -231,9 +231,12 @@ package struct AgentWork: Sendable, Equatable {
             case .reviewed?, .closed?, nil: result(known, items)
             }
         guard var work = made ?? session(items) else { return nil }
-        work.naming.isAgain =
-            known.run != nil || known.facts.row?.state == .toReview(.newCommits)
-            || work.title == AgentText.reviewFailed || work.line == AgentText.asked
+        work.naming.hasNewCommits =
+            if let run = known.run, let head = known.head {
+                run.commit != head
+            } else {
+                facts.row?.state == .toReview(.newCommits) || facts.row?.seenBefore == .older
+            }
         work.naming.hasComments = (known.facts.row?.waiting ?? 0) > 0
         if facts.session == .needsYou, work.icon != .needsYou { work = work.asks(items) }
         if work.icon == .failed, let first = work.buttons.first {
@@ -392,7 +395,7 @@ package struct AgentWork: Sendable, Equatable {
     @MainActor private static func old(_ known: Known, _ items: [ReviewsMenuItem]) -> AgentWork {
         var work = AgentWork(
             .commit, AgentText.newCommits, AgentText.notReviewed(known.newCommits),
-            label: AgentText.reviewAgain)
+            label: AgentText.reviewChanges)
         work.says = [.findings]
         work.offer([.review], of: items)
         if work.buttons.isEmpty {

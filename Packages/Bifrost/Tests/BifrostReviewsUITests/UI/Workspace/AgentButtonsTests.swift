@@ -83,7 +83,7 @@ struct AgentButtonsTests {
     @Test func theCardStartsIt() async throws {
         defer { window.close() }
         try show(.toReview(.waitingForYou))
-        try await click("Start review")
+        try await click("Review")
         try show(.toReview(.failed("No")))
         try await click("Try again")
         try show(.mine(.comments, .error("No")))
@@ -92,7 +92,7 @@ struct AgentButtonsTests {
         // Off in this build, with the button still there.
         workspace.links.readsOnly = true
         try show(.toReview(.waitingForYou))
-        await settle { frame("Start review") != nil }
+        await settle { frame("Review") != nil }
         expectEqual(workspace.commands.count, 3)
     }
 

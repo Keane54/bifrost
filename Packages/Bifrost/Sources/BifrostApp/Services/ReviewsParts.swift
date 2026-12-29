@@ -256,6 +256,7 @@ package final class ReviewsParts {
         case .endPause(let pr): watcher.endPause(pr)
         case .remove(let pr): watcher.remove(pr)
         case .review(let pr): roundCommand { await $0.review(pr) }
+        case .fullReview(let pr): roundCommand { await $0.review(pr, isFull: true) }
         case .cancelReview(let pr): roundCommand { await $0.cancel(pr) }
         case .updateFindings(let pr): roundCommand { await $0.updateFindings(pr) }
         case .stopSession(let pr): roundCommand { await $0.stopSession(pr) }

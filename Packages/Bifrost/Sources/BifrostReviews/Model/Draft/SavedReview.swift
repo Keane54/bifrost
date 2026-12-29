@@ -111,7 +111,9 @@ package struct SavedReview: Sendable, Equatable {
     package mutating func add(_ run: ReviewRun, rules: Set<String> = []) {
         guard !runs.contains(where: { $0.id == run.id }) else { return }
         var run = run
-        run.findings = sorted(named(run.findings)).map { $0.ruled(by: rules) }
+        let said = named(run.findings)
+        withdrawDrafted(besides: said)
+        run.findings = sorted(said).map { $0.ruled(by: rules) } + carriedOver(to: run.id)
         runs.append(run)
     }
 

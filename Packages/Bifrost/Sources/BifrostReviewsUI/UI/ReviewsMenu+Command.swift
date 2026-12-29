@@ -12,6 +12,7 @@ extension ReviewsMenu {
         let pr = row.id
         return switch item {
         case .review: .review(pr)
+        case .fullReview: .fullReview(pr)
         case .tryAgain: row.tab == .mine ? .tryAgain(pr) : .review(pr)
         case .remove: .remove(pr)
         case .cancelReview: .cancelReview(pr)

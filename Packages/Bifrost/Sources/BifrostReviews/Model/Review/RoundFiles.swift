@@ -27,7 +27,7 @@ package struct RoundFiles: Sendable, Equatable {
     package static func isOwn(_ name: String) -> Bool {
         if let match = name.wholeMatch(of: /([a-z]+|(?:log|job)-[0-9]+)-[0-9a-f]{12}\.([a-z]+)/) {
             return switch match.2 {
-            case "json": ["input", "result", "access"].contains(match.1)
+            case "json": ["input", "result", "access", "discussion"].contains(match.1)
             case "md": ["mode", "rules"].contains(match.1)
             case "diff": ["full", "ours", "theirs"].contains(match.1)
             case "txt":
@@ -37,6 +37,7 @@ package struct RoundFiles: Sendable, Equatable {
         }
         return [
             "input.json", "result.json", "mode.md", "humanise-rules.md", "full.diff", "since.diff",
+            "discussion.json",
         ].contains(name)
     }
 

@@ -319,4 +319,18 @@ struct SessionTests {
         workspace.links.readsOnly = true
         #expect(page.findingsUpdate == nil)
     }
+
+    // Without a talk it's only there for what came of the last one, or for one that failed.
+    @Test func anUpdateIsThereForWhatItSays() throws {
+        workspace.source.agent = AgentFacts()
+        page.open(try Workspace.key(1))
+        page.openSession()
+        workspace.source.agent?.update = FindingsUpdate(canStart: true, hasTalked: false)
+        #expect(page.findingsUpdate == nil)
+        workspace.source.agent?.update?.change = FindingsChange()
+        #expect(page.findingsUpdate != nil)
+        workspace.source.agent?.update?.change = nil
+        workspace.source.agent?.update?.hasFailed = true
+        #expect(page.findingsUpdate != nil)
+    }
 }

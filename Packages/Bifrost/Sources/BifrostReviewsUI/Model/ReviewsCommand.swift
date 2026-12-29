@@ -9,6 +9,8 @@ package enum ReviewsCommand: Sendable, Equatable {
     case remove(PRKey)
     // Review or Try again: queue a review round.
     case review(PRKey)
+    // The same, but it reads everything again.
+    case fullReview(PRKey)
     case cancelReview(PRKey)
     // Ask the session of the review for its findings again.
     case updateFindings(PRKey)
