@@ -47,14 +47,14 @@ struct EventLogTests {
     @Test func theLogKeepsTheNewest5000() {
         expectEqual(EventLog.max, 5000)
         var log = EventLog()
-        _ = log.append((0..<4900).map { event($0) })
-        let burst = log.append((0..<300).map { event($0) })
+        _ = log.append((0..<4900).map { event($0, .postToolUse) })
+        let burst = log.append((0..<300).map { event($0, .postToolUse) })
         expectEqual(burst.count, 300)
         expectEqual(log.entries.count, 5000)
         expectEqual(log.entries.first?.seq, 201)
         expectEqual(log.entries.last?.seq, 5200)
         // One event at a time, as the shell gives them.
-        for i in 0..<12_000 { _ = log.append([event(i)]) }
+        for i in 0..<12_000 { _ = log.append([event(i, .postToolUse)]) }
         expectEqual(log.entries.count, 5000)
         expectEqual(log.entries.first?.seq, 12_201)
         expectEqual(log.entries.last?.seq, 17_200)
@@ -63,7 +63,7 @@ struct EventLogTests {
 
     @Test func aLogWithASmallerMaxKeepsThatMany() {
         var log = EventLog(max: 3)
-        for i in 1...7 { _ = log.append([event(i)]) }
+        for i in 1...7 { _ = log.append([event(i, .postToolUse)]) }
         expectEqual(log.entries.map(\.seq), [5, 6, 7])
         _ = log.line("A line.", at: 9)
         // A line of Bifrost has its own list, so it takes no place from an event.
@@ -74,7 +74,7 @@ struct EventLogTests {
     // are still there after 6,000 tool events, in their place by time.
     @Test func anErrorStaysAfter6000ToolEvents() {
         var log = EventLog()
-        _ = log.append([event(1)])
+        _ = log.append([event(1, .postToolUse)])
         let line = log.line("Reviews: The review of a/b#7 failed.", at: 5)
         let failed = log.append([
             HookEvent(.stopFailure, "s1", at: 6, reason: "overloaded \(token)")
@@ -87,6 +87,24 @@ struct EventLogTests {
         let last = log.line("Later.", at: 9)
         expectEqual(log.entries.last, last)
         expectEqual(log.entries.map(\.seq), log.entries.map(\.seq).sorted())
+    }
+
+    // What a session did an hour ago is still there too, for somebody who's been away.
+    @Test func whatTheSessionsDidStaysAfter6000ToolEvents() {
+        var log = EventLog()
+        let did = log.append([
+            event(1), event(2, .preToolUse, tool: "AskUserQuestion"),
+            event(3, .permissionRequest, tool: "Bash"),
+        ])
+        let line = log.line("Merged.", at: 4)
+        for i in 0..<6000 { _ = log.append([event(i, .postToolUse, tool: "Bash")]) }
+        expectEqual(log.entries.count, 5004)
+        expectEqual(Array(log.entries.prefix(4)), did + [line])
+        for i in 0..<2500 { _ = log.append([event(i)]) }
+        expectEqual(log.entries.count, 5001 + EventLog.activityMax)
+        expectEqual(log.entries.map(\.seq), log.entries.map(\.seq).sorted())
+        log.clear()
+        #expect(log.entries.isEmpty)
     }
 
     @Test func theLogKeepsTheNewest1000OfItsOwnLines() {

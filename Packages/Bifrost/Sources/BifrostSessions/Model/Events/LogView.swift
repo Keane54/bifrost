@@ -50,8 +50,10 @@ package enum LogView {
     private static let english = Locale(identifier: "en")
 
     // The line as text for the clipboard: the time, the session when there is one, and the text.
-    package static func copied(_ entry: LogEntry, names: [String: String]) -> String {
-        let row = row(entry, names: names)
+    package static func copied(
+        _ entry: LogEntry, names: [String: String], under level: LogFilter.Level = .everything
+    ) -> String {
+        let row = row(entry, names: names, under: level)
         return [TimeText.clockMs(entry.at), row.session, row.text, row.count].compactMap { $0 }
             .joined(separator: "  ")
     }
@@ -66,7 +68,34 @@ package enum LogView {
         }
     }
 
-    package static func row(_ entry: LogEntry, names: [String: String]) -> LogRow {
+    // What a session did, in the words of the Overview, or nil for an entry that isn't about that.
+    // A question in ordinary words ends a turn like any other response, and the log can't tell.
+    package static func activity(_ entry: LogEntry) -> String? {
+        switch entry.kind {
+        case .event(_, .stop, _): return SessionGroup.newResponseState
+        case .event(_, .preToolUse, "AskUserQuestion"): return "Question"
+        case .event(_, .permissionRequest, let tool):
+            guard let tool, case .tool(let what) = ActivityText.subject(tool, nil) else {
+                return "Requires approval"
+            }
+            return "Requires approval, " + what
+        case .record(let record, _):
+            guard case .session(let id)? = record.task.about, record.task == .turn(id) else {
+                return nil
+            }
+            return ["Error", record.why].compactMap(\.self).joined(separator: ", ")
+        case .event, .notice: return nil
+        }
+    }
+
+    // Activity has its own words, and the rest of the panel the ones of the log.
+    package static func text(_ entry: LogEntry, under level: LogFilter.Level) -> String {
+        (level == .activity ? activity(entry) : nil) ?? text(entry)
+    }
+
+    package static func row(
+        _ entry: LogEntry, names: [String: String], under level: LogFilter.Level = .everything
+    ) -> LogRow {
         var session: String?
         if case .session(let id)? = entry.about { session = sessionLabel(id, names: names) }
         let mark: LogMark =
@@ -76,7 +105,7 @@ package enum LogView {
             case .error: entry.run?.worked == nil ? .error : .over
             }
         let count = entry.run.flatMap { $0.count > 1 ? "\($0.count)×" : nil }
-        return LogRow(mark: mark, session: session, text: text(entry), count: count)
+        return LogRow(mark: mark, session: session, text: text(entry, under: level), count: count)
     }
 
     // The time of a row: to the millisecond today, and with its day before that.

@@ -51,6 +51,9 @@ public struct UIState: Sendable, Equatable {
     // BifrostReviews gives them ("requestChanges", "comment", "approve"). This file only keeps
     // the names, and the Reviews part of the app drops one it doesn't know.
     package var reviewsFolded: Set<String> = []
+    // What the first menu of the Event log shows, by the name BifrostSessions gives it, or nil
+    // until somebody picks something there.
+    package var eventLogShows: String?
     // The top-level fields of the file that this app does not know. A save writes them again.
     package var unknown = UnknownFields()
 
@@ -87,7 +90,7 @@ public struct UIState: Sendable, Equatable {
 extension UIState: Codable {
     private enum Key: String, CodingKey {
         case version, current, layouts, overviews, history, performance, layoutMode
-        case fixedRightFolded, reviewsFolded
+        case fixedRightFolded, reviewsFolded, eventLogShows
     }
 
     // The decode refuses a value that is not an object, and the store then uses the empty state.
@@ -141,6 +144,7 @@ extension UIState: Codable {
         fixedRightFolded = (try? container.decode(Bool.self, forKey: .fixedRightFolded)) == true
         let folded = try? container.decode([Lenient<String>].self, forKey: .reviewsFolded)
         reviewsFolded = Set((folded ?? []).compactMap(\.decoded))
+        eventLogShows = try? container.decode(String.self, forKey: .eventLogShows)
     }
 
     // The version 1, the current layout (null for none), the layouts, then the unknown fields. A
@@ -167,6 +171,7 @@ extension UIState: Codable {
         if !reviewsFolded.isEmpty {
             try container.encode(reviewsFolded.sorted(), forKey: .reviewsFolded)
         }
+        try container.encodeIfPresent(eventLogShows, forKey: .eventLogShows)
         try unknown.encode(to: encoder)
     }
 }

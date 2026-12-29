@@ -52,6 +52,12 @@ private struct BusyHour {
             time(at)
             let session = sessions[number * 7 % sessions.count]
             switch number {
+            case 200: model.append([event(.stop, "docs-tidy", at)])
+            case 2200:
+                model.append([event(.preToolUse, "invoice-export", at, tool: "AskUserQuestion")])
+            case 3600:
+                model.append([event(.permissionRequest, "flaky-tests", at, tool: "Bash")])
+            case 5400: model.append([event(.stop, "invoice-export", at)])
             case 900...906: model.record(refresh)
             case 1000: model.worked(refresh.task)
             case 1800: model.record(save)
@@ -141,12 +147,29 @@ struct BusyHourTests {
         body.choose(LogFilter(level: .errors, source: .github))
         expectEqual(body.rows.shown.map(\.record), [BusyHour.approve, BusyHour.push])
         body.choose(LogFilter(level: .everything))
-        // 5,000 events, the seven records and the line about the merge.
-        expectEqual(body.rows.shown.count, EventLog.max + 8)
+        // 5,000 tool events, what the sessions did, the seven records and the line about the merge.
+        expectEqual(body.rows.shown.count, EventLog.max + 12)
         body.choose(LogFilter(level: .everything, about: .session("docs-tidy"), search: "bash"))
         #expect(
             !body.rows.shown.isEmpty
                 && body.rows.shown.allSatisfy { $0.sessionId == "docs-tidy" })
+    }
+
+    // Somebody who's been away for that hour sees what each session did, the newest first.
+    @Test func whatTheSessionsDidIsEasyToFind() async throws {
+        let shown = try await Shown()
+        shown.body.choose(LogFilter(level: .activity))
+        let names = Dictionary(uniqueKeysWithValues: BusyHour.sessions.map { ($0, $0) })
+        let rows = shown.body.rows.shown.reversed().map {
+            LogView.row($0, names: names, under: .activity)
+        }
+        expectEqual(
+            rows.map { "\($0.session ?? "-"): \($0.text)" },
+            [
+                "invoice-export: New response", "login-fix: Error, You've reached a usage limit.",
+                "flaky-tests: Requires approval, Command", "invoice-export: Question",
+                "docs-tidy: New response",
+            ])
     }
 
     // Only the rows that can be seen have a view, however many the log has.
@@ -187,6 +210,8 @@ struct BusyHourTests {
             try save(body, "log-\(name)-6-github-errors")
             body.choose(LogFilter(level: .everything, search: "nowhere"))
             try save(body, "log-\(name)-7-no-match")
+            body.choose(LogFilter(level: .activity))
+            try save(body, "log-\(name)-8-activity")
         }
     }
 

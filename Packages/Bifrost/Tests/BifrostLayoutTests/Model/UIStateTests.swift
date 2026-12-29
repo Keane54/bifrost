@@ -737,6 +737,15 @@ struct UIStateTests {
         }
     }
 
+    // The name isn't checked here, as the Event log knows its own.
+    @Test func whatTheEventLogShowsRoundTrips() throws {
+        let decoded = state(["eventLogShows": "activity"])
+        expectEqual(decoded.eventLogShows, "activity")
+        let data = try JSONEncoder().encode(decoded)
+        try expectEqual(JSONDecoder().decode(UIState.self, from: data), decoded)
+        expectEqual(state(["eventLogShows": 1]), UIState())
+    }
+
     // MARK: - The folded groups of Reviewed
 
     // The folded groups are written as a sorted list of their names, and read back as the same

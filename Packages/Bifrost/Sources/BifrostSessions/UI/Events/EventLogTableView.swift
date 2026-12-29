@@ -213,16 +213,20 @@ package final class EventLogRowsView: NSView, NSTableViewDataSource, NSTableView
 
     private func showDetail() {
         guard let input, let openRow, let entry = entry(atRow: openRow) else { return }
-        let new = LogDetail(entry, names: input.names, now: now())
+        let new = LogDetail(entry, names: input.names, under: input.filter.level, now: now())
         var actions: [LogAction] = []
         if let about = new.about, let label = new.aboutLabel, links.canOpen(about) {
             actions.append(.go(about, label))
         }
         if let setting = new.setting { actions.append(.setting(setting)) }
-        let row = EventLogCellContent(entry, names: input.names, now: now())
+        let row = content(entry, input)
         detail.show(
             new, actions: actions + [.around, .copy], metrics: input.metrics,
             isInRow: { EventLogCell.showsAll(row, width: $0, metrics: input.metrics) })
+    }
+
+    private func content(_ entry: LogEntry, _ input: EventLogInput) -> EventLogCellContent {
+        EventLogCellContent(entry, names: input.names, under: input.filter.level, now: now())
     }
 
     private func run(_ action: LogAction) {
@@ -241,9 +245,10 @@ package final class EventLogRowsView: NSView, NSTableViewDataSource, NSTableView
     package func menu(row: Int) -> NSMenu? {
         guard let input, let entry = entry(atRow: row) else { return nil }
         let menu = NSMenu()
+        let (names, level) = (input.names, input.filter.level)
         let texts = [
-            ("Copy this line", LogView.copied(entry, names: input.names)),
-            ("Copy the details", LogDetail(entry, names: input.names, now: now()).copied),
+            ("Copy this line", LogView.copied(entry, names: names, under: level)),
+            ("Copy the details", LogDetail(entry, names: names, under: level, now: now()).copied),
         ]
         for (title, text) in texts {
             let item = menu.addItem(
@@ -291,7 +296,7 @@ package final class EventLogRowsView: NSView, NSTableViewDataSource, NSTableView
             cell.identifier = Self.cellID
         }
         cell.show(
-            EventLogCellContent(entry, names: input.names, now: now()),
+            content(entry, input),
             detail: isOpen ? detail : nil, metrics: input.metrics)
         return cell
     }
@@ -308,9 +313,12 @@ package struct EventLogCellContent: Equatable, Sendable {
     package var row: LogRow
     package var isEvent: Bool
 
-    package init(_ entry: LogEntry, names: [String: String], now: Int) {
+    package init(
+        _ entry: LogEntry, names: [String: String], under level: LogFilter.Level = .everything,
+        now: Int
+    ) {
         time = LogView.time(entry.at, now: now)
-        row = LogView.row(entry, names: names)
+        row = LogView.row(entry, names: names, under: level)
         isEvent = if case .event = entry.kind { true } else { false }
     }
 }

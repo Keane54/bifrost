@@ -28,11 +28,14 @@ package struct LogDetail: Equatable, Sendable {
     }
 
     package init(
-        _ entry: LogEntry, names: [String: String], now: Int, zone: TimeZone = .current
+        _ entry: LogEntry, names: [String: String], under level: LogFilter.Level = .everything,
+        now: Int, zone: TimeZone = .current
     ) {
         func time(_ ms: Int) -> String { TimeText.when(ms, now: now, zone: zone) }
         let label = entry.about.map { LogView.label($0, names: names) }
-        lines = [Line(label: nil, text: LogView.text(entry), kind: .title)]
+        // A record says more in its own words.
+        let title = entry.record?.text ?? LogView.text(entry, under: level)
+        lines = [Line(label: nil, text: title, kind: .title)]
         about = entry.about
         aboutLabel = label
         setting = entry.record?.setting

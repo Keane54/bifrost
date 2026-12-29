@@ -2,12 +2,13 @@
 // the filters, the search and the count on top, then the rows (EventLogRowsView), or a text when
 // no entry shows.
 //
-// - Three native menus: how bad, where from, and one session or pull request. They and the search
-//   all have to fit (LogFilter). Each item holds its value, so a choice never depends on the place
-//   of the item. While the last menu is open its list does not change: AppKit asks for the items
-//   of now just before each open (menuNeedsUpdate(_:)), and a change while it's closed shows at
-//   once. A choice stays in it after its last entry leaves the log, so the menu always shows it.
-// - The filter outlives the body, so a panel that closes and opens again shows the same.
+// - Three native menus: which kind, where from, and one session or pull request. They and the
+//   search all have to fit (LogFilter). Each item holds its value, so a choice never depends on the
+//   place of the item. While the last menu is open its list does not change: AppKit asks for the
+//   items of now just before each open (menuNeedsUpdate(_:)), and a change while it's closed shows
+//   at once. A choice stays in it after its last entry leaves the log, so the menu always shows it.
+// - The filter outlives the body, so a panel that closes and opens again shows the same. What
+//   somebody picks in the first menu is there after a restart too.
 // - A link from another panel (EventLogModel.show) sets the filter so that its entry shows, and
 //   opens it. When there's none any more, a line under the bar says so until the next change.
 // - While the body is in a window, it follows the log, the names of the session rows, the state
@@ -48,12 +49,22 @@ package struct EventLogState: Equatable, Sendable {
 // The filter of the panel, which stays for the run.
 @MainActor
 package final class EventLogChoice {
-    package var filter = LogFilter()
+    package var filter: LogFilter
+    // Keeps what was picked in the first menu.
+    let keep: (LogFilter.Level) -> Void
+
+    package init(
+        level: LogFilter.Level = LogFilter().level,
+        keep: @escaping (LogFilter.Level) -> Void = { _ in }
+    ) {
+        filter = LogFilter(level: level)
+        self.keep = keep
+    }
 }
 
 @MainActor
 package final class EventLogPanel: NSView, NSMenuDelegate, NSSearchFieldDelegate {
-    package static let anySource = "All of Bifrost"
+    package static let anySource = "All categories"
     package static let anything = "Any session or PR"
     package static let noEvents = "No events yet."
     package static let noProblems = "No problems"
@@ -100,7 +111,7 @@ package final class EventLogPanel: NSView, NSMenuDelegate, NSSearchFieldDelegate
         self.taken = taken
         self.source = source
         super.init(frame: .zero)
-        levelMenu.setAccessibilityLabel("How bad")
+        levelMenu.setAccessibilityLabel("Kind")
         sourceMenu.setAccessibilityLabel("Where from")
         aboutMenu.setAccessibilityLabel("Session or pull request")
         for level in LogFilter.Level.allCases { levelMenu.add(level.title, level) }
@@ -186,6 +197,8 @@ package final class EventLogPanel: NSView, NSMenuDelegate, NSSearchFieldDelegate
         new.level = levelMenu.value() ?? .everything
         new.source = sourceMenu.value()
         new.about = aboutMenu.value()
+        // Not in choose, as a link into the log picks its own.
+        if new.level != filter.level { choice.keep(new.level) }
         choose(new)
     }
 
@@ -347,8 +360,9 @@ package final class EventLogPanel: NSView, NSMenuDelegate, NSSearchFieldDelegate
         emptyText.isHidden = shown != 0
         // Without Live details no session writes here, so a log of them says how to get it.
         let isAboutSessions = filter.source == nil || filter.source == .sessions
+        let hasEvents = filter.level == .everything || filter.level == .activity
         let needsLive =
-            !state.liveOn && filter.level == .everything && isAboutSessions && filter.about == nil
+            !state.liveOn && hasEvents && isAboutSessions && filter.about == nil
             && filter.search.isEmpty
         hintButton.isHidden = shown != 0 || !(needsLive || offersEverything)
         titleHint()
@@ -360,7 +374,7 @@ package final class EventLogPanel: NSView, NSMenuDelegate, NSSearchFieldDelegate
             ? Self.liveHint
             : LogFilter(level: filter.level) != unpicked
                 ? Self.noMatches
-                : filter.level == .everything ? Self.noEvents : Self.noProblems
+                : hasEvents ? Self.noEvents : Self.noProblems
         needsLayout = true
     }
 
@@ -654,7 +668,7 @@ package final class LogSearchField: NSSearchField {
 package final class EventLogPanels: PanelBodiesPart {
     private let source: @MainActor @Sendable () -> EventLogState
     private let model: EventLogModel
-    private let choice = EventLogChoice()
+    private let choice: EventLogChoice
     // The shell sets them once it has a window to open things in.
     package var links = EventLogLinks() {
         didSet { body?.links = links }
@@ -666,11 +680,12 @@ package final class EventLogPanels: PanelBodiesPart {
     // one place), the state of Live details and the Interface scale. liveOn and metrics read
     // observable values, so the body follows their changes.
     package init(
-        model: EventLogModel, sessions: SessionListModel,
+        model: EventLogModel, sessions: SessionListModel, choice: EventLogChoice = EventLogChoice(),
         liveOn: @escaping @MainActor @Sendable () -> Bool,
         metrics: @escaping @MainActor @Sendable () -> CanvasMetrics
     ) {
         self.model = model
+        self.choice = choice
         let known = KnownNames()
         source = {
             EventLogState(

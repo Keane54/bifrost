@@ -653,6 +653,22 @@ struct ShellTests {
         }
     }
 
+    @Test func theEventLogStartsWithWhatWasPickedLastTime() async throws {
+        try await withShell(
+            starting: { start, services in
+                services.uiState?.change { $0.eventLogShows = "activity" }
+                return start
+            },
+            { scope in
+                scope.shell.layout.apply(.open(.eventLog))
+                let body = try #require(scope.shell.bodies.body(for: .eventLog) as? EventLogPanel)
+                expectEqual(body.filter, LogFilter(level: .activity))
+                body.levelMenu.selectItem(withTitle: "Errors")
+                body.levelMenu.sendAction(body.levelMenu.action, to: body.levelMenu.target)
+                expectEqual(scope.uiStore.state.eventLogShows, "errors")
+            })
+    }
+
     // The state of the test port: the Event log, the Usage HUD, the rows of the Watchlist while
     // it is in a frame, and the PR line of each Show Info panel.
     @Test func theTestPortStateShowsThePanelsOfPhase4e() async throws {

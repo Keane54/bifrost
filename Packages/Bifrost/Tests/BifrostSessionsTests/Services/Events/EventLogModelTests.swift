@@ -51,7 +51,7 @@ struct EventLogModelTests {
         await waitUntil { changes.values == [0] }
         model.line("First.")
         await waitUntil { changes.values == [0, 1] }
-        for i in 0..<20_000 { model.append([HookEvent(.stop, "s1", at: i)]) }
+        for i in 0..<20_000 { model.append([HookEvent(.postToolUse, "s1", at: i)]) }
         model.line("A line.")
         await clock.waitForSleepers(1)
         expectEqual(model.entries.count, 1)

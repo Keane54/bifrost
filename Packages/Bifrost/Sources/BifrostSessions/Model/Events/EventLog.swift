@@ -3,7 +3,9 @@
 // (LogRecord). The events are in memory only, and the rest is on disk as well (SavedLog).
 //
 // Bifrost's own lines and the turns that failed have a list of their own, so a busy session with
-// thousands of tool events never pushes out why something failed. entries puts the two together.
+// thousands of tool events never pushes out why something failed. The responses, the questions and
+// the approvals have one too, as four busy sessions can fill the list of events in less than an
+// hour. entries puts the three together.
 //
 // Each text of the log is safe to show (SafeLogText): the tool of an event and the text of a
 // notice or a line come from Claude Code or from an error, so the log removes the hidden
@@ -121,6 +123,8 @@ package struct EventLog: Sendable {
     package static let max = 5000
     // It keeps this many lines of Bifrost and failed turns.
     package static let keptMax = 1000
+    // And this many responses, questions and approvals (LogView.activity).
+    package static let activityMax = 1000
     // macOS doesn't tell why it showed no notification, and nearly always they're off for Bifrost.
     package static let notificationRefused = LogRecord(
         LogTask(.bifrost, "Showing a notification"), .warning, fault: .outside,
@@ -128,6 +132,7 @@ package struct EventLog: Sendable {
         next: "Allow notifications for Bifrost in System Settings.")
 
     private var events: Newest
+    private var activity = Newest(limit: activityMax)
     private var kept = Newest(limit: keptMax)
     private var next = 1
     // The records that haven't worked again yet, by their task: the numbers of their entries.
@@ -140,9 +145,14 @@ package struct EventLog: Sendable {
         events = Newest(limit: Swift.max(max, 1))
     }
 
-    // The newest entries of both lists, in the order of their numbers.
+    // The newest entries of the three lists, in the order of their numbers.
     package var entries: [LogEntry] {
-        let (events, kept) = (events.entries, kept.entries)
+        Self.merged(Self.merged(events.entries, activity.entries)[...], kept.entries)
+    }
+
+    private static func merged(
+        _ events: ArraySlice<LogEntry>, _ kept: ArraySlice<LogEntry>
+    ) -> [LogEntry] {
         guard let first = kept.first else { return Array(events) }
         // The numbers of each list go up, so the events before the first kept one stay in front.
         var merged: [LogEntry] = []
@@ -170,7 +180,11 @@ package struct EventLog: Sendable {
                 seq: next, at: event.at, sessionId: event.sessionId, name: event.name,
                 tool: event.toolName.map(SafeLogText.of))
             next += 1
-            self.events.add(entry)
+            if LogView.activity(entry) == nil {
+                self.events.add(entry)
+            } else {
+                activity.add(entry)
+            }
             return entry
         }
     }
@@ -306,6 +320,7 @@ package struct EventLog: Sendable {
     // Empty the log.
     package mutating func clear() {
         events.removeAll()
+        activity.removeAll()
         kept.removeAll()
         open = [:]
     }

@@ -22,8 +22,10 @@ each time Bifrost starts. Bifrost's own lines and records stay for 14 days (see 
 
 - The log keeps the newest 5,000 events. Bifrost's own lines and records have a list of their own
   with the newest 1,000, so a busy session with thousands of tool events never pushes out why
-  something went wrong. The panel shows the two together in the order they came. Each entry gets the
-  next number of the log itself, not the number that the Live details mod gave its line.
+  something went wrong. The responses, the questions and the approvals have a list of 1,000 too, as
+  a few busy sessions fill the first one in less than an hour. The panel shows the three together in
+  the order they came. Each entry gets the next number of the log itself, not the number that the
+  Live details mod gave its line.
 - An event entry has the time of the event, the row ID of its session, the event's name (such as
   `PreToolUse`) and the tool, when the event has one. A turn that failed (`StopFailure`) is a
   record instead, and the next turn of that session that ends well closes it. Claude Code can say
@@ -162,12 +164,19 @@ data (`docs/behaviour/modules.md`).
 ## The Event log panel
 
 The panel shows the log as a table, newest first, with three menus, a search and the number of
-entries that show on top. It starts with Problems from all of Bifrost, as the events of a busy
+entries that show on top. It starts with Problems from all categories, as the events of a busy
 session are nearly always what's in the way.
 
-- **The menus** are how bad (Everything, Problems, which are warnings and errors, or only Errors),
-  where from (All of Bifrost, or one of the five sources), and one session, pull request or module.
-  They all have to fit, so Errors with GitHub and pull requests shows only the errors of GitHub.
+- **The menus** are which kind (Everything, Activity, Problems, which are warnings and errors, or
+  only Errors), where from (All categories, or one of the five sources), and one session, pull
+  request or module. They all have to fit, so Errors with GitHub and pull requests shows only the
+  errors of GitHub.
+- **Activity** is where to look when you've been away and want to see what happened in all sessions.
+  It only has the ends of their turns, the questions, the approvals and the turns that failed, in
+  the words of the Overview: "New response", "Question", "Requires approval, Command" and "Error,
+  You've reached a usage limit." (`LogView.activity`). A question in ordinary words is a new
+  response here, as the log doesn't know what a response says, and a turn that ends while its agents
+  still work is one too. A session that ended unexpectedly isn't in the log.
 - The last menu has everything the log has an entry about, the sessions first, each part sorted by
   label in English order, where case and accents count for less than the letters themselves. Two
   sessions with the same name are two items. A choice stays in the menu after its last entry leaves
@@ -175,8 +184,9 @@ session are nearly always what's in the way.
   new session joins it once it closes, so an item never moves under the pointer.
 - **The search** looks at every word that a row or its details show, and all the words you type have
   to be there. Esc empties it, and a second Esc gives the keys back to the window.
-- What you chose stays until Bifrost quits, also when the panel closes. Another choice goes back to
-  the newest entry.
+- What you chose stays until Bifrost quits, also when the panel closes, and what you picked in the
+  first menu is there after a restart too (`eventLogShows` in
+  [ui-state.json](stores.md#ui-statejson)). Another choice goes back to the newest entry.
 - Each row is 24 units high: the time (`14:03:07.045`, or the day and the clock when it isn't from
   today), a mark, the session and the text. The mark is a red cross for an error, an amber triangle
   for a warning, and a grey tick once it has worked again. The session shows the name of its row, or
@@ -199,11 +209,11 @@ session are nearly always what's in the way.
 - A text elsewhere in Bifrost that sends you to the Event log has a link to its entry, which opens
   the panel with that entry open: what's still wrong with it before what's over. If it's gone, the
   panel says "Details no longer available."
-- With nothing to show, the panel says "No problems", "No events yet." for Everything, or "No
-  results." when you've narrowed it down further. A session, pull request or module with nothing
-  wrong has Show everything under that, as what it did is still there. Everything with Live details
-  off says "Session activity requires Live details." with Open Settings. Live details counts as on
-  only in the On state of Live details in Settings.
+- With nothing to show, the panel says "No problems", "No events yet." for Everything and Activity,
+  or "No results." when you've narrowed it down further. A session, pull request or module with
+  nothing wrong has Show everything under that, as what it did is still there. Everything and
+  Activity with Live details off say "Session activity requires Live details." with Open Settings.
+  Live details counts as on only in the On state of Live details in Settings.
 - The "…" at the end of the bar has "Clear the Event log…", which asks first and then empties the
   log and its file.
 - The table changes at most once every 250 milliseconds. The first new entry shows at once, and

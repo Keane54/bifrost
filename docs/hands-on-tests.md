@@ -518,6 +518,8 @@ one. What opens can depend on the default apps of your Mac.
   a session should show only its events. When a line from Bifrost shows (for example after macOS
   refuses a notification), its text should run across the session and event columns in white, and
   resting on it should show the whole text in a Bifrost tooltip.
+- [ ] Pick Activity in the first menu after an hour with a few sessions. It should only have their
+  new responses, questions, approvals and errors, and still be on Activity after a restart.
 
 ## Show Info
 

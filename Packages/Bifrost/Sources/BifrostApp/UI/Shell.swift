@@ -451,9 +451,13 @@ public final class Shell {
         self.live = live
         // The hint of an empty Event log shows while the Live details notice is not on. The
         // notice comes from the observed status of the live model, so the hint follows it.
+        let shows = uiStore.state.eventLogShows.flatMap(LogFilter.Level.init)
         let eventLog = EventLogPanels(
-            model: services.eventLog, sessions: list, liveOn: { live.notice.isOn },
-            metrics: metrics)
+            model: services.eventLog, sessions: list,
+            choice: EventLogChoice(level: shows ?? LogFilter().level) { [uiStore] level in
+                uiStore.change { $0.eventLogShows = level.rawValue }
+            },
+            liveOn: { live.notice.isOn }, metrics: metrics)
         usageHUD = UsageHUDPanels(
             usage: { [weak services] in services?.registry?.usage },
             poller: { [weak services] in services?.poller }, metrics: metrics,

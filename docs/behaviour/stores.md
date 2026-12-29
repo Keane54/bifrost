@@ -163,7 +163,8 @@ Every change to the settings is an edit, a closure that changes them, for exampl
 
 This file remembers the canvas: the current layout, the layouts the user has saved by name, the
 config of each Overview, the history of the New session dialog, a raw value that a later panel
-will use, the two choices of the fixed layout, and the groups you've folded in the Reviews panel.
+will use, the two choices of the fixed layout, the groups you've folded in the Reviews panel, and
+what the Event log shows.
 
 - It holds the current layout, at most 20 named layouts, the Overview configs (`overviews`), the
   dialog history (`history`) and the raw state of the Performance panel (`performance`). The
@@ -178,6 +179,9 @@ will use, the two choices of the fixed layout, and the groups you've folded in t
   key is left out while nothing is folded. A value that isn't a list reads as nothing folded, and an
   item that isn't a string goes on its own. Reviews ignores a name it doesn't know, from a newer
   Bifrost say, so the next fold in this copy writes only the names it knows.
+- `eventLogShows` is what you last picked in the first menu of the Event log (`everything`,
+  `activity`, `problems` or `errors`), and the key is left out until you do. The Event log starts
+  with Problems for a name it doesn't know.
 - A layout name is trimmed and has 1 to 40 characters. Saving under a name that's already there
   puts the new snapshot in that layout's place, and a new name goes at the end. A 21st new name is
   refused because the list is full. Two names are the same when they're equal Swift strings, so

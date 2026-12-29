@@ -39,11 +39,13 @@ struct LogViewTests {
         return log.entries
     }()
 
-    // How bad, where from, what about and the search all have to fit.
-    @Test(arguments: [
+    private static let filters: [(LogFilter, [Int])] = [
         (LogFilter(level: .everything), [1, 2, 3, 4, 5]),
         (LogFilter(), [3, 4, 5]),
         (LogFilter(level: .errors), [4, 5]),
+        (LogFilter(level: .activity), [5]),
+        (LogFilter(level: .activity, search: "error usage"), [5]),
+        (LogFilter(level: .activity, search: "turn ended"), []),
         (LogFilter(level: .errors, source: .github), [4]),
         (LogFilter(level: .everything, source: .github), [2, 3, 4]),
         (LogFilter(level: .everything, about: .session("s1")), [1, 5]),
@@ -52,7 +54,10 @@ struct LogViewTests {
         (LogFilter(level: .everything, search: "accessible"), [4]),
         (LogFilter(level: .everything, search: "alpha"), [1, 5]),
         (LogFilter(level: .errors, search: "merged"), []),
-    ])
+    ]
+
+    // Which kind, where from, what about and the search all have to fit.
+    @Test(arguments: filters)
     func theFilterKeepsWhatFitsAllOfIt(_ filter: LogFilter, _ kept: [Int]) {
         expectEqual(filter.apply(to: Self.all, names: ["s1": "alpha"]).map(\.seq), kept)
     }
@@ -110,6 +115,44 @@ struct LogViewTests {
         let entry = log.record(LogRecord(task, fault: .agent, "It failed."), at: 1)
         let lines = LogDetail(entry, names: [:], now: 1).lines
         expectEqual(lines.first { $0.label == "What failed" }?.text, name)
+    }
+
+    // Under Activity a session goes by the words of the Overview, and what isn't about what it did
+    // isn't there.
+    @Test func activityHasItsOwnWords() {
+        let shown = [
+            entry(1), entry(2, name: .preToolUse, tool: "AskUserQuestion"),
+            entry(3, name: .permissionRequest, tool: "Bash"),
+            entry(4, name: .permissionRequest, tool: "mcp__tickets__create_ticket"),
+            entry(5, name: .permissionRequest), entry(6, name: .preToolUse, tool: "Bash"),
+            entry(7, name: .turnAborted), notice(8, "Merged."),
+        ].map(LogView.activity)
+        expectEqual(
+            shown,
+            [
+                "New response", "Question", "Requires approval, Command",
+                "Requires approval, tickets create ticket", "Requires approval", nil, nil, nil,
+            ])
+        let names = ["s1": "alpha"]
+        expectEqual(
+            LogView.copied(entry(7), names: names, under: .activity),
+            "\(TimeText.clockMs(7))  alpha  New response")
+        var log = EventLog()
+        let failed = log.append([HookEvent(.stopFailure, "s1", at: 5, reason: "rate_limit")])
+        expectEqual(
+            failed.map { LogView.row($0, names: names, under: .activity) },
+            [
+                LogRow(
+                    mark: .error, session: "alpha", text: "Error, You've reached a usage limit.")
+            ])
+        // Its details still say all of it. A failure of Bifrost isn't one of the session.
+        expectEqual(
+            LogDetail(failed[0], names: names, under: .activity, now: 5).lines.first?.text,
+            "The agent's turn ended with an error.")
+        let own = LogRecord(
+            LogTask(.sessions, "Showing a session's chat", about: .session("s1")),
+            fault: .bifrost, "It didn't show.")
+        #expect(LogView.activity(log.record(own, at: 6)) == nil)
     }
 
     @Test func aCopiedLineHasItsTimeItsSessionAndItsText() {

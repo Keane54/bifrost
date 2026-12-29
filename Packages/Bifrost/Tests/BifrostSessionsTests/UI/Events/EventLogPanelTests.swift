@@ -159,6 +159,8 @@ struct EventLogPanelTests {
         await shown.settle()
         expectEqual(shown.body.emptyText.stringValue, "No events yet.")
         #expect(shown.body.hintButton.isHidden)
+        shown.body.choose(LogFilter(level: .activity))
+        expectEqual(shown.body.emptyText.stringValue, "No events yet.")
         shown.body.choose(LogFilter(level: .everything, search: "x"))
         expectEqual(shown.body.emptyText.stringValue, "No results")
         shown.body.choose(LogFilter(level: .everything))
@@ -171,7 +173,7 @@ struct EventLogPanelTests {
     @Test func aBurstOf20000EventsGivesAtMostOneTableUpdateEach250ms() async {
         let shown = await ShownEventLog(rows: [SessionRow.test(sessionId: "s1", name: "alpha")])
         let start = shown.reloads
-        for i in 1...20_000 { shown.model.append([event(i, "s1")]) }
+        for i in 1...20_000 { shown.model.append([event(i, "s1", .postToolUse)]) }
         await shown.settle()
         // The first event goes at once. The others wait for the end of the gap.
         expectEqual(shown.reloads, start + 1)
@@ -191,7 +193,7 @@ struct EventLogPanelTests {
         expectEqual(shown.body.countLabel.stringValue, "5000 events")
         // Five more bursts, one in each gap: one update for each gap.
         for round in 1...5 {
-            for i in 1...1000 { shown.model.append([event(i, "s1")]) }
+            for i in 1...1000 { shown.model.append([event(i, "s1", .postToolUse)]) }
             await shown.clock.waitForSleepers(1)
             shown.clock.advance(by: EventBatcher.gap)
             let last = 20_000 + round * 1000
@@ -238,9 +240,13 @@ struct EventLogPanelTests {
         await shown.clock.waitForSleepers(1)
         shown.clock.advance(by: EventBatcher.gap)
         await waitUntil { shown.table.numberOfRows == 3 }
-        expectEqual(shown.body.levelMenu.itemTitles, ["Everything", "Problems", "Errors"])
+        expectEqual(
+            shown.body.levelMenu.itemTitles, ["Everything", "Activity", "Problems", "Errors"])
         expectEqual(shown.body.countLabel.stringValue, "3 problems")
-        shown.pick(shown.body.levelMenu, 2)
+        shown.pick(shown.body.levelMenu, 1)
+        expectEqual(shown.table.numberOfRows, 1)
+        expectEqual(shown.cell(0)?.text.stringValue, "Error, You've reached a usage limit.")
+        shown.pick(shown.body.levelMenu, 3)
         expectEqual(shown.table.numberOfRows, 2)
         shown.pick(shown.body.sourceMenu, 1)
         expectEqual(shown.body.sourceMenu.selectedItem?.title, "GitHub and pull requests")
@@ -256,6 +262,23 @@ struct EventLogPanelTests {
         shown.panels.releaseBody(for: .eventLog)
         let again = try #require(shown.panels.body(for: .eventLog) as? EventLogPanel)
         expectEqual(again.filter, shown.body.filter)
+    }
+
+    // What somebody picks in the first menu is kept. A link into the log only shows its entry.
+    @Test func thePickedKindIsKept() throws {
+        UITestApp.prepare()
+        var kept: [LogFilter.Level] = []
+        let choice = EventLogChoice(level: .activity) { kept.append($0) }
+        let body = EventLogPanel(choice: choice) {
+            EventLogState(
+                entries: [], names: [:], liveOn: true, metrics: CanvasMetrics(interfaceScale: 100))
+        }
+        expectEqual(body.filter, LogFilter(level: .activity))
+        body.choose(LogFilter(level: .problems))
+        #expect(kept.isEmpty)
+        body.levelMenu.selectItem(withTitle: "Activity")
+        body.levelMenu.sendAction(body.levelMenu.action, to: body.levelMenu.target)
+        expectEqual(kept, [.activity])
     }
 
     // Two sessions with the same name are two choices.
@@ -275,12 +298,14 @@ struct EventLogPanelTests {
     @Test func aChoiceStaysInTheMenuAfterItsLastEntryLeavesTheLog() async {
         let rows = [SessionRow.test(sessionId: "s1", name: "alpha")]
         let shown = await ShownEventLog(rows: rows, max: 3)
-        shown.model.append([event(1, "s1"), event(2, "s2")])
+        shown.model.append([event(1, "s1", .postToolUse), event(2, "s2", .postToolUse)])
         await shown.settle()
         shown.body.choose(LogFilter(level: .everything, about: .session("s1")))
         shown.append(
-            [event(3, "s2"), event(4, "s2"), event(5, "s2")],
-            expected: (3...5).map { LogEntry(seq: $0, at: $0, sessionId: "s2", name: .stop) })
+            (3...5).map { event($0, "s2", .postToolUse) },
+            expected: (3...5).map {
+                LogEntry(seq: $0, at: $0, sessionId: "s2", name: .postToolUse)
+            })
         await shown.flush()
         expectEqual(shown.menuTitles, ["Any session or PR", "", "s2", "alpha"])
         expectEqual(shown.body.aboutMenu.selectedItem?.title, "alpha")
