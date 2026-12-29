@@ -1,44 +1,40 @@
 // The view of the selected session (docs/behaviour/actions.md, "The Selected Item panel"), in the
 // Selected Item panel and in the details of an Overview. From the top:
-// 1. the row icon, the name (its tooltip is aliasTip) and an info icon when there's a notice, then
-//    the state in words, and an error of the actions with its close button;
-// 2. a button for each action, then the watch button;
-// 3. what the session waits for, with the button that opens it, or its last response;
-// 4. its agents: the counts, and the list under them when it's open;
-// 5. the facts, with "-" for no value;
-// 6. the send box with its keys, or why it's off. It stays at the bottom while the rest scrolls,
-//    and in a low panel it scrolls too.
-// With no selected row it says "No session selected.", with the notice line and the error line at
-// the bottom.
+// 1. the header, with the name, the state, the context and the main button, and under it an error
+//    of the actions with its close button;
+// 2. the question, the approval or the error, which scrolls in itself when it's long;
+// 3. the tabs Last response, Activity and Info. What's in the tab scrolls, and the rest stays;
+// 4. the send box.
+// In a very low panel all of it scrolls. With no selected row it says "No session selected.", with
+// the notice line and the error line at the bottom.
 //
 // SelectedItemModel gives the content as values (SelectedItemDetails) and runs the actions. No
 // SwiftUI control of the view is focusable (the section "The UI" of the architecture design). The
-// AppKit send box and the list of agents take the focus.
+// AppKit send box, the list of agents and the text of a response take the focus.
 import AppKit
-import BifrostKeyboard
 import BifrostLook
 import BifrostSessions
 import SwiftUI
 
 // In layout units.
 enum DetailsSize {
-    static let side = 16.0
+    static let side = 14.0
     static let sign = 14.0
-    static let label = 96.0
-    // From here on the state of an agent has a column of its own.
-    static let wide = 600.0
-    // Below this height the send box scrolls with the rest.
-    static let low = 240.0
+    static let label = 92.0
+    // Below this height all of it scrolls.
+    static let low = 260.0
 }
 
 package struct SelectedItemView: View {
     let model: SelectedItemModel
-    // The body keeps these two, so their focus stays while the content changes.
+    // The body keeps these, so the focus and what somebody reads stay while the content changes.
     let sendBox: SendBoxView
     let agents: AgentsFocusView
+    let reader: ResponseReader
 
     package var body: some View {
-        let style = PanelStyle(look: model.look)
+        let style = PanelStyle(
+            metrics: model.look.metrics, transparency: model.look.panelTransparency, isSoft: true)
         GeometryReader { viewport in
             // The times are in whole minutes, so looking again every 20 seconds is plenty.
             TimelineView(.periodic(from: .now, by: 20)) { _ in
@@ -61,482 +57,336 @@ package struct SelectedItemView: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
             case .details(let details):
-                let isLow = size.height < style.points(DetailsSize.low)
-                VStack(spacing: 0) {
-                    ScrollView(.vertical) {
-                        DetailsView(
-                            details: details, style: style, model: model, agents: agents,
-                            isWide: size.width >= style.points(DetailsSize.wide))
-                        if isLow { send(details, style) }
-                    }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .modifier(
-                        FollowsPick(picked: agents.state.hasKeys ? details.agents?.picked : nil)
-                    )
-                    .id(details.sessionId)
-                    if !isLow { send(details, style) }
-                }
+                DetailsView(
+                    details: details, style: style, size: size, model: model, sendBox: sendBox,
+                    agents: agents, reader: reader)
             }
         }
         .font(style.font(.name))
-        .foregroundStyle(Look.text.color)
-    }
-
-    private func send(_ details: SelectedItemDetails, _ style: PanelStyle) -> some View {
-        SendArea(box: sendBox, hint: model.sendHint(details.sessionId), style: style)
+        .tracking(Look.Role.name.tracking)
+        .foregroundStyle(SoftLook.text.color)
+        // The page beside the list, as in the PR Workspace, and not the black of the frame.
+        .background(SoftLook.page.color)
     }
 }
 
 private struct DetailsView: View {
     let details: SelectedItemDetails
     let style: PanelStyle
+    let size: CGSize
     let model: SelectedItemModel
+    let sendBox: SendBoxView
     let agents: AgentsFocusView
-    let isWide: Bool
+    let reader: ResponseReader
 
     var body: some View {
-        // The header of the agents stays at the top while their list scrolls. The parts above it
-        // and below it are sections with no header, so it goes away with its list.
-        LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
-            VStack(alignment: .leading, spacing: 0) {
-                NameLine(details: details, style: style)
-                StateView(state: details.state, style: style)
-                if let status = details.status, status.kind == .error {
-                    ErrorLineView(
-                        text: status.text, metrics: style.metrics, close: model.closeErrors
-                    )
-                    .padding(.top, style.points(8))
-                }
-                actions
-                if let prompt = details.prompt {
-                    PromptView(prompt: prompt, style: style) {
-                        model.runner.run($0, details.sessionId)
-                    }
-                }
-                if let last = details.last {
-                    SectionTitle(text: last.heading, style: style)
-                    ProseText(text: last.text, colour: Look.text, style: style)
-                }
+        parts
+            .onChange(of: shown(details.response), initial: true) {
+                if reader.take(details.response, of: details.sessionId) { reader.toTop() }
             }
-            .padding(.horizontal, style.points(DetailsSize.side))
-            if let section = details.agents {
-                Section {
-                    AgentsLines(
-                        section: section, style: style, isWide: isWide,
-                        hasKeys: agents.state.hasKeys
-                    ) { line in
-                        model.pick(line, details.sessionId)
-                        agents.window?.makeFirstResponder(agents)
-                    }
-                } header: {
-                    AgentsHeader(section: section, key: agentsKey, style: style) {
-                        model.toggleAgents(details.sessionId)
-                    }
-                }
-            }
-            Facts(details: details, style: style)
-                .padding(.horizontal, style.points(DetailsSize.side))
-        }
-        .background(alignment: .topLeading) {
-            if details.agents?.isOpen == true { AgentsFocusSlot(view: agents) }
-        }
-        .padding(.top, style.points(14))
-        .padding(.bottom, style.points(20))
     }
 
-    // The slot has this name once the Overview has its key.
-    private var agentsKey: String? {
-        KeySlot("show-agents:key").flatMap(model.overviews.shownKey)
-    }
-
-    private var actions: some View {
-        // At this gap all ten are in one line in the details of an Overview.
-        WrapLayout(gap: style.points(3)) {
-            ForEach(details.buttons) { item in
-                ActionButton(item: item, style: style) { item, anchor in
-                    model.press(item, sessionId: details.sessionId, anchor: anchor)
+    @ViewBuilder private var parts: some View {
+        let response = reader.response(details.response, of: details.sessionId)
+        let tab = details.tab(model.tab)
+        VStack(spacing: 0) {
+            if size.height < style.points(DetailsSize.low) {
+                scrolling {
+                    above(tab, response, isLow: true)
+                    content(tab, response)
+                    message
                 }
-            }
-        }
-        // The icons have a space of their own round them, so they start a little further left.
-        .padding(.leading, style.points(-4))
-        .padding(.top, style.points(8))
-    }
-}
-
-// While the arrows move through the agents, the picked one stays in view, and clear of the counts
-// at the top.
-private struct FollowsPick: ViewModifier {
-    let picked: String?
-
-    func body(content: Content) -> some View {
-        ScrollViewReader { scroll in
-            content.onChange(of: picked) { _, line in
-                if let line { scroll.scrollTo(line, anchor: .center) }
+            } else {
+                above(tab, response, isLow: false)
+                scrolling { content(tab, response) }.id(tab)
+                message
             }
         }
     }
-}
 
-// MARK: - The top
+    // What a response is known by.
+    private struct Shown: Equatable {
+        var session: String
+        var at: Int?
+    }
 
-private struct NameLine: View {
-    let details: SelectedItemDetails
-    let style: PanelStyle
+    private struct Above: Equatable {
+        var height: Double
+        var shown: Shown
+    }
 
-    var body: some View {
-        let drop = style.points(4)
-        HStack(alignment: .firstTextBaseline, spacing: style.points(8)) {
-            SessionIcon(look: details.icon, unit: style.points(1))
-                .frame(width: style.points(18), height: style.points(18))
-                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - drop }
-            Text(details.name)
-                .font(style.font(.heading, weight: .semibold))
-                .foregroundStyle(Look.strong.color)
-                .background(TipAnchor(text: details.nameTip, side: .top))
+    private func shown(_ response: ResponseText?) -> Shown {
+        Shown(session: details.sessionId, at: response?.at)
+    }
+
+    // What's above the content of the tab. When a question comes or goes this gets higher or lower,
+    // and the lines somebody's reading stay where they are on the screen.
+    private func above(
+        _ tab: SelectedItemTab, _ response: ResponseText?, isLow: Bool
+    ) -> some View {
+        let shown = shown(response)
+        return VStack(spacing: 0) {
+            top
+            if let card = details.card {
+                let box = PromptCardView(card: card, isGrey: details.isDismissed, style: style)
+                if isLow {
+                    box
+                } else {
+                    // As high as it is, up to its most, and what's in the tab has the rest.
+                    ScrollView(.vertical) { box }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .frame(maxHeight: mostCard)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            tabs(tab, response)
+        }
+        .onGeometryChange(for: Above.self) {
+            Above(height: $0.size.height, shown: shown)
+        } action: { old, new in
+            if old.shown == new.shown { reader.keep(new.height - old.height) }
+        }
+    }
+
+    // The rest of a panel that's just high enough has the header, the tabs, the send box and one
+    // line of the response.
+    private var mostCard: Double { min(size.height * 0.4, size.height - style.points(190)) }
+
+    private func scrolling(@ViewBuilder _ content: () -> some View) -> some View {
+        ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 0, content: content)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if let status = details.status, status.kind != .error {
-                StatusIcon(status: status, style: style)
-                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - drop }
+                .background { ScrolledView(reader: reader) }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .onScrollGeometryChange(for: Double.self) {
+            $0.contentOffset.y + $0.contentInsets.top
+        } action: { _, offset in
+            reader.offset = offset
+        }
+        .onDisappear { reader.offset = 0 }
+        .frame(maxHeight: .infinity)
+    }
+
+    // MARK: - The parts
+
+    @ViewBuilder private var top: some View {
+        SelectedItemHeader(details: details, style: style, width: size.width, model: model)
+        if let status = details.status, status.kind == .error {
+            ErrorPart(text: status.text, style: style, close: model.closeErrors)
+        }
+    }
+
+    private func tabs(_ tab: SelectedItemTab, _ response: ResponseText?) -> some View {
+        SelectedItemTabs(
+            details: details, tab: tab, isNarrow: size.width <= style.points(330),
+            hasNew: tab == .response && response?.at != details.response?.at, style: style,
+            choose: { model.tab = $0 },
+            showNew: {
+                reader.showNewest(details.response)
+                reader.toTop()
+            })
+    }
+
+    @ViewBuilder
+    private func content(_ tab: SelectedItemTab, _ response: ResponseText?) -> some View {
+        switch tab {
+        case .response:
+            if let response {
+                ResponseView(response: response, style: style) {
+                    model.press(details.main, details.sessionId)
+                }
+                .equatable()
+                .padding(.horizontal, style.points(DetailsSize.side))
+                .padding(.top, style.points(12))
+                .padding(.bottom, style.points(16))
             }
+        case .activity:
+            ActivityTab(part: details.activity, style: style, focus: agents) {
+                model.toggleAgent($0, details.sessionId)
+            }
+        case .info: InfoTab(facts: details.facts, style: style)
         }
-        .onChange(of: details.status?.text) { _, text in
-            // A screen reader hears a new error or notice.
-            guard let text, let app = NSApp else { return }
-            NSAccessibility.post(
-                element: app, notification: .announcementRequested,
-                userInfo: [
-                    .announcement: text,
-                    .priority: NSAccessibilityPriorityLevel.medium.rawValue,
-                ])
-        }
+    }
+
+    private var message: some View {
+        MessageView(sessionId: details.sessionId, box: sendBox, style: style)
     }
 }
 
-private struct StateView: View {
-    let state: StateLine
+// MARK: - The error of the actions
+
+private struct ErrorPart: View {
+    let text: String
     let style: PanelStyle
+    let close: @MainActor () -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: style.points(8)) {
-            ActivitySign(sign: state.words.sign, style: style).padding(.top, style.points(2))
-            VStack(alignment: .leading, spacing: 0) {
-                ActivityText(words: state.words, time: state.time)
-                if let tool = state.lastTool {
-                    Text("Last activity - \(Text(tool).foregroundStyle(Look.text.color))")
-                        .foregroundStyle(Look.second.color)
-                }
-            }
+            Text(text).font(style.font(.note)).tracking(0)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            IconButton(icon: .x, label: "Close", tip: "Close", style: style, action: close)
+                .padding(.vertical, style.points(-4))
         }
-        .padding(.top, style.points(3))
+        .padding(.leading, style.points(DetailsSize.side))
+        .padding(.trailing, style.points(6))
+        .padding(.top, style.points(7))
+        .padding(.bottom, style.points(8))
+        .background(SoftLook.sideBar.color)
+        .overlay(alignment: .leading) { Look.failed.color.frame(width: style.points(2)) }
+        .overlay(alignment: .top) { HairLine() }
     }
 }
 
-// The words of a state, each piece in its colour.
-struct ActivityText: View {
-    let words: ActivityWords
-    var time: String?
-
-    var body: some View {
-        let state = Text(words.state).foregroundStyle(stateColour)
-        let line = words.rest.reduce(state) { line, piece in
-            Text("\(line)\(Text(piece.text).foregroundStyle(Self.colour(piece.style)))")
-        }
-        let end = Text(time.map { " · \($0)" } ?? "").foregroundStyle(Look.second.color)
-        Text("\(line)\(end)").fixedSize(horizontal: false, vertical: true)
-    }
-
-    // Only a box has a colour here. A state without one reads like the rest.
-    private var stateColour: Color {
-        switch words.tone {
-        case .red: Look.failed.color
-        case .yellow: Look.needsYou.color
-        case .active, .dim, .parked: Look.text.color
-        }
-    }
-
-    private static func colour(_ style: ActivityWords.Piece.Style) -> Color {
-        switch style {
-        case .plain: Look.text.color
-        case .quiet: Look.second.color
-        case .amber: Look.needsYou.color
-        }
-    }
-}
-
-// The info icon of a notice: 14 units in a square of 16, with the text as its tooltip.
-private struct StatusIcon: View {
-    let status: StatusMark
+// An icon of 24 square.
+struct IconButton: View {
+    let icon: IconName
+    let label: String
+    let tip: String
     let style: PanelStyle
+    let action: @MainActor () -> Void
 
     var body: some View {
-        ButtonIcon(icon: .info, size: style.points(14))
-            .foregroundStyle(style.dim)
-            .frame(width: style.points(16), height: style.points(16))
-            .background(TipAnchor(text: status.text, side: .top))
-            .accessibilityElement()
-            .accessibilityLabel(status.text)
+        Button(action: action) { ButtonIcon(icon: icon, size: style.points(14)) }
+            .buttonStyle(
+                IconButtonStyle(
+                    style: style, colour: SoftLook.second.color,
+                    hoverColour: SoftLook.strong.color, fills: true)
+            )
+            .frame(width: style.points(24), height: style.points(24))
+            .focusable(false)
+            .background(TipAnchor(text: tip, side: .top))
+            .accessibilityLabel(label)
     }
 }
 
-// The row icon of the Overview in the name line.
-private struct SessionIcon: NSViewRepresentable {
-    let look: SessionIconLook
-    let unit: CGFloat
+// MARK: - The tabs
 
-    func makeNSView(context: Context) -> SessionIconView {
-        SessionIconView(frame: .zero)
-    }
-
-    func updateNSView(_ view: SessionIconView, context: Context) {
-        view.show(look, unit: unit)
-    }
-}
-
-// MARK: - The parts
-
-struct SectionTitle: View {
-    let text: String
-    let style: PanelStyle
-
-    var body: some View {
-        Text(text)
-            .font(style.font(.second, weight: .medium))
-            .foregroundStyle(Look.faint.color)
-            .padding(.top, style.points(16))
-            .padding(.bottom, style.points(4))
-            .accessibilityAddTraits(.isHeader)
-    }
-}
-
-private struct ProseText: View {
-    let text: String
-    let colour: TokenColour
-    let style: PanelStyle
-
-    var body: some View {
-        // Verbatim, as nothing a session wrote is a key of a translation.
-        Text(verbatim: text)
-            .font(style.font(.prose))
-            .lineSpacing(style.points(3))
-            .foregroundStyle(colour.color)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-// The words of a button with its key after them.
-struct KeyedLabel: View {
-    let text: String
-    let key: String?
-    let style: PanelStyle
-
-    var body: some View {
-        HStack(spacing: style.points(7)) {
-            Text(text)
-            if let key {
-                Text(key).font(style.font(.second)).foregroundStyle(Look.second.color)
-                    .accessibilityHidden(true)
-            }
-        }
-    }
-}
-
-private struct PromptView: View {
-    let prompt: PromptBox
-    let style: PanelStyle
-    let open: (ActionID) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            switch prompt.ask {
-            case .questions(let questions):
-                ForEach(Array(questions.enumerated()), id: \.offset) { index, question in
-                    ProseText(text: question.text, colour: Look.strong, style: style)
-                        .padding(.top, index == 0 ? 0 : style.points(10))
-                    ForEach(Array(question.choices.enumerated()), id: \.offset) { index, choice in
-                        ProseText(text: choice, colour: Look.text, style: style)
-                            .padding(.top, index == 0 ? style.points(6) : style.points(2))
-                    }
-                }
-            case .approval(let label, let text):
-                Text(label).foregroundStyle(Look.second.color)
-                Text(verbatim: text)
-                    .foregroundStyle(Look.strong.color)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, style.points(8))
-                    .padding(.vertical, style.points(4))
-                    .background(Look.field.color)
-                    .overlay { edge }
-                    .padding(.top, style.points(4))
-            case .several:
-                ProseText(text: PromptBox.unknownText, colour: Look.text, style: style)
-            case nil: EmptyView()
-            }
-            if let way = prompt.way {
-                OpenSessionButton(title: way.label, style: style) { open(way.action) }
-                    .padding(.top, prompt.ask == nil ? 0 : style.points(8))
-            }
-        }
-        .padding(.horizontal, style.points(12))
-        .padding(.top, style.points(10))
-        .padding(.bottom, style.points(12))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Look.sideBar.color)
-        .overlay { edge }
-        .padding(.top, style.points(12))
-    }
-
-    private var edge: some View {
-        Rectangle().strokeBorder(Look.hairline.color, lineWidth: style.points(1))
-            .accessibilityHidden(true)
-    }
-}
-
-// MARK: - The facts
-
-private struct Facts: View {
+private struct SelectedItemTabs: View {
     let details: SelectedItemDetails
+    let tab: SelectedItemTab
+    let isNarrow: Bool
+    let hasNew: Bool
     let style: PanelStyle
+    let choose: (SelectedItemTab) -> Void
+    let showNew: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: style.points(2)) {
-            ForEach(details.facts) { fact in
-                HStack(alignment: .firstTextBaseline, spacing: style.points(10)) {
-                    Text(fact.label)
-                        .foregroundStyle(Look.faint.color)
-                        .frame(width: style.points(DetailsSize.label), alignment: .leading)
-                    if fact.label == SelectedItemDetails.contextLabel {
-                        ContextValue(context: details.context, style: style)
-                    } else {
-                        value(fact)
+        HStack(spacing: style.points(isNarrow ? 12 : 16)) {
+            ForEach(SelectedItemTab.allCases, id: \.self) { one in
+                let running = one == .activity ? details.activity.running : 0
+                Button {
+                    choose(one)
+                } label: {
+                    HStack(spacing: style.points(6)) {
+                        Text(one.title)
+                        if running > 0 {
+                            Text("(\(running))").font(style.font(.second))
+                                .foregroundStyle(SoftLook.faint.color)
+                        }
                     }
                 }
+                .buttonStyle(TabStyle(isOn: one == tab, style: style))
+                .disabled(!details.has(one))
+                .focusable(false)
+                .accessibilityAddTraits(one == tab ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+            if hasNew {
+                Button("New response", action: showNew)
+                    .buttonStyle(LookButtonStyle(style: style, small: true))
+                    .focusable(false)
+                    .padding(.trailing, style.points(4))
+            } else if tab == .response, !isNarrow, let age = details.responseAge {
+                Text(age).font(style.font(.second)).foregroundStyle(SoftLook.faint.color)
+                    .fixedSize()
+                    .padding(.trailing, style.points(8))
             }
         }
-        .padding(.top, style.points(10))
-        .overlay(alignment: .top) {
-            Look.hairline.color.frame(height: style.points(1)).accessibilityHidden(true)
-        }
-        .padding(.top, style.points(16))
+        .padding(.leading, style.points(DetailsSize.side))
+        .padding(.trailing, style.points(6))
+        .frame(height: style.points(34))
+        .background(SoftLook.sideBar.color)
+        .overlay(alignment: .top) { HairLine() }
+        .overlay(alignment: .bottom) { HairLine() }
     }
 
-    private func value(_ fact: FactRow) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: fact.value)
-                .foregroundStyle((fact.colour ?? Look.text).color)
-                .background(fact.tip.map { TipAnchor(text: $0, side: .top) })
-            if let warning = fact.warning {
-                Text(verbatim: warning).foregroundStyle(Look.needsYou.color)
+    private struct TabStyle: ButtonStyle {
+        let isOn: Bool
+        let style: PanelStyle
+
+        func makeBody(configuration: Configuration) -> some View {
+            Face(configuration: configuration, isOn: isOn, style: style)
+        }
+
+        private struct Face: View {
+            let configuration: Configuration
+            let isOn: Bool
+            let style: PanelStyle
+            @Environment(\.isEnabled) private var isEnabled
+            @State private var isPointed = false
+
+            var body: some View {
+                configuration.label
+                    .font(style.font(.name, weight: .medium))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .foregroundStyle(colour.color)
+                    .frame(maxHeight: .infinity)
+                    .overlay(alignment: .bottom) {
+                        if isOn {
+                            Look.accent.color.frame(height: style.points(Look.stripe))
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .onHover { isPointed = $0 }
+            }
+
+            private var colour: TokenColour {
+                guard isEnabled else { return .rgb(0x6a, 0x6a, 0x6a) }
+                return isOn || isPointed ? SoftLook.strong : SoftLook.second
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-// The percent, then the bar. The bar is empty with no percent.
-private struct ContextValue: View {
-    let context: ContextBar
+// MARK: - Info
+
+private struct InfoTab: View {
+    let facts: [FactRow]
     let style: PanelStyle
 
     var body: some View {
-        HStack(spacing: style.points(8)) {
-            Text(context.text).fixedSize()
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Rectangle().fill(style.edge)
-                    Rectangle().fill(context.colour.color)
-                        .frame(width: proxy.size.width * context.fill / 100)
-                }
-            }
-            .frame(maxWidth: style.points(160))
-            .frame(height: style.points(4))
-            .accessibilityHidden(true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-// MARK: - The send box
-
-private struct SendArea: View {
-    let box: SendBoxView
-    let hint: String?
-    let style: PanelStyle
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: style.points(5)) {
-            SendBoxSlot(box: box, metrics: style.metrics)
-                .frame(maxWidth: .infinity)
-                .frame(height: SendBoxView.height(metrics: style.metrics))
-            Group {
-                if let hint {
-                    Text(hint).fixedSize(horizontal: false, vertical: true)
-                } else {
-                    WrapLayout(gap: style.points(12)) {
-                        BoxKey(key: "↵", text: "Send", style: style)
-                        BoxKey(key: "⇧ ↵", text: "New line", style: style)
-                    }
-                }
-            }
-            .font(style.font(.note))
-            .foregroundStyle(Look.second.color)
+        VStack(alignment: .leading, spacing: style.points(8)) {
+            ForEach(facts) { fact in FactLine(fact: fact, style: style) }
         }
         .padding(.horizontal, style.points(DetailsSize.side))
-        .padding(.top, style.points(10))
-        .padding(.bottom, style.points(12))
-        .overlay(alignment: .top) {
-            Look.hairline.color.frame(height: style.points(1)).accessibilityHidden(true)
-        }
+        .padding(.top, style.points(16))
+        .padding(.bottom, style.points(16))
     }
 }
 
-// A key in its frame, then what it does.
-private struct BoxKey: View {
-    let key: String
-    let text: String
+struct FactLine: View {
+    let fact: FactRow
     let style: PanelStyle
 
     var body: some View {
-        HStack(spacing: style.points(4)) {
-            KeyFrame(key: key, style: style)
-            Text(text)
-        }
-    }
-}
-
-struct KeyFrame: View {
-    let key: String
-    let style: PanelStyle
-
-    var body: some View {
-        Text(key)
-            .font(style.font(.second))
-            .foregroundStyle(Look.text.color)
-            .padding(.horizontal, style.points(4))
-            .frame(minWidth: style.points(17), minHeight: style.points(15))
-            .background(Look.field.color)
-            .overlay {
-                Rectangle().strokeBorder(Look.controlEdge.color, lineWidth: style.points(1))
-                    .accessibilityHidden(true)
+        HStack(alignment: .firstTextBaseline, spacing: style.points(10)) {
+            Text(fact.label)
+                .foregroundStyle(SoftLook.faint.color)
+                .frame(width: style.points(DetailsSize.label), alignment: .leading)
+            VStack(alignment: .leading, spacing: style.points(3)) {
+                Text(verbatim: fact.value)
+                    .foregroundStyle((fact.colour ?? SoftLook.text).color)
+                    .background(fact.tip.map { TipAnchor(text: $0, side: .top) })
+                if let warning = fact.warning {
+                    Text(verbatim: warning).foregroundStyle(Look.needsYou.color)
+                }
             }
-    }
-}
-
-// The AppKit send box in the view. The body makes the box one time and keeps it, so the slot
-// gives that box to SwiftUI and gives it the metrics of the Interface scale.
-private struct SendBoxSlot: NSViewRepresentable {
-    let box: SendBoxView
-    let metrics: CanvasMetrics
-
-    func makeNSView(context: Context) -> SendBoxView {
-        box.setMetrics(metrics)
-        return box
-    }
-
-    func updateNSView(_ box: SendBoxView, context: Context) {
-        if box.metrics != metrics { box.setMetrics(metrics) }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 
@@ -553,22 +403,20 @@ private struct NoSelectionView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(SelectedItemModel.noSelection)
-                .font(style.font(.prose))
-                .foregroundStyle(Look.second.color)
-                .padding(.horizontal, style.points(DetailsSize.side))
-                .padding(.vertical, style.points(14))
+                .font(style.font(.prose)).tracking(0)
+                .foregroundStyle(SoftLook.second.color)
+                .padding(style.points(DetailsSize.side))
             Spacer(minLength: 0)
             if let notice {
-                Text(notice)
-                    .foregroundStyle(Look.second.color)
+                Text(notice).font(style.font(.note)).tracking(0)
+                    .foregroundStyle(SoftLook.second.color)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, style.points(8))
-                    .overlay(alignment: .top) { EdgeLineView(metrics: style.metrics) }
+                    .padding(.horizontal, style.points(DetailsSize.side))
+                    .padding(.vertical, style.points(8))
+                    .overlay(alignment: .top) { HairLine() }
             }
-            if let error {
-                ErrorLineView(text: error, metrics: style.metrics, close: close)
-            }
+            if let error { ErrorPart(text: error, style: style, close: close) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }

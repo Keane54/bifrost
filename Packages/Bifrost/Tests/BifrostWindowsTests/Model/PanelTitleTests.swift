@@ -37,10 +37,6 @@ struct PanelTitleTests {
     @Test func anOverviewTitleHasItsNumberAfterTheFirst() throws {
         expectEqual(PanelTitle.of(try panelID("overview:1"), rows: []), "Overview")
         expectEqual(PanelTitle.of(try panelID("overview:12"), rows: []), "Overview 12")
-        expectEqual(
-            PanelTitle.of(try panelID("overview-settings:1"), rows: []), "Overview Settings")
-        expectEqual(
-            PanelTitle.of(try panelID("overview-settings:3"), rows: []), "Overview 3 Settings")
     }
 
     // A chat title is the name of its row, else "Chat". The first row of the session wins.

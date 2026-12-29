@@ -180,7 +180,7 @@ extension LayoutSnapshot: Codable {
     // no frames, and a memory value that is not an object gives no memory. A bad frame goes, and
     // the other frames stay in z-order. A memory entry needs a panel ID and a good rect. A panel
     // that Bifrost no longer has goes the way a bad one does, such as the Proposals panel of 2.0
-    // (answer), and the sizes that 2.0 wrote with it isn't read.
+    // (answer) and the Overview Settings panel of 2.2 (overview-settings:1).
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: Key.self)
         let frames = (try? container.decode([Lenient<SavedFrame>].self, forKey: .frames)) ?? []

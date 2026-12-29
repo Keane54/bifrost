@@ -15,103 +15,19 @@ struct OverviewSnapshotTests {
     private let snapshot = Snapshot(bundle: .module, target: "BifrostWindowsTests")
     private let ground = ThemeTokens.panel(transparency: 0).nsColor
 
-    // Three rows of the All tab: a working row that is selected, a watched row with a yellow box
-    // and a priority, and an external idle row in another project. The Priority column is on.
-    @Test func theOverviewWithThreeRowsMatchesItsSnapshot() async throws {
-        let wall = TestWallClock()
-        let now = wall.milliseconds
-        let working = overviewRow(
-            1, name: "alpha", state: .working, cwd: "/work/demo/app", lastActivity: now - 5_000)
-        var alert = overviewRow(
-            2, name: "bravo", state: .needsYou, cwd: "/work/demo/app", lastActivity: now - 90_000)
-        alert.alert = .yellow(since: now - 90_000)
-        alert.watch = RowWatch(colour: .lightBlue, order: 0)
-        alert.priority = .p2
-        let external = overviewRow(
-            3, name: "charlie", kind: .external, cwd: "/work/other/tool",
-            lastActivity: now - 7_200_000)
+    // One of each kind, with a selected question, a watched session, the pull requests and a start.
+    @Test(arguments: [OverviewParts.narrow, OverviewParts.wide])
+    func theListMatchesItsSnapshot(_ size: NSSize) async throws {
         let p = try await OverviewParts(
-            rows: [working, alert, external], size: NSSize(width: 700, height: 148))
-        p.update(.toggleColumn(p.tab.id, .priority))
-        p.selection.selectedId = working.sessionId
-        // A still flash: the image shows the brackets at full opacity.
-        p.model.rowFlash = false
-        await p.settle()
-        let name = "overview-three-rows"
-        snapshot.check(
-            p.body, named: Self.hasHeaderLine ? name + "-macos-27-0" : name, background: ground)
-    }
-
-    // AppKit in macOS 27.0, which GitHub's runner has, draws a thin line of its own under the
-    // column titles. Neither 26 nor 27.3 does, so there the picture above is another one, and the
-    // two below, which are about what's above the titles, aren't compared.
-    private nonisolated static var hasHeaderLine: Bool {
-        let system = ProcessInfo.processInfo.operatingSystemVersion
-        return system.majorVersion == 27 && system.minorVersion == 0
-    }
-
-    // Above the table: a selected question with its choices, a command, an agent's approval and
-    // the pull requests. Under it are the rows with their states and the keys at the bottom.
-    @Test(.disabled(if: Self.hasHeaderLine))
-    func requiresAttentionMatchesItsSnapshot() async throws {
-        let now = TestWallClock().milliseconds
-        let activities: [(String, SessionActivity)] = [
-            ("retry-key", .testQuestion(now: now)), ("vat-report", .testApproval(now: now)),
-            ("stock-count", .testApproval(now: now, agent: "Prices of last year")),
-            ("basket", .testWorking(now: now)), ("e2e", .testLongTool(now: now)),
-            ("warehouse", .testAgents(now: now)), ("search-copy", .testBackground(now: now)),
-            ("ledger", .testError(now: now)),
-        ]
-        let rows = activities.enumerated().map { number, item in
-            var row = overviewRow(
-                number, name: item.0, state: .working, lastActivity: now - 60_000 * number)
-            row.activity = item.1
-            if item.1.state == .error {
-                row.state = .error
-                row.alert = .red(.error, since: now)
-            }
-            return row
+            rows: OverviewPictures.busy, size: NSSize(width: size.width, height: 640))
+        p.model.pulls = PullsWaiting(toReview: ["a", "b"], failedChecks: ["c"])
+        p.model.starting = {
+            [StartingSession(id: 1, name: "postage-rules", cwd: "/work/demo/storefront")]
         }
-        let p = try await OverviewParts(rows: rows, size: NSSize(width: 820, height: 640))
-        p.model.pulls = PullsWaiting(toReview: 2, failedChecks: 1)
         p.rows.focus()
-        p.model.select(.ask(rows[0].sessionId))
-        p.model.rowFlash = false
+        p.click("gift-cards")
         await p.settle()
-        snapshot.check(p.body, named: "overview-requires-attention", background: ground)
-    }
-
-    // The recent activity with the events of one session open.
-    @Test(.disabled(if: Self.hasHeaderLine))
-    func recentActivityMatchesItsSnapshot() async throws {
-        let now = TestWallClock().milliseconds
-        var row = overviewRow(1, name: "basket", state: .working, lastActivity: now)
-        row.activity = .testWorking(now: now)
-        let p = try await OverviewParts(rows: [row], size: NSSize(width: 820, height: 340))
-        p.source.recent = .test(now: now)
-        p.source.apply(rows: [row], error: nil)
-        await waitUntil { p.model.top.recent != nil }
-        p.rows.focus()
-        p.model.select(.recentSession("stock-count"))
-        p.model.toggleRecent("stock-count")
-        p.model.rowFlash = false
-        await p.settle()
-        snapshot.check(p.body, named: "overview-recent-activity", background: ground)
-    }
-
-    // The Overview Settings panel of overview:1 on the Columns part: the All tab in the picker,
-    // its colour chosen, the column rows with Branch on and the kind row locked, and Reset to
-    // default on.
-    @Test func theOverviewSettingsPanelMatchesItsSnapshot() async throws {
-        let p = try await OverviewParts(rows: [], size: NSSize(width: 360, height: 400))
-        p.update(.toggleColumn(p.tab.id, .branch))
-        let panels = OverviewSettingsPanels(model: p.model, look: p.look)
-        let host = try #require(panels.body(for: panel("overview-settings:1")))
-        p.body.removeFromSuperview()
-        host.frame = p.content.bounds
-        p.content.addSubview(host)
-        host.layoutSubtreeIfNeeded()
-        snapshot.check(host, named: "overview-settings", background: ground)
+        snapshot.check(p.body, named: "overview-\(Int(size.width))", background: ground)
     }
 
     // The compare passes a change of 0.05 % of the pixels or less, and records an issue for a

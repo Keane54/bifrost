@@ -661,27 +661,26 @@ package final class RegistryService {
     package func clearLive() { apply { $0.clearLive() } }
 
     // The Mac or its screen went to sleep or woke. A time away that was long enough brings up what
-    // happened in it. One with nothing in it leaves what the user hasn't dismissed yet.
+    // happened in it. One with nothing in it leaves what the one before it brought.
     package func hear(_ notice: AwayTime.Notice) {
         guard phase != .stopped, let (span, asleep) = away.hear(notice, at: nowMs()) else { return }
         if let found = registry.recent(span, asleep: asleep) { recent = found }
     }
 
-    // Take one session out of the recent activity, or all of it with nil.
-    package func dismissRecent(_ sessionId: String?) {
-        guard let sessionId else {
-            recent = nil
-            return
-        }
-        recent?.sessions.removeAll { $0.id == sessionId }
-        if recent?.sessions.isEmpty == true { recent = nil }
+    package func dismiss(_ sessionId: String) -> Bool {
+        let at = nowMs()
+        return command { $0.dismiss(sessionId, at: at) }
     }
 
-    package func dismissEnded(_ sessionId: String) { apply { $0.dismissEnded(sessionId) } }
+    package func restore(_ sessionId: String) -> Bool { command { $0.restore(sessionId) } }
 
-    package func markSeen(_ sessionId: String) {
+    package func markSeen(_ sessionId: String) -> Bool {
         let at = nowMs()
-        _ = command { $0.markSeen(sessionId, at: at) }
+        return command { $0.markSeen(sessionId, at: at) }
+    }
+
+    package func markUnread(_ sessionId: String) -> Bool {
+        command { $0.markUnread(sessionId) }
     }
 
     package func forget(_ sessionId: String) {

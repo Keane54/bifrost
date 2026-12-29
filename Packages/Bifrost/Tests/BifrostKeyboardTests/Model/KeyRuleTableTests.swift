@@ -336,8 +336,8 @@ private let zoneCases: [ZoneCase] = [
     ZoneCase(slot: "stop:key", binding: "Backspace", zones: [.control, .other]),
     ZoneCase(slot: "delete:key", binding: "Shift+Backspace", zones: [.control, .other]),
     ZoneCase(slot: "open:key2", binding: "Enter", zones: [.other]),
-    ZoneCase(slot: "next-overview-tab:key", binding: "Tab", zones: [.other]),
-    ZoneCase(slot: "prev-overview-tab:key", binding: "Shift+Tab", zones: [.other]),
+    ZoneCase(slot: "select-next:key", binding: "Tab", zones: [.other]),
+    ZoneCase(slot: "select-prev:key", binding: "Shift+Tab", zones: [.other]),
     ZoneCase(slot: "select-next:key", binding: "ArrowDown", zones: [.other]),
     ZoneCase(slot: "select-next:key", binding: "Shift+ArrowDown", zones: [.other]),
     ZoneCase(slot: "select-next:key", binding: "Home", zones: [.other]),
@@ -598,11 +598,10 @@ extension JSONValue {
 
 @Suite("The slots and the labels")
 struct SlotTableTests {
-    @Test("the slots keep their number, order and IDs")
+    @Test("the slots keep their order and IDs")
     func slots() {
         let all = KeySlot.all
-        expectEqual(all.count, 90)
-        expectEqual(Set(all.map(\.description)).count, 90)
+        expectEqual(Set(all.map(\.description)).count, all.count)
         expectEqual(all.first?.description, "new-session:mod")
         expectEqual(all.last, .dictation)
         expectEqual(all.filter(\.isMenu), [.closePanel, .toggleFullscreen])
@@ -612,8 +611,6 @@ struct SlotTableTests {
                 "O", "M", "I", "J", "X", "1", "2", "3", "4", "5",
             ])
         expectEqual(all.filter { $0.group == .dictation }.map(\.defaultBinding), [chord("Space")])
-        expectEqual(all.filter { $0.group == .single }.count, 28)
-        expectEqual(all.filter { $0.group == .always }.count, 51)
     }
 
     @Test(

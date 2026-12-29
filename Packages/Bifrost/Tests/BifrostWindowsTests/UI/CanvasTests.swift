@@ -407,7 +407,7 @@ struct CanvasTests {
         button.performClick(nil)
         let menu = f.canvas.bifrostMenu
         let panel = try #require(menu.panels.first)
-        expectEqual(panel.list.state.rows, FrameMenu.rows(locked: false, setName: nil))
+        expectEqual(panel.list.state.rows, FrameMenu.rows(locked: false))
         menu.clicked([0])
         expectEqual(f.frame(a)?.locked, true)
         menu.close()
@@ -531,7 +531,7 @@ struct CanvasTests {
         f.canvas.showMenu(for: a, from: f.view(a).titleBar.menuButton)
         let menu = f.canvas.bifrostMenu
         expectEqual(
-            menu.panels.first?.list.state.rows, FrameMenu.rows(locked: true, setName: nil))
+            menu.panels.first?.list.state.rows, FrameMenu.rows(locked: true))
         menu.clicked([0])
         menu.close()
         expectEqual(f.frame(a)?.locked, false)
@@ -852,52 +852,6 @@ struct CanvasTests {
 
     // MARK: - The Overviews
 
-    // The title of an Overview shows the name of its tab set in brackets, in the dim text colour,
-    // after the title in the text colour. A tab of a stack shows it too, and a rename of the set
-    // shows soon, from the Panel menu and from each other change of the config. Another panel
-    // has no suffix.
-    @Test func theOverviewTitleShowsTheSetNameInTheDimColour() async throws {
-        let c = try await OverviewCanvas(rows: [])
-        defer { c.close() }
-        let frame = c.open("overview:1")
-        let view = try #require(c.frameView(frame))
-        let label = try #require(view.titleBar.titleLabel)
-        expectEqual(label.stringValue, "Overview (Default)")
-        expectEqual(view.accessibilityLabel(), "Overview (Default)")
-        let text = label.attributedStringValue
-        expectEqual(colour(text, at: 0), ThemeTokens.text.nsColor)
-        expectEqual(colour(text, at: "Overview (".count), ThemeTokens.textDim.nsColor)
-        // The rename of the Panel menu: Up goes to the name field, and Enter saves the name.
-        let driver = MenuDriver(menu: c.canvas.bifrostMenu)
-        defer { c.canvas.bifrostMenu.close() }
-        view.titleBar.menuButton.performClick(nil)
-        try driver.key("Up")
-        let field = try #require(try driver.row(2).field)
-        let editor = try #require(field.currentEditor() as? NSTextView)
-        editor.selectAll(nil)
-        editor.insertText("Ops", replacementRange: editor.selectedRange())
-        try driver.key("Return", in: driver.root)
-        expectEqual(c.model.config(.overview(1)).name, "Ops")
-        await waitUntil { view.titleBar.titleLabel?.stringValue == "Overview (Ops)" }
-        // A rename through the model, not through the Panel menu.
-        c.model.update(.overview(1), .rename("Team"))
-        await waitUntil { view.titleBar.titleLabel?.stringValue == "Overview (Team)" }
-        expectEqual(view.accessibilityLabel(), "Overview (Team)")
-        // A stack: the tab of the Overview has the suffix in the dim colour, and the tab of
-        // Settings has none.
-        let settings = c.open("settings")
-        c.layout.apply(.stack(frame, onto: settings))
-        let tabs = try #require(c.frameView(settings)?.titleBar.tabViews)
-        expectEqual(tabs.map { $0.accessibilityLabel() }, ["Settings", "Overview (Team)"])
-        let tab = try #require(tabText(tabs[1]))
-        expectEqual(tab.string, "Overview (Team)")
-        expectEqual(colour(tab, at: "Overview (".count), ThemeTokens.textDim.nsColor)
-        expectEqual(tabText(tabs[0])?.string, "Settings")
-        // overview:2 has its own set.
-        let two = c.open("overview:2")
-        expectEqual(c.frameView(two)?.titleBar.titleLabel?.stringValue, "Overview 2 (Default)")
-    }
-
     // Each Overview panel of the canvas shows the Overview, with its own rows view. A
     // double-click on a row runs the open action: the chat of an owned row opens on top, and an
     // external row opens nothing.
@@ -914,13 +868,14 @@ struct CanvasTests {
         #expect(c.frameView(one)?.shownBody is OverviewPanel)
         let rows = try #require(c.rows(2))
         #expect(rows !== c.rows(1))
-        await waitUntil { rows.table.numberOfRows == 2 }
+        // Alpha is the first row under the heading Idle, and beta the second.
+        await waitUntil { rows.table.numberOfRows == 3 }
         rows.layoutSubtreeIfNeeded()
         let layout = c.layout.layout
-        rows.table.doubleClick(at: rowPoint(rows.table, row: 1))
+        rows.table.doubleClick(at: rowPoint(rows.table, row: 2))
         expectEqual(c.selection.selectedId, external)
         expectEqual(c.layout.layout, layout)
-        rows.table.doubleClick(at: rowPoint(rows.table, row: 0))
+        rows.table.doubleClick(at: rowPoint(rows.table, row: 1))
         expectEqual(c.selection.selectedId, owned)
         let chat = try #require(SessionID(owned))
         expectEqual(c.layout.layout.topFrame?.active, .chat(chat))
@@ -931,21 +886,15 @@ struct CanvasTests {
         let icons: [PanelKind: IconName] = [
             .chat: .messageSquare, .dailyUpdate: .messageSquareText, .eventLog: .scrollText,
             .heimdall: .shield,
-            .module: .puzzle, .overview: .list, .overviewSettings: .slidersHorizontal,
+            .module: .puzzle, .overview: .list,
             .performance: .heartPulse, .reviews: .gitPullRequest,
             .selectedItem: .crosshair, .serviceStatus: .activity, .settings: .settings,
             .showInfo: .info, .trust: .shieldCheck, .usageHud: .gauge, .watchlist: .eye,
         ]
         expectEqual(icons.count, PanelKind.allCases.count)
         #expect(PanelKind.allCases.allSatisfy { $0.icon == icons[$0] })
-        expectEqual(Set(PanelKind.allCases.map(\.icon)).count, 16)
+        expectEqual(Set(PanelKind.allCases.map(\.icon)).count, 15)
     }
-}
-
-// The text colour of the attributed string at the index.
-@MainActor
-private func colour(_ text: NSAttributedString, at index: Int) -> NSColor? {
-    text.attribute(.foregroundColor, at: index, effectiveRange: nil) as? NSColor
 }
 
 // A point 40 units into the row, in the coordinates of the table.
@@ -953,13 +902,6 @@ private func colour(_ text: NSAttributedString, at index: Int) -> NSColor? {
 private func rowPoint(_ table: NSTableView, row: Int) -> NSPoint {
     let rect = table.rect(ofRow: row)
     return NSPoint(x: rect.minX + 40, y: rect.midY)
-}
-
-// The text of a tab, as its view shows it. The label sits in the view that clips it.
-@MainActor
-private func tabText(_ tab: NSView) -> NSAttributedString? {
-    tab.subviews.flatMap { [$0] + $0.subviews }.compactMap { $0 as? NSTextField }.first?
-        .attributedStringValue
 }
 
 // The two inner control points of a timing function.

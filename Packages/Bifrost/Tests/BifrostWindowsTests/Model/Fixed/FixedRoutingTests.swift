@@ -11,7 +11,7 @@ private let other: SessionID = "0d5b7c2e-1f3a-4b6c-8d9e-0a1b2c3d4e5f"
 
 // One panel of each kind.
 private let oneOfEachKind: [PanelID] = [
-    .overview(1), .overviewSettings(2), .selectedItem, .settings, .watchlist, .chat(session),
+    .overview(1), .selectedItem, .settings, .watchlist, .chat(session),
     .showInfo(session), .eventLog, .usageHud, .serviceStatus, .reviews, .performance, .trust,
     .dailyUpdate, .module(id: "ab", panel: "p"), .heimdall,
 ]
@@ -37,10 +37,7 @@ struct FixedRoutingTests {
         ]
         for panel in middle { expectEqual(route(.open(panel)), .openInMiddle(panel)) }
         // Settings has a window of its own.
-        let nowhere: [PanelID] = [
-            .overview(1), .overview(4), .overviewSettings(2), .watchlist, .settings,
-        ]
-        for panel in nowhere {
+        for panel in [PanelID.overview(1), .overview(4), .watchlist, .settings] {
             expectEqual(route(.open(panel)), .drop)
         }
         // The middle takes a panel exactly when its kind is one of those above.

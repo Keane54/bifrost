@@ -166,7 +166,8 @@ package enum ActionRefusal: Error, Sendable, Hashable {
         case .commandRuns: ActionReasons.takeCommand
         case .openPrompt:
             "This session is waiting on a prompt. Answer it in the chat window first."
-        case .notIdle: "Take control only works while the session is idle or has just finished."
+        case .notIdle:
+            "Take control only works while the session is idle or has a new response."
         case .noShortId: ActionReasons.waitForId
         case .noPid: "Bifrost doesn't know the process ID of this session."
         case .processChanged: "The process of this session changed, so Bifrost left it alone."

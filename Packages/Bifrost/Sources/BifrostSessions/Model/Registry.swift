@@ -49,14 +49,25 @@ struct Session {
     // How the last turn ended, its answer and its error, from the lines of the mod, as the views
     // show them (ActivityText).
     var end: LiveDoing.End?
-    var lastResponse: String?
+    var response: SessionResponse?
+    var respondedAt: Int?
     var problem: String?
     // Whether the open prompt is a question, as far as an event said so.
     var promptIsQuestion: Bool?
     // When somebody looked at the last turn and its box went, until the next box or prompt.
-    var lookedAt: Int?
+    var look: Look?
+    // The box is one that somebody brought back with Mark as unread.
+    var isMarkedUnread = false
+    // What somebody dismissed, until there's something new.
+    var dismissed: Dismissal?
     // The session went in the middle of a turn, and nobody stopped it as far as Bifrost knows.
     var lost: Lost?
+
+    struct Look {
+        var at: Int
+        // The time of the box that went.
+        var since: Int
+    }
 
     struct Lost {
         var at: Int
@@ -82,7 +93,7 @@ struct Session {
 
     mutating func forgetFacts() {
         end = nil
-        lastResponse = nil
+        response = nil
         problem = nil
         promptIsQuestion = nil
     }
@@ -92,8 +103,8 @@ struct Session {
         switch ev.name {
         case .stop, .turnAborted:
             end = LiveDoing.End(at: ev.at, isInterrupted: ev.name == .turnAborted)
-            lastResponse = ActivityText.ending(
-                ev.answerEnd ?? ev.lastAssistantMessage, max: ActivityText.responseMax)
+            response = SessionResponse(ev.lastAssistantMessage, end: ev.answerEnd)
+            respondedAt = ev.at
         case .stopFailure:
             // The same error comes twice, and only one of the two has the reason.
             if end?.isError != true { problem = nil }
@@ -102,7 +113,7 @@ struct Session {
         case .userPromptSubmit:
             end = nil
             problem = nil
-            lookedAt = nil
+            look = nil
             // How the job was doing was about the turn before.
             turnStartedAt = ev.at
             jobState = nil
@@ -334,6 +345,7 @@ package struct SessionRegistry: Sendable {
             if s.machine.state == .parked && restarted {
                 s.machine = s.machine.onHookEvent(
                     HookEvent(.sessionStart, s.sessionId, at: sampledAt))
+                s.dismissed = nil
             }
             s.copy(entry)
             // The ID of a job that starts with its short ID is its original ID.
@@ -342,13 +354,15 @@ package struct SessionRegistry: Sendable {
             }
             sessions[rowId] = s
             if entry.status == .waiting, isAnswered(rowId, since: sampledAt) { continue }
+            checkDismissal(rowId, waitingFor: entry.waitingFor, sampledAt: sampledAt)
             // This poll started before the look, so it would bring the same turn's end back.
-            if let looked = s.lookedAt, sampledAt <= looked { continue }
+            if let look = s.look, sampledAt <= look.at { continue }
             let sample = StatusSample(
                 entry.status, at: sampledAt, waitingFor: entry.waitingFor, prevStatus: prevStatus,
                 live: liveOf(rowId), job: entry.jobState, asks: asks(rowId, entry),
                 isAtRest: isAtRest)
-            setMachine(rowId, s.machine.onStatus(sample))
+            let machine = sessions[rowId]?.machine ?? s.machine
+            setMachine(rowId, machine.onStatus(sample))
             keepWorktree(rowId)
         }
         let missing = active.subtracting(ids)
@@ -935,8 +949,8 @@ package struct SessionRegistry: Sendable {
         if isSetBack { setBack(to: now) }
         advance(now)
         for id in sessions.keys {
-            if let machine = sessions[id]?.machine, let start = escalatesFrom(id) {
-                setMachine(id, machine.onTick(now: now, escalation: escalation, from: start))
+            if let s = sessions[id], !s.isMarkedUnread, let start = escalatesFrom(id) {
+                setMachine(id, s.machine.onTick(now: now, escalation: escalation, from: start))
             }
         }
         dropOldEvents(now: now)
@@ -963,7 +977,8 @@ package struct SessionRegistry: Sendable {
             sessions[id]?.lastEventAt?.cap(at: now)
             sessions[id]?.parkedAt?.cap(at: now)
             sessions[id]?.turnStartedAt?.cap(at: now)
-            sessions[id]?.lookedAt?.cap(at: now)
+            sessions[id]?.look?.at.cap(at: now)
+            sessions[id]?.dismissed?.at.cap(at: now)
             sessions[id]?.end?.at.cap(at: now)
             sessions[id]?.machine.box.cap(at: now)
         }
@@ -1168,7 +1183,7 @@ package struct SessionRegistry: Sendable {
             s.parkedAt = max(s.parkedAt ?? ev.at, ev.at)
             // Somebody stopped it at an open prompt: Claude Code then says that the turn ended with
             // an answer, but there's no text, and the session goes at once.
-            if let end = s.end, s.lastResponse == nil,
+            if let end = s.end, s.response == nil,
                 elapsed(from: end.at, to: ev.at) <= Self.stopTime
             {
                 history.interrupt(rowId, at: end.at)
@@ -1176,10 +1191,12 @@ package struct SessionRegistry: Sendable {
         }
         s.keepFacts(of: ev)
         sessions[rowId] = s
+        checkDismissal(rowId, ev)
+        let machine = sessions[rowId]?.machine ?? s.machine
         // The main agent works on while one of its agents waits at a prompt. That's no answer, and
         // taking the box away would bring the same prompt back as a new one, with its own alert.
         let isOwnWork = ev.name == .postToolUse || ev.name == .userPromptSubmit
-        if !isOwnWork || !hasOpenPrompt(rowId) { setMachine(rowId, s.machine.onHookEvent(ev)) }
+        if !isOwnWork || !hasOpenPrompt(rowId) { setMachine(rowId, machine.onHookEvent(ev)) }
         if ev.name == .stopFailure { history.explainError(rowId, s.problem) }
         if ev.name == .turnAborted {
             history.add(rowId, name: shownName(s), at: ev.at, .interrupted)
@@ -1192,7 +1209,10 @@ package struct SessionRegistry: Sendable {
         let old = sessions[rowId]?.machine.box ?? .none
         sessions[rowId]?.machine = stored[row: rowId].prSession ? machine.withoutTurnEnd() : machine
         if machine.state != .parked { sessions[rowId]?.lost = nil }
-        if sessions[rowId]?.machine.box != MachineState.Box.none { sessions[rowId]?.lookedAt = nil }
+        let box = sessions[rowId]?.machine.box ?? .none
+        if box != .none { sessions[rowId]?.look = nil }
+        if box.alert != old.alert { sessions[rowId]?.isMarkedUnread = false }
+        keepDismissal(rowId, from: old)
         noteBox(rowId, from: old)
     }
 
@@ -1305,6 +1325,8 @@ package struct SessionRegistry: Sendable {
     private mutating func park(_ rowId: String, at: Int? = nil) {
         guard var s = sessions[rowId] else { return }
         if let at { s.parkedAt = max(s.parkedAt ?? at, at) }
+        if s.machine.state != .parked { s.dismissed = nil }
+        s.isMarkedUnread = false
         s.machine = s.machine.parked()
         s.pid = nil
         s.status = .unknown
@@ -1342,7 +1364,7 @@ package struct SessionRegistry: Sendable {
 
     // The usage, the live flag and the prompt of a person come from the current ID, when the row
     // gets its live lines. The prompt of a person counts only while the row is live.
-    private func row(_ s: Session, watchOrder: [String: Int]) -> SessionRow {
+    func row(_ s: Session, watchOrder: [String: Int] = [:]) -> SessionRow {
         let m = s.machine
         let current = currentOf(s.sessionId)
         let usage = ownsCurrent(s.sessionId) ? usageLines[current]?.usage : nil
@@ -1368,8 +1390,10 @@ package struct SessionRegistry: Sendable {
             branch: branches[branchDir(s)],
             worktree: record.worktree, priority: record.priority, watch: watch,
             prSession: record.prSession)
-        row.isSeen = s.lookedAt != nil
+        row.readSince = s.look?.since
+        row.isMarkedUnread = s.isMarkedUnread
         row.activity = activityOf(s)
+        row.isDismissed = s.dismissed != nil && (row.asks || row.hasError)
         row.resumable = m.state == .parked && resumable.contains(s.sessionId) && !row.prSession
         row.terminalApp = terminals.app(of: s)?.name
         row.inTerminal = terminals.isAttached(s.sessionId)

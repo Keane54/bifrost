@@ -97,7 +97,7 @@ struct FixedSessionsModelTests {
         ]
         let h = try await ActionsHarness(active: rows, all: [Entry.stopped(s3)])
         let c = Column(h)
-        expectEqual(c.model.groups.map(\.group), [.needsYou, .working, .parked])
+        expectEqual(c.model.groups.map(\.group), [.attention, .working, .parked])
         expectEqual(c.model.groups, FixedSessionGroups.groups(h.list.rows, starting: []))
         expectEqual(c.model.sessionIds, [s2, s1, s3])
         let waiting = try #require(h.row(s2))
@@ -121,14 +121,14 @@ struct FixedSessionsModelTests {
         await gate.waitUntilHolding()
         let start = StartingSession(id: 1, name: "bifrost-test-n", cwd: "/p")
         let busy = try #require(h.row(s1))
-        expectEqual(c.model.groups.map(\.group), [.needsYou, .working, .parked])
+        expectEqual(c.model.groups.map(\.group), [.attention, .working, .parked])
         expectEqual(c.model.groups[1].items, [.starting(start), .row(busy)])
         let starting = c.model.line(.starting(start))
         #expect(starting.sessionId == nil)
         // With nothing picked, a start still isn't the picked line.
         #expect(c.model.selectedId == nil)
         #expect(!c.model.isPicked(starting))
-        expectEqual(starting.subtitle, CellContent.startingText)
+        expectEqual(starting.subtitle, StartingSession.startingText)
         expectEqual(starting.dot, ThemeTokens.textDim)
         // Claude Code lists the new job, so its row shows and the start doesn't.
         h.deps.lists.active = rows + [Entry.running(newId, pid: nil)]
@@ -191,7 +191,7 @@ struct FixedSessionsModelTests {
         // The first one has its approval and the second one finishes, so they swap.
         h.deps.lists.active = [Entry.running(s1), Entry.running(s2, status: .busy)]
         await h.deps.poll()
-        expectEqual(c.model.groups.map(\.group), [.finished, .working, .parked])
+        expectEqual(c.model.groups.map(\.group), [.newResponse, .working, .parked])
         commands.run(keySlot("select-row.1:mod"))
         expectEqual(h.selection.selectedId, s1)
     }
@@ -208,7 +208,7 @@ struct FixedSessionsModelTests {
         }
         expectEqual(dot(.working, .question), ThemeTokens.boxRed)
         expectEqual(dot(.parked, .error), ThemeTokens.boxRed)
-        expectEqual(dot(.needsYou, .finished, .yellow(since: 1)), ThemeTokens.boxYellow)
+        expectEqual(dot(.needsYou, .finished, .yellow(since: 1)), Look.new)
         expectEqual(dot(.needsYou, .waitingForAgents, .yellow(since: 1)), ThemeTokens.textStrong)
         expectEqual(dot(.idle, .finished), ThemeTokens.textDim)
         expectEqual(dot(.parked, .parked), ThemeTokens.parked)
@@ -301,7 +301,7 @@ struct FixedSessionsModelTests {
         h.deps.lists.active = [Entry.running(s1), Entry.running(s2, status: .busy)]
         await h.deps.poll()
         commands.run(keySlot("next-alert:mod"))
-        expectEqual(c.model.notice, "No alerts.")
+        expectEqual(c.model.notice, "No alerts")
         expectEqual(c.fixed.chatSession, SessionID(s2))
     }
 

@@ -1,8 +1,8 @@
-// The model of the send box of the Selected Item panel (docs/behaviour/actions.md, "The send
-// box"): the draft of each session, the sends that run, the line of the box and the draft of a
-// focus of the box. The runner keeps why each session's last send failed, so the reason also shows
-// while another session is selected. A send goes through the action runner, so the session input
-// types it, a /rename clears the local name and a slash command goes into the history.
+// The model of the send box of Selected Item (docs/behaviour/actions.md, "The send box"): the
+// draft of each session, the sends that run, and what the empty box says. The runner keeps why each
+// session's last send failed, so the reason also shows while another session is selected. A send
+// goes through the action runner, so the session input types it, a /rename clears the local name
+// and a slash command goes into the history.
 //
 // - The runner's store of unsent text has the drafts, so they're there after a restart.
 // - The draft of each session stays when the selection changes. A good send clears the draft of
@@ -17,9 +17,8 @@ import Observation
 @MainActor
 @Observable
 package final class SendBoxModel {
-    // The line while a send runs, and the hint of a draft that is a slash command.
+    // The notice while a slash command of a menu is on its way.
     package static let sendingLine = "Sending..."
-    package static let slashHint = "This runs as a slash command."
 
     @ObservationIgnored package let runner: ActionRunner
     private var sending: Set<String> = []
@@ -100,18 +99,19 @@ package final class SendBoxModel {
         }
     }
 
-    // The line of the box for the session, or nil. The reason why Send message is off comes
-    // first, then "Sending...", then the failure of the session, then the hint of a draft that
-    // starts with "/". The panel shows it in its info icon, or in words for a failure.
-    package func line(_ sessionId: String) -> (text: String, failed: Bool)? {
+    // What the empty box says: what to type, or what to do first while the box is off.
+    package func placeholder(_ sessionId: String) -> String {
+        let row = runner.row(sessionId)
+        let asks = row?.activity.state == .question || row?.activity.state == .approval
         let state = state(sessionId)
-        if !state.enabled, let reason = state.reason { return (reason, false) }
-        if sending.contains(sessionId) { return (Self.sendingLine, false) }
-        if let failure = runner.messages.sendFailure(sessionId) { return (failure, true) }
-        if draft(sessionId).drop(while: \.isWhitespace).hasPrefix("/") {
-            return (Self.slashHint, false)
+        // Only a question in ordinary words can be answered from here.
+        if state.enabled { return asks ? "Answer" : "Send message" }
+        switch row.map(ActionModel.rowClass) {
+        case .external: return "Open the terminal to respond"
+        case .parked: return "Resume the session to respond"
+        case .owned where asks: return "Open the session to respond"
+        case .owned, nil: return state.reason ?? ""
         }
-        return nil
     }
 
     // Send message (slash false) or Run slash command (slash true) focuses the box of the

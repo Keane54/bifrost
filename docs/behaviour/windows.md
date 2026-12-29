@@ -21,9 +21,9 @@ that a panel opens again where the user left it.
 - All sizes are in layout units, and every result is a whole number. One unit is
   `interfaceScale / 100` points, so the Interface scale setting zooms the whole canvas. A value
   rounds with `rounded()`, so a half goes away from zero.
-- There are 17 kinds of panel, each with a default size, for example 720 x 480 for a chat, 760 x
+- There are 15 kinds of panel, each with a default size, for example 720 x 480 for a chat, 760 x
   360 for the Overview and 720 x 540 for Settings. A panel ID is the name of its kind, or for some
-  kinds the name with a part after it: `overview:<1 to 99>`, `overview-settings:<1 to 99>`,
+  kinds the name with a part after it: `overview:<1 to 99>`,
   `chat:<session ID>`, `show-info:<session ID>` or `module:<module ID>:<panel ID>`. The case of the
   letters in a session ID doesn't matter, because the app keeps the ID in lower case and both
   forms name the same panel. A frame ID is `f<number>`.
@@ -63,8 +63,8 @@ that a panel opens again where the user left it.
   while a click outside a right-click menu only closes that menu (`WindowLayout.focusedFrame`,
   `CanvasView`).
 - Each frame has a Panel menu, which opens below the menu button of its title bar. It's a Bifrost
-  menu with the check box Lock, and for an Overview also "Overview settings…" and the name of its
-  tab set. `docs/behaviour/menu.md` covers the menu and its rows.
+  menu with the check box Lock, and for an Overview also Details and "Restore dismissed".
+  `docs/behaviour/menu.md` covers the menu and its rows.
 - Loading a layout replaces the frames. A panel that an earlier frame already has is dropped, a
   frame with no panel or no finite rect is dropped, and each frame gets a new ID. An open trust
   panel and Heimdall's panel stay, on top of a layout that doesn't have them, as closing one would
@@ -141,12 +141,12 @@ has saved.
 - The Overview button focuses the top Overview that's showing, or else a minimised one, or else
   opens a new `overview:1`. It has a small red dot while a session can't go on without you: it has a
   question, needs an approval, or is a start whose folder you haven't trusted yet. Those are the
-  sessions in Requires attention, so a finished session, an error or a pull request gives no dot.
+  sessions under Needs attention, so a new response, an error, a pull request and what you've
+  dismissed give no dot.
 - The New Overview button below it opens another Overview, with the lowest number from 1 to 99
   that isn't in a frame yet. A minimised frame or a back tab of a stack still counts as in a
   frame, and closing an Overview frees its number. With all 99 open, the button is greyed out at
-  40 % and does nothing. Each Overview keeps its own tabs, so you can, say, keep one on your
-  working sessions and another on the ones waiting for you.
+  40 % and does nothing.
 - The Selected Item button opens the Selected Item panel, or brings it to the front.
 - Next come the panel buttons, in this order: the Watchlist, the Event log, the Usage HUD, Service
   status, Reviews, the Daily update and Performance. Each opens its panel, or brings it to the front
@@ -176,11 +176,7 @@ has saved.
 - Saving under a name that's already there asks first, with Replace and Cancel in the place of
   Save, and a layout's Delete asks with Delete and Cancel. After a load the list ends with
   Previous, which brings back the panels as they were before it, and it's there until you quit.
-- A chat or Show Info panel takes the name of its session's row as its title. An Overview's title
-  is followed by the name of its tab set in brackets, in the dim text colour, as in "Overview
-  (Default)" or "Overview 2 (Waiting)", so two Overviews are easy to tell apart. The name shows in
-  the frame's title and in its tab of a stack, and a rename in the Panel menu shows straight away.
-  The side bar's buttons for minimised frames show the title alone.
+- A chat or Show Info panel takes the name of its session's row as its title.
 - A module panel takes its title from its module's manifest, and its tier, "Standard", follows it
   as a small badge. A module loaded from a folder in Developer mode adds a "Dev" badge, or "Sample
   data" while it uses sample data (`docs/behaviour/modules.md`). A module panel whose module is on
@@ -219,22 +215,14 @@ of the panels first. The columns use the same square look as the panels, with th
 title bars, fonts and transparency.
 
 - The left column lists the sessions. New session sits at the top and a Settings button at the
-  bottom, with the same warning dot as the side bar's. The sessions come in groups, so the ones
-  that need you are always first. Each header shows the group's name in capitals and a count, and a
-  group with nothing in it doesn't show:
-  - Requires attention has the sessions that wait for an answer or an approval, the same ones as in
-    an [Overview](overview.md#above-the-table), with the longest wait first.
-  - Error has every session with an error, also one that ended in the middle of a turn.
-  - Finished has those whose turn is over and that you haven't looked at yet, a red box before a
-    yellow one.
-  - Working has the ones that wait for their agents too, and a session that's still starting comes
-    first. While it waits for your trust in its folder it's at the top of Requires attention.
-  - Idle and Parked have the rest.
-
-  Other than that the rows keep the order of the session list. In Requires attention and Working,
-  the line under a name says what the session asks or does, in the words of the State column, such
-  as "Requires approval" or "Working, npm test, 2 min". In the other groups it's the project. The
-  dot has the colour of the session's state, and is white for one that waits for its agents.
+  bottom, with the same warning dot as the side bar's. The sessions come in groups, so the ones that
+  need you are always first. They're the ones of an [Overview](overview.md#the-groups), without the
+  pull requests, and nothing folds here. Each header shows the group's name in capitals and a count,
+  and a group with nothing in it doesn't show. The rows in a group have the order they have in the
+  Overview. Under Needs attention, Working and Dismissed, the line under a name says what the
+  session asks or does, such as "Requires approval" or "Working, npm test, 2 min". In the other
+  groups it's the project. The dot has the colour of the session's state: cyan for a new response,
+  and white for one that waits for its agents.
   With no sessions the column says "No sessions yet.", but only once the list has loaded, so it
   doesn't flash up at the start. A problem with the list, or a missing claude, shows the same line
   the Overview does.
@@ -301,9 +289,12 @@ in `BifrostSessions`. `overviewConfig`, `updateOverview` and `dialogHistory`
 - Each config sits under the panel ID of its Overview. Loading drops a key that isn't an
   `overview:<n>` ID, and an `overviews` value that isn't an object gives no configs at all. A save
   writes the keys in sorted order, and leaves out `overviews` when there are no configs.
-- An Overview with no saved config, or with one that the Overview rules can't read, shows the
-  standard config, and its first change starts from there. The other configs, the layouts and the
-  history all survive a config that can't be read.
+- An Overview with no saved config, or with one that the Overview rules can't read, is as it is at
+  first, and its first change starts from there. The other configs, the layouts and the history all
+  survive a config that can't be read.
+- A config from version 2.2 or before has tabs in it. They're ignored and written back as they were,
+  so an older Bifrost still finds them. A frame that only had an Overview Settings panel goes, and
+  the other panels of the layout stay where they were.
 - A change saves only the config of its own Overview, and a change that has no effect saves
   nothing. So a config that can't be read stays in the file as it came until its own Overview
   saves over it. `docs/behaviour/overview.md` covers what a config holds.

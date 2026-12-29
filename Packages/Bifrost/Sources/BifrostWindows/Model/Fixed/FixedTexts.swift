@@ -5,16 +5,6 @@
 package enum FixedTexts {
     // MARK: - The sessions column
 
-    package static let needsYou = "Requires attention"
-    package static let error = "Error"
-    package static let finished = "Finished"
-    package static let working = "Working"
-    package static let idle = "Idle"
-    package static let parked = "Parked"
-
-    // A group's header, its name and how many sessions it holds: "Requires attention (2)".
-    package static func groupTitle(_ name: String, count: Int) -> String { "\(name) (\(count))" }
-
     package static let noSessions = "No sessions yet."
 
     // MARK: - The middle

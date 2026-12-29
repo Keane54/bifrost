@@ -4,7 +4,7 @@ import Observation
 // The selected session. The key commands move the selection, and a focus in a chat window selects
 // its session (FocusChange). The rows live only in the session list (user decision, 2026-11-16),
 // so the model reads the rows from the list when a key asks, and it keeps no copy of them. The
-// order of the rows of an Overview comes from the Overview (OverviewModel.viewRows).
+// order of the rows of an Overview comes from the Overview (OverviewModel.list).
 @MainActor
 @Observable
 public final class SelectionModel {

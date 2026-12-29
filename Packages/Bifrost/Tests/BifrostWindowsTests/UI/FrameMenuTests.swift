@@ -11,10 +11,8 @@ import Testing
 @testable import BifrostWindows
 
 // The Panel menu of a frame (FrameMenu, docs/behaviour/menu.md): a Bifrost menu below the menu
-// button, with Lock for each frame, and for an Overview also "Overview settings…" above Lock and
-// the name field of the tab set below it. The canvas shows it on its Bifrost menu. The Overview
-// tests give the canvas a real Overview model, as the app does, so a choice opens the panel and
-// renames the tab set through the model.
+// button, with Lock for each frame, and for an Overview also its details and what's dismissed. The
+// Overview tests give the canvas a real Overview model, as the app does.
 @Suite("Panel menu", .serialized, .testTimeLimit, .tags(.window))
 @MainActor
 struct FrameMenuTests {
@@ -30,6 +28,7 @@ struct FrameMenuTests {
         private(set) var overviewFrame: FrameID?
         private(set) var overviews: OverviewModel?
         private var folder: TemporaryFolder?
+        let source = FakeRowSource()
 
         init(scale: Int = 100) {
             fixture = CanvasFixture.inBifrostWindow(
@@ -46,7 +45,7 @@ struct FrameMenuTests {
             let store = await UIStateStore.open(
                 file: folder.url.appending(path: "ui-state.json"), clock: ManualClock(),
                 log: Recorder<StoreEvent>())
-            let sessions = SessionListModel.reading(FakeRowSource())
+            let sessions = SessionListModel.reading(source)
             let model = OverviewModel(
                 store: store, sessions: sessions, selection: SelectionModel(list: sessions),
                 layout: fixture.model, clock: ManualClock(),
@@ -68,24 +67,6 @@ struct FrameMenuTests {
         func showOverviewMenu() throws {
             let id = try #require(overviewFrame)
             fixture.view(id).titleBar.menuButton.performClick(nil)
-        }
-
-        // The saved name of the tab set of overview:1.
-        func setName() throws -> String {
-            try #require(overviews).config(FrameMenuTests.overview).name
-        }
-
-        // The field of the name of the tab set.
-        func nameField() throws -> MenuTextField {
-            try #require(try driver.row(2).field)
-        }
-
-        // Type a text over the text of the field, as the keys do.
-        func type(_ text: String) throws {
-            let field = try nameField()
-            let editor = try #require(field.currentEditor() as? NSTextView)
-            editor.selectAll(nil)
-            editor.insertText(text, replacementRange: editor.selectedRange())
         }
 
         func close() {
@@ -117,76 +98,41 @@ struct FrameMenuTests {
         try expectEqual(p.driver.row(0).accessibilityValue() as? NSNumber, 0)
     }
 
-    @Test func anOverviewMenuHasOverviewSettingsAndTheSetName() async throws {
+    @Test func anOverviewMenuHasItsDetails() async throws {
         let p = Parts()
         defer { p.close() }
         try await p.addOverview()
-        let overviewFrame = try #require(p.overviewFrame)
         try p.showOverviewMenu()
-        let rows = try p.driver.root.list.state.rows
-        expectEqual(rows.map(\.id), ["overview-settings", "lock", "set-name"])
-        let settings = MenuItemSpec(id: "overview-settings", label: "Overview settings…")
-        expectEqual(rows[0], .item(settings))
-        expectEqual(rows[1], .checkbox(MenuItemSpec(id: "lock", label: "Lock"), checked: false))
-        let field = MenuRow.field(
-            id: "set-name", label: "Tab set name", text: "Default", maxLength: 40)
-        expectEqual(rows[2], field)
-        try expectEqual(p.nameField().stringValue, "Default")
-        try expectEqual(p.nameField().accessibilityLabel(), "Tab set name")
-        // The field is the menu child of its row.
-        let children = try #require(try p.driver.root.list.accessibilityChildren())
-        #expect(children.last as? MenuTextField === (try p.nameField()))
-        // Lock still locks the frame.
-        try p.driver.click(p.driver.row(1))
-        expectEqual(p.fixture.frame(overviewFrame)?.locked, true)
-        // Overview settings… opens the Overview Settings panel of this Overview and closes the
-        // menu.
+        let details = MenuRow.checkbox(
+            MenuItemSpec(id: "details", label: "Details"), checked: false)
+        let lock = MenuRow.checkbox(MenuItemSpec(id: "lock", label: "Lock"), checked: false)
+        try expectEqual(p.driver.root.list.state.rows, [details, lock])
         try p.driver.click(p.driver.row(0))
-        expectEqual(p.fixture.model.layout.topFrame?.active, panel("overview-settings:1"))
-        #expect(!p.menu.isOpen)
+        #expect(try #require(p.overviews).config(Self.overview).showsDetails)
+        p.menu.close()
         // The menu of another panel has only Lock.
         p.button.performClick(nil)
-        try expectEqual(p.driver.root.list.state.rows.map(\.id), ["lock"])
+        try expectEqual(p.driver.root.list.state.rows, [lock])
     }
 
-    @Test func theSetNameFieldRenamesTheTabSet() async throws {
+    // It's only there while something is dismissed, and it brings back all of it at once.
+    @Test func restoreDismissedBringsThemBack() async throws {
         let p = Parts()
         defer { p.close() }
         try await p.addOverview()
+        var rows = [
+            overviewRow(1, "ledger", .testQuestion(now: 1)),
+            overviewRow(2, "search", .testApproval(now: 1)),
+        ]
+        rows[0].isDismissed = true
+        rows[1].isDismissed = true
+        p.source.apply(rows: rows, error: nil)
         try p.showOverviewMenu()
-        // The keys take the focus to the field: Up from no highlight goes to the last row.
-        try p.driver.key("Up")
-        let field = try p.nameField()
-        #expect(field.hasFocus)
-        // The field takes the letters: the type-ahead does not move the highlight to Lock.
-        // While the field edits, the root panel has the key focus and gets the keys.
-        let root = try p.driver.root
-        try p.type("  Mine  ")
-        try p.driver.key("Return", in: root)
-        try expectEqual(p.setName(), "Mine")
-        // The field shows the saved name, and the menu stays open.
-        expectEqual(field.stringValue, "Mine")
-        #expect(field.hasFocus)
-        #expect(p.menu.isOpen)
-        // An empty name changes nothing, and the field shows the saved name again.
-        try p.type("   ")
-        try p.driver.key("Return", in: root)
-        try expectEqual(p.setName(), "Mine")
-        expectEqual(field.stringValue, "Mine")
-        // A name of 40 Characters is the longest: 40 emoji fit, and a 41st does not.
-        let emoji = String(repeating: "👍🏽", count: 40)
-        try p.type(emoji + "👍🏽")
-        expectEqual(field.stringValue, emoji)
-        try p.driver.key("Return", in: root)
-        try expectEqual(p.setName(), emoji)
-        // Up leaves the field: the parent window has the keys again, and Esc closes the menu.
-        try p.driver.key("Up", in: root)
-        #expect(!field.hasFocus)
-        try p.driver.key("Escape")
+        let restore = try #require(try p.driver.root.list.state.rows.first)
+        expectEqual(restore, .item(MenuItemSpec(id: "restore", label: "Restore dismissed (2)")))
+        try p.driver.click(p.driver.row(0))
+        expectEqual(p.source.rows.map(\.isDismissed), [false, false])
         #expect(!p.menu.isOpen)
-        // The next menu shows the new name.
-        try p.showOverviewMenu()
-        try expectEqual(p.nameField().stringValue, emoji)
     }
 
     @Test func aPressOutsideOrEscClosesThePanelMenu() throws {

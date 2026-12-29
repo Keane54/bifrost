@@ -9,12 +9,11 @@ import Testing
 
 // The driver of the tests of the Bifrost menu: a menu with a manual clock, its own tooltips and a
 // fixed screen, and the keys and the clicks of a user. The tests never show a window, so the
-// panels of the menu never show on the screen. The driver gives each key to the window of the
-// menu as NSApplication does (sendEvent): the parent window, or the root panel while a field
-// edits. It gives each click to the view of the row as AppKit does for a press and its release.
-// The menu gets the notifications of the app from the center of the driver (appCenter): a test
-// that sends a key to a menu bar posts that an item acted, and that must not close the menu of
-// a test that runs at the same time.
+// panels of the menu never show on the screen. The driver gives each key to the parent window of
+// the menu as NSApplication does (sendEvent), and each click to the view of the row as AppKit does
+// for a press and its release. The menu gets the notifications of the app from the center of the
+// driver (appCenter): a test that sends a key to a menu bar posts that an item acted, and that must
+// not close the menu of a test that runs at the same time.
 @MainActor
 final class MenuDriver {
     // The visible frame of the screen of the tests, in screen coordinates.
@@ -26,9 +25,8 @@ final class MenuDriver {
     let menu: BifrostMenu
     // The center of the notifications of the app for the menu.
     let appCenter = NotificationCenter()
-    // The IDs that onChoose got, the IDs and texts that onField got, and the count of onClose.
+    // The IDs that onChoose got, and the count of onClose.
     private(set) var chosen: [String] = []
-    private(set) var saved: [(id: String, text: String)] = []
     private(set) var closes = 0
 
     init(menu given: BifrostMenu? = nil) {
@@ -57,7 +55,6 @@ final class MenuDriver {
         menu.show(
             rows, width: width, at: placement, in: window, outsidePress: outsidePress,
             onChoose: { [weak self] in self?.chosen.append($0) },
-            onField: { [weak self] in self?.saved.append(($0, $1)) },
             onClose: { [weak self] in self?.closes += 1 })
     }
 

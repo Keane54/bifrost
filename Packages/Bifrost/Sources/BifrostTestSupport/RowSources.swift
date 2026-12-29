@@ -16,26 +16,43 @@ package final class FakeRowSource: SessionRowSource {
 
     package init() {}
 
-    // Dismiss as the registry service does: a section with no session left goes.
-    package func dismissRecent(_ sessionId: String?) {
-        guard let sessionId else { return recent = nil }
-        recent?.sessions.removeAll { $0.id == sessionId }
-        if recent?.sessions.isEmpty == true { recent = nil }
+    // What somebody dismissed, opened or marked, with the same outcome as in the registry.
+    package func dismiss(_ sessionId: String) -> Bool {
+        change(sessionId, where: { $0.attentionAction == .dismiss }) { $0.isDismissed = true }
     }
 
-    // The sessions whose end was dismissed.
-    package private(set) var dismissedEnds: [String] = []
-    package func dismissEnded(_ sessionId: String) { dismissedEnds.append(sessionId) }
+    package func restore(_ sessionId: String) -> Bool {
+        change(sessionId, where: \.isDismissed) { $0.isDismissed = false }
+    }
 
-    // The sessions that somebody looked at. The box of a finished turn goes, as in the registry.
     package private(set) var looks: [String] = []
-    package func markSeen(_ sessionId: String) {
+    package func markSeen(_ sessionId: String) -> Bool {
         looks.append(sessionId)
-        for index in rows.indices
-        where rows[index].sessionId == sessionId && rows[index].alert.goesWithALook {
-            rows[index].alert = .none
-            rows[index].isSeen = true
+        return change(sessionId, where: \.alert.goesWithALook) {
+            $0.readSince = $0.alert.since
+            $0.alert = .none
+            $0.isMarkedUnread = false
+            if $0.state == .needsYou { $0.state = .idle }
         }
+    }
+
+    package func markUnread(_ sessionId: String) -> Bool {
+        change(sessionId, where: { $0.attentionAction == .markUnread }) {
+            $0.alert = .yellow(since: $0.readSince ?? $0.activity.since ?? $0.lastActivity)
+            $0.readSince = nil
+            $0.isMarkedUnread = true
+            $0.state = .needsYou
+        }
+    }
+
+    private func change(
+        _ id: String, where fits: (SessionRow) -> Bool, _ change: (inout SessionRow) -> Void
+    ) -> Bool {
+        guard let index = rows.firstIndex(where: { $0.sessionId == id }), fits(rows[index]) else {
+            return false
+        }
+        change(&rows[index])
+        return true
     }
 
     // An update of the list, as an active poll of the registry gives it.

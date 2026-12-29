@@ -103,13 +103,13 @@ struct RegistryActivityTests {
         r.applyEvents([event(.stop, 3000, LiveDoing(end: .init(at: 3000)))], now: 3000)
         let looks = [r.markSeen("s1", at: 3500), r.markSeen("s1", at: 3600)]
         expectEqual(looks, [true, false])
-        #expect(r.rows().first?.alert == SessionAlert.none && r.rows().first?.isSeen == true)
+        #expect(r.rows().first?.alert == SessionAlert.none && r.rows().first?.readSince == 3000)
         expectEqual(r.activity.state, .finished)
         r.applyAgents([bg(status: .busy)], sampledAt: 3400)
         expectEqual(r.activity.state, .finished)
         r.applyAgents([bg(status: .idle, state: .blocked)], sampledAt: 5000)
         expectEqual(r.rows().first?.alert, .red(.question, since: 5000))
-        #expect(r.rows().first?.isSeen == false)
+        #expect(r.rows().first?.readSince == nil)
         let changed = r.markSeen("s1", at: 6000)
         #expect(!changed)
     }
@@ -129,7 +129,7 @@ struct RegistryActivityTests {
         r.applyAgents([bg(status: .busy)], sampledAt: 8000)
         r.applyAgents([bg(status: .idle)], sampledAt: 10_000)
         expectEqual(r.rows().first?.alert, .yellow(since: 10_000))
-        #expect(r.rows().first?.isSeen == false)
+        #expect(r.rows().first?.readSince == nil)
     }
 
     // The time until red starts over with the end of the last agent.
@@ -396,9 +396,9 @@ struct RegistryActivityTests {
         expectEqual(r.activity.state, (isLost ? .error : .parked))
         expectEqual(r.rows().first?.alert, SessionAlert.none)
         expectEqual((r.recent(night, asleep: []) != nil), isLost)
-        r.dismissEnded("s1")
+        let wasDismissed = r.dismiss("s1", at: 9000)
         r.applyAllAgents([gone(job)], complete: true)
-        expectEqual(r.activity.state, .parked)
+        #expect(wasDismissed == isLost && r.rows().first?.group == (isLost ? .dismissed : .parked))
     }
 
     @Test func aSessionThatSomebodyEndedIsParked() {

@@ -73,7 +73,7 @@ private func expectedText(_ refusal: ActionRefusal) -> String {
     case .working: "This session is working right now. Try again when it has finished."
     case .commandRuns: "Taking control would stop a running command."
     case .openPrompt: "This session is waiting on a prompt. Answer it in the chat window first."
-    case .notIdle: "Take control only works while the session is idle or has just finished."
+    case .notIdle: "Take control only works while the session is idle or has a new response."
     case .noShortId: "Waiting for the session ID."
     case .noPid: "Bifrost doesn't know the process ID of this session."
     case .processChanged: "The process of this session changed, so Bifrost left it alone."

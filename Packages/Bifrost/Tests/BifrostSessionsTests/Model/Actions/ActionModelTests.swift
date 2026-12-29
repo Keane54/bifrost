@@ -72,6 +72,10 @@ struct ActionLabelTests {
         .watchAdd: "Add to watchlist",
         .watchColour: "Change colour",
         .watchRemove: "Remove from watchlist",
+        .dismiss: "Dismiss",
+        .restore: "Restore",
+        .markRead: "Mark as read",
+        .markUnread: "Mark as unread",
     ]
 
     @Test(arguments: ActionID.allCases)
@@ -120,6 +124,10 @@ struct ActionStateTests {
 
     // The reason of each action for a row of each class that has every value the action needs.
     // nil is an action that is on.
+    private static let none = (
+        owned: String?(ActionReasons.nothingToMark), external: String?(ActionReasons.nothingToMark),
+        parked: String?(ActionReasons.nothingToMark)
+    )
     static let byClass: [ActionID: (owned: String?, external: String?, parked: String?)] = [
         .newSession: (nil, nil, nil),
         .open: (nil, ActionReasons.external, ActionReasons.parked),
@@ -147,6 +155,7 @@ struct ActionStateTests {
         .watchRemove: (
             ActionReasons.notWatched, ActionReasons.notWatched, ActionReasons.notWatched
         ),
+        .dismiss: none, .restore: none, .markRead: none, .markUnread: none,
     ]
 
     @Test(arguments: ActionID.allCases)
@@ -389,18 +398,8 @@ struct GlobalActionTests {
     }
 }
 
-@Suite("the Selected Item buttons")
-struct SelectedItemActionTests {
-    @Test func theButtonsHideOpenWhileTheChatWindowIsOpen() {
-        let all: [ActionID] = [
-            .open, .sendMessage, .runSlash, .compact, .handOver, .interrupt, .showInfo,
-            .openInTerminal, .stop,
-        ]
-        expectEqual(ActionModel.selectedItemActions, all)
-        expectEqual(ActionModel.selectedItemActions(chatOpen: false), all)
-        expectEqual(ActionModel.selectedItemActions(chatOpen: true), all.filter { $0 != .open })
-    }
-
+@Suite("the warning of a full context")
+struct HandOverWarningTests {
     // The Hand over button shows its warning colour from 80 percent of the context, rounded.
     @Test func theHandOverWarningStartsAt80PercentAfterTheRound() {
         expectEqual(ActionModel.handOverWarnPercent, 80)

@@ -21,10 +21,9 @@ struct KeyCommandsTests {
     static let s2 = "22222222-2222-4222-8222-222222222222"
     static let s3 = "33333333-3333-4333-8333-333333333333"
 
-    // The frames: f1 shows overview:1, and f2 (on top) has the tabs
-    // selected-item and chat:S1, with the chat as the active tab. The rows are S1, S2 and S3,
-    // and S2 is selected. The rows have one name, so the All tab of overview:1 shows them in the
-    // order of the list.
+    // The frames: f1 shows overview:1, and f2 (on top) has the tabs selected-item and chat:S1, with
+    // the chat as the active tab. The rows are S1, S2 and S3, and S2 is selected. The rows have one
+    // name, so overview:1 shows them in the order of the list.
     @MainActor
     private final class Parts {
         let folder: TemporaryFolder
@@ -74,9 +73,6 @@ struct KeyCommandsTests {
         }
 
         var top: LayoutFrame? { model.layout.topFrame }
-
-        // The config of overview:1.
-        var config: OverviewConfig { overviews.model.config(.overview(1)) }
 
         deinit { folder.remove() }
     }
@@ -279,7 +275,6 @@ struct KeyCommandsTests {
         }
         let later = KeySlot.all.filter { !actsNow($0.command) }
         expectEqual(later.map(\.text), ["escape:key", "dictation:hold"])
-        let config = p.config
         let layout = p.model.layout
         for slot in later { p.commands.run(slot) }
         expectEqual(p.model.layout, layout)
@@ -287,7 +282,6 @@ struct KeyCommandsTests {
         #expect(p.opened.isEmpty)
         #expect(p.menu.isEmpty)
         #expect(!p.sideBar.popoverOpen)
-        expectEqual(p.config, config)
     }
 
     // With no action runner (the services did not find claude yet), no session key and no
@@ -331,14 +325,14 @@ struct KeyCommandsTests {
         p.rows.apply(
             rows: [asking, Self.finished(Self.s2, since: 8), Self.finished(Self.s3, since: 7)],
             error: nil)
-        p.overviews.model.pulls = PullsWaiting(toReview: 1, failedChecks: 0)
+        p.overviews.model.pulls = PullsWaiting(toReview: ["a"])
         p.selection.selectedId = Self.s1
         for _ in 0..<3 { p.run("next-alert:mod") }
-        expectEqual(p.opened, [Self.s3, Self.s2, Self.s1])
+        expectEqual(p.opened, [Self.s2, Self.s3, Self.s1])
         expectEqual(p.selection.selectedId, Self.s1)
         // N only selects.
         p.run("next-alert:key")
-        expectEqual(p.overviews.model.spot, .pulls)
+        expectEqual(p.overviews.model.selectedSpot, .pulls)
         expectEqual(p.opened.count, 3)
     }
 
@@ -368,8 +362,8 @@ struct KeyCommandsTests {
         p.rows.apply(
             rows: [
                 Self.finished(Self.s1, since: 1, kind: .external),
-                Self.finished(Self.s2, since: 2, kind: .external, app: "Ghostty"),
-                Self.finished(Self.s3, since: 3),
+                Self.finished(Self.s2, since: 3, kind: .external, app: "Ghostty"),
+                Self.finished(Self.s3, since: 2),
             ], error: nil)
         p.selection.selectedId = nil
         var terminals: [String?] = []
@@ -382,7 +376,7 @@ struct KeyCommandsTests {
         p.rows.apply(rows: [Self.finished(Self.s1, since: 1, kind: .external)], error: nil)
         p.run("next-alert:mod")
         expectEqual(p.opened, [Self.s3])
-        expectEqual(p.overviews.model.noticeText, "No alerts.")
+        expectEqual(p.overviews.model.noticeText, "No alerts")
     }
 
     // MARK: - The Overview keys
@@ -392,33 +386,9 @@ struct KeyCommandsTests {
         SessionRow.test(sessionId: $0.0, name: $0.1)
     }
 
-    // Shift+Tab (prev-overview-tab) activates the tab before the active tab of the focused
-    // Overview, and wraps from the first tab to the last. Tab (next-overview-tab) wraps from the
-    // last tab to the first. With no focused Overview, the tab keys do nothing.
-    @Test func prevOverviewTabWrapsToTheLastTab() async throws {
-        let p = try await Parts()
-        let tabs = p.config.tabs.map(\.id)
-        expectEqual(tabs.count, 6)
-        expectEqual(p.config.active, tabs[0])
-        p.run("prev-overview-tab:key")
-        expectEqual(p.config.active, tabs[5])
-        p.run("next-overview-tab:key")
-        expectEqual(p.config.active, tabs[0])
-        p.run("next-overview-tab:key")
-        expectEqual(p.config.active, tabs[1])
-        p.run("prev-overview-tab:key")
-        expectEqual(p.config.active, tabs[0])
-        // overview:1 is in no frame, so no Overview is focused.
-        let chat = try await Parts(frames: [Parts.f2])
-        chat.run("next-overview-tab:key")
-        chat.run("prev-overview-tab:key")
-        expectEqual(chat.config.active, tabs[0])
-        expectEqual(chat.model.layout.frames.count, 1)
-    }
-
     // With overview:1 only in a minimised frame, and then only as a back tab of a stack that
-    // shows, no Overview is focused: the row keys and the tab keys do nothing. Focus Overview
-    // still brings overview:1 back, and then the keys act on it.
+    // shows, no Overview is focused: the row keys do nothing. Focus Overview still brings
+    // overview:1 back, and then the keys act on it.
     @Test func theKeysSkipAnOverviewThatDoesNotShow() async throws {
         let minimised = SavedFrame(
             panels: [panel("overview:1")], active: panel("overview:1"),
@@ -429,23 +399,14 @@ struct KeyCommandsTests {
             locked: false)
         for frames in [[minimised, Parts.f2], [backTab]] {
             let p = try await Parts(frames: frames)
-            let tab = p.config.active
-            for id in [
-                "select-row.1:mod", "select-next:key", "select-prev:key", "next-overview-tab:key",
-                "prev-overview-tab:key",
-            ] {
-                p.run(id)
-            }
+            for id in ["select-row.1:mod", "select-next:key", "select-prev:key"] { p.run(id) }
             expectEqual(p.selection.selectedId, Self.s2)
-            expectEqual(p.config.active, tab)
             p.run("focus-overview:mod")
             expectEqual(p.top?.active, .overview(1))
             expectEqual(p.top?.minimised, false)
             expectEqual(p.model.layout.frames.count, frames.count)
             p.run("select-row.1:mod")
             expectEqual(p.selection.selectedId, Self.s1)
-            p.run("next-overview-tab:key")
-            #expect(p.config.active != tab)
         }
     }
 
@@ -485,26 +446,19 @@ struct KeyCommandsTests {
         #expect(c.window.firstResponder === c.rows(1))
     }
 
-    // The row keys use the rows of the active tab of the focused Overview, in the order of the
-    // view: the Overview whose rows view is the first responder, else the active Overview of the
-    // highest frame that shows.
-    @Test func theRowKeysUseTheViewRowsOfTheFocusedOverview() async throws {
+    // The row keys go through the list of the focused Overview, in its order: the Overview whose
+    // rows are the first responder, else the active Overview of the highest frame that shows.
+    @Test func theRowKeysUseTheRowsOfTheFocusedOverview() async throws {
         let c = try await OverviewCanvas(rows: Self.named)
         defer { c.close() }
         c.open("overview:1")
         let two = c.open("overview:2")
-        // overview:2 sorts by name, descending.
-        let tab = c.model.config(.overview(2)).active
-        c.model.update(.overview(2), .sortBy(tab, .name))
-        let oneRows = c.model.viewRows(.overview(1)).map(\.sessionId)
-        let twoRows = c.model.viewRows(.overview(2)).map(\.sessionId)
-        expectEqual(oneRows, [Self.s1, Self.s2, Self.s3])
-        expectEqual(twoRows, [Self.s3, Self.s2, Self.s1])
-        // No rows view has the focus: the keys use overview:2, in the highest frame.
-        c.run("select-row.1:mod")
-        expectEqual(c.selection.selectedId, Self.s3)
+        // Overview 2 has its rows folded away, so there's only the heading to go to.
+        c.model.toggleFold(.overview(2), .idle)
         c.run("select-next:key")
-        expectEqual(c.selection.selectedId, Self.s2)
+        expectEqual(c.model.selectedSpot, .group(.idle))
+        c.run("select-row.1:mod")
+        #expect(c.selection.selectedId == nil)
         // The rows of overview:1 have the focus: the keys use overview:1, also below overview:2.
         let rowsOne = try #require(c.rows(1))
         rowsOne.focus()
@@ -518,20 +472,11 @@ struct KeyCommandsTests {
         expectEqual(c.selection.selectedId, Self.s1)
         c.run("select-next:key")
         expectEqual(c.selection.selectedId, Self.s2)
-        // The Tab key activates the next tab of overview:1, and the row keys use its rows. The
-        // Alerts tab shows only the rows with a box, and these rows have none.
-        c.run("next-overview-tab:key")
-        expectEqual(c.model.config(.overview(1)).activeTab.name, "Alerts")
-        expectEqual(c.model.config(.overview(2)).active, tab)
-        c.run("select-row.1:mod")
-        c.run("select-next:key")
-        c.run("select-prev:key")
-        expectEqual(c.selection.selectedId, Self.s2)
     }
 
-    // With the keyboard in an Overview, the session keys leave a session alone that its tab
-    // doesn't show, and the line at the bottom offers none of them. Without it, as in a chat, they
-    // act on the selection all the same.
+    // With the keyboard in an Overview, the session keys leave a session alone that's in a folded
+    // group, and the line at the bottom offers none of them. Without it, as in a chat, they act on
+    // the selection all the same.
     @Test func theSessionKeysNeedTheirRowInTheFocusedOverview() async throws {
         let c = try await OverviewCanvas(rows: Self.named)
         defer { c.close() }
@@ -544,9 +489,7 @@ struct KeyCommandsTests {
         c.run("open:key")
         #expect(c.layout.layout.frame(of: chat) != nil)
         c.layout.apply(.close(chat))
-        // The Alerts tab shows only the rows with a box, and these rows have none.
-        c.run("next-overview-tab:key")
-        #expect(c.model.viewRows(one).isEmpty)
+        c.model.edit(one) { $0.folded.insert(.idle) }
         #expect(c.window.firstResponder === rows)
         c.run("open:key")
         #expect(c.layout.layout.frame(of: chat) == nil)
@@ -554,31 +497,6 @@ struct KeyCommandsTests {
         _ = c.window.makeFirstResponder(nil)
         c.run("open:key")
         #expect(c.layout.layout.frame(of: chat) != nil)
-    }
-
-    // A click on a tab or on Add tab of an Overview gives its rows the focus, so the Tab key and
-    // the row keys then act on that Overview, not on the Overview whose rows had the focus.
-    @Test func aTabBarActionFocusesTheRowsOfItsOverview() async throws {
-        let c = try await OverviewCanvas(rows: Self.named)
-        defer { c.close() }
-        c.open("overview:1")
-        c.open("overview:2")
-        let rowsOne = try #require(c.rows(1))
-        rowsOne.focus()
-        let bar = try #require(c.tabBar(2))
-        let tabs = bar.tabs.map(\.id)
-        bar.tabs[1].activate()
-        #expect(c.window.firstResponder === c.rows(2))
-        c.send("Tab")
-        expectEqual(c.model.config(.overview(2)).active, tabs[2])
-        expectEqual(c.model.config(.overview(1)).active, tabs[0])
-        // Add tab: the new tab is active, and the rows of overview:2 keep the focus.
-        rowsOne.focus()
-        bar.addButton.action()
-        #expect(c.window.firstResponder === c.rows(2))
-        c.send("Tab", [.shift])
-        expectEqual(c.model.config(.overview(2)).active, tabs[5])
-        expectEqual(c.model.config(.overview(1)).active, tabs[0])
     }
 
     // Esc reads Settings on the top frame. A minimised Settings is not on top.
@@ -612,24 +530,21 @@ struct KeyCommandsTests {
     }
 
     // While a router owns the window, the keys of the hidden Overviews, rows, stacks and named
-    // layouts do nothing: the router hears of no action and the selection and tab stay.
+    // layouts do nothing: the router hears of no action and the selection stays.
     @Test func thePanelKeysDoNothingWhileARouterOwnsTheWindow() async throws {
         let p = try await Parts()
         p.store.change { _ = $0.saveLayout("one", LayoutSnapshot(frames: [], memory: [:])) }
         let router = FakeLayoutRouter(takes: false)
         p.model.router = router
         let layout = p.model.layout
-        let tab = p.config.active
         let keys = [
-            "focus-overview:mod", "next-overview-tab:key", "prev-overview-tab:key",
-            "select-row.1:mod", "select-next:key", "select-prev:key", "next-stack-tab:mod",
-            "prev-stack-tab:mod", "load-layout.1:mod", "save-layout:mod",
+            "focus-overview:mod", "select-row.1:mod", "select-next:key", "select-prev:key",
+            "next-stack-tab:mod", "prev-stack-tab:mod", "load-layout.1:mod", "save-layout:mod",
         ]
         for key in keys { p.run(key) }
         #expect(router.seen.isEmpty)
         expectEqual(p.model.layout, layout)
         expectEqual(p.selection.selectedId, Self.s2)
-        expectEqual(p.config.active, tab)
         #expect(!p.sideBar.popoverOpen)
     }
 

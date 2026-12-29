@@ -13,9 +13,8 @@ struct MenuSnapshotTests {
     private let snapshot = Snapshot(bundle: .module, target: "BifrostWindowsTests")
 
     // An item, a disabled item, a separator, a check box that is on (a box with a check mark), a
-    // check box that is off (an empty box), a check row that is on (a check mark with no box), a
-    // checked radio with a colour square, a radio that keeps the space of a colour square (its
-    // label lines up) and a submenu with the highlight.
+    // check box that is off (an empty box), a checked radio with a colour square, a radio that
+    // keeps the space of a colour square (its label lines up) and a submenu with the highlight.
     @Test func theMenuWithEachRowKindMatchesItsSnapshot() throws {
         let d = MenuDriver()
         let window = MenuDriver.window()
@@ -26,7 +25,6 @@ struct MenuSnapshotTests {
             .separator,
             .checkbox(MenuItemSpec(id: "lock", label: "Lock"), checked: true),
             .checkbox(MenuItemSpec(id: "wrap", label: "Wrap"), checked: false),
-            .check(MenuItemSpec(id: "box", label: "Only alerts"), checked: true),
             .radio(
                 MenuItemSpec(id: "p1", label: "Priority 1", swatch: ThemeTokens.icons[0]),
                 checked: true),
@@ -38,7 +36,7 @@ struct MenuSnapshotTests {
         d.show(rows, in: window)
         try d.key("End")
         let list = try d.root.list
-        expectEqual(list.state.highlighted, 8)
+        expectEqual(list.state.highlighted, 7)
         snapshot.check(list, named: "menu-row-kinds", background: ThemeTokens.bg.nsColor)
     }
 }

@@ -1,29 +1,39 @@
 // The keys that do something with what's selected in an Overview, for the line at the bottom of it
-// (docs/behaviour/overview.md, "The keys at the bottom"). Each is a button as well, which runs the
-// command of its slot.
+// (docs/behaviour/overview.md, "The keys at the bottom"). Each is a button as well.
 import BifrostKeyboard
 import BifrostSessions
 
 package struct KeyHint: Sendable, Equatable {
+    package enum Does: Sendable, Equatable {
+        // What the key of the slot does.
+        case slot(KeySlot)
+        // Take back what the line says was just done.
+        case undo
+    }
+
     // The key as it shows, or nil when it's Off.
     package var key: String?
     package var text: String
-    // What a click runs, or nil for plain text.
-    package var slot: KeySlot?
+    package var does: Does
     // The line keeps it when there isn't room for all, as no other button does the same.
     package var stays = false
+
+    package static let undo = KeyHint(key: "⌘Z", text: "Undo", does: .undo, stays: true)
 }
 
 package enum KeyHints {
     // What's selected, as far as the keys care.
     package enum Subject: Sendable, Equatable {
         case none
-        case ask(button: String)
-        case pulls
-        case recent
-        case recentSession(isOpen: Bool)
-        case session(
-            hasAgents: Bool, canMessage: Bool, canOpen: Bool = true, canDismiss: Bool = false)
+        // There's no session at all.
+        case empty
+        // The heading of a folded group.
+        case heading
+        // A session, a folder to trust or the pull requests. open is nil when there's nothing to
+        // go to, and mark is what D does.
+        case line(
+            open: String?, mark: ActionID?, canInterrupt: Bool = false, canMessage: Bool = false,
+            canResume: Bool = false)
     }
 
     // A key as the Overview shows it, with nothing between its symbols, or nil when it's Off.
@@ -32,48 +42,41 @@ package enum KeyHints {
     }
 
     // hasKeyboard is false while the keyboard is somewhere else, such as in a chat.
-    package static func hints(_ subject: Subject, keys: KeyMap, hasKeyboard: Bool) -> [KeyHint] {
-        // A hint with its key, or nil when the key is Off.
-        func hint(_ slot: KeySlot, _ text: String) -> KeyHint? {
-            shown(slot).map { KeyHint(key: $0, text: text, slot: slot) }
-        }
+    package static func hints(
+        _ subject: Subject, hasNextAlert: Bool = false, keys: KeyMap, hasKeyboard: Bool
+    ) -> [KeyHint] {
         // One that stays without its key, as a button.
         func button(_ slot: KeySlot, _ text: String, stays: Bool = true) -> KeyHint {
-            KeyHint(key: shown(slot), text: text, slot: slot, stays: stays)
+            KeyHint(key: shown(slot, in: keys), text: text, does: .slot(slot), stays: stays)
         }
-        func shown(_ slot: KeySlot) -> String? { Self.shown(slot, in: keys) }
+        // One that goes when its key is Off.
+        func hint(_ id: String, _ text: String) -> KeyHint? {
+            KeySlot(id).map { button($0, text, stays: false) }.flatMap { $0.key == nil ? nil : $0 }
+        }
         // Return is what the buttons say, and O is the same when somebody turned it Off.
         func open(_ text: String) -> KeyHint? {
-            ["open:key2", "open:key"].compactMap(KeySlot.init).lazy
-                .compactMap { hint($0, text) }.first
+            var open = hint("open:key2", text) ?? hint("open:key", text)
+            open?.stays = true
+            return open
         }
         guard hasKeyboard else {
             return [KeySlot("focus-overview:mod").map { button($0, "Back to Overview") }]
                 .compactMap(\.self)
         }
-        let arrows = ["select-prev:key", "select-next:key"].compactMap(KeySlot.init)
-            .compactMap(shown).joined()
-        var hints: [KeyHint?] = [arrows.isEmpty ? nil : KeyHint(key: arrows, text: "Move")]
+        var hints: [KeyHint?] = []
         switch subject {
         case .none: break
-        case .ask(let title): hints.append(open(title))
-        case .pulls: hints.append(open("Open"))
-        case .recent: hints.append(button(.dismiss, "Dismiss all"))
-        case .recentSession(let isOpen):
-            hints += [
-                button(.showAgents, isOpen ? "Hide" : "Details", stays: false), open("Open"),
-                button(.dismiss, "Dismiss"),
-            ]
-        case .session(let hasAgents, let canMessage, let canOpen, let canDismiss):
-            if canOpen { hints.append(open("Open")) }
-            if hasAgents { hints.append(button(.showAgents, "Agents", stays: false)) }
-            hints.append(hint(.toggleDetails, "Details"))
-            if canMessage {
-                hints.append(KeySlot("send-message:key").flatMap { hint($0, "Message") })
-            }
-            if canDismiss { hints.append(button(.dismiss, "Dismiss")) }
+        case .empty: hints = [KeySlot("new-session:mod").map { button($0, "New session") }]
+        case .heading: hints = [open("Open")]
+        case .line(let title, let mark, let canInterrupt, let canMessage, let canResume):
+            if canResume { hints.append(KeySlot("resume:mod").map { button($0, "Resume") }) }
+            hints.append(title.flatMap(open))
+            // Mark as unread is only in the menus, so a second D doesn't undo the first.
+            if let mark, mark != .markUnread { hints.append(button(.dismiss, mark.label)) }
+            if canInterrupt { hints.append(hint("interrupt:key", "Interrupt")) }
+            if canMessage { hints.append(hint("send-message:key", "Message")) }
         }
-        hints.append(button(.nextAlert, "Next alert"))
+        if hasNextAlert { hints.append(button(.nextAlert, "Next alert")) }
         return hints.compactMap(\.self)
     }
 }

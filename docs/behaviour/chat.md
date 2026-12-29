@@ -163,15 +163,15 @@ is why Bifrost sends as few as it can.
 
 ## A look at a session
 
-A session that has finished only wants to be seen, so a look takes its alert box away and its row
-stops flashing ([registry](registry.md) has the rule). These are looks:
+A new response only wants to be read, so a look takes its alert box away and the session is Idle
+([registry](registry.md) has the rule). These are looks:
 
 - The chat gets the keyboard: you opened it, went to it with Cmd+Shift+N or put its window in
   front of the others, for example.
 - You press a key, click or scroll in the chat. So a turn that ends in the chat you're using keeps
   its box until you do something there, as you may well be reading something else. A scroll that
   only runs on by itself doesn't count.
-- You open the session with Open in terminal, or press D on it in an Overview.
+- You open the session with Open in terminal, or mark its response as read.
 
 Bifrost coming to the front isn't a look, whichever chat has the keyboard then. A click on the
 notification of another session does that too, and the chat in front would lose its box unread. A

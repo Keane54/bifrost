@@ -68,18 +68,6 @@ package enum TimeText {
         return "\(seconds / 86400) d"
     }
 
-    // The time until the age text changes, at most one hour. A time after now shows "0 s" until
-    // 1 s after since. A difference that does not fit in an Int gives 60 s.
-    package static func ageStep(since: Int, now: Int) -> Duration {
-        let hour = 3_600_000
-        guard let elapsed = milliseconds(since: since, now: now) else { return .seconds(60) }
-        if elapsed < 0 { return .milliseconds(elapsed < -hour ? hour : min(hour, 1000 - elapsed)) }
-        let seconds = elapsed / 1000
-        let unit = seconds < 60 ? 1 : seconds < 3600 ? 60 : seconds < 86400 ? 3600 : 86400
-        let unitMilliseconds = unit * 1000
-        return .milliseconds(min(hour, unitMilliseconds - elapsed % unitMilliseconds))
-    }
-
     // MARK: - Formatters
 
     // The patterns of the texts.

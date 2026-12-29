@@ -10,8 +10,6 @@ package enum PanelTitle {
         switch panel {
         case .overview(let number):
             return number == 1 ? "Overview" : "Overview \(number)"
-        case .overviewSettings(let number):
-            return number == 1 ? "Overview Settings" : "Overview \(number) Settings"
         case .selectedItem: return "Selected Item"
         case .settings: return "Settings"
         case .watchlist: return "Watchlist"

@@ -143,7 +143,7 @@ struct WatchlistPanelTests {
         expectEqual(p.table.numberOfRows, 2)
         expectEqual(p.table.rowHeight, 26)
         expectEqual(p.cell(row: 0)?.name.stringValue, "gamma")
-        expectEqual(p.cell(row: 0)?.state.stringValue, OverviewFormat.stateLabel(.idle))
+        expectEqual(p.cell(row: 0)?.state.stringValue, "Idle")
         #expect(p.cell(row: 0)?.icon.look != nil)
         expectEqual(p.look(row: 0), WatchRowLook(watch: ThemeTokens.watchRed))
         expectEqual(p.look(row: 1), WatchRowLook(watch: ThemeTokens.watchGreen))

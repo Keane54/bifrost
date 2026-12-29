@@ -11,8 +11,7 @@
 // (FollowingMenu, which the row menu of the Reviews panel uses too). A choice
 // runs ActionRunner.run with the ID of the row and the choice of the submenu, so the runner reads
 // the row of now: the menu never acts on the row value that it was opened with. It is a context
-// menu: a press outside only closes it (BifrostMenu.OutsidePress.closesOnly). The colour menu of
-// Add to watchlist in the Selected Item panel uses the same watch of the row.
+// menu: a press outside only closes it (BifrostMenu.OutsidePress.closesOnly).
 import AppKit
 import BifrostLook
 import BifrostSessions
@@ -40,25 +39,27 @@ package enum RowMenu {
         guard let window = view.window else { return }
         let screen = window.convertPoint(toScreen: view.convert(point, to: nil))
         show(
-            row.sessionId, at: .point(screen), in: window, runner: runner, menu: menu,
-            make: { row, runner in Self.menu(row, runner: runner) })
+            row.sessionId, at: .point(screen), in: window, runner: runner, menu: menu)
     }
 
-    // Show the menu that make gives for the row of now, as a context menu that follows the row
-    // (FollowingMenu): it closes when the row leaves the list or make gives nil. A choice uses
-    // the choices of the rows that show. A row that went, or a nil from make, shows no menu.
+    // Show the menu as a context menu that follows the row (FollowingMenu): it closes when the row
+    // leaves the list. A choice uses the choices of the rows that show. A row that went shows no
+    // menu. Send message and Run slash command go to focusSend, true for the slash command, when
+    // the menu belongs to a send box.
     package static func show(
         _ sessionId: String, at placement: BifrostMenu.Placement, in window: NSWindow,
-        runner: ActionRunner, menu: BifrostMenu,
-        make: @escaping @MainActor (SessionRow, ActionRunner) -> Menu?
+        runner: ActionRunner, menu: BifrostMenu, focusSend: ((Bool) -> Void)? = nil
     ) {
         FollowingMenu.show(
             { [weak runner] () -> Menu? in
                 guard let runner, let row = runner.row(sessionId) else { return nil }
-                return make(row, runner)
+                return Self.menu(row, runner: runner)
             }, rows: \.rows, at: placement, in: window, menu: menu,
             onChoose: { [weak runner] id, shown in
                 guard let runner, let (action, arg) = shown.choices[id] else { return }
+                let row = runner.row(sessionId)
+                let plan = RunPlan.plan(action, row, runner.context(sessionId), arg: arg)
+                if let focusSend, case .focusSend(let slash) = plan { return focusSend(slash) }
                 runner.run(action, sessionId, arg: arg)
             })
     }
@@ -149,8 +150,7 @@ package enum FollowingMenu {
         }
         menu.show(
             rows(first), width: nil, at: placement, in: window, outsidePress: .closesOnly,
-            onChoose: { id in onChoose(id, shown.value) }, onField: { _, _ in },
-            onClose: { watch.cancel() })
+            onChoose: { id in onChoose(id, shown.value) }, onClose: { watch.cancel() })
     }
 
     // The value that an open menu shows. The watch changes it.

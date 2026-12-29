@@ -3,12 +3,18 @@ import BifrostFoundation
 // The IDs of the panels and the frames, and the kinds of panels. docs/behaviour/windows.md has
 // the forms of the IDs and the default sizes.
 
-// The 16 kinds of panels. The raw value is the name of the kind in a panel ID.
+// The 15 kinds of panels. The raw value is the name of the kind in a panel ID.
 public enum PanelKind: String, Sendable, CaseIterable {
-    case overview, overviewSettings = "overview-settings", selectedItem = "selected-item"
-    case settings, watchlist, chat, showInfo = "show-info", eventLog = "event-log"
-    case usageHud = "usage-hud", serviceStatus = "service-status", reviews, performance, trust
-    case dailyUpdate = "daily-update", module, heimdall
+    case overview
+    case selectedItem = "selected-item"
+    case settings, watchlist, chat
+    case showInfo = "show-info"
+    case eventLog = "event-log"
+    case usageHud = "usage-hud"
+    case serviceStatus = "service-status"
+    case reviews, performance, trust
+    case dailyUpdate = "daily-update"
+    case module, heimdall
 
     // The size of a new frame of this kind when the memory has no rect for its panel.
     package var defaultSize: LayoutSize {
@@ -19,7 +25,6 @@ public enum PanelKind: String, Sendable, CaseIterable {
         case .heimdall: LayoutSize(w: 520, h: 520)
         case .module: LayoutSize(w: 560, h: 420)
         case .overview: LayoutSize(w: 760, h: 360)
-        case .overviewSettings: LayoutSize(w: 360, h: 420)
         case .performance: LayoutSize(w: 520, h: 460)
         case .reviews: LayoutSize(w: 480, h: 420)
         case .selectedItem: LayoutSize(w: 360, h: 300)
@@ -42,8 +47,6 @@ public enum PanelKind: String, Sendable, CaseIterable {
 public enum PanelID: Hashable, Sendable {
     // overview:<n>
     case overview(Int)
-    // overview-settings:<n>: the settings of the Overview with the same number.
-    case overviewSettings(Int)
     // chat:<session ID>
     case chat(SessionID)
     // show-info:<session ID>
@@ -57,7 +60,6 @@ public enum PanelID: Hashable, Sendable {
     public var kind: PanelKind {
         switch self {
         case .overview: .overview
-        case .overviewSettings: .overviewSettings
         case .chat: .chat
         case .showInfo: .showInfo
         case .module: .module
@@ -92,9 +94,6 @@ public enum PanelID: Hashable, Sendable {
         case .overview:
             guard let number = Self.overviewNumber(part) else { return nil }
             self = .overview(number)
-        case .overviewSettings:
-            guard let number = Self.overviewNumber(part) else { return nil }
-            self = .overviewSettings(number)
         case .chat:
             guard let session = SessionID(part) else { return nil }
             self = .chat(session)
@@ -114,14 +113,12 @@ public enum PanelID: Hashable, Sendable {
 
     // The names of the kinds whose panel ID has a colon and a part after the name.
     private enum NameWithPart {
-        case overview, overviewSettings, chat, showInfo, module
+        case overview, chat, showInfo, module
 
         // Only the words "chat" and "show-info" can have ASCII letters of either case.
         init?(_ name: Substring) {
             if name.isWord("overview") {
                 self = .overview
-            } else if name.isWord("overview-settings") {
-                self = .overviewSettings
             } else if name.isWord("chat", anyCase: true) {
                 self = .chat
             } else if name.isWord("show-info", anyCase: true) {
@@ -148,7 +145,7 @@ public enum PanelID: Hashable, Sendable {
         case .trust: self = .trust
         case .dailyUpdate: self = .dailyUpdate
         case .heimdall: self = .heimdall
-        case .overview, .overviewSettings, .chat, .showInfo, .module: return nil
+        case .overview, .chat, .showInfo, .module: return nil
         }
     }
 
@@ -181,7 +178,6 @@ extension PanelID: CustomStringConvertible {
     public var text: String {
         switch self {
         case .overview(let number): "overview:\(number)"
-        case .overviewSettings(let number): "overview-settings:\(number)"
         case .chat(let session): "chat:\(session.text)"
         case .showInfo(let session): "show-info:\(session.text)"
         case .module(let id, let panel): "module:\(id):\(panel)"

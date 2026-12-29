@@ -208,17 +208,6 @@ struct MenuNavigationTests {
         expectEqual(menu.highlighted, [0, 0])
     }
 
-    // A check row (a check mark with no box) keeps the menu open, as a check box row does.
-    @Test func aCheckRowKeepsTheMenuOpen() {
-        let filter = MenuRow.check(MenuItemSpec(id: "box", label: "Box only"), checked: false)
-        var menu = Self.menu([filter, Self.item("other")])
-        menu.key(.down, now: Self.t0)
-        _ = menu.takeEffects()
-        menu.key(.enter, now: Self.t0)
-        menu.click([0])
-        expectEqual(menu.takeEffects(), [.choose([0]), .choose([0])])
-    }
-
     @Test func aRadioRowClosesTheMenu() {
         let rows: [MenuRow] = [
             .radio(
@@ -351,40 +340,5 @@ struct MenuNavigationTests {
         expectEqual(menu.highlighted, [1])
         menu.hover([2], now: .seconds(4))
         expectEqual(menu.highlighted, [1])
-    }
-
-    @Test func aFieldRowTakesTheTypedTextAndEnterSaves() {
-        let rows: [MenuRow] = [
-            .checkbox(MenuItemSpec(id: "lock", label: "Lock"), checked: false),
-            .field(id: "name", label: "Tab set name", text: "Default", maxLength: 40),
-        ]
-        var menu = Self.menu(rows)
-        // The keys reach the field, and a hover does not take the highlight to it.
-        menu.hover([1], now: .zero)
-        #expect(menu.highlighted == nil)
-        menu.key(.up, now: .zero)
-        expectEqual(menu.highlighted, [1])
-        _ = menu.takeEffects()
-        // The field takes the text and the keys that edit it: no row of the menu changes.
-        for key: MenuKey in [.text("l"), .left, .right, .home, .end, .space] {
-            menu.key(key, now: .zero)
-        }
-        expectEqual(menu.highlighted, [1])
-        #expect(menu.takeEffects().isEmpty)
-        // The pointer does not take the highlight from the field.
-        menu.hover([0], now: .zero)
-        menu.hover(nil, now: .zero)
-        expectEqual(menu.highlighted, [1])
-        // Enter saves and keeps the menu open.
-        menu.key(.enter, now: .zero)
-        expectEqual(menu.takeEffects(), [.choose([1])])
-        // Up leaves the field, and Esc still closes the menu.
-        menu.key(.up, now: .zero)
-        expectEqual(menu.highlighted, [0])
-        menu.focusField([1])
-        expectEqual(menu.highlighted, [1])
-        _ = menu.takeEffects()
-        menu.key(.escape, now: .zero)
-        expectEqual(menu.takeEffects(), [.dismiss])
     }
 }

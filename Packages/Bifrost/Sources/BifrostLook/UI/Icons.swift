@@ -26,7 +26,6 @@ nonisolated package enum IconName: String, Sendable, CaseIterable {
     case scrollText = "scroll-text"
     case settings, shield
     case shieldCheck = "shield-check"
-    case slidersHorizontal = "sliders-horizontal"
     // The Panel menu button and the layout menu button.
     case ellipsisVertical = "ellipsis-vertical"
     case layoutGrid = "layout-grid"
@@ -70,6 +69,8 @@ nonisolated package enum IconName: String, Sendable, CaseIterable {
     case refreshCw = "refresh-cw"
     // The loader of a Reviews row while its approval runs.
     case loader
+    // The send button of the send box.
+    case cornerDownLeft = "corner-down-left"
 }
 
 @MainActor

@@ -135,8 +135,6 @@ struct WindowLayoutTests {
     func fixedIDs() {
         expectEqual(kind("overview:1"), .overview)
         expectEqual(kind("overview:99"), .overview)
-        expectEqual(kind("overview-settings:1"), .overviewSettings)
-        expectEqual(kind("overview-settings:99"), .overviewSettings)
         expectEqual(kind("selected-item"), .selectedItem)
         expectEqual(kind("watchlist"), .watchlist)
         expectEqual(defaultSize(.watchlist), size(h: 280, w: 320))
@@ -146,7 +144,6 @@ struct WindowLayoutTests {
         expectEqual(kind(upper), .chat)
         let bad = [
             "overview:0", "overview:100", "overview:x", "chat:abc", "foo", "overview:01",
-            "overview-settings:0", "overview-settings:100", "overview-settings",
         ]
         #expect(bad.allSatisfy { PanelID($0) == nil })
     }
@@ -159,14 +156,6 @@ struct WindowLayoutTests {
         let bad = ["show-info:x", "show-info:", "show-info", "show-info:\(id)0", "info:\(id)"]
         #expect(bad.allSatisfy { PanelID($0) == nil })
         expectEqual(defaultSize(.showInfo), size(h: 560, w: 460))
-    }
-
-    @Test("the overview settings panel has its own ID and the size 360 by 420")
-    func overviewSettings() {
-        expectEqual(panel("overview-settings:12"), .overviewSettings(12))
-        expectEqual(defaultSize(.overviewSettings), size(h: 420, w: 360))
-        let s = run([open("overview-settings:2")])
-        expectEqual(s.frames.first?.rect, Geometry.centreRect(size(h: 420, w: 360), bounds: bounds))
     }
 
     @Test

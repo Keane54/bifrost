@@ -6,9 +6,6 @@
 // The sizes are in layout units, so they scale with the Interface scale setting. While the chat of
 // the active panel listens, the mic and the level bar (DictationMeter) come first.
 //
-// A title can have a suffix after it, in the dim text colour: the name of the tab set of an
-// Overview in brackets (OverviewTitle). The suffix is in the tab and in the title of the frame.
-//
 // A press on the title bar starts a move of the frame. A press on a tab of a stack can tear the tab
 // out. A click on a tab activates it. The title bar gets the press and the drag of a tab: the tab
 // views take no pointer input. So the drag goes on when a tear-out changes the tabs.
@@ -31,13 +28,12 @@ final class TitleBarView: NSView {
     // The height of the line under the active tab.
     static let underline = 2.0
 
-    // The panels, the titles, the suffixes, the badges and the actions of the active panel and
-    // the lock that the title bar shows.
+    // The panels, the titles, the badges and the actions of the active panel and the lock that the
+    // title bar shows.
     private struct Content: Equatable {
         var panels: [PanelID]
         var active: PanelID
         var titles: [String]
-        var suffixes: [String?]
         var badges: [String]
         var actions: [ActionLabel]
         var locked: Bool
@@ -156,18 +152,16 @@ final class TitleBarView: NSView {
     }
 
     // Show the panels of the frame. A stack shows one tab for each panel. A frame with one panel
-    // shows its title. A panel with a suffix shows the suffix after its title, and the badges and
-    // the actions of the active panel show after the title or the tabs. The same panels, titles,
-    // suffixes, badges, actions and lock change nothing.
+    // shows its title. The badges and the actions of the active panel show after the title or the
+    // tabs. The same panels, titles, badges, actions and lock change nothing.
     func update(
         panels: [PanelID], active: PanelID, titles: [PanelID: String],
-        suffixes: [PanelID: String] = [:], badges: [PanelID: [String]] = [:],
+        badges: [PanelID: [String]] = [:],
         actions: [PanelID: [ActionLabel]] = [:], locked: Bool
     ) {
         let content = Content(
             panels: panels, active: active, titles: panels.map { titles[$0] ?? $0.text },
-            suffixes: panels.map { suffixes[$0] }, badges: badges[active] ?? [],
-            actions: actions[active] ?? [], locked: locked)
+            badges: badges[active] ?? [], actions: actions[active] ?? [], locked: locked)
         let badgesChanged = content.badges != shown?.badges
         guard content != shown else { return }
         shown = content
@@ -178,9 +172,7 @@ final class TitleBarView: NSView {
                 let panel = panels[index]
                 let tab = old.first { $0.panel == panel } ?? TabView(panel: panel, bar: self)
                 tab.apply(style)
-                tab.show(
-                    title: content.titles[index], suffix: content.suffixes[index],
-                    active: panel == active)
+                tab.show(title: content.titles[index], active: panel == active)
                 return tab
             }
             tabStrip.show(tabs)
@@ -193,7 +185,7 @@ final class TitleBarView: NSView {
             tabStrip.show([])
             tabStrip.isHidden = true
             title.isHidden = false
-            title.show(title: titles[active] ?? active.text, suffix: suffixes[active])
+            title.show(titles[active] ?? active.text)
         }
         if badgesChanged { showBadges(content.badges) }
         showActions(content.actions)
@@ -422,18 +414,15 @@ final class TitleBarView: NSView {
     override func isAccessibilityElement() -> Bool { false }
 }
 
-// The title of a frame with one panel: one line of text, in the middle of the height, with the
-// text inset at each side. The text truncates at its end. The title has the text colour, and its
-// suffix the dim text colour. Its natural width is its text and the insets, so badges can sit
-// right after it, but it takes all the room it's given and gives way first when there isn't
-// enough. It clips the text to the bar's height, as a module names its own panels, and combining
-// marks in a title could otherwise hang down into the panel.
+// The title of a frame with one panel: one line of text, in the middle of the height, with the text
+// inset at each side. The text truncates at its end. Its natural width is its text and the insets,
+// so badges can sit right after it, but it takes all the room it's given and gives way first when
+// there isn't enough. It clips the text to the bar's height, as a module names its own panels, and
+// combining marks in a title could otherwise hang down into the panel.
 final class TitleTextView: NSView {
     let label = NSTextField(labelWithString: "")
     private var textInset: CGFloat = 8
     private var lineHeight: CGFloat = 16
-    private var title = ""
-    private var suffix: String?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -457,39 +446,25 @@ final class TitleTextView: NSView {
     override func isAccessibilityElement() -> Bool { false }
 
     func apply(font: NSFont, textInset: CGFloat, lineHeight: CGFloat) {
-        if label.font != font {
-            label.font = font
-            showText()
-        }
+        label.font = font
         self.textInset = textInset
         self.lineHeight = lineHeight
         invalidateIntrinsicContentSize()
         needsLayout = true
     }
 
-    func show(title: String, suffix: String?) {
-        guard title != self.title || suffix != self.suffix else { return }
-        self.title = title
-        self.suffix = suffix
-        showText()
+    func show(_ title: String) {
+        guard title != label.stringValue else { return }
+        label.stringValue = title
         invalidateIntrinsicContentSize()
     }
 
     // The width of the text and its insets.
     override var intrinsicContentSize: NSSize {
         let font = label.font ?? Fonts.ui(12, weight: .regular)
-        let text = (TitleText.joined(title, suffix) as NSString).size(withAttributes: [.font: font])
+        let text = (label.stringValue as NSString).size(withAttributes: [.font: font])
         return NSSize(
             width: text.width.rounded(.up) + textInset * 2, height: NSView.noIntrinsicMetric)
-    }
-
-    private func showText() {
-        guard let suffix, let font = label.font else {
-            label.stringValue = title
-            return
-        }
-        label.attributedStringValue = TitleText.attributed(
-            title, colour: ThemeTokens.text, suffix: suffix, font: font)
     }
 
     // The text starts at the inset. A text field draws its text inside its alignment rect.
@@ -597,8 +572,6 @@ final class TabView: NSView {
 
     let panel: PanelID
     private(set) var title = ""
-    // The dim text after the title, or nil.
-    private(set) var suffix: String?
     private(set) var isActive = false
     private weak var bar: TitleBarView?
     private let label = NSTextField(labelWithString: "")
@@ -641,11 +614,10 @@ final class TabView: NSView {
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    func show(title: String, suffix: String? = nil, active: Bool) {
-        if title != self.title || suffix != self.suffix {
+    func show(title: String, active: Bool) {
+        if title != self.title {
             self.title = title
-            self.suffix = suffix
-            applyTextColour()
+            label.stringValue = title
             invalidateIntrinsicContentSize()
         }
         if active != isActive {
@@ -658,20 +630,14 @@ final class TabView: NSView {
     func apply(_ style: Style) {
         guard style != self.style else { return }
         self.style = style
-        if label.font != style.font {
-            label.font = style.font
-            applyTextColour()
-        }
+        label.font = style.font
         invalidateIntrinsicContentSize()
         needsLayout = true
     }
 
-    // The whole text of the tab: the title, then the suffix after a space.
-    private var text: String { TitleText.joined(title, suffix) }
-
     // The width of the text and its insets, and the height of the title bar.
     override var intrinsicContentSize: NSSize {
-        let text = (text as NSString).size(withAttributes: [.font: style.font]).width
+        let text = (title as NSString).size(withAttributes: [.font: style.font]).width
         return NSSize(width: text.rounded(.up) + style.textInset * 2, height: style.height)
     }
 
@@ -690,17 +656,11 @@ final class TabView: NSView {
             height: style.underline)
     }
 
-    // The title has the colour of the state of the tab, and the suffix the dim text colour.
+    // The title has the colour of the state of the tab.
     private func applyTextColour() {
         let colour =
             isActive ? ThemeTokens.textStrong : hovered ? ThemeTokens.text : ThemeTokens.textDim
         label.textColor = colour.nsColor
-        guard let suffix, let font = label.font else {
-            label.stringValue = title
-            return
-        }
-        label.attributedStringValue = TitleText.attributed(
-            title, colour: colour, suffix: suffix, font: font)
     }
 
     // The fills of the state: the cyan tint during a press, and the line under the active tab.
@@ -746,7 +706,7 @@ final class TabView: NSView {
 
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .radioButton }
-    override func accessibilityLabel() -> String? { text }
+    override func accessibilityLabel() -> String? { title }
     override func accessibilityValue() -> Any? { isActive ? 1 : 0 }
     override func isAccessibilitySelected() -> Bool { isActive }
     override func accessibilityChildren() -> [Any]? { [] }
@@ -772,35 +732,6 @@ private final class TabTextClip: NSView {
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func isAccessibilityElement() -> Bool { false }
-}
-
-// The text of a title with its suffix: the title in its colour, a space, then the suffix in the
-// dim text colour. The text truncates at its end, as a plain title does.
-@MainActor
-enum TitleText {
-    static func joined(_ title: String, _ suffix: String?) -> String {
-        suffix.map { "\(title) \($0)" } ?? title
-    }
-
-    static func attributed(
-        _ title: String, colour: TokenColour, suffix: String, font: NSFont
-    ) -> NSAttributedString {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineBreakMode = .byTruncatingTail
-        let text = NSMutableAttributedString(
-            string: title,
-            attributes: [
-                .font: font, .foregroundColor: colour.nsColor, .paragraphStyle: paragraph,
-            ])
-        text.append(
-            NSAttributedString(
-                string: " \(suffix)",
-                attributes: [
-                    .font: font, .foregroundColor: ThemeTokens.textDim.nsColor,
-                    .paragraphStyle: paragraph,
-                ]))
-        return text
-    }
 }
 
 // A badge after the title of the active panel, for example "Dev" on a module that's in

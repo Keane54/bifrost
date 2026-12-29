@@ -27,11 +27,12 @@ package struct AlertMonitorCore: Sendable {
     // The sessions that need the user, for the notifications that may stay. Call it before the
     // update of the same rows.
     //
-    // A session with a box needs the user. So does one whose finished turn gave a notification,
-    // until somebody looks at it or sends it a prompt: a background agent that reports back wakes
-    // the session, and the box goes, but the end of that turn is quiet, so nothing would come in
-    // place of the notification. A prompt or an error of its own, a park and the end of the session
-    // end that too. A row that isn't live doesn't know its prompts, and that's no answer.
+    // A session with a box needs the user, unless they dismissed what it asks. So does one whose
+    // finished turn gave a notification, until somebody looks at it or sends it a prompt: a
+    // background agent that reports back wakes the session, and the box goes, but the end of that
+    // turn is quiet, so nothing would come in place of the notification. A prompt or an error of
+    // its own, a park and the end of the session end that too. A row that isn't live doesn't know
+    // its prompts, and that's no answer.
     //
     // Bifrost doesn't save the boxes, so after a start a session that waits quietly can still have
     // its answer to come: it's unsure until it had a box, worked or parked in this run.
@@ -43,12 +44,12 @@ package struct AlertMonitorCore: Sendable {
         var still: [String: Int] = [:]
         for row in rows {
             let id = row.sessionId
-            if let prompt = unanswered[id], row.personPrompt ?? prompt == prompt, !row.isSeen,
-                row.state != .parked, !AlertRules.hasOwnCause(row.alert)
+            if let prompt = unanswered[id], row.personPrompt ?? prompt == prompt,
+                row.readSince == nil, row.state != .parked, !AlertRules.hasOwnCause(row.alert)
             {
                 still[id] = prompt
             }
-            if row.alert != .none || still[id] != nil { sessions.insert(id) }
+            if row.alert != .none && !row.isDismissed || still[id] != nil { sessions.insert(id) }
             if row.alert != .none || row.state == .working || row.state == .parked
                 || row.status == .busy
             {

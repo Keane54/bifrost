@@ -25,13 +25,12 @@ package struct SettingsTarget: Hashable, Sendable {
 
 // What isn't a setting and is looked for here all the same. Each has a panel of its own.
 package enum ElsewhereInBifrost: Sendable, CaseIterable {
-    case eventLog, performance, overviewSettings, usage
+    case eventLog, performance, usage
 
     package var panel: PanelID {
         switch self {
         case .eventLog: .eventLog
         case .performance: .performance
-        case .overviewSettings: .overviewSettings(1)
         case .usage: .usageHud
         }
     }
@@ -40,7 +39,6 @@ package enum ElsewhereInBifrost: Sendable, CaseIterable {
         switch self {
         case .eventLog: "Event log"
         case .performance: "Performance"
-        case .overviewSettings: "Overview settings"
         case .usage: "Usage HUD"
         }
     }
@@ -49,7 +47,6 @@ package enum ElsewhereInBifrost: Sendable, CaseIterable {
         switch self {
         case .eventLog: "What went wrong, and when."
         case .performance: "Memory, processor and disk."
-        case .overviewSettings: "Also in the menu of each Overview's panel."
         case .usage: "What your plan has left."
         }
     }
@@ -59,7 +56,6 @@ package enum ElsewhereInBifrost: Sendable, CaseIterable {
         case .eventLog:
             "error errors history log logs failed failures problem debug diagnostics why happened"
         case .performance: "slow memory cpu ram health fan battery storage processes"
-        case .overviewSettings: "columns overview table filter sort tabs"
         case .usage: "usage limit credits spend quota"
         }
     }
@@ -362,7 +358,7 @@ package enum SettingsEntries {
         case .openInTerminal: "shell"
         case .nextAlert: "attention question approval needs you"
         case .showAgents: "details subagents recent"
-        case .dismiss: "clear recent activity"
+        case .dismiss: "clear read"
         case .openProject: "editor code folder"
         case .setPriority: "order important"
         case .selectRow: "jump"

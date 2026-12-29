@@ -11,9 +11,6 @@
 //   the session list, the state of the session actions, the release notes dialog, the Daily update
 //   and the level of the Performance monitor with its number of reasons.
 // - {"op":"open","panel":"<panel ID>"}: open the panel, or bring its frame to the front.
-// - {"op":"overview","panel":"<panel ID>","sort":"<column>"}: sort the active tab of the Overview
-//   by the column, as a click on its header does. The panel is the ID of an Overview, and the
-//   column is the ID of a column in the saved config (OverviewColumn).
 // - {"op":"type","text":"<text>"}: type the text (printable ASCII) with the keys of a US keyboard,
 //   through the key filter of the window.
 // - {"op":"key","key":"enter" | "shift-enter" | "escape" | "interrupt"}: one key through the key
@@ -96,7 +93,6 @@ import Heimdall
 
 public enum TestPortRequest: Sendable, Equatable {
     case state, open(PanelID), type(String), key(TestKey), hold(ms: Int), bench(TestBench), quit
-    case overview(PanelID, sort: OverviewColumn)
     case setting([String: JSONValue])
     // An action of Live details, or of the skills.
     case live(LiveAction), skills(LiveAction)
@@ -165,7 +161,7 @@ public enum TestReviewsAction: String, Sendable, Equatable {
 
 // The fields of the requests. A field that no form has is no request.
 private enum Field: String, CodingKey {
-    case op, panel, text, key, ms, plan, chats, name, sort, patch, action, session
+    case op, panel, text, key, ms, plan, chats, name, patch, action, session
     case blur, background, list, minimised, streaming, metal, scrollback
     case id, confirm, folder, area, pr
     case section, w, h, x, y, names, tab
@@ -209,7 +205,7 @@ public struct TestAction: Sendable, Equatable {
 extension TestPortRequest: Decodable {
     // The forms, by the value of "op".
     private enum Op: String, Decodable {
-        case state, open, overview, type, key, hold, bench, quit, setting, live, skills, resume
+        case state, open, type, key, hold, bench, quit, setting, live, skills, resume
         case action, send, releaseNotes, daily, reviews, frame, heimdall, slack
         case settingsSection = "settings-section", windowSize = "window-size"
         case moduleInstall = "module-install", reviewWindow = "review-window"
@@ -219,7 +215,6 @@ extension TestPortRequest: Decodable {
             switch self {
             case .state, .quit, .releaseNotes: ([.op], [])
             case .open: ([.op, .panel], [])
-            case .overview: ([.op, .panel, .sort], [])
             case .setting: ([.op, .patch], [])
             case .live, .skills: ([.op, .action], [])
             case .resume: ([.op, .session], [])
@@ -273,12 +268,6 @@ extension TestPortRequest: Decodable {
                 throw Self.bad(fields, "a panel ID")
             }
             self = .open(panel)
-        case .overview:
-            guard let panel = PanelID(try fields.decode(String.self, forKey: .panel)),
-                panel.kind == .overview,
-                let column = OverviewColumn(rawValue: try fields.decode(String.self, forKey: .sort))
-            else { throw Self.bad(fields, "the panel ID of an Overview and a column") }
-            self = .overview(panel, sort: column)
         case .type:
             let text = try fields.decode(String.self, forKey: .text)
             guard TestPortMessage.isPrintableASCII(text) else {

@@ -76,6 +76,24 @@ struct RowMenuModelTests {
             ])
     }
 
+    // Dismiss is only for what waits, and a response is read. Nothing else has either.
+    @Test func whatCanBeDismissedOrReadComesFirst() {
+        func first(
+            _ state: SessionActivity.State, _ change: (inout SessionRow) -> Void
+        ) -> ActionID? {
+            var row = owned
+            row.activity.state = state
+            change(&row)
+            return actions(RowMenuModel.entries(row, context())).first ?? nil
+        }
+        expectEqual(first(.question) { $0.state = .needsYou }, .dismiss)
+        expectEqual(first(.error) { $0.state = .error }, .dismiss)
+        expectEqual(first(.approval) { $0.isDismissed = true }, .restore)
+        expectEqual(first(.finished) { $0.state = .needsYou }, .markRead)
+        expectEqual(first(.finished) { $0.activity.lastResponse = "Done it." }, .markUnread)
+        expectEqual(first(.working) { $0.state = .working }, .sendMessage)
+    }
+
     @Test func openShowsOnlyWhileTheChatWindowIsClosed() {
         let closed = RowMenuModel.entries(owned, context(chatOpen: false))
         expectEqual(actions(closed).first, .open)

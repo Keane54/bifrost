@@ -486,8 +486,14 @@ public struct SessionRow: Sendable, Equatable {
     package var state: SessionState
     // The alert box. A row with a box flashes.
     package var alert: SessionAlert
-    // True once somebody looked at the finished turn, until the session gets a box or a prompt.
-    package var isSeen = false
+    // The time of the new response that somebody opened or marked as read, until the session gets a
+    // box or a prompt.
+    package var readSince: Int?
+    // Somebody marked the response as unread, so its box gives no alert.
+    package var isMarkedUnread = false
+    // Somebody dismissed its question, its approval or its error. It still waits, so nothing may
+    // type into it.
+    package var isDismissed = false
     package var lastMessage: String?
     package var lastActivity: Int
     // The sample time of the last sample of the session list that showed a turn running, or nil

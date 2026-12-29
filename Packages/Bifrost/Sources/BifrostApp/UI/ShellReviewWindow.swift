@@ -346,9 +346,12 @@ extension Shell {
 extension PullsWaiting {
     // Those that others asked you to review, and your own whose checks failed.
     init(_ queue: PRQueue) {
+        func ids(where fits: (PRQueueRow) -> Bool) -> Set<String> {
+            Set(queue.rows.filter(fits).map(\.id.text))
+        }
         self.init(
-            toReview: queue.rows.count { $0.group == .forReview },
-            failedChecks: queue.rows.count { row in
+            toReview: ids { $0.group == .forReview },
+            failedChecks: ids { row in
                 row.group == .needsAttention
                     && ([row.reason] + row.others).contains { $0.about == .checks && $0.isBad }
             })

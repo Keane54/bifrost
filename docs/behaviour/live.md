@@ -609,7 +609,7 @@ line, the button labels and the Claude Code line.
 
 When something about Live details or Claude Code needs your attention, the gear at the bottom of the
 side bar gets a small white square at its top right, and Sessions in Settings has a mark beside its
-name. The gear's tooltip then says "Settings - requires attention", and a screen reader hears the
+name. The gear's tooltip then says "Settings - needs attention", and a screen reader hears the
 same text as the button's hint. The dot shows when any of these is true (`LiveRules.hasWarning`):
 
 - the state line shows a problem (the five problem rows above);

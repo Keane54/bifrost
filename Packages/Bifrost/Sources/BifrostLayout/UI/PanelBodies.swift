@@ -12,9 +12,6 @@ public protocol PanelBodies: AnyObject {
     func body(for panel: PanelID) -> NSView
     // The title of the panel for its tab, its frame and its side bar button.
     func title(for panel: PanelID) -> String
-    // The dim text after the title in the tab and the frame, for example the name of the tab set
-    // of an Overview, or nil. The default is nil.
-    func titleSuffix(for panel: PanelID) -> String?
     // The small badges after the title of the active panel, for example "Dev" on a module that's
     // in development. The default is none.
     func titleBadges(for panel: PanelID) -> [String]
@@ -33,7 +30,6 @@ public protocol PanelBodies: AnyObject {
 }
 
 extension PanelBodies {
-    public func titleSuffix(for panel: PanelID) -> String? { nil }
     public func titleBadges(for panel: PanelID) -> [String] { [] }
     public func titleActions(for panel: PanelID) -> [TitleAction] { [] }
     public func icon(for panel: PanelID) -> String? { nil }
@@ -77,8 +73,6 @@ public protocol PanelBodiesPart: AnyObject {
     // The title of a panel that the part makes, when the part knows it better than PanelTitle
     // does, for example a module panel's title from its manifest. The default is nil.
     func title(for panel: PanelID) -> String?
-    // The dim text after the title of a panel that the part makes, or nil. The default is nil.
-    func titleSuffix(for panel: PanelID) -> String?
     // The badges after the title of a panel that the part makes. The default is none.
     func titleBadges(for panel: PanelID) -> [String]
     // The title bar action of a panel that the part makes, or nil. The default is nil.
@@ -97,7 +91,6 @@ public protocol PanelBodiesPart: AnyObject {
 
 extension PanelBodiesPart {
     public func title(for panel: PanelID) -> String? { nil }
-    public func titleSuffix(for panel: PanelID) -> String? { nil }
     public func titleBadges(for panel: PanelID) -> [String] { [] }
     public func titleAction(for panel: PanelID) -> TitleAction? { nil }
     public func titleActions(for panel: PanelID) -> [TitleAction] {

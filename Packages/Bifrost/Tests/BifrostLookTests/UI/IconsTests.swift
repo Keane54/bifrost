@@ -39,7 +39,6 @@ struct IconsTests {
     init() { UITestApp.prepare() }
 
     @Test func eachIconLoadsAsATemplateImage() {
-        expectEqual(IconName.allCases.count, 44)
         for name in IconName.allCases {
             let image = Icons.image(name)
             #expect(image.isTemplate, "\(name)")
@@ -102,7 +101,8 @@ struct IconsTests {
     // the side bar, the copy and close buttons of Show Info, the check mark and the submenu arrow
     // of the Bifrost menu, the New session and the Resume all buttons of the side bar, then the
     // action buttons of the Selected Item panel, the notice of extra usage, then the page button of
-    // Service status, the Refresh button of the Reviews panel and the loader of an approval.
+    // Service status, the Refresh button of the Reviews panel, the loader of an approval and the
+    // Send button of Selected Item.
     @Test func theNamesAreTheLucideFileNames() {
         expectEqual(
             IconName.allCases.map(\.rawValue),
@@ -110,12 +110,12 @@ struct IconsTests {
                 "activity", "crosshair", "eye", "file-pen", "gauge", "git-pull-request",
                 "heart-pulse", "info", "list", "message-square", "message-square-text", "puzzle",
                 "scroll-text", "settings", "shield",
-                "shield-check", "sliders-horizontal", "ellipsis-vertical", "layout-grid",
+                "shield-check", "ellipsis-vertical", "layout-grid",
                 "lock-glyph", "mic", "hexagon", "square-terminal", "plus", "grip-vertical",
                 "chevron-down", "list-plus", "copy", "x", "check", "chevron-right",
                 "square-plus", "rotate-ccw", "shrink", "arrow-right-left", "hand", "app-window",
                 "slash", "power", "eye-off", "circle-alert", "external-link", "refresh-cw",
-                "loader",
+                "loader", "corner-down-left",
             ])
     }
 }

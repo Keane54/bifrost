@@ -16,11 +16,14 @@ package struct Prose: View {
     // For what's on GitHub, where nobody sees the comments of HTML either. In your own words and in
     // the agent's they show, as you'd send them without knowing.
     var hidesHints = false
+    // In a panel of the canvas, which can be narrow and has the Interface scale. There a table or a
+    // block of code that's too wide scrolls sideways by itself, and the words round it stay.
+    var panel: CanvasMetrics?
     @State private var isAll = false
 
     package init(
         _ text: String, isQuiet: Bool = false, lines: Int? = nil, label: String? = nil,
-        most: Double? = nil, hidesHints: Bool = false
+        most: Double? = nil, hidesHints: Bool = false, panel: CanvasMetrics? = nil
     ) {
         self.text = text
         self.isQuiet = isQuiet
@@ -28,6 +31,7 @@ package struct Prose: View {
         self.label = label
         self.most = most
         self.hidesHints = hidesHints
+        self.panel = panel
     }
 
     package var body: some View {
@@ -40,7 +44,7 @@ package struct Prose: View {
                     blocks: ProseMarkdown.unfolded(blocks), isQuiet: isQuiet, label: label,
                     most: most)
             } else {
-                ProseParts(blocks: blocks, isQuiet: isQuiet, label: label)
+                ProseParts(blocks: blocks, isQuiet: isQuiet, label: label, panel: panel)
             }
             if start != nil, lines == nil {
                 Button("Show all") {
@@ -100,11 +104,13 @@ private enum ProseMemory {
 }
 
 // The blocks with their folds between them. Each fold opens by itself and is a view of its own, so
-// the text before one and the text after it are each selected on their own.
+// the text before one and the text after it are each selected on their own. In a panel that goes
+// for a table and a block of code too.
 private struct ProseParts: View {
     let blocks: [ProseBlock]
     let isQuiet: Bool
     var label: String?
+    var panel: CanvasMetrics?
 
     private enum Part {
         case text([ProseBlock])
@@ -117,8 +123,9 @@ private struct ProseParts: View {
             ForEach(parts.indices, id: \.self) { at in
                 switch parts[at] {
                 case .text(let blocks):
-                    ProseText(blocks: blocks, isQuiet: isQuiet, label: label, most: nil)
-                case .fold(let fold): ProseFold(fold: fold, isQuiet: isQuiet)
+                    ProseText(
+                        blocks: blocks, isQuiet: isQuiet, label: label, most: nil, panel: panel)
+                case .fold(let fold): ProseFold(fold: fold, isQuiet: isQuiet, panel: panel)
                 }
             }
         }
@@ -127,13 +134,14 @@ private struct ProseParts: View {
     private var parts: [Part] {
         var (all, text) = ([Part](), [ProseBlock]())
         for block in blocks {
-            guard block.kind == .fold else {
+            let isFold = block.kind == .fold
+            guard isFold || panel != nil && block.canBeWide else {
                 text.append(block)
                 continue
             }
             if !text.isEmpty { all.append(.text(text)) }
             text = []
-            all.append(.fold(block))
+            all.append(isFold ? .fold(block) : .text([block]))
         }
         if !text.isEmpty || all.isEmpty { all.append(.text(text)) }
         return all
@@ -144,6 +152,7 @@ private struct ProseParts: View {
 struct ProseFold: View {
     let fold: ProseBlock
     let isQuiet: Bool
+    var panel: CanvasMetrics?
     @State var isOpen = false
 
     var body: some View {
@@ -155,16 +164,18 @@ struct ProseFold: View {
                 line
                 if isOpen {
                     HairLine()
-                    ProseParts(blocks: inside, isQuiet: isQuiet)
+                    ProseParts(blocks: inside, isQuiet: isQuiet, panel: panel)
                         .padding(EdgeInsets(top: 8, leading: 12, bottom: 9, trailing: 12))
                 }
             }
             .overlay { Rectangle().strokeBorder(Look.hairline.color, lineWidth: 1) }
         }
-        .font(Font(WritingLook.proseFont))
-        .padding(.leading, ProseLetters.indent(fold))
+        .font(Font(Fonts.look(.prose, metrics: metrics)))
+        .padding(.leading, metrics.points(ProseLetters.indent(fold)))
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+
+    private var metrics: CanvasMetrics { panel ?? ProseLetters.page }
 
     // What's further in is moved in from here and not from the edge of the page.
     private var inside: [ProseBlock] { fold.inside.map { Self.from(fold, $0) } }
@@ -209,7 +220,7 @@ struct ProseFold: View {
         fold.pieces.reduce(into: AttributedString()) { all, piece in
             var own = AttributedString(piece.text)
             if piece.styles.contains(.code) {
-                own.font = WritingLook.code
+                own.font = Font(Fonts.look(.code, metrics: metrics))
                 own.backgroundColor = Look.raised.color
             }
             var intent: InlinePresentationIntent = []
@@ -232,13 +243,14 @@ private struct ProseText: NSViewRepresentable {
     let isQuiet: Bool
     let label: String?
     let most: Double?
+    var panel: CanvasMetrics?
     @Environment(\.openURL) private var openURL
 
     func makeNSView(context: Context) -> ProseArea { ProseArea(label: label, most: most) }
 
     func updateNSView(_ view: ProseArea, context: Context) {
         view.open = { openURL($0) }
-        view.show(blocks, isQuiet: isQuiet)
+        view.show(blocks, isQuiet: isQuiet, panel: panel)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: ProseArea, context: Context)
@@ -275,6 +287,9 @@ package struct ExactText: NSViewRepresentable {
 
 @MainActor
 struct ProseLetters {
+    // The size everywhere but in a panel.
+    static let page = CanvasMetrics(interfaceScale: 100)
+
     private enum Size {
         static let step = 20.0
         static let quote = 12.0
@@ -294,6 +309,8 @@ struct ProseLetters {
         var cells: [[NSTextTableBlock]]
         var least: [Double]
         var best: [Double]
+        // What a cell has round its text.
+        let around: Double
         // Under this it scrolls sideways.
         var needs: Double { least.reduce(1, +) }
 
@@ -306,7 +323,7 @@ struct ProseLetters {
             for (at, column) in cells.enumerated() {
                 let own = least[at] + (best[at] - least[at]) * share
                 for cell in column {
-                    cell.setContentWidth(own - 2 * Size.cell.width - 1, type: .absoluteValueType)
+                    cell.setContentWidth(own - around, type: .absoluteValueType)
                 }
             }
         }
@@ -314,13 +331,21 @@ struct ProseLetters {
 
     let text = NSMutableAttributedString()
     private(set) var tables: [Table] = []
+    // The longest line of code, in a panel.
+    private(set) var widestCode = 0.0
     private let isQuiet: Bool
+    private let panel: CanvasMetrics?
+    private var metrics: CanvasMetrics { panel ?? Self.page }
     // What the paragraphs are in when a table is wider than what you see, so that they aren't.
     private var page: NSTextBlock?
     private var lines: [Int: NSTextBlock] = [:]
 
-    init(_ blocks: [ProseBlock], isQuiet: Bool = false, limit: Double? = nil) {
+    init(
+        _ blocks: [ProseBlock], isQuiet: Bool = false, limit: Double? = nil,
+        panel: CanvasMetrics? = nil
+    ) {
         self.isQuiet = isQuiet
+        self.panel = panel
         page = limit.map {
             let page = NSTextBlock()
             page.setContentWidth($0, type: .absoluteValueType)
@@ -344,7 +369,7 @@ struct ProseLetters {
 
     private mutating func add(_ block: ProseBlock, next: ProseBlock?) {
         let around = (page.map { [$0] } ?? []) + quotes(block)
-        let indent = Double(min(block.depth, ProseMarkdown.maxDepth)) * Size.step
+        let indent = points(Double(min(block.depth, ProseMarkdown.maxDepth)) * Size.step)
         let style = NSMutableParagraphStyle()
         style.lineSpacing = WritingLook.leading
         style.baseWritingDirection = Self.direction(block.text)
@@ -357,17 +382,16 @@ struct ProseLetters {
         case .text, .raw, .fold:
             var pieces = block.pieces
             if let marker = block.marker {
-                style.firstLineHeadIndent = max(0, indent - Size.step)
+                style.firstLineHeadIndent = max(0, indent - points(Size.step))
                 style.tabStops = [NSTextTab(textAlignment: .natural, location: indent)]
                 pieces.insert(ProseBlock.Piece(text: "\(marker)\t"), at: 0)
             }
-            paragraphs(pieces, style, after: after, font: WritingLook.proseFont, colour(block))
+            paragraphs(pieces, style, after: after, font: font(.prose), colour(block))
         case .heading(let level):
             if text.length > 0 { style.paragraphSpacingBefore = 6 }
-            let font =
-                level < 3 ? Fonts.look(.heading) : Fonts.look(.prose, weight: .semibold)
             paragraphs(
-                mark(block), style, after: min(after, 5), font: font,
+                mark(block), style, after: min(after, 5),
+                font: level < 3 ? font(.heading) : font(.prose, .semibold),
                 isQuiet ? Look.second.nsColor : Look.strong.nsColor)
         case .code(let language):
             let box = NSTextBlock()
@@ -382,14 +406,18 @@ struct ProseLetters {
                 .compactMap { $0 }.joined(separator: " ")
             if !name.isEmpty {
                 paragraphs(
-                    [ProseBlock.Piece(text: name)], style, after: 2, font: Fonts.look(.second),
+                    [ProseBlock.Piece(text: name)], style, after: 2, font: font(.second),
                     Look.second.nsColor)
             }
             var code = block.text
             if code.last?.isNewline == true { code.removeLast() }
             paragraphs(
-                [ProseBlock.Piece(text: code)], style, after: 0, font: WritingLook.codeFont,
+                [ProseBlock.Piece(text: code)], style, after: 0, font: font(.code),
                 colour(block))
+            if panel != nil {
+                let line = NSAttributedString(string: code, attributes: [.font: font(.code)])
+                widestCode = line.size().width.rounded(.up) + indent + 2 * Size.codePadding
+            }
         case .rule:
             let line = NSTextBlock()
             line.setWidth(1, type: .absoluteValueType, for: .border, edge: .maxY)
@@ -454,7 +482,8 @@ struct ProseLetters {
             quote.setContentWidth(100, type: .percentageValueType)
             quote.setWidth(2, type: .absoluteValueType, for: .border, edge: .minX)
             quote.setBorderColor(Look.controlEdge.nsColor)
-            quote.setWidth(Size.quote - 2, type: .absoluteValueType, for: .padding, edge: .minX)
+            quote.setWidth(
+                points(Size.quote) - 2, type: .absoluteValueType, for: .padding, edge: .minX)
             lines[id] = quote
             return quote
         }
@@ -473,7 +502,8 @@ struct ProseLetters {
         var made = Table(
             table: table, cells: Array(repeating: [], count: sides.count),
             least: Array(repeating: Size.column.lowerBound, count: sides.count),
-            best: Array(repeating: Size.column.lowerBound, count: sides.count))
+            best: Array(repeating: Size.column.lowerBound, count: sides.count),
+            around: 2 * Size.cell.width + 1)
         for (row, cells) in block.rows.enumerated() {
             for (column, pieces) in cells.enumerated() {
                 let cell = NSTextTableBlock(
@@ -504,9 +534,7 @@ struct ProseLetters {
                 // A cell with nothing in it would be gone at the end of the text.
                 paragraphs(
                     pieces.isEmpty ? [ProseBlock.Piece(text: " ")] : pieces, style, after: 0,
-                    font: isHeading
-                        ? Fonts.look(.prose, weight: .semibold) : WritingLook.proseFont,
-                    colour(block))
+                    font: isHeading ? font(.prose, .semibold) : font(.prose), colour(block))
                 made.cells[column].append(cell)
                 measure(pieces, column, &made)
             }
@@ -516,17 +544,23 @@ struct ProseLetters {
 
     private func measure(_ pieces: [ProseBlock.Piece], _ column: Int, _ table: inout Table) {
         let text = pieces.map(\.text).joined()
-        let around = 2 * Size.cell.width + 1
         let line = text.split(whereSeparator: \.isNewline).map(\.count).max() ?? 0
         let word = text.split { $0.isWhitespace || $0 == "/" || $0 == "-" }.map(\.count).max() ?? 0
-        let best = Double(line) * Size.letter + around
-        table.best[column] = max(table.best[column], min(best, Size.column.upperBound))
+        let best = points(Double(line) * Size.letter) + table.around
+        table.best[column] = max(table.best[column], min(best, points(Size.column.upperBound)))
         table.least[column] = max(
-            table.least[column], min(Double(word) * Size.wideLetter, Size.word) + around)
+            table.least[column],
+            points(min(Double(word) * Size.wideLetter, Size.word)) + table.around)
         table.best[column] = max(table.best[column], table.least[column])
     }
 
     // MARK: - Letters
+
+    private func points(_ units: Double) -> Double { metrics.points(units) }
+
+    private func font(_ role: Look.Role, _ weight: NSFont.Weight? = nil) -> NSFont {
+        Fonts.look(role, weight: weight, metrics: metrics)
+    }
 
     // A line that ends inside of the pieces is a paragraph of its own, so a copy has plain ends.
     private func paragraphs(
@@ -567,7 +601,7 @@ struct ProseLetters {
         var all: [NSAttributedString.Key: Any] = [.foregroundColor: colour]
         let isBold = piece.styles.contains(.bold)
         if piece.styles.contains(.code) {
-            font = Fonts.look(.code, weight: isBold ? .semibold : nil)
+            font = self.font(.code, isBold ? .semibold : nil)
             all[.backgroundColor] = Look.raised.nsColor
         } else if isBold {
             font = .systemFont(ofSize: font.pointSize, weight: .semibold)
@@ -622,7 +656,7 @@ final class MoreBelow: NSView {
 }
 
 // As high as its text is, up to a height you can give it. A longer one scrolls in itself, and one
-// with a table that's too wide scrolls sideways.
+// with a table that's too wide scrolls sideways, which in a panel goes for code too.
 package final class ProseArea: NSScrollView, NSTextViewDelegate {
     // The older text system, as only that one draws tables and tells how high a text is before
     // it's drawn.
@@ -631,7 +665,9 @@ package final class ProseArea: NSScrollView, NSTextViewDelegate {
     private let most: Double?
     private var blocks: [ProseBlock]?
     private var isQuiet = false
+    private var panel: CanvasMetrics?
     private var tables: [ProseLetters.Table] = []
+    private var widestCode = 0.0
     private var laid: (width: Double, height: Double)?
     // What it came to in each width. A stack asks for several of them each time something around
     // the text changes, and laying it out takes a few milliseconds.
@@ -673,12 +709,22 @@ package final class ProseArea: NSScrollView, NSTextViewDelegate {
     @available(*, unavailable)
     package required init?(coder: NSCoder) { nil }
 
-    func show(_ blocks: [ProseBlock], isQuiet: Bool = false) {
-        guard blocks != self.blocks || isQuiet != self.isQuiet else { return }
-        (self.blocks, self.isQuiet) = (blocks, isQuiet)
+    func show(_ blocks: [ProseBlock], isQuiet: Bool = false, panel: CanvasMetrics? = nil) {
+        guard blocks != self.blocks || isQuiet != self.isQuiet || panel != self.panel else {
+            return
+        }
+        (self.blocks, self.isQuiet, self.panel) = (blocks, isQuiet, panel)
+        // Half of a table's top line is above it, so one that's a text of its own needs the room.
+        var isTable = false
+        if panel != nil, case .table = blocks.first?.kind { isTable = true }
+        text.textContainerInset = NSSize(width: 0, height: isTable ? 1 : 0)
         isWide = false
         heights = [:]
-        set(ProseLetters(blocks, isQuiet: isQuiet))
+        set(letters(blocks))
+    }
+
+    private func letters(_ blocks: [ProseBlock], limit: Double? = nil) -> ProseLetters {
+        ProseLetters(blocks, isQuiet: isQuiet, limit: limit, panel: panel)
     }
 
     // A text that has to show letter for letter.
@@ -688,6 +734,7 @@ package final class ProseArea: NSScrollView, NSTextViewDelegate {
         lines.lineSpacing = WritingLook.leading
         blocks = nil
         tables = []
+        widestCode = 0
         isWide = false
         heights = [:]
         laid = nil
@@ -701,6 +748,7 @@ package final class ProseArea: NSScrollView, NSTextViewDelegate {
 
     private func set(_ letters: ProseLetters) {
         tables = letters.tables
+        widestCode = letters.widestCode
         laid = nil
         text.textStorage?.setAttributedString(letters.text)
     }
@@ -735,10 +783,11 @@ package final class ProseArea: NSScrollView, NSTextViewDelegate {
         guard width > 0, let container = text.textContainer, let layout = text.layoutManager else {
             return 0
         }
-        let needs = tables.map(\.needs).max() ?? 0
+        let needs = max(widestCode, tables.map(\.needs).max() ?? 0)
         let isWide = needs > width
-        if let blocks, isWide || self.isWide {
-            set(ProseLetters(blocks, isQuiet: isQuiet, limit: isWide ? width : nil))
+        // In a panel nothing else is in the same text.
+        if panel == nil, let blocks, isWide || self.isWide {
+            set(letters(blocks, limit: isWide ? width : nil))
         }
         self.isWide = isWide
         for table in tables { table.fit(width) }
@@ -750,7 +799,9 @@ package final class ProseArea: NSScrollView, NSTextViewDelegate {
                 actualCharacterRange: nil)
         }
         layout.ensureLayout(for: container)
-        let height = layout.usedRect(for: container).height.rounded(.up)
+        let height =
+            layout.usedRect(for: container).height.rounded(.up)
+            + 2 * text.textContainerInset.height
         text.setFrameSize(NSSize(width: whole, height: height))
         laid = (width, height)
         return height

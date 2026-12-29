@@ -1,17 +1,16 @@
 // The texts of the error line and the info icon of the Selected Item panel
 // (docs/behaviour/actions.md, "The Selected Item panel"): the error of the actions, the notice of
-// the actions and the line of the send box. An error shows them in words under the name line, and
-// with no error they're in the tooltip of the info icon.
+// the actions and why the last message didn't go. An error shows them in words under the header,
+// and a notice is in the tooltip of the info icon.
 package struct StatusTexts: Sendable, Equatable {
     package enum Kind: Sendable {
         case error, info
     }
 
-    // The texts in order: the error, the notice, then the line of the send box. An empty text is
-    // not a line.
+    // The texts in order: the error, the notice, then the failed send. An empty text is not a
+    // line.
     package var lines: [String]
-    // The error kind shows for an error of the actions and for a failed send. nil: no text, so no
-    // icon.
+    // The error kind shows for an error of the actions and for a failed send. nil: no text.
     package var kind: Kind?
 
     package init(lines: [String], kind: Kind?) {
@@ -19,15 +18,14 @@ package struct StatusTexts: Sendable, Equatable {
         self.kind = kind
     }
 
-    // The texts of the icon. sendFailed is true when the line of the send box is a failed send.
+    // sendFailure is why the last send of the session failed.
     package static func of(
-        error: String?, notice: String?, sendLine: String?, sendFailed: Bool
+        error: String?, notice: String?, sendFailure: String?
     ) -> StatusTexts {
-        let lines = [error, notice, sendLine].compactMap { $0 }.filter { !$0.isEmpty }
-        guard !lines.isEmpty else { return StatusTexts(lines: [], kind: nil) }
-        let failed = sendFailed && !(sendLine ?? "").isEmpty
-        let hasError = !(error ?? "").isEmpty || failed
-        return StatusTexts(lines: lines, kind: hasError ? .error : .info)
+        func isText(_ text: String?) -> Bool { text?.isEmpty == false }
+        let lines = [error, notice, sendFailure].filter(isText).compactMap(\.self)
+        let hasError = isText(error) || isText(sendFailure)
+        return StatusTexts(lines: lines, kind: lines.isEmpty ? nil : hasError ? .error : .info)
     }
 
     // The tooltip of the icon: each line on its own line.

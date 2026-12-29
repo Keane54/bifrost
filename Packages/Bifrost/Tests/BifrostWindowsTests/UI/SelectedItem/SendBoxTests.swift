@@ -1,12 +1,13 @@
-// The send box of the Selected Item panel (docs/behaviour/actions.md, "The send box"): the drafts,
-// the sends and the line of SendBoxModel, and the AppKit box: the keys, the focus and the session
-// that it shows. The box is in a window that is never ordered front. The sends type into the fake
-// attach of the harness.
+// The send box of Selected Item (docs/behaviour/actions.md, "The send box"): the drafts and the
+// sends of SendBoxModel, and the AppKit box: the keys, the focus and the session that it shows. The
+// box is in a window that is never ordered front. The sends type into the fake attach of the
+// harness.
 import AppKit
 import BifrostChatTestSupport
 import BifrostKeyboard
 import BifrostSessions
 import BifrostTestSupport
+import Foundation
 import Testing
 
 @testable import BifrostWindows
@@ -37,6 +38,13 @@ private final class BoxParts {
     }
 
     var field: SendTextView { box.field }
+
+    // What was typed into the chat that opened first, second and so on.
+    func typed(_ chat: Int) -> String {
+        h.spawner.fakes[chat].written.map { String(decoding: $0, as: UTF8.self) }.joined()
+    }
+
+    func failure(_ id: String) -> String? { h.runner.messages.sendFailure(id) }
 
     // Select the session, and wait until the box shows it.
     func select(_ id: String?) async {
@@ -91,32 +99,28 @@ struct SendBoxTests {
         expectEqual(p.model.draft(s2), "")
     }
 
-    // A failed send keeps the draft, and its text is the failed line of that session until the
-    // next change of the draft.
+    // A failed send keeps the draft, and its text is the failure of that session until the next
+    // change of the draft.
     @Test func aFailedSendKeepsTheDraft() async throws {
         let p = try await BoxParts()
         defer { p.close() }
         p.model.setDraft(s1, "/a\nb")
         await p.model.submit(s1)
         expectEqual(p.model.draft(s1), "/a\nb")
-        let failed = try #require(p.model.line(s1))
-        expectEqual(failed.text, "A slash command has one line.")
-        #expect(failed.failed)
+        expectEqual(p.failure(s1), "A slash command has one line.")
         // Only that session has the failure.
-        #expect(p.model.line(s2) == nil)
+        #expect(p.failure(s2) == nil)
         p.model.setDraft(s1, "/a")
-        let hint = try #require(p.model.line(s1))
-        expectEqual(hint.text, SendBoxModel.slashHint)
-        #expect(!hint.failed)
+        #expect(p.failure(s1) == nil)
         p.model.setDraft(s1, "/a\nb")
         await p.model.submit(s1)
-        expectEqual(p.model.line(s1)?.failed, true)
+        #expect(p.failure(s1) != nil)
         p.h.runner.messages.closeError()
-        expectEqual(p.model.line(s1)?.failed, false)
+        #expect(p.failure(s1) == nil)
     }
 
-    // A good send clears the draft. While it runs, the line is "Sending..." and the field is
-    // read-only. A draft of only white space sends nothing.
+    // A good send clears the draft. While it runs, the field is read-only. A draft of only white
+    // space sends nothing.
     @Test func aGoodSendClearsTheDraft() async throws {
         let p = try await BoxParts()
         defer { p.close() }
@@ -129,13 +133,12 @@ struct SendBoxTests {
         p.model.startSubmit(s1)
         let task = try #require(p.model.lastSubmit)
         await waitUntil { p.model.isSending(s1) }
-        expectEqual(p.model.line(s1)?.text, SendBoxModel.sendingLine)
         await waitUntil { !p.field.isEditable }
         #expect(p.field.isSelectable)
         await p.h.drive(task)
         #expect(p.h.typed.contains("hello"))
         expectEqual(p.model.draft(s1), "")
-        #expect(p.model.line(s1) == nil)
+        #expect(p.failure(s1) == nil)
         await waitUntil { p.field.isEditable && p.field.string == "" }
     }
 
@@ -160,7 +163,7 @@ struct SendBoxTests {
         await waitUntil { p.model.draft(s1) == "" }
         #expect(p.model.isSending(s1))
         await p.h.drive(task)
-        #expect(p.model.line(s1) == nil)
+        #expect(p.failure(s1) == nil)
     }
 
     // The drafts of two sessions are there after a restart, and a send takes only its own.
@@ -406,47 +409,129 @@ struct SendBoxTests {
         #expect(!p.box.hasFocus)
     }
 
-    // The box shows no line of its own: no text field, only the text view. The panel shows the
-    // line in its status icon.
-    @Test func theSendBoxShowsNoLineOfItsOwn() async throws {
+    // The button sends what the key would, and both of them at once are one send.
+    @Test func theButtonAndTheKeyAreOneSend() async throws {
         let p = try await BoxParts()
         defer { p.close() }
         await p.select(s1)
-        p.model.setDraft(s1, "/compact")
-        var views: [NSView] = [p.box]
-        var all: [NSView] = []
-        while let view = views.popLast() {
-            all.append(view)
-            views += view.subviews
-        }
-        #expect(!all.contains { $0 is NSTextField })
-        expectEqual(all.filter { $0 is NSText }.count, 1)
-        expectEqual(p.box.identifier, FocusMark.sendBox)
-        expectEqual(p.model.line(s1)?.text, SendBoxModel.slashHint)
+        try await p.h.quietChat(s1, shortId: short1)
+        p.focus()
+        p.type("hello")
+        p.box.send(for: s1)
+        let task = try #require(p.model.lastSubmit)
+        p.box.send(for: s1)
+        p.key("Enter")
+        expectEqual(p.model.lastSubmit, task)
+        await p.h.drive(task)
+        // The draft went with it, so another press has nothing to send.
+        p.box.send(for: s1)
+        expectEqual(p.model.lastSubmit, task)
+        expectEqual(p.h.typed.components(separatedBy: "hello").count, 2)
+        expectEqual(p.model.draft(s1), "")
     }
 
-    // The box is off while Send message is off: no focus, no edit, at 40 % opacity, and its
-    // line is the reason. The placeholder and the label are the label of Send message.
+    // The button was drawn for a session that isn't the selected one any more, before or after the
+    // box saw that. Neither of the two gets a message.
+    @Test(arguments: [false, true])
+    func theButtonOfTheSessionBeforeSendsNothing(boxSawIt: Bool) async throws {
+        let p = try await BoxParts()
+        defer { p.close() }
+        p.model.setDraft(s1, "one")
+        p.model.setDraft(s2, "two")
+        await p.select(s1)
+        if boxSawIt { await p.select(s2) } else { p.h.selection.selectedId = s2 }
+        p.box.send(for: s1)
+        #expect(p.model.lastSubmit == nil)
+        #expect(!p.model.isSending(s1) && !p.model.isSending(s2))
+        expectEqual(p.model.draft(s1), "one")
+        expectEqual(p.model.draft(s2), "two")
+        // The next press is on what shows now.
+        p.box.send(for: s2)
+        #expect(p.model.isSending(s2) && !p.model.isSending(s1))
+    }
+
+    // A question in ordinary words is answered from here. The answer goes to the session that
+    // asked, once, although another one gets selected while it's on its way and asks as well.
+    @Test func anAnswerGoesToTheSessionThatAsked() async throws {
+        let entries = [s1, s2].map { id in
+            var entry = Entry.running(id)
+            entry.jobState = .blocked
+            return entry
+        }
+        let p = try await BoxParts(active: entries)
+        defer { p.close() }
+        try await p.h.quietChat(s1, shortId: short1)
+        try await p.h.quietChat(s2, shortId: short2)
+        expectEqual(p.h.row(s1)?.activity.state, .question)
+        await p.select(s1)
+        expectEqual(p.model.placeholder(s1), "Answer")
+        p.focus()
+        p.type("Yes, open it")
+        p.key("Enter")
+        let task = try #require(p.model.lastSubmit)
+        await p.select(s2)
+        p.focus()
+        p.key("Enter")
+        p.box.send(for: s1)
+        expectEqual(p.model.lastSubmit, task)
+        await p.h.drive(task)
+        expectEqual(p.typed(0).components(separatedBy: "Yes, open it").count, 2)
+        #expect(!p.typed(1).contains("Yes"))
+    }
+
+    // One line at first, then as high as the text up to seven lines, and then it scrolls.
+    @Test func theBoxGrowsWithTheText() async throws {
+        let p = try await BoxParts()
+        defer { p.close() }
+        await p.select(s1)
+        expectEqual(p.box.look.height, 32)
+        p.focus()
+        p.type("one")
+        expectEqual(p.box.look.height, 32)
+        p.key("Enter", [.shift])
+        expectEqual(p.box.look.height, 50)
+        p.type(String(repeating: "word ", count: 40))
+        #expect(p.box.look.height > 50)
+        for _ in 0..<20 { p.key("Enter", [.shift]) }
+        expectEqual(p.box.look.height, 128)
+        await p.select(s2)
+        expectEqual(p.box.look.height, 32)
+    }
+
+    // The box is off while Send message is off: no focus and no edit, and it says what to do first.
     @Test func theBoxIsOffWhileSendMessageIsOff() async throws {
         let p = try await BoxParts(active: [Entry.running(s1)], all: [Entry.stopped(s2)])
         defer { p.close() }
         await p.select(s1)
         #expect(p.field.isEditable)
-        expectEqual(p.field.placeholder, "Send message...")
-        expectEqual(p.field.accessibilityLabel(), "Send message...")
+        expectEqual(p.field.placeholder, "Send message")
         p.focus()
         await p.select(s2)
         #expect(!p.box.hasFocus)
         await waitUntil { !p.field.isEditable }
         #expect(!p.field.isSelectable)
-        expectEqual(p.box.alphaValue, 0.4)
         _ = p.window.makeFirstResponder(p.field)
         #expect(p.window.firstResponder !== p.field)
-        expectEqual(p.model.line(s2)?.text, "This session is parked. Resume it first.")
+        expectEqual(p.field.placeholder, "Resume the session to respond")
         // A submit while the box is off sends nothing and keeps the draft.
         p.model.setDraft(s2, "hello")
         await p.model.submit(s2)
         expectEqual(p.model.draft(s2), "hello")
         #expect(!p.model.isSending(s2))
+    }
+
+    // A prompt with choices takes no text, so a message must not go into it.
+    @Test func theBoxIsOffWhileAPromptIsOpen() async throws {
+        let p = try await BoxParts(active: [
+            Entry.running(s1, status: .waiting, waitingFor: "permission prompt")
+        ])
+        defer { p.close() }
+        await p.select(s1)
+        #expect(p.model.state(s1).enabled == false)
+        expectEqual(p.model.placeholder(s1), "Open the session to respond")
+        p.model.setDraft(s1, "hello")
+        p.box.send(for: s1)
+        #expect(p.model.lastSubmit == nil)
+        expectEqual(p.model.draft(s1), "hello")
     }
 }

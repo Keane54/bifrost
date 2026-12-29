@@ -86,6 +86,8 @@ package final class ActionRunner {
     }
     // The session showed in its terminal, which is a look at it. attach sets it.
     @ObservationIgnored private var look: (String) -> Void = { _ in }
+    // Dismiss a session or mark it as read, or take that back. attach sets it.
+    @ObservationIgnored private var mark: (ActionID, String) -> Void = { _, _ in }
     // True while the details of an Overview show the selected session. The Selected Item part sets
     // it too.
     @ObservationIgnored package var detailsInView: () -> Bool = { false }
@@ -223,6 +225,8 @@ package final class ActionRunner {
                 self?.messages.hide(notice)
                 self?.sending.remove(key)
             }
+        case .mark(let action):
+            mark(action, sessionId)
         case .rename:
             if let row { dialogs.rename(row, runner: self) }
         case .call(let call, let confirm, let after):
@@ -282,6 +286,7 @@ package final class ActionRunner {
         overviews.open = { [weak self] in self?.run(.open, $0) }
         overviews.openTerminal = { [weak self] in self?.run(.openInTerminal, $0) }
         look = { [weak overviews] in overviews?.look($0) }
+        mark = { [weak overviews] in overviews?.mark($0, [$1]) }
         overviews.starting = { [weak self] in self?.starter.starting ?? [] }
         overviews.actionNotice = { [weak self] in self?.messages.notice }
         overviews.actionError = { [weak self] in self?.messages.error }

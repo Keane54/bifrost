@@ -63,6 +63,11 @@ private struct Flow {
         for _ in 0..<count { poll(.busy, live: live) }
     }
 
+    // The same for a session where nothing runs.
+    mutating func backgroundPollsAtRest(_ count: Int) {
+        for _ in 0..<count { poll(.idle) }
+    }
+
     // One poll of the session list 30 s on, with the status and the question it shows.
     mutating func poll(
         _ status: AgentStatus, waitingFor: String? = nil, live: Bool = true,
@@ -80,7 +85,7 @@ private struct Flow {
     var bodies: [String] { notes.map(\.body) }
 }
 
-private let finished = "Finished"
+private let finished = "New response"
 
 @Suite("prompt lines in the registry")
 struct RegistryPromptTests {
@@ -361,6 +366,48 @@ struct PromptAlertTests {
             expectEqual(flow.registry.row("s1")?.alert.colour, .yellow)
             expectEqual(flow.bodies.count, left == 0 ? 2 : 1)
         }
+    }
+
+    // Whoever dismissed a question has seen it, so its notification goes and taking it back is
+    // silent. The next question tells again, although the session never worked in between.
+    @Test func afterADismissalOnlyTheNextQuestionTells() {
+        var flow = Flow()
+        func ask(_ command: String) -> LiveDoing {
+            LiveDoing(
+                status: .waiting, turn: 1000,
+                request: .approval(.command(command), agent: nil), undecided: 1)
+        }
+        func isNeeded() -> Bool { flow.core.needs(flow.registry.rows()).sessions == ["s1"] }
+        flow.event(.permissionRequest, ask("npm test"))
+        #expect(flow.notes.count == 1 && flow.sounds == 1 && isNeeded())
+        _ = flow.registry.dismiss("s1", at: flow.now + 1)
+        flow.update()
+        #expect(!isNeeded())
+        _ = flow.registry.restore("s1")
+        flow.update()
+        #expect(flow.notes.count == 1 && flow.sounds == 1 && isNeeded())
+        _ = flow.registry.dismiss("s1", at: flow.now + 2)
+        flow.update()
+        flow.now += 10_000
+        flow.registry.applyDoing("s1", ask("git push"), at: flow.now, now: flow.now)
+        flow.update()
+        #expect(flow.notes.count == 2 && flow.sounds == 2 && isNeeded())
+    }
+
+    // Marking a response as unread is something the user does, so nobody has to tell them.
+    @Test func aResponseMarkedAsUnreadIsSilent() {
+        var flow = Flow()
+        flow.turn(person: true)
+        expectEqual(flow.notes.count, 1)
+        _ = flow.registry.markSeen("s1", at: flow.now + 1)
+        flow.update()
+        // The turn after it is quiet, and what's marked is that one.
+        _ = flow.registry.markUnread("s1")
+        flow.update()
+        flow.backgroundPollsAtRest(40)
+        #expect(flow.notes.count == 1 && flow.sounds == 0)
+        flow.turn(person: true)
+        expectEqual(flow.notes.count, 2)
     }
 
     // A server that never ends keeps the prompt open, and still doesn't tell at every wake-up.

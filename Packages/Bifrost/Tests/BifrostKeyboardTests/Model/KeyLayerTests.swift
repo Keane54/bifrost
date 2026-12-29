@@ -122,7 +122,6 @@ struct KeyLayerTests {
         expectEqual(press("d"), [1, 0, 0])
         expectEqual(press("Backspace"), [1, 0, 0])
         expectEqual(press("ArrowDown"), [1, 1, 1])
-        expectEqual(press("Tab"), [1, 1, 1])
         expectEqual(press("]", meta: true), [1, 1, 1])
     }
 

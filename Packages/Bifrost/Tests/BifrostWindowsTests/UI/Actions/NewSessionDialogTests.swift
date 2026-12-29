@@ -40,22 +40,13 @@ private final class StartingOverview {
         h.runner.attach(model, menu: driver.menu)
     }
 
-    var table: OverviewTable { body.rows.table }
-
-    // Wait until the table has this number of rows and this number of Starting rows.
-    func waitFor(rows count: Int, starting: Int) async {
-        let (body, table) = (body, table)
-        await waitUntil {
-            table.numberOfRows == count && body.rows.input?.starting.count == starting
-        }
-        body.layoutSubtreeIfNeeded()
+    // Wait until the list has these headings and names.
+    func waitFor(_ shown: [String]) async {
+        await waitUntil { self.body.rows.shown() == shown }
     }
 
-    // The text of the cell of the row in the column, or nil for a cell with no text view.
-    func text(row: Int, _ column: OverviewColumn) -> String? {
-        let index = table.column(withIdentifier: NSUserInterfaceItemIdentifier(column.rawValue))
-        let cell = table.view(atColumn: index, row: row, makeIfNecessary: true)
-        return (cell as? OverviewTextCell)?.text
+    func line(_ name: String) -> OverviewLine? {
+        body.rows.place(name).flatMap { body.rows.line(body.rows.entries[$0], now: 0) }
     }
 
     func close() {
@@ -110,10 +101,10 @@ struct NewSessionDialogTests {
         expectEqual(model.worktree, .on)
     }
 
-    // The dialog closes when claude --bg starts, and the Overview shows the start after its rows
-    // as a Starting row. claude --bg gives the short ID, the start reads the list at once, and the
-    // real row takes the place of the Starting row. The start ends when the row has a PID: the
-    // history keeps the values, and the new row is selected with its chat open.
+    // The dialog closes when claude --bg starts, and the Overview shows the start at the top of
+    // Working as a Starting row. claude --bg gives the short ID, the start reads the list at once,
+    // and the real row takes the place of the Starting row. The start ends when the row has a PID:
+    // the history keeps the values, and the new row is selected with its chat open.
     @Test func aStartClosesTheDialogAtOnceAndShowsAStartingRow() async throws {
         let h = try await ActionsHarness(active: [Entry.running(s1)])
         let overview = try StartingOverview(h)
@@ -130,22 +121,29 @@ struct NewSessionDialogTests {
         model.apply(.mode(.plan))
         await model.submit()
         #expect(!h.dialogs.isOpen)
-        // claude --bg runs, and the start shows after the row of the tab.
+        // claude --bg runs, and the start shows.
         await gate.waitUntilHolding()
         expectEqual(
             h.runner.starter.starting,
             [StartingSession(id: 1, name: "bifrost-test-n", cwd: "/p")])
-        await overview.waitFor(rows: 2, starting: 1)
-        expectEqual(overview.text(row: 1, .name), "bifrost-test-n")
-        expectEqual(overview.text(row: 1, .state), CellContent.startingText)
-        expectEqual(overview.text(row: 1, .project), OverviewFormat.projectLabel("/p"))
+        let first = try #require(h.row(s1))
+        await waitUntil { overview.line("bifrost-test-n") != nil }
+        expectEqual(
+            overview.body.rows.entries,
+            [
+                .heading(.working), .spot(.start(1), in: .working), .gap(.idle), .heading(.idle),
+                .spot(.row(first.sessionId), in: .idle),
+            ])
+        let line = try #require(overview.line("bifrost-test-n"))
+        expectEqual(line.text, StartingSession.startingText)
+        expectEqual(line.project, "p")
         // Claude Code lists the new job with no PID when claude --bg ends.
         h.deps.lists.active = [Entry.running(s1), Entry.running(newId, pid: nil)]
         gate.openAll()
         await waitUntil { h.row(newId) != nil }
         expectEqual(h.runner.starter.starting.map(\.shortId), ["4cb23c30"])
-        await overview.waitFor(rows: 2, starting: 0)
-        expectEqual(Set(overview.body.rows.input?.rows.map(\.sessionId) ?? []), [s1, newId])
+        await waitUntil { overview.body.rows.input?.rows[newId] != nil }
+        #expect(overview.line("bifrost-test-n") == nil)
         #expect(h.selection.selectedId == nil)
         #expect(!h.chatOpen(newId))
         // A later poll gives the PID, and the start ends.
@@ -179,11 +177,11 @@ struct NewSessionDialogTests {
         await model.submit()
         #expect(!h.dialogs.isOpen)
         await gate.waitUntilHolding()
-        await overview.waitFor(rows: 1, starting: 1)
+        await overview.waitFor(["# Working", "bifrost-test-n"])
         gate.openAll()
         await h.settle()
         #expect(h.runner.starter.starting.isEmpty)
-        await overview.waitFor(rows: 0, starting: 0)
+        await overview.waitFor([])
         let reason = ActionRefusal.claudeReported("boom").message
         expectEqual(h.runner.messages.error, "bifrost-test-n didn't start. \(reason)")
         #expect(!h.dialogs.isOpen)

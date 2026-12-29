@@ -441,9 +441,19 @@ struct RegistryPollTests {
         let event = try #require(await heard.next())
         #expect(event.name == .userPromptSubmit && event.doing == nil)
         #expect(event.answerEnd == nil && event.errorMessage == nil)
+
+        // The log has the turn and not its response, and the store of the list has neither.
+        h.service.pushLive(
+            .state(HookEvent(.stop, "s1", at: epoch + 1, lastAssistantMessage: "Renamed.")))
+        expectEqual(h.service.rows.first?.activity.lastResponse, "Renamed.")
+        var log = EventLog()
+        let entries = log.append([try #require(await heard.next())])
+        #expect(entries.count == 1 && !String(describing: entries).contains("Renamed."))
+        await h.run(for: .seconds(60))
+        #expect(!String(describing: h.deps.saves).contains("Renamed."))
     }
 
-    @Test func theRecentActivityStaysUntilTheUserDismissesIt() async {
+    @Test func theRecentActivityStaysUntilThereIsNewer() async {
         let h = await ready()
         h.service.hear(.screenDark)
         h.service.pushLive(
@@ -457,8 +467,6 @@ struct RegistryPollTests {
         await h.run(for: .seconds(1860), step: .seconds(60))
         h.service.hear(.screenOn)
         #expect(h.service.recent != nil)
-        h.service.dismissRecent("s1")
-        #expect(h.service.recent == nil)
     }
 
     @Test func aFailedFullPollKeepsTheLastFullList() async {

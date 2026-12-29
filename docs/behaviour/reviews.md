@@ -4415,7 +4415,7 @@ folded (`docs/behaviour/stores.md`).
 
 Each row has the two lines described in "The rows". A new request flashes, unless a failed check
 stops a review (see "For review"): a red layer behind the row fades from full to a quarter and back
-once a second, the same rhythm as the Overview's red box, and turning Row flash off in Settings
+once a second, and turning Row flash off in Settings
 stops it (the tab count stays red). The red box before the text of a My PRs row that needs you
 flashes the same way. With Reduce Motion on, the red layer and the box show without flashing. The
 buttons on the right depend on the row: Approve in soft green where Huginn suggests approval (see

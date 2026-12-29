@@ -21,8 +21,8 @@
 // - The press ends with no click and no move when the panel leaves the window, and a new press
 //   replaces it.
 // - A failed move shows its reason in the error line until the user closes it.
-// - While the panel is in a window, it follows the rows, the selection, the Row flash setting,
-//   the icons of the terminal apps and the Interface scale with Observations.
+// - While the panel is in a window, it follows the rows, the selection, the icons of the terminal
+//   apps and the Interface scale with Observations.
 import AppKit
 import BifrostKeyboard
 import BifrostLayout
@@ -35,7 +35,6 @@ package struct WatchlistInput: Equatable, Sendable {
     // The watched rows, in watch order.
     package var rows: [SessionRow]
     package var selected: String?
-    package var rowFlash: Bool
     // The icon of the app that shows each row that has one, by row ID.
     package var appIcons: [String: AppIcon]
     package var metrics: CanvasMetrics
@@ -44,7 +43,6 @@ package struct WatchlistInput: Equatable, Sendable {
     package init(model: OverviewModel, look: PanelLook) {
         rows = WatchOrder.watched(model.sessions.rows)
         selected = model.selection.selectedId
-        rowFlash = model.rowFlash
         appIcons = model.appIcons(rows)
         metrics = look.metrics
     }
@@ -83,8 +81,8 @@ package final class WatchlistPanel: NSView, NSTableViewDataSource, NSTableViewDe
     // its own start: a test window is never on the screen, so it has no drag session.
     package var startDrag: (_ id: String, _ event: NSEvent) -> Void = { _, _ in }
 
-    // model: the model that the session lists share (the rows, the selection, the Row flash
-    // setting, the icons and the Open and row menu actions). registry gives the registry of the
+    // model: the model that the session lists share (the rows, the selection, the icons and the
+    // Open and row menu actions). registry gives the registry of the
     // move, or nil before the start of the services made it. filter gives the key filter of the
     // window, for the hold keys of a row click (D8).
     package init(
@@ -186,7 +184,7 @@ package final class WatchlistPanel: NSView, NSTableViewDataSource, NSTableViewDe
         if scaleChanged { applyMetrics(new.metrics) }
         table.reloadChanged(
             old: scaleChanged ? nil : old?.rows, new: new.rows, oldIcons: old?.appIcons ?? [:],
-            newIcons: new.appIcons, all: old?.rowFlash != new.rowFlash, columns: [0])
+            newIcons: new.appIcons)
         table.showSelection(new.selected, in: new.rows)
         refreshLooks()
         emptyText.isHidden = !new.rows.isEmpty
@@ -430,8 +428,7 @@ package final class WatchlistPanel: NSView, NSTableViewDataSource, NSTableViewDe
             ?? WatchRowCell(frame: .zero)
         cell.identifier = Self.cellID
         let row = input.rows[index]
-        let icon = SessionIconLook(
-            row: row, appIcon: input.appIcons[row.sessionId], rowFlash: input.rowFlash)
+        let icon = SessionIconLook(row: row, appIcon: input.appIcons[row.sessionId])
         cell.show(row, icon: icon, metrics: input.metrics)
         return cell
     }
@@ -561,6 +558,7 @@ package final class WatchRowView: NSTableRowView {
     var metrics = CanvasMetrics(interfaceScale: 100) {
         didSet { if metrics != oldValue { needsDisplay = true } }
     }
+    private static let stripe = 3.0
     // The Show Menu action of VoiceOver: the row menu of the row.
     var showMenu: (() -> Void)?
 
@@ -581,7 +579,7 @@ package final class WatchRowView: NSTableRowView {
         }
         if look.selected { fill(ThemeTokens.select, bounds) }
         if let watch = look.watch {
-            let stripe = metrics.points(OverviewSizes.watchStripe)
+            let stripe = metrics.points(Self.stripe)
             fill(watch, NSRect(x: 0, y: 0, width: stripe, height: bounds.height))
         }
         guard let line = look.line else { return }
@@ -604,7 +602,7 @@ package final class WatchRowView: NSTableRowView {
 
 // The cell of a row: the row icon of 16 units, the name and the state, 8 units apart and 8 units
 // in from each side. A long name ends with an ellipsis. The name has the parked colour on a parked
-// row, and the state has the colour of its tone, as in the Overview (CellContent).
+// row, and the state has the colour of its tone.
 @MainActor
 package final class WatchRowCell: NSTableCellView {
     package let icon = SessionIconView(frame: .zero)
@@ -635,16 +633,17 @@ package final class WatchRowCell: NSTableCellView {
     package func show(_ row: SessionRow, icon look: SessionIconLook, metrics: CanvasMetrics) {
         self.metrics = metrics
         let font = Fonts.ui(metrics.points(WatchlistPanel.textSize), weight: .regular)
-        let parked = row.state == .parked
-        for (label, column) in [(name, OverviewColumn.name), (state, .state)] {
-            // The name and the state read no time, so the time 0 changes nothing.
-            let content = CellContent.of(row, column, now: 0)
+        // The state in its word or two reads no time, so the time 0 changes nothing.
+        let words = ActivityWords.of(row, now: 0)
+        let nameColour = row.state == .parked ? ThemeTokens.parked : ThemeTokens.text
+        for (label, text, colour) in [
+            (name, row.name, nameColour), (state, words.state, words.tone.colour),
+        ] {
             if label.font != font { label.font = font }
-            if label.stringValue != content.text { label.stringValue = content.text }
-            let colour = content.textColour(parked: parked).nsColor
-            if label.textColor != colour { label.textColor = colour }
+            if label.stringValue != text { label.stringValue = text }
+            if label.textColor != colour.nsColor { label.textColor = colour.nsColor }
         }
-        icon.show(look, unit: metrics.points(1))
+        icon.show(look)
         needsLayout = true
     }
 
@@ -667,4 +666,10 @@ package final class WatchRowCell: NSTableCellView {
         name.frame = NSRect(
             x: nameX, y: y, width: max(0, state.frame.minX - gap - nameX), height: height)
     }
+}
+
+// A click goes through it, so one on the empty text focuses the rows.
+@MainActor
+package final class PassiveLabel: NSTextField {
+    override package func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

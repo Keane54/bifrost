@@ -14,9 +14,9 @@
 // The chats give the voice level of each chat that listens (setDictation). A frame shows the green
 // look while the chat of its active panel listens.
 //
-// The canvas follows the titles, the title suffixes, the title badges and the title bar actions of
-// the panels in the frames with Observations: a new name of a session row or of the tab set of an
-// Overview shows in its tab and its title bar at once, and so does a new count on Refresh.
+// The canvas follows the titles, the title badges and the title bar actions of the panels in the
+// frames with Observations: a new name of a session row shows in its tab and its title bar at
+// once, and so does a new count on Refresh.
 //
 // The frame that has the focus (WindowLayout.focusedFrame) shows the focus look. A press on the
 // background of the canvas takes the focus from all panels (pressed(_:)).
@@ -85,9 +85,8 @@ public final class CanvasView: NSView {
     package let bifrostMenu: BifrostMenu
     // The look of the menu: the Interface scale of the canvas.
     private let menuLook: PanelLook
-    // The model of the Overviews, for the Overview items of the Panel menu and the names of the
-    // tab sets in the titles. With no model, the Panel menu of an Overview has only Lock. The app
-    // sets it. The tab menu of each Overview shows on the Bifrost menu of the canvas.
+    // The model of the Overviews, for the Overview items of the Panel menu. With no model, the
+    // Panel menu of an Overview has only Lock. The app sets it.
     package var overviews: OverviewModel? {
         didSet { overviews?.menu = bifrostMenu }
     }
@@ -110,11 +109,10 @@ public final class CanvasView: NSView {
             if oldValue && !isSuspended { sync(animated: false) }
         }
     }
-    // The task that follows the titles, the title suffixes, the badges and the actions of the
-    // panels in the frames.
+    // The task that follows the titles, the badges and the actions of the panels in the frames.
     private var labelsFollow: Task<Void, Never>?
-    // The title, the title suffix, the badges and the actions of each panel of the frames that
-    // show, as the frames show them.
+    // The title, the badges and the actions of each panel of the frames that show, as the frames
+    // show them.
     private var shownLabels: [PanelID: PanelLabel] = [:]
     // The voice level of each chat panel that listens.
     private var dictation: [PanelID: Double] = [:]
@@ -191,8 +189,8 @@ public final class CanvasView: NSView {
         }
     }
 
-    // Ask the bodies again for the titles, the title suffixes, the badges and the actions of the
-    // panels, and show them in the tabs and the title bars. The canvas does this itself at each
+    // Ask the bodies again for the titles, the badges and the actions of the panels, and show them
+    // in the tabs and the title bars. The canvas does this itself at each
     // change of an observed value that a title reads (followLabels()). A test with bodies that
     // are not observable calls it.
     public func reloadTitles() {
@@ -200,20 +198,18 @@ public final class CanvasView: NSView {
         let shown = layout.shownFrames
         shownLabels = currentLabels(shown)
         let titles = shownLabels.mapValues(\.title)
-        let suffixes = shownLabels.compactMapValues(\.suffix)
         let badges = shownLabels.mapValues(\.badges)
         let actions = shownLabels.mapValues(\.actions)
         let focused = layout.focusedFrame?.id
         for frame in shown {
             frameViews[frame.id]?.update(
-                frame, titles: titles, suffixes: suffixes, badges: badges, actions: actions,
+                frame, titles: titles, badges: badges, actions: actions,
                 top: frame.id == focused, animated: false)
         }
     }
 
-    // Follow the titles, the title suffixes, the badges and the actions of the panels of the
-    // frames that show: the name of a session row, the name of the tab set of an Overview, the
-    // count on a module's Refresh. A change shows at once.
+    // Follow the titles, the badges and the actions of the panels of the frames that show: the
+    // name of a session row, the count on a module's Refresh. A change shows at once.
     // A change of the layout already shows the labels of now, so only a label that differs from
     // the shown label reloads the titles.
     private func followLabels() {
@@ -228,13 +224,12 @@ public final class CanvasView: NSView {
         }
     }
 
-    // The title, the title suffix, the badges and the actions of each panel of the frames.
+    // The title, the badges and the actions of each panel of the frames.
     private func currentLabels(_ frames: [LayoutFrame]) -> [PanelID: PanelLabel] {
         var labels: [PanelID: PanelLabel] = [:]
         for panel in frames.flatMap(\.panels) {
             labels[panel] = PanelLabel(
-                title: bodies.title(for: panel), suffix: bodies.titleSuffix(for: panel),
-                badges: bodies.titleBadges(for: panel),
+                title: bodies.title(for: panel), badges: bodies.titleBadges(for: panel),
                 actions: bodies.titleActions(for: panel).map(ActionLabel.init))
         }
         return labels
@@ -282,7 +277,6 @@ public final class CanvasView: NSView {
         var ordered: [NSView] = []
         shownLabels = currentLabels(shown)
         let titles = shownLabels.mapValues(\.title)
-        let suffixes = shownLabels.compactMapValues(\.suffix)
         let badges = shownLabels.mapValues(\.badges)
         let actions = shownLabels.mapValues(\.actions)
         CATransaction.begin()
@@ -290,7 +284,7 @@ public final class CanvasView: NSView {
         for frame in shown {
             guard let view = frameViews[frame.id] else { continue }
             view.update(
-                frame, titles: titles, suffixes: suffixes, badges: badges, actions: actions,
+                frame, titles: titles, badges: badges, actions: actions,
                 top: frame.id == focused, animated: animated)
             let rect = model.drag.flatMap { $0.frame == frame.id ? $0.live : nil } ?? frame.rect
             let target = aligned(rect)
@@ -576,12 +570,11 @@ public final class CanvasView: NSView {
 
     // The Overview items of the Panel menu of a frame whose active panel is an Overview, else nil.
     private func overviewItems(_ panel: PanelID) -> OverviewMenuItems? {
-        guard case .overview(let number) = panel, let overviews else { return nil }
-        let layout = model
+        guard panel.kind == .overview, let overviews else { return nil }
         return OverviewMenuItems(
-            openSettings: { layout.apply(.open(.overviewSettings(number))) },
-            setName: { overviews.config(panel).name },
-            rename: { overviews.update(panel, .rename($0)) })
+            dismissed: { overviews.dismissedCount }, restore: { overviews.restoreAll() },
+            showsDetails: { overviews.config(panel).showsDetails },
+            toggleDetails: { overviews.toggleDetails(panel) })
     }
 
     // Close closes the active panel of the frame.
@@ -601,11 +594,10 @@ public final class CanvasView: NSView {
     }
 }
 
-// The title, the dim title suffix, the badges and the actions of a panel, as its tab and its
-// frame show them. The actions keep only what shows, as their closures can't be compared.
+// The title, the badges and the actions of a panel, as its tab and its frame show them. The actions
+// keep only what shows, as their closures can't be compared.
 private struct PanelLabel: Equatable {
     var title: String
-    var suffix: String?
     var badges: [String]
     var actions: [ActionLabel]
 }

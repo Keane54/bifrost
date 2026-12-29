@@ -453,7 +453,7 @@ struct UIStateTests {
     // file holds only overview:<n> keys.
     @Test func theEncodeWritesOnlyTheConfigsOfOverviewPanels() throws {
         var s = UIState()
-        s.overviews = [panel("settings"): configJSON, panel("overview-settings:1"): configJSON]
+        s.overviews = [panel("settings"): configJSON, panel("watchlist"): configJSON]
         try expectEqual(encoded(s), ["current": .null, "layouts": [], "version": 1])
         s.overviews[panel("overview:3")] = configJSON
         try expectEqual(
@@ -494,6 +494,28 @@ struct UIStateTests {
             ])
     }
 
+    // The panel for the tabs of an Overview is gone. A layout that has it opens without it, and
+    // what it was stacked with stays.
+    @Test func aPanelThatIsGoneLeavesTheOthers() throws {
+        func frame(_ panels: String...) -> JSONValue {
+            [
+                "active": .string(panels[0]), "locked": false, "minimised": false,
+                "panels": .array(panels.map(JSONValue.string)), "rect": rectJSON,
+            ]
+        }
+        let decoded = state([
+            "current": [
+                "frames": [
+                    frame("overview-settings:1", "overview:1"), frame("overview-settings:2"),
+                    frame("watchlist"),
+                ],
+                "memory": ["overview-settings:1": rectJSON, "watchlist": rectJSON],
+            ]
+        ])
+        expectEqual(decoded.current?.frames.map(\.panels), [[.overview(1)], [.watchlist]])
+        expectEqual(decoded.current?.memory.keys.sorted(), [.watchlist])
+    }
+
     // The file keeps the text of each panel ID. An upper-case session ID loads as the
     // panel of the lower-case ID, and the next save writes the lower-case text.
     @Test func eachPanelIDKeepsItsTextAndASessionIDBecomesLowerCase() throws {
@@ -507,14 +529,14 @@ struct UIStateTests {
             ]
             return [
                 "frames": [frame],
-                "memory": .object([chat: rectJSON, "overview-settings:2": rectJSON]),
+                "memory": .object([chat: rectJSON, "watchlist": rectJSON]),
             ]
         }
         let decoded = state(["current": snapshot(upper)])
         let frame = try #require(decoded.current?.frames.first)
         expectEqual(frame.panels, [.chat(session), .overview(2), .module(id: "ab", panel: "p")])
         expectEqual(frame.active, .chat(session))
-        expectEqual(decoded.current?.memory.keys.sorted(), [.chat(session), .overviewSettings(2)])
+        expectEqual(decoded.current?.memory.keys.sorted(), [.chat(session), .watchlist])
         let expected: JSONValue = ["current": snapshot(chat), "layouts": [], "version": 1]
         try expectEqual(encoded(decoded), expected)
         try expectEqual(encoded(state(["current": snapshot(chat)])), expected)

@@ -19,7 +19,7 @@ private func row(
     return row
 }
 
-private func group(_ group: FixedGroup, _ rows: [SessionRow]) -> FixedSessionGroup {
+private func group(_ group: SessionGroup, _ rows: [SessionRow]) -> FixedSessionGroup {
     FixedSessionGroup(group: group, items: rows.map(FixedItem.row))
 }
 
@@ -28,8 +28,10 @@ struct FixedSessionGroupsTests {
     // Every state a session can be in, in the order of the list. The line under a name has the
     // project where the title already says how it stands.
     @Test func eachSessionIsWithThoseLikeIt() {
+        var dismissed = row("dismissed", .needsYou, .question, .red(.question, since: 60))
+        dismissed.isDismissed = true
         let rows = [
-            row("quiet", .idle, .finished), row("old", .parked, .parked),
+            dismissed, row("quiet", .idle, .finished), row("old", .parked, .parked),
             row("yellow", .needsYou, .finished, .yellow(since: 30)),
             row("red", .needsYou, .finished, .red(.escalated, since: 40)),
             row("agents", .needsYou, .waitingForAgents, .yellow(since: 50), agents: 2),
@@ -49,12 +51,13 @@ struct FixedSessionGroupsTests {
             shown,
             [
                 [
-                    "Requires attention (2)", "approval: Requires approval", "question: Question",
+                    "Needs attention (2)", "approval: Requires approval", "question: Question",
                 ],
-                ["Error (2)", "ended: demo/web", "failed: demo/web"],
-                ["Finished (2)", "red: demo/web", "yellow: demo/web"],
+                ["Errors (2)", "ended: demo/web", "failed: demo/web"],
+                ["New responses (2)", "red: demo/web", "yellow: demo/web"],
                 ["Working (2)", "agents: Waiting for 2 agents", "tool: Working, Bash, 4 min"],
-                ["Idle (1)", "quiet: demo/web"], ["Parked (1)", "old: demo/web"],
+                ["Idle (1)", "quiet: demo/web"], ["Dismissed (1)", "dismissed: Question"],
+                ["Parked (1)", "old: demo/web"],
             ])
         #expect(FixedSessionGroups.groups([], starting: []).isEmpty)
     }

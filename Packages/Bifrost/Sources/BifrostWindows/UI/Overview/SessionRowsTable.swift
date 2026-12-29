@@ -1,7 +1,6 @@
-// The parts that the two tables of session rows share, the Overview table and the Watchlist: the
-// table that sends each pointer event of its rows to its owner, the click rule of a row with the
-// hold keys (D8), the icons of the terminal apps, the reload of the rows that changed and the
-// selection of the table that follows SelectionModel.
+// What the two lists of sessions share, the Overview and the Watchlist: the table that sends each
+// pointer event of its rows to its owner, and the click rule of a row with the hold keys (D8). The
+// Watchlist's reload, icons and selection are here too.
 import AppKit
 import BifrostLook
 import BifrostSessions
@@ -56,13 +55,12 @@ package class SessionRowsTable: PassiveTableView {
         pointer?.rightClick(at: point(event))
     }
 
-    // The rows of the table that changed between two lists: all rows when the row IDs or all
-    // looks changed (all), else the rows whose value or icon changed.
+    // Reload the rows that changed between two lists, or all of them when there are others.
     func reloadChanged(
         old: [SessionRow]?, new: [SessionRow], oldIcons: [String: AppIcon],
-        newIcons: [String: AppIcon], all: Bool, columns: IndexSet
+        newIcons: [String: AppIcon]
     ) {
-        guard let old, !all, old.map(\.sessionId) == new.map(\.sessionId) else {
+        guard let old, old.map(\.sessionId) == new.map(\.sessionId) else {
             reloadData()
             return
         }
@@ -72,7 +70,7 @@ package class SessionRowsTable: PassiveTableView {
             changed.insert(index)
         }
         guard !changed.isEmpty else { return }
-        reloadData(forRowIndexes: changed, columnIndexes: columns)
+        reloadData(forRowIndexes: changed, columnIndexes: [0])
     }
 
     // The selection of the table follows SelectionModel, so VoiceOver tells the selected row. The

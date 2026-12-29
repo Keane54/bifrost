@@ -155,8 +155,7 @@ public final class SideBarModel {
         menu?.show(
             [.item(MenuItemSpec(id: "open-other", label: label))], width: nil, at: .point(point),
             in: window, outsidePress: .closesOnly,
-            onChoose: { [weak self] _ in self?.openReviews(inWindow: inWindow) },
-            onField: { _, _ in }, onClose: {})
+            onChoose: { [weak self] _ in self?.openReviews(inWindow: inWindow) })
     }
 
     // The Settings button opens Settings, or brings it to the front.

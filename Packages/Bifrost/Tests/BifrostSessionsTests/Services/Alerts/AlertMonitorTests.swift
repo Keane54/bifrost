@@ -68,7 +68,7 @@ struct AlertMonitorTests {
             scope.notifier.shown,
             [
                 AlertNote(
-                    title: "bifrost-test-1", body: "Finished",
+                    title: "bifrost-test-1", body: "New response",
                     source: .box(sessionId: a))
             ])
         #expect(scope.calls.isEmpty)
@@ -181,7 +181,7 @@ struct AlertMonitorTests {
         // The rows after the notification, and true when the session still needs the user.
         let woken = row(.none, prompt: 1, state: .working)
         var seen = row(.none, prompt: 1)
-        seen.isSeen = true
+        seen.readSince = 1
         let ends: [([SessionRow], Bool)] = [
             ([woken], true),
             ([woken, row(.yellow(since: 20), prompt: 1), woken], true),
@@ -244,7 +244,7 @@ struct AlertMonitorTests {
             monitor.rows([alertRow(a, .none)])
             monitor.rows([alertRow(a, .red(.prompt, since: 1000))])
             let recorder = try #require(notifier as? RecordingNotifier)
-            expectEqual(recorder.recorded.map(\.body), ["Requires attention"])
+            expectEqual(recorder.recorded.map(\.body), ["Needs attention"])
         }
     }
 }

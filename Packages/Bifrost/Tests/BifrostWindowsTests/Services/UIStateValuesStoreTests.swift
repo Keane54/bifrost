@@ -38,32 +38,33 @@ struct UIStateValuesStoreTests {
                 "version": 1, "current": .null,
                 "layouts": [["name": "Work", "snapshot": ["frames": [], "memory": [:]]]],
                 "overviews": [
-                    "overview:1": savedOverviewConfig("A"), "overview:2": unreadableOverviewConfig,
-                    "overview:3": savedOverviewConfig("C"),
+                    "overview:1": savedOverviewConfig(.idle),
+                    "overview:2": unreadableOverviewConfig,
+                    "overview:3": savedOverviewConfig(.error),
                 ],
                 "history": savedHistoryJSON,
             ], file)
         let store = await openStore(file)
         expectEqual(store.state.overviewConfig(two), .standard)
-        store.change { $0.updateOverview(one) { $0.apply(.rename("Changed")) } }
+        store.change { $0.updateOverview(one) { $0.showsDetails = true } }
         await store.saveNow()
 
         let after = await openStore(file).state
-        var changed = try parsedConfig(savedOverviewConfig("A"))
-        changed.apply(.rename("Changed"))
+        var changed = try parsedConfig(savedOverviewConfig(.idle))
+        changed.showsDetails = true
         expectEqual(after.overviewConfig(one), changed)
-        expectEqual(after.overviewConfig(three), (try parsedConfig(savedOverviewConfig("C"))))
+        expectEqual(after.overviewConfig(three), (try parsedConfig(savedOverviewConfig(.error))))
         expectEqual(after.layouts.map(\.name), ["Work"])
         expectEqual(after.dialogHistory, History.parse(savedHistoryJSON))
         expectEqual(after.history, savedHistoryJSON)
         let written = try readSaved(file).object?["overviews"]?.object
         expectEqual(written?["overview:2"], unreadableOverviewConfig)
-        expectEqual(written?["overview:3"], savedOverviewConfig("C"))
+        expectEqual(written?["overview:3"], savedOverviewConfig(.error))
 
-        store.change { $0.updateOverview(two) { $0.apply(.rename("Mine")) } }
+        store.change { $0.updateOverview(two) { $0.showsDetails = true } }
         await store.saveNow()
         var mine = OverviewConfig.standard
-        mine.apply(.rename("Mine"))
+        mine.showsDetails = true
         try expectEqual(readSaved(file).object?["overviews"]?.object?["overview:2"], mine.json)
     }
 
@@ -73,10 +74,10 @@ struct UIStateValuesStoreTests {
         defer { folder.remove() }
         let file = folder.url.appending(path: "ui-state.json")
         let store = await openStore(file)
-        store.change { $0.updateOverview(one) { $0.apply(.addTab) } }
+        store.change { $0.updateOverview(one) { $0.folded = [.error] } }
         await store.saveNow()
         var expected = OverviewConfig.standard
-        expected.apply(.addTab)
+        expected.folded = [.error]
         await expectEqual(openStore(file).state.overviewConfig(one), expected)
     }
 
@@ -87,12 +88,13 @@ struct UIStateValuesStoreTests {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
         let file = folder.url.appending(path: "ui-state.json")
-        let text = #"{"version":1,"overviews":{"overview:1":{"tabs":[{"id":"t1","name":"All"}]},"#
-            + #""overview:2":{"tabs":[]}}}"#
+        let text =
+            #"{"version":1,"overviews":{"overview:1":{"tabs":[{"id":"t1","name":"All"}]},"#
+            + #""overview:2":3}}"#
         try Data(text.utf8).write(to: file)
         let store = await openStore(file)
-        store.change { $0.updateOverview(one) { $0.apply(.activate("t1")) } }
-        store.change { $0.updateOverview(two) { $0.apply(.activate("t1")) } }
+        store.change { $0.updateOverview(one) { $0.showsDetails = false } }
+        store.change { $0.updateOverview(two) { $0.showsDetails = false } }
         await store.saveNow()
         try expectEqual(String(contentsOf: file, encoding: .utf8), text)
     }
@@ -103,18 +105,16 @@ struct UIStateValuesStoreTests {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
         let file = folder.url.appending(path: "ui-state.json")
-        try write(["version": 1, "overviews": ["overview:2": savedOverviewConfig("Set")]], file)
+        try write(["version": 1, "overviews": ["overview:2": savedOverviewConfig(.working)]], file)
         let store = await openStore(file)
         let history = History.parse(savedHistoryJSON).rememberingSlash("/review")
             .remembering(cwd: "/c", model: .haiku, mode: nil)
         store.change {
             $0.updateOverview(two) { config in
-                config.apply(.addTab)
-                config.apply(.toggleColumn("t2", .cost))
-                config.apply(.setWidths("t2", [.name: 230]))
-                config.apply(.sortBy("t2", .cost))
+                config.folded = [.idle, .parked]
+                config.showsDetails = true
             }
-            $0.updateOverview(three) { $0.apply(.rename("Third")) }
+            $0.updateOverview(three) { $0.folded = [] }
             $0.dialogHistory = history
         }
         await store.saveNow()
@@ -122,9 +122,9 @@ struct UIStateValuesStoreTests {
         let after = await openStore(file).state
         expectEqual(after, store.state)
         expectEqual(after.overviewConfig(two), store.state.overviewConfig(two))
-        expectEqual(after.overviewConfig(two).tabs.map(\.id), ["t1", "t2"])
-        expectEqual(after.overviewConfig(two).unknown.values, ["future": true])
-        expectEqual(after.overviewConfig(three).name, "Third")
+        expectEqual(after.overviewConfig(two).folded, [.idle, .parked])
+        expectEqual(after.overviews[two]?.object?["future"], true)
+        expectEqual(after.overviewConfig(three).folded, [])
         expectEqual(after.dialogHistory, history)
         expectEqual(after.dialogHistory.unknown.values, ["future": 1])
     }

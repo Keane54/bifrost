@@ -29,6 +29,8 @@ package struct AlertTrack: Sendable, Equatable {
     // person before it) and had no prompt or error since. The escalation of that box gives no
     // alert.
     package var quiet: Bool
+    // The time of the box that somebody dismissed, while it's dismissed.
+    package var dismissed: Int?
 
     package init(
         needsYou: Bool = false, soundSpent: Bool = false, causeSpent: Bool = false,
@@ -90,7 +92,11 @@ package enum AlertRules {
         var soundDue = false
         for row in rows {
             var track = previous?[row.sessionId] ?? AlertTrack()
-            if works(row, track) {
+            // What's new after a dismissal has a box with another time. The same one is back when
+            // somebody took the dismissal back.
+            let isNew =
+                !row.isDismissed && track.dismissed != nil && track.dismissed != row.alert.since
+            if works(row, track) || isNew {
                 track.needsYou = false
                 track.soundSpent = false
                 track.causeSpent = false
@@ -98,8 +104,14 @@ package enum AlertRules {
             }
             track.busyAt = row.lastBusyAt
             track.busy = row.status == .busy
+            track.dismissed = row.isDismissed ? row.alert.since : nil
+            // Nobody has to be told about a response that they marked as unread themselves.
+            if row.isMarkedUnread {
+                track.needsYou = true
+                track.quiet = true
+            }
             defer { tracks[row.sessionId] = track }
-            guard row.alert != .none else { continue }
+            guard row.alert != .none, !row.isDismissed, !row.isMarkedUnread else { continue }
             let isRed = if case .red = row.alert { true } else { false }
             let ownCause = hasOwnCause(row.alert)
             if previous == nil {
@@ -177,17 +189,18 @@ package enum AlertRules {
     // The text of the notification of one box. It says what the session waits for in the words of
     // its row, and never the question itself, as anybody can read a notification.
     package static func text(_ box: NewBox) -> (title: String, body: String) {
-        if case .yellow = box.alert { return (box.name, "Finished") }
         if box.state == .error { return (box.name, "Error") }
-        switch box.activity {
-        case .question: return (box.name, "Question")
-        case .approval: return (box.name, "Requires approval")
-        default: return (box.name, "Requires attention")
+        switch (box.activity, box.alert) {
+        case (.question, _): return (box.name, "Question")
+        case (.approval, _): return (box.name, "Requires approval")
+        case (_, .yellow), (_, .red(.escalated, _)):
+            return (box.name, SessionGroup.newResponseState)
+        default: return (box.name, SessionGroup.attention.title)
         }
     }
 
     // The text of the one notification for more than maxNotifications new boxes.
     package static func summary(count: Int) -> (title: String, body: String) {
-        ("Bifrost", "\(count) sessions require attention")
+        ("Bifrost", "\(count) sessions need attention")
     }
 }

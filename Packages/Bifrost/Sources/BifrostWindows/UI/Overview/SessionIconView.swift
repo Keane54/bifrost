@@ -1,14 +1,10 @@
-// The row icon of the Overview (docs/behaviour/overview.md, Cells and the icon). The glyph shows
-// the kind of the session, and its colour shows the project. A box is four corner brackets
-// around the glyph, in the box colour. The brackets flash while the row has a box and the Row
-// flash setting is on: a Core Animation opacity animation on their layer, so a flash costs no
-// work of the app.
+// The icon of a session in the Watchlist and in Selected Item: the app that shows it, or a glyph
+// for its kind.
 import AppKit
 import BifrostFoundation
 import BifrostLook
 import BifrostSessions
 import Observation
-import QuartzCore
 
 // The icon of the app that shows a session (SessionHolder), and the name of the app for the
 // tooltip.
@@ -22,8 +18,7 @@ package struct AppIcon: Equatable, Sendable {
     }
 }
 
-// What a row icon shows: the glyph, its colour, the box and the flash. A row and the Row flash
-// setting give it.
+// What the icon of a session shows.
 package struct SessionIconLook: Equatable {
     package enum Glyph: Equatable {
         // The Bifrost mark: a parked session of either kind, or an owned session while no icon
@@ -37,18 +32,14 @@ package struct SessionIconLook: Equatable {
     }
 
     package var glyph: Glyph
-    // The colour of the mark and of the terminal glyph: the project colour, or the parked
-    // colour for a parked row.
+    // The colour of the mark and of the terminal glyph.
     package var colour: TokenColour
-    // The colour of the brackets, or nil for a row with no box.
-    package var box: TokenColour?
-    package var flashes: Bool
     // The tooltip: the kind of the session, or the name of the app of its icon.
     package var title: String
 
     // appIcon is the icon of the app that shows the row (SessionIconRules.holder), when the row
     // has such an app and its icon is known. A parked row always shows the mark.
-    package init(row: SessionRow, appIcon: AppIcon?, rowFlash: Bool) {
+    package init(row: SessionRow, appIcon: AppIcon?) {
         let kind = SessionIconRules.iconKind(row)
         let app = appIcon.map { Glyph.app($0.image) }
         switch kind {
@@ -56,17 +47,7 @@ package struct SessionIconLook: Equatable {
         case .owned: glyph = app ?? .mark
         case .external: glyph = app ?? .terminal
         }
-        colour =
-            kind == .parked
-            ? ThemeTokens.parked
-            : ThemeTokens.project(
-                SessionIconRules.projectColourIndex(SessionIconRules.projectKey(row.cwd)))
-        switch row.alert {
-        case .none: box = nil
-        case .yellow: box = ThemeTokens.boxYellow
-        case .red: box = ThemeTokens.boxRed
-        }
-        flashes = box != nil && rowFlash
+        colour = kind == .parked ? ThemeTokens.parked : ThemeTokens.textDim
         if case .app = glyph, let appIcon {
             title = appIcon.name
         } else {
@@ -79,19 +60,13 @@ package struct SessionIconLook: Equatable {
     ]
 }
 
-// The icon of one row: a square of side size. The glyph is 2/3 of the side, and the icon of a
-// terminal app 7/8. Each arm of a bracket is 30 % of the side, and its border is 2 layout units.
+// The icon of one session: a square of side size. The glyph is 2/3 of the side, and the icon of a
+// terminal app 7/8.
 @MainActor
 package final class SessionIconView: NSView {
-    // The key of the flash animation on the layer of the brackets.
-    package static let flashKey = "box-flash"
-
     // The glyph. A template image takes the colour of the look.
     package let glyphView = NSImageView()
-    package let brackets = BracketsView()
     package private(set) var look: SessionIconLook?
-    // The points of one layout unit, for the border of the brackets.
-    private var unit: CGFloat = 1
 
     override package init(frame: NSRect) {
         super.init(frame: frame)
@@ -102,8 +77,6 @@ package final class SessionIconView: NSView {
         glyphView.refusesFirstResponder = true
         glyphView.setAccessibilityElement(false)
         addSubview(glyphView)
-        brackets.isHidden = true
-        addSubview(brackets)
     }
 
     @available(*, unavailable)
@@ -112,12 +85,8 @@ package final class SessionIconView: NSView {
     // A click goes through the icon to the row.
     override package func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    // Show the look. unit is the points of one layout unit. The flash restarts only when it
-    // starts: a row whose flash goes on keeps its phase.
-    package func show(_ look: SessionIconLook, unit: CGFloat) {
-        let oldUnit = self.unit
-        self.unit = unit
-        guard look != self.look || unit != oldUnit else { return }
+    package func show(_ look: SessionIconLook) {
+        guard look != self.look else { return }
         self.look = look
         switch look.glyph {
         case .mark:
@@ -130,16 +99,12 @@ package final class SessionIconView: NSView {
             glyphView.image = image
             glyphView.contentTintColor = nil
         }
-        brackets.isHidden = look.box == nil
-        brackets.colour = look.box
-        brackets.border = 2 * unit
         TooltipController.shared.attach(look.title, to: self, side: .top)
         // VoiceOver reads the icon as an image with the text of its tooltip.
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
         setAccessibilityLabel(look.title)
         needsLayout = true
-        updateFlash()
     }
 
     override package func layout() {
@@ -152,74 +117,8 @@ package final class SessionIconView: NSView {
         glyphView.frame = NSRect(
             x: (bounds.width - glyph) / 2, y: (bounds.height - glyph) / 2, width: glyph,
             height: glyph)
-        brackets.frame = NSRect(
-            x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
     }
 
-    override package func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        updateFlash()
-    }
-
-    // The flash: the opacity of the brackets goes from 1 to 0.25 and back to 1 in 1 s, ease in
-    // and out, with no end. It runs only while the look flashes.
-    private func updateFlash() {
-        brackets.wantsLayer = true
-        guard let layer = brackets.layer else { return }
-        let running = layer.animation(forKey: Self.flashKey) != nil
-        let flashes = look?.flashes ?? false
-        if flashes && !running {
-            let flash = CAKeyframeAnimation(keyPath: "opacity")
-            flash.values = [1.0, 0.25, 1.0]
-            flash.keyTimes = [0, 0.5, 1]
-            flash.timingFunctions = [
-                CAMediaTimingFunction(name: .easeInEaseOut),
-                CAMediaTimingFunction(name: .easeInEaseOut),
-            ]
-            flash.duration = 1
-            flash.repeatCount = .infinity
-            flash.isRemovedOnCompletion = false
-            layer.add(flash, forKey: Self.flashKey)
-        } else if !flashes && running {
-            layer.removeAnimation(forKey: Self.flashKey)
-        }
-    }
-}
-
-// The four corner brackets of a box. Each bracket is an L of two bars at a corner: the arms are
-// 30 % of the side, and the bars are border points thick.
-@MainActor
-package final class BracketsView: NSView {
-    package var colour: TokenColour? {
-        didSet { if colour != oldValue { needsDisplay = true } }
-    }
-    var border: CGFloat = 2 {
-        didSet { if border != oldValue { needsDisplay = true } }
-    }
-
-    override package func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override package func draw(_ dirtyRect: NSRect) {
-        guard let colour else { return }
-        colour.nsColor.setFill()
-        let side = min(bounds.width, bounds.height)
-        let arm = side * 0.3
-        let thickness = min(border, arm)
-        let (minX, maxX) = (bounds.minX, bounds.maxX)
-        let (minY, maxY) = (bounds.minY, bounds.maxY)
-        let bars = [
-            // The two bars of each corner: the side bar, then the top or bottom bar.
-            NSRect(x: minX, y: minY, width: thickness, height: arm),
-            NSRect(x: minX, y: minY, width: arm, height: thickness),
-            NSRect(x: maxX - thickness, y: minY, width: thickness, height: arm),
-            NSRect(x: maxX - arm, y: minY, width: arm, height: thickness),
-            NSRect(x: minX, y: maxY - arm, width: thickness, height: arm),
-            NSRect(x: minX, y: maxY - thickness, width: arm, height: thickness),
-            NSRect(x: maxX - thickness, y: maxY - arm, width: thickness, height: arm),
-            NSRect(x: maxX - arm, y: maxY - thickness, width: arm, height: thickness),
-        ]
-        bars.forEach { $0.fill() }
-    }
 }
 
 // The icons of the apps that show the sessions (SessionHolder). Bifrost has the icon of the

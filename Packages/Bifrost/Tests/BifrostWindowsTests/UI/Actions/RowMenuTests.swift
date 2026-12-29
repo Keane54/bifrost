@@ -38,19 +38,18 @@ private final class OverviewWindow {
         let (body, rows) = (body, h.list)
         await waitUntil {
             body.rows.input?.rows.count == rows.rows.count
-                && body.rows.table.numberOfRows == rows.rows.count
         }
         body.layoutSubtreeIfNeeded()
     }
 
     var table: OverviewTable { body.rows.table }
 
-    // The row IDs in the order of the table.
-    var shownIDs: [String] { body.rows.input?.rows.map(\.sessionId) ?? [] }
-
-    // A point in the row, in the coordinates of the table.
-    func point(row: Int) -> NSPoint {
-        let rect = table.rect(ofRow: row)
+    // A point in the row of the session, in the coordinates of the table.
+    func point(_ session: String) throws -> NSPoint {
+        let place = body.rows.entries.firstIndex { entry in
+            if case .spot(.row(session), _) = entry { true } else { false }
+        }
+        let rect = table.rect(ofRow: try #require(place))
         return NSPoint(x: rect.minX + 40, y: rect.midY)
     }
 }
@@ -340,23 +339,21 @@ struct RowMenuTests {
             driver.menu.close()
             overview.window.close()
         }
-        let ids = overview.shownIDs
-        try #require(ids.count == 2)
-        overview.table.send(.rightMouseDown, at: overview.point(row: 0))
+        overview.table.send(.rightMouseDown, at: try overview.point(s1))
         #expect(driver.menu.isOpen)
         #expect(h.selection.selectedId == nil)
         // The app gives each press to the menu first (its event monitor). A nil result stops the
         // press.
-        let point = overview.table.convert(overview.point(row: 1), to: nil)
+        let point = overview.table.convert(try overview.point(s2), to: nil)
         let press = try MenuDriver.mouse(.leftMouseDown, at: point, in: overview.window)
         if let event = driver.menu.handleMouse(press) { overview.table.mouseDown(with: event) }
         overview.table.mouseUp(
             with: try MenuDriver.mouse(.leftMouseUp, at: point, in: overview.window))
         #expect(!driver.menu.isOpen)
         #expect(h.selection.selectedId == nil)
-        overview.table.send(.leftMouseDown, at: overview.point(row: 1))
-        overview.table.send(.leftMouseUp, at: overview.point(row: 1))
-        expectEqual(h.selection.selectedId, ids[1])
+        overview.table.send(.leftMouseDown, at: try overview.point(s2))
+        overview.table.send(.leftMouseUp, at: try overview.point(s2))
+        expectEqual(h.selection.selectedId, s2)
     }
 
     // The menu of a row that went before the right-click shows nothing.

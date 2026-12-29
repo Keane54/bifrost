@@ -14,9 +14,9 @@ package enum PerformanceColours {
         }
     }
 
-    // The lines of the trend have colours with no meaning of a level: the memory line is amber
-    // (tab-8) and the CPU line is blue (icon-5), as the approved mockup has them.
-    package static let memoryLine = ThemeTokens.tabs[7]
+    // The lines of the trend have colours with no meaning of a level: the memory line is amber and
+    // the CPU line is blue (icon-5), as the approved mockup has them.
+    package static let memoryLine = ThemeTokens.ctxMid
     package static let cpuLine = ThemeTokens.icons[4]
 
     // The colour of the memory pressure and of its bar, or nil.

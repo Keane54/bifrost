@@ -27,20 +27,18 @@ package protocol SessionRowSource: AnyObject, Observable {
     var updatedAt: Int? { get }
     // What happened while the user was away, or nil when there's nothing to show.
     var recent: RecentActivity? { get }
-    // Take one session out of the recent activity, or all of it with nil.
-    func dismissRecent(_ sessionId: String?)
-    // The user has seen that a session ended unexpectedly.
-    func dismissEnded(_ sessionId: String)
-    // The user has looked at a session, so a finished turn asks for nothing any more. It has no
-    // default, as a source without it would leave every box flashing and nobody would know why.
-    func markSeen(_ sessionId: String)
+    // Put aside the question, the approval or the error of a session, and take that back. Each of
+    // these four gives false when there was nothing to do.
+    func dismiss(_ sessionId: String) -> Bool
+    func restore(_ sessionId: String) -> Bool
+    // Somebody opened the session or marked its new response as read, and marked it as unread.
+    func markSeen(_ sessionId: String) -> Bool
+    func markUnread(_ sessionId: String) -> Bool
 }
 
 extension SessionRowSource {
     package var updatedAt: Int? { nil }
     package var recent: RecentActivity? { nil }
-    package func dismissRecent(_ sessionId: String?) {}
-    package func dismissEnded(_ sessionId: String) {}
 }
 
 extension RegistryService: SessionRowSource {}
@@ -83,14 +81,10 @@ public final class SessionListModel {
         return source.recent
     }
 
-    // Take one session out of the recent activity (its row ID), or all of it with nil.
-    package func dismissRecent(_ sessionId: String? = nil) { source?.dismissRecent(sessionId) }
-
-    // Take the error off a session that ended unexpectedly. It's a parked one from then on.
-    package func dismissEnded(_ sessionId: String) { source?.dismissEnded(sessionId) }
-
-    // Take the box of a finished turn away, as the user has looked at the session.
-    package func markSeen(_ sessionId: String) { source?.markSeen(sessionId) }
+    package func dismiss(_ sessionId: String) -> Bool { source?.dismiss(sessionId) ?? false }
+    package func restore(_ sessionId: String) -> Bool { source?.restore(sessionId) ?? false }
+    package func markSeen(_ sessionId: String) -> Bool { source?.markSeen(sessionId) ?? false }
+    package func markUnread(_ sessionId: String) -> Bool { source?.markUnread(sessionId) ?? false }
 
     // True from the first active poll of the registry. Until then a chat shows "Waiting for the
     // session list.". With no claude, the list never loads.

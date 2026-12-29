@@ -36,7 +36,7 @@ final class FixedBoxView: NSView {
         addSubview(content)
         if let title {
             bar.layer?.backgroundColor = ThemeTokens.title.cgColor
-            titleText.show(title: title, suffix: nil)
+            titleText.show(title)
             bar.addSubview(titleText)
             addSubview(bar)
         }

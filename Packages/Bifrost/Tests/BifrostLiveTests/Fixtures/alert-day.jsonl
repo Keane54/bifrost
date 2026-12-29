@@ -14,7 +14,7 @@
 {"at": "09:03:25", "list": {"api": {"status": "busy", "waitingFor": null}}}
 {"at": "09:03:40", "list": {"api": {"status": "waiting", "waitingFor": "permission prompt"}}}
 {"at": "09:04:00", "say": "The user allows it.", "from": "api", "hook": "tool.call", "event": {"tool": "Bash"}, "sends": [{"kind": "tool.done", "tool": "Bash"}], "list": {"api": {"status": "busy", "waitingFor": null}}}
-{"at": "09:05:00", "say": "The turn ends, and the list shows api busy until half past ten, as its background agents run.", "from": "api", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Done."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Done.", "now": {"agents": [{"id": "agent-1", "state": "running"}]}}], "expect": ["Finished"]}
+{"at": "09:05:00", "say": "The turn ends, and the list shows api busy until half past ten, as its background agents run.", "from": "api", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Done."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Done.", "now": {"agents": [{"id": "agent-1", "state": "running"}]}}], "expect": ["New response"]}
 {"at": "09:15:00", "say": "Nobody answered for ten minutes, but agent-1 still works, so the box stays yellow and there's no sound.", "from": "api"}
 
 {"at": "09:40:00", "say": "Another background agent reports back, which wakes the session.", "from": "api", "hook": "prompt.submit", "event": {"origin": {"kind": "task-notification"}}, "sends": [{"kind": "prompt", "person": false}]}
@@ -46,20 +46,20 @@
 {"at": "10:30:01", "say": "Two at once make one sound.", "from": "docs", "hook": "classic.PermissionRequest", "event": {"tool_name": "Edit"}, "sends": [{"kind": "permission", "tool": "Edit"}], "expect": ["Requires approval"]}
 {"at": "10:31:00", "from": "web", "hook": "tool.call", "event": {"tool": "Edit"}, "sends": [{"kind": "tool.done", "tool": "Edit"}]}
 {"at": "10:31:05", "from": "docs", "hook": "tool.call", "event": {"tool": "Edit"}, "sends": [{"kind": "tool.done", "tool": "Edit"}]}
-{"at": "10:32:00", "from": "web", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Done."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Done."}], "list": {"web": {"status": "idle"}}, "expect": ["Finished"]}
-{"at": "10:32:05", "from": "docs", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Done."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Done."}], "list": {"docs": {"status": "idle"}, "api": {"status": "idle"}}, "expect": ["Finished"]}
+{"at": "10:32:00", "from": "web", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Done."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Done."}], "list": {"web": {"status": "idle"}}, "expect": ["New response"]}
+{"at": "10:32:05", "from": "docs", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Done."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Done."}], "list": {"docs": {"status": "idle"}, "api": {"status": "idle"}}, "expect": ["New response"]}
 {"at": "10:33:00", "say": "The user answers docs, and it's done in a minute. web waits.", "from": "docs", "hook": "prompt.submit", "event": {"origin": {"kind": "composer"}}, "sends": [{"kind": "prompt", "person": true}]}
 {"at": "10:33:00", "from": "docs", "hook": "turn.start", "event": {}, "sends": [{"kind": "turn.start"}]}
 {"at": "10:34:00", "from": "docs", "hook": "turn.complete", "event": {"reason": "aborted", "answer": ""}, "sends": [{"kind": "turn.complete", "reason": "aborted", "answer": ""}]}
 {"at": "10:42:00", "from": "web", "expect": ["sound"]}
 
 {"at": "11:00:00", "say": "Four sessions without Live details, which only the list tells about.", "list": {"old": {"status": "busy", "waitingFor": null}, "one": {"status": "busy"}, "two": {"status": "busy"}, "three": {"status": "busy"}}}
-{"at": "11:05:00", "list": {"old": {"status": "waiting", "waitingFor": "permission prompt"}, "one": {"status": "waiting", "waitingFor": "permission prompt"}, "two": {"status": "waiting", "waitingFor": "permission prompt"}, "three": {"status": "waiting", "waitingFor": "permission prompt"}}, "expect": ["4 sessions require attention", "sound"]}
+{"at": "11:05:00", "list": {"old": {"status": "waiting", "waitingFor": "permission prompt"}, "one": {"status": "waiting", "waitingFor": "permission prompt"}, "two": {"status": "waiting", "waitingFor": "permission prompt"}, "three": {"status": "waiting", "waitingFor": "permission prompt"}}, "expect": ["4 sessions need attention", "sound"]}
 {"at": "11:06:00", "list": {"old": {"status": "busy", "waitingFor": null}, "one": {"status": "busy", "waitingFor": null}, "two": {"status": "busy", "waitingFor": null}, "three": {"status": "busy", "waitingFor": null}}}
-{"at": "11:20:00", "list": {"old": {"status": "idle"}, "one": {"status": "idle"}, "two": {"status": "idle"}, "three": {"status": "idle"}}, "expect": ["4 sessions require attention"]}
+{"at": "11:20:00", "list": {"old": {"status": "idle"}, "one": {"status": "idle"}, "two": {"status": "idle"}, "three": {"status": "idle"}}, "expect": ["4 sessions need attention"]}
 {"at": "11:30:00", "expect": ["sound"]}
 {"at": "11:40:00", "say": "A long turn of a session without Live details counts once.", "list": {"one": {"status": "busy"}}}
-{"at": "12:30:00", "from": "one", "list": {"one": {"status": "idle"}}, "expect": ["Finished"]}
+{"at": "12:30:00", "from": "one", "list": {"one": {"status": "idle"}}, "expect": ["New response"]}
 {"at": "12:40:00", "from": "one", "expect": ["sound"]}
 
 {"at": "13:00:00", "say": "The user looks at Bifrost, so the box is enough, with its sound.", "window": "front"}
@@ -73,13 +73,13 @@
 
 {"at": "13:58:00", "from": "docs", "hook": "prompt.submit", "event": {"origin": {"kind": "slack-ping"}}, "sends": [{"kind": "prompt", "person": true}]}
 {"at": "13:58:00", "from": "docs", "hook": "turn.start", "event": {}, "sends": [{"kind": "turn.start"}], "list": {"docs": {"status": "busy"}}}
-{"at": "14:00:00", "from": "docs", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Done."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Done."}], "list": {"docs": {"status": "idle"}}, "expect": ["Finished"]}
+{"at": "14:00:00", "from": "docs", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Done."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Done."}], "list": {"docs": {"status": "idle"}}, "expect": ["New response"]}
 {"at": "14:05:00", "say": "The user ends docs, so nothing comes at 14:10.", "from": "docs", "hook": "session.end", "event": {"reason": "prompt_input_exit"}, "sends": [{"kind": "session.end", "reason": "prompt_input_exit"}], "list": {"docs": null}}
 
 {"at": "15:30:00", "say": "The user types while a woken turn runs, so its end is theirs.", "from": "web", "hook": "prompt.submit", "event": {"origin": {"kind": "peer"}}, "sends": [{"kind": "prompt", "person": false}]}
 {"at": "15:30:00", "from": "web", "hook": "turn.start", "event": {}, "sends": [{"kind": "turn.start"}], "list": {"web": {"status": "busy"}}}
 {"at": "15:31:00", "from": "web", "hook": "prompt.submit", "event": {"origin": {"kind": "composer"}}, "sends": [{"kind": "prompt", "person": true}]}
-{"at": "15:33:00", "from": "web", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Done."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Done."}], "list": {"web": {"status": "idle"}}, "expect": ["Finished"]}
+{"at": "15:33:00", "from": "web", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Done."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Done."}], "list": {"web": {"status": "idle"}}, "expect": ["New response"]}
 {"at": "15:43:00", "from": "web", "expect": ["sound"]}
 
 {"at": "16:10:00", "from": "api", "hook": "prompt.submit", "event": {"origin": {"kind": "composer"}}, "sends": [{"kind": "prompt", "person": true}]}
@@ -88,7 +88,7 @@
 {"at": "16:12:00", "from": "api", "hook": "tool.call", "event": {"tool": "Bash"}, "sends": [{"kind": "tool.done", "tool": "Bash"}]}
 {"at": "16:13:00", "say": "Another prompt after more work is another time.", "from": "api", "hook": "classic.PermissionRequest", "event": {"tool_name": "Bash"}, "sends": [{"kind": "permission", "tool": "Bash"}], "expect": ["Requires approval", "sound"]}
 {"at": "16:14:00", "from": "api", "hook": "tool.call", "event": {"tool": "Bash"}, "sends": [{"kind": "tool.done", "tool": "Bash"}]}
-{"at": "16:15:00", "from": "api", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Done."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Done."}], "list": {"api": {"status": "idle"}}, "expect": ["Finished"]}
+{"at": "16:15:00", "from": "api", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Done."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Done."}], "list": {"api": {"status": "idle"}}, "expect": ["New response"]}
 {"at": "16:20:00", "say": "An hour of a schedule and other agents waking api, all quiet. The answer of 16:15 still waits, but nobody hears of it twice.", "from": "api", "hook": "prompt.submit", "event": {"origin": {"kind": "scheduled-trigger"}}, "sends": [{"kind": "prompt", "person": false}]}
 {"at": "16:20:00", "from": "api", "hook": "turn.start", "event": {}, "sends": [{"kind": "turn.start"}], "list": {"api": {"status": "busy"}}}
 {"at": "16:21:00", "from": "api", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Nothing new."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Nothing new."}], "list": {"api": {"status": "idle"}}}
@@ -102,7 +102,7 @@
 {"at": "16:50:00", "from": "web", "hook": "turn.start", "event": {}, "sends": [{"kind": "turn.start"}], "list": {"web": {"status": "busy"}}}
 {"at": "16:50:10", "from": "web", "hook": "agent.spawn", "event": {"description": "The first half", "answers": {"model": "m", "agentId": "agent-2"}}, "sends": []}
 {"at": "16:50:20", "from": "web", "hook": "agent.spawn", "event": {"description": "The second half", "answers": {"model": "m", "agentId": "agent-3"}}, "sends": []}
-{"at": "16:51:00", "from": "web", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Two agents are on it."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Two agents are on it.", "now": {"agents": [{"id": "agent-2", "state": "running"}, {"id": "agent-3", "state": "running"}]}}], "expect": ["Finished"]}
+{"at": "16:51:00", "from": "web", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Two agents are on it."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Two agents are on it.", "now": {"agents": [{"id": "agent-2", "state": "running"}, {"id": "agent-3", "state": "running"}]}}], "expect": ["New response"]}
 {"at": "16:55:00", "from": "web", "hook": "agent.report", "event": {"agentId": "agent-2", "status": "completed", "text": "Half done."}, "sends": []}
 {"at": "16:55:01", "from": "web", "hook": "prompt.submit", "event": {"origin": {"kind": "task-notification"}}, "sends": [{"kind": "prompt", "person": false}]}
 {"at": "16:55:01", "from": "web", "hook": "turn.start", "event": {}, "sends": [{"kind": "turn.start", "now": {"agents": [{"id": "agent-3", "state": "running"}]}}]}
@@ -110,7 +110,7 @@
 {"at": "16:58:00", "from": "web", "hook": "agent.report", "event": {"agentId": "agent-3", "status": "completed", "text": "All done."}, "sends": []}
 {"at": "16:58:01", "from": "web", "hook": "prompt.submit", "event": {"origin": {"kind": "task-notification"}}, "sends": [{"kind": "prompt", "person": false}]}
 {"at": "16:58:01", "from": "web", "hook": "turn.start", "event": {}, "sends": [{"kind": "turn.start"}]}
-{"at": "16:59:00", "from": "web", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Both halves are in."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Both halves are in."}], "list": {"web": {"status": "idle"}}, "expect": ["Finished"]}
+{"at": "16:59:00", "from": "web", "hook": "turn.complete", "event": {"reason": "answer", "answer": "Both halves are in."}, "sends": [{"kind": "turn.complete", "reason": "answer", "answer": "Both halves are in."}], "list": {"web": {"status": "idle"}}, "expect": ["New response"]}
 {"at": "17:09:00", "from": "web", "expect": ["sound"]}
 
 {"at": "17:15:00", "say": "The day ends."}

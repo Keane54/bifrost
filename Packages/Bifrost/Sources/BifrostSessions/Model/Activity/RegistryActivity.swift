@@ -28,8 +28,10 @@ extension SessionRegistry {
             if at == old.at, let seq, let last = old.seq, seq <= last { return }
         }
         doings[sessionId] = DoingLine(doing: new, at: at, seq: seq)
-        guard let rowId = rowId(hearing: sessionId), let s = sessions[rowId] else { return }
+        guard let rowId = rowId(hearing: sessionId) else { return }
         noteAgents(rowId, from: old?.doing, to: new)
+        checkDismissal(rowId, new, at: at)
+        guard let s = sessions[rowId] else { return }
         // A state event or a box that came later has the last word.
         if let last = s.lastEventAt, at < last { return }
         if let since = s.machine.box.since, at < since { return }
@@ -62,6 +64,11 @@ extension SessionRegistry {
     // The start of the turn that runs, as far as the mod of a live row says.
     func turnNow(_ rowId: String) -> Int? { doingLine(rowId)?.doing.turn }
 
+    // True while a call or question of a live row has no answer, as far as the mod says.
+    func hasUndecided(_ rowId: String) -> Bool { (doingLine(rowId)?.doing.undecided ?? 0) > 0 }
+
+    func hasAgents(_ rowId: String) -> Bool { Self.hasAgents(doingLine(rowId)?.doing) }
+
     // The newest line of a row that is live.
     private func doingLine(_ rowId: String) -> DoingLine? {
         liveOf(rowId) ? doings[currentOf(rowId)] : nil
@@ -85,7 +92,10 @@ extension SessionRegistry {
         let doing = doingLine(s.sessionId)?.doing
         activity.lastActivityAt = doing?.seen
         activity.agents = doing.map(agents) ?? []
-        if isLive { activity.lastResponse = s.lastResponse }
+        let response = isLive ? s.response : nil
+        activity.lastResponse = response?.text
+        activity.respondedAt = response == nil ? nil : s.respondedAt
+        activity.isResponseCut = response?.isCut ?? false
         switch s.machine.box {
         case .red(.error, let since, _):
             activity.state = .error
@@ -99,10 +109,11 @@ extension SessionRegistry {
             activity.state = .question
             activity.since = since
             activity.background = doing?.background ?? []
-            // An answer says last what it wants to know.
-            activity.request = ActivityText.ending(
-                activity.lastResponse, max: ActivityText.questionMax
-            ).map { .questions([SessionQuestion($0)]) }
+            // The question shows once, so the response goes up to it.
+            activity.request = response.map { .questions([SessionQuestion($0.question)]) }
+            activity.lastResponse = response.flatMap {
+                $0.beforeQuestion.isEmpty ? nil : $0.beforeQuestion
+            }
         case .none, .yellow, .red(.escalated, _, _):
             settle(&activity, s, doing, isLive: isLive)
         }
@@ -145,9 +156,8 @@ extension SessionRegistry {
     // answer before it's done. One that nobody has news of doesn't count, or a lost end would keep
     // the box yellow for ever.
     func escalatesFrom(_ rowId: String) -> Int? {
-        let doing = doingLine(rowId)?.doing
-        guard !Self.hasAgents(doing) else { return nil }
-        return doing?.agents.compactMap(\.endedAt).max() ?? .min
+        guard !hasAgents(rowId) else { return nil }
+        return doingLine(rowId)?.doing.agents.compactMap(\.endedAt).max() ?? .min
     }
 
     // True when the turn of a background session ended on a question in ordinary words, as only
@@ -217,7 +227,8 @@ extension SessionRegistry {
             return
         case (_, .red(.question, _, _)):
             // The last line, as that's the one that asks.
-            let lines = activityOf(s).lastResponse?.split(whereSeparator: \.isNewline)
+            let question = liveOf(rowId) ? s.response?.question : nil
+            let lines = question?.split(whereSeparator: \.isNewline)
             history.addQuestion(
                 rowId, name: name, at: since, text: lines?.last.map(String.init))
         case (_, .yellow):
@@ -290,17 +301,4 @@ extension SessionRegistry {
         case nil: break
         }
     }
-
-    // Somebody looked at the session. False when that changed nothing.
-    package mutating func markSeen(_ rowId: String, at: Int) -> Bool {
-        guard let machine = sessions[rowId]?.machine else { return false }
-        let next = machine.looked(at: at, hasAgents: Self.hasAgents(doingLine(rowId)?.doing))
-        guard next != machine else { return false }
-        setMachine(rowId, next)
-        sessions[rowId]?.lookedAt = at
-        return true
-    }
-
-    // The user has seen that the session ended. It's a parked one from now on.
-    package mutating func dismissEnded(_ rowId: String) { sessions[rowId]?.lost = nil }
 }

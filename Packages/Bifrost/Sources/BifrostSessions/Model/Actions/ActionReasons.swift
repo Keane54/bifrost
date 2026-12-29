@@ -33,6 +33,9 @@ package enum ActionReasons {
     package static let terminalUnknown =
         "Bifrost doesn't know which terminal app this session runs in."
 
+    // Dismiss and Mark as read, and the two that take them back.
+    package static let nothingToMark = "Not available any more."
+
     // Resume all.
     package static let nothingToResume = "No sessions to resume."
     package static let resumeAllRuns = "Resume all is already running."

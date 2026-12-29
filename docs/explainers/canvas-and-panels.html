@@ -190,9 +190,7 @@ time Bifrost starts.</p>
   <li>A <a class="g" href="#g-frame">frame</a> (<code>FrameView</code>). The chat frame overlaps two frames below it, so it
   gets the backdrop blur, while Settings doesn't overlap any frame below it, so it has none.</li>
   <li>The title bar (<code>TitleBarView</code>), which shows the panel's title or the frame's
-  <a class="g" href="#g-tab">tabs</a>, followed by the Panel menu and the minimise and close buttons. An
-  <a class="g" href="#g-overview">Overview</a>'s title ends with the name of its tab set in dim brackets, such as
-  "Overview (Default)", which the Overview part gives through <code>PanelBodies.titleSuffix(for:)</code>.</li>
+  <a class="g" href="#g-tab">tabs</a>, followed by the Panel menu and the minimise and close buttons.</li>
   <li>The <a class="g" href="#g-body">body</a>, the view that draws the active panel, which here is a chat's terminal.
   The frame on top gets the bright accent line along its top edge and a cyan glow.</li>
   <li>The side bar button for a minimised frame, which brings the frame back when you click it.</li>
@@ -240,10 +238,9 @@ always in this order:</p>
 a chat or Show Info ID, the session ID can be written in upper or lower case.</p>
 <div class="scroll"><table class="stack">
   <tr><th>Panel ID</th><th>Kind</th><th>Default size</th><th>What it shows now</th></tr>
-  <tr><td><code>overview:1</code> to <code>overview:99</code></td><td>Overview</td><td>760 × 360</td><td>The Overview: its tabs, its table of sessions and its error line (<code>OverviewPanels</code>)</td></tr>
+  <tr><td><code>overview:1</code> to <code>overview:99</code></td><td>Overview</td><td>760 × 360</td><td>The Overview: its list of sessions, its keys and its error line (<code>OverviewPanels</code>)</td></tr>
   <tr><td><code>chat:&lt;session ID&gt;</code></td><td>Chat</td><td>720 × 480</td><td>A live terminal (<code>ChatTerminals</code>)</td></tr>
   <tr><td><code>show-info:&lt;session ID&gt;</code></td><td>Show Info</td><td>460 × 560</td><td>The details of the session and the pull request of its branch (<code>ShowInfoPanels</code>)</td></tr>
-  <tr><td><code>overview-settings:&lt;n&gt;</code></td><td>Overview Settings</td><td>360 × 420</td><td>The tab settings of <code>overview:&lt;n&gt;</code> (<code>OverviewSettingsPanels</code>)</td></tr>
   <tr><td><code>module:&lt;module&gt;:&lt;panel&gt;</code></td><td>Module</td><td>560 × 420</td><td>A placeholder for now (<code>LaterPanel</code>)</td></tr>
   <tr><td><code>selected-item</code></td><td>Selected Item</td><td>360 × 300</td><td>The selected session with its actions and its send box (<code>SelectedItemPanels</code>). The panel stays empty until Bifrost has found <code>claude</code>, because its actions need the session commands</td></tr>
   <tr><td><code>settings</code></td><td>Settings</td><td>720 × 540</td><td>None any more. Settings has a window of its own, and only an older saved layout still names the panel</td></tr>
@@ -305,8 +302,8 @@ every edge case.</p>
   <div class="card"><h3>Minimise and lock</h3><p>A minimised frame keeps its place in that order but is hidden, and
   nothing snaps or stacks onto it while it's hidden. A frame you've locked from its Panel menu can't be moved or
   resized, and it won't give up any of its tabs, either by tearing one out or by stacking onto another frame. When
-  the frame shows an <a class="g" href="#g-overview">Overview</a>, the same menu also opens that Overview's settings
-  and holds a field for renaming its set of tabs (<code>FrameMenu</code>).</p></div>
+  the frame shows an <a class="g" href="#g-overview">Overview</a>, the same menu also shows
+  its details and restores what you've dismissed (<code>FrameMenu</code>).</p></div>
   <div class="card"><h3>Blur</h3><p>A frame only gets the backdrop blur while it overlaps a visible frame below it, so
   a frame over nothing but the background has none. The graphics card has to redo every blur each time the animated
   background redraws, which means the fewer frames that blur, the less it costs.</p></div>
@@ -434,10 +431,10 @@ only part of Bifrost that writes these layouts.</p>
 <h2 id="menus">Menus</h2>
 <p class="lead">Every menu inside the window is a <a class="g" href="#g-bifrost-menu">Bifrost menu</a>: a small dark
 box in the app's own colours and font. The Panel menu of a
-frame uses it, and so do the right-click menu of an Overview row and the Overview's tab menu. Only the menu bar at the
+frame uses it, and so does the right-click menu of an Overview row. Only the menu bar at the
 top of the screen stays a standard macOS menu. The Panel menu of each
 <a class="g" href="#g-frame">frame</a> opens below the frame's menu button, 208 units wide, and holds the Lock check
-box, plus "Overview settings…" and the name of the tab set for an <a class="g" href="#g-overview">Overview</a>.
+box, plus Details and "Restore dismissed" for an <a class="g" href="#g-overview">Overview</a>.
 <a href="../behaviour/menu.md">menu.md</a> has the full rules.</p>
 <div class="fig small">
 <svg viewBox="0 0 680 270" role="img" aria-label="A frame near the bottom edge of the window, with its Panel menu below the menu button as a separate panel that reaches past the window edge">
@@ -446,13 +443,12 @@ box, plus "Overview settings…" and the name of the tab set for an <a class="g"
   <line x1="300" y1="110.5" x2="510" y2="110.5" stroke="#8fdcec" stroke-opacity=".35"/>
   <text x="310" y="126" font-size="11">Overview</text>
   <g transform="translate(447,122)"><circle cx="0" cy="0" r="1.4" class="dots"/><circle cx="5" cy="0" r="1.4" class="dots"/><circle cx="10" cy="0" r="1.4" class="dots"/><path d="M24,0h9M44,-4l8,8M52,-4l-8,8" class="glyph"/></g>
-  <rect x="268" y="138" width="190" height="118" fill="#2a2a2a" stroke="rgba(255,255,255,.2)"/>
-  <text x="280" y="158" font-size="11">Overview settings…</text>
-  <rect x="269" y="166" width="188" height="20" fill="rgba(255,255,255,.1)"/>
-  <path d="M281,176l3,3 6,-6" class="glyph"/><text x="300" y="180" font-size="11">Lock</text>
-  <text x="280" y="204" font-size="11">Tab set name</text>
-  <rect x="280" y="212" width="166" height="26" fill="#0a0a0a" stroke="rgba(255,255,255,.2)"/>
-  <text x="288" y="229" font-size="11" class="tm">Default</text>
+  <rect x="268" y="138" width="190" height="98" fill="#2a2a2a" stroke="rgba(255,255,255,.2)"/>
+  <text x="280" y="158" font-size="11">Restore dismissed (2)</text>
+  <path d="M269,170 h188" stroke="rgba(255,255,255,.2)"/>
+  <rect x="269" y="178" width="188" height="20" fill="rgba(255,255,255,.1)"/>
+  <path d="M281,188l3,3 6,-6" class="glyph"/><text x="300" y="192" font-size="11">Details</text>
+  <text x="300" y="218" font-size="11">Lock</text>
   <text x="530" y="196" class="td">its own panel, which can</text><text x="530" y="210" class="td">reach past the window</text>
   <path d="M462,200 h62" class="ln"/>
   <text x="140" y="132" class="td" text-anchor="middle">the focus comes back</text>
@@ -468,8 +464,7 @@ box, plus "Overview settings…" and the name of the tab set for an <a class="g"
   the window's edge it can reach past it.</p></div>
   <div class="card g"><h3>The focus stays with the window</h3><p>As with every macOS menu, the main window stays the
   <a class="g" href="#g-key-window">key window</a> while a menu is open, and it passes each key press to the menu: the
-  arrows, Return, Esc and typing to jump to a row. Only the text box of a field takes the key focus into the menu's
-  panel while it edits, and hands it back afterwards. A press outside, Esc, a choice, switching to another app or
+  arrows, Return, Esc and typing to jump to a row. A press outside, Esc, a choice, switching to another app or
   the window losing the focus closes the menu, and the old
   <a class="g" href="#g-first-responder">first responder</a>, such as a chat's terminal, keeps or gets back the keys.
   A chosen row acts after the close, so a dialog it opens keeps the focus.</p></div>
@@ -478,10 +473,6 @@ box, plus "Overview settings…" and the name of the tab set for an <a class="g"
   its place, greyed out, with the reason in its tooltip. The menu shows the row as it was at the right-click, but a
   choice hands the <a class="g" href="#g-action-runner">action runner</a> only the row's ID, and the runner checks the
   row as it is now before anything happens.</p></div>
-  <div class="card g"><h3>The tab menu of an Overview</h3><p>Right-clicking a tab of an Overview opens its tab menu
-  at the pointer. The tab bar knows where each tab is, so it finds the tab under the click. A filter or a column is a
-  check box row that keeps the menu open, so you can change several in one go, and the table changes straight
-  away.</p></div>
 </div>
 
 <h2 id="dialogs">Dialogs</h2>
@@ -557,7 +548,7 @@ bottom-left.</p>
     760 × 360.</li>
     <li>Show the window, apply the saved display mode, then start the services.</li></ol></div>
   <div class="card g"><h3>What each file holds</h3><p><code>ui-state.json</code> holds a snapshot of the current
-  layout and up to 20 named layouts. It also carries data for features that aren't built yet (each Overview's settings,
+  layout and up to 20 named layouts. It also carries data for features that aren't built yet (what each Overview remembers,
   the history of recent folders, models and slash commands, and the Performance panel's state), which Bifrost keeps
   exactly as it found it.
   <code>window-state.json</code> holds the display mode and the window's bounds.</p>
@@ -580,11 +571,11 @@ which lives in <code>App/Bifrost/</code> at the top of the repository.</p>
   <tr><td><code>BifrostLayout/UI/WindowLayoutModel.swift</code></td><td>The main-actor model that owns the layout, along with drags, the starting layout and the save hook</td></tr>
   <tr><td><code>BifrostWindows/UI/CanvasView.swift</code>, <code>FrameView.swift</code>, <code>TitleBarView.swift</code></td><td>Drawing, pointer input and moving bodies between frames</td></tr>
   <tr><td><code>BifrostLayout/UI/PanelBodies.swift</code>, <code>BifrostWindows/UI/PanelBodiesHub.swift</code></td><td>Where each panel's body comes from</td></tr>
-  <tr><td><code>BifrostWindows/Model/MenuRow.swift</code>, <code>MenuNavigation.swift</code>, <code>BifrostWindows/UI/BifrostMenu.swift</code>, <code>MenuPanel.swift</code>, <code>MenuView.swift</code>, <code>MenuRowViews.swift</code>, <code>FrameMenu.swift</code></td><td>The Bifrost menu: its rows, the rules of its keys and pointer, the presenter that shows it, its panel and SwiftUI rows, and the Panel menu of a frame (Lock, plus the Overview settings item and the tab set name field for an Overview)</td></tr>
+  <tr><td><code>BifrostWindows/Model/MenuRow.swift</code>, <code>MenuNavigation.swift</code>, <code>BifrostWindows/UI/BifrostMenu.swift</code>, <code>MenuPanel.swift</code>, <code>MenuView.swift</code>, <code>MenuRowViews.swift</code>, <code>FrameMenu.swift</code></td><td>The Bifrost menu: its rows, the rules of its keys and pointer, the presenter that shows it, its panel and SwiftUI rows, and the Panel menu of a frame (Lock, plus Details and Restore dismissed for an Overview)</td></tr>
   <tr><td><code>BifrostWindows/UI/Actions/ActionRunner.swift</code>, <code>TimedLine.swift</code>, <code>RowMenu.swift</code></td><td>The action runner with its notice and error lines, and the row menu of an Overview</td></tr>
   <tr><td><code>BifrostWindows/UI/Actions/WorkspaceApps.swift</code></td><td>Opening a folder in an app, bringing an app to the front and the clipboard, with the check of what's at a path</td></tr>
   <tr><td><code>BifrostWindows/UI/Actions/DialogHost.swift</code>, <code>ConfirmDialog.swift</code>, <code>RenameDialog.swift</code>, <code>NewSessionDialog.swift</code></td><td>The dialog layer over the canvas and the dialogs it shows</td></tr>
-  <tr><td><code>BifrostWindows/UI/SelectedItem/SelectedItemPanel.swift</code>, <code>SelectedItemView.swift</code>, <code>ActionButton.swift</code>, <code>SendBoxModel.swift</code>, <code>SendBoxView.swift</code></td><td>The Selected Item panel: the facts and the action buttons of the selected row, and the send box with a draft for each session</td></tr>
+  <tr><td><code>BifrostWindows/UI/SelectedItem/SelectedItemPanel.swift</code>, <code>SelectedItemView.swift</code>, <code>SendBoxModel.swift</code>, <code>SendBoxView.swift</code></td><td>The Selected Item panel: the state of the selected session, its last response, its activity and the facts about it, and the send box with a draft for each session</td></tr>
   <tr><td><code>BifrostWindows/UI/SideBar*.swift</code>, <code>LayoutPopover.swift</code></td><td>The side bar's model and view and the Layouts popover (<code>SideBarModel</code>, <code>SideBarView</code>, <code>LayoutPopover</code>)</td></tr>
   <tr><td><code>BifrostWindows/UI/ShellWindow.swift</code>, <code>BifrostWindow.swift</code></td><td>The <code>NSWindow</code> itself, its bounds, Borderless mode and the AppKit window callbacks</td></tr>
   <tr><td><code>BifrostWindows/UI/DisplayModeController.swift</code></td><td>The state machine that tracks the display mode</td></tr>
@@ -607,8 +598,7 @@ which lives in <code>App/Bifrost/</code> at the top of the repository.</p>
   <dt id="g-bifrostlayout">BifrostLayout</dt><dd>The Swift module that holds the layout model and the rules for
   changing it. The views that draw the layout live in a separate module, BifrostWindows.</dd>
   <dt id="g-bifrost-menu">Bifrost menu</dt><dd>The one menu type of the menus inside the window: the Panel menu of a
-  frame, the row menu that a right-click on an Overview row opens, and the tab menu of an Overview tab. It's a box in
-  Bifrost's own colours and font that floats above the window in a panel of its own. The pop-up pickers of the New
+  frame, and the row menu that a right-click on an Overview row opens. It's a box in Bifrost's own colours and font that floats above the window in a panel of its own. The pop-up pickers of the New
   session dialog and of Settings are the only menus in the window that are standard macOS menus for now.</dd>
   <dt id="g-body">Body</dt><dd>The view that draws a panel's content inside its frame, such as a chat's terminal. A
   panel keeps the same body for as long as it's open.</dd>
@@ -629,7 +619,7 @@ which lives in <code>App/Bifrost/</code> at the top of the repository.</p>
   <dt id="g-main-actor">Main actor</dt><dd>In Swift, the context that runs on the main thread, which is where all the
   UI code runs.</dd>
   <dt id="g-overview">Overview</dt><dd>A panel that lists your Claude Code sessions. You can have up to 99 of them
-  open, and each has its own set of up to 12 tabs, which you edit in its Overview Settings panel.</dd>
+  open, and each remembers its own folds.</dd>
   <dt id="g-owned">Owned session</dt><dd>A session that Claude Code's background service runs, which means Bifrost can
   attach a terminal to it.</dd>
   <dt id="g-panel">Panel</dt><dd>Anything you can open on the canvas, such as an Overview, a chat or Settings. A panel

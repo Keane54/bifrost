@@ -67,23 +67,8 @@ package enum ThemeTokens {
         icons[min(max(number, 1), icons.count) - 1]
     }
 
-    // MARK: - The Overview
+    // MARK: - The sessions
 
-    // The colours of the projects, project-1 to project-8: the glyph of a row icon. No colour is
-    // yellow, red, orange or grey, so a project colour is not a box colour or the parked colour.
-    package static let projects: [TokenColour] = [
-        .rgb(0x93, 0xc5, 0xfd), .rgb(0x60, 0xa5, 0xfa), .rgb(0x2d, 0xd4, 0xbf),
-        .rgb(0x4a, 0xde, 0x80), .rgb(0x34, 0xd3, 0x99), .rgb(0x7a, 0xa2, 0xd6),
-        .rgb(0x38, 0xbd, 0xf8), .rgb(0xa3, 0xd6, 0x3a),
-    ]
-    // The colours of the Overview tabs, tab-1 to tab-12. The index of a colour is the colour of
-    // a tab (OverviewTab.colour).
-    package static let tabs: [TokenColour] = [
-        .rgb(0x7c, 0xc4, 0xd6), .rgb(0x8f, 0xb8, 0xe8), .rgb(0x86, 0xc4, 0x8f),
-        .rgb(0x5f, 0xb3, 0xa1), .rgb(0x6f, 0x9f, 0xe6), .rgb(0x9f, 0xd0, 0xc0),
-        .rgb(0xe0, 0x44, 0x3c), .rgb(0xd4, 0x73, 0x0a), .rgb(0xfd, 0xe6, 0x8a),
-        .rgb(0xa3, 0xe6, 0x35), .rgb(0xf2, 0xf2, 0xf2), .rgb(0x7d, 0xd3, 0xfc),
-    ]
     // The colours of the priorities 1 to 5, prio-1 to prio-5.
     package static let priorities: [TokenColour] = [
         .rgb(0xd4, 0x73, 0x0a), .rgb(0x93, 0xc5, 0xfd), .rgb(0x5b, 0x9c, 0xf2),
@@ -123,16 +108,6 @@ package enum ThemeTokens {
     package static let watchDarkBlue = TokenColour.rgb(0x25, 0x63, 0xeb)
     package static let watchWhite = TokenColour.rgb(0xf2, 0xf2, 0xf2)
     package static let watchRowOpacity = 0.12
-
-    // The colour of a project colour, 1 to 8 (the project colour index of a row icon).
-    package static func project(_ number: Int) -> TokenColour {
-        projects[min(max(number, 1), projects.count) - 1]
-    }
-
-    // The colour of a tab colour, 0 to 11 (the colour of an Overview tab).
-    package static func tab(_ index: Int) -> TokenColour {
-        tabs[min(max(index, 0), tabs.count - 1)]
-    }
 
     // The colour of a priority, 1 to 5.
     package static func priority(_ number: Int) -> TokenColour {
@@ -192,8 +167,6 @@ extension ThemeTokens {
         package static let border = 1.0
         package static let paddingY = 4.0
         package static let textSize = 12.0
-        // The height of a line of text: the label of a field row and the text in its box.
-        package static let lineHeight = 16.0
 
         // A row: its height, the space at its sides and the space between its parts.
         package static let rowHeight = 20.0
@@ -225,22 +198,5 @@ extension ThemeTokens {
 
         // A menu below a button opens this far under the button.
         package static let belowGap = 4.0
-
-        // A field row: the label above a box of the background colour with a border. The border
-        // of the box is lighter while the box has the focus.
-        package static let fieldPaddingX = 8.0
-        package static let fieldPaddingY = 4.0
-        package static let fieldGap = 4.0
-        package static let fieldBoxPaddingX = 8.0
-        package static let fieldBoxPaddingY = 4.0
-        package static let fieldFocusBorder = TokenColour.rgb(255, 255, 255, alpha: 0.3)
-
-        // The height of the box of a field row: the border, the space and one line of text.
-        package static var fieldBoxHeight: Double { 2 * border + 2 * fieldBoxPaddingY + lineHeight }
-
-        // The height of a field row.
-        package static var fieldRowHeight: Double {
-            2 * fieldPaddingY + lineHeight + fieldGap + fieldBoxHeight
-        }
     }
 }

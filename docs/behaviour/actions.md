@@ -94,17 +94,21 @@ not whether you can choose it.
 New session and Resume all don't need a row. New session is always on. Resume all is off while it
 already runs, and when none of the parked sessions were active when Bifrost last closed.
 
-The Selected Item panel shows Open, Send message, Run slash command, Compact, Hand over,
-Interrupt, Show Info, Open in terminal and Stop session as buttons, and hides Open while the chat
-window is open (see "The Selected Item panel"). The Hand over button turns to its warning colour
-once the session's context is at 80 percent or more, rounded to the nearest whole percent.
+The header of the Selected Item panel has the one or two that matter most right now as buttons
+("The header"), and the row menu has them all. Hand over is one of them once the session's context
+is at 80 percent or more, rounded to the nearest whole percent, and the Hand over button of a chat
+in Fixed mode turns to its warning colour from then on.
 
 Send message, Rename, Stop session and Delete session ask for more before they act, so their
 labels end in "...". A tooltip shows the name without them.
 
 ## The row menu
 
-Right-clicking a row in the Overview opens its menu, with its entries in three groups:
+Right-clicking a row in the Overview opens its menu. Its first entry is what you can do about the
+session without opening it: Dismiss for a question, an approval or an error, Restore for one you've
+dismissed, "Mark as read" for a new response and "Mark as unread" for an idle session with a
+response ([alerts](alerts.md#dismissing)). It's only there when one of them fits. The rest is in
+three groups:
 
 - Open (only while the chat window is closed), Send message, Run slash command, Compact, Hand
   over and Interrupt;
@@ -166,6 +170,7 @@ fit the action.
 | Set priority, Change colour, Open project | The action runs with the priority, colour or app you picked |
 | Add to watchlist | The session joins the watchlist in the colour you picked, or in light blue from a button or a key |
 | Interrupt, Copy session ID, Open in terminal, Remove from watchlist, Hand over | The action runs with no confirmation |
+| Dismiss, Restore, Mark as read, Mark as unread | The session gets it straight away, and Undo takes it back |
 | New session, Resume all | Nothing here, because they don't need a row |
 
 A good Stop closes the chat window of that session in the same way as Close window, from every
@@ -302,111 +307,152 @@ The Selected Item panel is where you look at the session you've selected and act
 the selected row from the session list by its ID every time something changes, so it always
 shows the row as it is right now. When nothing is selected, or the selected session has left the
 list, the panel says "No session selected." and shows the notice line and the error line of the
-actions at its bottom, the error with a close button. In a frame that's too low for its content,
-the panel scrolls.
+actions at its bottom, the error with a close button.
 
 With a row selected, the panel has these parts, from the top. The details of an Overview are the
 same view ("Details" in [overview](overview.md)).
 
-- The row icon from the Overview, then the name, with the alias tip (the local name and the Claude
-  Code name) as its tooltip. When there's a notice, an info icon comes last, with it in its tooltip.
-- What the session is doing, in the words the Overview uses ("Cells and the icon" in
-  [overview](overview.md)), and how long it's been going. While a tool runs that says "total", as
-  the tool has a time of its own, and a tool that has run for 10 minutes gets a line to itself.
-- When an action has an error or a send failed, the error in words, then the notice and the send
-  box's failure, each on a line of its own and with no info icon. A failed send of another session
-  shows there too, with that session's name, and the close button closes every error it shows.
-- One icon button for each of the panel's actions (listed in "Which actions are on"), then the watch
-  button. That's Add to watchlist for a row that isn't watched, which opens the colours of the row
-  menu below it, or Remove from watchlist for one that is. A button runs its action on the row as it
-  is at the click, and a button that's off keeps its place, faded, with the reason in its tooltip,
-  which VoiceOver reads as its hint. The buttons never take the keyboard focus, so they aren't in
-  the Tab loop, and from the keyboard the action keys do the same work.
-- What the session waits for, when it does: its questions with their choices, or the command, file
-  or tool that needs approval, with the agent that asked. Only one undecided call shows its text.
-  With more than one, nothing says which one the prompt is about, so the box says "Open the session
-  to respond." instead. The blue button opens the session, or its terminal for an external one, as
-  Bifrost never answers a prompt itself.
-- Otherwise the end of the last response, or the reason of an error.
-- Its agents, which the next section describes.
-- The facts: Project, Branch, Priority, Model, Context, Cost and Started, with "-" for anything the
-  row doesn't have, and commands that still run in the background and the app of an external session
-  when there are any. Other sessions in the same folder are named in amber under the branch. The
-  context bar fills to the context percent in the band colour of the percent it shows (green below
-  40, orange from 40 and red from 70), and stays empty without a percent.
-- The send box, which stays at the bottom while the rest scrolls. In a panel lower than 240 units it
-  scrolls too.
+- The header, with an error of the actions under it.
+- What the session waits for, or why it stopped.
+- The tabs Last response, Activity and Info. Only what's in the tab scrolls. The tab you choose
+  stays when you select another session, and where that one is empty the first one with something in
+  it shows instead. A tab with nothing in it is grey and can't be chosen.
+- The send box.
 
-What isn't known is left out, so without the live events only the state word of the session list and
-the facts show. Everything here is in memory only, and never in a log.
+In a panel lower than 260 units all of it scrolls together. What isn't known is left out, so without
+the live events only the state word of the session list and Info show. Everything here is in memory
+only, and never in a log.
 
-Each button has its lucide icon:
+The panel is a SwiftUI view (`SelectedItemView.swift`) with the AppKit send box inside it as a
+representable. The body keeps one send box for its whole life (`SelectedItemPanel.swift`), so the
+box keeps its focus while the view changes around it. `SelectedItemModel` gives everything the panel
+shows as plain values (`SelectedItemDetails`), so the tests can read the panel without clicking it.
 
-| Action | Icon |
-| --- | --- |
-| Open | `app-window` |
-| Send message | `message-square` |
-| Run slash command | `slash` |
-| Compact | `shrink` |
-| Hand over | `arrow-right-left` |
-| Interrupt | `hand` |
-| Show Info | `info` |
-| Open in terminal | `square-terminal` |
-| Stop session | `power` |
-| Add to watchlist, Remove from watchlist | `eye`, `eye-off` |
+### The header
 
-The panel is a SwiftUI view (`SelectedItemView.swift`) in a SwiftUI scroll view, with the AppKit
-send box inside it as a representable. The body keeps one send box for its whole life
-(`SelectedItemPanel.swift`), so the box keeps its focus while the view changes around it.
-`SelectedItemModel` gives everything the panel shows as plain values, so the tests can read the
-panel without clicking it.
+- The name, with the alias tip (the local name and the Claude Code name) as its tooltip. A long one
+  is cut before any button is.
+- The main button is what the state asks for: Answer for a question with choices, Resume for a
+  parked session, Open in terminal for one that runs outside Bifrost, and otherwise Open. Its key
+  from the list is on it.
+- Beside it is Interrupt while the session or one of its agents works, or Hand over once the context
+  is at 80 % and the session can be handed over.
+- The three dots open the row menu ("The row menu"), which has everything else. Send message in it
+  goes to the send box right below.
+- Under the name is the state in the words the Overview uses ("A row" in [overview](overview.md)),
+  with its age. While a tool runs, the tool and its time are there instead, and only the tool is
+  cut when there isn't room.
+- After the age is what you can do about the state without opening the session, by the rule in
+  [alerts](alerts.md#dismissing): a × that dismisses a question, an approval or an error, Restore
+  for one you've dismissed, and "Mark as read" for a new response, which is a tick up to 480 units
+  wide. While it's dismissed, the state and the box with the question are grey. "Mark as unread" is
+  only in the menu of the three dots.
+- At the right of that is how full the context is, always, with a bar in the band colour of the
+  percent (green below 40, orange from 40 and red from 70). Up to 440 units wide the word "Context"
+  goes, and up to 330 the bar becomes a line under the percent and the buttons lose their keys.
+- A notice is an info icon in that line with the text in its tooltip, so nothing moves for it.
 
-### The agents of a session
+When an action has an error or a send failed, it's in words under the header, with a close button
+that closes every error it shows. A failed send of another session shows there too, with that
+session's name.
 
-A session with agents has a line with how many run, are inactive, have finished, were interrupted or
-failed, and a button that shows them (Show agents) or hides them (Hide agents). Each agent counts
-once. An inactive one hasn't ended as far as anybody knows, but the session's own list doesn't have
-it any more, or no tool of it runs and nothing has been heard for 10 minutes. The line stays at the
-top while the list scrolls under it, so Hide agents is always in sight.
+A button acts on the session it was drawn for, also when the selection changes just before the
+click. None of them takes the keyboard focus, so they aren't in the Tab loop, and from the keyboard
+the action keys do the same work.
 
-The list has the ones that need approval first, then the inactive ones, then the longest run. An
-agent that another one started is under it, one step in. The ones that have ended fold into one line
-with an arrow, and when that's open the failed ones come first. The line you pick shows the agent's
-result, who started it, its type and its branch.
+### The last response
 
-From the keyboard, the list takes the focus when it opens: ↑ and ↓ move, Enter opens the fold or the
-session, and Esc goes back to the rows. The turning icon of a working agent is turned by macOS and
-not by Bifrost (`ActivitySign.swift`), and it stops while its line, tab or window is out of sight,
-so a long list costs nothing. `AgentsSection` works out the counts and the order, and
-`AgentsList.swift` draws them.
+The response is Markdown, drawn by the same view that draws descriptions and comments in the PR
+Workspace ("What's been written" in [review-window](review-window.md)), and the
+same rules hold: HTML has a few looks and never does anything, no picture or address is loaded by
+showing it, and only http and https links can be clicked. A wide table or a long line of code
+scrolls sideways by itself and never makes the panel wider.
+
+- It's the first 4,000 characters. A longer one is cut at a line, a block of code that was cut is
+  closed, and the link "Open the session for the rest" is under it ("The last response" in
+  [registry](registry.md) says how it's kept).
+- When the session asks something at the end, that part is under the header and not in the response
+  as well.
+- While the session works, the response of the turn before stays, with its age at the right of the
+  tabs.
+- One that comes in while you're reading, so once you've scrolled or selected some of it, doesn't
+  move anything. A New response button shows at the right of the tabs until you press it. Another
+  session always starts at the top of its own.
+- It's drawn once, and not again when the list changes or the age of something does
+  (`ResponseView` compares it, and `ResponseReader` says which one shows).
+
+### What the session waits for
+
+A question, an approval or an error is in a coloured box right under the header, and nowhere else.
+It has the questions with their choices, the command, file or tool that needs approval with the
+agent that asked, or the reason of the error. It takes at most 40 % of the panel, or a bit less in a
+low one, and scrolls by itself after that, so the send box and some of the response stay in view. In
+a panel lower than 260 units it has its full height and scrolls with the rest.
+
+It pushes the response down when it comes in. Once you've scrolled or selected some of the response,
+the lines you're reading stay where they are on the screen, both then and when it goes again
+(`ResponseReader.keep`). They only move when it goes while you're nearer to the top than the box was
+high, as there's nothing above the first line to fill the room with.
+
+Bifrost never answers a prompt itself, so the choices are only there to read, and Answer opens the
+session. A question in ordinary words is answered in the send box. Only one undecided call shows its
+text. With more than one, or when nothing says what the prompt is about, there's no box, and the
+send box says "Open the session to respond".
+
+### The Activity tab
+
+The number on the tab is what runs now: the agents and the commands in the background. The tab has
+three lists, each only when there's something in it.
+
+- **Agents.** The ones that need approval come first, then the ones that went quiet, then the
+  longest run. An agent that another one started is under it, one step in. The ones that have ended
+  come last, the failed ones first. A line has the task, and what the agent's doing or how it ended.
+  A click opens it for the result, who started it, its type and its branch. An agent is quiet when
+  the session's own list doesn't have it any more, or when no tool of it runs and nothing has been
+  heard for 10 minutes.
+- **Background processes.** The commands that still run in the background.
+- **Recent activity.** What happened in this session while you were away ("What happened while you
+  were away" in [registry](registry.md)), oldest first.
+
+E shows the tab and gives the agents the keyboard: ↑ and ↓ move, Enter opens a line and closes it,
+and Esc goes back to the rows. E again goes back to the last response. The turning icon of a working
+agent is turned by macOS and not by Bifrost (`ActivitySign.swift`), and it stops while its line, tab
+or window is out of sight, so a long list costs nothing. `ActivityPart` works out the lists and
+`ActivityTab.swift` draws them.
+
+### Info
+
+Project, Branch, Priority, Model, Cost and Started, with "-" for anything the row doesn't have, and
+the app of a session outside Bifrost. Other sessions in the same folder are named in amber under the
+branch.
 
 ### The send box
 
-The send box is where you type a message for the selected session. It's a text box three lines
-high, an AppKit text view (`SendBoxView.swift`) whose placeholder is the label of Send message,
-and its drafts, sends and line live in `SendBoxModel.swift`.
+The send box is where you type a message for the selected session. It's an AppKit text view
+(`SendBoxView.swift`), one line high, that grows with the text up to seven lines and then scrolls.
+`MessageView.swift` draws its edge and its button, and its drafts and sends live in
+`SendBoxModel.swift`.
 
+- Empty, it says "Send message", or "Answer" when the session asked something in ordinary words.
 - Each session has its own draft, which stays when you select another session and when the panel
   closes. The drafts are kept on disk, so they're there after a restart
   ("unsent-text.json" in [stores](stores.md)). The draft goes once the session has been given the
   text and its Return, so a crash right after that can't make you send it twice. A send that fails
   keeps it, or gives it back when nobody can tell whether the message got there, and the failure
-  becomes the send box's line until you change that draft or send again.
-- Enter sends the draft, and so do Option+Enter and Ctrl+Enter. Cmd+Enter would send too, but
-  with the default keys it's Open, and the window's keys take it before the box sees it.
+  shows under the header until you change that draft or send again.
+- Enter sends the draft, and so do the button, Option+Enter and Ctrl+Enter. Cmd+Enter would send
+  too, but with the default keys it's Open, and the window's keys take it before the box sees it.
   Shift+Enter adds a line, and Enter during an input method composition (when you type Japanese,
   for example) only finishes the composition. Tab and Shift+Tab move the focus, as in any text
   area. Cmd+Up and Cmd+Down go to the start and the end of the text here, not to another row (user
   decision, 2026-12-26). A draft of only white space sends nothing.
-- A send counts as running from the key, so a second Enter starts no second send. You can select
-  another session and type in its draft while the send runs, and the end of the send clears only
-  the draft it sent.
-- While Send message is off for the row, the box is off too: it's faded and can't take the focus.
-  While a send of its session runs, it's read-only.
-- Its line is the first of these that applies: the reason Send message is off, "Sending...", the
-  failure of the last send, or "This runs as a slash command." for a draft that starts with `/`.
-  The line shows under the box, where the keys of the box are otherwise, and a failure at the top of
-  the panel.
+- A send counts as running from the key or the click, so a second one starts no second send, and
+  the button turns until it's done. The button sends only for the session it was drawn for. You can
+  select another session and type in its draft while the send runs, and the end of the send clears
+  only the draft it sent.
+- While Send message is off for the row, the box is off too: it can't take the focus and has no
+  button, and it says what to do first, such as "Resume the session to respond". A draft that's
+  already in it stays, faded. While a send of its session runs, it's read-only.
 - When the selected session changes, or the box goes off, the text field gives up the focus straight
   away. The box itself keeps it, so the rest of what you're typing goes nowhere and none of it is a
   shortcut on the session. Click the box to type again, or press Esc for the plain keys. It also
@@ -608,9 +654,9 @@ fails, the dialog shows the reason and puts the focus back in the folder field. 
 `claude --bg` starts and the dialog closes straight away, rather than waiting for Claude Code,
 which takes several seconds to get a new session going.
 
-From then on the start shows in every Overview tab, after the tab's own rows, as a Starting… row
-with the session's name and project. It's a placeholder rather than a session: it has no icon, no
-row menu and can't be selected, and the tab's filters don't hide it. As soon as the session list
+From then on the start shows at the top of Working in every Overview, as a Starting… row with the
+session's name and project. It's a placeholder rather than a session: it has no row menu and can't
+be selected. As soon as the session list
 has the real row (Bifrost reads the list the moment `claude --bg` ends), that row takes its place.
 The start is done once Claude Code gives the session a process ID, a few seconds later: Bifrost
 then remembers the folder, the model and the permission mode for next time, selects the new
@@ -636,8 +682,8 @@ for its turn instead, as the note is written by then and nobody is there to try 
 `claude --bg` refuses to start in a folder you haven't trusted. Bifrost doesn't check for that
 beforehand; it waits for the refusal, and then asks you:
 
-1. The row stays and says "Requires trust" instead of "Starting…", and the start is in Requires
-   attention too, above the table of an Overview and in Fixed.
+1. The start moves to the top of Needs attention, in the Overview and in Fixed, and says "Requires
+   trust" instead of "Starting…".
 2. The trust panel opens with `claude` running in that folder, so Claude Code's own question is
    there and you answer it yourself. Bifrost never types into it and never writes `~/.claude.json`.
    When you're typing somewhere else by then, the panel doesn't get the keyboard until you click it,
@@ -1439,7 +1485,7 @@ off in the action model, the message is that rule's reason.
 | Take control of a session whose command still runs | `Taking control would stop a running command.` |
 | Take control of a session in your home folder | `Claude Code can't resume a session in your home folder, so Bifrost left this one in its terminal.` |
 | The session is waiting on a prompt | `This session is waiting on a prompt. Answer it in the chat window first.` |
-| Take control of a session that isn't idle | `Take control only works while the session is idle or has just finished.` |
+| Take control of a session that isn't idle | `Take control only works while the session is idle or has a new response.` |
 | No short ID yet | `Waiting for the session ID.` |
 | No process ID | `Bifrost doesn't know the process ID of this session.` |
 | The process of the row changed during the checks | `The process of this session changed, so Bifrost left it alone.` |

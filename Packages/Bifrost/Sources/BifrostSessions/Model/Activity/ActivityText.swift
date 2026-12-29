@@ -10,7 +10,8 @@ package enum ActivityText {
     package static let choiceMax = 120
     package static let taskMax = 120
     package static let resultMax = 400
-    package static let responseMax = 1200
+    // The mod sends no more than this from the start of a response.
+    package static let responseMax = 4000
     static let toolMax = 80
 
     // A text in ordinary words, from its start.
@@ -27,7 +28,11 @@ package enum ActivityText {
     package static func ending(_ text: String?, max: Int) -> String? {
         guard let text else { return nil }
         let clean = cleanText(masked(text, isCommand: false), lines: true).trimmed()
-        if clean.isEmpty { return nil }
+        return clean.isEmpty ? nil : end(of: clean, max: max)
+    }
+
+    // The same for a text that's masked and clean already.
+    static func end(of clean: String, max: Int) -> String {
         guard clean.count > max else { return clean }
         let end = clean.suffix(max)
         // From the start of a paragraph when one is near, else from the next word.

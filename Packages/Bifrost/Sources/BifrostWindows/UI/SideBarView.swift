@@ -43,7 +43,7 @@ public struct SideBarView: View {
     }
 
     // The text of the dot of the Overview button.
-    package static let overviewAttention = "Overview - requires attention"
+    package static let overviewAttention = "Overview - needs attention"
 
     // The Overview button opens the top Overview, else overview:1. The dot is the same for every
     // Overview, so the shell gives it for the first.
@@ -101,7 +101,7 @@ public struct SideBarView: View {
     }
 
     // The text of the dot of the Reviews button.
-    package static let reviewsAttention = "Reviews - requires attention"
+    package static let reviewsAttention = "Reviews - needs attention"
 
     // One button for each module panel, in the order SideBarModel.modulePanels gives them, in the
     // panel buttons' style. Each opens its panel or brings it to the front, with the icon from
@@ -163,7 +163,7 @@ public struct SideBarView: View {
     }
 
     // The text of the dot of the Settings button.
-    package static let settingsAttention = "Settings - requires attention"
+    package static let settingsAttention = "Settings - needs attention"
 
     // The Settings button opens Settings. It shows the dot while there is a warning.
     var settingsButton: SideBarButton {

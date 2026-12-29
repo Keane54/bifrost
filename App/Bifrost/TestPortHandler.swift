@@ -8,8 +8,8 @@
 //   (visible: no other window covers all of it; main: on the main display; space: on the active
 //   space; background: the phase of the background motion) and the last bench run (name, status,
 //   phase, reason, and check: true when a failed check of the display or of the window gave no
-//   result), or null. It also gives the Overview panels of the layout (panel, active tab, sort
-//   column, desc, and the rows of the active tab in view order with their ID and name), the saved
+//   result), or null. It also gives the Overview panels of the layout (panel, and the groups
+//   from top to bottom with their rows, each with its ID and name, and folded), the saved
 //   settings (the fields of settings.json), or null before the settings store opens, the key of
 //   each item of the menu of the app by its title (menuKeys), the Event log (the count of entries
 //   and the texts of the newest 5), the Usage HUD (the bars and the source line, with no token),
@@ -27,9 +27,6 @@
 //   (selected), the notice line and the error line of the action runner (notice, error), whether a
 //   dialog shows (dialog), and the IDs of the rows with an action that did not end (running).
 // - open: open the panel, or bring its frame to the front.
-// - overview: sort the active tab of the Overview panel by the column, as a click on its header
-//   does. An Overview that is not in a frame, or a column that the active tab hides, gives an
-//   error.
 // - type and key: synthetic key events of a US keyboard through the window, so the window key
 //   filter gets them first, as it gets the keys of a person. They go to the focused chat. With no
 //   focused chat the port sends no key. The key "interrupt" (Cmd+.) is a Bifrost key of the window:
@@ -117,13 +114,6 @@ final class TestPortHandler {
             return await state()
         case .open(let panel):
             shell.layout.apply(.open(panel))
-            return ["ok": true]
-        case .overview(let panel, let column):
-            do throws(ShellTestPort.OverviewSortRefusal) {
-                try port.sortOverview(panel, by: column)
-            } catch {
-                return ["error": .string(error.message)]
-            }
             return ["ok": true]
         case .type(let text):
             return type(text)

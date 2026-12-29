@@ -9,10 +9,11 @@ package enum ContextBand: String, Sendable {
 
 // The tone of a state label.
 package enum Tone: String, Sendable {
-    case active, yellow, red, dim, parked
+    // new is a response that nobody has opened yet.
+    case active, new, red, dim, parked
 }
 
-// The cell texts and the tones of the Overview.
+// The texts and the tones of a session, wherever it shows.
 package enum OverviewFormat {
     // The last two parts of the repository path (repoPath). The root folder gives "/".
     package static func projectLabel(_ cwd: String) -> String {
@@ -45,6 +46,11 @@ package enum OverviewFormat {
         return (Int(exactly: whole).map(String.init) ?? "\(whole)") + "%"
     }
 
+    // The same without its sign, or nil when it isn't known.
+    package static func wholePercent(_ p: Double?) -> Int? {
+        p.flatMap { $0.isFinite ? Int(exactly: roundHalfUp($0)) : nil }
+    }
+
     // The fill of the context bar, from 0 to 100. A value that is not finite gives an empty bar.
     package static func barFill(_ p: Double?) -> Double {
         guard let p, p.isFinite else { return 0 }
@@ -66,38 +72,40 @@ package enum OverviewFormat {
         return contextBand(roundHalfUp(p))
     }
 
-    package static func stateLabel(_ state: SessionState) -> String {
-        switch state {
-        case .working: "Working"
-        case .needsYou: "Alert"
-        case .error: "Error"
-        case .idle: "Idle"
-        case .parked: "Parked"
-        }
-    }
-
-    // Red for an error and for a row that needs the user, except with a yellow box.
+    // Red for an error and for what the session asks. A response stays as it is however long it
+    // waits.
     package static func stateTone(_ row: SessionRow) -> Tone {
         switch row.state {
-        case .error: return .red
-        case .needsYou:
-            if case .yellow = row.alert { return .yellow }
-            return .red
-        case .working: return .active
-        case .idle: return .dim
-        case .parked: return .parked
+        case .error: .red
+        case .needsYou: row.asks ? .red : row.group == .newResponse ? .new : .active
+        case .working: .active
+        case .idle: .dim
+        case .parked: .parked
         }
     }
 
-    // The first lines of the text that have content, trimmed. A line ends at each line feed, so
-    // a carriage return before it goes with the trim.
-    package static func previewLines(_ text: String?, max: Int = 3) -> [String] {
-        guard let text, max > 0 else { return [] }
-        let lines = text.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false)
-        return Array(lines.lazy.map { String($0).trimmed() }.filter { !$0.isEmpty }.prefix(max))
+    // How long ago that was, in one unit: "now", "34 min", "4 h", "3 d".
+    package static func age(_ since: Int, now: Int) -> String {
+        let minutes = gone(since, now) / 60_000
+        if minutes < 1 { return "now" }
+        if minutes < 60 { return "\(minutes) min" }
+        return minutes < 24 * 60 ? "\(minutes / 60) h" : "\(minutes / (24 * 60)) d"
+    }
+
+    // The time until the age says something else, an hour at most.
+    package static func ageStep(_ since: Int, now: Int) -> Duration {
+        let gone = gone(since, now)
+        let unit = gone < 3_600_000 ? 60_000 : 3_600_000
+        return .milliseconds(unit - gone % unit)
     }
 
     // MARK: - Helpers
+
+    // A time after now, or one so wild that the difference is no number, counts as now.
+    private static func gone(_ since: Int, _ now: Int) -> Int {
+        let (gone, isWild) = now.subtractingReportingOverflow(since)
+        return isWild ? 0 : max(0, gone)
+    }
 
     // The nearest whole number. A half rounds up, also below zero: -2.5 gives -2.
     private static func roundHalfUp(_ value: Double) -> Double {

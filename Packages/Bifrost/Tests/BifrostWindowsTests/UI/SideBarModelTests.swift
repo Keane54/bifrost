@@ -222,7 +222,7 @@ struct SideBarModelTests {
         expectEqual(view.overviewButton.tip, "Overview")
         blocked.on = true
         let button = view.overviewButton
-        expectEqual(button.tip, "Overview - requires attention")
+        expectEqual(button.tip, "Overview - needs attention")
         expectEqual(button.dot, button.tip)
         expectEqual(button.dotColour, ThemeTokens.boxRed)
         expectEqual(button.label, "Overview")
@@ -243,7 +243,7 @@ struct SideBarModelTests {
         func reviews() -> SideBarButton? { view.panelButtons.first { $0.id == "reviews" } }
         #expect(reviews()?.dot == nil && reviews()?.tip == "Reviews")
         waits.on = true
-        expectEqual(SideBarView.reviewsAttention, "Reviews - requires attention")
+        expectEqual(SideBarView.reviewsAttention, "Reviews - needs attention")
         expectEqual(reviews()?.dot, SideBarView.reviewsAttention)
         expectEqual(reviews()?.tip, SideBarView.reviewsAttention)
         expectEqual(reviews()?.label, "Reviews")

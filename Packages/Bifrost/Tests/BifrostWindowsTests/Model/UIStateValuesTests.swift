@@ -17,13 +17,13 @@ private let three = panel("overview:3")
 // The saved values of the tests of the typed views of the UI state (UIStateValuesTests and
 // UIStateValuesStoreTests).
 
-// A saved config with one tab, this set name, and a field that this app does not know.
-func savedOverviewConfig(_ name: String) -> JSONValue {
-    ["name": .string(name), "tabs": [["id": "t1", "name": "All"]], "future": true]
+// A saved config with a folded group and a field that this app does not know.
+func savedOverviewConfig(_ group: SessionGroup) -> JSONValue {
+    ["folded": [.string(group.rawValue)], "future": true]
 }
 
-// A config that the parse refuses: it has no good tab.
-let unreadableOverviewConfig: JSONValue = ["tabs": [["id": "bad", "name": "No"]]]
+// A config that the parse refuses, as it isn't an object.
+let unreadableOverviewConfig: JSONValue = "x"
 
 // A saved history with a field that this app does not know.
 let savedHistoryJSON: JSONValue = [
@@ -40,11 +40,8 @@ private func state(_ fields: [String: JSONValue]) -> UIState {
     loaded(.object(fields.merging(["version": 1]) { _, version in version }), else: UIState())
 }
 
-// A saved config that the parse reads, but whose clean form is not the saved value: a name with
-// spaces, an unknown column and a bad nextTab.
-private let messyConfig: JSONValue = [
-    "tabs": [["id": "t1", "name": " All ", "columns": ["nope", "name"]]], "nextTab": 0,
-]
+// A saved config that the parse reads, but whose clean form is not the saved value.
+private let messyConfig: JSONValue = ["folded": ["nope", "idle"], "details": 0]
 
 private func savedConfigs(_ configs: [String: JSONValue]) -> UIState {
     state(["overviews": .object(configs)])
@@ -62,22 +59,22 @@ struct UIStateValuesTests {
     @Test func aBadConfigReadsAsTheStandardConfigAndTheOtherConfigsStay() throws {
         let s = state([
             "overviews": [
-                "overview:1": savedOverviewConfig("A"), "overview:2": unreadableOverviewConfig,
-                "overview:3": savedOverviewConfig("C"),
+                "overview:1": savedOverviewConfig(.idle), "overview:2": unreadableOverviewConfig,
+                "overview:3": savedOverviewConfig(.error),
             ],
             "history": "x",
         ])
-        expectEqual(s.overviewConfig(one), (try parsedConfig(savedOverviewConfig("A"))))
+        expectEqual(s.overviewConfig(one), (try parsedConfig(savedOverviewConfig(.idle))))
         expectEqual(s.overviewConfig(two), .standard)
-        expectEqual(s.overviewConfig(three), (try parsedConfig(savedOverviewConfig("C"))))
+        expectEqual(s.overviewConfig(three), (try parsedConfig(savedOverviewConfig(.error))))
         expectEqual(s.dialogHistory, .empty)
     }
 
     @Test func theFirstChangeOfAnOverviewWithNoSavedConfigStartsFromTheStandardConfig() {
         var s = UIState()
-        s.updateOverview(two) { $0.apply(.addTab) }
+        s.updateOverview(two) { $0.showsDetails = true }
         var expected = OverviewConfig.standard
-        expected.apply(.addTab)
+        expected.showsDetails = true
         expectEqual(s.overviews, [two: expected.json])
         expectEqual(s.overviewConfig(two), expected)
     }
@@ -86,12 +83,12 @@ struct UIStateValuesTests {
     // and a config that the parse would clean.
     @Test func aChangeWritesOnlyTheConfigOfItsOwnPanel() throws {
         var s = savedConfigs([
-            "overview:1": savedOverviewConfig("A"), "overview:2": unreadableOverviewConfig,
+            "overview:1": savedOverviewConfig(.idle), "overview:2": unreadableOverviewConfig,
             "overview:3": messyConfig,
         ])
-        s.updateOverview(one) { $0.apply(.rename("Changed")) }
-        var changed = try parsedConfig(savedOverviewConfig("A"))
-        changed.apply(.rename("Changed"))
+        s.updateOverview(one) { $0.showsDetails = true }
+        var changed = try parsedConfig(savedOverviewConfig(.idle))
+        changed.showsDetails = true
         expectEqual(
             s.overviews, [one: changed.json, two: unreadableOverviewConfig, three: messyConfig])
     }
@@ -100,29 +97,28 @@ struct UIStateValuesTests {
     // replaces the saved value.
     @Test func aChangeOfTheOverviewOfARefusedConfigReplacesIt() {
         var s = savedConfigs(["overview:2": unreadableOverviewConfig])
-        s.updateOverview(two) { $0.apply(.rename("Mine")) }
+        s.updateOverview(two) { $0.showsDetails = true }
         var expected = OverviewConfig.standard
-        expected.apply(.rename("Mine"))
+        expected.showsDetails = true
         expectEqual(s.overviews, [two: expected.json])
     }
 
     @Test func aChangeWithNoEffectWritesNothing() {
         let saved = savedConfigs([
-            "overview:1": savedOverviewConfig("A"), "overview:2": unreadableOverviewConfig,
+            "overview:1": savedOverviewConfig(.idle), "overview:2": unreadableOverviewConfig,
             "overview:3": messyConfig,
         ])
         var s = saved
-        s.updateOverview(one) { $0.apply(.activate("t1")) }
-        s.updateOverview(two) { $0.apply(.activate("t1")) }
+        s.updateOverview(one) { $0.folded = [.idle] }
+        s.updateOverview(two) { $0.showsDetails = false }
         s.updateOverview(three) { _ in }
-        s.updateOverview(panel("overview:4")) { $0.apply(.rename("Default")) }
+        s.updateOverview(panel("overview:4")) { $0.folded = OverviewConfig.standard.folded }
         expectEqual(s, saved)
     }
 
     @Test func anIDThatIsNotAnOverviewChangesNothing() {
         var s = UIState()
-        s.updateOverview(panel("settings")) { $0.apply(.addTab) }
-        s.updateOverview(panel("overview-settings:1")) { $0.apply(.addTab) }
+        s.updateOverview(panel("settings")) { $0.showsDetails = true }
         expectEqual(s, UIState())
     }
 

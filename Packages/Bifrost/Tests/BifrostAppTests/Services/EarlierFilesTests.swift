@@ -133,9 +133,13 @@ struct EarlierFilesTests {
         let ui = await UIStateStore.open(
             file: files.support("ui-state.json"), clock: ManualClock(), log: log)
         let overview = try #require(PanelID("overview:1"))
-        expectEqual(ui.state.overviewConfig(overview).tabs.map(\.name), ["Live", "Watched"])
+        // The tabs of an Overview do nothing any more, and they're still there after a change.
+        expectEqual(ui.state.overviewConfig(overview).folded, OverviewConfig.standard.folded)
         expectEqual(ui.state.dialogHistory.recentDirs.count, 2)
-        ui.change { _ = $0.saveLayout("Later", LayoutSnapshot(frames: [], memory: [:])) }
+        ui.change {
+            _ = $0.saveLayout("Later", LayoutSnapshot(frames: [], memory: [:]))
+            $0.updateOverview(overview) { $0.folded = [.idle] }
+        }
         await ui.saveNow()
 
         let window = await WindowStateStore.open(

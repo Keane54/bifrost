@@ -12,20 +12,15 @@ import Testing
 
 // The panel bodies of the canvas (PanelBodiesHub): each part gives its own panels
 // (the chat terminals, the Overview panels), and each other panel shows the text of a later
-// build. The titles come from the rows, and a part gives the suffix of the title of its panel.
+// build. The titles come from the rows.
 @Suite("panel bodies hub", .serialized, .tags(.window))
 @MainActor
 struct PanelBodiesHubTests {
-    // A part that gives a body and a title suffix only for the settings panel, and records each
-    // release.
+    // A part that gives a body only for the settings panel, and records each release.
     @MainActor
     private final class SettingsPart: PanelBodiesPart {
         var bodies: [PanelID: NSView] = [:]
         var released: [PanelID] = []
-
-        func titleSuffix(for panel: PanelID) -> String? {
-            panel.kind == .settings ? "(mine)" : nil
-        }
 
         func body(for panel: PanelID) -> NSView? {
             guard panel.kind == .settings else { return nil }
@@ -55,14 +50,11 @@ struct PanelBodiesHubTests {
         #expect(!body.acceptsFirstResponder)
     }
 
-    // The first part that gives a body wins. Each part gets each release. A part gives the title
-    // suffix of its panels, and a panel of no part has none.
+    // The first part that gives a body wins. Each part gets each release.
     @Test func eachPartGivesItsOwnPanels() {
         UITestApp.prepare()
         let part = SettingsPart()
         let hub = PanelBodiesHub(parts: [part], look: PanelLook(), rows: { [] })
-        expectEqual(hub.titleSuffix(for: panel("settings")), "(mine)")
-        #expect(hub.titleSuffix(for: panel("watchlist")) == nil)
         let settings = hub.body(for: panel("settings"))
         #expect(settings === part.bodies[panel("settings")])
         #expect(hub.body(for: panel("watchlist")) is LaterPanelHost)
@@ -88,7 +80,6 @@ struct PanelBodiesHubTests {
         expectEqual(hub.add(part), [panel("settings")])
         #expect(hub.body(for: panel("settings")) === part.bodies[panel("settings")])
         #expect(hub.body(for: panel("watchlist")) === watchlist)
-        expectEqual(hub.titleSuffix(for: panel("settings")), "(mine)")
         // A part with no panel that shows takes none. A later panel of the part also goes to
         // the part.
         #expect(PanelBodiesHub(parts: [], look: PanelLook(), rows: { [] }).add(part).isEmpty)

@@ -40,37 +40,25 @@ package enum MenuRow: Sendable, Equatable {
     // A row with a check box: an empty box while it is off, and a box with a check mark while it
     // is on. A choice keeps the menu open (the Lock row of the Panel menu).
     case checkbox(MenuItemSpec, checked: Bool)
-    // A row with a check mark while it is on and an empty column while it is off, as a menu item
-    // of macOS. A choice keeps the menu open (the filters and the columns of an Overview tab).
-    case check(MenuItemSpec, checked: Bool)
-    // A row of a group with one checked row. A choice closes the menu.
+    // A row of a group with one checked row, which has a check mark. A choice closes the menu.
     case radio(MenuItemSpec, checked: Bool)
     // A row that opens the menu of its rows at its right.
     case submenu(MenuItemSpec, rows: [MenuRow])
-    // A label above a text box. Enter saves the text. maxLength counts Characters, as each length
-    // limit of the app does.
-    case field(id: String, label: String, text: String, maxLength: Int)
     // A line between two groups of rows.
     case separator
 
-    // The parts of an item row, or nil for a field and a separator.
+    // The parts of an item row, or nil for a separator.
     package var spec: MenuItemSpec? {
         switch self {
-        case .item(let spec), .checkbox(let spec, _), .check(let spec, _), .radio(let spec, _),
-            .submenu(let spec, _):
+        case .item(let spec), .checkbox(let spec, _), .radio(let spec, _), .submenu(let spec, _):
             spec
-        case .field, .separator:
+        case .separator:
             nil
         }
     }
 
     // The ID that the menu gives back for the row, or nil for a separator.
-    package var id: String? {
-        switch self {
-        case .field(let id, _, _, _): id
-        default: spec?.id
-        }
-    }
+    package var id: String? { spec?.id }
 
     // True when the keys can move the highlight to the row: each row but a separator. A disabled
     // row takes the highlight too, so the keys reach its reason, but it does not act.
@@ -92,8 +80,6 @@ package enum MenuRow: Sendable, Equatable {
         switch self {
         case .separator:
             ThemeTokens.Menu.separatorHeight + 2 * ThemeTokens.Menu.separatorMargin
-        case .field:
-            ThemeTokens.Menu.fieldRowHeight
         default:
             ThemeTokens.Menu.rowHeight
         }

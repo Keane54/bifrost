@@ -59,8 +59,24 @@ aren't rebuilt keep the tokens above.
 Names and headings are set about 1 % tighter, and the title a little more (`Look.Role.tracking`).
 Code and prose aren't.
 
+The PR Workspace, the Overview and Selected Item have softer blacks for the same roles, as you look
+at them all day (`SoftLook`, user decisions of 2026-12-27 and 2026-12-28): `#1a1a1a` for a list and
+`#141414` for the page beside it. A selected row has the `selected` colours above, over the softer
+black of the list. These surfaces are solid, whatever the Panel transparency is.
+
 Text has a contrast of at least 4.5 to 1 on whatever is behind it, and a mark at least 3 to 1. The
 colour never says something alone, there's always a word or a sign with it.
+
+### The headings of a list
+
+The groups in the list of the PR Workspace and in the Overview have the same heading
+(`GroupHeading`, with `HeadingTint` behind it): the name, how many there are and a chevron that says
+whether it's folded. It's 36 high in the PR Workspace, and 28 in the Overview, where a row is only
+26. The colour of the group is an edge at the left and a fade over the rest, which
+is stronger for what's waiting for you. The heading of the group you're in stays at the top of the
+list, so it's filled, and between two groups there's one dark line.
+
+### Buttons
 
 A button (`LookButton`, or `LookButtonStyle` in SwiftUI) is square and 26 high, or 24 in a row, with
 an edge and the fill of `raised`, which is a little lighter under the pointer (`raisedMore`). The

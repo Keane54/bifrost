@@ -1026,7 +1026,8 @@ A text of more than 8,000 characters shows its start with Show all under it, as 
 out all of it would hold up the window. A folded one shows its first few lines, and never a part of
 a table or of a block of code.
 
-This is only about the review window. The older panels show everything from GitHub as plain text.
+The last response in Selected Item is drawn the same way ("The last response" in
+[actions](actions.md)). The older panels show everything from GitHub as plain text.
 
 ## Changing what you've sent
 

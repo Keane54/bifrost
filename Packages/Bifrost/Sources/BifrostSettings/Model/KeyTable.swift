@@ -77,7 +77,7 @@ package enum KeyTable {
             .delete, .showAgents, .dismiss:
             .sessions
         case .selectRow, .selectPrev, .selectNext, .focusOverview, .prevStackTab, .nextStackTab,
-            .nextOverviewTab, .prevOverviewTab, .nextAlert, .toggleDetails, .escape:
+            .nextAlert, .toggleDetails, .escape:
             .moving
         case .closePanel, .loadLayout, .saveLayout, .eventLog, .usageHud, .openReviewWindow,
             .settings, .toggleFullscreen:

@@ -188,9 +188,9 @@ struct AlertRulesTests {
     @Test func theTextsOfAYellowBoxARedBoxAndAnError() {
         let yellow = AlertRules.text(box(.yellow(since: 1), .idle))
         expectEqual(yellow.title, "bifrost-test-a")
-        expectEqual(yellow.body, "Finished")
+        expectEqual(yellow.body, "New response")
         let red = AlertRules.text(box(.red(.prompt, since: 1), .needsYou))
-        expectEqual(red.body, "Requires attention")
+        expectEqual(red.body, "Needs attention")
         expectEqual(
             AlertRules.text(box(.red(.error, since: 1), .error)).body,
             "Error")
@@ -208,12 +208,12 @@ struct AlertRulesTests {
         }
         expectEqual(body(.question), "Question")
         expectEqual(body(.approval), "Requires approval")
-        expectEqual(body(.finished), "Requires attention")
+        expectEqual(body(.finished), "New response")
     }
 
     @Test func theSummaryNamesTheNumberOfSessions() {
         let summary = AlertRules.summary(count: 8)
         expectEqual(summary.title, "Bifrost")
-        expectEqual(summary.body, "8 sessions require attention")
+        expectEqual(summary.body, "8 sessions need attention")
     }
 }

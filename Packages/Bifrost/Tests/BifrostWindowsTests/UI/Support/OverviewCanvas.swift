@@ -115,11 +115,6 @@ final class OverviewCanvas {
         (panels.body(for: .overview(number)) as? OverviewPanel)?.rows
     }
 
-    // The tab bar of the Overview with the number.
-    func tabBar(_ number: Int) -> OverviewTabsView? {
-        (panels.body(for: .overview(number)) as? OverviewPanel)?.tabBar.rootView
-    }
-
     func frameView(_ id: FrameID) -> FrameView? { canvas.frameView(id) }
 
     func close() { window.close() }

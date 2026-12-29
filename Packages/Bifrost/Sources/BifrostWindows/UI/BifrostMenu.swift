@@ -7,14 +7,11 @@
 // effects: the highlight, the submenus, a choice and the close.
 //
 // - The parent window stays the key window, as with each menu of macOS. A BifrostWindow gives each
-//   key down to the open menu. The root panel takes the key focus only while the text field of a
-//   field row edits, and gives it back to the parent when the highlight leaves the field.
+//   key down to the open menu.
 // - These close the menu: a press outside it (also in another app), Esc, a chosen row that closes
-//   the menu, the loss of the key focus by the parent or by the root panel (but not to a window of
-//   the menu), the deactivation of the app, a menu of the menu bar, an item of the menu bar that
-//   acts (but not an edit of the field of the menu) and a close of the parent. At each close, the
-//   old first responder of the parent gets the focus back. After a field edit, the parent becomes
-//   the key window again when no window of the active app has the key focus.
+//   the menu, the loss of the key focus by the parent, the deactivation of the app, a menu of the
+//   menu bar, an item of the menu bar that acts and a close of the parent. At each close, the old
+//   first responder of the parent gets the focus back.
 // - The owner sets what a press outside the menu in the app does after the close (OutsidePress):
 //   it goes no further, as with a context menu over a backdrop, or it goes on to its view.
 // - A chosen row that closes the menu acts after the close, so an action that moves the focus
@@ -122,22 +119,20 @@ package final class BifrostMenu {
     // Show a menu of the rows over the window. A menu that shows closes first. width is the width
     // of the root menu in layout units, or nil for the width of its rows (at least minWidth).
     // outsidePress tells what a press outside the menu does after the close. onChoose gets the ID
-    // of a chosen row, onField the ID and the text of a field row at Enter, and onClose runs at
-    // each close of this menu.
+    // of a chosen row, and onClose runs at each close of this menu.
     package func show(
         _ rows: [MenuRow], width: Double?, at placement: Placement, in window: NSWindow,
         outsidePress: OutsidePress, onChoose: @escaping (String) -> Void,
-        onField: @escaping (String, String) -> Void, onClose: @escaping () -> Void
+        onClose: @escaping () -> Void = {}
     ) {
         close()
         let shown = Shown(
             rows: rows, width: width, placement: placement, outsidePress: outsidePress,
             parent: window, oldResponder: window.firstResponder, onChoose: onChoose,
-            onField: onField, onClose: onClose)
+            onClose: onClose)
         self.shown = shown
         let metrics = look.metrics
         let root = makePanel(path: [], rows: rows, metrics: metrics)
-        root.takesKeys = true
         let size = Self.size(of: rows, width: width, metrics: metrics)
         let origin = Self.origin(
             size, at: placement, gap: metrics.points(M.belowGap),
@@ -156,8 +151,8 @@ package final class BifrostMenu {
         NSAccessibility.post(element: root.list, notification: Self.menuOpened)
     }
 
-    // New rows for the open menu, for example after a check box changed or a field saved. The
-    // highlight and the open submenus stay while their rows are still there.
+    // New rows for the open menu, for example after a check box changed. The highlight and the open
+    // submenus stay while their rows are still there.
     package func update(_ rows: [MenuRow]) {
         guard let shown else { return }
         shown.navigation.setRows(rows)
@@ -209,7 +204,6 @@ package final class BifrostMenu {
         let list = MenuListView(path: path, rows: rows, metrics: metrics)
         list.owner = self
         let panel = MenuPanel(list: list)
-        panel.owner = self
         attachTips(list)
         return panel
     }
@@ -229,22 +223,14 @@ package final class BifrostMenu {
     private func dismantle(_ panel: MenuPanel) {
         NSAccessibility.post(element: panel.list, notification: Self.menuClosed)
         for view in panel.list.rowViews { tooltips.detach(from: view) }
-        panel.takesKeys = false
-        panel.owner = nil
         panel.list.owner = nil
         panel.parent?.removeChildWindow(panel)
         panel.orderOut(nil)
     }
 
-    // The old first responder of the parent gets the focus back. The parent stays the key window,
-    // so it takes the key focus back only after a field edit, and only when the app is active and
-    // no window has the key focus: a close on the loss of the key focus never takes it back.
+    // The old first responder of the parent gets the focus back.
     private func restoreFocus(_ shown: Shown) {
         guard let parent = shown.parent else { return }
-        let app = NSApplication.shared
-        if shown.fieldEdited, app.isActive, app.keyWindow == nil, parent.isVisible {
-            parent.makeKey()
-        }
         guard let old = shown.oldResponder, parent.firstResponder !== old else { return }
         if old === parent || (old as? NSView)?.window === parent {
             parent.makeFirstResponder(old)
@@ -252,10 +238,9 @@ package final class BifrostMenu {
     }
 
     // The watches of an open menu. A press outside the menu, in the app or in another app, closes
-    // it. So do the loss of the key focus by the parent or by the root panel (but not to a window
-    // of the menu, for a field edit), the deactivation of the app, a menu of the menu bar, an item
-    // of the menu bar that acts and a close of the parent. Each watch acts only for its own menu:
-    // a later menu has its own watches.
+    // it. So do the loss of the key focus by the parent, the deactivation of the app, a menu of the
+    // menu bar, an item of the menu bar that acts and a close of the parent. Each watch acts only
+    // for its own menu: a later menu has its own watches.
     private func watch(_ window: NSWindow, root: MenuPanel, _ shown: Shown) {
         let presses: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         let mask = presses.union([
@@ -273,8 +258,6 @@ package final class BifrostMenu {
         let center = NotificationCenter.default
         let closes = center.notifications(named: NSWindow.willCloseNotification, object: window)
         let resigns = center.notifications(named: NSWindow.didResignKeyNotification, object: window)
-        let rootResigns = center.notifications(
-            named: NSWindow.didResignKeyNotification, object: root)
         let app = appNotifications
         let inactive = app.notifications(
             named: NSApplication.didResignActiveNotification, object: nil)
@@ -288,19 +271,14 @@ package final class BifrostMenu {
                 for await _ in resigns { self?.keyFocusLeft(shown) }
             },
             Task { [weak self, weak shown] in
-                for await _ in rootResigns { self?.keyFocusLeft(shown) }
-            },
-            Task { [weak self, weak shown] in
                 for await _ in inactive { self?.close(shown) }
             },
             Task { [weak self, weak shown] in
                 for await _ in menuBar { self?.close(shown) }
             },
+            // For example Close Panel or Zoom. The menu doesn't stay open over the result.
             Task { [weak self, weak shown] in
-                for await notification in menuBarActs {
-                    let item = notification.userInfo?["MenuItem"] as? NSMenuItem
-                    self?.menuBarActed(item, shown)
-                }
+                for await _ in menuBarActs { self?.close(shown) }
             },
         ]
     }
@@ -311,9 +289,7 @@ package final class BifrostMenu {
         close()
     }
 
-    // The parent or the root panel lost the key focus. The menu stays when the parent has it or a
-    // panel of the menu took it (a field edit), else it closes: for example a sheet or an alert
-    // took the key focus.
+    // The parent lost the key focus, for example to a sheet or an alert, so the menu closes.
     func keyFocusLeft() {
         guard let shown else { return }
         keyFocusLeft(shown)
@@ -321,47 +297,8 @@ package final class BifrostMenu {
 
     private func keyFocusLeft(_ owner: Shown?) {
         guard let owner, shown === owner else { return }
-        let key = NSApplication.shared.keyWindow
-        if let key, key === owner.parent || owner.panels.contains(where: { $0 === key }) { return }
+        if let key = NSApplication.shared.keyWindow, key === owner.parent { return }
         close()
-    }
-
-    // An item of the menu bar acted, for example Close Panel, Paste or Zoom. The menu closes, so
-    // it does not stay open over the result. An edit of the text field of the menu keeps it open.
-    private func menuBarActed(_ item: NSMenuItem?, _ owner: Shown?) {
-        guard let owner, shown === owner else { return }
-        if let item, let action = item.action, let root = owner.panels.first, root.isKeyWindow,
-            root.list.focusedField != nil
-        {
-            let target = NSApplication.shared.target(forAction: action, to: item.target, from: item)
-            let editor = root.firstResponder as? NSText
-            if Self.editsField(
-                action: action, target: target as AnyObject?, editor: editor, panel: root)
-            {
-                return
-            }
-        }
-        close()
-    }
-
-    // The actions of Undo and Redo, which a window gives to its undo manager, and of the Emoji &
-    // Symbols palette and Dictation, which the app runs and which type into the key window.
-    static let undoAction = Selector(("undo:"))
-    static let redoAction = Selector(("redo:"))
-    static let emojiAction = #selector(NSApplication.orderFrontCharacterPalette(_:))
-    static let dictationAction = Selector(("startDictation:"))
-    private static let undoActions: Set<Selector> = [undoAction, redoAction]
-    private static let typingActions: Set<Selector> = [emojiAction, dictationAction]
-
-    // True when an action of the menu bar is an edit of the text field that edits in the root
-    // panel: its target is the field editor (Paste, Cut, Select All), it is Undo or Redo of the
-    // root panel, or it types into the field (Emoji & Symbols, Dictation).
-    static func editsField(
-        action: Selector, target: AnyObject?, editor: AnyObject?, panel: AnyObject
-    ) -> Bool {
-        if let editor, target === editor { return true }
-        if undoActions.contains(action) && target === panel { return true }
-        return typingActions.contains(action)
     }
 
     // MARK: - The events of the panels
@@ -396,20 +333,14 @@ package final class BifrostMenu {
         }
     }
 
-    // A key down from the parent window (BifrostWindow), or from the root panel while a field
-    // edits. True when the menu took the key. The keys that edit text go to a field that has the
-    // focus, and a key with Command or Control goes on (the menu bar had it first). Each other key
-    // stays in the menu.
+    // A key down from the parent window (BifrostWindow). True when the menu took the key. A key
+    // with Command or Control goes on (the menu bar had it first), and each other key stays in the
+    // menu.
     func handleKey(_ event: NSEvent) -> Bool {
-        guard let shown, let root = shown.panels.first else { return false }
-        let input = root.firstResponder as? any NSTextInputClient
-        if input?.hasMarkedText() == true { return false }
+        guard let shown else { return false }
         guard let keyEvent = KeyEvent(event, isComposing: false) else { return false }
         if !keyEvent.modifiers.isDisjoint(with: [.command, .control]) { return false }
-        // Tab does nothing in a menu, also in a field.
-        if keyEvent.key == .named(.tab) { return true }
-        guard let key = Self.menuKey(keyEvent) else { return root.list.focusedField == nil }
-        guard shown.navigation.usesKey(key) else { return false }
+        guard let key = Self.menuKey(keyEvent) else { return true }
         // A held Return or Space chooses one time: its repeats do nothing.
         if keyEvent.isRepeat && (key == .enter || key == .space) { return true }
         shown.navigation.key(key, now: timeline.now())
@@ -508,13 +439,6 @@ package final class BifrostMenu {
         return nil
     }
 
-    // The field of a field row took the focus.
-    func fieldFocused(_ path: [Int]) {
-        guard let shown else { return }
-        shown.navigation.focusField(path)
-        run(shown.navigation.takeEffects())
-    }
-
     // MARK: - The effects
 
     // fromKeys is true for the effects of a key: a disabled row that the keys highlight shows its
@@ -539,28 +463,8 @@ package final class BifrostMenu {
         }
         let row = chosen.flatMap { shown.navigation.rows.row(at: $0) }
         if dismiss { close() }
-        if let chosen, let row { act(row, at: chosen, in: shown) }
+        if let id = row?.id { shown.onChoose(id) }
         scheduleSubmenuTimer()
-    }
-
-    // A chosen row acts. A field saves its text, and then shows the text of its row again: the
-    // owner gives the saved text with update(_:) during onField.
-    private func act(_ row: MenuRow, at path: [Int], in shown: Shown) {
-        switch row {
-        case .field(let id, _, _, _):
-            guard let field = list(of: path)?.rowViews[path[path.count - 1]].field else { return }
-            shown.onField(id, field.stringValue)
-            if self.shown === shown,
-                case .field(_, _, let saved, _) = shown.navigation.rows.row(at: path)
-            {
-                field.show(saved)
-            }
-        case .separator:
-            return
-        case .item(let spec), .checkbox(let spec, _), .check(let spec, _), .radio(let spec, _),
-            .submenu(let spec, _):
-            shown.onChoose(spec.id)
-        }
     }
 
     // The panels, the highlight and the focus follow the navigation. A new highlight tells
@@ -568,7 +472,6 @@ package final class BifrostMenu {
     private func sync(_ shown: Shown, highlightChanged: Bool) {
         syncSubmenus(shown)
         refresh(shown)
-        syncFieldFocus(shown)
         if highlightChanged, let view = highlightedRow(shown) {
             NSAccessibility.post(element: view, notification: Self.itemSelected)
         }
@@ -660,25 +563,6 @@ package final class BifrostMenu {
         }
     }
 
-    // A field row of the root menu has the focus while it has the highlight. The root panel then
-    // takes the key focus, so the field gets the typed text, and it gives the key focus back to the
-    // parent when the highlight leaves the field. Only the root panel takes the key focus, so a
-    // field row works only in the root menu.
-    private func syncFieldFocus(_ shown: Shown) {
-        guard let root = shown.panels.first else { return }
-        if let path = shown.navigation.highlighted, path.count == 1,
-            root.list.rowViews.indices.contains(path[0]),
-            let field = root.list.rowViews[path[0]].field
-        {
-            shown.fieldEdited = true
-            if root.isVisible && !root.isKeyWindow { root.makeKey() }
-            if !field.hasFocus { _ = root.makeFirstResponder(field) }
-        } else if root.list.focusedField != nil {
-            _ = root.makeFirstResponder(root.list)
-            if root.isKeyWindow, let parent = shown.parent, parent.isVisible { parent.makeKey() }
-        }
-    }
-
     // The timer of the submenu delay runs while a submenu row waits to open.
     private func scheduleSubmenuTimer() {
         guard let shown, let due = shown.navigation.openDue else {
@@ -723,14 +607,11 @@ package final class BifrostMenu {
         switch row {
         case .separator:
             return 0
-        case .field(_, let label, _, _):
-            return text(label) + metrics.points(2 * M.fieldPaddingX)
-        case .item(let spec), .checkbox(let spec, _), .check(let spec, _), .radio(let spec, _),
-            .submenu(let spec, _):
+        case .item(let spec), .checkbox(let spec, _), .radio(let spec, _), .submenu(let spec, _):
             var units = M.rowPaddingX
             switch row {
             case .checkbox: units += CheckSquare.size + M.rowGap
-            case .check, .radio: units += M.checkColumn + M.rowGap
+            case .radio: units += M.checkColumn + M.rowGap
             default: break
             }
             if spec.hasSwatchColumn { units += M.swatchSize + M.rowGap }
@@ -798,7 +679,6 @@ private final class Shown {
     // The first responder of the parent window when the menu opened.
     weak var oldResponder: NSResponder?
     let onChoose: (String) -> Void
-    let onField: (String, String) -> Void
     let onClose: () -> Void
     var panels: [MenuPanel] = []
     // The monitors of the presses in the app and in the other apps.
@@ -806,8 +686,6 @@ private final class Shown {
     var otherAppsMonitor: Any?
     // The tasks that follow the notifications that close the menu.
     var watches: [Task<Void, Never>] = []
-    // True after the text field of a field row had the focus.
-    var fieldEdited = false
     // The disabled row whose reason the keys showed, or nil.
     weak var keyTip: MenuRowView?
     // The time of the submenu delay that the timer waits for.
@@ -816,8 +694,7 @@ private final class Shown {
     init(
         rows: [MenuRow], width: Double?, placement: BifrostMenu.Placement,
         outsidePress: BifrostMenu.OutsidePress, parent: NSWindow, oldResponder: NSResponder?,
-        onChoose: @escaping (String) -> Void, onField: @escaping (String, String) -> Void,
-        onClose: @escaping () -> Void
+        onChoose: @escaping (String) -> Void, onClose: @escaping () -> Void
     ) {
         navigation = MenuNavigation(rows: rows)
         self.width = width
@@ -826,7 +703,6 @@ private final class Shown {
         self.parent = parent
         self.oldResponder = oldResponder
         self.onChoose = onChoose
-        self.onField = onField
         self.onClose = onClose
     }
 }

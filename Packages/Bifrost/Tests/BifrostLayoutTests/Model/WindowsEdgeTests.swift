@@ -17,8 +17,7 @@ struct IdEdgeTests {
         "a panel ID text gives its case, and the case gives the same text back",
         arguments: [
             ("overview:1", PanelID.overview(1)), ("overview:12", .overview(12)),
-            ("overview:99", .overview(99)), ("overview-settings:3", .overviewSettings(3)),
-            ("overview-settings:99", .overviewSettings(99)), ("settings", .settings),
+            ("overview:99", .overview(99)), ("settings", .settings),
             ("watchlist", .watchlist), ("selected-item", .selectedItem), ("event-log", .eventLog),
             ("usage-hud", .usageHud), ("service-status", .serviceStatus), ("reviews", .reviews),
             ("performance", .performance), ("trust", .trust), ("daily-update", .dailyUpdate),
@@ -36,8 +35,8 @@ struct IdEdgeTests {
     @Test(
         "each panel ID has the kind of its name",
         arguments: [
-            ("overview:1", PanelKind.overview), ("overview-settings:3", .overviewSettings),
-            ("settings", .settings), ("watchlist", .watchlist), ("selected-item", .selectedItem),
+            ("overview:1", PanelKind.overview), ("settings", .settings), ("watchlist", .watchlist),
+            ("selected-item", .selectedItem),
             ("event-log", .eventLog), ("usage-hud", .usageHud),
             ("service-status", .serviceStatus), ("reviews", .reviews),
             ("performance", .performance), ("trust", .trust), ("daily-update", .dailyUpdate),
@@ -64,8 +63,8 @@ struct IdEdgeTests {
         arguments: [
             "", "nope", "overview", "overview:", "overview:x y", "overview:é", "chat:", "chat",
             "Settings", "settings ", " settings", "settings:1", "heimdall:1", "reviews:2",
-            "overview-settings", "show-info", "module", "chat:é", "overview:1\n", "overview:0",
-            "overview:100", "overview:+1", "overview-settings:0", "OVERVIEW:1", "Module:ab:p",
+            "show-info", "module", "chat:é", "overview:1\n", "overview:0",
+            "overview:100", "overview:+1", "overview-settings:1", "OVERVIEW:1", "Module:ab:p",
             "overview:01", "chat:abc", "show-info:abc", "module:acme.tool", "module:a:p",
             "module:acme-tool:", "module:Acme:p", "module:acme:1p", "module:ab:p:q",
             "chat:\(session)\u{0}", "chat:{\(session)}", "chat:\(session) ", "chat :\(session)",
@@ -122,14 +121,14 @@ struct IdEdgeTests {
         arguments: [
             (PanelKind.chat, 720.0, 480.0), (.dailyUpdate, 560, 520),
             (.eventLog, 640, 360), (.heimdall, 520, 520), (.module, 560, 420),
-            (.overview, 760, 360), (.overviewSettings, 360, 420), (.performance, 520, 460),
+            (.overview, 760, 360), (.performance, 520, 460),
             (.reviews, 480, 420), (.selectedItem, 360, 300),
             (.serviceStatus, 420, 240), (.settings, 720, 540), (.showInfo, 460, 560),
             (.trust, 640, 380), (.usageHud, 360, 286), (.watchlist, 320, 280),
         ])
     func defaultSize(kind: PanelKind, w: Double, h: Double) {
         #expect(kind.defaultSize == LayoutSize(w: w, h: h))
-        #expect(PanelKind.allCases.count == 16)
+        #expect(PanelKind.allCases.count == 15)
     }
 }
 

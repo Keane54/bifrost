@@ -129,25 +129,8 @@ struct TimeTextTests {
         expectEqual(TimeText.age(since: 5000, now: 0), "0 s")
     }
 
-    @Test func theAgeStepIsTheTimeUntilTheAgeTextChanges() {
-        let cases: [(since: Int, now: Int, step: Int)] = [
-            (0, 30_500, 500), (0, 90_000, 30_000), (0, 3_605_000, 3_595_000),
-            (10_000, 9_000, 2_000), (0, 172_200_000, 600_000),
-        ]
-        for (since, now, step) in cases {
-            expectEqual(TimeText.ageStep(since: since, now: now), .milliseconds(step), "\(now)")
-            let text = TimeText.age(since: since, now: now)
-            expectEqual(TimeText.age(since: since, now: now + step - 1), text, "\(now)")
-            #expect(TimeText.age(since: since, now: now + step) != text, "\(now)")
-        }
-        expectEqual(TimeText.ageStep(since: 0, now: 2 * 86_400_000), .seconds(3600))
-        expectEqual(TimeText.ageStep(since: 0, now: -10 * 3_600_000), .seconds(3600))
-    }
-
-    @Test func aTimeThatOverflowsGivesNoAgeAndAStepOf60Seconds() {
+    @Test func aTimeThatOverflowsGivesNoAge() {
         expectEqual(TimeText.age(since: Int.min, now: Int.max), "")
-        expectEqual(TimeText.ageStep(since: Int.min, now: Int.max), .seconds(60))
-        expectEqual(TimeText.ageStep(since: 1, now: Int.min), .seconds(60))
     }
 
     // MARK: - Out of range

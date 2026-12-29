@@ -1972,23 +1972,23 @@
     "pty": "exact"
   },
   {
-    "id": "slot/next-overview-tab:key/other",
-    "group": "slot",
+    "id": "zone/other/Tab",
+    "group": "zone",
     "keys": "Tab",
-    "rule": "A single key acts only outside a chat window and a text box (spec 9.3)",
+    "rule": "No Bifrost key takes Tab, so it goes to the view",
     "setup": {"view": "other"},
     "steps": [{"do": "down", "key": "Tab"}, {"do": "up", "key": "Tab"}],
     "expect": {
-      "log": ["cmd:next-overview-tab:key"],
+      "log": ["view:other:Tab"],
       "pty": []
     },
     "pty": "exact"
   },
   {
-    "id": "slot/next-overview-tab:key/chat",
-    "group": "slot",
+    "id": "zone/chat/Tab",
+    "group": "zone",
     "keys": "Tab",
-    "rule": "A single key acts only outside a chat window and a text box (spec 9.3)",
+    "rule": "No Bifrost key takes Tab, so it goes to the view",
     "setup": {"view": "chat"},
     "steps": [{"do": "down", "key": "Tab"}, {"do": "up", "key": "Tab"}],
     "expect": {
@@ -1998,36 +1998,10 @@
     "pty": "exact"
   },
   {
-    "id": "slot/next-overview-tab:key/text",
-    "group": "slot",
-    "keys": "Tab",
-    "rule": "A single key acts only outside a chat window and a text box (spec 9.3)",
-    "setup": {"view": "text"},
-    "steps": [{"do": "down", "key": "Tab"}, {"do": "up", "key": "Tab"}],
-    "expect": {
-      "log": ["view:text:Tab"],
-      "pty": []
-    },
-    "pty": "exact"
-  },
-  {
-    "id": "slot/next-overview-tab:key/control",
-    "group": "slot",
-    "keys": "Tab",
-    "rule": "A single key acts only outside a chat window and a text box (spec 9.3)",
-    "setup": {"view": "control"},
-    "steps": [{"do": "down", "key": "Tab"}, {"do": "up", "key": "Tab"}],
-    "expect": {
-      "log": ["view:control:Tab"],
-      "pty": []
-    },
-    "pty": "exact"
-  },
-  {
-    "id": "slot/prev-overview-tab:key/other",
-    "group": "slot",
+    "id": "zone/other/Shift+Tab",
+    "group": "zone",
     "keys": "Shift+Tab",
-    "rule": "A single key acts only outside a chat window and a text box (spec 9.3)",
+    "rule": "No Bifrost key takes Tab, so it goes to the view",
     "setup": {"view": "other"},
     "steps": [
       {"do": "down", "key": "Shift"},
@@ -2036,16 +2010,16 @@
       {"do": "up", "key": "Shift"}
     ],
     "expect": {
-      "log": ["cmd:prev-overview-tab:key"],
+      "log": ["view:other:Tab"],
       "pty": []
     },
     "pty": "exact"
   },
   {
-    "id": "slot/prev-overview-tab:key/chat",
-    "group": "slot",
+    "id": "zone/chat/Shift+Tab",
+    "group": "zone",
     "keys": "Shift+Tab",
-    "rule": "A single key acts only outside a chat window and a text box (spec 9.3)",
+    "rule": "No Bifrost key takes Tab, so it goes to the view",
     "setup": {"view": "chat"},
     "steps": [
       {"do": "down", "key": "Shift"},
@@ -2056,42 +2030,6 @@
     "expect": {
       "log": ["dict:interrupt"],
       "pty": [{"term": {"key": "Tab", "mods": ["shift"], "repeat": false}}]
-    },
-    "pty": "exact"
-  },
-  {
-    "id": "slot/prev-overview-tab:key/text",
-    "group": "slot",
-    "keys": "Shift+Tab",
-    "rule": "A single key acts only outside a chat window and a text box (spec 9.3)",
-    "setup": {"view": "text"},
-    "steps": [
-      {"do": "down", "key": "Shift"},
-      {"do": "down", "key": "Tab"},
-      {"do": "up", "key": "Tab"},
-      {"do": "up", "key": "Shift"}
-    ],
-    "expect": {
-      "log": ["view:text:Tab"],
-      "pty": []
-    },
-    "pty": "exact"
-  },
-  {
-    "id": "slot/prev-overview-tab:key/control",
-    "group": "slot",
-    "keys": "Shift+Tab",
-    "rule": "A single key acts only outside a chat window and a text box (spec 9.3)",
-    "setup": {"view": "control"},
-    "steps": [
-      {"do": "down", "key": "Shift"},
-      {"do": "down", "key": "Tab"},
-      {"do": "up", "key": "Tab"},
-      {"do": "up", "key": "Shift"}
-    ],
-    "expect": {
-      "log": ["view:control:Tab"],
-      "pty": []
     },
     "pty": "exact"
   },

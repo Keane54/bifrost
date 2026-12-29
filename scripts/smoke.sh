@@ -10,9 +10,8 @@
 # another HOME. Before the start, the script puts two saved files (scripts/smoke-fixtures/support)
 # in the support folder of the temp home. The app must:
 # - make its dot folder;
-# - show the three sessions of the fake claude in the saved Overview, in reverse name order with
-#   the saved local name on the fixture row, and in name order after a sort by name through the
-#   test port; a sort of overview:2, which is not open, gives an error;
+# - show the three sessions of the fake claude in the saved Overview, each in the group of its
+#   state and by name, with the saved local name on the fixture row;
 # - open the chat of the fixture session through the debug test port: the fake attach starts,
 #   the typed text and Shift+Enter (ESC CR) reach it, and the state of the port shows the chat
 #   as attached;
@@ -60,8 +59,8 @@
 # - give a level of the Performance monitor in the state of the test port: the monitor of a test
 #   home has no network reader and no GitHub points, so it makes no request;
 # - quit through the test port, keep the chat panel of the new session (and not the chat of the
-#   deleted session) and the saved Overview with the new sort in ui-state.json, and keep a
-#   window-state.json.
+#   deleted session) and the tabs that an older Bifrost saved for the Overview in ui-state.json,
+#   and keep a window-state.json.
 # The app never runs the real claude, never attaches to a real session, and it never uses the
 # real home for its data. The real ~/.claude and ~/.bifrost stay as they were: the test sandbox
 # (scripts/run-sandboxed.sh) refuses each read and write there. A test home uses the fake speech
@@ -81,8 +80,8 @@ here=$(cd "$(dirname "$0")" && pwd) || exit 1
 fake="$here/fake-claude"
 fake_gh="$here/fake-gh"
 # The saved files that the app starts with. The registry gives the local name of the fixture
-# session. The UI state has one layout with overview:1 and the config of that Overview: one tab
-# that shows all sessions, sorted by name in reverse order.
+# session. The UI state is one of 2.2: it has one layout with overview:1, and a tab of that
+# Overview, which Bifrost doesn't have any more.
 fixtures="$here/smoke-fixtures/support"
 fixture_stores="registry.json ui-state.json"
 # The session of the first entry of the list of the fake claude, and its local name in the
@@ -377,29 +376,19 @@ wait_until 15 "the first answer of the test port at $port" port_answers
 mode=$(stat -f %Lp "$port") || fail "cannot read the mode of $port"
 [ "$mode" = 600 ] || fail "the mode of $port is $mode, not 600"
 
-# The rows of the saved Overview in the state of the test port. The fixture row has the saved
-# local name. The keys of an Overview are in order: desc, panel, rows, sort and tab.
+# The groups of the saved Overview in the state of the test port. The fixture row has the saved
+# local name. The keys of a group are in order: folded, group and rows.
 row() { printf '{"id":"%s","name":"%s"}' "$1" "$2"; }
 alpha_row=$(row "$fixture_session" "$local_name")
 beta_row=$(row "$beta_session" smoke-beta)
 gamma_row=$(row "$gamma_session" smoke-gamma)
-# Arguments: desc (true or false), then the three rows in view order.
 overview_shows() {
-    expected="{\"desc\":$1,\"panel\":\"overview:1\",\"rows\":[$2,$3,$4],"
-    expected="$expected\"sort\":\"name\",\"tab\":\"t1\"}"
+    expected="{\"folded\":false,\"group\":\"working\",\"rows\":[$beta_row]},"
+    expected="$expected{\"folded\":false,\"group\":\"idle\",\"rows\":[$gamma_row,$alpha_row]}"
     request '{"op":"state"}' | grep -q -F "$expected"
 }
-wait_until 15 "the three rows of the saved Overview in reverse name order" \
-    overview_shows true "$alpha_row" "$gamma_row" "$beta_row"
-echo "the Overview shows the saved sort and the saved local name"
-answer=$(request '{"op":"overview","panel":"overview:1","sort":"name"}')
-[ "$answer" = '{"ok":true}' ] || fail "the test port gave \"$answer\" for the sort by name"
-wait_until 10 "the three rows of the Overview in name order" \
-    overview_shows false "$beta_row" "$gamma_row" "$alpha_row"
-echo "a sort by name gives the three rows in name order"
-answer=$(request '{"op":"overview","panel":"overview:2","sort":"name"}')
-[ "$answer" = '{"error":"the Overview is not open"}' ] ||
-    fail "the test port gave \"$answer\" for the sort of overview:2, which is not open"
+wait_until 15 "the three sessions of the saved Overview in their groups" overview_shows
+echo "the Overview shows the sessions in their groups with the saved local name"
 
 # The rows of the fixtures have the pids 99991, 99992 and 99993. A chat that is not focused reads
 # the terminal size of the pid of its row (with the process APIs of macOS). The size reader must
@@ -1032,15 +1021,15 @@ esac
 [ -f "$window_state" ] || fail "no window-state.json at $window_state"
 echo "ui-state.json keeps the chat panel of the new session, and window-state.json exists"
 
-# The saved Overview config keeps its name, and its tab has the sort of the test port.
+# The tab that an older Bifrost saved for the Overview is as it was, so that one still has it.
 overview_value() {
     /usr/bin/plutil -extract "overviews.overview:1.$1" raw -o - "$ui_state" 2>/dev/null
 }
 saved="$(overview_value name)/$(overview_value tabs.0.sort.column)"
 saved="$saved/$(overview_value tabs.0.sort.desc)"
-[ "$saved" = Smoke/name/false ] ||
-    fail "ui-state.json does not keep the saved Overview sorted by name: $saved"
-echo "ui-state.json keeps the saved Overview with the sort by name"
+[ "$saved" = Smoke/name/true ] ||
+    fail "ui-state.json does not keep the saved tab of the Overview: $saved"
+echo "ui-state.json keeps the saved tab of the Overview"
 
 remove_home
 echo PASS

@@ -83,7 +83,7 @@ private struct Day {
         }
         expected = moments.flatMap { at, moment in
             (moment.expect ?? []).map { what in
-                let isBox = what != "sound" && !what.hasSuffix("sessions require attention")
+                let isBox = what != "sound" && !what.hasSuffix("sessions need attention")
                 return Alert(at: at, from: isBox ? moment.from : nil, what: what)
             }
         }

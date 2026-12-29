@@ -14,7 +14,6 @@ extension PanelKind {
         // A module panel shows the icon of its manifest. This icon is for a module that is gone.
         case .module: .puzzle
         case .overview: .list
-        case .overviewSettings: .slidersHorizontal
         case .performance: .heartPulse
         case .reviews: .gitPullRequest
         case .selectedItem: .crosshair

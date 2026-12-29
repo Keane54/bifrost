@@ -1,12 +1,12 @@
 import BifrostFoundation
 import BifrostLayout
-import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Observation
 import Synchronization
 import Testing
 
+@testable import BifrostSessions
 @testable import BifrostWindows
 
 // The Overview model: the config of each Overview through the UI state store, and the default
@@ -32,50 +32,31 @@ struct OverviewModelTests {
         return (model, layout)
     }
 
-    @Test func anUpdateSavesTheConfigThroughTheStore() async throws {
+    // What one Overview shows is saved, and the other keeps its own.
+    @Test func aChangeOfOneOverviewIsSaved() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
         let file = folder.url.appending(path: "ui-state.json")
         let store = await openStore(file)
         let (model, _) = model(store)
-        model.update(Self.one, .addTab)
-        model.update(Self.one, .rename("Mine"))
+        model.edit(Self.one) { $0.showsDetails = true }
+        model.toggleFold(Self.one, .idle)
         var expected = OverviewConfig.standard
-        expected.apply(.addTab)
-        expected.apply(.rename("Mine"))
+        expected.showsDetails = true
+        expected.folded.insert(.idle)
         expectEqual(model.config(Self.one), expected)
-        expectEqual(store.state.overviews[Self.one], expected.json)
-        // Only the config of the panel changes. An action with no effect writes nothing.
-        #expect(store.state.overviews[Self.two] == nil)
-        model.update(Self.two, .activate("t99"))
+        expectEqual(model.config(Self.two), .standard)
+        model.edit(Self.two) { _ in }
         #expect(store.state.overviews[Self.two] == nil)
         await store.saveNow()
         await expectEqual(openStore(file).state.overviewConfig(Self.one), expected)
-    }
-
-    // An edit gives the config of now to a rule of the Overview Settings panel, inside the
-    // change of the store. An edit with no effect writes nothing, and only an Overview panel
-    // has a config.
-    @Test func anEditChangesTheConfigOfNowThroughTheStore() async throws {
-        let folder = try TemporaryFolder()
-        defer { folder.remove() }
-        let store = await openStore(folder.url.appending(path: "ui-state.json"))
-        let (model, _) = model(store)
-        model.update(Self.one, .activate("t3"))
-        model.edit(Self.one) { config in
-            config = OverviewSettingsRules.setBoxOnly(config, tab: config.active, true)
-        }
-        #expect(model.config(Self.one).activeTab.filter.boxOnly)
-        expectEqual(model.config(Self.one).active, "t3")
-        expectEqual(store.state.overviews[Self.one], model.config(Self.one).json)
-        model.edit(Self.two) { _ in }
-        #expect(store.state.overviews[Self.two] == nil)
-        model.edit(panel("overview-settings:1")) { $0.apply(.addTab) }
-        #expect(store.state.overviews[panel("overview-settings:1")] == nil)
+        // Only an Overview has one.
+        model.edit(panel("watchlist")) { $0.showsDetails = true }
+        #expect(store.state.overviews[panel("watchlist")] == nil)
     }
 
     // A reader of a config gets a change of the store from any writer, also a write that does
-    // not go through the model (for example the import or a later writer).
+    // not go through the model.
     @Test func aReaderOfAConfigGetsAChangeFromAnyWriter() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
@@ -87,45 +68,9 @@ struct OverviewModelTests {
         } onChange: {
             changes.withLock { $0 += 1 }
         }
-        var renamed = OverviewConfig.standard
-        renamed.apply(.rename("Theirs"))
-        store.change { $0.overviews[Self.one] = renamed.json }
+        store.change { $0.overviews[Self.one] = ["folded": ["idle"]] }
         expectEqual(changes.withLock { $0 }, 1)
-        expectEqual(model.config(Self.one).name, "Theirs")
-    }
-
-    @Test func aPanelWithNoConfigUsesTheStandardConfig() async throws {
-        let folder = try TemporaryFolder()
-        defer { folder.remove() }
-        let (model, _) = model(await openStore(folder.url.appending(path: "ui-state.json")))
-        expectEqual(model.config(Self.one), .standard)
-        expectEqual(model.config(panel("overview:99")), .standard)
-        // The active tab of the standard config is All.
-        expectEqual(model.config(Self.one).activeTab.name, "All")
-    }
-
-    // The view rows are the rows of the active tab: its filter, then its sort. A change of the
-    // active tab or of the sort changes them at once.
-    @Test func theViewRowsFollowTheActiveTab() async throws {
-        let folder = try TemporaryFolder()
-        defer { folder.remove() }
-        let rows = FakeRowSource()
-        rows.apply(
-            rows: [
-                SessionRow.test(sessionId: "b", name: "bravo"),
-                SessionRow.test(sessionId: "p", name: "papa", state: .parked),
-                SessionRow.test(sessionId: "a", name: "alpha", state: .working),
-            ], error: nil)
-        let (model, _) = model(
-            await openStore(folder.url.appending(path: "ui-state.json")), rows: rows)
-        // All shows the sessions that run, by name.
-        expectEqual(model.viewRows(Self.one).map(\.sessionId), ["a", "b"])
-        model.update(Self.one, .sortBy("t1", .name))
-        expectEqual(model.viewRows(Self.one).map(\.sessionId), ["b", "a"])
-        model.update(Self.one, .activate("t5"))
-        expectEqual(model.viewRows(Self.one).map(\.sessionId), ["p"])
-        // The other Overview keeps its own config.
-        expectEqual(model.viewRows(Self.two).map(\.sessionId), ["a", "b"])
+        expectEqual(model.config(Self.one).folded, [.idle])
     }
 
     // The default open action opens the chat of an owned session that is not parked. Another row
@@ -184,7 +129,7 @@ struct OverviewModelTests {
             if opens { model.select(.row(session)) }
             source.apply(rows: rows(looked: Set(seen).subtracting(["x", "y"])), error: nil)
         }
-        expectEqual(seen, ["x", "y", "a", "b", "x"])
+        expectEqual(seen, ["x", "y", "b", "a", "x"])
     }
 
     // An answered question goes, and what came after it is next. From a session that no key went
@@ -208,38 +153,197 @@ struct OverviewModelTests {
         expectEqual(model.nextAlertToOpen()?.session, "x")
     }
 
-    // D takes the box of the finished session, and N goes on from there. A question and an error
-    // keep theirs.
-    @Test func dismissTakesTheBoxOfAFinishedSession() async throws {
+    // D dismisses or marks as read, whichever fits what's selected, and Undo takes them back one by
+    // one, the last one first.
+    @Test func dDismissesAndUndoTakesItBack() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
         let source = FakeRowSource()
-        var failed = SessionRow.test(sessionId: "f", name: "f", state: .error)
-        failed.alert = .red(.error, since: 20)
         source.apply(
             rows: [
-                Self.alert("q", .question, since: 10), failed,
-                Self.alert("a", .finished, since: 30), Self.alert("b", .finished, since: 40),
+                Self.alert("q", .question, since: 10), Self.alert("a", .finished, since: 30),
+                Self.alert("b", .finished, since: 40),
             ], error: nil)
         let (model, _) = model(
             await openStore(folder.url.appending(path: "ui-state.json")), rows: source)
-        func hint(_ canDismiss: Bool) -> KeyHints.Subject {
-            .session(hasAgents: false, canMessage: true, canDismiss: canDismiss)
-        }
-        for spot in [OverviewSpot.ask("q"), .row("q"), .row("f")] {
-            model.select(spot)
-            model.dismiss()
-        }
-        expectEqual(source.looks, [])
-        expectEqual(model.hintSubject, hint(false))
+        var groups: [SessionGroup] { source.rows.map(\.group) }
+        model.select(.row("q"))
+        model.dismiss(in: nil)
+        expectEqual(groups, [.dismissed, .newResponse, .newResponse])
+        expectEqual(model.noticeText, "Dismissed q")
+        expectEqual(model.blocked, 0)
+        // A second D on it takes it back.
+        model.dismiss(in: nil)
+        expectEqual(groups, [.attention, .newResponse, .newResponse])
+        expectEqual(model.blocked, 1)
+        model.dismiss(in: nil)
+        model.mark(.markRead, ["q", "a", "b"])
+        expectEqual(groups, [.dismissed, .idle, .idle])
+        expectEqual(model.noticeText, "Marked 2 as read")
+        // It never undoes itself with a second D.
         model.select(.row("a"))
-        expectEqual(model.hintSubject, hint(true))
-        model.dismiss()
-        expectEqual(source.looks, ["a"])
-        expectEqual(model.selection.selectedId, "a")
-        expectEqual(model.hintSubject, hint(false))
-        model.selectNextAlert(Self.one)
-        expectEqual(model.selection.selectedId, "b")
+        model.dismiss(in: nil)
+        expectEqual(groups, [.dismissed, .idle, .idle])
+        model.undoMark()
+        expectEqual(groups, [.dismissed, .newResponse, .newResponse])
+        model.undoMark()
+        expectEqual(groups, [.attention, .newResponse, .newResponse])
+        model.undoMark()
+        expectEqual(groups, [.dismissed, .newResponse, .newResponse])
+    }
+
+    // Undo leaves a session alone that has gone on since, and takes back the one before it.
+    @Test func undoSkipsWhatHasGoneOn() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let source = FakeRowSource()
+        let rows = [Self.alert("q", .question, since: 10), Self.alert("a", .finished, since: 30)]
+        source.apply(rows: rows, error: nil)
+        let (model, _) = model(
+            await openStore(folder.url.appending(path: "ui-state.json")), rows: source)
+        model.mark(.dismiss, ["q"])
+        model.mark(.markRead, ["a"])
+        // The next response of a came, and somebody opened it.
+        var next = source.rows
+        next[1] = Self.alert("a", .finished, since: 90)
+        source.apply(rows: next, error: nil)
+        model.look("a")
+        model.undoMark()
+        expectEqual(source.rows.map(\.group), [.attention, .idle])
+        model.undoMark()
+        expectEqual(source.rows.map(\.group), [.attention, .idle])
+        // Undoing a Restore never dismisses the question that came after it.
+        model.mark(.dismiss, ["q"])
+        model.mark(.restore, ["q"])
+        next = source.rows
+        next[0] = Self.alert("q", .question, since: 95)
+        source.apply(rows: next, error: nil)
+        model.undoMark()
+        expectEqual(source.rows.map(\.group), [.attention, .idle])
+    }
+
+    // The number on the Dock icon and the red dot count what can't go on without the user: not a
+    // response, an error or the pull requests, and nothing that was dismissed.
+    @Test func whatWasDismissedDoesNotCount() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let source = FakeRowSource()
+        source.apply(
+            rows: [
+                Self.alert("q", .question, since: 10), Self.alert("p", .approval, since: 20),
+                Self.alert("a", .finished, since: 30), Self.alert("e", .error, since: 40),
+            ], error: nil)
+        let (model, _) = model(
+            await openStore(folder.url.appending(path: "ui-state.json")), rows: source)
+        model.pulls = PullsWaiting(toReview: ["one"])
+        expectEqual(model.blocked, 2)
+        model.mark(.dismiss, ["q"])
+        expectEqual(model.blocked, 1)
+        // A folder to trust counts, and nothing takes that away.
+        let start = StartingSession(
+            id: 1, name: "new", cwd: "/work/demo/web",
+            refused: RefusedFolder(path: "/work/demo/web"))
+        model.starting = { [start] }
+        expectEqual(model.blocked, 2)
+        model.select(.trust)
+        model.dismiss(in: Self.one)
+        expectEqual(model.blocked, 2)
+        #expect(model.attentionAction(.trust) == nil)
+    }
+
+    // The next question isn't the one that was dismissed, so it shows and counts.
+    @Test func theNextQuestionShowsAgain() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let source = FakeRowSource()
+        source.apply(rows: [Self.alert("q", .question, since: 10)], error: nil)
+        let (model, _) = model(
+            await openStore(folder.url.appending(path: "ui-state.json")), rows: source)
+        model.mark(.dismiss, ["q"])
+        expectEqual(model.list(Self.one).sections.map(\.group), [.dismissed])
+        #expect(!model.hasOtherAlert)
+        source.apply(rows: [Self.alert("q", .question, since: 50)], error: nil)
+        expectEqual(model.list(Self.one).sections.map(\.group), [.attention])
+        expectEqual(model.blocked, 1)
+    }
+
+    // Pull requests are dismissed as one. They stay so while there are fewer, and one that's new
+    // brings them back.
+    @Test func dismissedPullRequestsComeBackWithANewOne() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let (model, _) = model(await openStore(folder.url.appending(path: "ui-state.json")))
+        model.pulls = PullsWaiting(toReview: ["a", "b"], failedChecks: ["c"])
+        model.select(.pulls)
+        model.dismiss(in: Self.one)
+        #expect(model.arePullsDismissed)
+        // Its group has nothing else, and Dismissed is folded, so nothing is selected.
+        #expect(model.selectedSpot == nil)
+        model.undoMark()
+        #expect(!model.arePullsDismissed)
+        model.mark(.pulls, in: Self.one)
+        model.pulls = PullsWaiting(toReview: ["a"])
+        #expect(model.arePullsDismissed)
+        // B went and came back, and that's new too.
+        model.pulls = PullsWaiting(toReview: ["a", "b"])
+        #expect(!model.arePullsDismissed)
+        model.mark(.pulls, in: Self.one)
+        model.pulls = PullsWaiting(toReview: ["a"], failedChecks: ["a"])
+        #expect(!model.arePullsDismissed)
+        // An Undo from before that leaves it as it is.
+        model.mark(.pulls, in: Self.one)
+        model.mark(.pulls, in: Self.one)
+        model.pulls = PullsWaiting(toReview: ["a", "z"], failedChecks: ["a"])
+        model.undoMark()
+        #expect(!model.arePullsDismissed)
+    }
+
+    // From the menu of the panel and from the heading, and Undo takes all of them back at once.
+    @Test func allOfThemAtOnce() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let source = FakeRowSource()
+        let rows = [
+            Self.alert("q", .question, since: 10), Self.alert("a", .finished, since: 30),
+            Self.alert("b", .finished, since: 40),
+        ]
+        source.apply(rows: rows, error: nil)
+        let (model, _) = model(
+            await openStore(folder.url.appending(path: "ui-state.json")), rows: source)
+        var groups: [SessionGroup] { source.rows.map(\.group) }
+        model.markAllRead()
+        expectEqual(groups, [.attention, .idle, .idle])
+        model.undoMark()
+        expectEqual(groups, [.attention, .newResponse, .newResponse])
+        model.mark(.dismiss, ["q"])
+        model.pulls = PullsWaiting(toReview: ["one"])
+        model.mark(.pulls, in: nil)
+        expectEqual(model.dismissedCount, 2)
+        model.restoreAll()
+        expectEqual(model.dismissedCount, 0)
+        expectEqual(groups, [.attention, .newResponse, .newResponse])
+    }
+
+    // A response that somebody marked as unread is only that, so it's under New responses again
+    // and nothing waits for the user.
+    @Test func markedAsUnreadIsOnlyThat() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let source = FakeRowSource()
+        source.apply(rows: [Self.alert("a", .finished, since: 30)], error: nil)
+        let (model, _) = model(
+            await openStore(folder.url.appending(path: "ui-state.json")), rows: source)
+        model.look("a")
+        expectEqual(source.rows[0].group, .idle)
+        expectEqual(model.attentionAction(.row("a")), .markUnread)
+        // It's only in the menus, so D leaves it as it is.
+        model.select(.row("a"))
+        model.dismiss(in: Self.one)
+        expectEqual(source.rows[0].group, .idle)
+        model.mark(.row("a"), in: nil)
+        expectEqual(source.rows[0].group, .newResponse)
+        expectEqual(source.rows[0].alert.since, 30)
+        expectEqual(model.blocked, 0)
     }
 
     // A message to a busy session gets there once the session reads it.
@@ -251,7 +355,10 @@ struct OverviewModelTests {
         let (model, _) = model(
             await openStore(folder.url.appending(path: "ui-state.json")), rows: source)
         model.select(.row("s1"))
-        expectEqual(model.hintSubject, .session(hasAgents: false, canMessage: true))
+        expectEqual(
+            model.hintSubject(Self.one),
+            .line(
+                open: "Open", mark: nil, canInterrupt: true, canMessage: true, canResume: false))
     }
 
     private static func alert(
@@ -259,7 +366,13 @@ struct OverviewModelTests {
     ) -> SessionRow {
         var row = SessionRow.test(sessionId: id, name: id, state: .needsYou)
         row.activity = SessionActivity(state: state, since: since)
-        row.alert = state == .question ? .red(.prompt, since: since) : .yellow(since: since)
+        row.alert =
+            switch state {
+            case .question, .approval: .red(.prompt, since: since)
+            case .error: .red(.error, since: since)
+            default: .yellow(since: since)
+            }
+        if state == .error { row.state = .error }
         return row
     }
 }

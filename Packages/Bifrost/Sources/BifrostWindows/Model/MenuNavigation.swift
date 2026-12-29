@@ -17,7 +17,7 @@ package enum MenuEffect: Sendable, Equatable {
     case highlight([Int])
     // Show or hide the submenu of the row of the path.
     case openSubmenu([Int]), closeSubmenu([Int])
-    // The user chose the row: an item, a check box or a radio row acts, and a field row saves.
+    // The user chose the row.
     case choose([Int])
     // Close the menu.
     case dismiss
@@ -75,18 +75,7 @@ package struct MenuNavigation: Sendable {
 
     // MARK: - The keys
 
-    // False for a key that the field of the highlight takes: the text and the keys that edit
-    // the text. The menu does not use them, so the panel gives them to the field.
-    package func usesKey(_ key: MenuKey) -> Bool {
-        guard isOnField else { return true }
-        switch key {
-        case .text, .left, .right, .home, .end, .space: return false
-        case .up, .down, .enter, .escape: return true
-        }
-    }
-
     package mutating func key(_ key: MenuKey, now: Duration) {
-        guard usesKey(key) else { return }
         switch key {
         case .down: move(by: 1)
         case .up: move(by: -1)
@@ -107,11 +96,6 @@ package struct MenuNavigation: Sendable {
     private func isTyping(_ now: Duration) -> Bool {
         guard let typed else { return false }
         return now - typed.at < Self.typeaheadReset
-    }
-
-    private var isOnField: Bool {
-        guard let path = highlighted, case .field = rows.row(at: path) else { return false }
-        return true
     }
 
     // Up and Down move over the rows that take the highlight (each row but a separator), in the
@@ -191,22 +175,19 @@ package struct MenuNavigation: Sendable {
         choose(path, fromKeys: true)
     }
 
-    // A choice of an enabled row. A check box, a check row and a field keep the menu open. A
-    // submenu row opens.
-    // A disabled row does nothing.
+    // A choice of an enabled row. A check box keeps the menu open, and a submenu row opens. A
+    // disabled row does nothing.
     private mutating func choose(_ path: [Int], fromKeys: Bool) {
         guard let row = rows.row(at: path) else { return }
         switch row {
         case .item(let spec), .radio(let spec, _):
             guard spec.enabled else { return }
             effects += [.choose(path), .dismiss]
-        case .checkbox(let spec, _), .check(let spec, _):
+        case .checkbox(let spec, _):
             guard spec.enabled else { return }
             effects.append(.choose(path))
         case .submenu:
             openHighlighted(highlightFirst: fromKeys)
-        case .field:
-            effects.append(.choose(path))
         case .separator:
             return
         }
@@ -242,12 +223,9 @@ package struct MenuNavigation: Sendable {
     // MARK: - The pointer
 
     // The pointer is over the row of the path, or over no row (nil). A row gets the highlight,
-    // also a disabled row. The pointer over a separator or a field row changes nothing: a field
-    // takes the focus only from a click or the keys. While a field has the highlight, the pointer
-    // does not move it, so the field keeps the focus for the typed text. A submenu row opens after
+    // also a disabled row. The pointer over a separator changes nothing. A submenu row opens after
     // the delay.
     package mutating func hover(_ path: [Int]?, now: Duration) {
-        guard !isOnField else { return }
         guard let path else {
             hovered = nil
             if highlighted != nil {
@@ -256,11 +234,7 @@ package struct MenuNavigation: Sendable {
             }
             return
         }
-        guard let row = rows.row(at: path) else { return }
-        switch row {
-        case .separator, .field: return
-        default: break
-        }
+        guard let row = rows.row(at: path), row.takesHighlight else { return }
         setHighlight(path)
         if row.submenu != nil, !open.contains(path), hovered?.path != path {
             hovered = (path, now)
@@ -279,22 +253,11 @@ package struct MenuNavigation: Sendable {
     }
 
     // A click: the press and the release on the row of the path. An enabled row acts as for
-    // Return, a submenu opens at once, and a field takes the focus.
+    // Return, and a submenu opens at once.
     package mutating func click(_ path: [Int]) {
-        guard let row = rows.row(at: path) else { return }
-        switch row {
-        case .separator: return
-        case .field: focusField(path)
-        default:
-            setHighlight(path)
-            choose(path, fromKeys: false)
-        }
-    }
-
-    // The field of the path took the focus, for example from a click in its box.
-    package mutating func focusField(_ path: [Int]) {
-        guard case .field = rows.row(at: path) else { return }
+        guard rows.row(at: path)?.takesHighlight == true else { return }
         setHighlight(path)
+        choose(path, fromKeys: false)
     }
 
     // MARK: - The highlight

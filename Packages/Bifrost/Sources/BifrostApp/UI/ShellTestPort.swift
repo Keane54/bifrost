@@ -56,21 +56,24 @@ public final class ShellTestPort {
     // MARK: - The test port
 
     // The Overview panels of the layout for the state of the test port, in the order of the
-    // frames: for each panel, its ID, the ID of the active tab, the sort column and its
-    // direction, and the rows of the active tab in view order (the ID and the name of each row).
+    // frames: for each panel, its ID and its groups from top to bottom, each with the ID and the
+    // name of its sessions.
     public var overviewsState: JSONValue {
         let panels = shell.layout.layout.frames.flatMap(\.panels).filter { $0.kind == .overview }
+        let names = Dictionary(
+            shell.services.sessions.rows.map { ($0.sessionId, $0.name) }) { first, _ in first }
         return .array(
             panels.map { panel in
-                let tab = shell.overviews.config(panel).activeTab
-                let rows = shell.overviews.viewRows(panel).map { row -> JSONValue in
-                    ["id": .string(row.sessionId), "name": .string(row.name)]
+                let groups = shell.overviews.list(panel).sections.map { section -> JSONValue in
+                    let rows = section.spots.compactMap(\.session).map { id -> JSONValue in
+                        ["id": .string(id), "name": .string(names[id] ?? "")]
+                    }
+                    return [
+                        "folded": .bool(section.isFolded), "group": .string(section.group.rawValue),
+                        "rows": .array(rows),
+                    ]
                 }
-                return [
-                    "panel": .string(panel.text), "tab": .string(tab.id),
-                    "sort": .string(tab.sort.column.rawValue),
-                    "desc": .bool(tab.sort.descending), "rows": .array(rows),
-                ]
+                return ["groups": .array(groups), "panel": .string(panel.text)]
             })
     }
 
@@ -213,34 +216,6 @@ public final class ShellTestPort {
                     "pr": TestPortMessage.pr(model.pr),
                 ]
             })
-    }
-
-    // Why the test port cannot sort an Overview. The message is the error text of the answer.
-    public enum OverviewSortRefusal: Error, Equatable {
-        // The panel is not an Overview in a frame.
-        case notOpen
-        // The active tab hides the column, so its header is not there to click.
-        case hiddenColumn
-
-        public var message: String {
-            switch self {
-            case .notOpen: "the Overview is not open"
-            case .hiddenColumn: "the column is not visible in the active tab"
-            }
-        }
-    }
-
-    // Sort the active tab of the Overview panel by the column, as a click on its header does: a
-    // new column sorts in its first direction, and the sort column changes its direction. A
-    // panel that is not in a frame, or a column that the active tab hides, gives a refusal and
-    // changes nothing.
-    public func sortOverview(
-        _ panel: PanelID, by column: OverviewColumn
-    ) throws(OverviewSortRefusal) {
-        guard panel.kind == .overview, shell.overviews.isOpen(panel) else { throw .notOpen }
-        let tab = shell.overviews.config(panel).activeTab
-        guard tab.columns.contains(column) else { throw .hiddenColumn }
-        shell.overviews.update(panel, .sortBy(tab.id, column))
     }
 
     // The session actions for the state of the test port: the selected ID, the notice line and

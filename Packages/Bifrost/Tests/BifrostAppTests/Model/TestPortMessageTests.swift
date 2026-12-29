@@ -66,42 +66,6 @@ struct TestPortMessageTests {
         expectEqual(TestPortMessage.request(#"{"op":"quit"}"#), .quit)
     }
 
-    // A sort of the active tab of an Overview: the panel is the ID of an Overview, and the sort
-    // is the ID of a column, as the saved config writes it.
-    @Test func anOverviewRequestNamesAnOverviewAndAColumn() throws {
-        let overview = try #require(PanelID("overview:2"))
-        expectEqual(
-            TestPortMessage.request(#"{"op":"overview","panel":"overview:2","sort":"name"}"#),
-            .overview(overview, sort: .name))
-        let reordered = #"{"sort":"activity","panel":"overview:2","op":"overview"}"#
-        expectEqual(TestPortMessage.request(reordered), .overview(overview, sort: .activity))
-        for column in OverviewColumn.allCases {
-            let line = #"{"op":"overview","panel":"overview:2","sort":"\#(column.rawValue)"}"#
-            expectEqual(TestPortMessage.request(line), .overview(overview, sort: column))
-        }
-        let bad = [
-            // A panel that is not an Overview.
-            #"{"op":"overview","panel":"\#(chat)","sort":"name"}"#,
-            #"{"op":"overview","panel":"overview-settings:2","sort":"name"}"#,
-            #"{"op":"overview","panel":"overview","sort":"name"}"#,
-            // A column that is not an ID, or a value that is not a string.
-            #"{"op":"overview","panel":"overview:2","sort":"Name"}"#,
-            #"{"op":"overview","panel":"overview:2","sort":"title"}"#,
-            #"{"op":"overview","panel":"overview:2","sort":""}"#,
-            #"{"op":"overview","panel":"overview:2","sort":1}"#,
-            #"{"op":"overview","panel":"overview:2","sort":null}"#,
-            #"{"op":"overview","panel":2,"sort":"name"}"#,
-            // A missing field or a field of another form.
-            #"{"op":"overview","panel":"overview:2"}"#,
-            #"{"op":"overview","sort":"name"}"#,
-            #"{"op":"overview","panel":"overview:2","sort":"name","desc":true}"#,
-            #"{"op":"overview","panel":"overview:2","sort":"name","text":"a"}"#,
-        ]
-        for line in bad {
-            #expect(TestPortMessage.request(line) == nil, "\(line)")
-        }
-    }
-
     // A change of the settings: the patch is one JSON object, the one raw value of a request. The
     // change checks its fields (SettingsPatch), so the parse keeps each field and each value.
     @Test func aSettingRequestHasOnePatchObject() {

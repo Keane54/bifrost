@@ -136,39 +136,26 @@ struct OverviewDetailsTests {
         #expect(p.h.layout.layout.frame(of: .selectedItem) != nil)
     }
 
-    // The button of the panel goes to the panel's own box, also while an Overview shows its
-    // details.
-    @Test func sendMessageInThePanelStaysInThePanel() async throws {
+    // The menu of a body goes to the send box in it, also while an Overview shows its details.
+    @Test func sendMessageGoesToTheBoxOfItsOwnMenu() async throws {
         let p = try await DetailsParts([stock()])
         defer { p.close() }
+        let driver = MenuDriver()
+        defer { driver.menu.close() }
+        p.overviews.model.menu = driver.menu
         await p.toggle()
         let panel = try #require(p.part.body(for: .selectedItem) as? SelectedItemPanel)
         panel.frame = NSRect(x: 0, y: 0, width: 300, height: 500)
         p.overview.addSubview(panel)
         panel.layoutSubtreeIfNeeded()
-        guard case .details(let details) = p.model.content else {
-            Issue.record("No session shows.")
-            return
+        for body in [panel, try #require(p.pane)] {
+            p.model.more(s1, from: body.host)
+            let send = try #require(
+                driver.root.list.state.rows.firstIndex { $0.spec?.label == "Send message..." })
+            try driver.click(driver.row(send))
+            #expect(body.sendBox.hasFocus)
         }
-        let button = try #require(details.buttons.first { $0.action == .sendMessage })
-        p.model.press(button, sessionId: s1, anchor: panel.host)
-        #expect(panel.sendBox.hasFocus)
-        p.model.press(button, sessionId: s1, anchor: p.pane?.host)
-        expectEqual(p.pane?.sendBox.hasFocus, true)
         panel.removeFromSuperview()
-    }
-
-    // The session is in a terminal of its own, so that's where Enter goes.
-    @Test func enterOnAnAgentOpensTheTerminalOfItsSession() async throws {
-        var row = stock()
-        row.kind = .external
-        let p = try await DetailsParts([row])
-        defer { p.close() }
-        var opened: [String] = []
-        p.overviews.model.openTerminal = { opened.append($0) }
-        p.model.toggleAgents(s1)
-        p.model.enterAgent()
-        expectEqual(opened, [s1])
     }
 
     // An error and a notice are in one place: in the details while they show, and otherwise under
@@ -191,17 +178,17 @@ struct OverviewDetailsTests {
         #expect(line() == nil)
     }
 
-    // MARK: - The agents
+    // MARK: - The activity
 
-    // The key of the list shows the agents and gives them the keyboard. The arrows move through
-    // them, Esc goes back to the rows, and the key again hides them.
+    // The key of the list shows the activity and gives the agents the keyboard. The arrows move
+    // through them, Esc goes back to the rows, and the key again shows the last response.
     @Test func theKeyboardGoesIntoTheAgentsAndBack() async throws {
         let p = try await DetailsParts([stock()])
         defer { p.close() }
         await p.toggle()
         let pane = try #require(p.pane)
         p.overviews.model.showAgents(s1)
-        #expect(p.model.showsAgents(s1))
+        expectEqual(p.model.tab, .activity)
         #expect(p.window.firstResponder === pane.agents)
         func press(_ id: String) throws {
             let event = try #require(
@@ -209,32 +196,30 @@ struct OverviewDetailsTests {
                     down: true, id: id, mods: [], isRepeat: false, window: p.window))
             pane.agents.keyDown(with: event)
         }
-        func agents() throws -> AgentsSection {
-            guard case .details(let details) = p.model.content, let agents = details.agents
-            else { throw HarnessError.noDialog }
-            return agents
+        func activity() throws -> ActivityPart {
+            guard case .details(let details) = p.model.content else { throw HarnessError.noDialog }
+            return details.activity
         }
-        try expectEqual(agents().picked, "agent:outlet")
+        try expectEqual(activity().picked, "outlet")
         try press("ArrowDown")
-        try expectEqual(agents().picked, "agent:north")
-        for _ in 0..<3 { try press("ArrowDown") }
+        try expectEqual(activity().picked, "north")
         try press("Enter")
-        try expectEqual(agents().lines.last?.id, "agent:shop")
+        try expectEqual(activity().agents.filter(\.isOpen).map(\.id), ["north"])
         try press("Escape")
         #expect(p.window.firstResponder === p.overview.rows)
         p.overviews.model.showAgents(s1)
-        #expect(!p.model.showsAgents(s1))
+        expectEqual(p.model.tab, .response)
         #expect(p.h.layout.layout.frame(of: .selectedItem) == nil)
     }
 
-    // Hide agents is still in sight at the end of a long list.
-    @Test func hideAgentsStaysInSight() async throws {
+    // The icons of the lines in sight turn, and nothing else does.
+    @Test func onlyWhatShowsTurns() async throws {
         var row = stock()
         row.activity.agents = many(15)
         let p = try await DetailsParts([row], size: NSSize(width: 1100, height: 420))
         defer { p.close() }
+        p.model.tab = .activity
         await p.toggle()
-        p.model.toggleAgents(s1)
         let pane = try #require(p.pane)
         let scroll = try #require(firstScroll(in: pane))
         await waitUntil {
@@ -246,8 +231,6 @@ struct OverviewDetailsTests {
         pane.layoutSubtreeIfNeeded()
         // The table beside it fills a moment after it opens.
         try await Task.sleep(for: .milliseconds(300))
-        try save(p.overview, "details-scrolled")
-        // The icons of the lines in sight turn, and nothing else does.
         let clip = scroll.contentView
         func signs() -> [(turns: Bool, frame: NSRect, shows: Bool)] {
             all(TurningSignView.self, in: pane).map { sign in
@@ -280,7 +263,7 @@ struct OverviewDetailsTests {
             let p = try await DetailsParts(rows, size: size)
             defer { p.close() }
             await p.toggle()
-            p.model.toggleAgents(s1)
+            p.model.tab = .activity
             try await Task.sleep(for: .milliseconds(300))
             try save(p.overview, name)
         }
@@ -291,28 +274,11 @@ struct OverviewDetailsTests {
         ] {
             let p = try await DetailsParts(rows, size: size)
             defer { p.close() }
-            p.source.recent = .test(now: now)
-            p.overviews.model.pulls = PullsWaiting(toReview: 2, failedChecks: 1)
+            p.overviews.model.pulls = PullsWaiting(toReview: ["a", "b"], failedChecks: ["c"])
             await p.toggle()
             p.overview.rows.focus()
             try await Task.sleep(for: .milliseconds(300))
             try save(p.overview, name)
-        }
-        for (name, id, size) in [
-            ("selected-item-agents", s1, NSSize(width: 680, height: 760)),
-            ("selected-item-approval", s2, NSSize(width: 420, height: 620)),
-            ("selected-item-question", s3, NSSize(width: 420, height: 720)),
-        ] {
-            let p = try await DetailsParts(rows, size: size)
-            defer { p.close() }
-            p.h.selection.selectedId = id
-            if id == s1 { p.model.toggleAgents(s1) }
-            let body = try #require(p.part.body(for: .selectedItem))
-            p.window.contentView = body
-            body.frame = NSRect(origin: .zero, size: size)
-            body.layoutSubtreeIfNeeded()
-            try await Task.sleep(for: .milliseconds(300))
-            try save(body, name)
         }
     }
 
@@ -330,7 +296,7 @@ struct OverviewDetailsTests {
         guard ProcessInfo.processInfo.environment["BIFROST_PICTURES"] == "1" else { return }
         view.layoutSubtreeIfNeeded()
         let image = try #require(
-            Snapshot.image(of: view, background: ThemeTokens.panel(transparency: 0).nsColor))
+            Snapshot.image(of: view, background: ThemeTokens.panelFocus(transparency: 0).nsColor))
         let folder = try Repo.root().appending(path: ".build/pictures")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Snapshot.png(image)?.write(to: folder.appending(path: "\(name).png"))

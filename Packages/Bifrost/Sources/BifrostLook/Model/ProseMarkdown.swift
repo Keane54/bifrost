@@ -52,6 +52,14 @@ package struct ProseBlock: Sendable, Equatable {
             .joined(separator: "\n")
     }
 
+    // Its lines don't wrap in a panel, so it can be wider than that.
+    var canBeWide: Bool {
+        switch kind {
+        case .code, .table: true
+        case .text, .heading, .rule, .fold, .raw: false
+        }
+    }
+
     // About how many lines it takes, for a fold that's the same at every width.
     var lines: Int {
         if !rows.isEmpty { return rows.count }

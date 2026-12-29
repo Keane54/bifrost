@@ -36,6 +36,8 @@ package enum RunPlan: Sendable, Equatable {
     // starts with "/".
     case focusSend(slash: Bool)
     case send(String)
+    // Dismiss, Restore, Mark as read or Mark as unread, which the Overview keeps for Undo.
+    case mark(ActionID)
     // The Rename dialog opens.
     case rename
     // The runner asks with the confirmation first, when the call has one.
@@ -64,6 +66,7 @@ package enum RunPlan: Sendable, Equatable {
         // Compact sends its command as Run slash command does. It asks for no confirmation.
         case .compact: return .send(compactCommand)
         case .rename: return .rename
+        case .dismiss, .restore, .markRead, .markUnread: return .mark(id)
         case .showInfo: return SessionID(row.sessionId).map(RunPlan.showInfo) ?? .none
         case .handOver: return call(.handOver)
         case .interrupt: return call(.interrupt)

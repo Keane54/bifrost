@@ -13,7 +13,7 @@ package enum KeyCommand: Hashable, Sendable {
     case showInfo, copyId, openProject, openInTerminal, takeControl, resume, resumeAll
     case nextAlert, showAgents, dismiss
     case setPriority(Int)
-    case closePanel, stop, delete, prevStackTab, nextStackTab, nextOverviewTab, prevOverviewTab
+    case closePanel, stop, delete, prevStackTab, nextStackTab
     case toggleDetails
     case loadLayout(Int)
     case saveLayout, eventLog, usageHud, openReviewWindow, settings, toggleFullscreen, escape
@@ -25,9 +25,7 @@ extension KeyCommand {
     // one would do its work twice, such as open a second terminal.
     var repeats: Bool {
         switch self {
-        case .selectPrev, .selectNext, .prevStackTab, .nextStackTab, .nextOverviewTab,
-            .prevOverviewTab:
-            true
+        case .selectPrev, .selectNext, .prevStackTab, .nextStackTab: true
         default: false
         }
     }
@@ -87,7 +85,7 @@ package struct KeySlot: Hashable, Sendable, CustomStringConvertible {
     package static let openReviewWindow = KeySlot(.openReviewWindow, .mod, "Mod+P")
     package static let settings = KeySlot(.settings, .mod, "Mod+,")
     // What needs you next, the agents of a session or what happened to it while you were away,
-    // and clearing the latter (docs/behaviour/overview.md, "Above the table").
+    // and dismissing what's selected (docs/behaviour/overview.md).
     package static let nextAlert = KeySlot(.nextAlert, .key, "N")
     // The same from a chat too, and it opens the session it goes to.
     package static let openNextAlert = KeySlot(.nextAlert, .mod, "Mod+Shift+N")
@@ -149,8 +147,6 @@ package struct KeySlot: Hashable, Sendable, CustomStringConvertible {
             [
                 KeySlot(.selectPrev, .key, "ArrowUp"),
                 KeySlot(.selectNext, .key, "ArrowDown"),
-                KeySlot(.nextOverviewTab, .key, "Tab"),
-                KeySlot(.prevOverviewTab, .key, "Shift+Tab"),
                 KeySlot(.open, .key, "O"),
                 KeySlot(.open, .key2, "Enter"),
                 KeySlot(.sendMessage, .key, "M"),
@@ -220,8 +216,6 @@ extension KeyCommand {
         case .delete: "delete"
         case .prevStackTab: "prev-stack-tab"
         case .nextStackTab: "next-stack-tab"
-        case .nextOverviewTab: "next-overview-tab"
-        case .prevOverviewTab: "prev-overview-tab"
         case .toggleDetails: "toggle-details"
         case .loadLayout(let number): "load-layout.\(number)"
         case .saveLayout: "save-layout"

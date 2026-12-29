@@ -4,11 +4,10 @@
 // Each other panel is a panel of a later phase, and it shows the text of LaterPanel. The first
 // part that gives a title for a panel gives its title, for example a module panel's title from
 // its manifest, and every other panel takes its title from PanelTitle with the rows of now. The
-// first part that gives a title suffix for a panel gives the dim text after its title, for
-// example the name of the tab set of an Overview, the first part that gives badges gives the
-// badges after it, for example "Dev" on a module that's in development, the first part that
-// gives title bar actions gives those, for example Update and Refresh on a module panel, and the
-// first part that gives an icon gives the one its side bar and minimised buttons show.
+// first part that gives badges gives the badges after it, for example "Dev" on a module that's in
+// development, the first part that gives title bar actions gives those, for example Update and
+// Refresh on a module panel, and the first part that gives an icon gives the one its side bar and
+// minimised buttons show.
 //
 // A part can come after the start (add(_:)), for example the Selected Item panel, which needs the
 // action runner of the services. Until then, a panel that waits for its part shows an empty body,
@@ -64,10 +63,6 @@ package final class PanelBodiesHub: PanelBodies {
 
     package func title(for panel: PanelID) -> String {
         parts.lazy.compactMap { $0.title(for: panel) }.first ?? PanelTitle.of(panel, rows: rows())
-    }
-
-    package func titleSuffix(for panel: PanelID) -> String? {
-        parts.lazy.compactMap { $0.titleSuffix(for: panel) }.first
     }
 
     package func titleBadges(for panel: PanelID) -> [String] {

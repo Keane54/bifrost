@@ -77,7 +77,7 @@ package final class FixedChatHeaderModel {
     package var buttons: [ActionButtonItem] {
         guard let row, let runner = runner() else { return [] }
         let ctx = runner.context(row.sessionId)
-        return Self.actions.compactMap { ActionButtonItem.of($0, row, ctx) }
+        return Self.actions.map { ActionButtonItem.of($0, row, ctx) }
     }
 
     package func run(_ action: ActionID) {
@@ -91,7 +91,7 @@ package final class FixedChatHeaderModel {
         guard let row, let runner = runner(), let menu = menu() else { return }
         RowMenu.show(
             row.sessionId, at: .below(button, rightEdge: true), in: window, runner: runner,
-            menu: menu, make: { row, runner in RowMenu.menu(row, runner: runner) })
+            menu: menu)
     }
 
     // MARK: - The right column

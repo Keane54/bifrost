@@ -24,6 +24,9 @@ package enum ActionID: String, Sendable, CaseIterable {
     case watchAdd = "watch-add"
     case watchColour = "watch-colour"
     case watchRemove = "watch-remove"
+    case dismiss, restore
+    case markRead = "mark-as-read"
+    case markUnread = "mark-as-unread"
 
     // The label of a button or a menu item. An action that asks for more input (a text, a name
     // or a confirmation) gets three full stops after its title.
@@ -59,6 +62,10 @@ package enum ActionID: String, Sendable, CaseIterable {
         case .watchAdd: "Add to watchlist"
         case .watchColour: "Change colour"
         case .watchRemove: "Remove from watchlist"
+        case .dismiss: "Dismiss"
+        case .restore: "Restore"
+        case .markRead: "Mark as read"
+        case .markUnread: "Mark as unread"
         }
     }
 
@@ -152,12 +159,6 @@ package enum ActionModel {
     // The context percent from which the Hand over button shows the warning colour.
     package static let handOverWarnPercent = 80
 
-    // The buttons of the Selected Item panel, in order.
-    package static let selectedItemActions: [ActionID] = [
-        .open, .sendMessage, .runSlash, .compact, .handOver, .interrupt, .showInfo,
-        .openInTerminal, .stop,
-    ]
-
     // The number of recent slash commands in the Run slash command submenu.
     package static let slashMenuRecent = 5
 
@@ -168,6 +169,10 @@ package enum ActionModel {
     // The actions that type into the session, which a red box of a prompt turns off.
     private static let promptBlocked: Set<ActionID> = [
         .sendMessage, .runSlash, .compact, .handOver,
+    ]
+    // Of these a row only ever has one (SessionRow.attentionAction).
+    private static let attentionActions: Set<ActionID> = [
+        .dismiss, .restore, .markRead, .markUnread,
     ]
     // The actions that need the short ID of the session.
     private static let needsShortId: Set<ActionID> = [
@@ -192,11 +197,6 @@ package enum ActionModel {
     package static func buttonTip(_ id: ActionID, _ state: ActionState) -> String {
         guard !state.enabled, let reason = state.reason else { return id.title }
         return "\(id.title)\n\(reason)"
-    }
-
-    // The buttons of the Selected Item panel. Open shows only while the chat window is closed.
-    package static func selectedItemActions(chatOpen: Bool) -> [ActionID] {
-        chatOpen ? selectedItemActions.filter { $0 != .open } : selectedItemActions
     }
 
     // True when the context of the row is at the warning percent or more, after a round to the
@@ -226,6 +226,9 @@ package enum ActionModel {
         if id == .watchAdd && row.watch != nil { return ActionReasons.watched }
         if (id == .watchColour || id == .watchRemove) && row.watch == nil {
             return ActionReasons.notWatched
+        }
+        if attentionActions.contains(id) {
+            return row.attentionAction == id ? nil : ActionReasons.nothingToMark
         }
         if id == .stop && rowClass == .parked { return ActionReasons.noProcess }
         if let classes = id.rowClasses, !classes.contains(rowClass) {

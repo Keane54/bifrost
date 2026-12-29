@@ -222,8 +222,8 @@ Each kind of shortcut then has its own rule:
 - Escape has a rule of its own, described below.
 
 When the focus moves into a chat window, Bifrost selects that chat's session, so the session
-shortcuts act on it. It only does this when the session has a row in the session list, even one
-that no Overview tab shows, and isn't selected already.
+shortcuts act on it. It only does this when the session has a row in the session list, even one in a
+folded group, and isn't selected already.
 When the focus moves to the key recorder, Bifrost forgets any held hold keys.
 
 ### Who may move the keyboard
@@ -302,15 +302,13 @@ Every slot runs a command now:
   layout, which opens the Layouts popover.
 - Focus Overview, which picks the focused Overview (described below), else the top Overview in
   the side bar, else opens a new one, and then gives that Overview's rows the keyboard focus.
-- Tab and Shift+Tab, the next and previous Overview tab keys, which switch the focused Overview
-  to the tab after or before its active one and wrap around at the ends.
 - Select row 1 to 9, and the previous and next row, which stop at the ends. With no row selected,
-  next picks the first row and previous picks the last. These keys work on the rows of the
-  focused Overview's active tab, in the order you see them, so its filters and its sort count. The
-  previous and next row go through the lines above the table too. In
-  the Fixed layout, Select row 1 to 9 picks a session of the sessions column instead, counted from
-  the top through all its groups, and shows its chat as a click does. The previous and next row
-  keys do nothing there.
+  next picks the first row and previous picks the last. These keys work on the rows of the focused
+  Overview in the order you see them. Select row 1 to 9 counts the sessions of the groups that
+  aren't folded. The previous and next row go through the headings of the folded groups
+  too. In the Fixed layout, Select row 1 to 9 picks a session of the sessions column instead,
+  counted from the top through all its groups, and shows its chat as a click does. The previous
+  and next row keys do nothing there.
 - Open, which opens the chat of the selected row when it's an owned session that isn't parked,
   and the O hold click, which does the same for the row you click.
 - The session keys: Send message, Run slash command, Interrupt, Rename, Show Info, Copy session
@@ -325,19 +323,21 @@ Every slot runs a command now:
 - The hold clicks of O, M, I, J, X and 1 to 5, which run Open, Send message, Show Info, Open in
   terminal, Interrupt and Set priority on the row you click. The click itself doesn't select the
   row, but Send message then selects it, because its send box belongs to the selected row.
-- Next alert, Show agents or activity, and Dismiss, on N, E and D by default. They go to the next
-  thing that needs you, open the agents of the selected session or the events of a line of the
-  recent activity, and clear such a line ([overview](overview.md#above-the-table)) or the box of a
-  finished session ([rows](overview.md#rows)). The line at the bottom of the Overview has a button
-  for each of them, so nobody needs the key. They came after the others, so if you already use one
-  of these keys for something else, that stays and the new one is Off. They do nothing in the Fixed
-  layout, and the same goes for Show or hide details, on Shift+I, which does what the Details button
-  of the focused Overview does.
+- Next alert, Show agents or activity, and Dismiss, on N, E and D by default. The first goes to the
+  next thing that needs you, and the second opens the Activity tab of the selected session. Dismiss
+  also marks a new response as read, and restores what you've dismissed
+  ([overview](overview.md#dismissing-and-marking-as-read)). There's a button for each of them, so
+  nobody needs the key. They came after the others, so if you already use one of these keys for
+  something else, that stays and the new one is Off. They do nothing in the Fixed layout, and the
+  same goes for Show or hide details, on Shift+I, which does what the Details button of the focused
+  Overview does.
+- Cmd+Z in the rows of an Overview takes back the last dismissing or marking as read. It's Undo of
+  the Edit menu, so it isn't in the key table.
 - Next alert from anywhere, on Cmd+Shift+N, which came later too. It opens the chat of the next
   session that needs you, or goes to its terminal when it runs outside Bifrost, so you can go from
   one chat to the next without the Overview in between. It leaves out the pull requests, and
   sessions in a terminal Bifrost doesn't know, as it can't open those. In the Fixed layout it picks
-  the session in the sessions column. With nothing to go to it says "No alerts.", at the bottom of
+  the session in the sessions column. With nothing to go to it says "No alerts", at the bottom of
   the Overview or of that column. When a chat covers the Overview you don't see that, and nothing
   happens.
 - The Event log and Usage HUD keys, Cmd+L and Cmd+U by default, which open their panel, or bring
@@ -348,19 +348,18 @@ Every slot runs a command now:
   which follows the Esc rule above.
 - The dictation key.
 
-With more than one Overview open, the Overview tab keys and the row keys need to know which one
-you mean. That's the focused Overview: the Overview whose rows have the keyboard focus, which they
-get when you click them, click in that Overview's tab bar or press Focus Overview. When no
-Overview's rows have the focus, for example while you type in a chat, it's the Overview that's the
-active panel of the highest frame showing. With no such Overview these keys do nothing, so they
-never act on an Overview you can't see.
+With more than one Overview open, the row keys need to know which one you mean. That's the focused
+Overview: the Overview whose rows have the keyboard focus, which they get when you click them or
+press Focus Overview. When no Overview's rows have the focus, for example while you type in a chat,
+it's the Overview that's the active panel of the highest frame showing. With no such Overview these
+keys do nothing, so they never act on an Overview you can't see.
 
 A session key acts on the selected row. When the focus moves into a chat window, Bifrost
 selects that chat's session (see "Where a shortcut can act"), so a key you press in a chat acts
 on its session, and if you then select another row, the key follows the selection. With no row
 selected, or with a selected session that's no longer in the list, a session key does nothing.
 The same goes when an Overview's rows have the focus and that Overview doesn't show the session, in
-its tab, in the lines above the table or in its details. Its key line doesn't offer the keys then.
+a group that's open or in its details. Its key line doesn't offer the keys then.
 While a dialog is open, such as the confirmation of Stop or Delete, no session key acts, so a
 second press of Backspace can't open a second dialog or stop anything.
 

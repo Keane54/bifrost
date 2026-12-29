@@ -14,8 +14,9 @@ extension SettingsRow {
             case .projectApp: "Where \"Open project\" opens the folder of a session."
             case .scale: "Text and controls in the main window."
             case .font: "The text of your chats and terminals."
-            case .notifications, .rowFlash: "When a session requires attention."
-            case .escalation: "Time before a yellow alert turns red."
+            case .notifications: "When a session needs attention or has a new response."
+            case .rowFlash: "For a new review request in the Reviews panel."
+            case .escalation: "How long a new response waits before the sound plays."
             case .poll: "How often sessions are checked."
             case .introduction: "Takes you through the setup again. Your settings stay."
             case .accountUsage, .animatedBackground, .displayMode, .layoutMode, .startAtLogin,
@@ -130,9 +131,9 @@ extension SettingsRow {
         switch row {
         case .terminalApp: "shell console default warp ghostty iterm open in terminal"
         case .projectApp: "open projects in editor ide default app code folder vs vscode zed"
-        case .escalation: "turn red after yellow box red box waiting escalate alert reminder"
-        case .rowFlash: "flash the row blink blinking pulse attention alert notification"
-        case .notifications: "macos notifications banner alert tell me popup notify quiet"
+        case .escalation: "waiting unread new response sound escalate alert reminder"
+        case .rowFlash: "flash the row blink blinking pulse reviews pull request alert"
+        case .notifications: "macos notifications banner alert tell me popup notify quiet finished"
         case .redBoxSound: "red box sound ping noise audio mute quiet silent alert notification"
         case .startAtLogin: "launch open boot startup automatically login item"
         case .accountUsage:

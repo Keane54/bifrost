@@ -2,9 +2,8 @@
 
 Every menu inside Bifrost's window is a Bifrost menu: a small dark box with the app's own colours
 and font, which you can drive with the pointer or the keys. The Panel menu of a frame uses it, and
-so do the right-click menu of an Overview row (see "The row menu" in `actions.md`) and the tab menu
-of an Overview (see "The tab bar" in `overview.md`). With one menu type, every menu in the window
-looks and behaves the same way (user decision, 2026-11-16).
+so does the right-click menu of an Overview row (see "The row menu" in `actions.md`). With one menu
+type, every menu in the window looks and behaves the same way (user decision, 2026-11-16).
 
 Two kinds of menu stay standard macOS menus. One is the system menu bar at the top of the screen.
 The other is the pop-up pickers inside a dialog or Settings: the Recent, Model and Permission mode
@@ -28,19 +27,17 @@ chooses. A row is one of these:
 | --- | --- |
 | Item | Acts and closes the menu. |
 | Check box | Shows a square box, empty while it's off and with a check mark while it's on, like Lock in the Panel menu. Choosing it keeps the menu open, so you can see the change. |
-| Check | Shows a check mark while it's on and nothing while it's off, like the filters and columns of an Overview tab. Choosing it keeps the menu open too. |
 | Radio | One row of a group with a check mark on the current choice. Choosing it closes the menu. |
 | Submenu | Opens a further menu of rows at its right. |
-| Field | A label above a text box. Enter saves the text, and the menu stays open. |
 | Separator | A line between two groups of rows. |
 
-An item, check box, check, radio or submenu row can be disabled, in which case it's faded, can't be
+An item, check box, radio or submenu row can be disabled, in which case it's faded, can't be
 chosen, and shows the reason in a tooltip. That tooltip takes its width and its edges from the
 screen rather than the small menu panel, so it flips to the left of the row at the edge of the
 screen. A row can also carry a small colour square before its label, such as the colour of a
 priority, or keep the space of one with no colour, so a "None" row lines up with the coloured
-rows above it. After a change, the owner gives the menu its new rows, so a check mark or a saved
-name shows straight away. The row menu does the same whenever its row changes: while it's open,
+rows above it. After a change, the owner gives the menu its new rows, so a check mark shows
+straight away. The row menu does the same whenever its row changes: while it's open,
 its entries follow the session, so an entry that a Stop or a new prompt turns off greys out at
 once.
 
@@ -60,9 +57,8 @@ All sizes are in layout units, so they grow with the Interface scale:
 | A submenu row | An arrow of 12 at its right end, with 4 at its right |
 | The row of an open submenu | White at 5 % while the highlight is inside the submenu |
 | A check box row | The square of the Bifrost check box: 14 by 14 in the background colour, with a border of 1 in the dim text colour while it's off and the text colour while it's on, and a check of 10 in the strong text colour while it's on |
-| A check or radio row | A column of 12 for a check mark of 12 |
+| A radio row | A column of 12 for a check mark of 12 |
 | A colour square | 8 by 8 |
-| A field row | The label, 4 below it a box in the background colour with a border, 8 by 4 inside the box; the border is white at 30 % while the box has the focus |
 
 A menu opens at the point of a right-click, with its top left corner at the pointer, or below a
 button, 4 units under it. It always stays inside the visible part of its screen: at the right
@@ -100,11 +96,6 @@ The keys loop at the ends and look rows up as you type, and a submenu opens unde
   6 points of the right-click that opened the menu, or on its button, as the menu can lie there.
 - When a row leaves the open menu, the highlight and the open submenu stay with their own rows. If
   it's the highlighted row that left, nothing is highlighted.
-- A field takes the focus when the keys reach it or when you click it. While it has the focus it
-  takes the typed text and the keys that edit it (the arrows to the sides, Home, End, Space and
-  Backspace), and the pointer doesn't move the highlight away from it. Up and Down leave the
-  field, Enter saves it and Esc closes the menu. After a save the field shows the saved text, so
-  a name the owner refused goes back to the saved one.
 - Tab does nothing, and every other key stays in the menu. While a menu is open, only the
   shortcuts of the menu bar act, because macOS gives a key to the menu bar before the window.
 
@@ -121,37 +112,27 @@ panel.
   the chat keeps its focus throughout. The other way round, a key the menu took never reaches a
   chat, not even after the menu closed: a held Return that chose a row doesn't then type into
   the chat.
-- The one exception is a field. While its text box edits, the panel of the root menu takes the key
-  focus so the box gets the typed text, and it hands the focus back to the window as soon as the
-  highlight leaves the field. A submenu panel never takes the key focus, so a field works only in
-  the root menu.
-- A press outside the menu closes it, in Bifrost or in another app. So does the window, or the
-  menu's own panel during a field edit, losing the key focus to anything other than the menu (a
-  sheet or an alert, say), Bifrost becoming inactive, a click in the menu bar and a close of the
-  window. An item of the menu bar that acts, such as Close Panel or Zoom, closes it too, so the
-  menu never stays open over the result. Only an edit of the menu's own field keeps it open:
-  while the field edits, that's Paste, Cut or Select All, Undo and Redo, Emoji & Symbols and
-  Dictation.
-- What a press outside does next depends on the menu. The row menu and the tab menu open at the
-  pointer, and a press outside them only closes the menu: it doesn't also select a row, switch a tab
-  or press a button. A press outside the Panel menu, or a menu below a button, goes on to whatever
-  it landed on, except a press on the button that opened the menu: that one only closes the menu, so
-  the button doesn't open it again straight away.
-- At each close the view that had the focus before the menu opened gets it back. The window only
-  takes the key focus back after a field edit, and only when Bifrost is active and no window has
-  the key focus, so a menu that closed because you switched away never pulls the focus back.
+- A press outside the menu closes it, in Bifrost or in another app. So does the window losing the
+  key focus (to a sheet or an alert, say), Bifrost becoming inactive, a click in the menu bar and a
+  close of the window. An item of the menu bar that acts, such as Close Panel or Zoom, closes it
+  too, so the menu never stays open over the result.
+- What a press outside does next depends on the menu. The row menu opens at the pointer, and a press
+  outside it only closes the menu: it doesn't also select a row or press a button. A press outside
+  the Panel menu, or a menu below a button, goes on to whatever it landed on, except a press on the
+  button that opened the menu: that one only closes the menu, so the button doesn't open it again
+  straight away.
+- At each close the view that had the focus before the menu opened gets it back.
 - A row that closes the menu acts after the close, so an action that moves the focus, such as one
   that opens a dialog, keeps it.
 
-For VoiceOver, the menu is a list with the role of a menu, and each row has the role of a menu
-item, apart from the separators, which are hidden. The SwiftUI drawing underneath is hidden too, so
-VoiceOver only ever lands on the rows. A check box, check or radio row reports 1 while it's checked
-and 0 otherwise, and a checked row gives the ✓ mark that macOS menu items give. A disabled row
-reports itself as not enabled and gives its reason as its help, and the highlighted row is the
-selected one. A submenu row always has a menu as its child, so VoiceOver knows it opens a
-submenu, and it reports whether that submenu is open. A field row is its text field, named by its
-label. Each menu and submenu announces when it opens and closes, and the row that gets the
-highlight announces itself, in whichever menu it's in.
+For VoiceOver, the menu is a list with the role of a menu, and each row has the role of a menu item,
+apart from the separators, which are hidden. The SwiftUI drawing underneath is hidden too, so
+VoiceOver only ever lands on the rows. A check box or radio row reports 1 while it's checked and 0
+otherwise, and a checked row gives the ✓ mark that macOS menu items give. A disabled row reports
+itself as not enabled and gives its reason as its help, and the highlighted row is the selected one.
+A submenu row always has a menu as its child, so VoiceOver knows it opens a submenu, and it reports
+whether that submenu is open. Each menu and submenu announces when it opens and closes, and the row
+that gets the highlight announces itself, in whichever menu it's in.
 
 ## The Panel menu
 
@@ -162,12 +143,8 @@ button again while the menu is open closes it.
 
 - Every frame has the check box Lock, which locks or unlocks the frame and keeps the menu open.
   A frame has no opacity control.
-- The menu of an Overview also has "Overview settings…" above Lock, which opens the Overview
-  Settings panel of that Overview (`overview-settings:<n>`) and closes the menu, and the field "Tab
-  set name" below Lock. The field takes at most 40 characters, counting an emoji or an accented
-  letter as one. Enter saves the name with the Overview's rename rule, and an empty name leaves the
-  saved name in place and shows it again.
-
+- The menu of an Overview also has the check box Details above Lock, and "Restore dismissed" at the
+  top while something is dismissed, with how many there are ([overview](overview.md)).
 - When the title bar hasn't room for the active panel's actions, each one that doesn't fit is a row
   at the top of the menu, in the title bar's order, with a separator under the last, and with the
   same label as the button, such as "Update", "Refresh" or "Refresh · 1 waiting" for a module
@@ -192,5 +169,5 @@ the menu panels never appear on the screen.
   each way of closing the menu and the focus that comes back, the keys, and the place of a menu
   and a submenu on the screen.
 - `MenuSnapshotTests`: one row of each kind, compared with an image.
-- `FrameMenuTests`: the rows of the Panel menu, Lock, the Overview items and the name field, and
-  the place below the button.
+- `FrameMenuTests`: the rows of the Panel menu, Lock and the Overview items, and the place below the
+  button.

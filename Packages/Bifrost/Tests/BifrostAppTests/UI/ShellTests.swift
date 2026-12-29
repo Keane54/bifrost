@@ -367,37 +367,30 @@ struct ShellTests {
         }
     }
 
-    // The test port sorts the active tab of an open Overview, as a header click does, and the
-    // state gives the rows of that tab in view order. An Overview that is not open, and a column
-    // that the active tab hides (Cost is not a default column), give a refusal and do not sort.
-    @Test func theTestPortSortsAnOpenOverviewAndShowsItsRows() async throws {
+    // The test port gives the groups of each open Overview, with their rows in the order of the
+    // list.
+    @Test func theTestPortShowsTheGroupsOfAnOpenOverview() async throws {
         try await withShell { scope in
             let agents = [FakeClaude.gamma, FakeClaude.alpha, FakeClaude.beta]
             try scope.fake.setAgents(agents)
             await scope.services.start()
             await waitUntil { scope.services.sessions.rows.count == 3 }
-            func state(_ order: [FakeClaude.Agent], descending: Bool) -> JSONValue {
-                let rows = order.map { agent -> JSONValue in
+            func group(_ name: String, _ agents: [FakeClaude.Agent], folded: Bool) -> JSONValue {
+                let rows = agents.map { agent -> JSONValue in
                     ["id": .string(agent.sessionId), "name": .string(agent.name)]
                 }
-                return .array([
-                    [
-                        "panel": "overview:1", "tab": "t1", "sort": "name",
-                        "desc": .bool(descending), "rows": .array(rows),
-                    ]
-                ])
+                return ["group": .string(name), "folded": .bool(folded), "rows": .array(rows)]
             }
-            let byName = [FakeClaude.alpha, FakeClaude.beta, FakeClaude.gamma]
-            expectEqual(scope.port.overviewsState, state(byName, descending: false))
-            try scope.port.sortOverview(.overview(1), by: .name)
-            expectEqual(scope.port.overviewsState, state(byName.reversed(), descending: true))
-            #expect(throws: ShellTestPort.OverviewSortRefusal.notOpen) {
-                try scope.port.sortOverview(.overview(2), by: .name)
+            func state(folded: Bool) -> JSONValue {
+                let groups = [
+                    group("working", [FakeClaude.beta, FakeClaude.gamma], folded: folded),
+                    group("idle", [FakeClaude.alpha], folded: false),
+                ]
+                return .array([["panel": "overview:1", "groups": .array(groups)]])
             }
-            #expect(throws: ShellTestPort.OverviewSortRefusal.hiddenColumn) {
-                try scope.port.sortOverview(.overview(1), by: .cost)
-            }
-            expectEqual(scope.port.overviewsState, state(byName.reversed(), descending: true))
+            expectEqual(scope.port.overviewsState, state(folded: false))
+            scope.shell.overviews.toggleFold(.overview(1), .working)
+            expectEqual(scope.port.overviewsState, state(folded: true))
         }
     }
 
@@ -431,20 +424,6 @@ struct ShellTests {
             settings.interfaceScale = 100
             scope.shell.apply(settings)
             expectEqual(scope.shell.canvas.metrics.interfaceScale, 100)
-        }
-    }
-
-    // Row flash reaches the model of the Overviews, which each Overview table reads.
-    @Test func aRowFlashChangeReachesTheOverview() async throws {
-        try await withShell { scope in
-            #expect(scope.shell.overviews.rowFlash)
-            var settings = BifrostSettings.Settings()
-            settings.rowFlash = false
-            scope.shell.apply(settings)
-            #expect(!scope.shell.overviews.rowFlash)
-            settings.rowFlash = true
-            scope.shell.apply(settings)
-            #expect(scope.shell.overviews.rowFlash)
         }
     }
 
@@ -1729,7 +1708,7 @@ struct ShellTests {
             let (shell, services) = (scope.shell, scope.services)
             await services.start()
             let settings = try #require(services.settings)
-            shell.overviews.pulls = PullsWaiting(toReview: 3, failedChecks: 0)
+            shell.overviews.pulls = PullsWaiting(toReview: ["a", "b", "c"])
             #expect(shell.dockNumber == nil && shell.sideBar.dot(.overview(1)) == nil)
             let waiting = [FakeClaude.alpha, FakeClaude.gamma].map { agent in
                 var agent = agent

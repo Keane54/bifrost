@@ -1,12 +1,8 @@
-// The body of an Overview panel (docs/behaviour/overview.md): the tab bar on top
-// (OverviewTabsView), the rows of the active tab below it (OverviewRowsView), and the error line of
-// the session list at the bottom. The tab bar is SwiftUI in one host view; the body puts the host
-// above the rows. Under them all is the line with the keys (KeyHintLine).
+// The body of an Overview panel (docs/behaviour/overview.md): the list (OverviewRowsView), the
+// error line of the session list under it, and the line with the keys at the bottom (KeyHintLine).
 //
 // While the body is in a window, it follows the model with Observations: each change of a value
-// that it shows (the config, the rows, the selection, the open chats, the Row flash setting, the
-// icons of the terminal apps, the Interface scale, the Panel transparency and the status of the
-// session list) gives the table a new input. Out of a window the body follows nothing and its age
+// that it shows gives the list a new input. Out of a window the body follows nothing and its age
 // timer stops. Back in a window, the age texts show the time of now.
 import AppKit
 import BifrostKeyboard
@@ -18,7 +14,7 @@ import SwiftUI
 
 // The values of one Overview body.
 package struct OverviewPanelState: Equatable, Sendable {
-    package var table: TableInput
+    package var list: OverviewInput
     // The text of the error line: the error of the last update of the session list, or the text
     // of a missing claude, then the notice and the error of the actions that no other panel shows.
     // nil hides the line. The notice is here and not in place of the keys, as it can be long, and
@@ -27,10 +23,11 @@ package struct OverviewPanelState: Equatable, Sendable {
     // True when the text has an error of the actions, which the user can close.
     package var closes: Bool
     // The keys at the bottom, with the keyboard in the rows and without, and the text that takes
-    // their place for a while.
+    // their place for a while, with or without Undo.
     package var hints: [KeyHint]
     package var hintsElsewhere: [KeyHint]
     package var notice: String?
+    package var canUndo: Bool
 
     package static func failed(updatedAt: Int?) -> String {
         "Couldn't refresh sessions, retrying."
@@ -39,7 +36,7 @@ package struct OverviewPanelState: Equatable, Sendable {
 
     @MainActor
     package init(model: OverviewModel, panel: PanelID, look: PanelLook) {
-        table = TableInput(model: model, panel: panel, look: look)
+        self.list = OverviewInput(model: model, panel: panel, look: look)
         let list: String? =
             switch model.sessions.status {
             case .failed: Self.failed(updatedAt: model.sessions.updatedAt)
@@ -50,10 +47,12 @@ package struct OverviewPanelState: Equatable, Sendable {
         let lines = [list, model.unseenActionNotice, action].compactMap(\.self)
         error = lines.isEmpty ? nil : lines.joined(separator: "\n")
         closes = action != nil
-        let subject = model.showsSelection(panel) ? model.hintSubject : .none
-        hints = KeyHints.hints(subject, keys: model.keys, hasKeyboard: true)
+        let subject = model.hintSubject(panel)
+        hints = KeyHints.hints(
+            subject, hasNextAlert: model.hasOtherAlert, keys: model.keys, hasKeyboard: true)
         hintsElsewhere = KeyHints.hints(subject, keys: model.keys, hasKeyboard: false)
         notice = model.noticeText
+        canUndo = model.noticeHasUndo
     }
 }
 
@@ -70,9 +69,6 @@ package final class OverviewPanel: NSView {
     package private(set) lazy var details = OverviewDetails(
         in: self, panel: panel, model: model, look: look, leave: { [weak rows] in rows?.focus() })
 
-    // The host of the tab bar of the Overview, above the rows.
-    package let tabBar: OverviewTabsHost
-
     package init(
         panel: PanelID, model: OverviewModel, look: PanelLook,
         filter: @escaping () -> WindowKeyFilter?
@@ -80,23 +76,21 @@ package final class OverviewPanel: NSView {
         self.panel = panel
         self.model = model
         self.look = look
-        rows = OverviewRowsView(panel: panel, model: model, filter: filter)
-        tabBar = OverviewTabsView.host(model: model, panel: panel, look: look)
+        rows = OverviewRowsView(panel: panel, model: model, look: look, filter: filter)
         super.init(frame: .zero)
-        // At the end of a rename that had the focus, the rows get the focus.
-        tabBar.rootView.rename.refocus = { [weak rows] in rows?.focus() }
-        addSubview(tabBar)
+        wantsLayer = true
         addSubview(rows)
         errorLine.isHidden = true
         addSubview(errorLine)
         rows.onFocus = { [weak keyLine] in keyLine?.hasKeyboard = $0 }
         // The way back goes to these rows, while its key goes to the Overview in front.
-        keyLine.run = { [weak model, weak rows] slot in
-            if slot.command == .focusOverview {
+        keyLine.run = { [weak model, weak rows] does in
+            switch does {
+            case .undo: model?.undoMark()
+            case .slot(let slot) where slot.command == .focusOverview:
                 model?.layout.apply(.open(panel))
                 rows?.focus()
-            } else {
-                model?.run(slot)
+            case .slot(let slot): model?.run(slot)
             }
         }
         addSubview(keyLine)
@@ -110,6 +104,11 @@ package final class OverviewPanel: NSView {
     }
 
     override package var isFlipped: Bool { true }
+
+    // The ground of the list of the PR Workspace (user decision, 2026-12-28), and not the black of
+    // the frame.
+    override package var wantsUpdateLayer: Bool { true }
+    override package func updateLayer() { layer?.backgroundColor = SoftLook.sideBar.cgColor }
 
     override package func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -134,39 +133,33 @@ package final class OverviewPanel: NSView {
     }
 
     private func show(_ state: OverviewPanelState) {
-        rows.apply(state.table)
+        rows.apply(state.list)
         errorLine.onClose = state.closes ? { [weak model] in model?.closeActionError() } : nil
-        errorLine.show(state.error, metrics: state.table.metrics)
+        errorLine.show(state.error, metrics: state.list.metrics)
         keyLine.show(
             state.hints, elsewhere: state.hintsElsewhere, notice: state.notice,
-            metrics: state.table.metrics)
+            canUndo: state.canUndo, metrics: state.list.metrics)
         needsLayout = true
     }
 
     override package func layout() {
         super.layout()
         let metrics = rows.input?.metrics ?? look.metrics
-        let top = metrics.points(Self.tabBarHeight)
-        tabBar.frame = NSRect(x: 0, y: 0, width: bounds.width, height: top)
         let keys = metrics.points(KeyHintLine.height)
-        var bottom = max(top, bounds.height - keys)
+        var bottom = max(0, bounds.height - keys)
         keyLine.frame = NSRect(x: 0, y: bottom, width: bounds.width, height: keys)
         if !errorLine.isHidden {
             let height = errorLine.height(for: bounds.width)
             bottom -= height
             errorLine.frame = NSRect(x: 0, y: bottom, width: bounds.width, height: height)
         }
-        rows.frame = NSRect(x: 0, y: top, width: bounds.width, height: max(0, bottom - top))
-        details.place(bar: tabBar, rows: rows)
+        rows.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bottom))
+        details.place(keys: keyLine, rows: rows)
     }
-
-    // The height of the tab bar, in layout units.
-    package static let tabBarHeight = 22.0
 }
 
 // The bodies of the Overview panels: one body for each Overview panel in a frame. All bodies
-// share one model. The parts also give the dim set name after the title of an Overview, and the
-// focus of the rows of each Overview for the key commands.
+// share one model. The parts also give the focus of the rows of each Overview for the key commands.
 @MainActor
 package final class OverviewPanels: PanelBodiesPart {
     // The model that all bodies share.
@@ -195,13 +188,6 @@ package final class OverviewPanels: PanelBodiesPart {
 
     package func releaseBody(for panel: PanelID) {
         bodies[panel] = nil
-    }
-
-    // The title of an Overview shows the name of its tab set in brackets, in the dim text colour
-    // (OverviewTitle).
-    package func titleSuffix(for panel: PanelID) -> String? {
-        guard panel.kind == .overview else { return nil }
-        return "(\(model.config(panel).name))"
     }
 
     // The Overview whose rows view is the first responder of its window and shows, or nil.

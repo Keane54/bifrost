@@ -39,6 +39,9 @@ mod, and the polls of the session list then confirm or clear them.
   session's agents work, and what it says about the session stays the same. A poll that started
   before the look doesn't bring the box back. A prompt, a question or an error needs an answer, so
   its box stays, and so does a box that's newer than the look. Bifrost doesn't save any of this.
+  "Mark as read" is a look too, and "Mark as unread" gives the box back with the time it had.
+- Dismissing a question, an approval or an error leaves the box where it is and only says so on the
+  row (`isDismissed`), until something new waits ([alerts](alerts.md#dismissing) has the rule).
 - When the user stops a turn, the row goes to `idle` with no box and no alert, and the partial
   answer stays as its last message.
 - Events apply in order: an event older than the last one applied is skipped, and two events with
@@ -97,20 +100,25 @@ can be missing, and one that isn't known isn't shown.
 | Working | A turn runs, with its tool and since when, if the mod says so |
 | Waiting for its agents | The turn has ended and at least one agent still works |
 | A question, an approval | A red prompt box, or for a question also a red question box. A wait that nobody can name has no state |
-| Finished | The turn has ended, with the commands that still run in the background |
+| New response, or Idle once somebody has read it | The turn has ended, with the commands that still run in the background |
 | Interrupted | You stopped the turn |
 | Error | The turn ended with an error, or the session ended by itself in the middle of one |
 | Parked | The session has ended |
 
 - The facts come from the mod (see "What a session does" in [live.md](live.md)) and only while the
   row is live. Without the mod a session that works only says that it does.
-- For a question in ordinary words, the text is the end of the last response, at most 500 characters
-  of it. Claude Code decides what's a question, so "Anything else?" is one too, and some offers
-  aren't. A session in a terminal has no `state`, so there it's Finished with its yellow box, and
-  the same goes for a session of a pull request.
+- A response is kept as Markdown, in memory only. It's the first 4,000 characters, as the mod sends
+  no more of the start, cut at the end of a line, and a block of code that's cut is closed again.
+  The secrets in it are masked before the cut. The Event log gets the turn and never its text, and
+  nor does a notification.
+- For a question in ordinary words, the text is the last paragraph of the response that asks
+  something with what's after it, at most 500 characters. The response then goes up to there, so
+  nobody reads the question twice. Claude Code decides what's a question, so "Anything else?" is
+  one too, and some offers aren't. A session in a terminal has no `state`, so there it's a new
+  response, and the same goes for a session of a pull request.
 - A background session ended unexpectedly when it goes from the list in the middle of a turn, it
   never said goodbye, and the `--all` list says that its job didn't end and wasn't stopped. That
-  gives no box, and it goes once you've dismissed it.
+  gives no box, and you can dismiss it like any other error.
 - An agent has a branch only when it works in a worktree of its own.
 
 ### What happened while you were away
@@ -119,7 +127,8 @@ When the Mac slept or its screen was dark for 30 minutes or more, the service ga
 finished, failed, stopped or asked in that time (`RegistryService.recent`), with one entry for each
 session. A session that's stopped at an open prompt was interrupted, though Claude Code says that
 its turn ended with an answer: that one has no text, and the session ends within a second. The list
-is there until you dismiss it, and a time away with nothing in it brings nothing up. The
+is there until the next time away that brings something up, and the Activity tab of Selected Item
+shows what's in it for its session. The
 events are in memory only, the newest 1,000 of this run, so what happened while Bifrost was closed
 isn't in it.
 

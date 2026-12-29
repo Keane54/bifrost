@@ -133,12 +133,8 @@ sessions with New session, and give each new session a `bifrost-test-` name.
   the menu should stay open.
 - [ ] With the animated background on, open the Panel menu of a chat frame. The background should
   keep moving while the menu is open, and after Esc typing should go straight back into the chat.
-  Then open the Panel menu of an Overview and type in its name field: the background may pause
-  while the field edits, and should move again once the highlight leaves the field.
 - [ ] Open the Panel menu of an Overview and press Cmd+W: the menu should close along with the
-  panel. Open it again, type in the name field, then use Paste, Cmd+Z and Emoji & Symbols
-  (Ctrl+Cmd+Space). The menu should stay open each time, keep the typed name, and the emoji
-  should land in the field, not in a chat.
+  panel.
 - [ ] Open the Panel menu of a chat frame, press Cmd+Tab to another app, then come back to
   Bifrost. The menu should be closed, and typing should go to the chat.
 - [ ] Open the Panel menu and drive it with the keys only: Up and Down should move the
@@ -286,7 +282,7 @@ one. What opens can depend on the default apps of your Mac.
   there once and accept). Start Delete on that session in Bifrost. The dialog should say that
   Bifrost couldn't check the session for unmerged work, and the delete should need a second click.
   Cancel it.
-- [ ] Look at the row icon of an external session in the Overview, with the session running in
+- [ ] Look at the icon of an external session in Selected Item, with the session running in
   Warp, Terminal and iTerm2 in turn. Each should be the app's own icon, as Finder shows it, and not
   a plain square.
 - [ ] Watch the session rows while `bifrost-test-` sessions start, finish and get renamed. The rows
@@ -331,14 +327,14 @@ one. What opens can depend on the default apps of your Mac.
   Model and Permission mode pickers are standard macOS pop-up menus, not Bifrost menus, which is
   fine for now.
 - [ ] Start a `bifrost-test-` session with New session. The dialog should close the moment you
-  start, and the Overview should show a "Starting…" row with the name and the project after its
-  other rows. When Claude Code has the session, a few seconds later, the real row should take its
-  place, and a few seconds after that the row should be selected with its chat open. Then start
-  one in a new empty folder that Claude Code has never been trusted in, with a prompt: the row
-  should change to "Requires trust" and the trust panel should open with Claude Code's own question.
-  Accept it: the panel should close by itself and the session should start with your prompt. Do the
-  same in another new folder and close the panel instead: the row should go, the error line should
-  say "<name> didn't start." with the trust reason, and New session should still have your prompt.
+  start, and the Overview should show a "Starting…" row with the name at the top of Working. When
+  Claude Code has the session, a few seconds later, the real row should take its place, and a few
+  seconds after that the row should be selected with its chat open. Then start one in a new empty
+  folder that Claude Code has never been trusted in, with a prompt: the row should change to
+  "Requires trust" and the trust panel should open with Claude Code's own question. Accept it: the
+  panel should close by itself and the session should start with your prompt. Do the same in another
+  new folder and close the panel instead: the row should go, the error line should say "<name>
+  didn't start." with the trust reason, and New session should still have your prompt.
 - [ ] Turn on Full Keyboard Access in System Settings and open each dialog. Tab should reach every
   button and check box, and Space should press the one with the focus. Hold Backspace in the
   Rename name field: it should delete one character after another. In the Delete dialog of a
@@ -358,18 +354,18 @@ one. What opens can depend on the default apps of your Mac.
   click Resume all. While it runs, open the row menu of a session it's resuming: Stop session and
   Delete session should be grey with "Another action is still running on this session." Keep the
   menu open: once Resume all has finished, they should turn on by themselves.
-- [ ] Select a `bifrost-test-` row and look at the Selected Item panel. The name line should show
-  the row icon, the name (resting on it gives the local and the Claude Code names), the state in
-  its colour and the priority, and the facts should read Project, Branch, Model with its coloured
-  context bar, and Cost. Press Tab around the window: none of the panel's buttons should take the
-  focus, only the send box. Click the eye button: the colour menu should open just below it,
-  lined up with its left edge, and a colour should add the row to the watchlist.
+- [ ] Select a `bifrost-test-` row and look at the Selected Item panel. The header should show the
+  name (resting on it gives the local and the Claude Code names), the state in its colour and the
+  context, the last response should be drawn as Markdown, and Info should have the project, the
+  branch, the model and the cost. Press Tab around the window: none of the panel's buttons should
+  take the focus, only the send box. Click the three dots: the row menu should open just below them,
+  lined up with their right edge.
 - [ ] Type a draft in the send box of one `bifrost-test-` row, select another row and come back: the
   draft should still be there, and also after you close the panel and open it again. Shift+Enter
   should add a line, and Enter should send the draft, as should Option+Enter. Cmd+Enter should open
   the row's chat instead (Open). Make the panel's frame low: the panel should scroll, with no bounce
   when its content fits. Choose Run slash command > Other... in the row menu: the box should take
-  the focus with `/` in it, and the status icon should say "This runs as a slash command."
+  the focus with `/` in it.
 - [ ] Have two `bifrost-test-` rows, the second at row 2 of the Overview. Type in the send box of
   the first, then press Cmd+2 and at once type only `a`, `e` and `s` (these have no session key).
   The send box should lose the focus at once, the second row should be selected, and neither
@@ -393,8 +389,8 @@ one. What opens can depend on the default apps of your Mac.
   greyed out with "Another action is still running on this session." Keep the menu open: when the
   row turns grey (parked), a second or two later, Delete session... should turn on in the open
   menu by itself. Choose it, and the Delete should work with no error. Then do the same with a
-  second `bifrost-test-` session, using the Stop and Delete buttons of the Selected Item panel
-  instead of the row menu.
+  second `bifrost-test-` session, using the three dots of the Selected Item panel instead of
+  the row menu.
 - [ ] Change the terminal app in Settings > General. Open project in the row menu should list the
   new terminal app straight away, with no restart.
 - [ ] Use Open in terminal on a `bifrost-test-` session with Warp or Terminal as the terminal app,
@@ -403,72 +399,32 @@ one. What opens can depend on the default apps of your Mac.
 
 ## Overview
 
-- [ ] Click New Overview in the side bar. A second Overview should open with the title "Overview 2
-  (Default)", the bracketed part dim, and renaming its tab set in the Panel menu should change the
-  title straight away, in a tab of a stack too. Click the rows of the first Overview, then click the
-  title bar of the second one to bring it to the top: the arrow keys, Cmd+1 and Tab should still act
-  on the first one, the one whose rows you clicked. Then click a tab in the second Overview's tab
-  bar: the keys should now act on the second one. Click into a chat and press Cmd+0: the Overview
-  should come to the top with its rows focused.
-- [ ] Rename two sessions to 👍🏽b and 👍a and sort the Overview by Name. 👍a should come first, as
-  a skin tone doesn't count. Ordinary names, with mixed case, accents and numbers such as s2 and
-  s10, should sort the way a person reads them.
-- [ ] Rename an Overview tab to 24 emoji and the tab set to 40 emoji. Both should be accepted.
-- [ ] Fill an Overview with more sessions than fit and make it narrower than its columns. The scroll
-  bars should be the system ones and follow your "Show scroll bars" setting, and scrolling should
-  feel like any other Mac list.
-- [ ] In the same Overview, drag a column header past another. The header should move with the
-  pointer and the other columns should make room, and the column should stay there when you let
-  go, also after a restart. The kind column shouldn't move, and nothing should go in front of it.
-  Drag the edge between two headers: the resize cursor should show and only the left column
-  should change width, between 24 and 600 units. A plain click on a header should still sort it.
-  Then look over the table at Interface scales of 90, 100 and 150 %: the rows, the sort mark, the
-  watch stripe and the brackets of a boxed row should look sharp and in line.
-- [ ] In the same Overview, rest the pointer on a Project cell and then on a row icon. Each should
-  show its tooltip (the full folder, then the kind of session or the terminal app) after a short
-  moment, in the same look as the tooltips of the side bar.
-- [ ] Right-click a tab of the Overview. The tab menu should be a Bifrost menu at the pointer, with
-  Rename..., Filter, Columns, Reset, Move left, Move right and Remove tab. Each filter or column
-  you choose should change the table at once and leave the menu open with the new tick, so you
-  can change several. The rows of the Filter submenu, such as "Only watched sessions", should show
-  their whole label. On a tab with its default columns and filter, Reset should be grey, and
-  resting on it should show why. Control-click a tab: the same menu should open. Rename... should
-  show the name field after the menu closes, and typing should go into it. Add tabs until they
-  scroll, scroll the tab list sideways, and right-click a tab that was out of view: its own menu
-  should open. With VoiceOver, the "Show menu" action of a tab should open the same menu below it.
-- [ ] Click a tab once: it should become active at once. Double-click a tab that isn't active: it
-  should become active and show a name field with the name selected. Type a new name and press
-  Enter, then do it again and press Esc, which should keep the name. After each, the arrow keys
-  should move the selection in the rows again. Then rename and, instead of Enter, click another
-  tab, the + button, the rows, the canvas and another app in turn: each should save the name.
-  Last, double-click the active tab, type a name and press Enter: the tab should take the new
-  name. No automated test reaches the double-click, because it depends on the order in which
-  SwiftUI delivers the clicks, so this is the only check of it.
-- [ ] Open Overview Settings from the Panel menu of the Overview and click the Tab picker. It
-  should open a system menu with a tick at the tab you're editing, and picking a tab should switch
-  the Overview to it.
-- [ ] In the same panel, click a colour swatch, then press Left and Right. The colour should move
-  along the swatches and wrap at the ends, the tab should change colour at once, the system focus
-  ring should sit round the chosen swatch, and each swatch should show its colour name in a
-  Bifrost tooltip. Then drag a column row up or down: the dragged row should fade, a line should
-  show where it will land, letting go shouldn't change its box, and letting go far from the list
-  should change nothing. A plain click on a box or its label should change only that box. The
-  Kind row shouldn't drag, and resting on it should show why.
-- [ ] Make the Overview Settings frame short. Reset to default should stay in view below the
-  columns, which scroll.
-- [ ] Open the Panel menu of an Overview. "Overview settings…" should sit above Lock and a "Tab
-  set name" field below it. Click into the field, type a name and press Enter: the menu should
-  stay open with the new name in the field, and an empty name should snap back to the old one.
-  A typed letter should go into the field, not jump to a menu item. Esc should close the menu and
-  keep the old name, and so should a click out of the field.
-- [ ] Find the row of a session that runs in a Warp tab (start one with `claude` if there's none).
-  Its icon should be the Warp icon, and resting on it should say Warp. Then start a `bifrost-test-`
-  background session with New session and run `claude attach <its short ID>` in Warp. Within a poll
-  or two its row should show the Warp icon, and closing that Warp tab should bring back the Bifrost
-  icon. A background session with no chat and no Warp tab should show the Bifrost icon too. Open the
-  session's chat in Bifrost: the icon should turn into the Bifrost icon (Bifrost Dev's own icon in
-  the development build) with the tooltip Bifrost, also while Warp still shows the session, and
-  closing the chat should bring back the Warp icon. A parked session should keep the grey mark.
+- [ ] Click New Overview in the side bar. A second Overview should open with the title "Overview 2".
+  Click the rows of the first Overview, then click the title bar of the second one to bring it to
+  the top: the arrow keys and Cmd+1 should still act on the first one, the one whose rows you
+  clicked. Click into a chat and press Cmd+0: the Overview should come to the top with its rows
+  focused.
+- [ ] Make an Overview about 370 wide and then as wide as the window, at Interface scales of 90, 100
+  and 150 %. The text, the signs and the context bars should be sharp and in line, and the heading
+  of the group you're in should stay at the top while you scroll. The scroll bar should be the
+  system one and follow your "Show scroll bars" setting.
+- [ ] Rest the pointer on a working session in the middle of the list and wait until another one
+  finishes. Nothing should move until you take the pointer away, and then the finished one should be
+  under New responses.
+- [ ] Let a `bifrost-test-` session ask you something, then press D on its row. It should go under
+  Dismissed, and the red dot, the number on the Dock icon and the notification should go. Cmd+Z
+  should bring all but the notification back, without a sound. Dismiss it again, answer it in its
+  chat and have it ask something else: that should show under Needs attention with a notification
+  and a sound.
+- [ ] Select a session that runs in a Warp tab (start one with `claude` if there's none). Its icon
+  in Selected Item should be the Warp icon, and resting on it should say Warp. Then start a
+  `bifrost-test-` background session with New session and run `claude attach <its short ID>` in
+  Warp. Within a poll or two its icon should be the Warp icon, and closing that Warp tab should
+  bring back the Bifrost icon. A background session with no chat and no Warp tab should show the
+  Bifrost icon too. Open the session's chat in Bifrost: the icon should turn into the Bifrost icon
+  (Bifrost Dev's own icon in the development build) with the tooltip Bifrost, also while Warp still
+  shows the session, and closing the chat should bring back the Warp icon. A parked session should
+  keep the grey mark.
 - [ ] Turn on VoiceOver and move through the rows of an Overview, then of the Watchlist. VoiceOver
   should say "selected" on the selected `bifrost-test-` row and on no other row, and selecting
   another row with a click or the arrow keys should move it. Press VO+Shift+M on a row: its row
@@ -478,9 +434,9 @@ one. What opens can depend on the default apps of your Mac.
 ## Alerts
 
 - [ ] Run Bifrost Dev on your real home, click into another app, and let a session that Bifrost
-  started finish its turn. A notification titled with the session's name should say "Finished", and
-  the very first one should ask whether Bifrost Dev may send notifications. Allow it, then click the
-  notification: the window should come to the front and the session's chat should open.
+  started finish its turn. A notification titled with the session's name should say "New response",
+  and the very first one should ask whether Bifrost Dev may send notifications. Allow it, then click
+  the notification: the window should come to the front and the session's chat should open.
 - [ ] Close the main window, then let a session that Bifrost started need you, for example at a
   permission prompt. Click the notification: the window should open and then the session's chat,
   once.
@@ -490,15 +446,15 @@ one. What opens can depend on the default apps of your Mac.
   the Ping sound once and see one notification, not one for each page. Answer the prompt and let
   the session need you again after it works: that gives a new sound and a new notification.
 - [ ] With Live details on, ask a session to start a background agent that reports back after a
-  minute or so, then click into another app. Your prompt's finished turn should give one "Finished"
-  notification. When the agent reports back and the session finishes its extra turn, the row should
-  show its yellow box but no notification should arrive. Send the session a new prompt: its finished
-  turn should notify again. Then turn Live details off in Settings and let the session finish a
-  turn: that notifies as before.
+  minute or so, then click into another app. Your prompt's finished turn should give one "New
+  response" notification. When the agent reports back and the session finishes its extra turn, the
+  row should be under New responses but no notification should arrive. Send the session a new
+  prompt: its finished turn should notify again. Then turn Live details off in Settings and let the
+  session finish a turn: that notifies as before.
 - [ ] Set the Escalation time in Settings > General to 1 minute. With Live details on, ask a
   `bifrost-test-` session to start a background task that runs for 5 minutes or more, such as
   `sleep 300` in the background, and click into another app while its turn finishes. You should
-  get one "Finished" notification, then one Ping when the box turns red a minute later, and nothing
+  get one "New response" notification, then one Ping a minute later, and nothing
   more while the task runs. Set the Escalation time back afterwards.
 - [ ] In Settings > General, turn Notifications off and let a session finish its turn with another
   app in front: no notification should show. Turn Sound for red alerts off and let a session need
@@ -961,7 +917,7 @@ tests can't: how the tabs look, and what real GitHub does.
   section.
 - [ ] Give Live details a problem, for example by starting Bifrost Dev while another app listens on
   `~/.bifrost/live.sock` (see the N12 line below). The gear at the bottom of the side bar should get
-  a small white square at its top right, its tooltip should say "Settings - requires attention",
+  a small white square at its top right, its tooltip should say "Settings - needs attention",
   VoiceOver should read that text as the hint of the gear, and the Live details tab should show the
   same square. Then quit the other app and press Turn off, then Turn on, under Live details in
   Settings: the section should say "On." again, and the dot should go.
@@ -993,13 +949,12 @@ tests can't: how the tabs look, and what real GitHub does.
   close it with Esc. It should come up in a window of its own, where you last had it, and at its
   smallest size every row should still fit.
 - [ ] Go through Settings > Appearance and Alerts. A new scale, transparency, snap distance,
-  background or terminal font should show at once, and Row flash should stop and start the flashing
-  boxes of the Overview. Pick Menlo from the menu beside the font family, then type 30 as the size
-  and leave the field: the row should say "Enter a whole number from 9 to 24." and keep the 30, and
-  Esc in the field should bring the old size back. The terminal menu should list only your
-  installed terminals after Automatic, and "Default app for "Open project"" should never offer
-  Finder. Switch Display mode to Borderless and back, then use View > Fullscreen: the row should
-  follow the window.
+  background or terminal font should show at once. Pick Menlo from the menu beside the font family,
+  then type 30 as the size and leave the field: the row should say "Enter a whole number from 9 to
+  24." and keep the 30, and Esc in the field should bring the old size back. The terminal menu
+  should list only your installed terminals after Automatic, and "Default app for "Open project""
+  should never offer Finder. Switch Display mode to Borderless and back, then use View > Fullscreen:
+  the row should follow the window.
 - [ ] In Settings > Sessions, type a new slash command and close the window without pressing Add.
   Open it again: the command should be in the list. Then type /compact and close: the window should
   stay and show why, and closing it again should work, with your text still there the next time.
@@ -1114,9 +1069,8 @@ Start with `bifrost-test-` sessions on haiku before you act on a real session. T
 the usable result of each part of phase 4. Most of them point back to the detailed lines above,
 which hold the exact texts and steps.
 
-- [ ] The Overview: the tabs, the filters, the columns, the sort, a header drag, a resize, the row
-  flash, a second Overview from New Overview, the Overview Settings panel, the tab menu and the
-  tab set name field.
+- [ ] The Overview: the groups and their folds, dismissing, marking as read and Undo, Next alert,
+  the details, and a second Overview from New Overview.
 - [ ] The session actions, first on `bifrost-test-` sessions: New session (in a folder and in a
   worktree), Send message, Run slash command (a favourite and Other...), Compact, Interrupt (the
   key and the button), Rename (local and in Claude Code), Set priority, the watchlist items, Show

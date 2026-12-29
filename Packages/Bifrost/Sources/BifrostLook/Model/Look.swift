@@ -74,11 +74,12 @@ package enum Look {
     package static let removedLine = ThemeTokens.diffRemoveTint
 }
 
-// MARK: - The PR Workspace
+// MARK: - The softer dark
 
-// The surfaces and the text of the PR Workspace. You read in it for a long time, so its dark is
-// softer than Bifrost's own, and everything else about it is in Look (the user decided this on
-// 27 December 2026). Each has the use of the one in Look with its name.
+// The surfaces and the text of the PR Workspace, and since 28 December 2026 of the Overview and
+// Selected Item too. You read in them for a long time, so their dark is softer than Bifrost's own,
+// and everything else about them is in Look (user decisions). Each has the use of the one in Look
+// with its name.
 package enum SoftLook {
     package static let page = TokenColour.rgb(0x14, 0x14, 0x14)
     package static let sideBar = TokenColour.rgb(0x1a, 0x1a, 0x1a)

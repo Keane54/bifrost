@@ -514,8 +514,7 @@ public final class Shell {
         self.modules = modules
         moduleHub = modules.hub
         var parts: [any PanelBodiesPart] = [
-            chats, overviewPanels, OverviewSettingsPanels(model: overviews, look: look),
-            eventLog, usageHUD, showInfo, watchlist, reviews, trust,
+            chats, overviewPanels, eventLog, usageHUD, showInfo, watchlist, reviews, trust,
             serviceStatus, dailyUpdate.panels, performance.panels, modules.panels,
         ]
         if let heimdall = modules.heimdall { parts.append(heimdall) }
@@ -1253,7 +1252,6 @@ public final class Shell {
         look.interfaceScale = settings.interfaceScale
         look.panelTransparency = settings.panelTransparency
         layoutSwitch.view?.applyLook()
-        overviews.rowFlash = settings.rowFlash
         chats.setFont(settings.terminalFont, metrics: metrics)
         if motion == nil {
             motion = BackgroundMotion(

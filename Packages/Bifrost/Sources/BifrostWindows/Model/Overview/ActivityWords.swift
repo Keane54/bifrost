@@ -1,6 +1,7 @@
-// The words for what a session or an agent is doing (docs/behaviour/overview.md, "Cells and the
-// icon"): the State column, Requires attention and Selected Item all use these, so they can't say
-// different things. The user approved the words on 25 December 2026. What isn't known is left out.
+// The words for what a session or an agent is doing (docs/behaviour/overview.md, "A row"). The
+// Overview, Fixed, the Watchlist and Selected Item all use these, so they can't say different
+// things. The user approved the words on 25 December 2026, and "New response" on the 28th. What
+// isn't known is left out.
 import BifrostSessions
 
 package struct ActivityWords: Sendable, Equatable {
@@ -27,11 +28,14 @@ package struct ActivityWords: Sendable, Equatable {
     package var sign: Sign
     // The state in one or a few words: "Working", "Requires approval".
     package var state: String
-    // The colour of the state: red or yellow with a box, as in 2.0.
+    // The colour of the state: red when it asks for something, cyan for a new response.
     package var tone: Tone
     package var rest: [Piece] = []
 
-    // All of it as one line, for a tooltip, a screen reader or a sort.
+    // The state where there's room for less: "3 agents".
+    package var shortState: String?
+
+    // All of it as one line, for a tooltip or a screen reader.
     package var text: String { state + rest.map(\.text).joined() }
 
     // From here on it says how long nothing has been heard, and from there on in amber.
@@ -43,20 +47,19 @@ package struct ActivityWords: Sendable, Equatable {
     package static func of(_ row: SessionRow, now: Int) -> ActivityWords {
         let activity = row.activity
         let tone = OverviewFormat.stateTone(row)
-        // A box colours a state, and an open prompt is red whatever the box says so far. A session
-        // that's done isn't dimmed out of sight.
+        // An open prompt is red whatever the box says so far. A session that's done isn't dimmed
+        // out of sight.
         let asks = activity.state == .question || activity.state == .approval
         let known: Tone =
-            asks ? .red : [.red, .yellow, .parked].contains(tone) ? tone : .active
+            asks ? .red : [.red, .new, .parked].contains(tone) ? tone : .active
         func words(_ sign: Sign, _ state: String, _ rest: [Piece] = []) -> ActivityWords {
             ActivityWords(sign: sign, state: state, tone: known, rest: rest)
         }
         switch activity.state {
         case nil:
-            // Only what the session list says, so it keeps its word of 2.0.
+            // Only what the session list says.
             guard row.state != .working else { return words(.working, "Working...") }
-            return ActivityWords(
-                sign: sign(row), state: OverviewFormat.stateLabel(row.state), tone: tone)
+            return ActivityWords(sign: sign(row), state: state(row), tone: tone)
         case .working:
             guard let heard = activity.lastActivityAt else { return words(.working, "Working...") }
             return words(.working, "Working", doing(activity.tool, heard: heard, now: now))
@@ -64,7 +67,10 @@ package struct ActivityWords: Sendable, Equatable {
             // Nothing waits for one that nobody has news of.
             let count = activity.runningAgents.count { $0.state != .inactive }
             guard count > 0 else { return words(.working, "Working...") }
-            return words(.waiting, "Waiting for \(count) agent\(count == 1 ? "" : "s")")
+            let agents = "\(count) agent\(count == 1 ? "" : "s")"
+            var waits = words(.waiting, "Waiting for \(agents)")
+            waits.shortState = agents
+            return waits
         case .question:
             guard case .questions(let questions)? = activity.request, questions.count > 1 else {
                 return words(.asks, "Question")
@@ -73,7 +79,7 @@ package struct ActivityWords: Sendable, Equatable {
         case .approval: return words(.asks, "Requires approval")
         case .finished:
             return words(
-                .finished, "Finished",
+                .finished, row.group == .newResponse ? SessionGroup.newResponseState : "Idle",
                 activity.background.isEmpty ? [] : [Piece(", active background processes", .quiet)])
         case .interrupted: return words(.interrupted, "Interrupted")
         case .error:
@@ -86,11 +92,22 @@ package struct ActivityWords: Sendable, Equatable {
     private static func sign(_ row: SessionRow) -> Sign {
         switch row.state {
         case .working: .working
-        case .needsYou:
-            if case .yellow = row.alert { .finished } else { .asks }
+        case .needsYou: row.asks ? .asks : .finished
         case .error: .error
         case .idle: .finished
         case .parked: .parked
+        }
+    }
+
+    private static func state(_ row: SessionRow) -> String {
+        switch row.state {
+        case .working: "Working"
+        // A wait that nobody can name.
+        case .needsYou:
+            row.asks ? SessionGroup.attention.title : SessionGroup.newResponseState
+        case .error: "Error"
+        case .idle: "Idle"
+        case .parked: "Parked"
         }
     }
 

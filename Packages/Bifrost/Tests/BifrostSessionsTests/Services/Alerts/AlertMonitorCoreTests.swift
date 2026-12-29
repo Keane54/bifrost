@@ -50,7 +50,7 @@ struct AlertMonitorCoreTests {
         var monitor = Monitor()
         monitor.update([alertRow(a, .none, name: "bifrost-test-a")])
         monitor.update([alertRow(a, .yellow(since: 1000), name: "bifrost-test-a")])
-        expectEqual(monitor.notes, [note("bifrost-test-a", "Finished", a)])
+        expectEqual(monitor.notes, [note("bifrost-test-a", "New response", a)])
         #expect(monitor.sounds.isEmpty)
     }
 
@@ -95,7 +95,7 @@ struct AlertMonitorCoreTests {
         monitor.update([alertRow(a, .none)])
         monitor.update([alertRow(a, .none, state: .working)])
         monitor.update([alertRow(a, .red(.escalated, since: 601_000))])
-        expectEqual(monitor.notes.map(\.body), ["Requires attention"])
+        expectEqual(monitor.notes.map(\.body), ["New response"])
         expectEqual(monitor.sounds.count, 1)
     }
 
@@ -163,7 +163,7 @@ struct AlertMonitorCoreTests {
         monitor.now = .seconds(10)
         monitor.update([alertRow(a, .red(.escalated, since: 601_000))])
         monitor.update([alertRow(a, .red(.escalated, since: 602_000))])
-        expectEqual(monitor.notes.map(\.body), ["Finished"])
+        expectEqual(monitor.notes.map(\.body), ["New response"])
         expectEqual(monitor.sounds, [.seconds(10)])
     }
 
@@ -184,7 +184,7 @@ struct AlertMonitorCoreTests {
         let ids = alertIds(8)
         monitor.update(ids.map { alertRow($0, .none) })
         monitor.update(ids.map { alertRow($0, .red(.escalated, since: 601_000)) })
-        expectEqual(monitor.notes, [note("Bifrost", "8 sessions require attention", nil)])
+        expectEqual(monitor.notes, [note("Bifrost", "8 sessions need attention", nil)])
         expectEqual(monitor.sounds.count, 1)
     }
 

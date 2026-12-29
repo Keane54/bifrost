@@ -109,22 +109,22 @@ package final class FixedSessionsModel {
         case .starting(let start):
             return FixedSessionLine(
                 id: "starting-\(start.id)", sessionId: nil, name: start.name,
-                subtitle: start.refused == nil ? CellContent.startingText : CellContent.trustText,
+                subtitle: start.refused == nil
+                    ? StartingSession.startingText
+                    : StartingSession.trustText,
                 dot: start.refused == nil ? ThemeTokens.textDim : ThemeTokens.boxRed, app: nil)
         }
     }
 
-    // The colour of a session's state dot, here and in the chat header. It's that of its state in
-    // the Overview, but one that asks is red before its box is there too, one that ended in the
-    // middle of a turn is as red as any error, and one that waits for its agents still works.
+    // The colour of a session's state dot, here and in the chat header, by what it needs.
     package static func dot(_ row: SessionRow) -> TokenColour {
-        let tone: Tone =
-            switch row.activity.state {
-            case .question, .approval, .error: .red
-            case .waitingForAgents: .active
-            default: OverviewFormat.stateTone(row)
-            }
-        return CellContent("", .tone(tone)).textColour(parked: false)
+        switch row.group {
+        case .attention, .error: ThemeTokens.boxRed
+        case .newResponse: Look.new
+        case .working: ThemeTokens.textStrong
+        case .idle, .dismissed: ThemeTokens.textDim
+        case .parked: ThemeTokens.parked
+        }
     }
 
     // MARK: - New session
@@ -175,7 +175,6 @@ package final class FixedSessionsModel {
     package func showMenu(_ sessionId: String, at screen: NSPoint, in window: NSWindow) {
         guard let runner = runner(), let menu = menu() else { return }
         RowMenu.show(
-            sessionId, at: .point(screen), in: window, runner: runner, menu: menu,
-            make: { row, runner in RowMenu.menu(row, runner: runner) })
+            sessionId, at: .point(screen), in: window, runner: runner, menu: menu)
     }
 }

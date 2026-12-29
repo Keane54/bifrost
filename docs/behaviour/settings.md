@@ -70,7 +70,7 @@ what you've added.
 | --- | --- |
 | General | Start at login, the two apps that open things, the introduction and the updates |
 | Appearance | The layout, the display mode and the snap distance, the text, and the background |
-| Alerts | The macOS notification, the sound, the row flash and the escalation time |
+| Alerts | The macOS notification, the sound, the row flash of the Reviews panel and the escalation time |
 | Keyboard | The table of the keys (`docs/behaviour/keys.md`) |
 | Sessions | Live details, the poll interval, account usage, the slash commands and the skills |
 | Pull requests | Watch GitHub, what Bifrost does by itself, its commits, the review requests, Huginn, and the copies on this Mac |
@@ -116,7 +116,7 @@ The label is the one thing that names a row, and `GeneralRow` holds each one exa
 | macOS notification | Alerts | On or off |
 | Sound for red alerts | Alerts | On or off |
 | Row flash | Alerts | On or off |
-| Escalation time | Alerts | Minutes from 0 to 120, where 0 turns escalation off |
+| Escalation time | Alerts | How long a new response waits before the sound plays: minutes from 0 to 120, where 0 turns escalation off |
 | Poll interval | Sessions | A menu: 1, 2, 3, 5 or 10 seconds |
 | Account usage from Anthropic | Sessions | On or off, with the hint "Usage from all your devices. Reads the Claude Code login from the Keychain, macOS may ask to allow this." It's off until you turn it on, here or in the Setup dialog. When it can't read your login, the reason shows under the row (`AccountUsageProblem`, in [usage.md](usage.md), "What each answer does") |
 
@@ -148,9 +148,8 @@ A few rows need more than their control to explain them:
 The search reads the name of every section and row, the line under it, its choices, and other words
 people use for the same thing (`SettingsRowText.swift`), so "voice" finds the examples of your
 updates, and "agent" and "Claude" find the rows of Huginn. It also finds each shortcut by
-its name or its key, each slash command, skill and module, and four things that aren't settings but
-are looked for here: the Event log, Performance, the Overview's settings and the Usage HUD, which
-open their own panels.
+its name or its key, each slash command, skill and module, and three things that aren't settings but
+are looked for here: the Event log, Performance and the Usage HUD, which open their own panels.
 
 - A question works, since words such as "why" and "my" don't count: "why isn't it fixing my CI"
   finds Fix failed checks automatically. So do another ending ("notifications") and one wrong
@@ -289,9 +288,9 @@ of the modules do the same, and when the close stops at one, its module opens.
 
 Most settings need nothing more than the save to take effect. The window applies its look, the
 Interface scale, the snap distance, the panel transparency, the animated background and the terminal
-font of the chats included, every time the settings change, and the Overviews take Row flash at the
-same time. The registry follows the escalation time and the poll interval on its own, and Reviews
-follows its settings (`ReviewsParts`). A few settings reach further, into macOS or into a part of
+font of the chats included, every time the settings change. The registry follows the escalation time
+and the poll interval on its own, and Reviews follows its settings, Row flash among them
+(`ReviewsParts`). A few settings reach further, into macOS or into a part of
 the app that has to start, stop or rebuild something, and that work is the effect of the change
 (`SettingsEffects`). Bifrost compares the settings before and after each change and runs one effect
 for each of these settings that changed, always in this order:

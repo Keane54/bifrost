@@ -310,7 +310,7 @@ struct LiveSectionTests {
         #expect(view.settingsButton.dot == nil)
         expectEqual(view.settingsButton.tip, "Settings")
         await l.attach()
-        expectEqual(SideBarView.settingsAttention, "Settings - requires attention")
+        expectEqual(SideBarView.settingsAttention, "Settings - needs attention")
         expectEqual(view.settingsButton.dot, SideBarView.settingsAttention)
         expectEqual(view.settingsButton.tip, SideBarView.settingsAttention)
         expectEqual(view.settingsButton.label, "Settings")

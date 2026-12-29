@@ -1,7 +1,6 @@
-// The SwiftUI rows of a Bifrost menu (docs/behaviour/menu.md, "The look"): an item row, a
-// separator and a field row, in the values of ThemeTokens.Menu. The rows only draw. The AppKit
-// views of MenuPanel.swift over them take the pointer, give the accessibility of the rows and
-// hold the text field of a field row.
+// The SwiftUI rows of a Bifrost menu (docs/behaviour/menu.md, "The look"): an item row and a
+// separator, in the values of ThemeTokens.Menu. The rows only draw. The AppKit views of
+// MenuPanel.swift over them take the pointer and give the accessibility of the rows.
 import BifrostLayout
 import BifrostLook
 import SwiftUI
@@ -61,10 +60,10 @@ struct MenuItemRowView: View {
 
     private var height: CGFloat { metrics.points(M.rowHeight) }
 
-    // The check state of a check or a radio row, or nil for a row with no check column.
+    // The check state of a radio row, or nil for a row with no check column.
     private var checked: Bool? {
         switch row {
-        case .check(_, let checked), .radio(_, let checked): checked
+        case .radio(_, let checked): checked
         default: nil
         }
     }
@@ -94,34 +93,5 @@ struct MenuSeparatorView: View {
             .fill(ThemeTokens.panelEdge.color)
             .frame(height: metrics.points(M.separatorHeight))
             .padding(.vertical, metrics.points(M.separatorMargin))
-    }
-}
-
-// A field row: the label above a box of the background colour with a border. The text field of
-// the row (MenuTextField) lies in the box. The border is lighter while the box has the focus.
-struct MenuFieldRowView: View {
-    let label: String
-    let metrics: CanvasMetrics
-    let focused: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: metrics.points(M.fieldGap)) {
-            Text(label)
-                .lineLimit(1)
-                .frame(height: metrics.points(M.lineHeight))
-            Rectangle()
-                .fill(ThemeTokens.bg.color)
-                .overlay(
-                    Rectangle().strokeBorder(
-                        (focused ? M.fieldFocusBorder : ThemeTokens.panelEdge).color,
-                        lineWidth: metrics.points(M.border))
-                )
-                .frame(height: metrics.points(M.fieldBoxHeight))
-        }
-        .font(menuFont(metrics))
-        .foregroundStyle(ThemeTokens.text.color)
-        .padding(.horizontal, metrics.points(M.fieldPaddingX))
-        .padding(.vertical, metrics.points(M.fieldPaddingY))
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

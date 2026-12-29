@@ -3,8 +3,8 @@ import BifrostTestSupport
 import BifrostWindows
 import Testing
 
-// The words for each state of a session and an agent (docs/behaviour/overview.md, "What a session
-// is doing"). A wrong word here is a wrong word everywhere.
+// The words for each state of a session and an agent (docs/behaviour/overview.md, "A row").
+// A wrong word here is a wrong word everywhere.
 private let now = 1_800_000_000_000
 
 private func words(
@@ -31,8 +31,8 @@ struct ActivityWordsTests {
         (.testApproval(now: now), "Requires approval"),
         (.testSeveralApprovals(now: now), "Requires approval"),
         (.testUnknownApproval, "Requires approval"),
-        (.testFinished(now: now), "Finished"),
-        (.testBackground(now: now), "Finished, active background processes"),
+        (.testFinished(now: now), "Idle"),
+        (.testBackground(now: now), "Idle, active background processes"),
         (.testInterrupted(now: now), "Interrupted"),
         (.testError(now: now), "Error"),
         (.testAgents(now: now), "Waiting for 3 agents"),
@@ -42,24 +42,36 @@ struct ActivityWordsTests {
         expectEqual(words(activity).text, text)
     }
 
-    // With no live plugin a working session is "Working...", and every other state keeps the word
-    // and the colour it has today.
-    @Test func withoutTheLivePluginTheWordsStay() {
+    // It's a new response until somebody opens it, and as long as it waits.
+    @Test(arguments: [SessionAlert.yellow(since: 0), .red(.escalated, since: 0)])
+    func aTurnThatEndedIsANewResponseUntilItsRead(_ alert: SessionAlert) {
+        let new = words(.testBackground(now: now), state: .needsYou, alert: alert)
+        expectEqual(new.text, "New response, active background processes")
+        expectEqual(new.tone, .new)
+        // Its agents still work, so it goes on by itself.
+        let agents = words(.testAgents(now: now), state: .needsYou, alert: alert)
+        expectEqual(agents.text, "Waiting for 3 agents")
+        expectEqual(agents.tone, .active)
+    }
+
+    // With no live plugin there's only the state of the session list.
+    @Test func withoutTheLivePluginTheListGivesTheWords() {
         expectEqual(words(SessionActivity()).text, "Working...")
         let idle = words(SessionActivity(), state: .idle)
         expectEqual(idle.text, "Idle")
         expectEqual(idle.tone, .dim)
-        let alert = words(SessionActivity(), state: .needsYou, alert: .yellow(since: 0))
-        expectEqual(alert.text, "Alert")
-        expectEqual(alert.tone, .yellow)
-        expectEqual(alert.sign, .finished)
+        let new = words(SessionActivity(), state: .needsYou, alert: .yellow(since: 0))
+        expectEqual(new.text, "New response")
+        expectEqual(new.tone, .new)
+        expectEqual(new.sign, .finished)
+        let asks = words(SessionActivity(), state: .needsYou, alert: .red(.prompt, since: 0))
+        expectEqual(asks.text, "Needs attention")
+        expectEqual(asks.tone, .red)
+        expectEqual(asks.sign, .asks)
     }
 
-    // The box colours the state as in 2.0: a finished turn is yellow, not red.
-    @Test func theBoxColoursTheState() {
-        let done = SessionActivity.testFinished(now: now)
-        expectEqual(words(done, state: .needsYou, alert: .yellow(since: 0)).tone, .yellow)
-        expectEqual(words(done, state: .idle).tone, .active)
+    @Test func anErrorIsRedAndOneThatWasReadHasNoColour() {
+        expectEqual(words(.testFinished(now: now), state: .idle).tone, .active)
         expectEqual(words(.testError(now: now), state: .error).tone, .red)
         // One that ended by itself is parked in the list, and its error still stands out.
         expectEqual(words(.testError(now: now), state: .parked).tone, .red)

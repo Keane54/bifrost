@@ -33,15 +33,21 @@ package struct SessionActivity: Sendable, Equatable {
     package var background: [String]
     // The reason of the state error.
     package var problem: String?
-    // The end of the last answer, also of a turn that was interrupted.
+    // The last response as Markdown, or the start of a long one, also of a turn that was
+    // interrupted. The question in ordinary words at its end is in request while it's open.
     package var lastResponse: String?
+    // When it came, which also tells it from the next one.
+    package var respondedAt: Int?
+    // There's more of it in the session.
+    package var isResponseCut: Bool
     // Every agent of the session that's known, in the order they started.
     package var agents: [SessionAgent]
 
     package init(
         state: State? = nil, since: Int? = nil, lastActivityAt: Int? = nil, tool: ToolRun? = nil,
         request: SessionRequest? = nil, background: [String] = [], problem: String? = nil,
-        lastResponse: String? = nil, agents: [SessionAgent] = []
+        lastResponse: String? = nil, respondedAt: Int? = nil, isResponseCut: Bool = false,
+        agents: [SessionAgent] = []
     ) {
         self.state = state
         self.since = since
@@ -51,6 +57,8 @@ package struct SessionActivity: Sendable, Equatable {
         self.background = background
         self.problem = problem
         self.lastResponse = lastResponse
+        self.respondedAt = respondedAt
+        self.isResponseCut = isResponseCut
         self.agents = agents
     }
 

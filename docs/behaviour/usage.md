@@ -22,7 +22,7 @@ time zone changes a text, and each one uses the Mac's zone. The texts are in `Ti
 | `clockMs` | `09:07:03.045` | The Event log |
 | `when` | `09:07` on the same day, else `Wed 4 Nov 14:03` | Show Info and the update rows of Settings |
 | `duration` | `less than 1 min`, `59 min`, `1 h 02 min`, `1 d 1 h` | Reset times and session lengths |
-| `age` | `59 s`, `1 min`, `1 h`, `1 d` | The Overview's Activity column and the source at the top of the Usage HUD |
+| `age` | `59 s`, `1 min`, `1 h`, `1 d` | The source at the top of the Usage HUD |
 
 - "The same day" means the same date as now in the time zone, so 23:30 UTC on 4 November already
   counts as 5 November in Tokyo.
@@ -33,8 +33,7 @@ time zone changes a text, and each one uses the Mac's zone. The texts are in `Ti
   before it, so one millisecond before 1970 shows `23:59:59.999`.
 - The day and month names come from macOS's British English (en_GB) data, so September shows as
   `Sep`.
-- An age is in whole units, and a time after now shows `0 s`. The Overview also asks for the time
-  until the age text next changes (at most an hour) so it can update the cell just then.
+- An age is in whole units, and a time after now shows `0 s`.
 
 ## Where the usage values come from
 

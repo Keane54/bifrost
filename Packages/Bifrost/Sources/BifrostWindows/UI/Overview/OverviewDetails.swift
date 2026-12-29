@@ -1,13 +1,15 @@
 // The details of an Overview (docs/behaviour/overview.md, "Details"): the button at the right end
-// of the tab bar, and the selected session beside the rows, or under them when the panel is narrow.
+// of the line at the bottom, and the selected session beside the rows, or under them when the panel
+// is narrow.
 // It's the same view as the Selected Item panel. Each Overview remembers whether they're open.
 //
-// The Overview's body asks for its place at the end of each layout (place(bar:rows:)). Everything
+// The Overview's body asks for its place at the end of each layout (place(keys:rows:)). Everything
 // else is here.
 import AppKit
 import BifrostKeyboard
 import BifrostLayout
 import BifrostLook
+import BifrostSessions
 import SwiftUI
 
 // Where the rows and the details go, in points.
@@ -47,6 +49,7 @@ package final class OverviewDetails {
         var isOpen: Bool
         var scale: Int
         var key: String?
+        var hasSessions: Bool
     }
 
     // leave gives the keyboard back to the rows.
@@ -77,24 +80,27 @@ package final class OverviewDetails {
             let part = model.selectedItem()
             return Shown(
                 hasPart: part != nil, isOpen: model.config(panel).showsDetails,
-                scale: look.interfaceScale, key: model.shownKey(.toggleDetails))
+                scale: look.interfaceScale, key: model.shownKey(.toggleDetails),
+                hasSessions: !model.sessions.rows.isEmpty)
         }
         following = Task { [weak self] in
             for await _ in changes { self?.body?.needsLayout = true }
         }
     }
 
-    // Take the button's place from the tab bar, and the details' place from the rows. Without the
-    // sessions there's nothing to show, so there's no button either.
-    func place(bar: NSView, rows: NSView) {
+    // Put the button in the line at the bottom, and take the details' place from the rows. Without
+    // a session there's nothing to show, so there's no button either.
+    func place(keys: KeyHintLine, rows: NSView) {
         let part = model.selectedItem()
-        button.isHidden = part == nil
+        button.isHidden = part == nil || model.sessions.rows.isEmpty
+        let isBeside = DetailsSplit(rows.frame, metrics: look.metrics).isBeside
+        if button.rootView.isBeside != isBeside { button.rootView.isBeside = isBeside }
         let isOpen = part != nil && model.config(panel).showsDetails
         edge.isHidden = !isOpen
+        let width = button.fittingSize.width.rounded(.up)
+        keys.room = button.isHidden ? 0 : width
+        button.frame = keys.frame.divided(atDistance: width, from: .maxXEdge).slice
         guard let part else { return close() }
-        let width = min(button.fittingSize.width.rounded(.up), bar.frame.width)
-        let strip = bar.frame.divided(atDistance: width, from: .maxXEdge)
-        (button.frame, bar.frame) = (strip.slice, strip.remainder)
         guard isOpen else { return close() }
         let details = self.details ?? part.details(for: panel, leave: leave)
         if self.details == nil {
@@ -121,42 +127,54 @@ package final class OverviewDetails {
     }
 }
 
-// The button in the look of a tab, with its key: the accent is under it while the details show.
+// The button that shows the details or hides them. Its picture says where they go.
 package struct DetailsButton: View {
     let model: OverviewModel
     let panel: PanelID
     let look: PanelLook
     let refocus: () -> Void
-    @State private var hovered = false
+    var isBeside = false
 
     package var body: some View {
         let style = PanelStyle(look: look)
         let isOpen = model.config(panel).showsDetails
+        let key = model.shownKey(.toggleDetails)
         Button {
             model.toggleDetails(panel)
             refocus()
         } label: {
-            HStack(spacing: style.points(5)) {
-                Text("Details")
-                if let key = model.shownKey(.toggleDetails) {
-                    KeyFrame(key: key, style: style).accessibilityHidden(true)
-                }
-            }
-            .font(style.font(.name, weight: .medium))
-            .fixedSize()
-            .padding(.horizontal, style.points(12))
-            .frame(maxHeight: .infinity)
+            PanelsGlyph(isBeside: isBeside)
+                .stroke(lineWidth: style.points(1))
+                .frame(width: style.points(12), height: style.points(11))
+                .frame(width: style.points(24), height: style.points(20))
         }
-        .buttonStyle(PressTintStyle())
-        .foregroundStyle((isOpen || hovered ? Look.strong : Look.second).color)
-        .background(isOpen ? Look.selectedQuiet.color : .clear)
-        .overlay(alignment: .leading) { Look.hairline.color.frame(width: style.points(1)) }
-        .overlay(alignment: .bottom) {
-            if isOpen { Look.accent.color.frame(height: style.points(Look.stripe)) }
-        }
-        .onHover { hovered = $0 }
+        .buttonStyle(
+            IconButtonStyle(
+                style: style, colour: (isOpen ? Look.accent : SoftLook.second).color,
+                hoverColour: (isOpen ? Look.accent : SoftLook.strong).color,
+                hoverFill: SoftLook.raisedMore.color)
+        )
+        .background(TipAnchor(text: key.map { "Details  \($0)" } ?? "Details", side: .top))
+        .padding(.horizontal, style.points(5))
+        .frame(maxHeight: .infinity)
         .focusable(false)
+        .accessibilityLabel("Details")
         .accessibilityAddTraits(isOpen ? .isSelected : [])
+    }
+}
+
+// A panel with a line where the details start.
+private struct PanelsGlyph: Shape {
+    let isBeside: Bool
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path(rect)
+        let line = isBeside ? rect.minX + rect.width * 0.66 : rect.minY + rect.height * 0.6
+        path.move(
+            to: isBeside ? CGPoint(x: line, y: rect.minY) : CGPoint(x: rect.minX, y: line))
+        path.addLine(
+            to: isBeside ? CGPoint(x: line, y: rect.maxY) : CGPoint(x: rect.maxX, y: line))
+        return path
     }
 }
 

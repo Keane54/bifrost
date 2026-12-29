@@ -9,8 +9,8 @@ import SwiftUI
 
 private typealias M = ThemeTokens.Menu
 
-// What one level of the menu shows: the rows, the highlighted row, the pressed row, the row of
-// the open submenu and the focus of a field box. The indexes are in the rows of this level.
+// What one level of the menu shows: the rows, the highlighted row, the pressed row and the row of
+// the open submenu. The indexes are in the rows of this level.
 @MainActor
 @Observable
 final class MenuLevelState {
@@ -19,7 +19,6 @@ final class MenuLevelState {
     var highlighted: Int?
     var pressed: Int?
     var openRow: Int?
-    var fieldFocused = false
 
     init(rows: [MenuRow], metrics: CanvasMetrics) {
         self.rows = rows
@@ -55,10 +54,7 @@ struct MenuView: View {
         switch row {
         case .separator:
             MenuSeparatorView(metrics: metrics)
-        case .field(_, let label, _, _):
-            MenuFieldRowView(label: label, metrics: metrics, focused: state.fieldFocused)
-        case .item(let spec), .checkbox(let spec, _), .check(let spec, _), .radio(let spec, _),
-            .submenu(let spec, _):
+        case .item(let spec), .checkbox(let spec, _), .radio(let spec, _), .submenu(let spec, _):
             MenuItemRowView(
                 row: row, spec: spec, metrics: metrics, highlighted: state.highlighted == index,
                 pressed: state.pressed == index, open: state.openRow == index)

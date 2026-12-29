@@ -34,10 +34,8 @@ struct BifrostMenuTests {
         let panel = try d.root
         #expect(d.menu.isOpen)
         expectEqual(panel.styleMask, [.borderless])
-        // The parent stays the key window. The panel can take the key focus only for a field.
-        #expect(panel.becomesKeyOnlyIfNeeded)
-        #expect(panel.canBecomeKey)
-        #expect(!panel.isKeyWindow)
+        // The parent stays the key window.
+        #expect(!panel.canBecomeKey)
         #expect(!panel.canBecomeMain)
         #expect(window.openMenu === d.menu)
         #expect(panel.title.isEmpty)
@@ -215,9 +213,9 @@ struct BifrostMenuTests {
         #expect(!d.menu.isOpen)
     }
 
-    // The parent stays the key window while a menu shows. When it or the root panel (during a
-    // field edit) loses the key focus, when the app stops being active, when a menu of the menu
-    // bar opens and when an item of the menu bar acts, the menu closes.
+    // The parent stays the key window while a menu shows. When it loses the key focus, when the app
+    // stops being active, when a menu of the menu bar opens and when an item of the menu bar acts,
+    // the menu closes.
     @Test func aLossOfTheKeyFocusClosesTheMenu() async throws {
         let d = MenuDriver()
         let window = MenuDriver.window()
@@ -232,7 +230,6 @@ struct BifrostMenuTests {
         )
         let closers: [Closer] = [
             (windows, NSWindow.didResignKeyNotification, { _ in window }, nil),
-            (windows, NSWindow.didResignKeyNotification, { $0.panels.first }, nil),
             (app, NSApplication.didResignActiveNotification, { _ in NSApplication.shared }, nil),
             (app, NSMenu.didBeginTrackingNotification, { _ in NSMenu() }, nil),
             (app, NSMenu.didSendActionNotification, { _ in NSMenu() }, ["MenuItem": item]),
@@ -244,8 +241,7 @@ struct BifrostMenuTests {
             expectEqual(d.closes, count + 1)
         }
 
-        // At a loss of the key focus by the parent, the menu stays only while a panel of the menu
-        // (a field edit) or the parent has the key focus. The test app has no key window.
+        // The menu stays only while the parent has the key focus. The test app has no key window.
         d.show(Self.rows, in: window)
         d.menu.keyFocusLeft()
         #expect(!d.menu.isOpen)
@@ -317,15 +313,12 @@ struct BifrostMenuTests {
         expectEqual(d.chosen, ["lock"])
         #expect(d.menu.watchesPresses)
         d.menu.close()
-        // After the close, the panel cannot take the key focus, the keys go to the view again
-        // and nothing watches the presses.
-        #expect(!panel.canBecomeKey)
+        // After the close, the keys go to the view again and nothing watches the presses.
         #expect(!d.menu.handleKey(f5))
         try d.key("q", in: window)
         expectEqual(view.keys, ["q"])
         expectEqual(d.chosen, ["lock"])
         #expect(!d.menu.watchesPresses)
-        #expect(panel.owner == nil)
     }
 
     // A held Return or Space chooses one time: a held Space on Lock changes it once, and a
@@ -351,33 +344,6 @@ struct BifrostMenuTests {
         try d.key("Return")
         expectEqual(d.chosen, ["lock", "open"])
         #expect(!d.menu.isOpen)
-    }
-
-    // While the name field edits, an edit of the field from the menu bar keeps the menu open:
-    // an action of the field editor (Paste), Undo and Redo of the root panel, and Emoji & Symbols
-    // and Dictation, which type into the field. Each other action closes the menu.
-    @Test func anEditOfTheFieldKeepsTheMenuOpen() {
-        let editor = NSTextView()
-        let panel = NSView()
-        let other = NSView()
-        let app = NSApplication.shared
-        let paste = #selector(NSText.paste(_:))
-        let undo = BifrostMenu.undoAction
-        let redo = BifrostMenu.redoAction
-        let emoji = BifrostMenu.emojiAction
-        let dictation = BifrostMenu.dictationAction
-        func edits(_ action: Selector, _ target: AnyObject?) -> Bool {
-            BifrostMenu.editsField(action: action, target: target, editor: editor, panel: panel)
-        }
-        #expect(edits(paste, editor))
-        #expect(edits(undo, panel))
-        #expect(edits(redo, panel))
-        #expect(edits(emoji, app))
-        #expect(edits(dictation, app))
-        #expect(!edits(paste, other))
-        #expect(!edits(undo, other))
-        #expect(!edits(#selector(NSWindow.performClose(_:)), other))
-        #expect(!edits(#selector(NSWindow.performZoom(_:)), nil))
     }
 
     @Test func theMenuStaysInsideTheScreen() throws {

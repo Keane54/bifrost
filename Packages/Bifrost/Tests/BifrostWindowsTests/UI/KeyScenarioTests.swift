@@ -4,7 +4,7 @@ import Testing
 
 @testable import BifrostWindows
 
-// The 318 scenarios of the key-rules gate through the window key filter of the app (the section
+// The 314 scenarios of the key-rules gate through the window key filter of the app (the section
 // "How state flows" of the architecture design). Each scenario has its own window, and the window
 // is never ordered front. The scenarios and their expected results are the data file
 // Scenarios/key-scenarios.json. The two negative controls of the gate break one rule each, and an
@@ -12,9 +12,9 @@ import Testing
 @Suite("key scenarios", .serialized, .timeLimit(.minutes(5)), .tags(.window))
 @MainActor
 struct KeyScenarioTests {
-    @Test func theFileHas318UniqueScenarios() {
-        expectEqual(KeyScenarios.all.count, 318)
-        expectEqual(Set(KeyScenarios.all.map(\.id)).count, 318)
+    @Test func theFileHas314UniqueScenarios() {
+        expectEqual(KeyScenarios.all.count, 314)
+        expectEqual(Set(KeyScenarios.all.map(\.id)).count, 314)
     }
 
     // Two scenarios pin rules that are easy to break (docs/behaviour/keys.md). The first:
@@ -49,20 +49,20 @@ struct KeyScenarioTests {
     }
 
     @Test(arguments: KeyScenarios.all)
-    func all318ScenariosPass(_ scenario: Scenario) async {
+    func all314ScenariosPass(_ scenario: Scenario) async {
         let run = ScenarioRun(setup: scenario.setup, options: ScenarioOptions())
         let result = await run.run(scenario)
         run.close()
         #expect(result.pass, "\(result.summary)")
     }
 
-    // The filter does not see the events. The 77 scenarios that still pass are the keys that
+    // The filter does not see the events. The 75 scenarios that still pass are the keys that
     // Bifrost leaves alone: the text boxes, the dialogs and the menu slots.
-    @Test func theBypassControlFails241Scenarios() async {
+    @Test func theBypassControlFails239Scenarios() async {
         let results = await runScenarios(KeyScenarios.all, options: ScenarioOptions(bypass: true))
-        expectEqual(results.count, 318)
+        expectEqual(results.count, 314)
         let failed = results.filter { !$0.pass }
-        expectEqual(failed.count, 241, "passed: \(results.filter(\.pass).map(\.id))")
+        expectEqual(failed.count, 239, "passed: \(results.filter(\.pass).map(\.id))")
     }
 
     // A hold time of 100 ms in place of 250 ms: the taps of 100 to 150 ms become holds. Four of
@@ -72,7 +72,7 @@ struct KeyScenarioTests {
     @Test func aHoldOf100msFails5Scenarios() async {
         let results = await runScenarios(
             KeyScenarios.all, options: ScenarioOptions(holdTime: .milliseconds(100)))
-        expectEqual(results.count, 318)
+        expectEqual(results.count, 314)
         let failed = results.filter { !$0.pass }.map(\.id)
         expectEqual(
             failed,

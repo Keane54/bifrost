@@ -34,8 +34,6 @@ extension KeySlot {
         case .delete: "Delete session"
         case .prevStackTab: "Previous tab in the stack"
         case .nextStackTab: "Next tab in the stack"
-        case .nextOverviewTab: "Next Overview tab"
-        case .prevOverviewTab: "Previous Overview tab"
         case .toggleDetails: "Show or hide details"
         case .loadLayout(let number): "Load layout \(number)"
         case .saveLayout: "Save the layout"

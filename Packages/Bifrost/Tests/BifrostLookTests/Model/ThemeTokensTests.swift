@@ -130,27 +130,14 @@ struct ThemeTokensTests {
         #expect(ThemeTokens.blurRadius <= 8)
     }
 
-    // The colours of the Overview have the values of the approved look, as hex colours with an
-    // alpha: the project, tab and priority colours in their order, the boxes, the parked text,
-    // the selection and the hover, the context bands, and the watch colours with their row
-    // opacity of 12 %.
-    @Test func theOverviewTokensMatchAppCss() {
+    // The colours of the sessions have the values of the approved look, as hex colours with an
+    // alpha: the priority colours in their order, the boxes, the parked text, the selection and the
+    // hover, the context bands, and the watch colours with their row opacity of 12 %.
+    @Test func theSessionTokensMatchAppCss() {
         func hex(_ token: TokenColour) -> String {
             let rgb = RGB(token)
             return rgb.description + (token.a == 1 ? "" : String(format: "/%.2f", token.a))
         }
-        expectEqual(
-            ThemeTokens.projects.map(hex),
-            [
-                "#93c5fd", "#60a5fa", "#2dd4bf", "#4ade80", "#34d399", "#7aa2d6", "#38bdf8",
-                "#a3d63a",
-            ])
-        expectEqual(
-            ThemeTokens.tabs.map(hex),
-            [
-                "#7cc4d6", "#8fb8e8", "#86c48f", "#5fb3a1", "#6f9fe6", "#9fd0c0", "#e0443c",
-                "#d4730a", "#fde68a", "#a3e635", "#f2f2f2", "#7dd3fc",
-            ])
         expectEqual(
             ThemeTokens.priorities.map(hex),
             [
@@ -174,8 +161,7 @@ struct ThemeTokensTests {
         expectEqual(RGB(ThemeTokens.boxYellow), ReadableColours.boxYellow)
         // The selection is the accent at 15 %.
         expectEqual(ThemeTokens.select, ThemeTokens.accent.opacity(0.15))
-        let overview = ThemeTokens.projects + ThemeTokens.tabs + ThemeTokens.priorities + watch
-        #expect((overview + named.map(\.0)).allSatisfy(isWhole))
+        #expect((ThemeTokens.priorities + watch + named.map(\.0)).allSatisfy(isWhole))
     }
 
     // Bug 8: the focused panel must be darker than the others, not lighter.
@@ -199,14 +185,13 @@ struct ThemeTokensTests {
 
     // The values of the Bifrost menu are the values of the table in docs/behaviour/menu.md, "The
     // look": the popup, a row and its fills, a separator, a submenu row, the check column, the
-    // colour square, the gap below a button, the place of a tooltip and a field row.
+    // colour square, the gap below a button and the place of a tooltip.
     @Test func theMenuHasItsValues() {
         typealias M = ThemeTokens.Menu
         expectEqual(M.minWidth, 144)
         expectEqual(M.border, 1)
         expectEqual(M.paddingY, 4)
         expectEqual(M.textSize, 12)
-        expectEqual(M.lineHeight, 16)
         expectEqual(M.rowHeight, 20)
         expectEqual(M.rowPaddingX, 8)
         expectEqual(M.rowGap, 8)
@@ -225,14 +210,6 @@ struct ThemeTokensTests {
         expectEqual(M.swatchSize, 8)
         expectEqual(M.belowGap, 4)
         expectEqual(TooltipPlacement.offset, 6)
-        expectEqual(M.fieldGap, 4)
-        expectEqual(M.fieldBoxPaddingX, 8)
-        expectEqual(M.fieldBoxPaddingY, 4)
-        expectEqual(value(M.fieldFocusBorder), [255, 255, 255, 0.3])
-        // A field box is a line of text with py-1 and a border: 26 high. Its row has the label
-        // above it, gap-1 between, and 4 above and below: 54 high.
-        expectEqual(M.fieldBoxHeight, 26)
-        expectEqual(M.fieldRowHeight, 54)
     }
 }
 

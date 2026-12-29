@@ -448,27 +448,15 @@ struct QueueBand: View {
 
     var body: some View {
         Button(action: fold) {
-            HStack(spacing: 9) {
-                Text(heading.group.title).font(QueueLook.font(.name, .semibold))
-                    .foregroundStyle(SoftLook.strong.color)
-                Text(heading.count).foregroundStyle(SoftLook.second.color)
-                Spacer(minLength: 0)
+            GroupHeading(
+                heading.group.title, count: heading.count, isFolded: heading.isFolded,
+                style: QueueLook.style
+            ) {
                 // The rows of an open one say it themselves.
                 if heading.isFolded, heading.new > 0 {
                     Text("\(heading.new) new").foregroundStyle(Look.new.color)
                 }
-                Image(systemName: heading.isFolded ? "chevron.right" : "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(SoftLook.second.color)
-                    .frame(width: 12)
             }
-            .font(QueueLook.font(.name))
-            .tracking(QueueLook.tracking)
-            .monospacedDigit()
-            .lineLimit(1)
-            .padding(.horizontal, QueueLook.right)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityValue(heading.isFolded ? "Collapsed" : "Expanded")
@@ -591,11 +579,11 @@ extension PRGroup {
     var tint: HeadingTint {
         switch self {
         case .forReview, .needsAttention, .readyToMerge:
-            HeadingTint(colour: colour, edge: 1, start: 0.22, end: 0.07)
+            .strong(colour)
         case .waiting, .reviewed, .merged, .closed:
-            HeadingTint(colour: colour, edge: 0.8, start: 0.17, end: 0.05)
+            .quiet(colour)
         case .drafts, .snoozed:
-            HeadingTint(colour: colour, edge: 0.6, start: 0.12, end: 0.05)
+            .faint(colour)
         }
     }
 }

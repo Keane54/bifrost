@@ -7,6 +7,8 @@ import SwiftUI
 struct ActivitySign: View {
     let sign: ActivityWords.Sign
     let style: PanelStyle
+    // One that somebody dismissed has the outline of its sign, in grey.
+    var isDismissed = false
 
     var body: some View {
         Group {
@@ -31,14 +33,18 @@ struct ActivitySign: View {
         let line = StrokeStyle(lineWidth: 1.3)
         let quiet = GraphicsContext.Shading.color(Look.second.color)
         let red = GraphicsContext.Shading.color(Look.failed.color)
-        let page = GraphicsContext.Shading.color(Look.page.color)
+        let mark = isDismissed ? quiet : GraphicsContext.Shading.color(Look.page.color)
         switch sign {
         case .working: break
         case .waiting:
             context.stroke(edge, with: quiet, style: line)
             context.stroke(Self.path([(7, 4.2), (7, 7), (9, 8.6)]), with: quiet, style: line)
         case .asks:
-            context.fill(whole, with: red)
+            if isDismissed {
+                context.stroke(edge, with: quiet, style: line)
+            } else {
+                context.fill(whole, with: red)
+            }
             var hook = Path()
             hook.move(to: CGPoint(x: 5.3, y: 5.3))
             hook.addCurve(
@@ -47,12 +53,16 @@ struct ActivitySign: View {
             hook.addCurve(
                 to: CGPoint(x: 7, y: 8), control1: CGPoint(x: 8.7, y: 6.6),
                 control2: CGPoint(x: 7, y: 6.5))
-            context.stroke(hook, with: page, style: line)
-            context.stroke(Self.path([(7, 9.8), (7, 11.1)]), with: page, style: line)
+            context.stroke(hook, with: mark, style: line)
+            context.stroke(Self.path([(7, 9.8), (7, 11.1)]), with: mark, style: line)
         case .error:
-            context.fill(whole, with: red)
-            context.stroke(Self.path([(4.8, 4.8), (9.2, 9.2)]), with: page, style: line)
-            context.stroke(Self.path([(9.2, 4.8), (4.8, 9.2)]), with: page, style: line)
+            if isDismissed {
+                context.stroke(edge, with: quiet, style: line)
+            } else {
+                context.fill(whole, with: red)
+            }
+            context.stroke(Self.path([(4.8, 4.8), (9.2, 9.2)]), with: mark, style: line)
+            context.stroke(Self.path([(9.2, 4.8), (4.8, 9.2)]), with: mark, style: line)
         case .finished:
             context.stroke(edge, with: quiet, style: line)
             context.stroke(Self.path([(4.7, 7), (9.3, 7)]), with: quiet, style: line)

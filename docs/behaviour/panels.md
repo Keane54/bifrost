@@ -348,14 +348,14 @@ menu, change its colour or take it off from the same menu, and drag the rows int
 want. The colour and the place belong to the session in the registry, next to its local name and
 its priority, so the panel reads the rows from the session list like every other panel and never
 keeps a copy of its own. It shares the Overview's model (`OverviewModel`) for the selection, the
-Row flash setting, the terminal app icons and the Open and row menu actions, so a row behaves here
-as it does in the Overview.
+terminal app icons and the Open and row menu actions, so a row behaves here as it does in the
+Overview.
 
-- Each watched session gets one row, 26 units high, in watch order. A row shows the session's row
-  icon with its box, its name and its state, on a tint of its watch colour at 12 % with a 3-unit
-  stripe of the full colour down its left edge. The state always shows in full and a long name
-  shortens to make room for it. A parked session's name is in the parked colour, and the state has
-  the same colours as in the Overview.
+- Each watched session gets one row, 26 units high, in watch order. A row shows the session's icon
+  ([which app it shows](overview.md#which-app-the-icon-shows)), its name and its state, on a tint of
+  its watch colour at 12 % with a 3-unit stripe of the full colour down its left edge. The state
+  always shows in full and a long name shortens to make room for it. A parked session's name is in
+  the parked colour, and the state has the same colours as in the Overview.
 - The selected session has the selection colour over its tint, with the stripe still on top, so
   you can always see the watch colour.
 - A click selects a row. A click while you hold a hold key runs that key's command on the row

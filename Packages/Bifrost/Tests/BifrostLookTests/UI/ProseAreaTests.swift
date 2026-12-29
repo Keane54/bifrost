@@ -1,5 +1,6 @@
 import AppKit
 import BifrostTestSupport
+import SwiftUI
 import Testing
 
 @testable import BifrostLook
@@ -223,5 +224,46 @@ struct ProseAreaTests {
         let time = threadTime { _ = area(start, width: 560) }
         // About 45 ms on the Mac it was made on. The limit is wide, as a slow core takes longer.
         #expect(time < .seconds(1))
+    }
+
+    // MARK: - In a panel
+
+    private func areas(_ text: String, scale: Int = 100) -> [ProseArea] {
+        let view = NSHostingView(
+            rootView: Prose(text, panel: CanvasMetrics(interfaceScale: scale)).frame(width: 340))
+        view.frame = NSRect(origin: .zero, size: view.fittingSize)
+        view.layoutSubtreeIfNeeded()
+        func all(_ view: NSView) -> [ProseArea] {
+            view.subviews.flatMap { ($0 as? ProseArea).map { [$0] } ?? all($0) }
+        }
+        func top(_ area: ProseArea) -> Double { area.convert(area.bounds, to: view).minY }
+        return all(view).sorted { top($0) < top($1) }
+    }
+
+    // Only the table and the code scroll sideways, and the words are as wide as the panel.
+    @Test func whatsTooWideScrollsByItself() throws {
+        let code = "let one = " + String(repeating: "word ", count: 40) + "end"
+        let all = areas(
+            "\(Self.wide)\n\nBetween them.\n\n```\n\(code)\n\nlast\n```\n\nAnd after.")
+        expectEqual(
+            all.map { $0.text.string.prefix(9) },
+            ["Some word", "a\nb\nc\nd\ne", "Between t", "let one =", "And after"])
+        expectEqual(all.map { $0.text.frame.width > 340 }, [false, true, false, true, false])
+        #expect(all.allSatisfy { $0.frame.width == 340 })
+        // Its three lines stay three, so it's no higher than they are.
+        #expect(all[3].frame.height < 80)
+        // There's room for the top line of the table, half of which is above it.
+        expectEqual(all.map { $0.text.textContainerInset.height }, [0, 1, 0, 0, 0])
+        let short = areas("```\nlet a\n```")
+        expectEqual(short.map(\.text.frame.width), [340])
+    }
+
+    @Test func aPanelHasTheScaleOfTheInterface() throws {
+        func size(_ scale: Int) throws -> Double {
+            let text = try #require(areas("Some words.", scale: scale).first?.text.textStorage)
+            return try #require(text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+                .pointSize
+        }
+        #expect(try size(150) == size(100) * 1.5)
     }
 }

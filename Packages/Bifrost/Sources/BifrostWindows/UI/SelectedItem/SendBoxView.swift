@@ -1,10 +1,10 @@
-// The send box of the Selected Item panel (docs/behaviour/actions.md, "The send box"): an AppKit
-// text view of three lines in a scroll view, with the send box mark, so the keys of the window
-// know the zone. SendBoxModel has the drafts, the sends and the line. The box shows no line of its
-// own: the panel shows the line in its info icon, or under its name line for an error.
+// The send box of Selected Item (docs/behaviour/actions.md, "The send box"): an AppKit text
+// view in a scroll view, with the send box mark, so the keys of the window know the zone.
+// SendBoxModel has the drafts and the sends, and MessageView draws the edge and the button.
 //
 // - The box shows the draft of the selected session of now. It follows the selection and the
 //   model with Observations while it is in a window.
+// - It's one line high and grows with the text, up to seven lines, and then it scrolls.
 // - Enter sends, also with Option or Ctrl (KeyEvent.isSendKey: not during a composition), and
 //   Shift+Enter adds a line. The rule also sends Cmd+Enter, but with the default keys the key
 //   filter of the window takes Cmd+Enter first (Open). Tab and Shift+Tab move the focus, as in a
@@ -12,10 +12,9 @@
 // - The box is off while Send message is off, and read-only while a send of its session runs.
 // - A change of the session, or a box that goes off, takes the focus from the field at once. The
 //   box itself gets it, not the window, where the rest of what's being typed would be commands.
-//   Before each change of the text and each
-//   key, the box reads the selection of now, so a key never types into the draft of another
-//   session (for example after Take control selected it), also before the next turn of
-//   Observations.
+//   Before each change of the text and each key, the box reads the selection of now, so a key
+//   never types into the draft of another session (for example after Take control selected it),
+//   also before the next turn of Observations.
 // - Send message and Run slash command focus the box at once (takeFocus(for:slash:)), when the
 //   box shows the session. Run slash command first puts "/" in an empty draft.
 import AppKit
@@ -23,30 +22,39 @@ import BifrostKeyboard
 import BifrostLook
 import BifrostSessions
 
+// How high the box is and whether it has the keyboard, for what's drawn round it.
+@MainActor
+@Observable
+package final class SendBoxLook {
+    package fileprivate(set) var height = 0.0
+    package fileprivate(set) var hasKeys = false
+}
+
 @MainActor
 package final class SendBoxView: NSView {
-    // The lines of the field, its text size and its inner space, in layout units.
-    package static let lines = 3
-    package static let textSize = 12.0
-    package static let insetX = 8.0
-    package static let insetY = 4.0
+    // One line, seven of them, and the space round the text, in layout units.
+    package static let line = 18.0
+    package static let most = 7 * line + 2
+    package static let insetX = 9.0
+    package static let insetY = 7.0
 
     // What the box shows.
     private struct Shown: Equatable {
         var sessionId: String?
         var draft: String
+        var placeholder: String
         var enabled: Bool
         var sending: Bool
     }
 
     package let model: SendBoxModel
+    package let look = SendBoxLook()
     package let scroll = NSScrollView()
     package let field = SendTextView()
     // The session that the box shows, or nil.
     package private(set) var sessionId: String?
     // The session of the selection now.
     private let selected: () -> String?
-    private var shown: Shown?
     private var following: Task<Void, Never>?
     package private(set) var metrics = CanvasMetrics(interfaceScale: 100)
 
@@ -56,10 +64,8 @@ package final class SendBoxView: NSView {
         self.selected = selected
         super.init(frame: .zero)
         identifier = FocusMark.sendBox
-        wantsLayer = true
         field.owner = self
-        field.setAccessibilityLabel(field.placeholder)
-        field.setAccessibilityPlaceholderValue(field.placeholder)
+        field.setAccessibilityLabel("Message")
         field.isRichText = false
         field.importsGraphics = false
         field.allowsUndo = true
@@ -73,8 +79,8 @@ package final class SendBoxView: NSView {
         field.isAutomaticDataDetectionEnabled = false
         field.smartInsertDeleteEnabled = false
         field.usesFindBar = false
-        field.textColor = ThemeTokens.text.nsColor
-        field.insertionPointColor = ThemeTokens.text.nsColor
+        field.textColor = SoftLook.strong.nsColor
+        field.insertionPointColor = SoftLook.strong.nsColor
         field.drawsBackground = false
         field.isVerticallyResizable = true
         field.isHorizontallyResizable = false
@@ -83,8 +89,7 @@ package final class SendBoxView: NSView {
         field.textContainer?.lineFragmentPadding = 0
         field.delegate = field
         scroll.documentView = field
-        scroll.backgroundColor = ThemeTokens.bg.nsColor
-        scroll.drawsBackground = true
+        scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
@@ -103,28 +108,40 @@ package final class SendBoxView: NSView {
 
     override package var isFlipped: Bool { true }
 
-    // The height of the box: three lines, the inner space and the border. The view of the panel
-    // reads it at each update, so each Interface scale gets its height one time.
-    package static func height(metrics: CanvasMetrics) -> CGFloat {
-        if let height = heights[metrics.interfaceScale] { return height }
-        let font = Fonts.ui(metrics.points(textSize), weight: .regular)
-        let line = NSLayoutManager().defaultLineHeight(for: font)
-        let height = (CGFloat(lines) * line + 2 * metrics.points(insetY) + 2 * metrics.points(1))
-            .rounded(.up)
-        heights[metrics.interfaceScale] = height
-        return height
-    }
-
-    private static var heights: [Int: CGFloat] = [:]
-
     package func setMetrics(_ metrics: CanvasMetrics) {
         self.metrics = metrics
-        field.font = Fonts.ui(metrics.points(Self.textSize), weight: .regular)
+        let lines = NSMutableParagraphStyle()
+        let line = metrics.points(Self.line)
+        (lines.minimumLineHeight, lines.maximumLineHeight) = (line, line)
+        field.defaultParagraphStyle = lines
+        field.typingAttributes[.paragraphStyle] = lines
+        field.font = Fonts.look(.name, metrics: metrics)
+        let whole = NSRange(location: 0, length: field.string.utf16.count)
+        field.textStorage?.addAttribute(.paragraphStyle, value: lines, range: whole)
         field.textContainerInset = NSSize(
             width: metrics.points(Self.insetX), height: metrics.points(Self.insetY))
-        layer?.borderWidth = metrics.points(1)
-        updateBorder()
         needsLayout = true
+        measure()
+    }
+
+    // The height that the draft needs. What's past the first 4,000 characters is out of sight
+    // whatever the width is, so a long paste costs nothing.
+    private func measure() {
+        let line = metrics.points(Self.line)
+        let width = bounds.width - 2 * metrics.points(Self.insetX)
+        var height = line
+        if width > 0, !field.string.isEmpty {
+            // An empty last line counts as well.
+            let text = String(field.string.prefix(4000)) + " "
+            let room = NSSize(width: width, height: .greatestFiniteMagnitude)
+            height = (text as NSString).boundingRect(
+                with: room, options: .usesLineFragmentOrigin,
+                attributes: field.typingAttributes
+            ).height
+        }
+        let whole = max(height, line) + 2 * metrics.points(Self.insetY)
+        let next = min(whole, metrics.points(Self.most)).rounded(.up)
+        if look.height != next { look.height = next }
     }
 
     // True while the field has the key focus.
@@ -155,11 +172,12 @@ package final class SendBoxView: NSView {
     private func current() -> Shown {
         let id = selected()
         guard let id else {
-            return Shown(sessionId: nil, draft: "", enabled: false, sending: false)
+            return Shown(
+                sessionId: nil, draft: "", placeholder: "", enabled: false, sending: false)
         }
         return Shown(
-            sessionId: id, draft: model.draft(id), enabled: model.state(id).enabled,
-            sending: model.isSending(id))
+            sessionId: id, draft: model.draft(id), placeholder: model.placeholder(id),
+            enabled: model.state(id).enabled, sending: model.isSending(id))
     }
 
     private func apply(_ state: Shown) {
@@ -176,9 +194,11 @@ package final class SendBoxView: NSView {
         field.isEnabled = state.enabled
         field.isEditable = state.enabled && !state.sending
         field.isSelectable = state.enabled
-        alphaValue = state.enabled ? 1 : 0.4
+        field.textColor = (state.enabled ? SoftLook.strong : SoftLook.second).nsColor
+        field.placeholder = state.placeholder
+        field.setAccessibilityPlaceholderValue(state.placeholder)
         field.needsDisplay = true
-        shown = state
+        measure()
     }
 
     // MARK: - The focus
@@ -225,32 +245,23 @@ package final class SendBoxView: NSView {
     func textChanged() {
         guard let sessionId else { return }
         model.setDraft(sessionId, field.string)
+        measure()
     }
 
-    // The send key.
-    func send() {
-        guard let sessionId, sessionStays() else { return }
+    // The send key, and the button, which says what session it was drawn for.
+    func send(for id: String? = nil) {
+        guard sessionStays(), let sessionId, id ?? sessionId == sessionId else { return }
         model.startSubmit(sessionId)
     }
 
-    func focusChanged() {
-        updateBorder()
-    }
-
-    private func updateBorder() {
-        let edge = hasFocus ? ThemeTokens.textStrong.opacity(0.3) : ThemeTokens.panelEdge
-        layer?.borderColor = edge.nsColor.cgColor
+    func focusChanged(_ hasKeys: Bool) {
+        look.hasKeys = hasKeys
     }
 
     // The field fills the box at least, so a click anywhere in the box puts the caret in it.
     override package func layout() {
         super.layout()
-        // A box with no size has an inner rect of no size: insetBy would give the null rect,
-        // whose infinite origin AppKit refuses as a layout constant.
-        let border = metrics.points(1)
-        scroll.frame = NSRect(
-            x: border, y: border, width: max(0, bounds.width - 2 * border),
-            height: max(0, bounds.height - 2 * border))
+        scroll.frame = bounds
         let size = scroll.contentSize
         field.minSize = NSSize(width: 0, height: size.height)
         field.maxSize = NSSize(
@@ -259,6 +270,7 @@ package final class SendBoxView: NSView {
             let height = max(field.frame.height, size.height)
             field.setFrameSize(NSSize(width: size.width, height: height))
         }
+        measure()
     }
 }
 
@@ -268,8 +280,8 @@ package final class SendBoxView: NSView {
 @MainActor
 package final class SendTextView: NSTextView, NSTextViewDelegate {
     weak var owner: SendBoxView?
-    // The label of Send message: the placeholder of an empty field.
-    let placeholder = ActionID.sendMessage.label
+    // What shows while the field is empty.
+    var placeholder = ""
     // False while Send message is off: the field then takes no focus.
     var isEnabled = true
     private let undo = UndoManager()
@@ -292,13 +304,13 @@ package final class SendTextView: NSTextView, NSTextViewDelegate {
 
     override package func becomeFirstResponder() -> Bool {
         guard isEnabled, super.becomeFirstResponder() else { return false }
-        owner?.focusChanged()
+        owner?.focusChanged(true)
         return true
     }
 
     override package func resignFirstResponder() -> Bool {
         guard super.resignFirstResponder() else { return false }
-        owner?.focusChanged()
+        owner?.focusChanged(false)
         return true
     }
 
@@ -342,13 +354,14 @@ package final class SendTextView: NSTextView, NSTextViewDelegate {
 
     override package func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        guard string.isEmpty, !hasMarkedText(), let font else { return }
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: font, .foregroundColor: ThemeTokens.textDim.nsColor,
-        ]
-        let origin = NSPoint(
-            x: textContainerOrigin.x + (textContainer?.lineFragmentPadding ?? 0),
-            y: textContainerOrigin.y)
-        (placeholder as NSString).draw(at: origin, withAttributes: attributes)
+        guard string.isEmpty, !hasMarkedText() else { return }
+        var attributes = typingAttributes
+        attributes[.foregroundColor] = (isEnabled ? SoftLook.faint : SoftLook.second).nsColor
+        let room = NSRect(
+            origin: textContainerOrigin,
+            size: NSSize(width: bounds.width - 2 * textContainerOrigin.x, height: bounds.height))
+        (placeholder as NSString).draw(
+            with: room, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+            attributes: attributes, context: nil)
     }
 }

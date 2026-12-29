@@ -122,8 +122,6 @@ lsregister=$ls_frameworks/LaunchServices.framework/Support/lsregister
 debug_only_members='actAsKeyForTestHome
 actsAsKey
 overviewsState
-sortOverview
-OverviewSortRefusal
 settingsState
 changeSettings
 liveDetailsState

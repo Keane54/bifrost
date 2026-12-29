@@ -72,8 +72,11 @@ struct JobStateTests {
         // The box has the time of the end where that's known, and it doesn't stop a message.
         expectEqual(t.row.alert, .red(.question, since: live ? 5000 : 5300))
         #expect(!t.row.alert.blocksPrompt)
-        let text = "All three are renamed.\n\nShould the tests go too?"
+        let text = "Should the tests go too?"
         expectEqual(t.row.activity.request, live ? .questions([SessionQuestion(text)]) : nil)
+        // It's asked once, so the response goes up to it.
+        expectEqual(t.row.activity.lastResponse, live ? "All three are renamed." : nil)
+        expectEqual(t.row.activity.respondedAt, live ? 5000 : nil)
         // It stays through the next lists.
         let row = t.row
         t.list(7300, .idle, .blocked)

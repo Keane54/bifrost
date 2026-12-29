@@ -4,8 +4,7 @@ import BifrostWindows
 import Foundation
 import Testing
 
-// The cell texts and tones of the Overview (the section "Cell texts" of
-// docs/behaviour/overview.md).
+// The short texts of a session: its project, cost, context and age.
 
 private func cost(_ usd: Double, _ region: String = "en_US") -> String {
     OverviewFormat.cost(usd, locale: Locale(identifier: region))
@@ -13,15 +12,6 @@ private func cost(_ usd: Double, _ region: String = "en_US") -> String {
 
 @Suite("overview format")
 struct OverviewFormatTests {
-    // Each row shows the label of its state.
-    @Test func theStateLabels() {
-        expectEqual(OverviewFormat.stateLabel(.working), "Working")
-        expectEqual(OverviewFormat.stateLabel(.needsYou), "Alert")
-        expectEqual(OverviewFormat.stateLabel(.error), "Error")
-        expectEqual(OverviewFormat.stateLabel(.idle), "Idle")
-        expectEqual(OverviewFormat.stateLabel(.parked), "Parked")
-    }
-
     @Test func theShownContextBandUsesTheRoundedPercent() {
         expectEqual(OverviewFormat.shownContextBand(39.4), .low)
         expectEqual(OverviewFormat.shownContextBand(39.6), .mid)
@@ -119,39 +109,41 @@ struct OverviewFormatTests {
         expectEqual(cost(0.995), "≈$1.00")
     }
 
-    // A cell has 4 units of padding on each side, and a character is 7.2 units wide. The default
-    // width of the Cost column holds a cost of three digits with the mark.
-    @Test func theDefaultCostWidthHoldsACostOfThreeDigits() {
-        let text = cost(123.45, "en_GB")
-        #expect(Double(text.count) * 7.2 + 8 <= OverviewColumn.cost.defaultWidth)
-    }
-
     @Test func theBarFillIsFrom0To100() {
         expectEqual([41.6, -5, 140].map { OverviewFormat.barFill($0) }, [41.6, 0, 100])
         expectEqual(OverviewFormat.barFill(nil), 0)
         expectEqual(OverviewFormat.barFill(.nan), 0)
     }
 
-    @Test func theStateToneIsRedForAnErrorAndARedBoxAndYellowForAYellowBox() {
+    @Test func theStateIsRedForAnErrorAndAPromptAndCyanForANewResponse() {
         func tone(_ state: SessionState, _ alert: SessionAlert = .none) -> Tone {
-            OverviewFormat.stateTone(overviewRow("a", state: state, alert: alert))
+            var row = SessionRow.test(state: state)
+            row.alert = alert
+            return OverviewFormat.stateTone(row)
         }
-        expectEqual(tone(.needsYou, .yellow(since: 1)), .yellow)
+        expectEqual(tone(.needsYou, .yellow(since: 1)), .new)
+        expectEqual(tone(.needsYou, .red(.escalated, since: 1)), .new)
         expectEqual(tone(.needsYou, .red(.prompt, since: 1)), .red)
-        expectEqual(tone(.needsYou), .red)
         expectEqual(tone(.error), .red)
         expectEqual(tone(.working), .active)
         expectEqual(tone(.idle), .dim)
         expectEqual(tone(.parked), .parked)
     }
 
-    @Test func thePreviewIsTheFirstThreeLinesWithText() {
-        expectEqual(OverviewFormat.previewLines("\n a \n\nb\nc\nd"), ["a", "b", "c"])
-        expectEqual(OverviewFormat.previewLines(nil), [])
-        expectEqual(OverviewFormat.previewLines(""), [])
-        expectEqual(OverviewFormat.previewLines(" \n\t\n"), [])
-        expectEqual(OverviewFormat.previewLines("a\r\nb\r\n"), ["a", "b"])
-        expectEqual(OverviewFormat.previewLines("a\nb\nc", max: 1), ["a"])
-        expectEqual(OverviewFormat.previewLines("a\nb", max: 0), [])
+    // The age changes when its text does.
+    @Test func theAgeIsShort() {
+        let now = 1_800_000_000_000
+        func age(_ seconds: Int) -> String { OverviewFormat.age(now - seconds * 1000, now: now) }
+        expectEqual([0, 59, 60, 3_599].map(age), ["now", "now", "1 min", "59 min"])
+        expectEqual([3_600, 86_399, 86_400].map(age), ["1 h", "23 h", "1 d"])
+        // A clock that went back, and a time from a broken file.
+        expectEqual(age(-90), "now")
+        expectEqual(OverviewFormat.age(.min, now: now), "now")
+        for seconds in [0, 59, 60, 3_599, 3_600] {
+            let step = OverviewFormat.ageStep(now - seconds * 1000, now: now)
+            let next = now + Int(step.components.seconds) * 1000
+            #expect(
+                OverviewFormat.age(now - seconds * 1000, now: next) != age(seconds), "\(seconds)")
+        }
     }
 }

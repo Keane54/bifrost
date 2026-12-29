@@ -34,15 +34,6 @@ struct TableRow: Equatable {
     }
 }
 
-// The colour of a heading: an edge at its left, and a fade over the rest of it from start to end.
-// The numbers are how much of the colour there is.
-struct HeadingTint: Equatable {
-    var colour: TokenColour
-    var edge: Double
-    var start: Double
-    var end: Double
-}
-
 // How the rows of one list differ from the ones of another.
 struct RowLook {
     // The thin line under every row but a heading. nil: there's none.
@@ -350,13 +341,7 @@ final class RowTable: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
 
     // The heading that stands over other rows there, or nil.
     fileprivate func standing(at point: NSPoint) -> Int? {
-        let top = table.row(at: NSPoint(x: 1, y: contentView.bounds.minY))
-        guard rows.indices.contains(top),
-            let heading = rows[...top].lastIndex(where: \.isHeading),
-            let view = table.rowView(atRow: heading, makeIfNecessary: false), view.isFloating,
-            view.convert(view.bounds, to: table).contains(point)
-        else { return nil }
-        return heading
+        table.floatingRow(at: point) { rows.indices.contains($0) && rows[$0].isHeading }
     }
 
     fileprivate func menu(at point: NSPoint) -> NSMenu? {
@@ -397,14 +382,7 @@ final class LookRow: NSTableRowView {
 
     override func drawBackground(in dirty: NSRect) {
         if isHeading, let tint {
-            // Rows go by under it, so it's filled before the fade.
-            fill(bounds, SoftLook.sideBar)
-            NSGradient(
-                starting: tint.colour.opacity(tint.start).nsColor,
-                ending: tint.colour.opacity(tint.end).nsColor)?
-                .draw(in: bounds, angle: 0)
-            let edge = NSRect(x: 0, y: 0, width: 3, height: bounds.height)
-            fill(edge, tint.colour.opacity(tint.edge))
+            tint.draw(in: bounds)
             return
         }
         if isHeading {

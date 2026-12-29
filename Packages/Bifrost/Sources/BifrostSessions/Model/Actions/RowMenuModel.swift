@@ -48,7 +48,8 @@ package enum RowMenuModel {
         .runSlash, .setPriority, .openProject, .watchAdd, .watchColour,
     ]
 
-    // The entries of the menu of the row, in order. Open shows while the chat window is closed,
+    // The entries of the menu of the row, in order. Dismiss or Mark as read, or what takes it back,
+    // comes first for a row that has one. Open shows while the chat window is closed,
     // and Close window while it is open. The watch entries depend on the watch of the row. Take
     // control shows only for an external row, and Resume only for a parked row. Each other entry
     // shows for each row, and is off with its reason where it does not apply.
@@ -61,7 +62,8 @@ package enum RowMenuModel {
         }
         let rowClass = ActionModel.rowClass(row)
         // nil is a separator.
-        var ids: [ActionID?] = ctx.chatOpen ? [] : [.open]
+        var ids: [ActionID?] = row.attentionAction.map { [$0] } ?? []
+        if !ctx.chatOpen { ids.append(.open) }
         ids += [.sendMessage, .runSlash, .compact, .handOver, .interrupt, nil, .setPriority]
         ids += row.watch == nil ? [.watchAdd] : [.watchColour, .watchRemove]
         ids += [.rename, .showInfo, .copyId, .openProject, .openInTerminal, nil]

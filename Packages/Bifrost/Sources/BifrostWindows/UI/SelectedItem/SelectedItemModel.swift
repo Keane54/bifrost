@@ -1,6 +1,6 @@
 // The model of Selected Item (docs/behaviour/actions.md, "The Selected Item panel"): the content
 // of the selected row as values, and the actions of its controls. The panel and the details of
-// each Overview share one, so a draft, an open list of agents and an error are the same in both.
+// each Overview share one, so a draft, the chosen tab and an error are the same in both.
 //
 // The tests read the values and call the actions, as SwiftUI takes no synthetic click in a window
 // that's never ordered front. The model reads the selected row by its ID at each change
@@ -19,15 +19,17 @@ package final class SelectedItemModel {
 
     @ObservationIgnored package let runner: ActionRunner
     @ObservationIgnored package let sendBox: SendBoxModel
-    // The Overviews give the icon of the terminal app of an external row, the Row flash setting,
-    // the time and the Bifrost menu of the window.
+    // The Overviews give the sessions, what happened while the user was away, the keys, the time
+    // and the Bifrost menu of the window.
     @ObservationIgnored package let overviews: OverviewModel
     @ObservationIgnored package let look: PanelLook
 
-    // The sessions whose agents show, those whose ended ones show too, and the picked line of each
-    // list. They go when Bifrost quits.
-    private var showsAgents: Set<String> = []
-    private var showsEnded: Set<String> = []
+    // The tab somebody chose. It stays when they pick another session, and one that's empty there
+    // makes way for the first that isn't.
+    package var tab = SelectedItemTab.response
+    // The agents whose line is open and the picked one, for each session. They go when Bifrost
+    // quits.
+    private var open: [String: Set<String>] = [:]
     private var picked: [String: String] = [:]
 
     package init(runner: ActionRunner, overviews: OverviewModel, look: PanelLook) {
@@ -48,18 +50,14 @@ package final class SelectedItemModel {
     }
 
     private func details(_ row: SessionRow) -> SelectedItemDetails {
-        let line = sendBox.line(row.sessionId)
-        let failed = line?.failed == true
-        // The box's own line already says why this session's send failed. Its other lines are
-        // under the box.
+        // The box's own line already says why this session's send failed.
+        let failure = runner.messages.sendFailure(row.sessionId)
         let texts = StatusTexts.of(
-            error: runner.messages.error(leavingOut: failed ? row.sessionId : nil),
-            notice: runner.messages.notice,
-            sendLine: failed ? line?.text : nil, sendFailed: failed)
+            error: runner.messages.error(leavingOut: failure == nil ? nil : row.sessionId),
+            notice: runner.messages.notice, sendFailure: failure)
         return .of(
-            row, runner.context(row.sessionId), status: texts, appIcon: overviews.appIcon(row),
-            rowFlash: overviews.rowFlash, now: overviews.nowMilliseconds,
-            sharing: sharing(row), agents: agents(row))
+            row, runner.context(row.sessionId), status: texts, now: overviews.nowMilliseconds,
+            key: { overviews.shownKey($0) }, sharing: sharing(row), activity: activity(row))
     }
 
     // The other sessions that work in the same folder.
@@ -70,97 +68,67 @@ package final class SelectedItemModel {
             .map(\.name)
     }
 
-    // What's under the send box: why it's off, "Sending...", or that a text runs as a command. nil
-    // for the keys.
-    package func sendHint(_ sessionId: String) -> String? {
-        guard let line = sendBox.line(sessionId), !line.failed else { return nil }
-        let state = row(sessionId)?.activity.state
-        let isPrompt = state == .question || state == .approval
-        return isPrompt && !sendBox.state(sessionId).enabled ? PromptBox.unknownText : line.text
-    }
+    // MARK: - The Activity tab
 
-    // MARK: - The agents
-
-    private func agents(_ row: SessionRow) -> AgentsSection? {
+    private func activity(_ row: SessionRow) -> ActivityPart {
         let id = row.sessionId
-        return .of(
-            row.activity, isOpen: showsAgents.contains(id), showsEnded: showsEnded.contains(id),
+        return ActivityPart(
+            row.activity, recent: overviews.sessions.recent, session: id, open: open[id] ?? [],
             picked: picked[id], now: overviews.nowMilliseconds)
     }
 
-    package func hasAgents(_ sessionId: String) -> Bool {
-        row(sessionId)?.activity.agents.isEmpty == false
+    // The key of the tab: show it, or go back to the last response. The result is true when it
+    // shows, and nil when the session has no activity.
+    package func toggleActivity(_ sessionId: String) -> Bool? {
+        let rows = overviews.sessions.rows
+        guard let row = rows.first(where: { $0.sessionId == sessionId }), !activity(row).isEmpty
+        else { return nil }
+        tab = tab == .activity ? .response : .activity
+        return tab == .activity
     }
 
-    private func row(_ sessionId: String) -> SessionRow? {
-        overviews.sessions.rows.first { $0.sessionId == sessionId }
-    }
-
-    package func showsAgents(_ sessionId: String) -> Bool { showsAgents.contains(sessionId) }
-
-    // Show or hide the agents of the session. The list opens on its first line.
-    package func toggleAgents(_ sessionId: String) {
-        picked[sessionId] = nil
-        if showsAgents.remove(sessionId) == nil { showsAgents.insert(sessionId) }
-    }
-
-    // A click on a line: the fold opens or closes, and an agent shows its facts.
-    package func pick(_ line: String, _ sessionId: String) {
-        picked[sessionId] = line
-        guard line == AgentsSection.Line.endedID else { return }
-        if showsEnded.remove(sessionId) == nil { showsEnded.insert(sessionId) }
+    // A click on an agent's line, which opens or closes it.
+    package func toggleAgent(_ agent: String, _ sessionId: String) {
+        picked[sessionId] = agent
+        if open[sessionId]?.remove(agent) == nil { open[sessionId, default: []].insert(agent) }
     }
 
     package func stepAgent(by step: Int) {
-        guard let row = selection.selectedRow, let agents = agents(row) else { return }
-        picked[row.sessionId] = agents.step(by: step)
+        guard let row = selection.selectedRow else { return }
+        picked[row.sessionId] = activity(row).step(by: step)
     }
 
-    // Enter in the list: the fold opens or closes, and any agent takes you to its session.
+    // Enter in the list does what a click does.
     package func enterAgent() {
-        guard let row = selection.selectedRow, let line = agents(row)?.picked else { return }
-        if line == AgentsSection.Line.endedID {
-            pick(line, row.sessionId)
-        } else {
-            overviews.open(.row(row.sessionId))
-        }
+        guard let row = selection.selectedRow, let agent = activity(row).picked else { return }
+        toggleAgent(agent, row.sessionId)
     }
 
     // MARK: - The actions
 
-    // A click on a button. Add to watchlist opens its colour menu below the button (anchor), with
-    // the same watch of the row as the row menu (RowMenu.show): the menu follows the row of now,
-    // and it closes when the row leaves the list or Add to watchlist turns off. A press outside
-    // only closes it, and a choice runs on the row of now. Send message and Run slash command go to
-    // the send box in the same body as the button. Each other button runs its action on the row of
-    // now.
-    package func press(_ item: ActionButtonItem, sessionId: String, anchor: NSView?) {
-        let plan = RunPlan.plan(item.action, row(sessionId), runner.context(sessionId), arg: nil)
-        if case .focusSend(let slash) = plan, let body = SelectedItemPanel.around(anchor) {
-            return body.focusSendBox(sessionId, slash: slash)
-        }
-        guard item.action == .watchAdd else {
-            runner.run(item.action, sessionId)
-            return
-        }
+    // A button of the header, on the session it was drawn for.
+    package func press(_ button: HeaderButton, _ sessionId: String) {
+        press(button.action, sessionId)
+    }
+
+    package func press(_ action: ActionID, _ sessionId: String) {
+        runner.run(action, sessionId)
+    }
+
+    // What the button for Dismiss, Restore or Mark as read says, with its key.
+    func markTip(_ mark: ActionID) -> String {
+        [mark.label, overviews.shownKey(.dismiss)].compactMap(\.self).joined(separator: "  ")
+    }
+
+    // The menu of the row, under its button. Send message and Run slash command go to the message
+    // box in the same body as the button.
+    func more(_ sessionId: String, from anchor: NSView?) {
         guard let anchor, let window = anchor.window, let menu = overviews.menu else { return }
         let rect = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+        let body = SelectedItemPanel.around(anchor)
         RowMenu.show(
-            sessionId, at: .below(rect, rightEdge: false), in: window, runner: runner,
-            menu: menu, make: Self.watchMenu)
-    }
-
-    // The colour menu of Add to watchlist: the items of its submenu in the row menu, so the
-    // colours and the labels are the same. nil while Add to watchlist is off.
-    package func watchMenu(_ sessionId: String) -> RowMenu.Menu? {
-        runner.row(sessionId).flatMap { Self.watchMenu($0, runner: runner) }
-    }
-
-    private static func watchMenu(_ row: SessionRow, runner: ActionRunner) -> RowMenu.Menu? {
-        let menu = RowMenu.menu(row, runner: runner)
-        let entry = menu.rows.first { $0.spec?.id == ActionID.watchAdd.rawValue }
-        guard let rows = entry?.submenu else { return nil }
-        return RowMenu.Menu(rows: rows, choices: menu.choices)
+            sessionId, at: .below(rect, rightEdge: true), in: window, runner: runner, menu: menu,
+            focusSend: { [weak body] in body?.focusSendBox(sessionId, slash: $0) })
     }
 
     // The close button of the error line closes the error of the actions and each failed send.
