@@ -74,6 +74,8 @@ package final class SubmitModel {
     private var fixes: Result<MadeFixes, FixProblem>?
     // How often you've pressed Try again for them.
     private var tries = 0
+    // All of it is on GitHub, so there's nothing left to show.
+    @ObservationIgnored package var sent: () -> Void = {}
     @ObservationIgnored private let submitter: Submitter
     @ObservationIgnored private let files: ReviewFiles
 
@@ -357,6 +359,7 @@ package final class SubmitModel {
             picked = nil
             files.unasked[pr] = nil
             asked = (asked ?? []).union(people)
+            sent()
         }
     }
 
@@ -428,7 +431,9 @@ package final class SubmitModel {
         case (.tryAgain, _): tries += 1
         case (.putBack, _): submitter.putBack(pr)
         case (.takeOut, .notSent(let next)?): submitter.takeOut(pr, next.id)
-        case (.isThere, .differs(let next)?): submitter.isThere(pr, next.id, click: click)
+        case (.isThere, .differs(let next)?):
+            submitter.isThere(pr, next.id, click: click)
+            if open == nil { sent() }
         case (.isNotThere, .differs(let next)?): submitter.isNotThere(pr, next.id, click: click)
         case (.takeOut, _), (.isThere, _), (.isNotThere, _): break
         }

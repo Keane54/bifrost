@@ -217,9 +217,10 @@ struct RequestReviewTests {
         let model = try #require(review.submission)
         await model.act(click: UserClick())
         #expect(github.requests == [["ID-user-b"]] && model.isSubmitted)
+        // The sheet has gone by itself.
+        #expect(review.sheet == nil && review.submission == nil && page.facts.isReading)
         expectEqual(page.askOffer, .held("nobody to ask"))
         workspace.talk.requested = ["user-b"]
-        #expect(review.run(.closePanel) && page.facts.isReading)
         await page.facts.talkRead?.value
         expectEqual(page.askOffer, .held("nobody to ask"))
         await end()

@@ -465,6 +465,10 @@ public final class ReviewWindow: NSObject, NSWindowDelegate {
                 return go(to: page.files.changes == .shown ? .overview : .files)
             }
             model.isToAsk = toAsk
+            model.sent = { [weak self, weak model] in
+                // It can be another one by now.
+                if let self, submission === model { endSheet() }
+            }
             submission = model
             page.writing.closeSummary()
             put(SubmitView(model: model, page: page) { [weak self] in self?.endSheet() })

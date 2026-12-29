@@ -885,7 +885,8 @@ struct ReviewWindowTests {
         expectEqual(model.operations.count, 1)
         await model.act(click: UserClick())
         #expect(model.stop == .switchedOff && github.calls.isEmpty)
-        #expect(review.run(.closePanel))
+        // It only closes by itself once all of it is there.
+        #expect(review.sheet != nil && review.run(.closePanel))
         #expect(review.sheet == nil && review.submission == nil)
         expectEqual(store.files[try Workspace.key(1)].draft.comments.map(\.text), ["Use a set."])
         await store.close().value

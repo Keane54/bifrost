@@ -952,8 +952,9 @@ repository, the commit and the branches are in the head.
 - **The foot says what's left**, such as "9 files remaining since your review" and "1 unedited
   comment from Huginn", which counts the summary too. When there are two comparisons it names the
   one you're looking at. Neither stops you.
-- The sheet can stay open for another submission. It knows the review it has just sent, so that one
-  doesn't hold the next as somebody's new review would.
+- The sheet closes by itself once all of it is on GitHub. When something was refused, isn't
+  confirmed or hasn't gone, it stays and says so. The next sheet knows the review you've just sent,
+  so that one doesn't hold it as somebody's new review would.
 - On your own pull request there's no decision, so it's Submit comments and that's chosen for you.
   In Bifrost Trial it's the same with somebody else's, as only comments go from there.
 - When a fix of yours goes along, there's a ticked "Request review from" for everybody whose latest
